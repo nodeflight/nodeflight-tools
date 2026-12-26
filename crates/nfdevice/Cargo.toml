@@ -1,0 +1,19 @@
+[package]
+name = "nfdevice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+nf-core.workspace = true
+nf-kdl.workspace = true
+nfcp.workspace = true
+
+[dev-dependencies]
+nfcp = { workspace = true, features = ["simulator"] }

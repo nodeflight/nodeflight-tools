@@ -1,0 +1,256 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Command line, and its errors in the form of the other messages.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{Args, CommandFactory, Parser, Subcommand};
+
+use nfcp::file::DevicePath;
+use nfcp::param::ParameterName;
+
+use crate::console::Console;
+
+/// Deploys to and reads from a NodeFlight device.
+#[derive(Debug, Parser)]
+#[command(name = "nfdevice", version, disable_help_subcommand = true)]
+pub struct Cli {
+    /// Serial port of the device, required.
+    #[arg(long, global = true, value_name = "PORT")]
+    pub port: Option<PathBuf>,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Writes the output of nfbuild to the device and restarts it.
+    Deploy(DeployArgs),
+    /// Copies a file from the device.
+    Get(GetArgs),
+    /// Prints what the device runs, and compares it with a build.
+    Info(InfoArgs),
+    /// Prints the log of the device.
+    Log(LogArgs),
+    /// Lists a directory of the device.
+    Ls(LsArgs),
+    /// Takes the values of the device into the variables files of a project.
+    Pull(PullArgs),
+    /// Copies a file to the device, in place of an existing one.
+    Put(PutArgs),
+    /// Restarts the device and waits for the load of its configuration.
+    Reset,
+    /// Lists, reads and writes the parameters of the device.
+    Vars(VarsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct DeployArgs {
+    /// Output directory of nfbuild.
+    #[arg(value_name = "BUILD_DIR")]
+    pub build: PathBuf,
+    /// Catalog of the build, to compare modules whose description differs on
+    /// a device with another firmware.
+    #[arg(long, value_name = "CATALOG_DIR")]
+    pub catalog: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct GetArgs {
+    /// File on the device.
+    #[arg(value_name = "DEVICE_PATH", value_parser = device_path)]
+    pub path: DevicePath,
+    /// File or directory to write to; `-` is stdout. The default is the name
+    /// of the file in the current directory.
+    #[arg(value_name = "LOCAL")]
+    pub local: Option<PathBuf>,
+    /// Replaces an existing local file.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct InfoArgs {
+    /// Output directory of nfbuild, or its manifest, to compare with.
+    #[arg(value_name = "BUILD")]
+    pub build: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct LogArgs {
+    /// Ends after this time; without it, the log runs until interrupted.
+    #[arg(long = "for", value_name = "SECONDS", value_parser = seconds)]
+    pub duration: Option<Duration>,
+}
+
+#[derive(Debug, Args)]
+pub struct LsArgs {
+    /// Directory on the device; `/` lists the volumes.
+    #[arg(value_name = "DEVICE_PATH", value_parser = directory)]
+    pub directory: Directory,
+}
+
+/// Directory of the command line.
+#[derive(Debug, Clone)]
+pub enum Directory {
+    Root,
+    Path(DevicePath),
+}
+
+#[derive(Debug, Args)]
+pub struct PullArgs {
+    /// Project that the device runs.
+    #[arg(value_name = "PROJECT")]
+    pub project: PathBuf,
+    /// Output of nfbuild that was deployed, in place of the files of the
+    /// device.
+    #[arg(long, value_name = "BUILD_DIR")]
+    pub build: Option<PathBuf>,
+    /// Also takes values that the device has unchanged since its start, where
+    /// the project has others.
+    #[arg(long)]
+    pub all: bool,
+    /// Prints the changes and writes nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PutArgs {
+    /// File to copy; `-` is stdin.
+    #[arg(value_name = "LOCAL")]
+    pub local: PathBuf,
+    /// File on the device.
+    #[arg(value_name = "DEVICE_PATH", value_parser = device_path)]
+    pub path: DevicePath,
+}
+
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct VarsArgs {
+    #[command(subcommand)]
+    pub command: Option<VarsCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum VarsCommand {
+    /// Prints the value of a parameter.
+    Get {
+        #[arg(value_name = "NAME", value_parser = parameter_name)]
+        name: ParameterName,
+    },
+    /// Writes values, which last until the device restarts.
+    Set {
+        #[arg(required = true, value_name = "NAME=VALUE", value_parser = assignment)]
+        assignments: Vec<Assignment>,
+    },
+}
+
+/// Value to write, as the command line spells it.
+#[derive(Debug, Clone)]
+pub struct Assignment {
+    pub name: ParameterName,
+    pub value: String,
+}
+
+fn device_path(text: &str) -> Result<DevicePath, String> {
+    DevicePath::new(text).map_err(|error| without_code(&error.to_string()))
+}
+
+fn directory(text: &str) -> Result<Directory, String> {
+    if text == "/" {
+        return Ok(Directory::Root);
+    }
+    // `ls /ext/` is a common spelling.
+    let text = text.strip_suffix('/').unwrap_or(text);
+    device_path(text).map(Directory::Path)
+}
+
+fn parameter_name(text: &str) -> Result<ParameterName, String> {
+    ParameterName::new(text).map_err(|error| without_code(&error.to_string()))
+}
+
+fn assignment(text: &str) -> Result<Assignment, String> {
+    // A name may contain `=`, a value never does.
+    let (name, value) = text.rsplit_once('=').ok_or("expected <name>=<value>")?;
+    Ok(Assignment {
+        name: parameter_name(name)?,
+        value: value.to_owned(),
+    })
+}
+
+fn seconds(text: &str) -> Result<Duration, String> {
+    let seconds: f64 = text.parse().map_err(|_| "expected number of seconds")?;
+    Duration::try_from_secs_f64(seconds).map_err(|_| "expected number of seconds".to_owned())
+}
+
+/// Returns the headline of a message in the middle of another one.
+fn without_code(message: &str) -> String {
+    let headline = message.split_once("]: ").map_or(message, |(_, text)| text);
+    let mut characters = headline.chars();
+    let first = characters.next().map(|c| c.to_ascii_lowercase());
+    first.into_iter().chain(characters).collect()
+}
+
+/// Prints the help, the version or a usage error, and returns the exit code.
+pub fn report(error: &clap::Error, console: &mut Console<'_>) -> u8 {
+    if !error.use_stderr() {
+        let is_written = console.text(&error.to_string(), true);
+        return if is_written { 0 } else { 2 };
+    }
+    let mut text = format!("[usage error]: {}\n", headline(error));
+    if let Some(ContextValue::StyledStr(usage)) = error.get(ContextKind::Usage) {
+        text.push_str(&format!("{usage}\n"));
+    } else if error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+        // clap gives the whole help as the text of this error.
+        text.push_str(&format!("{}\n", Cli::command().render_usage()));
+    }
+    console.text(&text, false);
+    2
+}
+
+fn headline(error: &clap::Error) -> String {
+    let context = |kind| match error.get(kind) {
+        Some(ContextValue::String(text)) => text.clone(),
+        Some(ContextValue::Strings(texts)) => texts.join(" or "),
+        _ => String::new(),
+    };
+    let argument = context(ContextKind::InvalidArg);
+    let value = context(ContextKind::InvalidValue);
+    match error.kind() {
+        ErrorKind::UnknownArgument => format!("Unknown argument `{argument}`"),
+        ErrorKind::InvalidSubcommand => {
+            let command = context(ContextKind::InvalidSubcommand);
+            format!("Unknown command `{command}`")
+        }
+        ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            "Missing command".to_owned()
+        }
+        ErrorKind::MissingRequiredArgument => format!("Missing argument `{argument}`"),
+        ErrorKind::ArgumentConflict => format!("Duplicate argument `{argument}`"),
+        ErrorKind::InvalidValue => format!("Missing value of `{argument}`"),
+        ErrorKind::ValueValidation => {
+            let reason = std::error::Error::source(error);
+            let reason = reason.map(|source| format!(", {source}"));
+            let reason = reason.unwrap_or_default();
+            format!("Invalid value `{value}` of `{argument}`{reason}")
+        }
+        _ => "Invalid arguments".to_owned(),
+    }
+}

@@ -6,6 +6,7 @@ members = [
     "crates/nf-layout",
     "crates/nfbuild",
     "crates/nfcp",
+    "crates/nfdevice",
     "crates/nflsp",
     "crates/nfutil",
 ]
@@ -31,6 +32,7 @@ fastrand = "2.5.0"
 nf-core = { path = "crates/nf-core" }
 nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }
+nfcp = { path = "crates/nfcp" }
 serde_json = "1.0.154"
 sha2 = "0.11.0"
 tokio = { version = "1.54.2", default-features = false, features = ["io-std", "rt", "sync", "time"] }

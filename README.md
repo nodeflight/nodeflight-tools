@@ -37,7 +37,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | `nfutil` | Formats, checks, converts and inspects netlists and project files | `check` and `digest` for netlists; `check` for project files, with the rules of `nfbuild`; `fmt`; `import` of a netlist as a project; `catalog import`; see [nfutil](docs/nfutil.md) |
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
 | `nfmcp` | MCP server on stdio | Planned |
-| `nfdevice` | Deploys to and reads from a device | Planned |
+| `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put`, tested with a simulated device; without a serial port; see [nfdevice](docs/nfdevice.md) |
 | `nfgui` | Graphical editor | Planned |
 | `nfsim` | Scenario runs and reports | Planned |
 
@@ -52,6 +52,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 - [nfbuild](docs/nfbuild.md)
 - [nfutil](docs/nfutil.md)
 - [nflsp](docs/nflsp.md)
+- [nfdevice](docs/nfdevice.md)
 - [nfcp](docs/nfcp.md)
 - [File formats](docs/formats/README.md)
 - [Terminology](docs/terminology.md)
