@@ -550,6 +550,7 @@ graph.
 - Lines that do not fit into a block are beside it, on the first side without
   ports of bottom, top, right and left.
 - Names of ports at the top or bottom are upright where they would overlap.
+  Port names of a block that still overlap are smaller, down to half the size.
 - The colour of a block is the one of its [schedule](formats/nfgraph.md#schedules-and-rates):
   the schedule that runs it, else the one that it is the source of. An instance
   has the colour of the only schedule at its schedule ports. Blocks without
@@ -557,8 +558,8 @@ graph.
 - The schedules of a graph take eight colours in the order of the file: blue,
   orange, green, purple, red, teal, olive, brown. The ninth is blue again.
 - A wire whose source or input does not exist is left out.
-- In a graph with a place further than 100000 from the origin, or a wire with
-  more than 500 bends, wires without `via` do not avoid blocks.
+- In a graph with a wire of more than 100 bends, wires without `via` have simple
+  shapes, which can cross blocks and run on top of other wires.
 
 Marks at the input of a wire show the values that the compiler computes. The
 title of a mark, which browsers show under the pointer, has the details.

@@ -231,6 +231,25 @@ fn crowded_port_names_are_upright() {
     }
 }
 
+/// The texts of the block fit between the smaller names, and not between names
+/// of full size.
+#[test]
+fn texts_keep_clear_of_port_names_that_shrink() {
+    let world = World::new();
+    let names = |side: &str| -> String {
+        let input = |i| format!("input a_long_name_{i}_{side} from=\"b.x\" side={side}; ");
+        (0..4).map(input).collect()
+    };
+    let (top, bottom) = (names("top"), names("bottom"));
+    let nodes = format!("block b module=gain5 {{ at 0 0; size 160 90; {top}{bottom}}}");
+    let svg = draw(&world, &graph(&nodes));
+    let shrunken = svg.lines().filter(|line| line.contains("rotate(-90"));
+    let shrunken = shrunken.filter(|line| !line.contains("font-size=\"9\""));
+    assert_eq!(shrunken.count(), 8, "{svg}");
+    // Texts beside a block have an outline.
+    assert!(!svg.contains("paint-order"), "{svg}");
+}
+
 #[test]
 fn an_empty_graph_has_a_drawing() {
     let world = World::new();
@@ -385,20 +404,72 @@ fn random_graphs_are_drawn_the_same_each_time() {
     }
 }
 
-/// The longest wire with bends beside which the router still searches a way.
-#[test]
-fn wires_with_long_ways_are_drawn() {
-    let world = World::new();
-    let bends: String = (0..250)
-        .map(|_| "via 100000 -100000; via -100000 100000; ".to_owned())
+/// Returns the points of the wire to an input, by the point of its arrowhead.
+fn wire_to<'a>(svg: &'a str, input: &str) -> &'a str {
+    let ends = |line: &&str| {
+        let (_, last) = line.rsplit_once(' ').expect("wire has two points");
+        last == input
+    };
+    let mut wires = svg.lines().filter_map(|line| {
+        let (points, _) = line.strip_prefix("<polyline points=\"")?.split_once('"')?;
+        Some(points)
+    });
+    wires.find(ends).expect("wire is drawn")
+}
+
+/// A block stands between the ends of the wire from `a` to `c`.
+const BLOCKED: &str = "block a module=time_diff_f { at 0 0; }
+block wall module=time_diff_f { at 200 -100; size 100 300; }
+block c module=sin_f { at 400 0; input in from=\"a.out\"; }
+";
+
+/// Returns whether a wire has no part in the block `wall`.
+fn is_around_the_wall(wire: &str) -> bool {
+    let points: Vec<[f32; 2]> = wire
+        .split(' ')
+        .map(|point| {
+            let (x, y) = point.split_once(',').expect("point has two numbers");
+            [x, y].map(|n| n.parse().expect("number"))
+        })
         .collect();
-    for more in ["", "via 100000 100000; "] {
+    points.windows(2).all(|ends| {
+        let is_beside = |axis: usize, min: f32, max: f32| {
+            let [a, b] = [ends[0][axis], ends[1][axis]];
+            a.max(b) <= min || a.min(b) >= max
+        };
+        is_beside(0, 200.0, 300.0) || is_beside(1, -100.0, 200.0)
+    })
+}
+
+#[test]
+fn wires_avoid_blocks_beside_distant_nodes() {
+    let world = World::new();
+    for place in ["2147483000 -2147483000", "-2147483000 0", "100000000 5"] {
+        let far = format!("{BLOCKED}block far module=sin_f {{ at {place}; }}");
+        let svg = draw(&world, &graph(&far));
+        assert!(is_around_the_wall(wire_to(&svg, "396.1,20")), "{svg}");
+    }
+}
+
+/// From 101 bends of a wire on, the other wires have simple shapes.
+#[test]
+fn wires_with_many_bends_are_drawn() {
+    let world = World::new();
+    let way = |bends: usize| {
+        let via: String = (0..bends)
+            .map(|i| format!("via {} {}; ", 500 + i.div_ceil(2) * 20, 400 + i / 2 * 20))
+            .collect();
         let nodes = format!(
-            "block a module=time_diff_f {{ at 0 0; }}
-block b module=sin_f {{ at 300 0; input in from=\"a.out\" {{ {bends}{more} }}; }}
-block c module=sin_f {{ at 300 100; input in from=\"a.out\"; }}"
+            "{BLOCKED}block d module=time_diff_f {{ at 0 300; }}
+block e module=sin_f {{ at 2000 1600; input in from=\"d.out\" {{ {via} }}; }}"
         );
         let svg = draw(&world, &graph(&nodes));
-        assert!(svg.matches("<polygon").count() == 2, "{svg}");
-    }
+        assert_eq!(svg.matches("<polygon").count(), 2, "{svg}");
+        wire_to(&svg, "396.1,20").to_owned()
+    };
+    assert!(is_around_the_wall(&way(100)));
+    assert_eq!(way(100), way(2));
+    // The simpler search passes the wall on its other side.
+    assert_ne!(way(101), way(100));
+    assert_eq!(way(5000), way(101));
 }

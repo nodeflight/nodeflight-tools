@@ -16,18 +16,19 @@
 
 //! SVG drawing of a graph.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui_flowgraph_geom::{
-    self as geom, Anchor, BlockBody, BlockOf, Diagram, MazeRouter, Point, PortRefOf, Rect, Route,
-    Router, Scene, Side, SimpleRouter, SvgStyle, Vec2, WireOf, escape_xml,
+    self as geom, Anchor, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Route, Router, Scene,
+    Side, SimpleRouter, SvgElements, SvgStyle, TextAlign, Vec2, WireOf, escape_xml, svg_port_names,
 };
 use nf_core::model::{Block, BlockKind, Named, Source};
 
 use crate::annotations::{Annotations, Mark, MarkKind};
-use crate::diagram::{GraphDiagram, Item, Node, NodeId, PortId, WireId, note_lines};
+use crate::diagram::{GraphDiagram, Item, Node, NodeId, note_lines};
 use crate::shape::Interface;
-use crate::text::{Align, FONT, Line, PortName, SMALL_FONT, number, port_names, upright};
+use crate::text::{FONT, Line, SMALL_FONT, number};
 
 /// Outline and fill of the blocks of a schedule. The schedules of a graph take
 /// them in the order of the file, and start again after the last one.
@@ -61,10 +62,13 @@ const RATE: Vec2 = Vec2::new(5.0, 5.0);
 const SAMPLE: Vec2 = Vec2::new(18.0, 12.0);
 const ROW: f32 = 18.0;
 
-/// Largest distance of a node or a bend from the origin on each axis, and
-/// number of bends of a wire, for a route around the blocks.
-const MAX_DISTANCE: f32 = 100_000.0;
-const MAX_BENDS: usize = 500;
+/// Largest number of bends of a wire for the search of [`MazeRouter`]. With more,
+/// all automatic wires have the shapes of [`SimpleRouter`].
+///
+/// The search for a wire has a grid with lines through the corners of the other
+/// wires from its output. Two automatic wires beside one of 500 bends take
+/// 1.5 s and 1 GB of memory, and beside one of 2000 bends 26 s and 18 GB.
+const MAX_BENDS: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Colour {
@@ -80,63 +84,33 @@ impl Colour {
 
 /// Returns an SVG document of a graph. Equal input gives equal output.
 ///
-/// Wires without bends are routed automatically, around the blocks unless the
-/// graph is larger than any that a person draws. A wire whose source or input
-/// has no port is left out. `annotations` adds the marks of the wires and the
-/// rates of the schedules.
+/// Wires without bends are routed automatically around the blocks. In a graph
+/// with a wire of more than 100 bends they have simple shapes, which can cross
+/// blocks. A wire whose source or input has no port is left out. `annotations`
+/// adds the marks of the wires and the rates of the schedules.
 pub fn render_svg(diagram: &GraphDiagram<'_>, annotations: &Annotations) -> String {
-    let drawing = Drawing(diagram);
-    let scene = Scene::new(&drawing);
     let nodes = diagram.nodes().iter().map(|node| (node.id, node));
     let style = Style {
         diagram,
+        annotations,
         nodes: nodes.collect(),
     };
-    let router: &dyn Router = if is_searchable(&scene) {
+    let scene = Scene::new(diagram);
+    let mut wires = scene.wires().iter();
+    let router: &dyn Router = if wires.all(is_searchable) {
         &MazeRouter::default()
     } else {
         &SimpleRouter::default()
     };
-    let document = geom::render_svg(&scene, router, &style);
-
-    let mut overlay = Overlay::default();
-    for (block, node) in scene.blocks().iter().zip(diagram.nodes()) {
-        for text in Texts::new(block, node).beside {
-            overlay.text(&text, HALO);
-        }
-    }
-    let mut kinds = Vec::new();
-    for wire in scene.wires() {
-        let (Ok(_), Ok(input)) = (scene.anchor(&wire.source), scene.anchor(&wire.target)) else {
-            continue;
-        };
-        let (NodeId::Block(block), geom::Endpoint { port, .. }) = (wire.target.block, wire.target)
-        else {
-            continue;
-        };
-        let marks: Vec<&Mark> = annotations.marks(block, port.name()).collect();
-        overlay.marks(input, &marks);
-        kinds.extend(marks.iter().map(|mark| mark.kind));
-    }
-    kinds.sort_unstable();
-    kinds.dedup();
-    finish(document, overlay, &legend(diagram, annotations, &kinds))
+    geom::render_svg(&scene, router, &style)
 }
 
-/// Returns whether [`MazeRouter`] takes a diagram. It adds up the lengths of the
-/// wires of an output in an integer, which overflows from 2^28 units on.
-fn is_searchable(scene: &Scene<'_, Drawing<'_, '_>>) -> bool {
-    let is_near = |point: Point| point.x.abs().max(point.y.abs()) <= MAX_DISTANCE;
-    let mut blocks = scene.blocks().iter();
-    let mut wires = scene.wires().iter();
-    blocks.all(|block| is_near(block.rect.min()) && is_near(block.rect.max()))
-        && wires.all(|wire| match &wire.route {
-            Route::Automatic => true,
-            Route::Manual(bends) => {
-                let points = bends.points();
-                points.len() <= MAX_BENDS && points.iter().copied().all(is_near)
-            }
-        })
+/// Returns whether a search beside a wire stays within its limits.
+fn is_searchable(wire: &WireOf<'_, GraphDiagram<'_>>) -> bool {
+    match &wire.route {
+        Route::Automatic => true,
+        Route::Manual(bends) => bends.points().len() <= MAX_BENDS,
+    }
 }
 
 /// Entry of the legend.
@@ -145,76 +119,15 @@ enum Sample {
     Mark(MarkKind),
 }
 
-/// Lists the schedules that colour a block, then the kinds of marks.
-fn legend(
-    diagram: &GraphDiagram<'_>,
-    annotations: &Annotations,
-    kinds: &[MarkKind],
-) -> Vec<Sample> {
-    let nodes = diagram.nodes().iter();
-    let used = nodes.filter_map(|node| match node.item {
-        Item::Block(block, interface) => interface.schedule(block),
-        Item::Note(_) | Item::Inport | Item::Outport => None,
-    });
-    let used: BTreeSet<&str> = used.collect();
-    let schedules = diagram.graph().schedules.iter().enumerate();
-    let schedules = schedules.filter(|(_, schedule)| used.contains(schedule.name()));
-    let schedules = schedules.map(|(index, schedule)| {
-        let name = schedule.name();
-        let text = match annotations.rate(name) {
-            Some(rate) => format!("{name}, {rate} Hz"),
-            None => name.to_owned(),
-        };
-        Sample::Schedule(PALETTE[index % PALETTE.len()], text)
-    });
-    let marks = kinds.iter().copied().map(Sample::Mark);
-    schedules.chain(marks).collect()
-}
-
-/// Diagram for the export of the widget, which writes every port name level. It
-/// has no name for a port whose name the drawing writes upright.
-struct Drawing<'d, 'a>(&'d GraphDiagram<'a>);
-
-impl<'a> Diagram for Drawing<'_, 'a> {
-    type BlockId = NodeId<'a>;
-    type PortId = PortId<'a>;
-    type WireId = WireId<'a>;
-    type PortType = ();
-
-    fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
-        self.0.blocks().map(|mut block| {
-            let names = port_names(&block);
-            for (port, name) in block.ports.iter_mut().zip(names) {
-                if let PortName::Upright(_) = name {
-                    port.name = "".into();
-                }
-            }
-            block
-        })
-    }
-
-    fn wires(&self) -> impl Iterator<Item = WireOf<'_, Self>> {
-        self.0.wires()
-    }
-
-    fn can_connect(
-        &self,
-        source: PortRefOf<'_, Self>,
-        target: PortRefOf<'_, Self>,
-        replaced: Option<&Self::WireId>,
-    ) -> bool {
-        self.0.can_connect(source, target, replaced)
-    }
-}
-
-/// Appearance of the nodes in the export of the widget.
+/// Appearance of a graph in the export of the widget.
 struct Style<'d, 'a> {
     diagram: &'d GraphDiagram<'a>,
+    annotations: &'d Annotations,
     nodes: BTreeMap<NodeId<'a>, &'d Node<'a>>,
 }
 
-impl<'a> SvgStyle<Drawing<'_, 'a>> for Style<'_, 'a> {
-    fn block(&self, block: &BlockOf<'_, Drawing<'_, 'a>>) -> BlockBody {
+impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
+    fn block(&self, block: &BlockOf<'_, GraphDiagram<'a>>) -> BlockBody {
         let Some(node) = self.nodes.get(&block.id) else {
             return BlockBody::Rectangle;
         };
@@ -245,28 +158,93 @@ impl<'a> SvgStyle<Drawing<'_, 'a>> for Style<'_, 'a> {
         };
         let texts = Texts::new(block, node).inside.into_iter();
         elements.extend(texts.map(|text| text.line.element(text.position, text.align, attributes)));
-        if let Item::Block(..) = node.item {
-            for (port, name) in block.ports.iter().zip(port_names(block)) {
-                if let PortName::Upright(place) = name {
-                    elements.push(upright(place, port.id.name()));
-                }
-            }
-        }
         BlockBody::Custom(elements.join("\n"))
     }
 
     fn font_size(&self) -> f32 {
         FONT
     }
+
+    fn decorate_wire(
+        &self,
+        wire: &WireOf<'_, GraphDiagram<'a>>,
+        path: &Path,
+    ) -> Option<SvgElements> {
+        let mut drawing = Drawing::default();
+        drawing.marks(path.target(), &self.marks(wire));
+        drawing.finish()
+    }
+
+    fn overlay(&self, scene: &Scene<'_, GraphDiagram<'a>>, content: Rect) -> Option<SvgElements> {
+        let mut drawing = Drawing::default();
+        for (block, node) in scene.blocks().iter().zip(self.diagram.nodes()) {
+            for text in Texts::new(block, node).beside {
+                drawing.text(&text, HALO);
+            }
+        }
+        let bounds = drawing
+            .bounds
+            .map_or(content, |bounds| bounds.union(&content));
+        let start = Point::new(bounds.min().x, bounds.max().y + ROW);
+        drawing.legend(&self.legend(scene), start);
+        drawing.finish()
+    }
+
+    fn background(&self) -> Option<Cow<'static, str>> {
+        Some("#ffffff".into())
+    }
 }
 
-impl Style<'_, '_> {
+impl<'a> Style<'_, 'a> {
     fn colour(&self, schedule: Option<&str>) -> Colour {
         let schedules = &self.diagram.graph().schedules;
         let index = schedules
             .iter()
             .position(|own| Some(own.name()) == schedule);
         index.map_or(NEUTRAL, |index| PALETTE[index % PALETTE.len()])
+    }
+
+    /// Returns the marks of a wire, sorted by kind.
+    fn marks(&self, wire: &WireOf<'_, GraphDiagram<'a>>) -> Vec<&Mark> {
+        match wire.target.block {
+            NodeId::Block(block) => {
+                let marks = self.annotations.marks(block, wire.target.port.name());
+                marks.collect()
+            }
+            NodeId::Note(_) | NodeId::Inport(_) | NodeId::Outport(_) => Vec::new(),
+        }
+    }
+
+    /// Lists the schedules that colour a block, then the kinds of marks on the
+    /// wires.
+    fn legend(&self, scene: &Scene<'_, GraphDiagram<'a>>) -> Vec<Sample> {
+        let nodes = self.diagram.nodes().iter();
+        let used = nodes.filter_map(|node| match node.item {
+            Item::Block(block, interface) => interface.schedule(block),
+            Item::Note(_) | Item::Inport | Item::Outport => None,
+        });
+        let used: BTreeSet<&str> = used.collect();
+        let schedules = self.diagram.graph().schedules.iter();
+        let schedules = schedules
+            .map(Named::name)
+            .filter(|name| used.contains(name));
+        let schedules = schedules.map(|name| {
+            let text = match self.annotations.rate(name) {
+                Some(rate) => format!("{name}, {rate} Hz"),
+                None => name.to_owned(),
+            };
+            Sample::Schedule(self.colour(Some(name)), text)
+        });
+        // A wire without a port at an end is not drawn.
+        let wires = scene.wires().iter().filter(|wire| {
+            let mut ends = [&wire.source, &wire.target].into_iter();
+            ends.all(|end| scene.anchor(end).is_ok())
+        });
+        let marks = wires.flat_map(|wire| self.marks(wire));
+        let kinds: BTreeSet<MarkKind> = marks.map(|mark| mark.kind).collect();
+        schedules
+            .chain(kinds.into_iter().map(Sample::Mark))
+            .collect()
     }
 }
 
@@ -312,7 +290,7 @@ fn rectangle(rect: Rect, colour: Colour, attributes: &str, title: &str) -> Strin
 struct Text {
     line: Line,
     position: Point,
-    align: Align,
+    align: TextAlign,
 }
 
 /// Texts of a node, apart from the names of its ports.
@@ -327,7 +305,7 @@ impl Texts {
         let rect = block.rect;
         match node.item {
             Item::Note(note) => Self {
-                inside: stack(note_lines(note), rect.min(), Align::Start),
+                inside: stack(note_lines(note), rect.min(), TextAlign::Start),
                 beside: Vec::new(),
             },
             Item::Inport => Self::of_port(rect, &block.name, Side::Left),
@@ -353,9 +331,9 @@ impl Texts {
         let center = rect.center();
         let is_inside = line.width() + 2.0 * GAP <= rect.size().x;
         let (x, align) = match side {
-            _ if is_inside => (center.x, Align::Middle),
-            Side::Left => (rect.min().x - GAP, Align::End),
-            _ => (rect.max().x + GAP, Align::Start),
+            _ if is_inside => (center.x, TextAlign::Middle),
+            Side::Left => (rect.min().x - GAP, TextAlign::End),
+            _ => (rect.max().x + GAP, TextAlign::Start),
         };
         let position = Point::new(x, center.y);
         let texts = vec![Text {
@@ -405,10 +383,11 @@ fn lines(block: &Block) -> Vec<Line> {
 fn stack_inside(block: &BlockOf<'_, GraphDiagram<'_>>, lines: &[Line]) -> Option<Vec<Text>> {
     let height: f32 = lines.iter().map(Line::height).sum();
     let (inner, center) = (block.rect.expanded(-1.0), block.rect.center());
-    let names = port_names(block);
+    // The export draws the port names at these places.
+    let names = svg_port_names(block, FONT);
     let is_free = |text: &Text| {
         let place = text.line.place(text.position, text.align);
-        inner.contains_rect(&place) && !names.iter().any(|name| name.place().overlaps(&place))
+        inner.contains_rect(&place) && !names.iter().any(|name| name.place.rect().overlaps(&place))
     };
     let tops = [
         center.y - height / 2.0,
@@ -417,12 +396,12 @@ fn stack_inside(block: &BlockOf<'_, GraphDiagram<'_>>, lines: &[Line]) -> Option
     ];
     let mut stacks = tops
         .into_iter()
-        .map(|top| stack(lines.to_vec(), Point::new(center.x, top), Align::Middle));
+        .map(|top| stack(lines.to_vec(), Point::new(center.x, top), TextAlign::Middle));
     stacks.find(|texts| texts.iter().all(is_free))
 }
 
 /// Places lines below each other, from `start` down.
-fn stack(lines: Vec<Line>, start: Point, align: Align) -> Vec<Text> {
+fn stack(lines: Vec<Line>, start: Point, align: TextAlign) -> Vec<Text> {
     let mut top = start.y;
     let texts = lines.into_iter().map(|line| {
         let height = line.height();
@@ -444,26 +423,37 @@ fn stack_beside(block: &BlockOf<'_, GraphDiagram<'_>>, lines: Vec<Line>) -> Vec<
     let height: f32 = lines.iter().map(Line::height).sum();
     let mut sides = [Side::Bottom, Side::Top, Side::Right, Side::Left].into_iter();
     let (start, align) = match sides.find(|side| !block.has_port_on(*side)) {
-        Some(Side::Bottom) => (Point::new(center.x, max.y + GAP), Align::Middle),
-        Some(Side::Top) => (Point::new(center.x, min.y - GAP - height), Align::Middle),
+        Some(Side::Bottom) => (Point::new(center.x, max.y + GAP), TextAlign::Middle),
+        Some(Side::Top) => (
+            Point::new(center.x, min.y - GAP - height),
+            TextAlign::Middle,
+        ),
         Some(Side::Right) => (
             Point::new(max.x + GAP, center.y - height / 2.0),
-            Align::Start,
+            TextAlign::Start,
         ),
-        Some(Side::Left) => (Point::new(min.x - GAP, center.y - height / 2.0), Align::End),
-        None => (Point::new(center.x, max.y + ARROW), Align::Middle),
+        Some(Side::Left) => (
+            Point::new(min.x - GAP, center.y - height / 2.0),
+            TextAlign::End,
+        ),
+        None => (Point::new(center.x, max.y + ARROW), TextAlign::Middle),
     };
     stack(lines, start, align)
 }
 
-/// Elements above the wires.
+/// Elements with the area that they cover.
 #[derive(Default)]
-struct Overlay {
+struct Drawing {
     elements: Vec<String>,
     bounds: Option<Rect>,
 }
 
-impl Overlay {
+impl Drawing {
+    fn finish(self) -> Option<SvgElements> {
+        let elements = self.elements.join("\n");
+        self.bounds.map(|bounds| SvgElements { elements, bounds })
+    }
+
     fn include(&mut self, rect: Rect) {
         self.bounds = Some(self.bounds.map_or(rect, |bounds| bounds.union(&rect)));
     }
@@ -546,7 +536,7 @@ impl Overlay {
             let text = Text {
                 line: Line::new(text, SMALL_FONT),
                 position: Point::new(rect.max().x + GAP, rect.center().y),
-                align: Align::Start,
+                align: TextAlign::Start,
             };
             self.text(&text, "");
         }
@@ -558,53 +548,4 @@ fn half(kind: MarkKind) -> Vec2 {
         MarkKind::Delay => DELAY,
         MarkKind::Rate => RATE,
     }
-}
-
-/// Adds the overlay, the legend and a background to a document of the widget,
-/// and extends its view to them. The export of the widget has no place for
-/// elements that belong to no block.
-fn finish(document: String, mut overlay: Overlay, samples: &[Sample]) -> String {
-    let Some((view, body)) = parts(&document) else {
-        return document;
-    };
-    // The margin of the view is the font size.
-    let mut bounds = view.expanded(-FONT);
-    if let Some(added) = overlay.bounds {
-        bounds = bounds.union(&added);
-    }
-    if !samples.is_empty() {
-        let start = Point::new(bounds.min().x, bounds.max().y + ROW);
-        overlay.legend(samples, start);
-        if let Some(added) = overlay.bounds {
-            bounds = bounds.union(&added);
-        }
-    }
-    let view = bounds.expanded(FONT);
-    let [x, y] = [view.min().x, view.min().y].map(number);
-    let [width, height] = [view.size().x, view.size().y].map(number);
-    let overlay = overlay
-        .elements
-        .iter()
-        .map(|element| format!("{element}\n"));
-    let overlay: String = overlay.collect();
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {width} {height}" width="{width}" height="{height}" font-family="sans-serif">
-<rect x="{x}" y="{y}" width="{width}" height="{height}" fill="#ffffff"/>
-{body}{overlay}</svg>
-"##
-    )
-}
-
-/// Splits a document of the widget into its view and its elements.
-fn parts(document: &str) -> Option<(Rect, &str)> {
-    let (head, rest) = document.split_once('\n')?;
-    let body = rest.strip_suffix("</svg>\n")?;
-    let (_, view) = head.split_once("viewBox=\"")?;
-    let (view, _) = view.split_once('"')?;
-    let numbers: Result<Vec<f32>, _> = view.split(' ').map(str::parse).collect();
-    let &[x, y, width, height] = numbers.ok()?.as_slice() else {
-        return None;
-    };
-    let rect = Rect::from_min_size(Point::new(x, y), Vec2::new(width, height));
-    Some((rect, body))
 }
