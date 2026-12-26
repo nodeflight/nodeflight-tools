@@ -48,10 +48,16 @@ pub struct ItemNames {
 
 impl ItemNames {
     pub fn new(content: &Content<'_>, catalog: &Export) -> Self {
-        fn given<'a>(items: impl Iterator<Item = &'a Item<String>>) -> Vec<Name> {
+        // The compiler reports a name of the netlist that `/int` defines too.
+        // A name that the import makes up does not cause that error.
+        fn given<'a>(
+            items: impl Iterator<Item = &'a Item<String>>,
+            internal: BTreeSet<String>,
+        ) -> Vec<Name> {
             let items: Vec<_> = items.map(|item| Wanted::Given(&item.value)).collect();
-            names::assign(&items, BTreeSet::new())
+            names::assign(&items, BTreeSet::new(), internal)
         }
+        let internal = Internal::new(catalog);
         let suggested: Vec<String> = content
             .blocks
             .iter()
@@ -70,11 +76,14 @@ impl ItemNames {
             .map(|p| Wanted::Given(&p.tag.value));
         let tags: Vec<_> = tags.collect();
         Self {
-            schedules: given(content.schedules.iter().map(|s| &s.name)),
-            params: given(content.params.iter().map(|p| &p.name)),
+            schedules: given(
+                content.schedules.iter().map(|s| &s.name),
+                internal.schedules,
+            ),
+            params: given(content.params.iter().map(|p| &p.name), internal.params),
             // A tag of the project replaces the one of the board.
-            peripherals: names::assign(&tags, board_tags(content)),
-            blocks: names::assign(&blocks, internal_blocks(catalog)),
+            peripherals: names::assign(&tags, board_tags(content), BTreeSet::new()),
+            blocks: names::assign(&blocks, internal.blocks, BTreeSet::new()),
         }
     }
 
@@ -118,21 +127,31 @@ fn suggestion(block: &super::read::Block<'_>, content: &Content<'_>) -> String {
     }
 }
 
-/// Returns the names of the blocks that the load of `/int` defines.
-fn internal_blocks(catalog: &Export) -> BTreeSet<String> {
-    let mut blocks = BTreeSet::new();
-    for (_, file) in catalog.loaded_netlists() {
-        let netlist = Netlist::parse(file.bytes.clone());
-        blocks.extend(
-            netlist
-                .statements()
-                .filter_map(|line| match line.instruction() {
-                    Ok(Instruction::Mod { name, .. }) => name.map(|name| name.value.clone()),
-                    _ => None,
-                }),
-        );
+/// Names that the load of `/int` defines.
+#[derive(Default)]
+struct Internal {
+    schedules: BTreeSet<String>,
+    params: BTreeSet<String>,
+    blocks: BTreeSet<String>,
+}
+
+impl Internal {
+    fn new(catalog: &Export) -> Self {
+        let mut internal = Self::default();
+        for (_, file) in catalog.loaded_netlists() {
+            let netlist = Netlist::parse(file.bytes.clone());
+            for line in netlist.statements() {
+                let (names, name) = match line.instruction() {
+                    Ok(Instruction::Sch { name, .. }) => (&mut internal.schedules, Some(name)),
+                    Ok(Instruction::Var { name, .. }) => (&mut internal.params, Some(name)),
+                    Ok(Instruction::Mod { name, .. }) => (&mut internal.blocks, name),
+                    _ => continue,
+                };
+                names.extend(name.map(|name| name.value.clone()));
+            }
+        }
+        internal
     }
-    blocks
 }
 
 /// Returns the project file.

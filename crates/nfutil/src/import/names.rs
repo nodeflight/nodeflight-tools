@@ -33,8 +33,13 @@ pub enum Wanted<'a> {
 ///
 /// Every given name that is valid and free stays. The other names are changed,
 /// in the order of the items: a character that an identifier cannot have
-/// becomes `_`, and a number makes the name unique.
-pub fn assign(items: &[Wanted<'_>], mut taken: BTreeSet<String>) -> Vec<Name> {
+/// becomes `_`, and a number makes the name unique. A changed name is none of
+/// `avoided`, which a given name can be.
+pub fn assign(
+    items: &[Wanted<'_>],
+    mut taken: BTreeSet<String>,
+    avoided: BTreeSet<String>,
+) -> Vec<Name> {
     let mut keep = |item: &Wanted<'_>| match item {
         Wanted::Given(text) => {
             Name::new(text).filter(|name| taken.insert(name.as_str().to_owned()))
@@ -42,6 +47,7 @@ pub fn assign(items: &[Wanted<'_>], mut taken: BTreeSet<String>) -> Vec<Name> {
         Wanted::Suggested(_) => None,
     };
     let kept: Vec<Option<Name>> = items.iter().map(&mut keep).collect();
+    taken.extend(avoided);
     let names = items.iter().zip(kept).map(|(item, kept)| {
         let (Wanted::Given(text) | Wanted::Suggested(text)) = item;
         kept.unwrap_or_else(|| free(text, &mut taken))
@@ -85,7 +91,7 @@ mod tests {
 
     fn names(items: &[Wanted<'_>], taken: &[&str]) -> Vec<String> {
         let taken: BTreeSet<_> = taken.iter().map(|name| (*name).to_owned()).collect();
-        let names = assign(items, taken);
+        let names = assign(items, taken, BTreeSet::new());
         names.iter().map(ToString::to_string).collect()
     }
 
@@ -104,6 +110,15 @@ mod tests {
             ["servo_3", "a_b_2", "servo", "a_b", "servo_4", "servo_5"]
         );
         assert_eq!(names(&[Given("ext")], &["ext"]), ["ext_2"]);
+    }
+
+    #[test]
+    fn changed_names_avoid_what_given_names_can_be() {
+        let avoided = BTreeSet::from(["a_b".to_owned(), "c".to_owned()]);
+        let items = [Given("a/b"), Given("c"), Given("c"), Suggested("a_b")];
+        let names = assign(&items, BTreeSet::new(), avoided);
+        let names: Vec<_> = names.iter().map(|name| name.as_str()).collect();
+        assert_eq!(names, ["a_b_2", "c", "c_2", "a_b_3"]);
     }
 
     #[test]

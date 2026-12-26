@@ -262,6 +262,129 @@ fn compiled_output_gives_an_equivalent_project() {
     assert_eq!(imported.len(), 5);
 }
 
+/// Copies the build of an example into the card of a test, and returns the
+/// path of its start file.
+fn card_of(setup: &Setup, example: &str) -> String {
+    let build = tree(&fixtures().join("examples").join(example).join("build"));
+    for (name, bytes) in build {
+        let content = String::from_utf8(bytes).expect("output is UTF-8");
+        setup.write(&format!("ext/nf/{name}"), &content);
+    }
+    text(&setup.root.join("ext/nf/main.nfnet")).to_owned()
+}
+
+/// Returns the lines of a stream without their order, with names of instances
+/// as the import writes them.
+fn flat_lines(stream: &str) -> Vec<String> {
+    let lines = stream.replace("gen/", "gen_").replace("lp/", "lp_");
+    let mut lines: Vec<_> = lines.lines().map(str::to_owned).collect();
+    lines.sort();
+    lines
+}
+
+#[test]
+fn output_with_instances_gives_a_flat_project() {
+    let setup = Setup::new("import-instances");
+    let main = card_of(&setup, "bench-lib");
+    let map = format!("/ext={}", text(&setup.root.join("ext")));
+    let (code, err) = setup.import(&main, &["--map", &map]);
+    let nf = text(&setup.root.join("ext/nf")).to_owned();
+    let expected: String = [
+        "bench_lib.nfnet:19:5: info: [name info]: Renamed block lp/err to lp_err",
+        "bench_lib.nfnet:21:5: info: [name info]: Renamed block lp/rate to lp_rate",
+        "bench_lib.nfnet:23:5: info: [name info]: Renamed block lp/int to lp_int",
+        "bench_lib.nfnet:30:5: info: [name info]: Renamed block gen/ph to gen_ph",
+        "bench_lib.nfnet:32:5: info: [name info]: Renamed block gen/sin to gen_sin",
+        "bench_lib.nfnet:34:5: info: [name info]: Renamed block gen/amp to gen_amp",
+        "bench_lib.nfnet:36:5: info: [name info]: Renamed block gen/add to gen_add",
+        "vars.nfnet:6:5: info: [name info]: Renamed param gen/amp to gen_amp",
+        "vars.nfnet:8:5: info: [name info]: Renamed param gen/offset to gen_offset",
+        "vars.nfnet:10:5: info: [name info]: Renamed param gen/omega to gen_omega",
+        "vars.nfnet:12:5: info: [name info]: Renamed param lp/gain to lp_gain",
+    ]
+    .iter()
+    .map(|line| format!("{nf}/{line}\n"))
+    .collect();
+    assert_eq!((code, err), (Some(0), expected));
+
+    // One graph and one stage: the instances are gone.
+    let files = tree(&setup.out());
+    let own: Vec<_> = files.keys().filter(|path| !path.contains('/')).collect();
+    let expected = [
+        "bench_lib.nfhw",
+        "bench_lib.nfproj",
+        "system.nfgraph",
+        "variables.nfvars",
+    ];
+    assert_eq!(own, expected);
+    assert!(!setup.output("system.nfgraph").contains("graph="));
+    assert!(!setup.output("bench_lib.nfproj").contains("stage "));
+
+    let build_of = |name: &str| {
+        let netlist = fs::read(setup.root.join("ext/nf").join(name)).expect("file is readable");
+        Netlist::parse(netlist).canonical_stream()
+    };
+    let source = ["vars.nfnet", "bench_lib.nfnet", "main.nfnet"].map(build_of);
+    let compiled = build(&setup.out().join("bench_lib.nfproj"));
+    assert_eq!(flat_lines(&stream(&compiled)), flat_lines(&source.concat()));
+}
+
+#[test]
+fn output_with_several_stages_is_refused() {
+    let setup = Setup {
+        root: scratch("import-stages"),
+    };
+    export_board(&setup.root.join("catalog"), "nucleo-f722ze", "stm32f722xe");
+    let main = card_of(&setup, "servo-wave");
+    let map = format!("/ext={}", text(&setup.root.join("ext")));
+    let (code, err) = setup.import(&main, &["--map", &map]);
+    assert_eq!(code, Some(1));
+    let expected = "error: [stage error]: Unsupported stage wave, blocks also in sensors\n";
+    assert!(err.ends_with(expected), "{err}");
+    assert!(!setup.out().exists());
+}
+
+#[test]
+fn a_changed_name_is_free() {
+    let setup = Setup::new("import-free");
+    // `test_kp` is a param of the boot file, `pace_a` a schedule of it.
+    let boot = setup.root.join("catalog/int/boot.nfnet");
+    let content = fs::read_to_string(&boot).expect("file is readable");
+    let schedule = "sch pace_a 1\nper bt tim5_ch1 pin_none dma_none\n\
+                    mod - sch_timer bt pace_a 100\nvar test_kp";
+    let content = content.replacen("var test_kp", schedule, 1);
+    fs::write(&boot, content).expect("file is written");
+    let (code, err) = setup.import_stage(
+        "sch pace/a 4\nper t tim4_ch1 pin_none dma_none\nmod - sch_timer t pace/a 1000\n\
+         var a/b float 2\nvar a_b float 3\nvar a_b_2 float 4\nvar test/kp float 5\n\
+         mod a/b mul_f pace/a @a/b @a_b\nmod a_b mul_f pace/a a/b.out @a_b_2\n\
+         mod x mul_f pace/a a_b.out @test/kp\nmod - print_f pace/a x.out 1\n",
+    );
+    let file = text(&setup.root.join("a.nfnet")).to_owned();
+    let expected: String = [
+        "2:5: info: [name info]: Renamed schedule pace/a to pace_a_2",
+        "5:5: info: [name info]: Renamed param a/b to a_b_3",
+        "8:5: info: [name info]: Renamed param test/kp to test_kp_2",
+        "9:5: info: [name info]: Renamed block a/b to a_b_2",
+    ]
+    .iter()
+    .map(|line| format!("{file}:{line}\n"))
+    .collect();
+    assert_eq!((code, err), (Some(0), expected));
+    let output = stream(&build(&setup.out().join("a.nfproj")));
+    for line in [
+        "var a_b float 3\n",
+        "var a_b_2 float 4\n",
+        "var a_b_3 float 2\n",
+        "var test_kp_2 float 5\n",
+        "mod a_b_2 mul_f pace_a_2 @a_b_3 @a_b\n",
+        "mod a_b mul_f pace_a_2 a_b_2.out @a_b_2\n",
+        "mod x mul_f pace_a_2 a_b.out @test_kp_2\n",
+    ] {
+        assert!(output.contains(line), "{line}{output}");
+    }
+}
+
 #[test]
 fn options_name_the_project() {
     let setup = Setup::new("import-name");

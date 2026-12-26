@@ -406,8 +406,9 @@ included file that is missing or not mapped is an error.
   include of `/int`. Its peripheral tags stay references to the board; a tag of
   the board is known only when the imported netlist includes that file, as
   `main.nfnet` of a card does. Other things that it defines cannot be used.
-- At most one stage has `sch` and `mod` lines. The `var` and `per` lines of the
-  other stages are joined with it.
+- At most one stage has `sch` and `mod` lines, so the output of a project with
+  several stages with blocks is refused. The `var` and `per` lines of the other
+  stages are joined with it.
 - Comments are dropped, also `#@` annotations.
 
 ### Names
@@ -418,7 +419,12 @@ bytes, other than `main` and `vars`.
 
 - A name that is not an identifier, or that is taken, is rewritten: each other
   character becomes `_`, and `_2`, `_3` and so on are appended until the name is
-  free. An info reports each change. Valid names have precedence.
+  free. An info reports each change. Valid names have precedence, and a
+  rewritten name is none that `/int` defines.
+- The names of the project are flat. The hierarchical names in the output of a
+  project with instances, such as `gen/amp`, become `gen_amp`, or `gen_amp_2`
+  where the netlist has a `gen_amp` of the same kind. The import does not
+  restore the graphs: the blocks of all instances are in `system.nfgraph`.
 - An instance without a name, `-`, gets the name `<schedule>_src` when it drives
   a schedule, else the name of its module, with a number where that is taken.
   These names are not reported.
