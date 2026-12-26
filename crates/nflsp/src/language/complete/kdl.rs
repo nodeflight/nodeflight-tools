@@ -1,0 +1,716 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Suggestions in project files and description files.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use nf_core::catalog::{ArgumentKind, Constant, Module, PeripheralFilter};
+use nf_core::format::{FileKind, Format};
+use nf_core::vocabulary::{self, ValueEntry};
+use nf_kdl::{Node, TokenKind};
+
+use super::netlist::default;
+use super::place::{OpenNode, Place, Slot};
+use super::{Completion, CompletionKind, Form, Suggestions, descriptions};
+use crate::language::catalog::CatalogSet;
+use crate::language::describe;
+use crate::language::document::Document;
+use crate::language::path;
+use crate::language::project::{ProjectView, first_text, text_of};
+use crate::language::snapshot::Snapshot;
+use crate::language::symbol::{BlockType, block_types};
+
+pub fn complete(
+    snapshot: &Snapshot,
+    document: &Document,
+    format: Format,
+    offset: usize,
+) -> Vec<Completion> {
+    let Some(place) = Place::find(document, offset) else {
+        return Vec::new();
+    };
+    let project = if format == Format::Project {
+        Some(snapshot.view(document.path()))
+    } else {
+        snapshot.projects_of(document.path()).first().cloned()
+    };
+    let context = Context {
+        snapshot,
+        document,
+        format,
+        place: &place,
+        project,
+        catalog: snapshot.catalog_of(document.path()),
+    };
+    let mut found = Suggestions::new(place.word, place.is_quoted);
+    match &place.slot {
+        Slot::NodeName => context.nodes(&mut found),
+        Slot::Entry => {
+            context.argument(&mut found);
+            // A key has no quotes.
+            if !place.is_quoted {
+                context.keys(&mut found);
+            }
+        }
+        Slot::Value { key } => context.value(key, &mut found),
+    }
+    found.items
+}
+
+struct Context<'a> {
+    snapshot: &'a Snapshot,
+    document: &'a Document,
+    format: Format,
+    place: &'a Place,
+    project: Option<Arc<ProjectView>>,
+    catalog: Option<Arc<CatalogSet>>,
+}
+
+/// Item of a graph file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Schedule,
+    Param,
+    Inport,
+    Outport,
+}
+
+impl Item {
+    fn node(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::Param => "param",
+            Self::Inport => "inport",
+            Self::Outport => "outport",
+        }
+    }
+}
+
+impl Context<'_> {
+    fn known(&self) -> Option<&nf_core::catalog::Catalog> {
+        self.catalog.as_ref()?.known()
+    }
+
+    /// Returns whether the format has its table in `descriptions`.
+    fn is_description(&self) -> bool {
+        use Format::{Board, Chip, Modules, Peripherals, Units};
+        matches!(self.format, Board | Chip | Modules | Peripherals | Units)
+    }
+
+    /// Returns the names of the top-level nodes `kind` of description files.
+    fn described(&self, format: Format, kind: &str) -> Vec<String> {
+        let documents = self
+            .catalog
+            .iter()
+            .flat_map(|catalog| catalog.of_format(format));
+        let nodes = documents.flat_map(|document| document.nodes());
+        let nodes = nodes.filter(|node| node.name().value.as_str() == kind);
+        nodes.filter_map(first_text).collect()
+    }
+
+    fn nodes(&self, found: &mut Suggestions) {
+        let parents = self.place.parents();
+        let node = self.place.node();
+        if parents.is_empty() && node.children.is_empty() {
+            let header = format!("{} version=1", self.format.node());
+            found.add(
+                Form::Plain,
+                CompletionKind::Keyword,
+                &header,
+                "format of the file",
+            );
+            return;
+        }
+        let types = || self.described(Format::Peripherals, "peripheral");
+        let entries: Vec<(String, bool)> = if self.is_description() {
+            descriptions::nodes(self.format, &parents, &types())
+        } else {
+            let entries = vocabulary::nodes(self.format, &parents).into_iter();
+            entries
+                .map(|entry| (entry.name.to_owned(), entry.is_repeated))
+                .collect()
+        };
+        let is_free = |(name, is_repeated): &(String, bool)| *is_repeated || !node.has_child(name);
+        for (name, _) in entries.iter().filter(|entry| is_free(entry)) {
+            found.add(Form::Plain, CompletionKind::Keyword, name, "node");
+        }
+        // The nodes below a peripheral of a family are its slots.
+        if let (Format::Chip, ["family", peripheral]) = (self.format, &parents[..]) {
+            for name in self.slots(peripheral) {
+                found.add(Form::Plain, CompletionKind::Keyword, &name, "slot");
+            }
+        }
+    }
+
+    fn slots(&self, peripheral: &str) -> Vec<String> {
+        let documents = self
+            .catalog
+            .iter()
+            .flat_map(|c| c.of_format(Format::Peripherals));
+        let mut nodes = documents.flat_map(|document| document.nodes());
+        let node = nodes.find(|node| first_text(node).as_deref() == Some(peripheral));
+        let slots = node.into_iter().flat_map(Node::children);
+        let slots = slots.filter(|slot| slot.name().value.as_str() == "arg");
+        slots.filter_map(first_text).collect()
+    }
+
+    /// Suggests the keys of properties that the node does not have.
+    fn keys(&self, found: &mut Suggestions) {
+        let node = self.place.node();
+        let parents = self.place.parents();
+        let mut add = |key: &str, detail: &str, doc: &str| {
+            if node.property(key).is_none() {
+                found.add_with(Form::Key, CompletionKind::Property, key, detail, doc);
+            }
+        };
+        if self.is_description() {
+            for (key, _) in descriptions::properties(self.format, &parents, node) {
+                add(key, "property", "");
+            }
+            return;
+        }
+        // The canonical form has the arguments before the properties.
+        let mut entries = vocabulary::nodes(self.format, &parents).into_iter();
+        let entry = entries.find(|entry| entry.name == node.name);
+        if entry.is_some_and(|e| !e.takes_list && node.arguments.len() < e.arguments.len()) {
+            return;
+        }
+        let value = |key: &str| node.property(key).map(str::to_owned);
+        for entry in vocabulary::properties(self.format, &parents, &node.name, value) {
+            add(entry.key, entry.value.kind, "");
+        }
+        match (self.format, &parents[..], node.name.as_str()) {
+            (Format::Graph, ["block"], "arg") => {
+                let units = self.known().and_then(|catalog| catalog.units());
+                for argument in self.module().into_iter().flat_map(|m| &m.arguments) {
+                    if !matches!(argument.kind, ArgumentKind::Link { .. }) {
+                        let detail = describe::argument_kind(&argument.kind, units);
+                        add(&argument.name, &detail, &argument.doc);
+                    }
+                }
+                for name in self.inner_names(Item::Schedule) {
+                    add(&name, "schedule", "");
+                }
+            }
+            (Format::Hardware, [], "peripheral") => {
+                let hardware = self.known().and_then(|catalog| catalog.hardware());
+                let instance = node.property("instance");
+                let instance = instance.and_then(|name| hardware?.instance(name));
+                for (slot, _) in instance.into_iter().flat_map(|i| i.slots()) {
+                    add(&slot.name, slot.kind.as_str(), &slot.doc);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Returns the block that contains the line.
+    fn block(&self) -> Option<&OpenNode> {
+        let nodes = &self.place.nodes;
+        nodes.iter().rev().skip(1).find(|node| node.name == "block")
+    }
+
+    /// Returns the module of the block that contains the line.
+    fn module(&self) -> Option<&Module> {
+        let module = self.block()?.property("module")?;
+        self.catalog.as_ref()?.module(module)
+    }
+
+    /// Returns the names of the items in the graph of the instance that
+    /// contains the line.
+    fn inner_names(&self, item: Item) -> Vec<String> {
+        let inner = || {
+            let reference = self.block()?.property("graph")?;
+            let path = self
+                .project
+                .as_ref()?
+                .graph(self.document.path(), reference)?;
+            self.snapshot.document(path).ok()
+        };
+        inner().map_or_else(Vec::new, |document| names(&document, item))
+    }
+
+    fn argument(&self, found: &mut Suggestions) {
+        let node = self.place.node();
+        let parents = self.place.parents();
+        let index = node.arguments.len();
+        let name = node.name.as_str();
+        match (self.format, &parents[..], name) {
+            (Format::Graph, ["block"], "input") if index == 0 => {
+                let units = self.known().and_then(|catalog| catalog.units());
+                let taken = |name: &str| {
+                    let block = self.block().map(|block| &block.children);
+                    let mut inputs = block.into_iter().flatten();
+                    inputs.any(|(kind, input)| kind == "input" && input == name)
+                };
+                for argument in self.module().into_iter().flat_map(|m| &m.arguments) {
+                    let is_link = matches!(argument.kind, ArgumentKind::Link { .. });
+                    if is_link && !taken(&argument.name) {
+                        let detail = describe::argument_kind(&argument.kind, units);
+                        let kind = CompletionKind::Property;
+                        found.add_with(Form::Bare, kind, &argument.name, &detail, &argument.doc);
+                    }
+                }
+                for name in self.inner_names(Item::Inport) {
+                    if !taken(&name) {
+                        found.add(Form::Bare, CompletionKind::Name, &name, "inport");
+                    }
+                }
+            }
+            (Format::Graph, ["block"], "param") if index == 0 => {
+                for name in self.inner_names(Item::Param) {
+                    found.add(Form::Bare, CompletionKind::Name, &name, "param");
+                }
+            }
+            (Format::Hardware, [], "peripheral") if index == 0 => self.unassigned(found),
+            (Format::Variables, [], "value") => self.variable(index, found),
+            (Format::Project, ["output", "stage"], "include") => {
+                let top = self
+                    .project
+                    .as_ref()
+                    .and_then(|project| project.top.clone());
+                let top = top.and_then(|path| self.snapshot.document(&path).ok());
+                for (block, _) in top.iter().flat_map(|top| block_types(top, None)) {
+                    if !node.arguments.contains(&block) {
+                        found.add(Form::Bare, CompletionKind::Name, &block, "block");
+                    }
+                }
+            }
+            (Format::Project, [], "top") if index == 0 => self.files(Format::Graph, found),
+            (Format::Project | Format::Library, [], "graph") if index == 1 => {
+                self.files(Format::Graph, found);
+            }
+            (Format::Project, [], "hardware") if index == 0 => self.files(Format::Hardware, found),
+            (Format::Project, [], "variables") if index == 0 => {
+                self.files(Format::Variables, found);
+            }
+            (Format::Project, ["ai"], "level" | "lock") if index == 0 => {
+                let own = self.project.iter().flat_map(|project| project.own_files());
+                let directory = path::parent(self.document.path()).unwrap_or("/");
+                for file in own {
+                    let file = path::relative(directory, file);
+                    found.add(Form::Quoted, CompletionKind::File, &file, "file");
+                }
+            }
+            (Format::Board, [], "target") if index == 0 => {
+                for target in self.targets() {
+                    found.add(Form::Quoted, CompletionKind::Hardware, &target, "target");
+                }
+            }
+            (Format::Chip, ["chip"], "with") => self.selection(found),
+            (Format::Chip, ["family", _], slot) if index == 0 => {
+                let kind = slot.split('_').next().unwrap_or_default();
+                for name in self.resources(&format!("{kind}_")) {
+                    found.add(Form::Bare, CompletionKind::Hardware, &name, kind);
+                }
+            }
+            _ => {}
+        }
+        if !self.is_description() {
+            let mut entries = vocabulary::nodes(self.format, &parents).into_iter();
+            let entry = entries.find(|entry| entry.name == name);
+            let kind = entry.as_ref().and_then(|entry| {
+                let last = entry.arguments.last().filter(|_| entry.takes_list);
+                entry.arguments.get(index).or(last)
+            });
+            if let Some(kind) = kind {
+                words(kind, found);
+            }
+        }
+    }
+
+    /// Returns the words of the file with a prefix that are no slots, sorted.
+    /// The nodes do not matter, since a brace without its pair hides them.
+    fn resources(&self, prefix: &str) -> BTreeSet<String> {
+        let types = self.described(Format::Peripherals, "peripheral");
+        let slots: BTreeSet<String> = types.iter().flat_map(|name| self.slots(name)).collect();
+        let tokens = self.document.tokens().iter();
+        let words = tokens.filter(|t| t.kind == TokenKind::Identifier && t.span != self.place.word);
+        let words = words.map(|token| self.document.slice(token.span));
+        let words = words.filter(|word| word.starts_with(prefix) && !slots.contains(*word));
+        words.map(str::to_owned).collect()
+    }
+
+    fn targets(&self) -> BTreeSet<String> {
+        let targets = self.catalog.iter().flat_map(|catalog| catalog.targets());
+        targets.cloned().collect()
+    }
+
+    /// Suggests the types and instances of a `with` node.
+    fn selection(&self, found: &mut Suggestions) {
+        let node = self.place.node();
+        let Some(kind) = node.arguments.first() else {
+            for name in ["pin", "dma"] {
+                found.add(Form::Bare, CompletionKind::Word, name, "resource");
+            }
+            for name in self.described(Format::Peripherals, "peripheral") {
+                found.add(
+                    Form::Bare,
+                    CompletionKind::Hardware,
+                    &name,
+                    "peripheral type",
+                );
+            }
+            return;
+        };
+        let nodes = self.document.nodes().iter();
+        let families = nodes.filter(|node| node.name().value.as_str() == "family");
+        for item in families.flat_map(Node::children) {
+            if item.name().value.as_str() == kind
+                && let Some(name) = first_text(item)
+                && !node.arguments[1..].contains(&name)
+                && node.property(&name).is_none()
+            {
+                if item.prop("variant").is_some() {
+                    found.add(Form::Key, CompletionKind::Hardware, &name, "variant");
+                } else {
+                    found.add(Form::Bare, CompletionKind::Hardware, &name, kind);
+                }
+            }
+        }
+    }
+
+    /// Suggests the peripherals that the graphs use and the file lacks.
+    fn unassigned(&self, found: &mut Suggestions) {
+        let Some(project) = &self.project else { return };
+        let known: BTreeSet<String> = self
+            .document
+            .nodes()
+            .iter()
+            .filter_map(first_text)
+            .collect();
+        for file in project.own_files() {
+            if FileKind::of_path(file) != Some(FileKind::Kdl(Format::Graph)) {
+                continue;
+            }
+            let Ok(document) = self.snapshot.document(file) else {
+                continue;
+            };
+            for block in document.nodes() {
+                let module = text_of(block, "module");
+                let module = module.and_then(|name| self.catalog.as_ref()?.module(&name));
+                let arguments = module.into_iter().flat_map(|module| &module.arguments);
+                for argument in arguments {
+                    let ArgumentKind::Peripheral { accepts, .. } = &argument.kind else {
+                        continue;
+                    };
+                    let mut lists = block.children().iter();
+                    let name = lists.find_map(|list| text_of(list, &argument.name));
+                    if let Some(name) = name.filter(|name| !known.contains(name)) {
+                        found.add(
+                            Form::Bare,
+                            CompletionKind::Name,
+                            &name,
+                            &accepts.to_string(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Suggests the params of a project, and the default of one.
+    fn variable(&self, index: usize, found: &mut Suggestions) {
+        let Some(project) = &self.project else { return };
+        let Some(top) = &project.top else { return };
+        let mut params = Vec::new();
+        self.params(project, top, "", 0, &mut params);
+        match index {
+            0 => {
+                for (name, default) in params {
+                    let detail = format!("default {default}");
+                    // The canonical form quotes the name of a param of an
+                    // instance only.
+                    found.add(Form::Bare, CompletionKind::Name, &name, &detail);
+                }
+            }
+            1 => {
+                let name = self.place.node().arguments.first();
+                let param = params.iter().find(|(param, _)| Some(param) == name);
+                if let Some((_, default)) = param {
+                    found.add(Form::Plain, CompletionKind::Word, default, "default");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Collects the params of a graph and of the instances in it that do not
+    /// take them from a param of the graph.
+    fn params(
+        &self,
+        project: &ProjectView,
+        graph: &str,
+        prefix: &str,
+        depth: usize,
+        params: &mut Vec<(String, String)>,
+    ) {
+        // Graphs with an error can contain each other.
+        const MAX_DEPTH: usize = 8;
+        let Ok(document) = self.snapshot.document(graph) else {
+            return;
+        };
+        for node in document.nodes() {
+            if node.name().value.as_str() == "param"
+                && let (Some(name), Some(default)) = (first_text(node), node.prop("default"))
+            {
+                params.push((format!("{prefix}{name}"), default.value.to_string()));
+            }
+        }
+        for (block, kind) in block_types(&document, Some(project)) {
+            if let BlockType::Graph(Some(inner)) = kind
+                && depth < MAX_DEPTH
+            {
+                let prefix = format!("{prefix}{block}/");
+                self.params(project, &inner, &prefix, depth + 1, params);
+            }
+        }
+    }
+
+    fn files(&self, format: Format, found: &mut Suggestions) {
+        let directory = path::parent(self.document.path()).unwrap_or("/");
+        for file in self.snapshot.neighbours(self.document.path()) {
+            if FileKind::of_path(&file) == Some(FileKind::Kdl(format)) {
+                // A library names the files below it only.
+                let relative = path::relative(directory, &file);
+                if self.format != Format::Library || !relative.starts_with("..") {
+                    found.add(Form::Quoted, CompletionKind::File, &relative, format.node());
+                }
+            }
+        }
+    }
+
+    fn value(&self, key: &str, found: &mut Suggestions) {
+        let node = self.place.node();
+        let parents = self.place.parents();
+        let name = node.name.as_str();
+        if self.is_description() {
+            let properties = descriptions::properties(self.format, &parents, node);
+            let property = properties.iter().find(|(name, _)| *name == key);
+            for word in property.into_iter().flat_map(|(_, words)| *words) {
+                found.add(Form::Plain, CompletionKind::Word, word, key);
+            }
+            match (self.format, name, key) {
+                (Format::Modules, _, "quantity") => self.quantities(found),
+                (Format::Chip, "chip", "family") => {
+                    let nodes = self.document.nodes().iter();
+                    let nodes = nodes.filter(|node| node.name().value.as_str() == "family");
+                    for name in nodes.filter_map(first_text) {
+                        found.add(Form::Bare, CompletionKind::Name, &name, "family");
+                    }
+                }
+                (Format::Chip, "with", instance) => self.variants(instance, found),
+                _ => {}
+            }
+            return;
+        }
+        let value = |key: &str| node.property(key).map(str::to_owned);
+        let entries = vocabulary::properties(self.format, &parents, name, value);
+        if let Some(entry) = entries.iter().find(|entry| entry.key == key) {
+            words(&entry.value, found);
+        }
+        match (self.format, name, key) {
+            (Format::Graph, "block", "module") => {
+                let modules = self.known().and_then(|catalog| catalog.modules());
+                for module in modules.into_iter().flat_map(|modules| modules.iter()) {
+                    let kind = CompletionKind::Module;
+                    found.add_with(Form::Bare, kind, &module.name, "module", &module.doc);
+                }
+            }
+            (Format::Graph, "block", "graph") => self.graphs(found),
+            (Format::Graph, _, "quantity") => self.quantities(found),
+            (Format::Graph, "input" | "outport", "from") => self.sources(found),
+            (Format::Graph, "input", "param") | (Format::Graph, "param", "from") => {
+                self.own_names(Item::Param, found);
+            }
+            (Format::Graph, "arg", key) => self.argument_value(key, found),
+            (Format::Hardware, "peripheral", key) => {
+                let hardware = self.known().and_then(|catalog| catalog.hardware());
+                let Some(hardware) = hardware else { return };
+                if key == "instance" {
+                    for (name, instance) in hardware.instances() {
+                        let peripheral = instance.peripheral_type();
+                        let kind = CompletionKind::Hardware;
+                        let (detail, doc) = (&peripheral.name, &peripheral.doc);
+                        found.add_with(Form::Bare, kind, name, detail, doc);
+                    }
+                    return;
+                }
+                let instance = node.property("instance").and_then(|i| hardware.instance(i));
+                let mut slots = instance.into_iter().flat_map(|instance| instance.slots());
+                if let Some((slot, resources)) = slots.find(|(slot, _)| slot.name == key) {
+                    for resource in resources {
+                        let (label, kind) = (resource.to_string(), CompletionKind::Hardware);
+                        found.add_with(Form::Bare, kind, &label, &slot.name, &slot.doc);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn variants(&self, instance: &str, found: &mut Suggestions) {
+        let nodes = self.document.nodes().iter().flat_map(Node::children);
+        let nodes = nodes.filter(|node| first_text(node).as_deref() == Some(instance));
+        for variant in nodes.filter_map(|node| text_of(node, "variant")) {
+            found.add(Form::Bare, CompletionKind::Word, &variant, "variant");
+        }
+    }
+
+    fn quantities(&self, found: &mut Suggestions) {
+        let units = self.known().and_then(|catalog| catalog.units());
+        for (name, unit) in units.into_iter().flat_map(|units| units.iter()) {
+            let kind = CompletionKind::Quantity;
+            found.add_with(Form::Quoted, kind, name, &unit.symbol, &unit.doc);
+        }
+        found.add(Form::Quoted, CompletionKind::Quantity, "1", "no quantity");
+    }
+
+    fn own_names(&self, item: Item, found: &mut Suggestions) {
+        for name in names(self.document, item) {
+            found.add(Form::Bare, CompletionKind::Name, &name, item.node());
+        }
+    }
+
+    fn graphs(&self, found: &mut Suggestions) {
+        let Some(project) = &self.project else { return };
+        let path = self.document.path();
+        let mut add = |name: &str, file: &str| {
+            // A graph cannot contain itself.
+            if file != path {
+                let detail = path::relative(&project.directory, file);
+                found.add(Form::Quoted, CompletionKind::File, name, &detail);
+            }
+        };
+        let mut libraries = project.libraries.values();
+        let own = project.own_files().any(|file| file == path);
+        let library = libraries.find(|l| l.graphs.values().any(|file| file == path));
+        let graphs = match library {
+            Some(library) if !own => &library.graphs,
+            _ => &project.graphs,
+        };
+        for (name, file) in graphs {
+            add(name, file);
+        }
+        for (name, library) in &project.libraries {
+            for (graph, file) in &library.graphs {
+                add(&format!("{name}/{graph}"), file);
+            }
+        }
+    }
+
+    /// Suggests what a wire can start from.
+    fn sources(&self, found: &mut Suggestions) {
+        let units = self.known().and_then(|catalog| catalog.units());
+        for name in names(self.document, Item::Inport) {
+            found.add(Form::Quoted, CompletionKind::Name, &name, "inport");
+        }
+        for (block, kind) in block_types(self.document, self.project.as_deref()) {
+            match kind {
+                BlockType::Module(module) => {
+                    let module = self.catalog.as_ref().and_then(|c| c.module(&module));
+                    for output in module.into_iter().flat_map(|module| &module.outputs) {
+                        let label = format!("{block}.{}", output.name);
+                        let detail = describe::output_kind(output, units);
+                        let kind = CompletionKind::Output;
+                        found.add_with(Form::Quoted, kind, &label, &detail, &output.doc);
+                    }
+                }
+                BlockType::Graph(graph) => {
+                    let graph = graph.and_then(|graph| self.snapshot.document(&graph).ok());
+                    for port in graph.iter().flat_map(|graph| names(graph, Item::Outport)) {
+                        let label = format!("{block}.{port}");
+                        found.add(Form::Quoted, CompletionKind::Output, &label, "outport");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Suggests the value of an argument of the block that contains the line.
+    fn argument_value(&self, key: &str, found: &mut Suggestions) {
+        let Some(module) = self.module() else {
+            self.own_names(Item::Schedule, found);
+            return;
+        };
+        let argument = module
+            .arguments
+            .iter()
+            .find(|argument| argument.name == key);
+        match argument.map(|argument| &argument.kind) {
+            Some(ArgumentKind::Schedule { .. }) => self.own_names(Item::Schedule, found),
+            Some(ArgumentKind::Peripheral { accepts, .. }) => self.peripherals(*accepts, found),
+            Some(ArgumentKind::Const(constant)) => {
+                let value = match constant {
+                    Constant::Bool { omission } => {
+                        for word in ["#true", "#false"] {
+                            found.add(Form::Plain, CompletionKind::Word, word, "bool");
+                        }
+                        default(omission).map(|value| format!("#{value}"))
+                    }
+                    Constant::Float { omission, .. } => default(omission),
+                    Constant::Int { omission, .. } => default(omission),
+                };
+                if let Some(value) = value {
+                    found.add(Form::Plain, CompletionKind::Word, &value, "default");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Suggests the peripherals of the hardware file with an interface.
+    fn peripherals(&self, accepts: PeripheralFilter, found: &mut Suggestions) {
+        let file = self
+            .project
+            .as_ref()
+            .and_then(|project| project.hardware.clone());
+        let Some(document) = file.and_then(|file| self.snapshot.document(&file).ok()) else {
+            return;
+        };
+        let hardware = self.known().and_then(|catalog| catalog.hardware());
+        for node in document.nodes() {
+            let (Some(name), Some(instance)) = (first_text(node), text_of(node, "instance")) else {
+                continue;
+            };
+            let known = hardware.and_then(|hardware| hardware.instance(&instance));
+            if known.is_none_or(|i| accepts.accepts(i.peripheral_type().interface)) {
+                found.add(Form::Bare, CompletionKind::Hardware, &name, &instance);
+            }
+        }
+    }
+}
+
+/// Returns the names of the items of one kind of a graph file.
+fn names(document: &Document, item: Item) -> Vec<String> {
+    let nodes = document.nodes().iter();
+    let nodes = nodes.filter(|node| node.name().value.as_str() == item.node());
+    nodes.filter_map(first_text).collect()
+}
+
+/// Suggests the words of a keyword.
+fn words(entry: &ValueEntry, found: &mut Suggestions) {
+    let form = if entry.is_quoted {
+        Form::Quoted
+    } else {
+        Form::Bare
+    };
+    for word in &entry.words {
+        found.add(form, CompletionKind::Word, word, entry.kind);
+    }
+}

@@ -1,0 +1,396 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Completion, also in text with errors.
+
+mod common;
+
+use common::{example, firmware, flat, opened, text};
+use nflsp::language::complete::{Completion, complete};
+use nflsp::language::diagnostics::check;
+use nflsp::language::edit::apply;
+use nflsp::language::storage::Memory;
+
+fn items(memory: &Memory, path: &str, from: &str, to: &str) -> Vec<Completion> {
+    let (state, cursor) = opened(memory, path, from, to);
+    complete(&state, path, cursor)
+}
+
+fn labels(items: &[Completion]) -> Vec<&str> {
+    items.iter().map(|item| item.label.as_str()).collect()
+}
+
+/// Checks that the labels are exactly the expected ones, in any order.
+fn assert_labels(memory: &Memory, path: &str, from: &str, to: &str, expected: &[&str]) {
+    let found = items(memory, path, from, to);
+    let mut found = labels(&found);
+    let mut expected = expected.to_vec();
+    found.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(found, expected, "{to}");
+}
+
+/// Checks that the labels contain the expected ones.
+fn assert_has(memory: &Memory, path: &str, from: &str, to: &str, expected: &[&str]) {
+    let found = items(memory, path, from, to);
+    for label in expected {
+        assert!(
+            labels(&found).contains(label),
+            "{to}: {label} in {:?}",
+            labels(&found)
+        );
+    }
+}
+
+#[test]
+fn a_graph_suggests_names_of_every_kind() {
+    let memory = flat();
+    let path = "/w/top.nfgraph";
+    let last = "arg count=3; }\n";
+    let more = |text: &str| format!("{last}{text}");
+    for (text, expected) in [
+        (
+            "|",
+            &[
+                "schedule", "param", "inport", "outport", "block", "note", "doc",
+            ][..],
+        ),
+        (
+            "block a module=gain {\n  |",
+            &["at", "size", "doc", "arg", "param", "input"],
+        ),
+        (
+            "block a module=gain { at 0 0; |",
+            &["size", "doc", "arg", "param", "input"],
+        ),
+        ("block a module=gain { arg |", &["s"]),
+        ("block a module=gain { arg s=|", &["fast"]),
+        ("block a module=gain { input |", &["in", "k"]),
+        (
+            "block a module=gain { input in from=\"time.t\"; input |",
+            &["k"],
+        ),
+        ("block a module=gain { input in |", &["from", "param"]),
+        (
+            "block a module=gain { input in from=|",
+            &["a.out", "time.t", "scaled.out", "const.high"],
+        ),
+        (
+            "block a module=gain { input in from=\"sc|\"; }",
+            &["a.out", "time.t", "scaled.out", "const.high"],
+        ),
+        (
+            "block a module=gain { input in from=\"sc|\n",
+            &["a.out", "time.t", "scaled.out", "const.high"],
+        ),
+        ("block a module=gain { input in param=|", &["level"]),
+        ("block a module=send { arg port=|", &["ser"]),
+        ("block a module=every { arg flag=|", &["#true", "#false"]),
+        ("block a module=every { arg real=|", &["0.5"]),
+        ("block a |", &["module", "graph"]),
+        ("param a type=|", &["float", "int", "bool"]),
+        ("param a type=bool |", &["default"]),
+        ("param a quantity=|", &["angle", "time", "1"]),
+        (
+            "block a { at 0 0 orient=|",
+            &["right", "left", "up", "down"],
+        ),
+        ("// |", &[]),
+    ] {
+        assert_labels(&memory, path, last, &more(text), expected);
+    }
+    assert_has(
+        &memory,
+        path,
+        last,
+        &more("block a module=|"),
+        &["gain", "clock", "every"],
+    );
+    assert_has(&memory, path, last, &more("block a module=ga|"), &["gain"]);
+    assert_has(
+        &memory,
+        path,
+        "module=gain",
+        "module=g|ain",
+        &["gain", "clock"],
+    );
+}
+
+#[test]
+fn suggestions_replace_the_word_and_compile() {
+    let memory = flat();
+    let path = "/w/top.nfgraph";
+    for (from, to, label, expected) in [
+        ("module=gain", "module=ga|", "gain", "module=gain"),
+        (
+            "from=\"scaled.out\"",
+            "from=sca|",
+            "scaled.out",
+            "from=\"scaled.out\"",
+        ),
+        (
+            "from=\"scaled.out\"",
+            "from=\"sca|led.x\"",
+            "scaled.out",
+            "from=\"scaled.out\"",
+        ),
+        (
+            "from=\"scaled.out\"",
+            "from=\"|\"",
+            "scaled.out",
+            "from=\"scaled.out\"",
+        ),
+        ("arg count=3", "arg cou|=3", "count", "arg count=3"),
+        (
+            "arg count=3",
+            "arg real=|0.1 count=3",
+            "0.5",
+            "arg real=0.5 count=3",
+        ),
+    ] {
+        let (state, cursor) = opened(&memory, path, from, to);
+        let items = complete(&state, path, cursor);
+        let item = items.iter().find(|item| item.label == label);
+        let mut item = item
+            .unwrap_or_else(|| panic!("no {label} for {to}"))
+            .clone();
+        let document = state.document(path).expect("file is open");
+        // The `=` is there already when a key is edited.
+        if to.contains("cou|=") {
+            item.edit.text.pop();
+        }
+        let result = apply(document.text(), &[item.edit]);
+        assert!(result.contains(expected), "{to}: {result}");
+        let state = state.with_texts([(path, result)]);
+        assert!(check(&state).is_empty(), "{to}: {:?}", check(&state));
+    }
+}
+
+#[test]
+fn project_files_suggest_names_of_the_project() {
+    let memory = flat();
+    let hardware = "peripheral ser instance=uart2 pin_tx=pin_a02";
+    let path = "/w/flat.nfhw";
+    assert_labels(&memory, path, hardware, "peripheral |", &["ser"]);
+    assert_labels(
+        &memory,
+        path,
+        hardware,
+        "peripheral ser instance=uart2 |",
+        &["pin_tx", "dma_tx"],
+    );
+    assert_labels(
+        &memory,
+        path,
+        hardware,
+        "peripheral ser instance=uart2 pin_tx=|",
+        &["pin_none", "pin_a02"],
+    );
+    assert_has(
+        &memory,
+        path,
+        hardware,
+        "peripheral ser instance=|",
+        &["uart1", "gpio_a00"],
+    );
+    let end = "variables \"b.nfvars\"\n";
+    let path = "/w/flat.nfproj";
+    let more = |text: &str| format!("{end}{text}");
+    assert_labels(&memory, path, end, &more("top |"), &["top.nfgraph"]);
+    assert_labels(
+        &memory,
+        path,
+        end,
+        &more("variables \"|"),
+        &["a.nfvars", "b.nfvars"],
+    );
+    assert_labels(&memory, path, end, &more("graph x |"), &["top.nfgraph"]);
+    assert_labels(
+        &memory,
+        path,
+        end,
+        &more("library x |"),
+        &["path", "version"],
+    );
+    assert_labels(
+        &memory,
+        path,
+        end,
+        &more("ai default=|"),
+        &["off", "read", "edit"],
+    );
+    let stage = more("output dir=\"/ext/nf\" { stage a { include clock |");
+    let blocks = ["time", "scaled", "view", "port", "const"];
+    assert_labels(&memory, path, end, &stage, &blocks);
+
+    let path = "/w/a.nfvars";
+    let header = "nodeflight-vars version=1\n";
+    let more = |text: &str| format!("{header}{text}");
+    assert_labels(&memory, path, header, "|", &["nodeflight-vars version=1"]);
+    assert_labels(&memory, path, header, &more("|"), &["value"]);
+    assert_labels(&memory, path, header, &more("value |"), &["level"]);
+    assert_labels(&memory, path, header, &more("value level |"), &["2"]);
+}
+
+#[test]
+fn instances_of_graphs_suggest_their_ports() {
+    let memory = example("bench-lib");
+    let path = "/w/system.nfgraph";
+    let from = "arg loop=slow";
+    assert_labels(&memory, path, from, "arg |", &["loop"]);
+    assert_labels(&memory, path, from, "arg loop=|", &["fast", "slow"]);
+    assert_labels(&memory, path, from, "param |", &["amp", "offset", "omega"]);
+    assert_has(
+        &memory,
+        path,
+        from,
+        "input in from=|",
+        &["gen.out", "lp.out"],
+    );
+    assert_has(
+        &memory,
+        path,
+        "graph=\"wave/sine_gen\"",
+        "graph=|",
+        &["wave/sine_gen", "wave/lowpass1"],
+    );
+    let values = text(&memory, "/w/variables.nfvars");
+    let last = values.lines().last().expect("file has lines");
+    assert_has(
+        &memory,
+        "/w/variables.nfvars",
+        last,
+        "value |",
+        &["gen/amp", "lp/gain"],
+    );
+    // An item with a `/` is no bare word.
+    let items = items(&memory, "/w/variables.nfvars", last, "value |");
+    let item = items.iter().find(|item| item.label == "gen/amp");
+    assert_eq!(item.expect("param is suggested").edit.text, "\"gen/amp\"");
+}
+
+#[test]
+fn a_netlist_suggests_the_words_of_its_load() {
+    let memory = firmware();
+    let path = "/fw/deployments/nucleo-f722ze/boot.nfnet";
+    let end = "end boot\n";
+    let more = |text: &str| format!("sch fast 3\nsch slow 2\n{text}\n{end}");
+    for (text, expected) in [
+        (
+            "|",
+            &["begin", "end", "per", "mod", "sch", "var", "inc"][..],
+        ),
+        ("m|", &["begin", "end", "per", "mod", "sch", "var", "inc"]),
+        ("end |", &["boot"]),
+        ("mod |", &["-"]),
+        ("mod - stdout |", &["uart_st", "ser_usb", "usb_log"]),
+        ("mod x sdcard sdcard_spi |", &["sdcard_cs"]),
+        ("mod x int_f |", &["fast", "slow"]),
+        ("mod x int_f fast |", &["x.out", "@test_kp"]),
+        ("mod x int_f fast @te|st_kp", &["x.out", "@test_kp"]),
+        (
+            "mod x int_f fast x|\nmod y int_f fast @test_kp",
+            &["x.out", "y.out", "@test_kp"],
+        ),
+        (
+            "per x uart3 |",
+            &["pin_none", "pin_b10", "pin_c10", "pin_d08"],
+        ),
+        ("var x |", &["float", "int", "bool"]),
+        ("var x bool |", &["true", "false"]),
+        ("# mod |", &[]),
+    ] {
+        assert_labels(&memory, path, end, &more(text), expected);
+    }
+    assert_has(
+        &memory,
+        path,
+        end,
+        &more("mod x |"),
+        &["int_f", "servo", "sch_timer"],
+    );
+    assert_has(
+        &memory,
+        path,
+        end,
+        &more("per x |"),
+        &["uart3", "gpio_a00", "spi1"],
+    );
+    // At the end of a file without a newline.
+    assert_has(
+        &memory,
+        path,
+        "inc /ext/nf/main.nfnet\n",
+        "inc |",
+        &["/int/defaults.nfnet"],
+    );
+}
+
+#[test]
+fn description_files_suggest_their_words() {
+    let memory = firmware();
+    let path = "/fw/src/module/math/calculus.nfmod";
+    let first = "module int_f {";
+    let more = |text: &str| format!("module x {{ {text}\n}}\n{first}");
+    for (text, expected) in [
+        ("|", &["doc", "arg", "output"][..]),
+        (
+            "arg a |",
+            &["kind", "type", "quantity", "min", "max", "optional"],
+        ),
+        (
+            "arg a kind=|",
+            &["peripheral", "scheduler", "link", "const", "string"],
+        ),
+        ("arg a kind=scheduler |", &["dir", "optional"]),
+        ("arg a kind=scheduler dir=|", &["in", "out"]),
+        ("arg a kind=const type=bool |", &["default", "optional"]),
+        ("output o type=|", &["float", "int", "bool"]),
+        (
+            "output o type=float quantity=\"|",
+            &["time", "temperature", "angle", "acceleration", "1"],
+        ),
+    ] {
+        assert_labels(&memory, path, first, &more(text), expected);
+    }
+    let path = "/fw/src/platform/stm32f7xx/stm32f7xx.nfchip";
+    let family = "    gpio\n";
+    let more = |text: &str| format!("{family}{text}");
+    assert_has(
+        &memory,
+        path,
+        family,
+        &more("    |"),
+        &["uart", "spi", "usb_vcp"],
+    );
+    let slots = ["pin_tx", "pin_rx", "dma_tx", "dma_rx"];
+    assert_labels(&memory, path, family, &more("uart u U 1 { |"), &slots);
+    assert_has(
+        &memory,
+        path,
+        family,
+        &more("uart u U 1 { pin_tx |"),
+        &["pin_a09", "af"],
+    );
+    let path = "/fw/deployments/nucleo-f722ze/board.nfboard";
+    assert_has(
+        &memory,
+        path,
+        "target \"stm32f722xe\"",
+        "target |",
+        &["stm32f722xe"],
+    );
+}

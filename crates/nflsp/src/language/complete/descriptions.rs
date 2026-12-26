@@ -1,0 +1,130 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Nodes and properties of the description files of the firmware.
+
+use nf_core::catalog::ResourceKind;
+use nf_core::format::Format;
+
+use super::place::OpenNode;
+
+/// Property with the words that it can have.
+pub type Property = (&'static str, &'static [&'static str]);
+
+const BOOL: &[&str] = &["#true", "#false"];
+const VALUE_TYPES: &[&str] = &["float", "int", "bool"];
+const INTERFACES: &[&str] = &["gpio", "serial", "pwm", "spi"];
+
+/// Returns the nodes that a parent can have, `is_repeated` for those that it
+/// can have more than once. `types` holds the names of the peripheral types.
+pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String, bool)> {
+    const ONCE: bool = false;
+    const REPEATED: bool = true;
+    let fixed: &[(&str, bool)] = match (format, parents) {
+        (Format::Modules, []) => &[("module", REPEATED)],
+        (Format::Modules, ["module"]) => &[("doc", ONCE), ("arg", REPEATED), ("output", REPEATED)],
+        (Format::Units, []) => &[("unit", REPEATED)],
+        (Format::Peripherals, []) => &[("peripheral", REPEATED)],
+        (Format::Peripherals, ["peripheral"]) => {
+            &[("doc", ONCE), ("unit", ONCE), ("arg", REPEATED)]
+        }
+        (Format::Modules, ["module", "arg" | "output"])
+        | (Format::Units, ["unit"])
+        | (Format::Peripherals, ["peripheral", "arg"]) => &[("doc", ONCE)],
+        (Format::Chip, []) => &[("family", ONCE), ("chip", REPEATED)],
+        (Format::Chip, ["family"]) => &[("pin", ONCE), ("dma", ONCE)],
+        (Format::Chip, ["family", "pin" | "dma"]) => &[("units", REPEATED)],
+        (Format::Chip, ["chip"]) => &[("with", REPEATED), ("flash", ONCE), ("ram", REPEATED)],
+        (Format::Board, []) => &[
+            ("name", ONCE),
+            ("vendor", ONCE),
+            ("target", ONCE),
+            ("nfcp", REPEATED),
+            ("log", REPEATED),
+            ("disk", REPEATED),
+            ("usb-msc", REPEATED),
+            ("chain", ONCE),
+        ],
+        _ => &[],
+    };
+    let mut nodes: Vec<(String, bool)> = fixed
+        .iter()
+        .map(|(name, is_repeated)| ((*name).to_owned(), *is_repeated))
+        .collect();
+    if (format, parents) == (Format::Chip, &["family"]) {
+        nodes.extend(types.iter().map(|name| (name.clone(), REPEATED)));
+    }
+    nodes
+}
+
+/// Returns the properties that a node can have.
+pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Property> {
+    let name = node.name.as_str();
+    let is_bool = node.property("type") == Some("bool");
+    let mut properties: Vec<Property> = match (format, parents, name) {
+        (Format::Modules, ["module"], "arg") => match node.property("kind") {
+            Some("peripheral") => vec![
+                ("kind", KINDS),
+                ("type", &["gpio", "serial", "pwm", "spi", "any"]),
+                ("optional", BOOL),
+            ],
+            Some("scheduler") => {
+                vec![("kind", KINDS), ("dir", &["in", "out"]), ("optional", BOOL)]
+            }
+            Some("string") => vec![("kind", KINDS), ("optional", BOOL)],
+            kind => {
+                let mut all = vec![("kind", KINDS), ("type", VALUE_TYPES)];
+                all.extend(NUMBER);
+                if kind == Some("const") {
+                    all.push(("default", if is_bool { BOOL } else { &[] }));
+                }
+                all.push(("optional", BOOL));
+                all
+            }
+        },
+        (Format::Modules, ["module"], "output") => {
+            let mut all = vec![("type", VALUE_TYPES)];
+            all.extend(NUMBER);
+            all
+        }
+        (Format::Units, [], "unit") => vec![("symbol", &[])],
+        (Format::Peripherals, [], "peripheral") => vec![("type", INTERFACES)],
+        (Format::Peripherals, ["peripheral"], "unit") => vec![("storage", &[]), ("first", &[])],
+        (Format::Peripherals, ["peripheral"], "arg") => vec![("kind", &["pin", "dma"])],
+        (Format::Chip, [], "family") => vec![("memory", &["flash", "host"])],
+        (Format::Chip, [], "chip") => vec![("family", &[])],
+        (Format::Chip, ["family"], "pin" | "dma") => vec![("name", &[])],
+        (Format::Chip, ["family", "pin" | "dma"], "units") => vec![("members", &[])],
+        (Format::Chip, ["family"], _) => vec![("variant", &[])],
+        (Format::Chip, ["family", _], slot) if slot.starts_with(ResourceKind::Pin.as_str()) => {
+            vec![("af", &[]), ("complementary", BOOL)]
+        }
+        (Format::Chip, ["family", _], _) => vec![("channel", &[])],
+        (Format::Chip, ["chip"], "flash") => {
+            vec![("origin", &[]), ("size", &[]), ("sectors", &[])]
+        }
+        (Format::Chip, ["chip"], "ram") => vec![("origin", &[]), ("size", &[])],
+        (Format::Board, [], "disk") => vec![("kind", &["int", "sdcard"])],
+        _ => Vec::new(),
+    };
+    if is_bool {
+        properties.retain(|(key, _)| !matches!(*key, "quantity" | "min" | "max"));
+    }
+    properties
+}
+
+const KINDS: &[&str] = &["peripheral", "scheduler", "link", "const", "string"];
+const NUMBER: [Property; 3] = [("quantity", &[]), ("min", &[]), ("max", &[])];
