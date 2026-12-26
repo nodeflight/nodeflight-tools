@@ -44,6 +44,6 @@ pub use error::{Construct, Error, ErrorKind, Shown};
 pub use form::{Form, NodeForm, Order, PropertyForm, Slot, TextForm};
 pub use lexer::{Token, TokenKind, lex};
 pub use parser::{MAX_DEPTH, Parsed, decode, parse};
-pub use span::{LineIndex, Position, Span, Spanned};
+pub use span::{LineIndex, Position, Span, Spanned, Utf16Position};
 pub use tree::{Document, Node};
 pub use value::{Float, Integer, Quoted, Text, Value, Word};
