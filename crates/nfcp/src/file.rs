@@ -114,15 +114,19 @@ impl DevicePath {
     /// Returns the path for the new content of this file until it is complete:
     /// the suffix is replaced by `.tmp`, or by `.new` for a `.tmp` file. A name
     /// that does not fit is cut before the suffix.
+    ///
+    /// Files whose names differ in the suffix only have the same path.
     pub fn temporary(&self) -> Result<Self, PathError> {
+        let is_temporary = self.0.to_ascii_lowercase().ends_with(".tmp");
+        self.with_suffix(if is_temporary { ".new" } else { ".tmp" })
+    }
+
+    /// Returns the path with `suffix`, which includes its dot, in place of the
+    /// suffix of the name. A name that does not fit is cut before the suffix.
+    pub fn with_suffix(&self, suffix: &str) -> Result<Self, PathError> {
         let name_start = self.0.rfind('/').map_or(0, |slash| slash + 1);
         let (directory, name) = self.0.split_at(name_start);
         let stem = name.rfind('.').map_or(name, |dot| &name[..dot]);
-        let suffix = if name.to_ascii_lowercase().ends_with(".tmp") {
-            ".new"
-        } else {
-            ".tmp"
-        };
         let room = (MAX_PATH - directory.len())
             .checked_sub(suffix.len())
             .ok_or(PathError::NoTemporaryName)?;

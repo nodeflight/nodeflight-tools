@@ -49,6 +49,29 @@ pub enum Comparison {
     },
 }
 
+/// Checked file under a temporary name, from
+/// [`Session::stage_file`]. [`Session::commit_file`] gives it the name of its
+/// target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedFile {
+    temporary: DevicePath,
+    target: DevicePath,
+    /// The target existed when the file was staged.
+    replaces: bool,
+}
+
+impl StagedFile {
+    /// Returns the path that the file has now.
+    pub fn temporary(&self) -> &DevicePath {
+        &self.temporary
+    }
+
+    /// Returns the path that the file is for.
+    pub fn target(&self) -> &DevicePath {
+        &self.target
+    }
+}
+
 /// Failure of an upload.
 enum UploadError {
     /// The device refused to open the file and changed nothing.
@@ -219,13 +242,28 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
     /// device: a restart within it leaves the new content under the temporary
     /// name and no target. The error tells which files are left.
     pub fn replace_file(&mut self, target: &DevicePath, data: &[u8]) -> Result<(), ReplaceError> {
+        let temporary = target.temporary().map_err(|error| ReplaceError {
+            cause: error.into(),
+            outcome: ReplaceOutcome::Unchanged { leftover: None },
+        })?;
+        let staged = self.stage_file(target, temporary, data)?;
+        self.commit_file(staged)
+    }
+
+    /// Writes `data` to `temporary` and compares its checksum, the first half
+    /// of [`replace_file`](Self::replace_file). An existing file with the
+    /// temporary name is overwritten. The target stays as it is; the outcome of
+    /// an error is always [`ReplaceOutcome::Unchanged`].
+    pub fn stage_file(
+        &mut self,
+        target: &DevicePath,
+        temporary: DevicePath,
+        data: &[u8],
+    ) -> Result<StagedFile, ReplaceError> {
         let unchanged = |cause, leftover| ReplaceError {
             cause,
             outcome: ReplaceOutcome::Unchanged { leftover },
         };
-        let temporary = target
-            .temporary()
-            .map_err(|error| unchanged(error.into(), None))?;
         match self.upload(&temporary, data) {
             Ok(()) => {}
             Err(UploadError::NotOpened(cause)) => return Err(unchanged(cause, None)),
@@ -234,16 +272,31 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
                 return Err(unchanged(cause, leftover));
             }
         }
-        let had_target = match self.exists(target) {
-            Ok(exists) => exists,
+        match self.exists(target) {
+            Ok(replaces) => Ok(StagedFile {
+                temporary,
+                target: target.clone(),
+                replaces,
+            }),
             Err(cause) => {
                 let leftover = self.discard(temporary, &cause);
-                return Err(unchanged(cause, leftover));
+                Err(unchanged(cause, leftover))
             }
-        };
-        self.rename(&temporary, target, Existing::Replace)
+        }
+    }
+
+    /// Renames a staged file over its target, the second half of
+    /// [`replace_file`](Self::replace_file). Sends one request, besides a
+    /// refresh of the session, unless the rename fails.
+    pub fn commit_file(&mut self, staged: StagedFile) -> Result<(), ReplaceError> {
+        let StagedFile {
+            temporary,
+            target,
+            replaces,
+        } = staged;
+        self.rename(&temporary, &target, Existing::Replace)
             .map_err(|cause| {
-                let outcome = self.failed_rename(temporary, target, had_target, &cause);
+                let outcome = self.failed_rename(temporary, &target, replaces, &cause);
                 ReplaceError { cause, outcome }
             })
     }

@@ -70,12 +70,24 @@ target. An existing file with the temporary name is overwritten.
 | `TargetMissing` | Removed: the device does not replace in one step | New content |
 | `Unknown` | Device unreachable during the rename | Unknown |
 
+`stage_file` and `commit_file` are the two halves of `replace_file`, for several
+files that belong together: every file is written and compared before the first
+one is renamed. A commit sends one request, unless it fails. The caller gives the
+temporary name, as `DevicePath::temporary` is the same for names that differ in
+the suffix only; `DevicePath::with_suffix` builds another one. An error of
+`stage_file` has the outcome `Unchanged`. Dropping a `StagedFile` leaves the
+temporary file.
+
 ### Restart
 
 `Session::restart` sends `MGMT RESET`, opens the transport again, opens a new
 session, and waits for the end of the load. It compares the uptime of the device
 before and after, so a lost reply neither hides a restart nor claims one.
 `Client::reconnect` opens transport and session again after a removed port.
+
+`FILE RENAME`, `STAT` and `CHECKSUM` need no session, so a restart can pass
+unnoticed between them. Two samples of `Session::sample_uptime` show it, also
+across the sessions of a client: `first.is_before_restart(&second)`.
 
 ## Transport
 
@@ -107,7 +119,7 @@ own. It shares the types of the data and the CRC-32 with the client.
 | Type | Failure of |
 | - | - |
 | `Error` | A client operation. `failure()` returns the status that the device answered |
-| `ReplaceError` | `replace_file`: the `Error` and what is left on the device |
+| `ReplaceError` | `replace_file`, `stage_file` and `commit_file`: the `Error` and what is left on the device |
 | `DecodeError` | Decoding of a packet |
 | `Failure`, `ResetRefusal` | The device; `Unknown` keeps a number that the specification does not define |
 

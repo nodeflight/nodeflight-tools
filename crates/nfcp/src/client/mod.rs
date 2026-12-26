@@ -21,7 +21,8 @@ mod files;
 mod requests;
 mod restart;
 
-pub use files::Comparison;
+pub use files::{Comparison, StagedFile};
+pub use restart::UptimeSample;
 
 use std::collections::VecDeque;
 use std::time::Duration;

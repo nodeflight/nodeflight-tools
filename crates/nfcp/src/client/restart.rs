@@ -88,16 +88,19 @@ impl<T: Transport, C: Clock> Client<T, C> {
     }
 }
 
-/// Uptime of a device at a time of the host.
-struct UptimeSample {
+/// Uptime of a device at a time of the host, from
+/// [`Session::sample_uptime`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UptimeSample {
     uptime: Duration,
     at: Duration,
 }
 
 impl UptimeSample {
-    /// Reports whether the device restarted since the sample. The limit lies
-    /// halfway between both cases, so that clocks may differ.
-    fn is_before_restart(&self, now: &Self) -> bool {
+    /// Reports whether the device restarted between the sample and the later
+    /// sample `now`. The limit lies halfway between both cases, so that clocks
+    /// may differ.
+    pub fn is_before_restart(&self, now: &Self) -> bool {
         now.uptime < (now.at - self.at) + self.uptime / 2
     }
 }
@@ -111,7 +114,7 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
     /// gone; [`Client::reconnect`] opens a new one.
     pub fn restart(&mut self, timeout: Duration) -> Result<LoadStatus, Error> {
         let deadline = self.client.clock.now().saturating_add(timeout);
-        let before = self.uptime()?;
+        let before = self.sample_uptime()?;
         self.keep_alive()?;
         match self.client.request(&Reset) {
             Ok(Ok(())) => {}
@@ -120,7 +123,7 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
             Ok(Err(ResetRefusal::NoSession)) => match self.refresh() {
                 Ok(()) => return Err(Error::Reset(ResetRefusal::NoSession)),
                 Err(Error::SessionRestarted) => {
-                    let now = self.uptime()?;
+                    let now = self.sample_uptime()?;
                     if !before.is_before_restart(&now) {
                         return Err(Error::SessionRestarted);
                     }
@@ -156,7 +159,7 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
         deadline: Duration,
     ) -> Result<Option<LoadStatus>, Error> {
         (self.id, self.information, self.refreshed) = self.client.try_reconnect()?;
-        let now = self.uptime()?;
+        let now = self.sample_uptime()?;
         if !before.is_before_restart(&now) {
             return Ok(None);
         }
@@ -164,7 +167,9 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
         self.wait_loaded(rest).map(Some)
     }
 
-    fn uptime(&mut self) -> Result<UptimeSample, Error> {
+    /// Requests the uptime. Two samples show whether the device restarted
+    /// between them, also across sessions of one client.
+    pub fn sample_uptime(&mut self) -> Result<UptimeSample, Error> {
         let uptime = self.health()?.uptime;
         let at = self.client.clock.now();
         Ok(UptimeSample { uptime, at })

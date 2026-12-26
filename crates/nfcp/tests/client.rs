@@ -569,3 +569,73 @@ fn full_volume_keeps_the_target() {
     assert_eq!(simulator.files(), ["/int/boot.nfnet", "/ext/a.txt"]);
     assert_eq!(simulator.file("/ext/a.txt"), Some(b"old".to_vec()));
 }
+
+#[test]
+fn staged_files_leave_the_targets_until_the_commit() {
+    let simulator = Simulator::new(setup());
+    simulator.put("/ext/a.nfnet", b"old");
+    // The rest of an earlier attempt is overwritten.
+    simulator.put("/ext/a.tmp", &content(3000));
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let mut stage = |target: &str, temporary: &str, size| {
+        let (target, temporary) = (path(target), path(temporary));
+        session
+            .stage_file(&target, temporary, &content(size))
+            .unwrap()
+    };
+    let first = stage("/ext/a.nfnet", "/ext/a.tmp", 1000);
+    let second = stage("/ext/a.nfman", "/ext/a.new", 500);
+    assert_eq!(
+        (first.target(), first.temporary()),
+        (&path("/ext/a.nfnet"), &path("/ext/a.tmp"))
+    );
+    assert_eq!(simulator.file("/ext/a.nfnet"), Some(b"old".to_vec()));
+    assert_eq!(simulator.file("/ext/a.nfman"), None);
+    assert_eq!(simulator.file("/ext/a.tmp"), Some(content(1000)));
+
+    let before = simulator.requests().len();
+    session.commit_file(first).unwrap();
+    session.commit_file(second).unwrap();
+    assert_eq!(simulator.requests().len(), before + 2);
+    assert_eq!(simulator.file("/ext/a.nfnet"), Some(content(1000)));
+    assert_eq!(simulator.file("/ext/a.nfman"), Some(content(500)));
+    let files = simulator.files();
+    assert!(
+        !files
+            .iter()
+            .any(|file| file.ends_with(".tmp") || file.ends_with(".new"))
+    );
+}
+
+#[test]
+fn a_commit_without_its_staged_file_keeps_the_target() {
+    let simulator = Simulator::new(setup());
+    simulator.put("/ext/a", b"old");
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let staged = session
+        .stage_file(&path("/ext/a"), path("/ext/a.tmp"), b"new")
+        .unwrap();
+    session.remove(staged.temporary()).unwrap();
+    let error = session.commit_file(staged).unwrap_err();
+    assert_eq!(error.cause.failure(), Some(Failure::NotFound));
+    assert_eq!(simulator.file("/ext/a"), Some(b"old".to_vec()));
+}
+
+#[test]
+fn uptime_samples_show_a_restart() {
+    let simulator = Simulator::new(setup());
+    simulator.advance(20 * SECOND);
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let first = session.sample_uptime().unwrap();
+    simulator.advance(3 * SECOND);
+    let second = session.sample_uptime().unwrap();
+    assert!(!first.is_before_restart(&second));
+    simulator.restart();
+    simulator.advance(2 * SECOND);
+    let mut session = client.reconnect(10 * SECOND).unwrap();
+    let third = session.sample_uptime().unwrap();
+    assert!(first.is_before_restart(&third) && second.is_before_restart(&third));
+}

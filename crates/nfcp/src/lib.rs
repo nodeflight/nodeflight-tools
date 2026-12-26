@@ -43,7 +43,7 @@ pub mod simulator;
 pub mod state;
 pub mod transport;
 
-pub use client::{Client, Session};
+pub use client::{Client, Session, StagedFile};
 pub use clock::{Clock, SystemClock};
 pub use error::{DecodeError, Error, Failure, ReplaceError, ReplaceOutcome};
 pub use transport::Transport;

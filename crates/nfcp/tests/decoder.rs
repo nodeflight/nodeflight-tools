@@ -335,3 +335,13 @@ fn temporary_paths_differ_and_fit() {
     let deep = format!("/ext/{}/a", "b".repeat(53));
     assert!(temporary(&deep).is_err());
 }
+
+#[test]
+fn suffixes_are_replaced_and_fit() {
+    let with_new = |text: &str| path(text).with_suffix(".new").map(|path| path.to_string());
+    let ok = |text: &str| Ok(text.to_owned());
+    assert_eq!(with_new("/ext/nf/main.nfman"), ok("/ext/nf/main.new"));
+    assert_eq!(with_new("/ext/nf.d/main"), ok("/ext/nf.d/main.new"));
+    let long = format!("/ext/{}", "a".repeat(55));
+    assert_eq!(with_new(&long), Ok(format!("/ext/{}.new", "a".repeat(51))));
+}
