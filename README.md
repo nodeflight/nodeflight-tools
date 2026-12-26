@@ -52,6 +52,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | Crate | Purpose | State |
 | - | - | - |
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
+| `nf-app` | Open project for the GUI and the MCP server: [edit commands](docs/commands.md), undo history, access of AI clients | Without background tasks and file watching |
 
 ## Documentation
 
@@ -60,6 +61,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 - [nflsp](docs/nflsp.md)
 - [nfdevice](docs/nfdevice.md)
 - [nfcp](docs/nfcp.md)
+- [Edit commands](docs/commands.md)
 - [File formats](docs/formats/README.md)
 - [Terminology](docs/terminology.md)
 
