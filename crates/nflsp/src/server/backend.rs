@@ -486,17 +486,21 @@ impl LanguageServer for Backend {
             Basis::Workspace,
             move |snapshot, d| {
                 let offset = offset(d, place.position);
-                let edits = rename::rename(snapshot, d.path(), offset, &params.new_name)?;
-                let edits = edits.into_iter().filter_map(|(path, edits)| {
+                let renamed = rename::rename(snapshot, d.path(), offset, &params.new_name)?;
+                let edits = renamed.edits.into_iter().filter_map(|(path, edits)| {
                     let document = snapshot.document(&path).ok()?;
                     Some((path, convert::text_edits(&document, edits)))
                 });
-                Ok(edits.collect::<Vec<_>>())
+                Ok((edits.collect::<Vec<_>>(), renamed.warnings))
             },
         );
-        let Some(edits) = edits.await?.transpose().map_err(refused)? else {
+        let Some((edits, warnings)) = edits.await?.transpose().map_err(refused)? else {
             return Ok(None);
         };
+        for warning in warnings {
+            let kind = lsp::MessageType::WARNING;
+            self.client.show_message(kind, warning).await;
+        }
         let state: &State = &self.shared.lock();
         let edits = edits
             .into_iter()

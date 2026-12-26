@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use nf_core::compile::Computed;
 use nf_core::diagnostic::{Diagnostic, Severity};
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{MAX_NAME_BYTES, Name};
@@ -134,8 +135,35 @@ fn is_defined(snapshot: &Snapshot, local: &Local) -> bool {
     !definitions.is_empty()
 }
 
-/// Returns the edits, by file, that give the item at `offset` the name `new`
-/// in every file of the projects that contain it.
+/// Edits of a rename that is not refused.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Renamed {
+    /// By file.
+    pub edits: BTreeMap<String, Vec<TextEdit>>,
+    pub warnings: Vec<Reordered>,
+}
+
+/// Schedule whose blocks run in another order after a rename. The compiler
+/// orders blocks that do not depend on each other by name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Reordered {
+    /// Name of the project file.
+    project: String,
+    schedule: String,
+}
+
+impl fmt::Display for Reordered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { project, schedule } = self;
+        write!(
+            f,
+            "[rename warning]: Changed execution order of schedule {schedule} in {project}"
+        )
+    }
+}
+
+/// Returns the edits that give the item at `offset` the name `new` in every
+/// file of the projects that contain it.
 ///
 /// Refuses a name that is not valid or that would cause an error, an item with
 /// uses that are not certain, and one whose uses are in a file that must not
@@ -145,10 +173,10 @@ pub fn rename(
     path: &str,
     offset: usize,
     new: &str,
-) -> Result<BTreeMap<String, Vec<TextEdit>>, Refusal> {
+) -> Result<Renamed, Refusal> {
     let (_, local) = target(snapshot, path, offset)?;
     if new == local.name {
-        return Ok(BTreeMap::new());
+        return Ok(Renamed::default());
     }
     if new.is_empty() {
         return refuse("Missing name".to_owned());
@@ -221,9 +249,15 @@ pub fn rename(
         Some((path.as_str(), apply(document.text(), edits)))
     });
     let renamed = snapshot.with_texts(texts);
+    let mut warnings = Vec::new();
     for path in &projects {
         let before = snapshot.analysis(path);
         let after = renamed.analysis(path);
+        if local.kind == LocalKind::Block
+            && let (Some(before), Some(after)) = (before.computed(), after.computed())
+        {
+            warnings.extend(reordered(path::name(path), before, after));
+        }
         let (before, after) = (before.diagnostics(), after.diagnostics());
         if let Some(error) = added(before, after, |d| d.severity == Severity::Error) {
             return refuse(format!("Invalid name {new}, {error}"));
@@ -236,7 +270,23 @@ pub fn rename(
             ));
         }
     }
-    Ok(edits)
+    Ok(Renamed { edits, warnings })
+}
+
+/// Compares the execution orders before and after the rename of a block.
+///
+/// The blocks with another name are left out: they keep their order among each
+/// other, so when one of them moves, a block that keeps its name moves too.
+fn reordered(project: &str, before: &Computed, after: &Computed) -> BTreeSet<Reordered> {
+    let moved = before.places.iter().filter(|(name, place)| {
+        let after = after.places.get(*name);
+        after.is_some_and(|after| after != *place)
+    });
+    let schedules = moved.map(|(_, place)| Reordered {
+        project: project.to_owned(),
+        schedule: place.schedule.to_string(),
+    });
+    schedules.collect()
 }
 
 /// Code of the warning about a value without a param.

@@ -104,7 +104,9 @@ library change in the files that its `.nflib` lists, without the comparison of
 a compiled project.
 
 The execution order of blocks that do not depend on each other follows their
-names, so a rename can change it.
+names, so a rename of a block can change it. The rename then takes place, and the
+server shows a message per schedule:
+`[rename warning]: Changed execution order of schedule fast in bench.nfproj`.
 
 ### Formatting
 

@@ -77,7 +77,7 @@ fn hovered(memory: &Memory, path: &str, pattern: &str) -> String {
 fn renamed(memory: &Memory, path: &str, at: usize, new: &str) -> Result<Memory, String> {
     let edits = rename(&snapshot(memory), path, at, new);
     let mut result = memory.clone();
-    for (path, edits) in edits.map_err(|refusal| refusal.to_string())? {
+    for (path, edits) in edits.map_err(|refusal| refusal.to_string())?.edits {
         let text = apply(&text(memory, &path), &edits);
         result.insert(path, text.into_bytes());
     }
@@ -759,4 +759,36 @@ fn a_long_list_of_values_ends() {
     let lines: Vec<&str> = found.lines().filter(|line| line.starts_with('-')).collect();
     assert_eq!(lines.len(), 21);
     assert_eq!(lines[20], "- 7 more");
+}
+
+#[test]
+fn a_rename_that_changes_the_execution_order_warns() {
+    let mut memory = nested();
+    // Two blocks that read nothing, so that their names order them.
+    let mut middle = text(&memory, MIDDLE);
+    middle += "block aa module=elapsed { at 0 0; arg s=run; }\n";
+    middle += "block bb module=elapsed { at 0 0; arg s=run; }\n";
+    memory.insert(MIDDLE.to_owned(), middle.into_bytes());
+    let state = snapshot(&memory);
+    let warnings = |path: &str, pattern: &str, new: &str| -> Vec<String> {
+        let renamed = rename(&state, path, cursor(&memory, path, pattern), new);
+        let renamed = renamed.expect("name can change");
+        assert!(!renamed.edits.is_empty());
+        renamed.warnings.iter().map(ToString::to_string).collect()
+    };
+    let changed = |schedule: &str| {
+        format!("[rename warning]: Changed execution order of schedule {schedule} in flat.nfproj")
+    };
+    // One instance runs on each schedule.
+    assert_eq!(
+        warnings(MIDDLE, "block a|a", "cc"),
+        [changed("fast"), changed("slow")]
+    );
+    assert_eq!(warnings(MIDDLE, "block a|a", "ab"), [""; 0]);
+    // The instance is moved with its blocks, behind `watch`.
+    assert_eq!(warnings(TOP, "block le|ft", "zz"), [changed("fast")]);
+    assert_eq!(warnings(TOP, "block le|ft", "lefty"), [""; 0]);
+    // Other names order no block.
+    assert_eq!(warnings(MIDDLE, "param bi|as", "zz"), [""; 0]);
+    assert_eq!(warnings(MIDDLE, "schedule r|un", "zz"), [""; 0]);
 }

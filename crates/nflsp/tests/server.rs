@@ -377,3 +377,29 @@ fn arguments_are_checked() {
     );
     assert!(fs::exists(env!("CARGO_BIN_EXE_nflsp")).expect("program is there"));
 }
+
+#[test]
+fn a_changed_execution_order_is_shown() {
+    let directory = flat();
+    let graph = "top.nfgraph";
+    let mut text = directory.read(graph);
+    text += "block aa module=elapsed { at 0 0; arg s=fast; }\n";
+    text += "block bb module=elapsed { at 0 0; arg s=fast; }\n";
+    let mut server = Server::start(&directory);
+    server.initialize(json!({}));
+    server.open(graph, 1, &text);
+    let params = json!({
+        "textDocument": { "uri": server_uri(&directory, graph) },
+        "position": position_of(&text, "block aa", 6),
+        "newName": "zz",
+    });
+    let edit = server.request("textDocument/rename", params);
+    assert!(edit["documentChanges"].is_array(), "{edit}");
+    let shown = server.expect_request("window/showMessage");
+    assert_eq!(shown["params"]["type"], 2);
+    assert_eq!(
+        shown["params"]["message"],
+        "[rename warning]: Changed execution order of schedule fast in flat.nfproj"
+    );
+    assert_eq!(server.finish(), Some(0));
+}

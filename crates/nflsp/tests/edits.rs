@@ -58,7 +58,7 @@ fn renamed(memory: &Memory, path: &str, pattern: &str, new: &str) -> Result<Memo
     let state = snapshot(memory);
     let edits = rename(&state, path, cursor(memory, path, pattern), new);
     let mut result = memory.clone();
-    for (path, edits) in edits.map_err(|refusal| refusal.to_string())? {
+    for (path, edits) in edits.map_err(|refusal| refusal.to_string())?.edits {
         let text = apply(&text(memory, &path), &edits);
         result.insert(path, text.into_bytes());
     }
@@ -186,7 +186,8 @@ fn a_rename_uses_the_open_documents() {
     let (state, cursor) = opened(&memory, "/w/top.nfgraph", "param level", "param l|evel");
     let values = "nodeflight-vars version=1\nvalue level 3\n";
     let state = state.with_texts([("/w/b.nfvars", values.to_owned())]);
-    let edits = rename(&state, "/w/top.nfgraph", cursor, "height").expect("name can change");
+    let renamed = rename(&state, "/w/top.nfgraph", cursor, "height").expect("name can change");
+    let edits = renamed.edits;
     let edit = &edits["/w/b.nfvars"][0];
     assert_eq!(&values[edit.span.start..edit.span.end], "level");
 }
