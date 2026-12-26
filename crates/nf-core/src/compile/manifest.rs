@@ -16,7 +16,7 @@
 
 //! Manifest of the output, and the check of the netlists that it identifies.
 
-use super::device::{BOOT, DEFAULTS, Device, Internal};
+use super::device::{BOOT, Device, Internal};
 use super::{TOOL, VERSION};
 use crate::catalog::Catalog;
 use crate::model::{
@@ -82,11 +82,7 @@ pub(super) fn write(
     let Some(manifest) = manifest() else {
         return Err(vec!["invalid manifest".to_owned()]);
     };
-    let internal = if internal.has_defaults() {
-        format!("{BOOT}, {DEFAULTS}")
-    } else {
-        BOOT.to_owned()
-    };
+    let internal = internal.paths().collect::<Vec<_>>().join(", ");
     Ok(manifest.to_text_with(&ManifestComments {
         header: &format!("Written by {TOOL}; do not edit"),
         digests: &format!("Over {internal} and the files below, as the firmware computes it"),

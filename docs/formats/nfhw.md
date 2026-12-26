@@ -33,7 +33,8 @@ Groups of the canonical form: `nodeflight-hw`, `doc`; `peripheral`.
   looked up in the `per` lines of `int/defaults.nfnet` of the catalog. A
   `peripheral` with the tag of such a line replaces it.
 - One block argument uses a tag. Every resource is in use once, over the tags
-  that blocks use and those that `mod` lines of `int/boot.nfnet` use.
+  that blocks use and those that `mod` lines of the `/int` files of the load
+  use.
 
 ## Compiled line
 

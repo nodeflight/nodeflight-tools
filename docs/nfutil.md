@@ -314,7 +314,8 @@ nfutil catalog import out/nucleo-f746zg/catalog bench/catalog
 ```
 
 - The source gets all checks of a catalog, those of its `/int` netlists
-  included. The `/int` directory of a device has no `catalog.nfcat` and is an
+  included. A netlist that neither `boot.nfnet` nor `defaults.nfnet` includes,
+  directly or not, is copied without a check of its lines. The `/int` directory of a device has no `catalog.nfcat` and is an
   error.
 - The target is missing, empty, or a catalog. A directory with other files, and
   a catalog with a file that is not one of a catalog, is an error and stays as

@@ -135,7 +135,7 @@ double quotes.
 | `[library error]: Expected version <version>, found <version>` | E | The library does not satisfy the version |
 | `[library error]: Missing library <name>, used by <library>` | E | A library needs one that the project does not list; at the format node of the project |
 | `[stage error]: Invalid stage name <name>` | E | Longer than 31 bytes, `main` or `vars`; also for the name of a project without `stage` nodes |
-| `[stage error]: Duplicate stage <name>` | E | Only case differs, or a stage of `/int` files of the catalog has the name; at `catalog` for `vars`. Two equal names are a `[name error]` |
+| `[stage error]: Duplicate stage <name>` | E | Only case differs, or a stage of the `/int` files that the load reaches has the name; at `catalog` for `vars`. Two equal names are a `[name error]` |
 | `[stage error]: Expected at most 13 stages, found <n>` | E | Too many stages; at the 14th |
 | `[stage error]: Invalid include in first stage` | E | The first stage has an `include` |
 | `[stage error]: Missing include in stage <name>` | E | A later stage has none |
@@ -143,7 +143,7 @@ double quotes.
 | `[stage error]: Duplicate block <name>` | E | Two `include` nodes, or one twice, name the block |
 | `[stage error]: Invalid read of <reference> in stage <stage>, defined in later stage <stage>` | E | An input reads an output of a later stage; at the `input` |
 | `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in later stage <stage>` | E | At the `arg` |
-| `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of a catalog file names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |
+| `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of an `/int` file of the load names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |
 | `[output error]: Invalid line of <item>, expected at most 509 bytes and 32 words` | E | The line of a block, param, peripheral, schedule, stage or `inc` path exceeds a limit of the loader; at the node of the item, for a path at `dir` |
 | `[output warning]: Missing inc <path> in int/boot.nfnet` | W | The boot file does not load `<out>/main.nfnet`, directly or not; at `dir`. Not reported with a `Missing file` error |
 | `[compile error]: Unsupported stage <name>` | E | `nfbuild` does not compile `stage` nodes yet |

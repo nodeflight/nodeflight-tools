@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use nf_kdl::LineIndex;
 
-use crate::catalog::{ArgumentKind, Catalog, Export, Instance, Resource};
+use crate::catalog::{ArgumentKind, Catalog, Export, Instance, Resource, components};
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::LoadedProject;
 use crate::netlist::{
@@ -34,16 +34,16 @@ pub(super) const BOOT: &str = "/int/boot.nfnet";
 /// Path of the defaults of the board on the device.
 pub(super) const DEFAULTS: &str = "/int/defaults.nfnet";
 
-/// `/int` netlists of a catalog, in the order of loading.
+/// `/int` netlists of a catalog.
 pub(super) struct Internal<'p> {
     export: &'p Export,
-    boot: InternalFile<'p>,
-    defaults: Option<InternalFile<'p>>,
+    /// The netlists that the load reaches, in the order of loading.
+    loaded: Vec<InternalFile<'p>>,
 }
 
 struct InternalFile<'p> {
     /// Path on the device.
-    path: &'static str,
+    path: String,
     source: &'p SourceFile,
     netlist: Netlist,
 }
@@ -65,9 +65,9 @@ pub(super) struct Wiring<'p> {
 }
 
 impl<'p> InternalFile<'p> {
-    fn new(path: &'static str, source: &'p SourceFile) -> Self {
+    fn new(name: &str, source: &'p SourceFile) -> Self {
         Self {
-            path,
+            path: device_path(name),
             source,
             netlist: Netlist::parse(source.bytes.as_slice()),
         }
@@ -82,21 +82,27 @@ impl<'p> InternalFile<'p> {
 
 impl<'p> Internal<'p> {
     pub(super) fn read(export: &'p Export) -> Self {
-        let defaults = export.defaults.as_ref();
+        let netlists = export.loaded_netlists().into_iter();
         Self {
             export,
-            boot: InternalFile::new(BOOT, &export.boot),
-            defaults: defaults.map(|source| InternalFile::new(DEFAULTS, source)),
+            loaded: netlists
+                .map(|(name, source)| InternalFile::new(name, source))
+                .collect(),
         }
     }
 
     /// Returns whether the catalog has defaults of the board.
     pub(super) fn has_defaults(&self) -> bool {
-        self.defaults.is_some()
+        self.export.defaults.is_some()
     }
 
     fn files(&self) -> impl Iterator<Item = &InternalFile<'p>> {
-        [&self.boot].into_iter().chain(&self.defaults)
+        self.loaded.iter()
+    }
+
+    /// Returns the paths on the device of the files that the load reaches.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files().map(|file| file.path.as_str())
     }
 
     /// Returns the project path of the file that defines a name.
@@ -120,7 +126,7 @@ impl<'p> Internal<'p> {
     /// later line replaces an earlier one, and an invalid line is left out.
     pub(super) fn board_peripherals(&self) -> BTreeMap<String, Wiring<'p>> {
         let mut result = BTreeMap::new();
-        if let Some(file) = &self.defaults {
+        if let Some(file) = self.files().find(|file| file.path == DEFAULTS) {
             for instruction in file.instructions() {
                 self.apply_per(instruction, &mut result);
             }
@@ -200,9 +206,10 @@ impl<'p> Internal<'p> {
         // The place of the output is taken by a file that includes the
         // defaults, as `main.nfnet` does, and by empty ones.
         let main = output.main();
-        let text = match self.defaults {
-            Some(_) => format!("inc {DEFAULTS}\n"),
-            None => String::new(),
+        let text = if self.has_defaults() {
+            format!("inc {DEFAULTS}\n")
+        } else {
+            String::new()
         };
         let mut device = Device::new(self);
         device.insert(main.clone(), text.into_bytes());
@@ -253,7 +260,8 @@ impl<'p> Internal<'p> {
                     continue;
                 };
                 let wanted = components(&path.value);
-                let is_known = self.files().any(|f| components(f.path) == wanted)
+                let mut netlists = self.export.netlists();
+                let is_known = netlists.any(|(name, _)| components(&device_path(name)) == wanted)
                     || output.0.iter().any(|path| components(path) == wanted);
                 if !is_known {
                     missing.push(Diagnostic {
@@ -274,10 +282,9 @@ impl<'p> Internal<'p> {
     }
 }
 
-/// Splits a path as the file system of the device does, which skips repeated
-/// separators.
-fn components(path: &str) -> Vec<&str> {
-    path.split('/').filter(|part| !part.is_empty()).collect()
+/// Returns the path on the device of a netlist of `/int`.
+fn device_path(name: &str) -> String {
+    format!("/int/{name}")
 }
 
 impl<'p> Wiring<'p> {
@@ -306,10 +313,10 @@ pub(super) struct Device {
 impl Device {
     /// Builds a device with the files of the catalog.
     pub(super) fn new(internal: &Internal<'_>) -> Self {
-        let files = internal.files();
+        let netlists = internal.export.netlists();
         Self {
-            files: files
-                .map(|file| (file.path.to_owned(), file.source.clone()))
+            files: netlists
+                .map(|(name, source)| (device_path(name), source.clone()))
                 .collect(),
         }
     }

@@ -118,11 +118,10 @@ fn suggestion(block: &super::read::Block<'_>, content: &Content<'_>) -> String {
     }
 }
 
-/// Returns the names of the blocks that the `/int` files of a catalog define.
+/// Returns the names of the blocks that the load of `/int` defines.
 fn internal_blocks(catalog: &Export) -> BTreeSet<String> {
-    let files = [Some(&catalog.boot), catalog.defaults.as_ref()];
     let mut blocks = BTreeSet::new();
-    for file in files.into_iter().flatten() {
+    for (_, file) in catalog.loaded_netlists() {
         let netlist = Netlist::parse(file.bytes.clone());
         blocks.extend(
             netlist

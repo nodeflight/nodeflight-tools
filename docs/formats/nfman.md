@@ -35,7 +35,8 @@ Groups of the canonical form: `nodeflight-manifest`, `project`, `tool`,
 
 The digests cover a complete load of a device whose `/int` holds the `int/`
 files of the catalog and whose output directory holds the netlist files. The
-load starts at `/int/boot.nfnet` and follows the `inc` lines.
+load starts at `/int/boot.nfnet` and follows the `inc` lines. An `int/` file
+that no line includes is a `source` and not part of the digests.
 
 - **`config-digest`:** the config digest of `docs/identity.md` in
   `nodeflight-fw`: SHA-256 over the words of every line except comments, in
@@ -73,9 +74,10 @@ no host name.
 
 `nfbuild` writes three comments: `// Written by nfbuild; do not edit` above
 the format node, and the comments above `config-digest` and the first `source`
-as in the example. `/int/defaults.nfnet` is left out of the second one when the
-catalog does not have the file; the third one has the name of the project
-file.
+as in the example. The second one names the `/int` files that `boot.nfnet` and
+`defaults.nfnet` reach with `inc` lines, these two included, in the order of
+loading; `/int/defaults.nfnet` is left out when the catalog does not have the
+file. The third one has the name of the project file.
 
 ## Errors
 

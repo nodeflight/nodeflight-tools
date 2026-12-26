@@ -21,6 +21,8 @@ mod common;
 use common::flat::{NAME, edited, files, output, report, stage, with_graph};
 use common::projects::{Files, load};
 use nf_core::compile::compile;
+use nf_core::model::{Digest, Manifest, SourceFile};
+use nf_core::netlist::Netlist;
 
 fn put(files: &mut Files, path: &str, text: &str) {
     files.insert(path.to_owned(), text.as_bytes().to_vec());
@@ -148,4 +150,75 @@ fn the_output_does_not_depend_on_unrelated_files() {
     put(&mut files, "other.nfgraph", "nodeflight-graph version=1\n");
     let second = compile(&load(&files, NAME).expect("project loads"));
     assert_eq!(first, second);
+}
+
+/// Returns the manifest of the project.
+fn manifest(files: &Files) -> Manifest {
+    let source = SourceFile {
+        name: "main.nfman".to_owned(),
+        bytes: output(files, "main.nfman").into_bytes(),
+    };
+    Manifest::parse(&source).expect("manifest is valid")
+}
+
+fn canonical_stream(text: &str) -> String {
+    Netlist::parse(text).canonical_stream()
+}
+
+#[test]
+fn further_netlists_of_int_follow_the_load() {
+    let boot = "begin boot 0.1\nend boot\ninc /int//periph.nfnet\ninc /ext/nf/main.nfnet\n";
+    let periph = "# Comment\nbegin periph 0.1\nend periph\ninc /int/last.nfnet\n";
+    let last = "begin last 0.1\nvar spare float 2\nend last\n";
+    let unused = "begin flat 0.1\nvar level float 1\nend flat\ninc /int/none.nfnet\n";
+    let mut files = files();
+    put(&mut files, "catalog/int/boot.nfnet", boot);
+    put(&mut files, "catalog/int/periph.nfnet", periph);
+    put(&mut files, "catalog/int/last.nfnet", last);
+    // Its names are those of the project, and it includes a missing file.
+    put(&mut files, "catalog/int/unused.nfnet", unused);
+    assert_eq!(report(&files), (true, Vec::new()));
+    let found = manifest(&files);
+
+    let sources: Vec<_> = found.sources.iter().map(|s| s.path.to_string()).collect();
+    for name in ["boot", "periph", "last", "unused"] {
+        let path = format!("catalog/int/{name}.nfnet");
+        assert!(sources.contains(&path), "{path}");
+    }
+    let unused = found
+        .sources
+        .iter()
+        .find(|s| s.path == "catalog/int/unused.nfnet");
+    assert_eq!(
+        unused.map(|s| s.sha256),
+        Some(Digest::of(&files["catalog/int/unused.nfnet"]))
+    );
+
+    let defaults = String::from_utf8(files["catalog/int/defaults.nfnet"].clone());
+    let defaults = defaults.expect("netlist is ASCII");
+    let loaded = [
+        boot.to_owned(),
+        periph.to_owned(),
+        output(&files, "main.nfnet"),
+        last.to_owned(),
+        defaults,
+        output(&files, "vars.nfnet"),
+        output(&files, "flat.nfnet"),
+    ];
+    let loaded: String = loaded.iter().map(|text| canonical_stream(text)).collect();
+    assert_eq!(found.config_digest, Digest::of(&loaded));
+    assert!(output(&files, "main.nfman").contains(
+        "\n// Over /int/boot.nfnet, /int/periph.nfnet, /int/last.nfnet, /int/defaults.nfnet and "
+    ));
+
+    // Without the line of the boot file, the other netlists are not loaded.
+    put(
+        &mut files,
+        "catalog/int/boot.nfnet",
+        "begin boot 0.1\nend boot\ninc /ext/nf/main.nfnet\n",
+    );
+    let without = manifest(&files);
+    assert_ne!(without.config_digest, found.config_digest);
+    assert_ne!(without.param_digest, found.param_digest);
+    assert_eq!(without.sources.len(), found.sources.len());
 }

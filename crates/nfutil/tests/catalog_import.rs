@@ -60,6 +60,36 @@ fn a_new_catalog_has_the_files_of_the_table() {
 }
 
 #[test]
+fn further_netlists_of_int_are_copied() {
+    let root = scratch("catalog-further");
+    let (source, target) = (root.join("source"), root.join("catalog"));
+    export_to(&source);
+    let boot = source.join("int/boot.nfnet");
+    let content = fs::read_to_string(&boot).expect("file is readable");
+    fs::write(&boot, format!("{content}inc /int/extra.nfnet\n")).expect("file is written");
+    let extra = source.join("int/extra.nfnet");
+    fs::write(&extra, "begin extra 0.1\nend extra\n").expect("file is written");
+    fs::write(source.join("int/unused.nfnet"), "# Unused\n").expect("file is written");
+    assert_eq!(import(&source, &target), silent());
+    assert_eq!(tree(&target), tree(&source));
+
+    // An included netlist is checked.
+    fs::write(&extra, "per a b\n").expect("file is written");
+    let (code, _, err) = import(&source, &target);
+    assert_eq!(code, Some(1));
+    let expected = format!(
+        "{}:1:1: error: [config error]: Not in stage\n",
+        text(&extra)
+    );
+    assert!(err.contains(&expected), "{err}");
+
+    // A replacement removes the netlists that the new catalog does not have.
+    export_to(&root.join("plain"));
+    assert_eq!(import(&root.join("plain"), &target), silent());
+    assert_eq!(tree(&target), tree(&root.join("plain")));
+}
+
+#[test]
 fn a_replacement_reports_the_changed_modules() {
     let root = scratch("catalog-replace");
     let (source, target) = (root.join("source"), root.join("catalog"));
@@ -141,7 +171,7 @@ fn a_directory_with_other_files_is_refused() {
         assert_eq!(import(&source, target), (Some(2), String::new(), expected));
         assert_eq!(tree(target), before);
     }
-    for path in ["modules/notes.md", "extra", "hw/a.nfmod", "int/main.nfnet"] {
+    for path in ["modules/notes.md", "extra", "hw/a.nfmod", "int/notes.txt"] {
         let target = root.join("catalog");
         let _ = fs::remove_dir_all(&target);
         export_to(&target);

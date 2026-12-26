@@ -571,6 +571,41 @@ fn netlists_of_the_catalog_are_checked() {
 }
 
 #[test]
+fn further_netlists_of_int_are_checked_when_loaded() {
+    const EXTRA: &str = "catalog/int/extra.nfnet";
+    let with = |boot: &str, extra: &str| {
+        let mut files = edited(&[(BOOT, "inc /ext", &format!("{boot}inc /ext"))]);
+        files.insert(EXTRA.to_owned(), extra.as_bytes().to_vec());
+        report(&files)
+    };
+    let clash = "begin flat 0.1\nvar level float 1\nend flat\n";
+    assert_eq!(with("", clash), (true, Vec::new()));
+    let (compiles, found) = with("inc /int/extra.nfnet\n", clash);
+    assert!(!compiles);
+    assert_eq!(
+        found,
+        [
+            "flat.nfproj:2:6: error: [stage error]: Duplicate stage flat",
+            "top.nfgraph:3:7: error: [name error]: Duplicate param level, also catalog/int/extra.nfnet",
+        ]
+    );
+    let (_, found) = with("inc /int/extra.nfnet\n", "inc /int/none.nfnet\n");
+    assert_eq!(
+        found,
+        [
+            "catalog/int/extra.nfnet:1:5: error: [output error]: Missing file /int/none.nfnet, included by /int/extra.nfnet",
+        ]
+    );
+    let (_, found) = with("inc /int/none.nfnet\n", "");
+    assert_eq!(
+        found,
+        [
+            "catalog/int/boot.nfnet:3:5: error: [output error]: Missing file /int/none.nfnet, included by /int/boot.nfnet",
+        ]
+    );
+}
+
+#[test]
 fn lines_have_the_limits_of_the_loader() {
     let label = "a".repeat(500);
     let label = format!("show {{ at 0 0; arg s=fast label=\"{label}\"");

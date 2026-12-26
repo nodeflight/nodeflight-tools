@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::iter;
 use std::slice;
 
 use super::board::{self, Board};
@@ -29,12 +30,15 @@ use super::units::{self, Units};
 use super::{Catalog, finish, parse_all, read_chips, read_modules, read_peripheral_types};
 use crate::diagnostic::{Diagnostic, at_start};
 use crate::format::{FileKind, Format};
-use crate::netlist::{Directory, Files, ReadError, SourceFile};
+use crate::netlist::{Directory, Files, Instruction, Netlist, ReadError, SourceFile};
 use crate::reader::{CATALOG, IO, Location, ParsedFile, diagnostic};
 use crate::schema;
 
 /// Name of the index in a catalog directory.
 pub const INDEX_FILE: &str = "catalog.nfcat";
+
+const BOOT: &str = "boot.nfnet";
+const DEFAULTS: &str = "defaults.nfnet";
 
 /// Content of a catalog directory.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +52,61 @@ pub struct Export {
     pub boot: SourceFile,
     /// `per` lines of the board that a configuration starts from.
     pub defaults: Option<SourceFile>,
+    /// The other netlists of `/int`, sorted by file name.
+    others: Vec<SourceFile>,
+}
+
+impl Export {
+    /// Returns file name and source of every netlist of `/int`: the boot file,
+    /// the defaults, then the others, sorted by name.
+    pub fn netlists(&self) -> impl Iterator<Item = (&str, &SourceFile)> {
+        let boot = iter::once((BOOT, &self.boot));
+        let defaults = self.defaults.iter().map(|file| (DEFAULTS, file));
+        // A source is named by its path, which ends with the file name.
+        let others = self.others.iter().map(|file| {
+            let name = file.name.rsplit('/').next().unwrap_or_default();
+            (name, file)
+        });
+        boot.chain(defaults).chain(others)
+    }
+
+    /// Returns the netlists that the `inc` lines of the boot file and of the
+    /// defaults reach, these two included, breadth first as the device loads
+    /// them. The defaults are always part, since the output includes them.
+    pub fn loaded_netlists(&self) -> Vec<(&str, &SourceFile)> {
+        let all: Vec<_> = self.netlists().collect();
+        let mut loaded: Vec<(&str, &SourceFile)> = Vec::new();
+        let mut next = 0;
+        let starts = all.iter().take(1 + usize::from(self.defaults.is_some()));
+        for &start in starts {
+            if !loaded.iter().any(|(name, _)| *name == start.0) {
+                loaded.push(start);
+            }
+            while let Some(&(_, file)) = loaded.get(next) {
+                next += 1;
+                let netlist = Netlist::parse(file.bytes.as_slice());
+                for statement in netlist.statements() {
+                    let Ok(Instruction::Inc { path }) = statement.instruction() else {
+                        continue;
+                    };
+                    let &["int", wanted] = &components(&path.value)[..] else {
+                        continue;
+                    };
+                    let is_new = !loaded.iter().any(|(name, _)| *name == wanted);
+                    if is_new && let Some(&found) = all.iter().find(|(name, _)| *name == wanted) {
+                        loaded.push(found);
+                    }
+                }
+            }
+        }
+        loaded
+    }
+}
+
+/// Splits a path as the file system of the device does, which skips repeated
+/// separators.
+pub(crate) fn components(path: &str) -> Vec<&str> {
+    path.split('/').filter(|part| !part.is_empty()).collect()
 }
 
 /// Files of a directory tree that can be listed.
@@ -104,6 +163,7 @@ pub(crate) struct Sources {
     board: Option<SourceFile>,
     boot: SourceFile,
     defaults: Option<SourceFile>,
+    others: Vec<SourceFile>,
     units: SourceFile,
     modules: Vec<SourceFile>,
     types: Vec<SourceFile>,
@@ -144,7 +204,8 @@ impl Sources {
     pub(crate) fn files(&self) -> impl Iterator<Item = &SourceFile> {
         let single = [&self.index, &self.boot, &self.units, &self.chip];
         let optional = self.board.iter().chain(&self.defaults);
-        let lists = self.modules.iter().chain(&self.types);
+        let lists = [&self.others, &self.modules, &self.types];
+        let lists = lists.into_iter().flatten();
         single.into_iter().chain(optional).chain(lists)
     }
 
@@ -210,6 +271,7 @@ impl ParsedSources<'_> {
             hardware,
             boot: self.sources.boot.clone(),
             defaults: self.sources.defaults.clone(),
+            others: self.sources.others.clone(),
         });
         finish(export, errors)
     }
@@ -229,15 +291,19 @@ impl Sources {
         };
         let index = collector.required(INDEX_FILE);
         let board = collector.optional("board.nfboard");
-        let boot = collector.required("int/boot.nfnet");
-        let defaults = collector.optional("int/defaults.nfnet");
+        let boot = collector.required(&format!("int/{BOOT}"));
+        let defaults = collector.optional(&format!("int/{DEFAULTS}"));
+        let others = collector.all("int", |name| {
+            FileKind::of_path(name) == Some(FileKind::Netlist) && name != BOOT && name != DEFAULTS
+        });
         let units = collector.required("units.nfunits");
-        let modules = collector.all("modules", Format::Modules);
+        let is = |format| move |name: &str| FileKind::of_path(name) == Some(FileKind::Kdl(format));
+        let modules = collector.all("modules", is(Format::Modules));
         if modules.is_empty() {
             collector.missing("modules/*.nfmod");
         }
-        let types = collector.all("hw", Format::Peripherals);
-        let mut chips = collector.all("hw", Format::Chip);
+        let types = collector.all("hw", is(Format::Peripherals));
+        let mut chips = collector.all("hw", is(Format::Chip));
         match chips.len() {
             0 => collector.missing("hw/*.nfchip"),
             1 => {}
@@ -253,6 +319,7 @@ impl Sources {
                 board,
                 boot,
                 defaults,
+                others,
                 units,
                 modules,
                 types,
@@ -315,8 +382,9 @@ impl<F: Listing> Collector<'_, F> {
         file
     }
 
-    /// Returns the files of a directory in a format, sorted by name.
-    fn all(&mut self, directory: &str, format: Format) -> Vec<SourceFile> {
+    /// Returns the files of a directory whose names `wanted` accepts, sorted by
+    /// name.
+    fn all(&mut self, directory: &str, wanted: impl Fn(&str) -> bool) -> Vec<SourceFile> {
         let mut names = match self.files.list(directory) {
             Ok(names) => names,
             Err(ReadError::Missing) => Vec::new(),
@@ -325,7 +393,7 @@ impl<F: Listing> Collector<'_, F> {
                 Vec::new()
             }
         };
-        names.retain(|name| FileKind::of_path(name) == Some(FileKind::Kdl(format)));
+        names.retain(|name| wanted(name));
         names.sort_unstable();
         let mut files = Vec::new();
         for name in names {

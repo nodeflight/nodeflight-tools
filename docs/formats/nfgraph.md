@@ -267,7 +267,7 @@ A block that no such block reaches is furthest.
 | `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; quantity variables are written as in the declarations |
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A `const` argument or a `default` outside the range, or an integer without a spelling in a netlist |
 | `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one |
-| `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog |
+| `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |

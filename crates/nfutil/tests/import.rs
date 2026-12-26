@@ -378,6 +378,22 @@ fn a_block_keeps_the_peripheral_of_its_line() {
 }
 
 #[test]
+fn a_block_avoids_the_names_of_the_load() {
+    let setup = Setup::new("import-further");
+    let boot = setup.root.join("catalog/int/boot.nfnet");
+    let content = fs::read_to_string(&boot).expect("file is readable");
+    fs::write(&boot, format!("{content}inc /int/extra.nfnet\n")).expect("file is written");
+    let extra = "begin extra 0.1\nper ex usb_vcp\nmod d stdout ex\nend extra\n";
+    setup.write("catalog/int/extra.nfnet", extra);
+    let (code, err) = setup.import_stage(&format!("{FAST}mod d time_diff_f fast\n"));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        err.contains("[name info]: Renamed block d to d_2\n"),
+        "{err}"
+    );
+}
+
+#[test]
 fn another_execution_order_is_a_warning() {
     let setup = Setup::new("import-order");
     let file = text(&setup.root.join("a.nfnet")).to_owned();

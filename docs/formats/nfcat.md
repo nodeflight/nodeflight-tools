@@ -31,6 +31,7 @@ All nodes form one group of the canonical form.
 | `board.nfboard` | 0..1 | Board metadata |
 | `int/boot.nfnet` | 1 | Boot file of the device |
 | `int/defaults.nfnet` | 0..1 | Default `per` lines of the board |
+| `int/*.nfnet` | 0..n | Further netlists of `/int`, beside `boot.nfnet` and `defaults.nfnet` |
 | `units.nfunits` | 1 | Quantities |
 | `modules/*.nfmod` | 1..n | Descriptions of the modules in the firmware |
 | `hw/*.nfperiph` | 0..n | Peripheral types of the target |

@@ -62,6 +62,7 @@ mod units;
 use std::collections::BTreeMap;
 
 pub use board::Board;
+pub(crate) use export::components;
 pub use export::{Export, INDEX_FILE, Listing};
 pub(crate) use export::{Origin, Sources};
 pub use hardware::{Hardware, Instance, Resource};

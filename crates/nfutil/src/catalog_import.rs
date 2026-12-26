@@ -60,7 +60,7 @@ pub struct Source {
 }
 
 /// Reads and checks a catalog directory: its description files, and the
-/// netlists of `/int`. The inner result holds its errors.
+/// load of `/int`. The inner result holds its errors.
 pub fn read(directory: &Path) -> Result<Result<Source, Vec<Diagnostic>>, Failure> {
     if !directory.is_dir() {
         return Err(Failure::Input(directory.to_owned()));

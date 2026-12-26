@@ -226,15 +226,28 @@ fn an_export_has_every_part() {
     // Files outside the table are not read.
     files.insert("modules/sub/x.nfmod".to_owned(), b"?".to_vec());
     files.insert("modules/README.md".to_owned(), b"?".to_vec());
+    files.insert("int/sub/x.nfnet".to_owned(), b"?".to_vec());
+    files.insert("int/notes.txt".to_owned(), b"?".to_vec());
+    // Further netlists of `/int`, which nothing needs to include.
+    files.insert("int/z.nfnet".to_owned(), Vec::new());
+    files.insert("int/a.nfnet".to_owned(), Vec::new());
     let Ok(Catalog::Export(export)) = Catalog::export(&files) else {
         panic!("catalog is valid");
     };
     assert_eq!(export.index.deployment, "test-board");
     assert_eq!(export.index.format.to_string(), "0.1");
     assert!(export.index.commit.ends_with("-dirty"));
-    assert_eq!(export.board.map(|b| b.target).as_deref(), Some("big"));
+    assert_eq!(
+        export.board.as_ref().map(|b| b.target.as_str()),
+        Some("big")
+    );
     assert_eq!(export.boot.name, "int/boot.nfnet");
     assert!(export.defaults.is_some());
+    let netlists: Vec<_> = export.netlists().map(|(name, _)| name).collect();
+    assert_eq!(
+        netlists,
+        ["boot.nfnet", "defaults.nfnet", "a.nfnet", "z.nfnet"]
+    );
     assert!(export.units.get("time").is_some_and(|u| u.symbol == "s"));
 
     let optional = export_errors(|files| {
