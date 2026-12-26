@@ -12,5 +12,6 @@ workspace = true
 [dependencies]
 nf-core.workspace = true
 nf-kdl.workspace = true
+nf-layout.workspace = true
 serde.workspace = true
 serde_json.workspace = true

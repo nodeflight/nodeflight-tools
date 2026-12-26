@@ -38,8 +38,8 @@ use crate::workspace::{State, Step, Workspace};
 
 /// Project as an [`Origin`] may see it.
 pub struct View<'w, S> {
-    workspace: &'w Workspace<S>,
-    policy: Policy,
+    pub(crate) workspace: &'w Workspace<S>,
+    pub(crate) policy: Policy,
 }
 
 /// File of a [`View`].
@@ -75,7 +75,7 @@ impl<'w, S: Storage> View<'w, S> {
         Self { workspace, policy }
     }
 
-    fn is_hidden(&self, path: &str) -> bool {
+    pub(crate) fn is_hidden(&self, path: &str) -> bool {
         self.policy.is_hidden(path, &self.workspace.storage)
     }
 
@@ -156,7 +156,7 @@ impl<'w, S: Storage> View<'w, S> {
         }
     }
 
-    fn has_hidden_files(&self) -> bool {
+    pub(crate) fn has_hidden_files(&self) -> bool {
         match self.workspace.state {
             State::Loaded(_) => {
                 let mut inputs = self.inputs().into_iter();
@@ -188,10 +188,15 @@ impl<'w, S: Storage> View<'w, S> {
         let State::Loaded(project) = &self.workspace.state else {
             return false;
         };
-        if !LOCAL_CODES.contains(&found.code) {
-            return false;
-        }
-        let Some(files) = referenced(project, &found.path) else {
+        LOCAL_CODES.contains(&found.code) && self.is_visible_below(project, &found.path)
+    }
+
+    /// Returns whether a graph is visible with everything that its resolution
+    /// reads: the graphs that it instantiates at any depth, the project file,
+    /// the libraries, the hardware and the catalog. Values of params are no
+    /// part of it.
+    pub(crate) fn is_visible_below(&self, project: &LoadedProject, graph: &str) -> bool {
+        let Some(files) = referenced(project, graph) else {
             return false;
         };
         let hardware = project.hardware().map(|file| file.path());

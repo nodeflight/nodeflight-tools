@@ -34,6 +34,9 @@
 //! # }
 //! ```
 //!
+//! [`View::query`] describes the project, for a script or an AI client, with the
+//! names and values that the commands take.
+//!
 //! # Inverses
 //!
 //! A command has no inverse command. Its effect is recorded as the bytes that
@@ -58,6 +61,7 @@ pub mod command;
 mod edit;
 mod error;
 mod policy;
+pub mod query;
 mod storage;
 mod view;
 mod workspace;

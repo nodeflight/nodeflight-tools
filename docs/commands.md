@@ -3,6 +3,7 @@
 An edit command changes the files of an open project. The crate `nf-app`
 applies the commands; this file defines their JSON form.
 [`nfutil edit`](nfutil.md#edit) applies a batch from a file or from stdin.
+[Queries](queries.md) describe a project with the same names.
 
 ## Batches
 
@@ -345,6 +346,8 @@ lies below the directory of the project file.
 - While a project has hidden files, an AI client gets the diagnostics that do
   not depend on them, and no compiler output. Whether the project loads is
   not hidden.
+- [Queries](queries.md#access-of-ai-clients) leave out what depends on a hidden
+  file.
 - An AI client undoes and redoes steps of AI clients only.
 - An unsaved change of a file that an AI client may not change keeps it from
   saving.

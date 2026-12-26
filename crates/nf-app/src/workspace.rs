@@ -98,14 +98,14 @@ impl Step {
 /// Present texts of a project. The inputs that are no own files come from the
 /// last load, as far as it had them, so that an edit does not mix two states
 /// of a library.
-struct Overlay<'a, S> {
+pub(crate) struct Overlay<'a, S> {
     storage: &'a S,
     files: &'a BTreeMap<ProjectPath, OpenFile>,
     foreign: BTreeMap<&'a str, &'a SourceFile>,
 }
 
 impl<'a, S> Overlay<'a, S> {
-    fn new(
+    pub(crate) fn new(
         storage: &'a S,
         files: &'a BTreeMap<ProjectPath, OpenFile>,
         base: Option<&'a LoadedProject>,

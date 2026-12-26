@@ -1,0 +1,269 @@
+# Queries
+
+A query describes an open project, or a part of it, as one JSON object. The
+crate `nf-app` answers queries; this file defines their JSON form.
+[`nfutil query`](nfutil.md#query) prints an answer.
+
+| Subject | Answer |
+| - | - |
+| [`project`](#project) | Project file, libraries with their graphs, access to each file |
+| [`graph [GRAPH]`](#graph) | One graph with what the compiler computes for it, by default the top graph |
+| [`block <GRAPH> <BLOCK>`](#block) | One block with the description of its module or graph |
+| [`params`](#params) | Params of the netlist with their values |
+| [`peripherals`](#peripherals) | Peripherals of the hardware file and of the board |
+| [`catalog`](#catalog) | Names of the modules, the quantities and the peripheral instances of the chip |
+| [`module <MODULE>`](#module) | One module of the catalog |
+| [`chip <INSTANCE>`](#chip) | One peripheral instance of the chip with the resources of its slots |
+| [`diagnostics`](#diagnostics) | Errors, warnings and infos |
+
+`GRAPH` is the path of a file, the name of a graph of the project, or
+`<library>/<graph>`. A path wins over an equal name.
+
+## Common rules
+
+- The names are those of the nodes and properties of the
+  [file formats](formats/README.md) and of the fields of the
+  [edit commands](commands.md). A list has the singular name of its node, and
+  the order of the file.
+- An item of `block`, `param`, `schedule`, `inport`, `outport`, `note` or
+  `peripheral` has the fields of the command that adds it. With `op`, and with
+  `in` for an item of a graph, it is this command. `peripherals` adds `type` and
+  `block`, which are no fields of the command.
+- `in` is the path of the file that has the item, and the field `in` of a
+  command.
+- A field that is left out in what a file stores is not in the file: its default
+  applies.
+- A field that is left out elsewhere is not known, or is an empty list, an empty
+  map or `false`. The lists `param` of `params`, `peripheral`, `board`,
+  `computed` and `diagnostic` tell the two apart: an empty one is `[]`.
+- What the compiler computes is below `computed`. The other fields that no file
+  stores in this place are `interface`, `reader`, `default_size`, `found`,
+  `type` and `block` of a peripheral, and `file`.
+- The same files give the same bytes. The keys of a map are sorted.
+
+The files are described one by one, so an error in one of them leaves the
+answers about the others as they are. `computed` needs a project that loads:
+every file is readable, and the references between files are right.
+
+## project
+
+```json
+{"name": "bench_lib", "doc": "Sine generator and low-pass.",
+ "catalog": {"path": "catalog", "deployment": "nucleo-f746zg", "target": "stm32f746xg", "format": "0.1"},
+ "top": "system.nfgraph", "hardware": "bench.nfhw", "variables": ["variables.nfvars"],
+ "library": [{"name": "wave", "path": "lib/nf-wave", "version": "0.1", "found": "0.1.0", "doc": "Signal generators and filters.",
+              "graph": [{"name": "wave/lowpass1", "path": "lib/nf-wave/lowpass1.nfgraph"}]}],
+ "output": {"dir": "/ext/nf"},
+ "file": {"bench-lib.nfproj": "edit", "lib/nf-wave/wave.nflib": "read", "system.nfgraph": "edit"}}
+```
+
+| Field | Value |
+| - | - |
+| `catalog` | `path` is the directory. The others come from the catalog, and are left out when it is not known |
+| `top` | Path of the top graph |
+| `variables` | Paths in the order in which the files apply |
+| `library` | `version` is the lowest accepted one, `found` the one that the library has. `graph` has the names that a block of the project gives as `graph`. `found`, `doc` and `graph` are left out when the library is not known |
+| `graph` | Graphs of the project beside the top graph, each with `name` and `path` |
+| `output` | `dir` on the device, and each `stage` with `name` and `include`, the blocks that it names |
+| `file` | Files of the project without those of the catalog. `edit`: a command can change the file; `read`: it cannot, as for each file of a library |
+
+Without a readable project file, the answer has only `file`.
+
+## graph
+
+```json
+{"in": "lib/nf-wave/lowpass1.nfgraph", "doc": "First-order low-pass.",
+ "schedule": [{"name": "loop"}],
+ "param": [{"name": "gain", "type": "float", "quantity": "1/time", "default": 10.0, "min": 0.0, "max": 500.0}],
+ "inport": [{"name": "in", "quantity": "x", "at": [0, 60]}],
+ "outport": [{"name": "out", "from": "int.out", "at": [620, 60]}],
+ "block": [
+   {"name": "err", "module": "sub_f", "at": [100, 50], "arg": {"schedule": "loop"},
+    "input": {"in_1": {"from": "in"}, "in_2": {"from": "int.out", "side": "bottom", "via": [[580, 70], [580, 130], [160, 130]]}}},
+   {"name": "int", "module": "int_f", "at": [420, 50], "arg": {"schedule": "loop"}, "input": {"in": {"from": "rate.out"}}},
+   {"name": "rate", "module": "mul_f", "at": [260, 50], "arg": {"schedule": "loop"},
+    "input": {"in_1": {"from": "err.out"}, "in_2": {"param": "gain"}}}],
+ "interface": {"module": {
+   "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
+   "mul_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+   "sub_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]}}},
+ "default_size": {"err": [120, 40], "int": [120, 40], "rate": [120, 40]},
+ "computed": [
+   {"name": "lp", "schedule": {"loop": "fast"}, "param": {"gain": "lp/gain"},
+    "rate": {"fast": 1000},
+    "place": {"fast": {"err": 1, "int": 3, "rate": 2}},
+    "delay": ["err.in_2"],
+    "transition": {"err.in_1": {"from": "slow", "to": "fast"}},
+    "quantity": {"err.in_1": "1", "err.in_2": "1", "int.in": "1/time", "rate.in_1": "1", "rate.in_2": "1/time"}}]}
+```
+
+- `block` has the fields of [`add_block`](commands.md#blocks): `orient`, `size`,
+  `doc` and `output` only where the file has them.
+- `interface` lists the names that a block can use, by module and by graph
+  reference: `arg` for `set_arg`, `param` for `bind_param`, `input`, `output`.
+  An empty list is left out. A module or graph that is not known is left out.
+- `default_size` has the sizes of the blocks without `size`, `[width, height]`.
+  They follow from the ports of the block; for an unknown module or graph, from
+  the ports that the graph shows.
+
+`computed` has one item per instance of the graph; the top graph is one of
+itself. `[]` means that no block uses the graph. A graph that is used often has a
+long list; `block` gives the part of one block.
+
+| Field | Value |
+| - | - |
+| `name` | Hierarchical name of the instance. The top graph has none, and no `schedule` and `param` |
+| `schedule` | Schedules of the top graph by schedule port |
+| `param` | Names of [`params`](#params) by param of the graph |
+| `rate` | Rates in Hz of the schedules that run the instance. A rate that is not known is left out |
+| `place` | Places in the [execution order](formats/nfgraph.md#execution-order) by schedule and block, counted from 1 over all graphs |
+| `delay` | Inputs that read the value of the previous run |
+| `transition` | Inputs that read an output of another schedule, with the schedules of the top graph |
+| `quantity` | Quantities of the inputs. One that is not known is left out |
+
+Without `place`, a block of the project cannot be resolved: `delay` and
+`transition` are not known either. With `place`, an item without them has none.
+
+## block
+
+```json
+{"in": "system.nfgraph",
+ "block": {"name": "lp", "module": "int_f", "at": [1040, 70], "arg": {"schedule": "fast"}, "input": {"in": {"from": "lp_rate.out"}}},
+ "interface": {"name": "int_f", "doc": "Integrates a float link over time.",
+   "arg": [{"name": "schedule", "kind": "scheduler", "dir": "in", "doc": "Schedule that runs the integration."},
+           {"name": "in", "kind": "link", "type": "float", "quantity": "x", "doc": "Value to integrate."}],
+   "output": [{"name": "out", "type": "float", "quantity": "x*time", "doc": "Sum of in * period over all runs."}]},
+ "reader": {"out": ["filt.in", "lp_err.in_2"]},
+ "default_size": [120, 40],
+ "computed": [{"rate": {"fast": 1000, "slow": 100}, "place": {"fast": {"lp": 6}}, "quantity": {"lp.in": "1/time"}}]}
+```
+
+- `interface` is the answer of [`module`](#module), or for a block of a graph the
+  fields `in`, `doc`, `schedule`, `param`, `inport` and `outport` of
+  [`graph`](#graph). It is left out when the module or graph is not known.
+- `reader` has the inputs, `<block>.<input>`, and the outports that read each
+  output. An output without reader is left out.
+- `computed` has the items of the graph, with the values of this block.
+
+## params
+
+```json
+{"param": [
+  {"name": "gen/amp", "type": "float", "quantity": "1", "default": 1.0, "min": -100.0, "max": 100.0, "doc": "Amplitude.",
+   "value": 2.0, "in": "variables.nfvars"},
+  {"name": "gen/offset", "type": "float", "quantity": "1", "default": 0.0, "value": 0.0}]}
+```
+
+- `name`, `value` and `in` are the fields of
+  [`set_value`](commands.md#values). The list is sorted by the name. A param that an instance
+  binds to one of its graph has no entry of its own.
+- `value` is the one that applies. `in` is the variables file that gives it;
+  without `in` it is the default. `value` is left out when a variables file that
+  is not known can have another one.
+- `unknown` lists the instances whose graph is not known, so their params are
+  missing. It is left out when there is none.
+- Without a readable top graph, the answer is `{}`.
+
+## peripherals
+
+```json
+{"in": "bench.nfhw",
+ "peripheral": [{"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}],
+ "board": [{"name": "led", "instance": "gpio_b00", "type": "gpio"}]}
+```
+
+- `peripheral` has the fields of `add_peripheral`, with `slot` where the file
+  assigns resources.
+- `board` has the peripherals that the board sets up, without those that the
+  hardware file replaces.
+- `type` is the type that an argument of a module accepts. `block` lists the
+  blocks of the top graph that use the peripheral, among those with a known
+  module.
+- `peripheral` is left out when the hardware file is not known, `board` when the
+  catalog is not known.
+
+## catalog
+
+```json
+{"module": [{"name": "add_f", "doc": "Adds two float links on each run of a schedule."}],
+ "quantity": [{"name": "angle", "symbol": "rad", "doc": "Plane angle, in radians."}],
+ "peripheral": [{"name": "usb_vcp", "type": "serial", "doc": "Serial port over USB.", "instance": ["usb_vcp", "usb_vcp2"]}]}
+```
+
+`quantity` has the base quantities; a quantity of a param or a port is a product
+of their powers. `instance` lists the names for `add_peripheral`.
+
+## module
+
+```json
+{"name": "print_f", "doc": "Logs a float link on every n-th run of a schedule.",
+ "arg": [
+   {"name": "schedule", "kind": "scheduler", "dir": "in", "doc": "Schedule that runs the block."},
+   {"name": "in", "kind": "link", "type": "float", "quantity": "x", "doc": "Value to log."},
+   {"name": "every", "kind": "const", "type": "int", "quantity": "1", "min": 1, "doc": "Runs per line."}]}
+```
+
+The arguments have the order and the properties of the
+[module file](formats/descriptions.md). A `link` is an input of the block, for `connect`
+and `bind_input`; the others are for `set_arg`. `output` lists the outputs.
+
+| `kind` | Further fields |
+| - | - |
+| `peripheral` | `type` that it accepts |
+| `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of |
+| `link` | `type`, and for a number `quantity`, `min` and `max` |
+| `const` | The same, and `default` |
+| `string` | |
+
+`"optional": true` marks an argument that can be left out. A `const` can be left
+out with `default` as well.
+
+## chip
+
+```json
+{"instance": "spi1", "peripheral": "spi", "type": "spi",
+ "slot": [{"name": "pin_sck", "doc": "Clock pin.", "resource": ["pin_a05", "pin_b03"]}]}
+```
+
+`slot` has the slots of `add_peripheral` with the resources that each one
+accepts. `pin_none` and `dma_none` stand for a slot that is left out.
+
+## diagnostics
+
+```json
+{"diagnostic": [
+  {"path": "system.nfgraph", "line": 70, "column": 5, "severity": "info", "code": "feedback info",
+   "headline": "lp_err.in_2 reads lp.out of the previous run"}],
+ "complete": true}
+```
+
+The fields are those of [`nfutil check --format json`](nfutil.md#output).
+`complete` is `false` when the project has files that are hidden from the
+client, since it can have more diagnostics.
+
+## Access of AI clients
+
+For an AI client, a file with the level `off` is unknown, like one that does not
+exist:
+
+- What files store is read without the hidden ones. A name that a visible file
+  gives, such as the `graph` of a block, stays.
+- `computed` is left out when it can depend on a hidden file: the project file,
+  the top graph, a graph that it instantiates at any depth, a library, the
+  hardware file or the catalog. A hidden variables file has no effect on it.
+- The `value` of a param is left out when a hidden variables file can replace
+  it.
+- With a hidden project file, `graph` and `block` find graphs by path, and
+  `project` has only `file`.
+
+Without access to the project, each query is an error.
+
+## Errors
+
+| Error | Condition |
+| - | - |
+| `[query error]: Unknown <kind> <name>` | `<kind>` is `graph`, `block`, `module` or `instance` |
+| `[project error]: Unknown top graph` | `graph` without name, and the project file is not known |
+| `[project error]: Unknown catalog` | The catalog cannot be read |
+| `[project error]: Cannot read <path>, file with errors` | The graph has an error of its text or its nodes |
+| `[access error]: Cannot access project, access off` | An AI client without consent of the user settings, or a project without `ai` node |

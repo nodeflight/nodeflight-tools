@@ -155,7 +155,7 @@ impl Json for Size {
 }
 
 /// Number, bool or string of a JSON text.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, expecting = "invalid value, expected number, bool or string")]
 pub enum Scalar {
     Bool(bool),
@@ -374,13 +374,13 @@ pub mod map {
 
     use super::*;
 
-    pub fn serialize<T: Json, S: Serializer>(
-        map: &BTreeMap<Name, T>,
+    pub fn serialize<K: AsRef<str>, T: Json, S: Serializer>(
+        map: &BTreeMap<K, T>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let entries = map
             .iter()
-            .map(|(name, value)| (name.as_str(), value.to_raw()));
+            .map(|(name, value)| (name.as_ref(), value.to_raw()));
         serializer.collect_map(entries)
     }
 

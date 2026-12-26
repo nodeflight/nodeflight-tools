@@ -31,7 +31,7 @@
 //! assert!(matches!(&commands[..], [Command::Connect { block, .. }] if *block == "lp"));
 //! ```
 
-mod json;
+pub(crate) mod json;
 mod param;
 
 use std::collections::BTreeMap;

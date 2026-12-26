@@ -1,0 +1,476 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Peripherals, and what the catalog offers.
+
+use std::collections::BTreeMap;
+
+use nf_core::catalog::{self, Bounds, Constant, Direction, Export, Number};
+use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
+use nf_core::netlist::{Instruction, Netlist};
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
+
+use super::{Query, is_false, shown, unknown};
+use crate::command::json::{self, Scalar};
+use crate::error::{Error, PROJECT};
+use crate::storage::Storage;
+
+/// Peripherals of the project and of the board.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Peripherals {
+    /// Path of the hardware file.
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
+    /// `None` when the hardware file is missing or not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peripheral: Option<Vec<Peripheral>>,
+    /// Peripherals that the board defines, without those that the hardware file
+    /// replaces; `None` when the catalog is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board: Option<Vec<Tag>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Peripheral {
+    #[serde(with = "json::one")]
+    pub name: Name,
+    #[serde(with = "json::one")]
+    pub instance: Name,
+    #[serde(with = "json::map", skip_serializing_if = "BTreeMap::is_empty")]
+    pub slot: BTreeMap<String, Name>,
+    #[serde(flatten)]
+    pub usage: Usage,
+}
+
+/// What other files tell of a peripheral.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Usage {
+    /// Interface, which decides the arguments that take the peripheral.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
+    /// Blocks of the top graph that use the peripheral, as far as their
+    /// modules are known.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub block: Vec<String>,
+}
+
+/// Peripheral that a `per` line of the board defines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub instance: String,
+    #[serde(flatten)]
+    pub usage: Usage,
+}
+
+/// Names of the catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Catalog {
+    pub module: Vec<Entry>,
+    pub quantity: Vec<Quantity>,
+    pub peripheral: Vec<PeripheralType>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub doc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Quantity {
+    pub name: String,
+    pub symbol: String,
+    pub doc: String,
+}
+
+/// Type of peripheral with its instances on the chip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PeripheralType {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub interface: String,
+    pub doc: String,
+    pub instance: Vec<String>,
+}
+
+/// Module type.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Module {
+    pub name: String,
+    pub doc: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub arg: Vec<Argument>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub output: Vec<Output>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Argument {
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: ArgumentKind,
+    pub doc: String,
+}
+
+/// Kind of an argument with its properties. An input is a `link`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ArgumentKind {
+    Peripheral {
+        #[serde(rename = "type")]
+        accepts: String,
+        #[serde(skip_serializing_if = "is_false")]
+        optional: bool,
+    },
+    Scheduler {
+        #[serde(serialize_with = "shown")]
+        dir: Direction,
+        #[serde(skip_serializing_if = "is_false")]
+        optional: bool,
+    },
+    Link {
+        #[serde(flatten)]
+        signal: Signal,
+        #[serde(skip_serializing_if = "is_false")]
+        optional: bool,
+    },
+    Const {
+        #[serde(flatten)]
+        signal: Signal,
+        #[serde(flatten)]
+        omission: Omission,
+    },
+    String {
+        #[serde(skip_serializing_if = "is_false")]
+        optional: bool,
+    },
+}
+
+/// Type of a value with its quantity and range.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Signal {
+    Float(Numeric<f32>),
+    Int(Numeric<i32>),
+    Bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Numeric<T> {
+    pub quantity: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<T>,
+}
+
+/// Effect of leaving out a constant.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Omission {
+    /// The constant is required.
+    Invalid,
+    Default(Scalar),
+    /// The module works without the constant.
+    Optional,
+}
+
+impl Serialize for Omission {
+    /// Writes the property `default` or `optional`, or none.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        match self {
+            Self::Invalid => {}
+            Self::Default(value) => map.serialize_entry("default", value)?,
+            Self::Optional => map.serialize_entry("optional", &true)?,
+        }
+        map.end()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Output {
+    pub name: String,
+    #[serde(flatten)]
+    pub signal: Signal,
+    pub doc: String,
+}
+
+/// Peripheral instance of the chip with the resources that its slots accept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Chip {
+    pub instance: String,
+    /// Name of the peripheral type.
+    pub peripheral: String,
+    #[serde(rename = "type")]
+    pub interface: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub slot: Vec<ChipSlot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChipSlot {
+    pub name: String,
+    pub doc: String,
+    /// `pin_none` and `dma_none` stand for a slot that is left out.
+    pub resource: Vec<String>,
+}
+
+impl<S: Storage> Query<'_, '_, S> {
+    /// Returns the peripherals that a block of the top graph can use.
+    pub fn peripherals(&self) -> Peripherals {
+        let sources = &self.sources;
+        let catalog = sources.catalog.as_ref();
+        let project = sources.project.as_ref();
+        let path = project.and_then(|project| project.hardware.as_ref());
+        let hardware = sources.hardware.as_ref();
+        let peripherals = hardware.map(|hardware| {
+            let peripherals = hardware.peripherals.iter();
+            let peripherals = peripherals.map(|peripheral| Peripheral {
+                name: peripheral.name.value.clone(),
+                instance: peripheral.instance.value.clone(),
+                slot: peripheral
+                    .assigned()
+                    .map(|slot| (slot.name().to_owned(), slot.resource.value.clone()))
+                    .collect(),
+                usage: self.usage(peripheral.name(), &peripheral.instance.value),
+            });
+            peripherals.collect()
+        });
+        let board = catalog.map(|catalog| {
+            let mut tags = board_tags(catalog);
+            let own = hardware.into_iter().flat_map(|h| &h.peripherals);
+            for peripheral in own {
+                tags.remove(peripheral.name());
+            }
+            let tags = tags.into_iter().map(|(name, instance)| Tag {
+                usage: self.usage(&name, &instance),
+                name,
+                instance,
+            });
+            tags.collect()
+        });
+        Peripherals {
+            path: path.map(|path| path.value.to_string()),
+            doc: hardware.and_then(|hardware| hardware.doc.clone()),
+            peripheral: peripherals,
+            board,
+        }
+    }
+
+    fn usage(&self, tag: &str, instance: &str) -> Usage {
+        let catalog = self.sources.catalog.as_ref();
+        let instance = catalog.and_then(|catalog| catalog.hardware.instance(instance));
+        let top = self.sources.top().and_then(|top| self.sources.graph(top));
+        let blocks = top.into_iter().flat_map(|graph| &graph.blocks);
+        let is_user = |block: &&model::Block| {
+            let BlockKind::Module(module) = &block.kind else {
+                return false;
+            };
+            let module = catalog.and_then(|catalog| catalog.modules.get(&module.value));
+            module.is_some_and(|module| {
+                module.arguments.iter().any(|argument| {
+                    let given = block.arguments.get(&argument.name);
+                    matches!(argument.kind, catalog::ArgumentKind::Peripheral { .. })
+                        && given.is_some_and(
+                            |given| matches!(&given.value.value, ArgumentValue::Text(text) if text == tag),
+                        )
+                })
+            })
+        };
+        Usage {
+            interface: instance.map(|i| i.peripheral_type().interface.to_string()),
+            block: blocks
+                .filter(is_user)
+                .map(|block| block.name().to_owned())
+                .collect(),
+        }
+    }
+
+    /// Returns the names of the catalog.
+    pub fn catalog(&self) -> Result<Catalog, Error> {
+        let catalog = self.known_catalog()?;
+        let modules = catalog.modules.iter().map(|module| Entry {
+            name: module.name.clone(),
+            doc: module.doc.clone(),
+        });
+        let quantities = catalog.units.iter().map(|(name, unit)| Quantity {
+            name: name.to_owned(),
+            symbol: unit.symbol.clone(),
+            doc: unit.doc.clone(),
+        });
+        let mut types: BTreeMap<&str, PeripheralType> = BTreeMap::new();
+        for (name, instance) in catalog.hardware.instances() {
+            let kind = instance.peripheral_type();
+            let entry = types.entry(&kind.name).or_insert_with(|| PeripheralType {
+                name: kind.name.clone(),
+                interface: kind.interface.to_string(),
+                doc: kind.doc.clone(),
+                instance: Vec::new(),
+            });
+            entry.instance.push(name.to_owned());
+        }
+        Ok(Catalog {
+            module: modules.collect(),
+            quantity: quantities.collect(),
+            peripheral: types.into_values().collect(),
+        })
+    }
+
+    /// Returns the module type `name`.
+    pub fn module(&self, name: &str) -> Result<Module, Error> {
+        let module = self.known_catalog()?.modules.get(name);
+        module
+            .map(Module::new)
+            .ok_or_else(|| unknown("module", name))
+    }
+
+    /// Returns the peripheral instance `name` of the chip.
+    pub fn chip(&self, name: &str) -> Result<Chip, Error> {
+        let instance = self.known_catalog()?.hardware.instance(name);
+        let instance = instance.ok_or_else(|| unknown("instance", name))?;
+        let kind = instance.peripheral_type();
+        let slots = instance.slots().map(|(slot, accepted)| ChipSlot {
+            name: slot.name.clone(),
+            doc: slot.doc.clone(),
+            resource: accepted.iter().map(ToString::to_string).collect(),
+        });
+        Ok(Chip {
+            instance: name.to_owned(),
+            peripheral: kind.name.clone(),
+            interface: kind.interface.to_string(),
+            slot: slots.collect(),
+        })
+    }
+
+    fn known_catalog(&self) -> Result<&Export, Error> {
+        let catalog = self.sources.catalog.as_ref();
+        catalog.ok_or_else(|| Error::new(PROJECT, "Unknown catalog".to_owned()))
+    }
+}
+
+/// Returns the instances of the `per` lines of the board by tag. A later line
+/// replaces an earlier one.
+fn board_tags(catalog: &Export) -> BTreeMap<String, String> {
+    let mut tags = BTreeMap::new();
+    if let Some(file) = &catalog.defaults {
+        for statement in Netlist::parse(file.bytes.as_slice()).statements() {
+            if let Ok(Instruction::Per {
+                tag, peripheral, ..
+            }) = statement.instruction()
+            {
+                tags.insert(tag.value.clone(), peripheral.value.clone());
+            }
+        }
+    }
+    tags
+}
+
+impl Module {
+    pub(super) fn new(module: &catalog::Module) -> Self {
+        let arguments = module.arguments.iter().map(|argument| Argument {
+            name: argument.name.clone(),
+            kind: ArgumentKind::new(&argument.kind),
+            doc: argument.doc.clone(),
+        });
+        let outputs = module.outputs.iter().map(|output| Output {
+            name: output.name.clone(),
+            signal: Signal::new(&output.signal),
+            doc: output.doc.clone(),
+        });
+        Self {
+            name: module.name.clone(),
+            doc: module.doc.clone(),
+            arg: arguments.collect(),
+            output: outputs.collect(),
+        }
+    }
+}
+
+impl ArgumentKind {
+    fn new(kind: &catalog::ArgumentKind) -> Self {
+        match kind {
+            catalog::ArgumentKind::Peripheral { accepts, optional } => Self::Peripheral {
+                accepts: accepts.to_string(),
+                optional: *optional,
+            },
+            catalog::ArgumentKind::Schedule {
+                direction,
+                optional,
+            } => Self::Scheduler {
+                dir: *direction,
+                optional: *optional,
+            },
+            catalog::ArgumentKind::Link { signal, optional } => Self::Link {
+                signal: Signal::new(signal),
+                optional: *optional,
+            },
+            catalog::ArgumentKind::Const(constant) => {
+                let (signal, omission) = match constant {
+                    Constant::Float { numeric, omission } => (
+                        Signal::Float(Numeric::new(numeric)),
+                        Omission::new(omission, Scalar::Float),
+                    ),
+                    Constant::Int { numeric, omission } => (
+                        Signal::Int(Numeric::new(numeric)),
+                        Omission::new(omission, |value| Scalar::Integer(value.into())),
+                    ),
+                    Constant::Bool { omission } => {
+                        (Signal::Bool, Omission::new(omission, Scalar::Bool))
+                    }
+                };
+                Self::Const { signal, omission }
+            }
+            catalog::ArgumentKind::Text { optional } => Self::String {
+                optional: *optional,
+            },
+        }
+    }
+}
+
+impl Omission {
+    fn new<T: Copy>(omission: &catalog::Omission<T>, scalar: impl Fn(T) -> Scalar) -> Self {
+        match omission {
+            catalog::Omission::Invalid => Self::Invalid,
+            catalog::Omission::Default(value) => Self::Default(scalar(*value)),
+            catalog::Omission::Dash => Self::Optional,
+        }
+    }
+}
+
+impl Signal {
+    fn new(signal: &catalog::Signal) -> Self {
+        match signal {
+            catalog::Signal::Float(numeric) => Self::Float(Numeric::new(numeric)),
+            catalog::Signal::Int(numeric) => Self::Int(Numeric::new(numeric)),
+            catalog::Signal::Bool => Self::Bool,
+        }
+    }
+}
+
+impl<T: Number> Numeric<T> {
+    fn new(numeric: &catalog::Numeric<T>) -> Self {
+        let Bounds { min, max } = numeric.range;
+        Self {
+            quantity: numeric.quantity.to_string(),
+            min,
+            max,
+        }
+    }
+}

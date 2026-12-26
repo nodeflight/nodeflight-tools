@@ -25,6 +25,7 @@ pub(crate) const ACCESS: &str = "access error";
 pub(crate) const HISTORY: &str = "history error";
 pub(crate) const SAVE: &str = "save error";
 pub(crate) const IO: &str = "io error";
+pub(crate) const QUERY: &str = "query error";
 pub(crate) const PROJECT: &str = "project error";
 
 /// Reason why nothing happened. `Display` writes `[<code>]: <headline>`.
@@ -42,6 +43,12 @@ impl Error {
     /// Returns the code without brackets, such as `edit error`.
     pub fn code(&self) -> &'static str {
         self.code
+    }
+
+    /// Returns whether a query names something that the viewer's part of the
+    /// project does not have.
+    pub fn is_unknown_name(&self) -> bool {
+        self.code == QUERY
     }
 
     pub fn headline(&self) -> &str {
