@@ -124,6 +124,9 @@ impl<'p> Unit<'p> {
 
 /// Resolves every graph and reports its errors. The result has the order of
 /// the indices of the graphs.
+///
+/// Of a library graph that the project does not use, only the errors that do
+/// not depend on the catalog are reported.
 pub(super) fn resolve<'p>(
     graphs: &Graphs<'p>,
     catalog: &'p Export,
@@ -133,6 +136,7 @@ pub(super) fn resolve<'p>(
     let mut interfaces: Vec<Interface> = Vec::new();
     interfaces.resize_with(graphs.len(), Interface::default);
     let mut units = BTreeMap::new();
+    let foreign = graphs.foreign();
     // A graph needs the interfaces of the graphs that it instantiates.
     for id in graphs.order() {
         let source = graphs.source(*id);
@@ -141,6 +145,12 @@ pub(super) fn resolve<'p>(
         for param in &source.content().params {
             variables::declaration(source, param, diagnostics);
         }
+        let mut dropped = Vec::new();
+        let diagnostics = if foreign.contains(id) {
+            &mut dropped
+        } else {
+            &mut *diagnostics
+        };
         variables::quantity_names(source, &catalog.units, diagnostics);
 
         let targets = blocks.iter().map(|item| match &item.kind {

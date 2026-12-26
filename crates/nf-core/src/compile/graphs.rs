@@ -201,11 +201,32 @@ impl<'p> Graphs<'p> {
         self.oversized.contains(&graph)
     }
 
-    /// Returns the graphs beside the top graph that no graph instantiates.
+    /// Returns the graphs beside the top graph that no graph instantiates,
+    /// without the library graphs that [`foreign`](Self::foreign) returns.
     pub(super) fn unused(&self) -> impl Iterator<Item = GraphId> {
         let used: BTreeSet<GraphId> = self.targets.values().copied().collect();
+        let foreign = self.foreign();
         let ids = (1..self.sources.len()).map(GraphId);
-        ids.filter(move |id| !used.contains(id) && !self.is_oversized(*id))
+        ids.filter(move |id| !used.contains(id) && !foreign.contains(id) && !self.is_oversized(*id))
+    }
+
+    /// Returns the library graphs that no graph of the project uses, directly
+    /// or not. A library can have graphs for modules of other boards.
+    pub(super) fn foreign(&self) -> BTreeSet<GraphId> {
+        let ids = (0..self.sources.len()).map(GraphId);
+        let is_library = |id: &GraphId| matches!(self.sources[id.0].scope, Scope::Library(_));
+        let mut foreign: BTreeSet<GraphId> = ids.filter(is_library).collect();
+        // A graph comes after those that it instantiates.
+        for user in self.order.iter().rev() {
+            if !foreign.contains(user) {
+                let targets = self.targets.range((*user, "")..);
+                let targets = targets.take_while(|((graph, _), _)| graph == user);
+                for (_, target) in targets {
+                    foreign.remove(target);
+                }
+            }
+        }
+        foreign
     }
 
     /// Finds the order of the graphs with a depth-first search. A reference to

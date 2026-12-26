@@ -136,7 +136,8 @@ the hardware patch may hold primitives and params.
   block; for a module in the order of its arguments, for an instance first
   the bindings, then the inputs, both in the order of the interface. The first
   wire that leaves no assignment is the error.
-- A graph without an instance is checked by itself.
+- A graph without an instance is checked by itself. For a graph of a library
+  that the project does not use, the rules that need the catalog are left out.
 
 ### Computed values
 

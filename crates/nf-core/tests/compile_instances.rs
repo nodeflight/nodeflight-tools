@@ -347,6 +347,81 @@ block near graph=one { at 0 0; arg loop=loop; }
     );
 }
 
+#[test]
+fn library_graphs_without_a_use_need_no_module_of_the_board() {
+    let library = "name l\nversion \"1.0.0\"\ngraph used \"used.nfgraph\"\ngraph inner \"inner.nfgraph\"\ngraph other \"other.nfgraph\"\ngraph deep \"deep.nfgraph\"\n";
+    let missing = "schedule s\nblock x module=nothing { at 0 0; arg s=s; }\n";
+    let nested = Nested {
+        lists: "library l path=\"lib/l\" version=\"1.0\"\ngraph own \"own.nfgraph\"",
+        stages: "",
+        top: &format!("{SOURCES}block a graph=\"l/used\" {{ at 0 0; arg s=fast; }}\n"),
+        files: &[
+            ("lib/l/l.nflib", library),
+            (
+                "lib/l/used.nfgraph",
+                "schedule s\nblock i graph=inner { at 0 0; arg s=s; }\n",
+            ),
+            (
+                "lib/l/inner.nfgraph",
+                "schedule s\nblock t module=elapsed { at 0 0; arg s=s; }\n",
+            ),
+            (
+                "lib/l/other.nfgraph",
+                "schedule s\nblock x module=nothing { at 0 0; arg s=s; }\nblock d graph=deep { at 0 0; arg s=s; }\n",
+            ),
+            ("lib/l/deep.nfgraph", missing),
+            ("own.nfgraph", "schedule s\n"),
+        ],
+    };
+    let files = nested.files();
+    assert_eq!(mods(&files), ["mod a/i/t elapsed fast"]);
+
+    // Used through another graph, and by a graph that has no instance itself.
+    let unknown = |path: &str| format!("{path}: error: [reference error]: Unknown module nothing");
+    let mut used = files.clone();
+    put(
+        &mut used,
+        "lib/l/inner.nfgraph",
+        &format!("nodeflight-graph version=1\n{missing}"),
+    );
+    assert_eq!(errors(&used), [unknown("lib/l/inner.nfgraph:3:9")]);
+    let mut used = files.clone();
+    put(
+        &mut used,
+        "own.nfgraph",
+        "nodeflight-graph version=1\nschedule s\nblock o graph=\"l/other\" { at 0 0; arg s=s; }\n",
+    );
+    assert_eq!(
+        errors(&used),
+        [
+            unknown("lib/l/deep.nfgraph:3:9"),
+            unknown("lib/l/other.nfgraph:3:9"),
+        ]
+    );
+    // A graph of the project needs no use.
+    let mut own = files.clone();
+    put(
+        &mut own,
+        "own.nfgraph",
+        &format!("nodeflight-graph version=1\n{missing}"),
+    );
+    assert_eq!(errors(&own), [unknown("own.nfgraph:3:9")]);
+    // These rules need no catalog.
+    let mut limits = files;
+    put(
+        &mut limits,
+        "lib/l/deep.nfgraph",
+        "nodeflight-graph version=1\nschedule s priority=1\nblock x graph=none { at 0 0; }\n",
+    );
+    assert_eq!(
+        errors(&limits),
+        [
+            "lib/l/deep.nfgraph:2:12: error: [graph error]: Invalid priority of schedule s in control loop",
+            "lib/l/deep.nfgraph:3:9: error: [reference error]: Unknown graph none",
+        ]
+    );
+}
+
 /// Checks the errors of projects: top graph, graphs and expected lines.
 type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
 

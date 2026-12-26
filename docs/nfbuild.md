@@ -71,9 +71,10 @@ same ones without writing output.
 
 ## Limits
 
-- Every graph that the project or one of its libraries lists is checked against
-  the catalog, also one without an instance: a library with a graph for
-  modules that the board does not have gives errors.
+- A graph of a library that the project does not use, directly or through
+  another graph, is checked without the catalog: a library can have graphs for
+  modules that the board does not have. The `graph` nodes of the project are all
+  checked against the catalog.
 - A graph has at most 10000 blocks, counted with those of its instances.
 - `lock` nodes of AI access are errors, `Unsupported lock`. The paths of
   `level` nodes are not checked.
