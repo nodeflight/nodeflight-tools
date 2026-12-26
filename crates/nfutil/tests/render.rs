@@ -19,32 +19,9 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use common::{export_board, fixtures, run, scratch, text};
-
-/// Copies an example project with its library and a catalog.
-fn project(test: &str, example: &str) -> PathBuf {
-    let root = scratch(test);
-    let copy = |from: &str, to: &str| {
-        let to = root.join(to);
-        fs::create_dir_all(&to).expect("directory is writable");
-        for entry in fs::read_dir(fixtures().join(from)).expect("directory is readable") {
-            let entry = entry.expect("entry is readable");
-            if entry.path().is_file() {
-                fs::copy(entry.path(), to.join(entry.file_name())).expect("fixture is copied");
-            }
-        }
-    };
-    copy(&format!("examples/{example}"), "");
-    copy("examples/nf-wave", "lib/nf-wave");
-    let (deployment, target) = match example {
-        "servo-wave" => ("nucleo-f722ze", "stm32f722xe"),
-        _ => ("nucleo-f746zg", "stm32f746xg"),
-    };
-    export_board(&root.join("catalog"), deployment, target);
-    root
-}
+use common::{edit, fixtures, project, run, text};
 
 /// Draws and expects success. Returns the document.
 fn draw(arguments: &[&str]) -> String {
@@ -59,13 +36,6 @@ fn draw(arguments: &[&str]) -> String {
 
 fn count(svg: &str, title: &str) -> usize {
     svg.matches(&format!("<title>{title}</title>")).count()
-}
-
-/// Replaces text in a file of a project.
-fn edit(path: &Path, from: &str, to: &str) {
-    let old = fs::read_to_string(path).expect("file is readable");
-    assert!(old.contains(from), "{from}");
-    fs::write(path, old.replacen(from, to, 1)).expect("file is written");
 }
 
 #[test]

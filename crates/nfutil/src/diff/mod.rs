@@ -93,6 +93,24 @@ pub fn run(arguments: &DiffArgs) -> Result<Status, Failure> {
     })
 }
 
+/// Returns the changes of one file of a project, those of the layout included,
+/// one per line. The versions have no errors, and one path.
+pub fn changes(path: &str, old: Option<Vec<u8>>, new: Option<Vec<u8>>) -> Vec<String> {
+    let source = |bytes| SourceFile {
+        name: path.to_owned(),
+        bytes,
+    };
+    let files = [old, new].map(|bytes| bytes.map(source));
+    let report = match FileKind::of_path(path) {
+        // The files that it names have changes of their own.
+        Some(FileKind::Kdl(Format::Project)) => parse(&files, Project::parse)
+            .map(|[old, new]| Report::of(&diff::project(old.as_ref(), new.as_ref()))),
+        Some(kind) => compare(kind, [Path::new(path); 2], files, Layout::Listed),
+        None => Ok(Report::default()),
+    };
+    report.map(|report| report.lines).unwrap_or_default()
+}
+
 /// Returns the kind of the files, which their suffixes give; `None` when
 /// neither version has a file.
 fn common_kind(paths: Versions<Option<&Path>>) -> Result<Option<FileKind>, Failure> {

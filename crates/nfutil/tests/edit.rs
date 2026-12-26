@@ -1,0 +1,248 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! `nfutil edit`.
+
+mod common;
+
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use common::{Tree, edit, project, run, text, tree};
+
+const RENAME: &str = r#"{"op": "rename_block", "in": "system.nfgraph", "name": "lp", "to": "low"}"#;
+const VALUE: &str = r#"{"op": "set_value", "name": "gen_amp", "value": 2}"#;
+
+/// Returns the paths of the files that differ.
+fn changed(old: &Tree, new: &Tree) -> Vec<String> {
+    let paths = old.keys().chain(new.keys());
+    let mut paths: Vec<_> = paths
+        .filter(|p| old.get(*p) != new.get(*p))
+        .cloned()
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Runs a batch from stdin.
+fn apply(root: &Path, options: &[&str], batch: &str) -> (Option<i32>, String, String) {
+    let project = root.join("bench.nfproj");
+    run(&[&["edit", text(&project), "-"], options].concat(), batch)
+}
+
+#[test]
+fn a_batch_changes_the_files_and_prints_them() {
+    let root = project("edit-stdin", "bench");
+    let old = tree(&root);
+    let (code, out, err) = apply(&root, &[], &format!("[{RENAME}, {VALUE}]"));
+    assert_eq!(
+        (code, out.as_str()),
+        (Some(0), "system.nfgraph\nvariables.nfvars\n")
+    );
+    // The usual form, with warnings and infos.
+    let lines: Vec<_> = err.lines().collect();
+    assert_eq!(lines.len(), 3, "{err}");
+    assert!(
+        lines.contains(
+            &"system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz from 1000 Hz without low-pass"
+        ),
+        "{err}"
+    );
+    let new = tree(&root);
+    assert_eq!(changed(&old, &new), ["system.nfgraph", "variables.nfvars"]);
+    let variables = String::from_utf8_lossy(&new["variables.nfvars"]);
+    assert!(variables.contains("\nvalue gen_amp 2\n"), "{variables}");
+}
+
+#[test]
+fn a_batch_comes_from_a_file_and_has_no_effect_twice() {
+    let root = project("edit-file", "bench");
+    let commands = root.with_file_name("edit-file.json");
+    fs::write(&commands, format!("[{VALUE}]")).expect("file is written");
+    let path = root.join("bench.nfproj");
+    let arguments = ["edit", text(&path), text(&commands)];
+    let (code, out, _) = run(&arguments, "");
+    assert_eq!((code, out.as_str()), (Some(0), "variables.nfvars\n"));
+    let files = tree(&root);
+    let (code, out, _) = run(&arguments, "");
+    assert_eq!((code, out.as_str()), (Some(0), ""));
+    assert_eq!(tree(&root), files);
+}
+
+#[test]
+fn a_dry_run_prints_the_changes_and_writes_nothing() {
+    let root = project("edit-dry", "bench");
+    let old = tree(&root);
+    let subsystem = r#"{"op": "create_subsystem", "in": "system.nfgraph", "blocks": ["tf", "tf_us"], "name": "period", "graph": "period"}"#;
+    let batch = format!("[{VALUE}, {subsystem}]");
+    let (code, out, dry) = apply(&root, &["--dry-run"], &batch);
+    assert_eq!(code, Some(0), "{dry}");
+    assert_eq!(
+        out,
+        "bench.nfproj
+  graph period: added period.nfgraph
+period.nfgraph
+  interface schedule fast: added
+  interface param tf_scale: added float, quantity 1, default 1000000.0
+  interface outport tf_us: added tf_us.out
+  block tf: added time_diff_f(schedule=fast)
+  block tf_us: added mul_f(schedule=fast, in_1=tf.out, in_2=@tf_scale)
+system.nfgraph
+  dt.in: tf_us.out -> period.tf_us
+  block period: added graph period(fast=fast, param tf_scale=@tf_scale)
+  block tf: removed time_diff_f(schedule=fast)
+  block tf_us: removed mul_f(schedule=fast, in_1=tf.out, in_2=@tf_scale)
+variables.nfvars
+  value gen_amp: 1.0 -> 2
+"
+    );
+    assert_eq!(tree(&root), old);
+    // The run itself has the same files and diagnostics.
+    let (code, out, err) = apply(&root, &[], &batch);
+    assert_eq!((code, err), (Some(0), dry));
+    let paths = [
+        "bench.nfproj",
+        "period.nfgraph",
+        "system.nfgraph",
+        "variables.nfvars",
+    ];
+    assert_eq!(out.lines().collect::<Vec<_>>(), paths);
+    assert_eq!(changed(&old, &tree(&root)), paths);
+    // A place is a change as well.
+    let batch = r#"[{"op": "move_block", "in": "system.nfgraph", "name": "lp", "at": [0, 0]}]"#;
+    let (_, out, _) = apply(&root, &["--dry-run"], batch);
+    assert!(out.starts_with("system.nfgraph\n  layout "), "{out}");
+}
+
+#[test]
+fn a_refused_batch_writes_nothing() {
+    let root = project("edit-refused", "bench");
+    let old = tree(&root);
+    for (batch, expected) in [
+        (
+            format!(
+                r#"[{RENAME}, {{"op": "remove_block", "in": "system.nfgraph", "name": "none"}}]"#
+            ),
+            "[edit error]: Unknown block none, command 1\n",
+        ),
+        ("[]".to_owned(), "[edit error]: Missing command in batch\n"),
+        (
+            "{}".to_owned(),
+            "[json error]: Invalid type: map, expected a sequence at line 1 column 0\n",
+        ),
+    ] {
+        for options in [&[][..], &["--dry-run"]] {
+            let expected = (Some(1), String::new(), expected.to_owned());
+            assert_eq!(apply(&root, options, &batch), expected);
+        }
+    }
+    assert_eq!(tree(&root), old);
+}
+
+/// `nf-app` allows an edit that leaves errors, so that a client can go on.
+#[test]
+fn an_edit_that_leaves_errors_is_written() {
+    let root = project("edit-errors", "bench");
+    let (code, out, err) = apply(&root, &[], &format!("[{}]", VALUE.replace('2', "1000")));
+    assert_eq!((code, out.as_str()), (Some(1), "variables.nfvars\n"));
+    let expected = "variables.nfvars:4:15: error: [range error]: Invalid value 1000 of gen_amp, range -100 to 100\n";
+    assert_eq!(err, expected);
+    // The next edit mends it.
+    let (code, _, _) = apply(&root, &[], &format!("[{VALUE}]"));
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn unreadable_input_is_an_error() {
+    let root = project("edit-input", "bench");
+    let path = root.join("bench.nfproj");
+    let missing = root.join("none.nfproj");
+    let graph = root.join("system.nfgraph");
+    let commands = root.join("none.json");
+    let batch = format!("[{VALUE}]");
+    for (arguments, expected) in [
+        (
+            [text(&missing), "-"],
+            "[io error]: Missing file none.nfproj\n".to_owned(),
+        ),
+        (
+            [text(&graph), "-"],
+            format!(
+                "{}:1:1: error: [format error]: Unsupported suffix .nfgraph\n",
+                text(&graph)
+            ),
+        ),
+        (
+            [text(&path), text(&commands)],
+            format!(
+                "{0}:1:1: error: [io error]: Cannot read {0}\n",
+                text(&commands)
+            ),
+        ),
+    ] {
+        let (code, out, err) = run(&[&["edit"], &arguments[..]].concat(), &batch);
+        assert_eq!((code, out.as_str(), err), (Some(1), "", expected));
+    }
+    edit(&graph, "schedule fast priority", "schedul fast priority");
+    let old = tree(&root);
+    let (code, _, err) = apply(&root, &[], &batch);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        err,
+        "[project error]: Cannot edit project with errors, Unknown node schedul in system.nfgraph\n"
+    );
+    assert_eq!(tree(&root), old);
+}
+
+/// The commands come through a named pipe: the command opens it after it has
+/// read the project, and the test writes the file in between.
+#[test]
+#[cfg(unix)]
+fn a_file_that_changed_meanwhile_stays() {
+    let root = project("edit-meanwhile", "bench");
+    let pipe = root.with_file_name("edit-meanwhile.json");
+    let _ = fs::remove_file(&pipe);
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo starts").success());
+    let child = Command::new(env!("CARGO_BIN_EXE_nfutil"))
+        .args(["edit", text(&root.join("bench.nfproj")), text(&pipe)])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("nfutil starts");
+    // Returns when the other end is open.
+    let mut input = File::options().write(true).open(&pipe).expect("pipe opens");
+    edit(
+        &root.join("variables.nfvars"),
+        "value gen_offset 0.0",
+        "value gen_offset 0.5",
+    );
+    let old = tree(&root);
+    let batch = format!("[{RENAME}, {VALUE}]");
+    std::io::Write::write_all(&mut input, batch.as_bytes()).expect("pipe is read");
+    drop(input);
+    let output = child.wait_with_output().expect("nfutil ends");
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "[save error]: Cannot save variables.nfvars, changed in storage\n"
+    );
+    // Neither the other file of the batch.
+    assert_eq!(tree(&root), old);
+}

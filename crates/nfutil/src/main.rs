@@ -22,11 +22,13 @@ mod check;
 mod cli;
 mod diff;
 mod digest;
+mod edit;
 mod fmt;
 mod import;
 mod input;
 mod render;
 mod tree;
+mod workspace;
 
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::io::{self, Write};
@@ -61,6 +63,8 @@ enum Failure {
     Output(io::Error),
     /// A file cannot be replaced.
     Write(PathBuf, io::Error),
+    /// The files of a project cannot be written.
+    Save(nf_app::Error),
 }
 
 impl From<io::Error> for Failure {
@@ -86,6 +90,7 @@ impl Display for Failure {
                 let path = path.display().to_string();
                 write!(f, "[io error]: Cannot write {}: {error}", Shown(&path))
             }
+            Self::Save(error) => error.fmt(f),
             Self::Output(error) => write!(f, "[io error]: Cannot write output: {error}"),
         }
     }
@@ -101,6 +106,7 @@ fn main() -> ExitCode {
         Command::Check(arguments) => check::run(arguments),
         Command::Diff(arguments) => diff::run(arguments),
         Command::Digest(arguments) => digest::run(arguments),
+        Command::Edit(arguments) => edit::run(arguments),
         Command::Fmt(arguments) => fmt::run(arguments),
         Command::Import(arguments) => import::run(arguments),
         Command::Render(arguments) => render::run(arguments),

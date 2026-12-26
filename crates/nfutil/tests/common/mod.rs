@@ -151,3 +151,33 @@ fn copy(from: &Path, directory: &Path) {
     let to = directory.join(from.file_name().expect("path names a file"));
     fs::copy(from, to).expect("fixture is copied");
 }
+
+/// Copies an example project with its library and a catalog.
+pub fn project(test: &str, example: &str) -> PathBuf {
+    let root = scratch(test);
+    let copy = |from: &str, to: &str| {
+        let to = root.join(to);
+        fs::create_dir_all(&to).expect("directory is writable");
+        for entry in fs::read_dir(fixtures().join(from)).expect("directory is readable") {
+            let entry = entry.expect("entry is readable");
+            if entry.path().is_file() {
+                fs::copy(entry.path(), to.join(entry.file_name())).expect("fixture is copied");
+            }
+        }
+    };
+    copy(&format!("examples/{example}"), "");
+    copy("examples/nf-wave", "lib/nf-wave");
+    let (deployment, target) = match example {
+        "servo-wave" => ("nucleo-f722ze", "stm32f722xe"),
+        _ => ("nucleo-f746zg", "stm32f746xg"),
+    };
+    export_board(&root.join("catalog"), deployment, target);
+    root
+}
+
+/// Replaces text in a file of a project.
+pub fn edit(path: &Path, from: &str, to: &str) {
+    let old = fs::read_to_string(path).expect("file is readable");
+    assert!(old.contains(from), "{from}");
+    fs::write(path, old.replacen(from, to, 1)).expect("file is written");
+}

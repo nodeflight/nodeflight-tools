@@ -1,7 +1,7 @@
 # nfutil
 
 Tools for netlists, `.nfnet`, and for the [project files](formats/README.md).
-The commands need no device. `fmt`, `import`, `catalog import` and
+The commands need no device. `edit`, `fmt`, `import`, `catalog import` and
 `render --out` write files.
 
 ```sh
@@ -12,12 +12,13 @@ nfutil diff [--layout] <old> <new>
 nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<directory>]... <file.nfnet>
 nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
 nfutil catalog import <source> <catalog directory>
+nfutil edit [--dry-run] <project file> <commands.json>
 nfutil render <project file> [--graph <reference>] [--out <file.svg>]
 nfutil render <file.nfgraph> [--out <file.svg>]
 ```
 
 `-` as a file names stdin, for `check`, `digest` and `import` a netlist, for
-`render` a graph.
+`render` a graph, for `edit` the commands.
 `nfutil --help` and `nfutil <command> --help` print the arguments.
 
 ## Included files
@@ -510,6 +511,39 @@ change the exit code; `nfutil check` on the project shows what they affect.
 | `[compatibility info]: Expected <declaration> as <item> of <module>, found <declaration>` | First difference of the arguments or outputs |
 | `[compatibility info]: Invalid previous catalog, not compared` | The old catalog has errors |
 
+## edit
+
+Applies a batch of [edit commands](commands.md), all or none, and writes the
+changed files.
+
+```console
+$ nfutil edit bench/bench.nfproj - <<'EOF'
+[
+    {"op": "rename_block", "in": "system.nfgraph", "name": "lp", "to": "low"},
+    {"op": "set_value", "name": "gen_amp", "value": 2}
+]
+EOF
+system.nfgraph
+variables.nfvars
+system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz from 1000 Hz without low-pass
+...
+```
+
+- The paths of the changed files are on stdout, one per line, relative to the
+  directory of the project file. A batch without effect prints none.
+- The diagnostics of the project after the edit are on stderr, as `check` prints
+  them.
+- `--dry-run` writes nothing. Below the path of each file, it prints the changes
+  in the [lines](#lines) of `diff --layout`, indented by two spaces. A file whose
+  meaning stays, such as a number with another spelling, has a path only.
+- A batch that is refused writes nothing. The error is one of those of the
+  [edit commands](commands.md#errors), with the exit code 1.
+- An edit can leave a project with errors, which a later edit mends. The files
+  are written, and the exit code is 1.
+- When a file to write has changed since the command read it, nothing is written:
+  `[save error]: Cannot save <path>, changed in storage`, with the exit code 2.
+  Each file is replaced as a whole; several files are replaced one after another.
+
 ## render
 
 Draws one graph as SVG, on stdout or into the file `--out`.
@@ -600,8 +634,8 @@ nodes, nothing is written.
 | Exit code | Meaning |
 | - | - |
 | 0 | No error; for `check`, also no warning; for `fmt --check`, every file is in canonical form |
-| 1 | The input has errors or cannot be read, also when `render` writes a drawing; for `check`, also warnings; for `fmt --check`, also a file in another form |
-| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, an output directory or file with other content, a directory that `fmt` cannot search, or output or a file that cannot be written |
+| 1 | The input has errors or cannot be read, also when `render` writes a drawing or `edit` the files; a batch of `edit` that is refused; for `check`, also warnings; for `fmt --check`, also a file in another form |
+| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, an output directory or file with other content, a directory that `fmt` cannot search, output or a file that cannot be written, or a file that changed while `edit` ran |
 
 A usage error prints `[usage error]: <headline>` on stderr, followed by the
 usage of the command where it is known.

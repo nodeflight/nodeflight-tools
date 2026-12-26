@@ -44,6 +44,8 @@ pub enum Command {
     Diff(DiffArgs),
     /// Prints the digest of a configuration, as the device computes it.
     Digest(DigestArgs),
+    /// Applies edit commands to a project, all or none.
+    Edit(EditArgs),
     /// Rewrites KDL files in their canonical form.
     Fmt(FmtArgs),
     /// Creates a project from a netlist.
@@ -130,6 +132,19 @@ pub struct DigestArgs {
     /// Prints the outcome of the load in a further line.
     #[arg(long)]
     pub outcome: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    /// Project to change.
+    #[arg(value_name = "PROJECT")]
+    pub project: PathBuf,
+    /// JSON array of commands; `-` is stdin.
+    #[arg(value_name = "COMMANDS")]
+    pub commands: PathBuf,
+    /// Prints the changes of each file, and writes nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Args)]

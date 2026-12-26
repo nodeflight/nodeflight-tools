@@ -33,6 +33,7 @@ clap = { version = "4.6.7", default-features = false, features = ["derive", "err
 crc32fast = "1.5.0"
 egui_flowgraph_geom = { path = "vendor/egui_flowgraph/crates/egui_flowgraph_geom" }
 fastrand = "2.5.0"
+nf-app = { path = "crates/nf-app" }
 nf-core = { path = "crates/nf-core" }
 nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }

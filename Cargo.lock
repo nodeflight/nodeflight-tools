@@ -551,6 +551,7 @@ name = "nfutil"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "nf-app",
  "nf-core",
  "nf-layout",
  "serde_json",
