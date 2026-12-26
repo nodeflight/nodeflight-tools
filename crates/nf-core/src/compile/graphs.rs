@@ -62,6 +62,11 @@ impl<'p> Source<'p> {
         self.file.content()
     }
 
+    /// Returns the project path of the file.
+    pub(super) fn path(&self) -> &'p str {
+        self.file.path()
+    }
+
     /// Returns the place of the format node.
     pub(super) fn header(&self) -> Option<Span> {
         self.file.header().span

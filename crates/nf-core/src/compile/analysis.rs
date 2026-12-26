@@ -38,6 +38,23 @@ pub struct Computed {
     /// Place of each block of a module among those of its schedule, over all
     /// stages. Empty when a block cannot be resolved.
     pub places: BTreeMap<HierarchicalName, Placement>,
+    /// Instances of each graph below the top graph, sorted by name, by the
+    /// project path of the graph file.
+    pub instances: BTreeMap<String, Vec<Instance>>,
+    /// Values of the params, as in the output.
+    pub values: BTreeMap<HierarchicalName, String>,
+}
+
+/// Instance of a graph, with what the names of its interface stand for. A name
+/// with an error is not there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instance {
+    pub name: HierarchicalName,
+    /// Schedule of the top graph, by schedule port.
+    pub schedules: BTreeMap<Name, Name>,
+    /// Param of the project, by param of the graph. A bound param stands for
+    /// the one that it is bound to.
+    pub params: BTreeMap<Name, HierarchicalName>,
 }
 
 /// Place of a block in the execution order.
@@ -66,9 +83,20 @@ pub fn computed(project: &LoadedProject) -> Computed {
     let quantities = quantities
         .into_iter()
         .filter_map(|(block, argument, quantity)| Some(((block, argument), quantity?)));
+    let mut instances: BTreeMap<String, Vec<Instance>> = BTreeMap::new();
+    for (path, instance) in flat.instances() {
+        instances.entry(path.to_owned()).or_default().push(instance);
+    }
+    for instances in instances.values_mut() {
+        instances.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    let values = draft.params.iter();
+    let values = values.map(|param| (param.name.clone(), param.value.to_string()));
     Computed {
         rates,
         quantities: quantities.collect(),
+        instances,
+        values: values.collect(),
         places: places(project, flat).unwrap_or_default(),
     }
 }

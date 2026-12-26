@@ -129,6 +129,33 @@ value \"n/twice/first/by\" 5
             "offset.nfgraph:6:44: info: [rate info]: m/twice/first/add.a reads m/t.t at 1000 Hz from 100 Hz",
         ]
     );
+
+    let computed = computed(&load(&files, "flat.nfproj").expect("project loads"));
+    let mut instances = Vec::new();
+    for (path, of_graph) in &computed.instances {
+        for instance in of_graph {
+            let schedules = instance.schedules.iter();
+            let schedules = schedules.map(|(port, schedule)| format!(" {port}={schedule}"));
+            let params = instance.params.iter();
+            let params = params
+                .map(|(param, name)| format!(" {param}={name}={}", computed.values[name.as_str()]));
+            let names: String = schedules.chain(params).collect();
+            instances.push(format!("{path} {}{names}", instance.name));
+        }
+    }
+    assert_eq!(
+        instances,
+        [
+            "middle.nfgraph m/twice run=fast by=m/twice/by=-3.5",
+            "middle.nfgraph n/twice run=slow by=n/twice/by=2",
+            "offset.nfgraph m/twice/first loop=fast by=m/twice/by=-3.5",
+            "offset.nfgraph m/twice/second loop=fast by=m/twice/second/by=4",
+            "offset.nfgraph n/twice/first loop=slow by=n/twice/by=2",
+            "offset.nfgraph n/twice/second loop=slow by=n/twice/second/by=1",
+            "outer.nfgraph m a=fast b=slow",
+            "outer.nfgraph n a=slow b=slow",
+        ]
+    );
 }
 
 #[test]

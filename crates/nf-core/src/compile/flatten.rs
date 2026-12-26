@@ -225,6 +225,38 @@ impl<'p> Flat<'_, 'p> {
         let given = block.item.arguments.get(&argument.name)?;
         self.tree.schedule(instance, given)?.value.span
     }
+
+    /// Returns the instances below the root, each with the path of its graph.
+    pub(super) fn instances(&self) -> impl Iterator<Item = (&'p str, super::Instance)> {
+        let instances = self.tree.instances.iter();
+        instances.filter_map(|instance| {
+            let Place::Block { name, parent, item } = &instance.place else {
+                return None;
+            };
+            let source = self.tree.units[instance.graph.0].source;
+            let schedules = source.content().schedules.iter().filter_map(|port| {
+                let given = item.arguments.get(&port.name.value)?;
+                let ArgumentValue::Text(name) = &self.tree.schedule(*parent, given)?.value.value
+                else {
+                    return None;
+                };
+                let mut schedules = self.draft.schedules.iter();
+                let schedule = schedules.find(|s| s.name.value == **name)?;
+                Some((port.name.value.clone(), schedule.name.value.clone()))
+            });
+            let params = source.content().params.iter().zip(&instance.params);
+            let params = params.filter_map(|(param, id)| {
+                let name = self.draft.param((*id)?).name.clone();
+                Some((param.name.value.clone(), name))
+            });
+            let instance = super::Instance {
+                name: name.clone(),
+                schedules: schedules.collect(),
+                params: params.collect(),
+            };
+            Some((source.path(), instance))
+        })
+    }
 }
 
 impl Instance<'_> {
