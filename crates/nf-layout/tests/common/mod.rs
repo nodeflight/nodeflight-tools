@@ -74,8 +74,8 @@ impl World {
         }
     }
 
-    /// Returns the description of what a block instantiates.
-    pub fn interface(&self, block: &Block) -> Interface<'_> {
+    /// Returns the description of what a block of `holder` instantiates.
+    pub fn interface<'a>(&'a self, holder: &'a Graph, block: &Block) -> Interface<'a> {
         let found = match &block.kind {
             BlockKind::Module(name) => {
                 let modules = self.catalog.modules().expect("modules are described");
@@ -90,7 +90,7 @@ impl World {
                 graph.map(|(_, graph)| Interface::Graph(graph))
             }
         };
-        found.unwrap_or(Interface::Unknown)
+        found.unwrap_or(Interface::Unknown(holder))
     }
 
     /// Returns the shapes of all nodes with their names.
@@ -102,7 +102,7 @@ impl World {
             outports.map(|p| (format!("outport {}", p.name.value), Shape::of_outport(p)));
         let blocks = graph.blocks.iter();
         let blocks = blocks.map(|block| {
-            let shape = Shape::of_block(block, self.interface(block));
+            let shape = Shape::of_block(block, self.interface(graph, block));
             (block.name.value.to_string(), shape)
         });
         inports.chain(blocks).chain(outports).collect()

@@ -25,6 +25,7 @@ mod digest;
 mod fmt;
 mod import;
 mod input;
+mod render;
 mod tree;
 
 use std::fmt::{Display, Formatter, Result as FmtResult};
@@ -102,6 +103,7 @@ fn main() -> ExitCode {
         Command::Digest(arguments) => digest::run(arguments),
         Command::Fmt(arguments) => fmt::run(arguments),
         Command::Import(arguments) => import::run(arguments),
+        Command::Render(arguments) => render::run(arguments),
     };
     match result {
         Ok(Status::Success) => ExitCode::SUCCESS,

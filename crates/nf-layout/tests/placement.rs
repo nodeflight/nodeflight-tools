@@ -26,7 +26,7 @@ use nf_core::model::{Block, Graph, Items, Point, Source, WireReference};
 use nf_layout::place;
 
 fn placed(world: &World, graph: &Graph) -> Graph {
-    let result = place(graph, |block| world.interface(block));
+    let result = place(graph, |block| world.interface(graph, block));
     let shapes = world.shapes(&result);
     assert_eq!(overlaps(&shapes), []);
     for (name, shape) in &shapes {
@@ -202,7 +202,10 @@ fn random_graphs_have_a_placement_without_overlaps() {
         if !has_loops {
             assert_eq!(backward(&world, &result), BTreeSet::new());
         }
-        assert_eq!(place(&graph, |block| world.interface(block)), result);
+        assert_eq!(
+            place(&graph, |block| world.interface(&graph, block)),
+            result
+        );
         // Only the positions change.
         for (old, new) in graph.blocks.iter().zip(&result.blocks) {
             let position = old.position;
@@ -224,7 +227,7 @@ fn random_graphs_have_a_placement_without_overlaps() {
             blocks: Items::new(blocks).expect("names are unique"),
             ..graph
         };
-        let shuffled = place(&shuffled, |block| world.interface(block));
+        let shuffled = place(&shuffled, |block| world.interface(&shuffled, block));
         for block in &result.blocks {
             assert_eq!(shuffled.blocks.get(&block.name.value), Some(block));
         }
@@ -237,7 +240,7 @@ fn hundreds_of_blocks_take_little_time() {
     let mut random = Random(7);
     let graph = random_graph(&mut random, 800, true);
     let start = Instant::now();
-    let result = place(&graph, |block| world.interface(block));
+    let result = place(&graph, |block| world.interface(&graph, block));
     let time = start.elapsed();
     assert!(time < Duration::from_secs(1), "{time:?}");
     assert_eq!(overlaps(&world.shapes(&result)), []);

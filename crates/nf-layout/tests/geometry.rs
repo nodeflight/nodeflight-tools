@@ -25,7 +25,7 @@ use nf_layout::{Port, Shape};
 /// Returns the shape of the only block of a graph.
 fn shape(world: &World, graph: &Graph) -> Shape {
     let block = &graph.blocks.as_slice()[0];
-    Shape::of_block(block, world.interface(block))
+    Shape::of_block(block, world.interface(graph, block))
 }
 
 fn size(shape: &Shape) -> (i32, i32) {
@@ -90,6 +90,11 @@ fn size_follows_the_number_of_ports() {
         (
             "module=none { at 0 0; output a side=left; output b side=left; input c param=p; }",
             (120, 60),
+        ),
+        // It also has the outputs that a wire of the graph reads.
+        (
+            "module=none { at 0 0; output a side=left; input x from=\"b.a\"; input y from=\"b.c\"; input z from=\"b.d\"; }",
+            (120, 100),
         ),
     ] {
         let graph = graph(&format!("block b {block}"));

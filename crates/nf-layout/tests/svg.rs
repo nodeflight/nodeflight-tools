@@ -1,0 +1,404 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! SVG drawings of graphs.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::{World, graph};
+use nf_core::compile::{Computed, Instance, Transfer};
+use nf_core::model::{Graph, HierarchicalName, Name};
+use nf_layout::{Annotations, GraphDiagram, render_svg};
+
+fn draw(world: &World, graph: &Graph) -> String {
+    let diagram = GraphDiagram::new(graph, |block| world.interface(graph, block));
+    let svg = render_svg(&diagram, &Annotations::default());
+    assert_well_formed(&svg);
+    svg
+}
+
+/// Checks that the elements of a document are nested, and that its texts and
+/// attributes have no character with a meaning in XML.
+fn assert_well_formed(svg: &str) {
+    let mut open = Vec::new();
+    let mut rest = svg;
+    while let Some((text, after)) = rest.split_once('<') {
+        assert_text(text);
+        let (tag, after) = after.split_once('>').expect("tag has an end");
+        rest = after;
+        if let Some(name) = tag.strip_prefix('/') {
+            assert_eq!(open.pop(), Some(name), "{svg}");
+            continue;
+        }
+        let name = tag.split([' ', '/']).next().expect("tag has a name");
+        // Every second part is the value of an attribute.
+        let parts: Vec<&str> = tag.split('"').collect();
+        assert_eq!(parts.len() % 2, 1, "{tag}");
+        parts.iter().for_each(|part| assert_text(part));
+        if !tag.ends_with('/') {
+            open.push(name);
+        }
+    }
+    assert_eq!((rest, open.len()), ("\n", 0), "{svg}");
+}
+
+fn assert_text(text: &str) {
+    let control = |c: char| c < ' ' && !matches!(c, '\n' | '\t');
+    assert!(
+        !text.contains(['>', '\'', '\u{fffe}', '\u{ffff}']) && !text.contains(control),
+        "{text:?}"
+    );
+    for (_, after) in text.match_indices('&').map(|(at, _)| text.split_at(at + 1)) {
+        let entities = ["amp;", "lt;", "gt;", "quot;", "#39;"];
+        assert!(
+            entities.iter().any(|entity| after.starts_with(entity)),
+            "{text:?}"
+        );
+    }
+}
+
+/// Returns the texts of a document that a reader sees.
+fn texts(svg: &str) -> Vec<&str> {
+    let lines = svg.lines().filter(|line| line.starts_with("<text"));
+    let texts = lines.map(|line| {
+        let (_, text) = line.split_once('>').expect("tag has an end");
+        text.strip_suffix("</text>").expect("element has an end")
+    });
+    texts.collect()
+}
+
+#[test]
+fn blocks_list_name_kind_ports_and_params() {
+    let world = World::new();
+    let nodes = "schedule s priority=1
+schedule unused priority=2
+param gain type=float quantity=\"1\" default=1
+block b module=mul_f { at 0 0; arg schedule=s; input in_1 from=\"b.out\"; input in_2 param=gain; }
+block i graph=\"wave/lowpass1\" { at 0 100; arg loop=s; param gain from=gain; input in from=\"b.out\"; }
+block u module=none { at 0 200; input a from=\"b.out\"; input b from=\"u.x\"; }";
+    let svg = draw(&world, &graph(nodes));
+    let mut texts = texts(&svg);
+    texts.sort_unstable();
+    let mut expected = [
+        "b",
+        "mul_f",
+        "in_2 = gain",
+        "in_1",
+        "out", // Block of a module.
+        "i",
+        "wave/lowpass1",
+        "gain = gain",
+        "in",
+        "out", // Instance.
+        "u",
+        "none",
+        "a",
+        "b",
+        "x", // Unknown module.
+        "s", // Legend, without the schedule that colours nothing.
+    ];
+    expected.sort_unstable();
+    assert_eq!(texts, expected);
+    for title in [
+        "b: module mul_f, schedule s",
+        "i: graph wave/lowpass1, schedule s",
+        "u: unknown module none",
+    ] {
+        assert!(
+            svg.contains(&format!("<title>{title}</title>")),
+            "{title}\n{svg}"
+        );
+    }
+    assert_eq!(svg.matches("stroke-dasharray").count(), 1);
+    assert_eq!(svg.matches("<polyline").count(), 4);
+    // The two blocks and the legend have the colour of the schedule.
+    assert_eq!(svg.matches("fill=\"#e6eff9\"").count(), 3);
+}
+
+#[test]
+fn colours_follow_the_order_of_the_schedules() {
+    let world = World::new();
+    let schedules: String = (0..9)
+        .map(|i| format!("schedule s{i} priority=1\n"))
+        .collect();
+    let block = |i: i32, schedule: &str| {
+        format!(
+            "block b{i} module=time_diff_f {{ at 0 {}; arg schedule={schedule}; }}\n",
+            i * 60
+        )
+    };
+    let fill = |schedule: &str| {
+        let svg = draw(
+            &world,
+            &graph(&format!("{schedules}{}", block(0, schedule))),
+        );
+        let line = svg.lines().find(|line| line.contains("<title>b0"));
+        let (_, fill) = line
+            .expect("block is drawn")
+            .split_once("fill=\"")
+            .expect("block has a fill");
+        fill[..7].to_owned()
+    };
+    let fills: Vec<String> = (0..9).map(|i| fill(&format!("s{i}"))).collect();
+    let mut distinct = fills[..8].to_vec();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 8);
+    assert_eq!(fills[8], fills[0]);
+    assert_eq!(fill("none"), "#ffffff");
+}
+
+#[test]
+fn text_of_files_is_escaped() {
+    let world = World::new();
+    let nodes =
+        "note \"<script>&amp; \\\"a\\\" 'b'\\n</svg>\\n]]>\" { at 0 0; }\nnote \"\" { at 0 90; }";
+    let svg = draw(&world, &graph(nodes));
+    assert_eq!(
+        texts(&svg),
+        [
+            "&lt;script&gt;&amp;amp; &quot;a&quot; &#39;b&#39;",
+            "&lt;/svg&gt;",
+            "]]&gt;"
+        ]
+    );
+    assert!(!svg.contains("<script"));
+}
+
+/// Returns the numbers of the view: left, top, right and bottom.
+fn view(svg: &str) -> [f32; 4] {
+    let (_, view) = svg.split_once("viewBox=\"").expect("document has a view");
+    let (view, _) = view.split_once('"').expect("attribute has an end");
+    let numbers: Vec<f32> = view
+        .split(' ')
+        .map(|n| n.parse().expect("number"))
+        .collect();
+    [
+        numbers[0],
+        numbers[1],
+        numbers[0] + numbers[2],
+        numbers[1] + numbers[3],
+    ]
+}
+
+#[test]
+fn the_view_contains_texts_beside_the_nodes() {
+    let world = World::new();
+    let name = "a_name_that_is_longer_than_its_node";
+    let nodes =
+        format!("inport {name} {{ at 0 0; }}\noutport {name} from=\"{name}\" {{ at 200 0; }}\n");
+    let [left, _, right, _] = view(&draw(&world, &graph(&nodes)));
+    let width = name.len() as f32 * 9.0 * 0.5;
+    assert!(left < -width && right > 230.0 + width, "{left} {right}");
+    let nodes = format!("block {name} module=stdout {{ at 0 0; size 10 10; }}");
+    let [left, _, right, bottom] = view(&draw(&world, &graph(&nodes)));
+    assert!(left < -width / 2.0 && right > width / 2.0 && bottom > 40.0);
+}
+
+#[test]
+fn crowded_port_names_are_upright() {
+    let world = World::new();
+    let block = |at: &str| {
+        draw(
+            &world,
+            &graph(&format!("block b module=motion_mpu6500 {{ at 0 0 {at}; }}")),
+        )
+    };
+    assert_eq!(block("orient=up").matches("rotate(-90").count(), 7);
+    assert_eq!(block("orient=right").matches("rotate(-90").count(), 0);
+    // Each name is drawn once.
+    for at in ["orient=up", "orient=right"] {
+        let svg = block(at);
+        let mut texts = texts(&svg);
+        texts.sort_unstable();
+        texts.dedup();
+        assert_eq!(texts.len(), 9, "{at}");
+    }
+}
+
+#[test]
+fn an_empty_graph_has_a_drawing() {
+    let world = World::new();
+    let svg = draw(&world, &graph(""));
+    assert!(texts(&svg).is_empty());
+    let [left, top, right, bottom] = view(&svg);
+    assert!(right > left && bottom > top);
+}
+
+/// The top graph and an instance have a block of the same name.
+#[test]
+fn marks_belong_to_the_graph_of_the_wire() {
+    let world = World::new();
+    let name = |text: &str| Name::new(text).expect("name is valid");
+    let block = |text: &str| HierarchicalName::new(text).expect("name is valid");
+    let rate = Transfer::Rate {
+        producer: name("slow"),
+        consumer: name("fast"),
+    };
+    let input = "in_1".to_owned();
+    let instance = Instance {
+        name: block("x"),
+        schedules: BTreeMap::new(),
+        params: BTreeMap::new(),
+    };
+    let computed = Computed {
+        rates: BTreeMap::from([(name("fast"), "50".to_owned())]),
+        transfers: BTreeMap::from([
+            ((block("b"), input.clone()), Transfer::Delay),
+            ((block("x/b"), input.clone()), rate),
+            ((block("y/b"), input), Transfer::Delay),
+        ]),
+        instances: BTreeMap::from([("a.nfgraph".to_owned(), vec![instance])]),
+        ..Computed::default()
+    };
+    let graph = graph("block b module=sub_f { at 0 0; input in_1 from=\"b.out\"; }");
+    let titles = |annotations: &Annotations| {
+        let diagram = GraphDiagram::new(&graph, |block| world.interface(&graph, block));
+        let svg = render_svg(&diagram, annotations);
+        assert_well_formed(&svg);
+        let titles = svg.split("<g><title>").skip(1);
+        let titles = titles.filter_map(|rest| Some(rest.split_once('<')?.0.to_owned()));
+        titles.collect::<Vec<_>>()
+    };
+    let top = titles(&Annotations::of_top(&computed));
+    assert_eq!(top, ["value of the previous run"]);
+    let below = titles(&Annotations::of_instances(&computed, "a.nfgraph"));
+    assert_eq!(below, ["x: from slow at unknown rate to fast at 50 Hz"]);
+    assert!(titles(&Annotations::of_instances(&computed, "b.nfgraph")).is_empty());
+}
+
+/// Xorshift generator, so that every run draws the same graphs.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % limit as u64).expect("remainder is below a usize")
+    }
+
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.next(items.len())]
+    }
+}
+
+#[test]
+fn random_graphs_are_drawn_the_same_each_time() {
+    const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
+    let world = World::new();
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    for round in 0..600 {
+        // Every fourth graph has places at the limits of the format.
+        let first = if round % 4 == 0 { 0 } else { 3 };
+        let number = |random: &mut Random| match first + random.next(40) {
+            0 => i32::MAX - 1,
+            1 => -i32::MAX,
+            2 => 16_777_217,
+            n => i32::try_from(n).expect("small number") * 17 - 200,
+        };
+        let mut nodes =
+            String::from("schedule s priority=1\nparam p type=float quantity=\"1\" default=1\n");
+        let count = 1 + random.next(8);
+        for port in ["i0", "i1"] {
+            nodes += &format!(
+                "inport {port} {{ at {} {}; }}\n",
+                number(&mut random),
+                number(&mut random)
+            );
+        }
+        for block in 0..count {
+            let kind = random.pick(&[
+                "module=sub_f",
+                "module=motion_mpu6500",
+                "module=none",
+                "graph=\"wave/lowpass1\"",
+                "graph=none",
+            ]);
+            let orientation = random.pick(&["right", "left", "up", "down"]);
+            nodes += &format!(
+                "block b{block} {kind} {{ at {} {} orient={orientation}; ",
+                number(&mut random),
+                number(&mut random)
+            );
+            if random.next(3) == 0 {
+                let (width, height) = (number(&mut random).max(1), number(&mut random).max(1));
+                nodes += &format!("size {width} {height}; ");
+            }
+            nodes += &format!("arg schedule={}; ", random.pick(&["s", "none"]));
+            for input in ["in_1", "in_2", "in", "x"] {
+                if random.next(3) == 0 {
+                    nodes += &format!("input {input} param=p; ");
+                } else if random.next(4) > 0 {
+                    let source = match random.next(6) {
+                        0 => "i0".to_owned(),
+                        1 => "missing.out".to_owned(),
+                        _ => format!(
+                            "b{}.{}",
+                            random.next(count),
+                            random.pick(&["out", "gyro_x", "y"])
+                        ),
+                    };
+                    nodes += &format!(
+                        "input {input} from=\"{source}\" side={} {{ ",
+                        random.pick(&SIDES)
+                    );
+                    for _ in 0..random.next(4).saturating_sub(1) {
+                        nodes += &format!("via {} {}; ", number(&mut random), number(&mut random));
+                    }
+                    nodes += "}; ";
+                }
+            }
+            nodes += &format!(
+                "output out side={}; }}\n",
+                random.pick(&["left", "top", "bottom"])
+            );
+        }
+        nodes += &format!(
+            "outport o from=\"b0.out\" {{ at {} {}; }}\nnote \"<&{round}\" {{ at {} {}; }}\n",
+            number(&mut random),
+            number(&mut random),
+            number(&mut random),
+            number(&mut random)
+        );
+        let graph = graph(&nodes);
+        assert_eq!(
+            draw(&world, &graph),
+            draw(&world, &graph.clone()),
+            "{nodes}"
+        );
+    }
+}
+
+/// The longest wire with bends beside which the router still searches a way.
+#[test]
+fn wires_with_long_ways_are_drawn() {
+    let world = World::new();
+    let bends: String = (0..250)
+        .map(|_| "via 100000 -100000; via -100000 100000; ".to_owned())
+        .collect();
+    for more in ["", "via 100000 100000; "] {
+        let nodes = format!(
+            "block a module=time_diff_f {{ at 0 0; }}
+block b module=sin_f {{ at 300 0; input in from=\"a.out\" {{ {bends}{more} }}; }}
+block c module=sin_f {{ at 300 100; input in from=\"a.out\"; }}"
+        );
+        let svg = draw(&world, &graph(&nodes));
+        assert!(svg.matches("<polygon").count() == 2, "{svg}");
+    }
+}

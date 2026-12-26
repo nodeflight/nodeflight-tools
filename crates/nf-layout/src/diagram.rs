@@ -1,0 +1,310 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Graph as the diagram that the router and the widget read.
+
+use egui_flowgraph_geom as geom;
+use egui_flowgraph_geom::{BlockOf, Diagram, Endpoint, PortNames, PortRefOf, Rect, Route, WireOf};
+use nf_core::model::{
+    Block, Graph, Inport, Input, Named, Note, Orientation, Outport, Point, Side, Source,
+    WireReference,
+};
+
+use crate::shape::{Interface, Rectangle, Shape};
+use crate::text::{FONT, Line};
+
+/// Graph with the descriptions of what its blocks instantiate.
+///
+/// Inports, outports and notes are blocks of the diagram: an inport has one
+/// output, an outport one input, and a note no port, so that the router leads
+/// wires around its text.
+#[derive(Debug, Clone)]
+pub struct GraphDiagram<'a> {
+    graph: &'a Graph,
+    /// In drawing order.
+    nodes: Vec<Node<'a>>,
+}
+
+/// Item of a graph that has a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum NodeId<'a> {
+    /// Index in the notes of the graph.
+    Note(usize),
+    Inport(&'a str),
+    Block(&'a str),
+    Outport(&'a str),
+}
+
+/// Port of a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PortId<'a> {
+    Input(&'a str),
+    Output(&'a str),
+}
+
+impl<'a> PortId<'a> {
+    /// Returns the name of the input or the output.
+    pub fn name(self) -> &'a str {
+        let (Self::Input(name) | Self::Output(name)) = self;
+        name
+    }
+}
+
+/// A wire is identified by the input that it feeds, which stores it.
+pub type WireId<'a> = Endpoint<NodeId<'a>, PortId<'a>>;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Node<'a> {
+    pub(crate) id: NodeId<'a>,
+    pub(crate) item: Item<'a>,
+    rect: Rect,
+    orientation: Orientation,
+    ports: Vec<Port<'a>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Item<'a> {
+    Note(&'a Note),
+    Inport,
+    Block(&'a Block, Interface<'a>),
+    Outport,
+}
+
+#[derive(Debug, Clone)]
+struct Port<'a> {
+    id: PortId<'a>,
+    /// Side while the node faces right.
+    side: Side,
+    /// Place along the side in the diagram, as a fraction of its length.
+    offset: f32,
+}
+
+impl<'a> GraphDiagram<'a> {
+    /// Lists the nodes of `graph`. `interface` returns the description of what
+    /// a block instantiates.
+    pub fn new(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -> Self {
+        let notes = graph.notes.iter().enumerate();
+        let notes = notes.map(|(index, note)| Node::of_note(index, note));
+        let inports = graph.inports.iter().map(Node::of_inport);
+        let blocks = graph.blocks.iter();
+        let blocks = blocks.map(|block| Node::of_block(block, interface(block)));
+        let outports = graph.outports.iter().map(Node::of_outport);
+        Self {
+            graph,
+            nodes: notes.chain(inports).chain(blocks).chain(outports).collect(),
+        }
+    }
+
+    pub fn graph(&self) -> &'a Graph {
+        self.graph
+    }
+
+    /// Returns the nodes in the order of [`Diagram::blocks`].
+    pub(crate) fn nodes(&self) -> &[Node<'a>] {
+        &self.nodes
+    }
+}
+
+impl<'a> Node<'a> {
+    fn of_note(index: usize, note: &'a Note) -> Self {
+        let lines = note_lines(note);
+        let width = lines.iter().map(Line::width).fold(1.0, f32::max);
+        let height = lines.iter().map(Line::height).sum();
+        Self {
+            id: NodeId::Note(index),
+            item: Item::Note(note),
+            rect: Rect::from_min_size(point(note.position), geom::Vec2::new(width, height)),
+            orientation: Orientation::Right,
+            ports: Vec::new(),
+        }
+    }
+
+    fn of_inport(port: &'a Inport) -> Self {
+        let id = NodeId::Inport(port.name());
+        let ports = [(PortId::Output(port.name()), Side::OUTPUT)];
+        let shape = Shape::of_inport(port);
+        Self::new(id, Item::Inport, &shape, Orientation::Right, ports)
+    }
+
+    fn of_outport(port: &'a Outport) -> Self {
+        let id = NodeId::Outport(port.name());
+        let ports = [(PortId::Input(port.name()), Side::INPUT)];
+        let shape = Shape::of_outport(port);
+        Self::new(id, Item::Outport, &shape, Orientation::Right, ports)
+    }
+
+    fn of_block(block: &'a Block, interface: Interface<'a>) -> Self {
+        let inputs = interface.inputs(block).into_iter();
+        let inputs = inputs.map(|(name, side)| (PortId::Input(name), side));
+        let outputs = interface.outputs(block).into_iter();
+        let outputs = outputs.map(|(name, side)| (PortId::Output(name), side));
+        Self::new(
+            NodeId::Block(block.name()),
+            Item::Block(block, interface),
+            &Shape::of_block(block, interface),
+            block.orientation,
+            inputs.chain(outputs),
+        )
+    }
+
+    /// Builds a node of a shape. `ports` are those of the shape in its order,
+    /// with their sides while the node faces right.
+    fn new(
+        id: NodeId<'a>,
+        item: Item<'a>,
+        shape: &Shape,
+        orientation: Orientation,
+        ports: impl IntoIterator<Item = (PortId<'a>, Side)>,
+    ) -> Self {
+        let placed = shape.inputs.iter().chain(&shape.outputs);
+        let ports = ports.into_iter().zip(placed);
+        let ports = ports.map(|((id, side), placed)| Port {
+            id,
+            side,
+            offset: offset(&shape.rectangle, placed),
+        });
+        let Rectangle { position, .. } = shape.rectangle;
+        let end = Point {
+            x: shape.rectangle.right(),
+            y: shape.rectangle.bottom(),
+        };
+        Self {
+            id,
+            item,
+            rect: Rect::from_corners(point(position), point(end)),
+            orientation,
+            ports: ports.collect(),
+        }
+    }
+
+    fn name(&self) -> &'a str {
+        match (self.id, self.item) {
+            (_, Item::Note(note)) => &note.text,
+            (NodeId::Inport(name) | NodeId::Block(name) | NodeId::Outport(name), _) => name,
+            (NodeId::Note(_), _) => "",
+        }
+    }
+}
+
+impl<'a> Diagram for GraphDiagram<'a> {
+    type BlockId = NodeId<'a>;
+    type PortId = PortId<'a>;
+    type WireId = WireId<'a>;
+    type PortType = ();
+
+    fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
+        self.nodes.iter().map(|node| {
+            let ports = node.ports.iter().map(|port| {
+                let offset = port.offset;
+                let port_of = match port.id {
+                    PortId::Input(name) => geom::Port::input(port.id, name, offset, ()),
+                    PortId::Output(name) => geom::Port::output(port.id, name, offset, ()),
+                };
+                port_of.on_side(side(port.side))
+            });
+            let orientation = orientation(node.orientation);
+            let block = geom::Block::new(node.id, node.name(), node.rect, orientation, ports);
+            // The only port of an inport or outport has the name of the node.
+            block.with_port_names(match node.item {
+                Item::Block(..) => PortNames::All,
+                Item::Note(_) | Item::Inport | Item::Outport => PortNames::Several,
+            })
+        })
+    }
+
+    fn wires(&self) -> impl Iterator<Item = WireOf<'_, Self>> {
+        let blocks = self.graph.blocks.iter();
+        let inputs = blocks.flat_map(|block| block.inputs.iter().map(move |input| (block, input)));
+        let inputs = inputs.filter_map(|(block, input)| wire_of_input(block, input));
+        let outports = self.graph.outports.iter().map(|port| {
+            let target = Endpoint::new(NodeId::Outport(port.name()), PortId::Input(port.name()));
+            geom::Wire::new(target, source(&port.from.value), target, Route::Automatic)
+        });
+        inputs.chain(outports)
+    }
+
+    /// Allows nothing: a drawing takes no new wires.
+    fn can_connect(
+        &self,
+        _source: PortRefOf<'_, Self>,
+        _target: PortRefOf<'_, Self>,
+        _replaced: Option<&Self::WireId>,
+    ) -> bool {
+        false
+    }
+}
+
+fn wire_of_input<'a>(
+    block: &'a Block,
+    input: &'a Input,
+) -> Option<geom::Wire<'a, WireId<'a>, NodeId<'a>, PortId<'a>>> {
+    let Source::Wire { from, via, .. } = &input.source else {
+        return None;
+    };
+    let target = Endpoint::new(NodeId::Block(block.name()), PortId::Input(input.name()));
+    let bends: Vec<_> = via.iter().copied().map(point).collect();
+    let route = Route::from_bends(bends);
+    Some(geom::Wire::new(target, source(&from.value), target, route))
+}
+
+fn source(reference: &WireReference) -> Endpoint<NodeId<'_>, PortId<'_>> {
+    match reference {
+        WireReference::Inport(name) => Endpoint::new(NodeId::Inport(name), PortId::Output(name)),
+        WireReference::Output { block, output } => {
+            Endpoint::new(NodeId::Block(block), PortId::Output(output))
+        }
+    }
+}
+
+/// Returns the lines of a note.
+pub(crate) fn note_lines(note: &Note) -> Vec<Line> {
+    let lines = note.text.lines();
+    lines.map(|line| Line::new(line, FONT)).collect()
+}
+
+/// Returns the place of a port along its side as a fraction of the length. The
+/// port that the widget computes from it is within the precision of `f32` at
+/// the same place.
+fn offset(rectangle: &Rectangle, port: &crate::Port) -> f32 {
+    let Point { x, y } = rectangle.position;
+    let (place, start, length) = match port.side {
+        Side::Left | Side::Right => (port.position.y, y, rectangle.size.height()),
+        Side::Top | Side::Bottom => (port.position.x, x, rectangle.size.width()),
+    };
+    ((f64::from(place) - f64::from(start)) / f64::from(length)) as f32
+}
+
+fn point(point: Point) -> geom::Point {
+    geom::Point::new(point.x as f32, point.y as f32)
+}
+
+fn side(side: Side) -> geom::Side {
+    match side {
+        Side::Left => geom::Side::Left,
+        Side::Right => geom::Side::Right,
+        Side::Top => geom::Side::Top,
+        Side::Bottom => geom::Side::Bottom,
+    }
+}
+
+fn orientation(orientation: Orientation) -> geom::Orientation {
+    match orientation {
+        Orientation::Right => geom::Orientation::Right,
+        Orientation::Left => geom::Orientation::Left,
+        Orientation::Up => geom::Orientation::Up,
+        Orientation::Down => geom::Orientation::Down,
+    }
+}

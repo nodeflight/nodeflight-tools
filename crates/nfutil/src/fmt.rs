@@ -113,7 +113,7 @@ fn difference(file: &SourceFile, canonical: &str) -> Option<Diagnostic> {
 
 /// Replaces the content of a file. Other programs see the old or the new
 /// content, never a part. A symbolic link stays one.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
+pub fn replace(path: &Path, text: &str) -> io::Result<()> {
     let path = fs::canonicalize(path)?;
     let permissions = fs::metadata(&path)?.permissions();
     let mut name = OsString::from(".");

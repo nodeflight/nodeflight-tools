@@ -38,6 +38,9 @@ pub struct Computed {
     /// Place of each block of a module among those of its schedule, over all
     /// stages. Empty when a block cannot be resolved.
     pub places: BTreeMap<HierarchicalName, Placement>,
+    /// Inputs that read a value of another run or of another schedule, by block
+    /// and argument. Empty when a block cannot be resolved.
+    pub transfers: BTreeMap<(HierarchicalName, String), Transfer>,
     /// Instances of each graph below the top graph, sorted by name, by the
     /// project path of the graph file.
     pub instances: BTreeMap<String, Vec<Instance>>,
@@ -63,6 +66,16 @@ pub struct Placement {
     pub schedule: Name,
     /// Counts from 1.
     pub place: usize,
+}
+
+/// How the value of an output reaches an input that does not read it in the run
+/// that computes it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Transfer {
+    /// The input takes the delay of a feedback: it reads the previous run.
+    Delay,
+    /// Rate transition between two schedules of the top graph.
+    Rate { producer: Name, consumer: Name },
 }
 
 /// Computes what is known of a project, which may have errors.
@@ -92,19 +105,24 @@ pub fn computed(project: &LoadedProject) -> Computed {
     }
     let values = draft.params.iter();
     let values = values.map(|param| (param.name.clone(), param.value.to_string()));
+    let values = values.collect();
+    let (places, transfers) = execution(project, flat).unwrap_or_default();
     Computed {
         rates,
         quantities: quantities.collect(),
         instances,
-        values: values.collect(),
-        places: places(project, flat).unwrap_or_default(),
+        values,
+        places,
+        transfers,
     }
 }
 
-fn places(
-    project: &LoadedProject,
-    flat: Flat<'_, '_>,
-) -> Option<BTreeMap<HierarchicalName, Placement>> {
+type Places = BTreeMap<HierarchicalName, Placement>;
+type Transfers = BTreeMap<(HierarchicalName, String), Transfer>;
+
+/// Returns what follows from the execution order; `None` when a block cannot be
+/// resolved.
+fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<(Places, Transfers)> {
     let design = complete(flat)?;
     // A schedule runs the blocks of its stages in the order of loading.
     let mut counts: BTreeMap<_, usize> = BTreeMap::new();
@@ -121,7 +139,25 @@ fn places(
             places.insert(design.block(*block).name.clone(), placement);
         }
     }
-    Some(places)
+    let timing = timing::Timing::new(&design, &executions);
+    let name = |schedule| design.schedule(schedule).name.value.clone();
+    let mut transfers = BTreeMap::new();
+    for (id, block) in design.blocks() {
+        for (argument, link) in block.links() {
+            let transfer = if timing.is_delayed(id, link) {
+                Transfer::Delay
+            } else if let Some(transition) = timing.transition(id, link) {
+                Transfer::Rate {
+                    producer: name(transition.producer),
+                    consumer: name(transition.consumer),
+                }
+            } else {
+                continue;
+            };
+            transfers.insert((block.name.clone(), argument.name.to_string()), transfer);
+        }
+    }
+    Some((places, transfers))
 }
 
 /// Returns the design of a project whose blocks are all resolved.

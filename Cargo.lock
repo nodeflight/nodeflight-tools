@@ -186,6 +186,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_flowgraph_geom"
+version = "0.1.0"
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -488,6 +492,7 @@ version = "0.1.0"
 name = "nf-layout"
 version = "0.1.0"
 dependencies = [
+ "egui_flowgraph_geom",
  "nf-core",
 ]
 

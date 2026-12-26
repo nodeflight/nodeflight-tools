@@ -24,7 +24,7 @@ use std::fs;
 use common::Random;
 use common::function::{Function, stream};
 use common::projects::{Files, load, project, servo_wave, texts};
-use nf_core::compile::{Compiled, compile, computed, execution_order, param_quantities};
+use nf_core::compile::{Compiled, Transfer, compile, computed, execution_order, param_quantities};
 use nf_core::model::{
     Digest, Graph, Items, Manifest, MovedOutput, Side, Source, SourceFile, WireReference,
 };
@@ -417,4 +417,31 @@ fn outputs_of_an_instance_of_a_library_graph_are_checked() {
     let expected =
         "system.nfgraph:20:12: error: [reference error]: Unknown output sine of wave/sine_gen";
     assert_eq!(texts(&errors), [expected]);
+}
+
+/// The transfers are those of the infos and warnings of the compiler.
+#[test]
+fn transfers_match_the_diagnostics() {
+    for (files, name, count) in [
+        (project("bench"), "bench.nfproj", 3),
+        (project("bench-lib"), "bench-lib.nfproj", 3),
+        (servo_wave(), "servo-wave.nfproj", 1),
+    ] {
+        let project = load(&files, name).expect("project loads");
+        let compiled = compile(&project).expect("project compiles");
+        let lines = compiled.diagnostics.iter().filter_map(|diagnostic| {
+            let (input, _) = diagnostic.headline.split_once(" reads ")?;
+            Some((input.to_owned(), diagnostic.code == "feedback info"))
+        });
+        let mut lines: Vec<_> = lines.collect();
+        lines.sort();
+        let transfers = computed(&project).transfers.into_iter();
+        let found = transfers.map(|((block, input), transfer)| {
+            (format!("{block}.{input}"), transfer == Transfer::Delay)
+        });
+        let mut found: Vec<_> = found.collect();
+        found.sort();
+        assert_eq!(found, lines, "{name}");
+        assert_eq!(found.len(), count, "{name}");
+    }
 }

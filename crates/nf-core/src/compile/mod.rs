@@ -56,7 +56,9 @@ use crate::catalog::Catalog;
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::LoadedProject;
 use crate::reader::{COMPILE, INTERNAL, NAME};
-pub use analysis::{Computed, Instance, Placement, computed, execution_order, param_quantities};
+pub use analysis::{
+    Computed, Instance, Placement, Transfer, computed, execution_order, param_quantities,
+};
 use design::Draft;
 use device::{Definition, Internal, OutputPaths};
 use flatten::Flat;

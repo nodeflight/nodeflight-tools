@@ -1,7 +1,8 @@
 # nfutil
 
 Tools for netlists, `.nfnet`, and for the [project files](formats/README.md).
-The commands need no device. `fmt`, `import` and `catalog import` write files.
+The commands need no device. `fmt`, `import`, `catalog import` and
+`render --out` write files.
 
 ```sh
 nfutil check <file.nfnet>... [--map <device directory>=<directory>]... [--catalog <path>]... [--target <target>] [--format text|json]
@@ -11,9 +12,12 @@ nfutil diff [--layout] <old> <new>
 nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<directory>]... <file.nfnet>
 nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
 nfutil catalog import <source> <catalog directory>
+nfutil render <project file> [--graph <reference>] [--out <file.svg>]
+nfutil render <file.nfgraph> [--out <file.svg>]
 ```
 
-`-` as a file names stdin, for `check`, `digest` and `import` a netlist.
+`-` as a file names stdin, for `check`, `digest` and `import` a netlist, for
+`render` a graph.
 `nfutil --help` and `nfutil <command> --help` print the arguments.
 
 ## Included files
@@ -506,6 +510,88 @@ change the exit code; `nfutil check` on the project shows what they affect.
 | `[compatibility info]: Expected <declaration> as <item> of <module>, found <declaration>` | First difference of the arguments or outputs |
 | `[compatibility info]: Invalid previous catalog, not compared` | The old catalog has errors |
 
+## render
+
+Draws one graph as SVG, on stdout or into the file `--out`.
+
+```sh
+nfutil render bench/bench.nfproj --out bench.svg
+nfutil render bench/bench.nfproj --graph wave/lowpass1 --out lowpass1.svg
+nfutil render system.nfgraph > system.svg
+```
+
+- A project gives the catalog, the graphs that blocks instantiate, and the
+  computed values. `--graph` names a graph of the project, `<graph>`, or of one
+  of its libraries, `<library>/<graph>`. The default is the top graph.
+- A graph file is drawn without its project: every module and graph in it is
+  unknown.
+- `--out` creates the file, or replaces a file that is empty or starts with
+  `<svg`. Any other content is an error and stays as it is.
+- The same input gives the same bytes. A drawing has one element per line, so
+  versions can be compared as text.
+
+### Drawing
+
+Places, sizes and ports follow the [layout](formats/nfgraph.md#layout) of the
+graph.
+
+| Item | Drawing |
+| - | - |
+| Block of a module | Rectangle with thin outline: name, module, and one line `<input> = <param>` per input that reads a param |
+| Block of a graph | The same with thick outline; also `<param> = <param>` per binding |
+| Unknown module or graph | Dashed outline, with the ports that the graph shows: inputs of the block, outputs that it places on a side, outputs that a wire reads |
+| Inport, outport | Rounded shape with its name |
+| Note | Grey text; automatic wires go around it |
+| Port | Name inside the block. An open arrowhead marks a port without a wire |
+| Wire with `via` | Through its bends |
+| Wire without `via` | Routed around the blocks |
+| Wires of one output | Share their first part and split at a dot |
+
+- Lines that do not fit into a block are beside it, on the first side without
+  ports of bottom, top, right and left.
+- Names of ports at the top or bottom are upright where they would overlap.
+- The colour of a block is the one of its [schedule](formats/nfgraph.md#schedules-and-rates):
+  the schedule that runs it, else the one that it is the source of. An instance
+  has the colour of the only schedule at its schedule ports. Blocks without
+  schedule, with several schedules or of an unknown module are white.
+- The schedules of a graph take eight colours in the order of the file: blue,
+  orange, green, purple, red, teal, olive, brown. The ninth is blue again.
+- A wire whose source or input does not exist is left out.
+- In a graph with a place further than 100000 from the origin, or a wire with
+  more than 500 bends, wires without `via` do not avoid blocks.
+
+Marks at the input of a wire show the values that the compiler computes. The
+title of a mark, which browsers show under the pointer, has the details.
+
+| Mark | Meaning | Title |
+| - | - | - |
+| `z⁻¹` in a frame | The input takes the [delay](formats/nfgraph.md#execution-order) of a feedback | `value of the previous run` |
+| Diamond | [Rate transition](formats/nfgraph.md#schedules-and-rates) | `from <schedule> at <rate> Hz to <schedule> at <rate> Hz`, or `at unknown rate` |
+
+- A mark is at the input that the infos and warnings of `check` name. A
+  transition that an instance reads through an inport has its mark in the graph
+  of the instance.
+- Below the top graph, a wire has the marks of all instances of the graph. The
+  title begins with the name of the instance.
+- The legend below the diagram lists the schedules of the blocks, for the top
+  graph with their rates, and the marks in use.
+- Without a resolution of every block of the project, or for a graph without
+  instances, no wire has a mark.
+
+### Errors
+
+Errors of the project, as `check` reports them, are on stderr with the exit code
+1. Warnings and infos are left out. The graph is drawn in spite of errors in
+other files: a catalog, a library or a graph that cannot be read makes the blocks
+that need it unknown. When the graph itself has an error of its text or its
+nodes, nothing is written.
+
+| Error | Condition |
+| - | - |
+| `[usage error]: Unknown graph <reference> of <project file>` | `--graph` names no graph of the project |
+| ``[usage error]: Invalid argument `--graph` with graph file, expected project file`` | |
+| `[output error]: Expected SVG file or no file at <path>` | `--out` names a directory, or a file with other content |
+
 ## Exit codes
 
 [`diff`](#errors-and-exit-codes) has its own.
@@ -513,8 +599,8 @@ change the exit code; `nfutil check` on the project shows what they affect.
 | Exit code | Meaning |
 | - | - |
 | 0 | No error; for `check`, also no warning; for `fmt --check`, every file is in canonical form |
-| 1 | The input has errors or cannot be read; for `check`, also warnings; for `fmt --check`, also a file in another form |
-| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, an output directory with other files, a directory that `fmt` cannot search, or output or a file that cannot be written |
+| 1 | The input has errors or cannot be read, also when `render` writes a drawing; for `check`, also warnings; for `fmt --check`, also a file in another form |
+| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, an output directory or file with other content, a directory that `fmt` cannot search, or output or a file that cannot be written |
 
 A usage error prints `[usage error]: <headline>` on stderr, followed by the
 usage of the command where it is known.

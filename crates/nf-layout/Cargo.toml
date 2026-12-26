@@ -10,4 +10,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+egui_flowgraph_geom.workspace = true
 nf-core.workspace = true

@@ -16,10 +16,12 @@
 
 //! Default geometry: sizes and ports.
 
+use std::collections::BTreeSet;
+
 use nf_core::catalog::{ArgumentKind, Direction, Module};
 use nf_core::model::{
-    Argument, ArgumentValue, Block, Graph, Inport, Named, Orientation, Outport, Point, Side, Size,
-    Source,
+    Argument, ArgumentValue, Block, Graph, Inport, MovedOutput, Named, Orientation, Outport, Point,
+    Side, Size, Source, WireReference,
 };
 
 /// Distance of two ports of a block with the default size.
@@ -59,16 +61,17 @@ pub struct Shape {
 pub enum Interface<'a> {
     Module(&'a Module),
     Graph(&'a Graph),
-    /// Neither the catalog nor the project has it. The inputs are those of the
-    /// block, in the order of the file; the only known outputs are those that
-    /// the block places on a side.
-    Unknown,
+    /// Neither the catalog nor the project has it. The ports are those that the
+    /// graph shows, which holds the block: the inputs of the block in the order
+    /// of the file, then the outputs that it places on a side, then the others
+    /// that a wire reads, sorted by name.
+    Unknown(&'a Graph),
 }
 
 impl<'a> Interface<'a> {
     /// Returns the inputs of `block` that have a port, in the order of the
     /// description, with their sides while the block faces right.
-    fn inputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
+    pub(crate) fn inputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
         let port = |name: &'a str| match block.inputs.get(name).map(|input| &input.source) {
             Some(Source::Wire { side, .. }) => Some((name, *side)),
             Some(Source::Param(_)) => None,
@@ -84,7 +87,7 @@ impl<'a> Interface<'a> {
                 let inports = graph.inports.iter();
                 inports.filter_map(|i| port(i.name())).collect()
             }
-            Self::Unknown => {
+            Self::Unknown(_) => {
                 let inputs = block.inputs.iter();
                 inputs.filter_map(|i| port(i.name())).collect()
             }
@@ -93,15 +96,49 @@ impl<'a> Interface<'a> {
 
     /// Returns the outputs in the order of the description, with their sides
     /// while the block faces right.
-    fn outputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
+    pub(crate) fn outputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
         let port = |name: &'a str| (name, block.output_side(name));
         match self {
             Self::Module(module) => module.outputs.iter().map(|o| port(&o.name)).collect(),
             Self::Graph(graph) => graph.outports.iter().map(|o| port(o.name())).collect(),
-            Self::Unknown => {
-                let outputs = block.moved_outputs.iter();
-                outputs.map(|o| port(o.name())).collect()
+            Self::Unknown(graph) => {
+                let moved = block.moved_outputs.iter().map(MovedOutput::name);
+                let read = sources(graph).filter_map(|source| match source {
+                    WireReference::Output { block: own, output } if **own == *block.name() => {
+                        Some(output.as_str())
+                    }
+                    _ => None,
+                });
+                let read = read.filter(|name| block.moved_outputs.get(name).is_none());
+                let read: BTreeSet<&str> = read.collect();
+                moved.chain(read).map(port).collect()
             }
+        }
+    }
+
+    /// Returns the schedule that the outputs of `block` belong to: the one that
+    /// runs it, else the one that it is the source of. An instance has the one
+    /// that all of its schedule ports share.
+    pub(crate) fn schedule(self, block: &'a Block) -> Option<&'a str> {
+        match self {
+            Self::Module(_) => {
+                let run_by = self.schedules(block, Direction::In);
+                let drives = self.schedules(block, Direction::Out);
+                run_by.into_iter().chain(drives).next()
+            }
+            Self::Graph(graph) => {
+                let ports = graph.schedules.iter();
+                let names =
+                    ports.filter_map(
+                        |port| match &block.arguments.get(port.name())?.value.value {
+                            ArgumentValue::Text(name) => Some(name.as_str()),
+                            _ => None,
+                        },
+                    );
+                let names: BTreeSet<&str> = names.collect();
+                names.first().copied().filter(|_| names.len() == 1)
+            }
+            Self::Unknown(_) => None,
         }
     }
 
@@ -122,6 +159,16 @@ impl<'a> Interface<'a> {
         });
         names.collect()
     }
+}
+
+/// Returns the source of every wire of a graph.
+fn sources(graph: &Graph) -> impl Iterator<Item = &WireReference> {
+    let inputs = graph.blocks.iter().flat_map(|block| &block.inputs);
+    let inputs = inputs.filter_map(|input| match &input.source {
+        Source::Wire { from, .. } => Some(&from.value),
+        Source::Param(_) => None,
+    });
+    inputs.chain(graph.outports.iter().map(|port| &port.from.value))
 }
 
 impl Rectangle {

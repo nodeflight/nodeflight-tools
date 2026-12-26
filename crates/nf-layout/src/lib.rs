@@ -14,15 +14,23 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Geometry of the diagrams of NodeFlight.
+//! Geometry and drawings of the diagrams of NodeFlight.
 //!
 //! [`Shape`] is the size of a block with the places of its ports, by the rules
 //! of the graph format. [`place`] gives the nodes of a graph without layout
-//! their positions.
+//! their positions. [`GraphDiagram`] lists a graph for the router and the
+//! widget of `egui_flowgraph`, and [`render_svg`] draws it.
 
+mod annotations;
+mod diagram;
 mod layers;
 mod place;
 mod shape;
+mod svg;
+mod text;
 
+pub use annotations::{Annotations, Mark, MarkKind};
+pub use diagram::{GraphDiagram, NodeId, PortId, WireId};
 pub use place::place;
 pub use shape::{Interface, Port, Rectangle, Shape};
+pub use svg::render_svg;

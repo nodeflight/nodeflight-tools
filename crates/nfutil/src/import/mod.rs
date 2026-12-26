@@ -262,7 +262,7 @@ fn build(
         }
     };
     let graph = project::graph(content, &names, &quantities);
-    let graph = nf_layout::place(&graph, |block| interface(block, &source.export));
+    let graph = nf_layout::place(&graph, |block| interface(&graph, block, &source.export));
     let files = files(&graph);
     let project = match load(&files) {
         Ok(project) => project,
@@ -288,10 +288,10 @@ fn build(
     Some(files)
 }
 
-fn interface<'a>(block: &Block, catalog: &'a Export) -> Interface<'a> {
+fn interface<'a>(graph: &'a Graph, block: &Block, catalog: &'a Export) -> Interface<'a> {
     let module = match &block.kind {
         BlockKind::Module(name) => catalog.modules.get(&name.value),
         BlockKind::Graph { .. } => None,
     };
-    module.map_or(Interface::Unknown, Interface::Module)
+    module.map_or(Interface::Unknown(graph), Interface::Module)
 }

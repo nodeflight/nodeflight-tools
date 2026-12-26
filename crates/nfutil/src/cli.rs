@@ -48,6 +48,8 @@ pub enum Command {
     Fmt(FmtArgs),
     /// Creates a project from a netlist.
     Import(ImportArgs),
+    /// Draws a graph as SVG.
+    Render(RenderArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -138,6 +140,21 @@ pub struct FmtArgs {
     /// Writes nothing, and reports the files that are not in canonical form.
     #[arg(long)]
     pub check: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RenderArgs {
+    /// Project, or a graph file, which is drawn without its project; `-` is a
+    /// graph on stdin.
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
+    /// Graph of the project in place of the top graph: `<graph>`, or
+    /// `<library>/<graph>`.
+    #[arg(long, value_name = "REFERENCE")]
+    pub graph: Option<String>,
+    /// SVG file to write in place of stdout.
+    #[arg(long, value_name = "SVG")]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
