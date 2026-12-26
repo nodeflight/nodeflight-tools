@@ -118,7 +118,7 @@ fn damaged_descriptions_do_not_panic() {
 
 #[test]
 fn damaged_boards_and_indexes_do_not_panic() {
-    let board = read(&common::files("nfboard")[0]);
+    let board = read(&common::descriptions("nfboard")[0]);
     let mut random = Random(0x2545_f491_4f6c_dd1d);
     for _ in 0..3000 {
         let mut damaged = SourceFile {
@@ -140,7 +140,7 @@ fn damaged_boards_and_indexes_do_not_panic() {
 fn damaged_netlists_do_not_panic_with_a_catalog() {
     let files: Vec<SourceFile> = Descriptions::SUFFIXES
         .iter()
-        .flat_map(|suffix| common::files(suffix))
+        .flat_map(|suffix| common::descriptions(suffix))
         .map(|path| SourceFile {
             name: path.display().to_string(),
             bytes: read(&path),

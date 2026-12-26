@@ -44,41 +44,14 @@ fn text<'a>(output: &'a Compiled, name: &str) -> &'a str {
 const NETLISTS: [&str; 3] = ["main.nfnet", "vars.nfnet", "bench.nfnet"];
 
 #[test]
-fn bench_gives_its_golden_netlists() {
+fn bench_gives_its_golden_output() {
     let output = compiled(&project("bench"));
-    for name in NETLISTS {
+    let names: Vec<_> = output.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, [&NETLISTS[..], &["main.nfman"]].concat());
+    for name in names {
         let golden = fixture(&format!("examples/bench/build/{name}"));
         assert_eq!(text(&output, name), golden, "{name}");
     }
-    let names: Vec<_> = output.files.iter().map(|file| file.name.as_str()).collect();
-    assert_eq!(names, [&NETLISTS[..], &["main.nfman"]].concat());
-}
-
-/// Replaces the hexadecimal numbers of digests.
-fn masked(line: &str) -> String {
-    let words = line.split_inclusive(['"', ':']);
-    let masked = words.map(|word| {
-        let digits = word.trim_end_matches('"');
-        let is_digest = digits.len() == 64 && digits.bytes().all(|b| b.is_ascii_hexdigit());
-        if is_digest { "<digest>\"" } else { word }
-    });
-    masked.collect()
-}
-
-#[test]
-fn bench_gives_its_golden_manifest() {
-    let output = compiled(&project("bench"));
-    // The digests of the golden file are placeholders, and its catalog has the
-    // index only.
-    let is_known = |line: &&str| {
-        !line.starts_with("source \"catalog/") || line.contains("catalog/catalog.nfcat")
-    };
-    let lines = text(&output, "main.nfman").lines().filter(is_known);
-    let golden = fixture("examples/bench/build/main.nfman");
-    assert_eq!(
-        lines.map(masked).collect::<Vec<_>>(),
-        golden.lines().map(masked).collect::<Vec<_>>()
-    );
 }
 
 /// Returns the words of the lines without comments, one line each.

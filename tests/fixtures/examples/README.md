@@ -2,8 +2,7 @@
 
 Example files of the NodeFlight project formats, with the expected compiler
 output. The KDL files keep to the KDL subset that the module description
-format of `nodeflight-fw` defines. Digests, build IDs, commits and file
-hashes in the manifests and catalogs are placeholders.
+format of `nodeflight-fw` defines.
 
 | Directory | Shows |
 | - | - |
@@ -21,7 +20,7 @@ hashes in the manifests and catalogs are placeholders.
 | `system.nfgraph` | Top graph: the hardware patch (schedule sources, sensor and actuator blocks) and instances of library graphs |
 | `<name>.nfhw` | `per` lines by slot name |
 | `variables.nfvars` | Values by hierarchical name |
-| `catalog/` | Copy of the firmware side: `catalog.nfcat`, `board.nfboard`, `int/boot.nfnet`, `int/defaults.nfnet`, `units.nfunits`, `modules/*.nfmod`, `hw/*.nfperiph`, `hw/<family>.nfchip`. Only `bench/catalog/catalog.nfcat` is present |
+| `catalog/` | Copy of the firmware side: `catalog.nfcat`, `board.nfboard`, `int/boot.nfnet`, `int/defaults.nfnet`, `units.nfunits`, `modules/*.nfmod`, `hw/*.nfperiph`, `hw/<family>.nfchip`. Only `bench/` has it; the other examples expect a copy of their board |
 | `lib/nf-wave/` | The library as a git submodule; in these examples its content is `nf-wave/` |
 | `build/` | Compiler output, not under git in a project repository |
 

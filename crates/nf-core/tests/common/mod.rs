@@ -33,15 +33,21 @@ pub fn root() -> PathBuf {
 
 /// Returns the paths of the netlists of the fixtures, sorted.
 pub fn netlists() -> Vec<PathBuf> {
-    let paths = files("nfnet");
+    let paths = files("", "nfnet");
     assert!(paths.len() > 10, "{} netlists", paths.len());
     paths
 }
 
-/// Returns the paths of the fixtures with a suffix, sorted.
-pub fn files(suffix: &str) -> Vec<PathBuf> {
+/// Returns the paths of the description files of the firmware with a suffix,
+/// sorted. The catalog of an example has copies of them.
+pub fn descriptions(suffix: &str) -> Vec<PathBuf> {
+    files("firmware", suffix)
+}
+
+/// Returns the paths below a directory of the fixtures with a suffix, sorted.
+pub fn files(directory: &str, suffix: &str) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    collect(&root(), suffix, &mut paths);
+    collect(&root().join(directory), suffix, &mut paths);
     paths.sort();
     paths
 }

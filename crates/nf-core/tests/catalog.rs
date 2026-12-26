@@ -44,7 +44,7 @@ fn read(path: &Path) -> SourceFile {
 }
 
 fn firmware() -> Descriptions {
-    let paths = Descriptions::SUFFIXES.map(common::files);
+    let paths = Descriptions::SUFFIXES.map(common::descriptions);
     let files: Vec<_> = paths.iter().flatten().map(|path| read(path)).collect();
     assert_eq!(files.len(), 25);
     Descriptions::read(&files).expect("fixtures are valid")
@@ -202,7 +202,7 @@ fn compiled_examples_match_the_catalog() {
 
 #[test]
 fn boards_of_the_fixtures_are_valid() {
-    let boards = common::files("nfboard");
+    let boards = common::descriptions("nfboard");
     assert_eq!(boards.len(), 2);
     for path in boards {
         let board = read_board(&read(&path)).expect("board is valid");

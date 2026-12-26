@@ -77,7 +77,7 @@ pub fn format(file: &SourceFile) -> Format {
 
 /// Returns the files of the fixtures in the project formats.
 pub fn sources() -> Vec<SourceFile> {
-    let paths = SUFFIXES.map(super::files).into_iter().flatten();
+    let paths = SUFFIXES.into_iter().flat_map(|s| super::files("", s));
     let read = |path: std::path::PathBuf| SourceFile {
         bytes: fs::read(&path).expect("fixture is readable"),
         name: path.display().to_string(),
@@ -95,7 +95,7 @@ fn insert(files: &mut Files, directory: &str, path: &Path) {
 }
 
 /// Returns the project `name` of the examples, with the library in its place
-/// and a catalog of the firmware for the NUCLEO-F746ZG.
+/// and the catalog of `bench`.
 pub fn project(name: &str) -> Files {
     let mut files = Files::new();
     let root = super::root();
@@ -111,23 +111,9 @@ pub fn project(name: &str) -> Files {
     if name != "bench" {
         add("lib/nf-wave/", "examples/nf-wave");
     }
-    add("catalog/", "examples/bench/catalog");
-    add("catalog/hw/", "firmware/src/platform/stm32/peripheral");
-    let board = root.join("firmware/deployments/nucleo-f746zg");
-    insert(&mut files, "catalog/", &board.join("board.nfboard"));
-    insert(&mut files, "catalog/int/", &board.join("boot.nfnet"));
-    insert(&mut files, "catalog/int/", &board.join("defaults.nfnet"));
-    let source = root.join("firmware/src");
-    insert(&mut files, "catalog/", &source.join("module/units.nfunits"));
-    insert(
-        &mut files,
-        "catalog/hw/",
-        &source.join("usb/usb_vcp.nfperiph"),
-    );
-    let chip = source.join("platform/stm32f7xx/stm32f7xx.nfchip");
-    insert(&mut files, "catalog/hw/", &chip);
-    for path in super::files("nfmod") {
-        insert(&mut files, "catalog/modules/", &path);
+    for directory in ["", "hw/", "int/", "modules/"] {
+        let source = format!("examples/bench/catalog/{directory}");
+        add(&format!("catalog/{directory}"), &source);
     }
     files
 }

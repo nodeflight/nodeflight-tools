@@ -15,6 +15,11 @@ netlists.
 `firmware/` holds the files of `nodeflight-fw` commit
 `7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea`.
 
+`examples/bench/catalog/` is the catalog that the build of `nodeflight-fw`
+commit `dfff8de1a4271d43bad799e96e3d68c5ea5ed5e5` exports for the
+NUCLEO-F746ZG, copied with `nfutil catalog import`. A new export changes
+`examples/bench/build/main.nfman`: write it again with `nfbuild`.
+
 ## Refresh the copies
 
 With `fw` set to a checkout of `nodeflight-fw`, from the repository root:

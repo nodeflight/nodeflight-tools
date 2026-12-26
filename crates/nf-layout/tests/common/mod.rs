@@ -26,11 +26,12 @@ use nf_core::catalog::{Catalog, Descriptions};
 use nf_core::model::{Block, BlockKind, Graph, GraphReference, SourceFile};
 use nf_layout::{Interface, Shape};
 
-/// Returns the files of the fixtures with a suffix, sorted by path.
-pub fn files(suffix: &str) -> Vec<SourceFile> {
+/// Returns the files below a directory of the fixtures with a suffix, sorted by
+/// path.
+pub fn files(directory: &str, suffix: &str) -> Vec<SourceFile> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     let mut paths = Vec::new();
-    collect(&root, suffix, &mut paths);
+    collect(&root.join(directory), suffix, &mut paths);
     paths.sort();
     let read = |path: &PathBuf| SourceFile {
         name: path.display().to_string(),
@@ -59,14 +60,15 @@ pub struct World {
 
 impl World {
     pub fn new() -> Self {
-        let descriptions = Descriptions::read(&files("nfmod")).expect("modules are valid");
+        let descriptions =
+            Descriptions::read(&files("firmware", "nfmod")).expect("modules are valid");
         let read = |file: SourceFile| {
             let graph = Graph::parse(&file).expect("graph is valid");
             (file.name, graph)
         };
         Self {
             catalog: descriptions.into_catalog(None).expect("no target"),
-            graphs: files("nfgraph").into_iter().map(read).collect(),
+            graphs: files("examples", "nfgraph").into_iter().map(read).collect(),
         }
     }
 

@@ -85,25 +85,24 @@ Only the errors of every format, see [Common rules](common.md#diagnostics).
 
 ## Example
 
-`main.nfman` of `bench`, with placeholders as digests and, for brevity, two of
-its `source` nodes:
+`main.nfman` of `bench`, for brevity with two of its `source` nodes:
 
 ```kdl
 // Written by nfbuild; do not edit
 nodeflight-manifest version=1
 project bench
 tool nfbuild version="0.1.0"
-catalog deployment=nucleo-f746zg firmware-commit="e059299000000000000000000000000000000000" build-id="5d0c9a1f3be8e2e6a0f4d1c27b8a90e3f1c4b2d7"
+catalog deployment=nucleo-f746zg firmware-commit="dfff8de1a4271d43bad799e96e3d68c5ea5ed5e5" build-id="929f1424f160d7439436326bf8e1a77061602b50"
 
 // Over /int/boot.nfnet, /int/defaults.nfnet and the files below, as the firmware computes it
-config-digest "sha256:9b0e4c3d2a1f8e7d6c5b4a39281706f5e4d3c2b1a0f9e8d7c6b5a49382716051"
-param-digest "sha256:1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d"
+config-digest "sha256:784d78c4118211c044795263fd47a294646a765de0adb7f53eafa6a4ffa1ae61"
+param-digest "sha256:a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5"
 
-file "/ext/nf/main.nfnet" sha256="0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
-file "/ext/nf/vars.nfnet" sha256="1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a"
-file "/ext/nf/bench.nfnet" sha256="2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b"
+file "/ext/nf/main.nfnet" sha256="6605c1b7f0bd546425862ac5a298270c9f6eb0f560ddd64166bc08e2dc6c0001"
+file "/ext/nf/vars.nfnet" sha256="1d49e88dcc10b9d5af1b2e9d012440f9024f8cc3ca22b3e2f1265a933ee33a87"
+file "/ext/nf/bench.nfnet" sha256="159072cad2cd8c2e39b0b7ad25e72962dee1ff2017096cac892e6a0e0f289456"
 
 // Every input file, relative to bench.nfproj, sorted by path; no commit, no time stamp.
-source "bench.nfhw" sha256="3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c"
-source "bench.nfproj" sha256="4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d"
+source "bench.nfhw" sha256="9d8b4c009bf0e9bc0ac065af00d418203346ac625cf85c6396f8a14f48f081d2"
+source "bench.nfproj" sha256="f561034142c1d9d0caa229b2021acb1e4986eb6d95a07b4eae1b808d8e3b9543"
 ```
