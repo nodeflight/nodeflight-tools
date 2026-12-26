@@ -79,6 +79,20 @@ pub enum BlockType {
     Graph(Option<String>),
 }
 
+impl BlockType {
+    /// Returns the symbol of an output; `None` for an instance of an unknown
+    /// graph.
+    fn output(&self, name: &str) -> Option<Symbol> {
+        match self {
+            Self::Module(module) => Some(Symbol::Output {
+                module: module.clone(),
+                name: name.to_owned(),
+            }),
+            Self::Graph(graph) => Some(local(graph.as_ref()?, LocalKind::Outport, name)),
+        }
+    }
+}
+
 /// Returns what the blocks of a graph file are, by name.
 pub fn block_types(
     document: &Document,
@@ -112,6 +126,16 @@ impl Names<'_> {
     fn first(&mut self, node: &Node, role: Role, symbol: impl Fn(String) -> Symbol) {
         if let Some(value) = node.args().next() {
             self.text(value, role, symbol);
+        }
+    }
+
+    /// Adds the symbol of the first argument when `symbol` finds one.
+    fn first_known(&mut self, node: &Node, symbol: impl Fn(&str) -> Option<Symbol>) {
+        let name = node.args().next();
+        if let Some((text, span)) = name.and_then(|name| self.document.string(name))
+            && let Some(symbol) = symbol(&text)
+        {
+            self.found.add(span, symbol, Role::Reference);
         }
     }
 
@@ -329,13 +353,8 @@ impl Names<'_> {
         let symbol = local(scope, LocalKind::Block, block);
         self.found
             .add(span(place.start, split), symbol, Role::Reference);
-        let symbol = match types.get(block) {
-            Some(BlockType::Module(module)) => Symbol::Output {
-                module: module.clone(),
-                name: output.to_owned(),
-            },
-            Some(BlockType::Graph(Some(graph))) => local(graph, LocalKind::Outport, output),
-            _ => return,
+        let Some(symbol) = types.get(block).and_then(|own| own.output(output)) else {
+            return;
         };
         self.found
             .add(span(split + 1, place.end), symbol, Role::Reference);
@@ -390,6 +409,11 @@ impl Names<'_> {
                         self.text(param, Role::Reference, |name| {
                             local(scope, LocalKind::Param, &name)
                         });
+                    }
+                }
+                "output" => {
+                    if let Some(own) = own {
+                        self.first_known(child, |name| own.output(name));
                     }
                 }
                 _ => {}

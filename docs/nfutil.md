@@ -257,12 +257,14 @@ documentation and layout.
   `x*time/time` and `x`.
 - A default that is written out equals one that is left out: `pin_none`, the
   third number of a required version, the level `off` without an `ai` node.
-- The layout is `at`, `size`, `orient`, `via` and `note`. One line reports it:
-  `layout: also changed`, or `layout: only layout changed` when nothing else
-  differs. `--layout` lists the changes in its place:
+- The layout is `at`, `size`, `orient`, `side`, `via` and `note`. One line
+  reports it: `layout: also changed`, or `layout: only layout changed` when
+  nothing else differs. `--layout` lists the changes in its place:
 
   ```
   layout block gen at: 340 60 -> 340 70
+  layout block gen output out side: right -> top
+  layout lp_err.in_2 side: left -> bottom
   layout lp_err.in_2 via: 740 90, 740 150 -> 740 90
   layout note "Low-pass": added 460 260
   ```

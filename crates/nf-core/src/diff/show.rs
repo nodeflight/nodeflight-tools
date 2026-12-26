@@ -306,10 +306,17 @@ impl Display for LayoutChange<'_> {
         match self {
             Self::Position { item, change } => write!(f, "{item} at: {change}"),
             Self::Size { block, edit } => write!(f, "block {block} size: {edit}"),
-            Self::Orientation { block, change } => {
-                let (old, new) = (change.old.word(), change.new.word());
-                write!(f, "block {block} orient: {old} -> {new}")
-            }
+            Self::Orientation { block, change } => write!(f, "block {block} orient: {change}"),
+            Self::InputSide {
+                block,
+                input,
+                change,
+            } => write!(f, "{block}.{input} side: {change}"),
+            Self::OutputSide {
+                block,
+                output,
+                change,
+            } => write!(f, "block {block} output {output} side: {change}"),
             Self::Bends {
                 block,
                 input,

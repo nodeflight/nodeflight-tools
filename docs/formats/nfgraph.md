@@ -26,6 +26,7 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `param` | `block` | name | 0..n | file | Binding of a param of the instantiated graph |
 | `input` | `block` | name | 0..n | file | Source of one input |
 | `via` | `input` | int, int | 0..n | file | One bend of the wire, x and y |
+| `output` | `block` | name | 0..n | file | Side of the port of one output |
 
 | Node | Property | Type | Required | Meaning |
 | - | - | - | - | - |
@@ -45,6 +46,8 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `param` of `block` | `from` | name | yes | Param of this graph |
 | `input` | `from` | wire reference | one of the two | Wire from a block output or an inport |
 | `input` | `param` | name | one of the two | Value of a param of this graph |
+| `input` | `side` | keyword `left`, `right`, `top` or `bottom` | default `left` | Side of the port; only with `from` |
+| `output` | `side` | keyword `left`, `right`, `top` or `bottom` | default `right` | Side of the port |
 
 Groups of the canonical form: `nodeflight-graph`, top-level `doc`; `schedule`
 with `priority`; `schedule` without `priority`, `param`, `inport`, `outport`;
@@ -107,8 +110,8 @@ the hardware patch may hold primitives and params.
 - A left-out argument is `-` in the netlist when the module description has
   `optional=#true`, and its `default` when it has one. Every other argument
   is required, and so are all schedule ports.
-- Properties of `arg`, `param` nodes and `input` nodes keep the order of the
-  file. A tool that adds one inserts it at its place in the order of the
+- Properties of `arg`, and `param`, `input` and `output` nodes keep the order
+  of the file. A tool that adds one inserts it at its place in the order of the
   module description or of the interface.
 
 ### Wires
@@ -145,14 +148,30 @@ wires, and types of ports.
 
 - Coordinates and sizes are integers in diagram units, one pixel at 100 %
   zoom; x grows to the right, y downwards. `at` is the top left corner.
-- `size` is given only when the user set it. The default for `orient="right"`
-  and `"left"` is 60 wide and 20*(n+1) high, at least 40, where n is the larger
-  number of wired inputs and outputs; for `"up"` and `"down"`, width and height
-  are swapped. Inports and outports are 30 by 20.
-- Outputs are on the side that `orient` names, inputs on the opposite side. An
-  input bound to a param has no port. Port i of k on a side of length l is at
-  i*l/(k+1), rounded down, from the top or left, in the order of the
+- Every output has a port, and so has every link argument and inport, wired or
+  not. An input that reads a param has none.
+- `side` is the side of the port on a block with `orient=right`. The other
+  orientations turn it:
+
+  | `side` | `right` | `left` | `down` | `up` |
+  | - | - | - | - | - |
+  | `left` | left | right | top | bottom |
+  | `right` | right | left | bottom | top |
+  | `top` | top | top | left | left |
+  | `bottom` | bottom | bottom | right | right |
+
+- Port i of k on a side of length l is at i*l/(k+1), rounded down, from the
+  top or left: first the inputs, then the outputs, both in the order of the
   description.
+- `size` is given only when the user set it. The default width for
+  `orient=right` and `left` is 20*(n+1), at least 120, where n is the larger
+  number of ports of the top and the bottom side. The default height is
+  20*(n+1), at least 40, with n of the left and the right side. For `up` and
+  `down`, width and height are swapped. Inports and outports are 30 by 20.
+- `<name>` of `output` is an output of the module, or an outport of the
+  instantiated graph. The canonical form leaves out an `output` node on the
+  default side, unless a comment belongs to it. Such a node has no meaning,
+  and its name is not checked.
 - `via` nodes are in the order from the source to the input, and valid only
   with `from`. The router connects them with horizontal and vertical
   segments. A wire without `via` is routed automatically.
@@ -249,6 +268,7 @@ nothing. A block that no such block reaches is furthest.
 | - | - | - |
 | `[schema error]: Expected one of module, graph` | E | `block` has none or both |
 | `[schema error]: Expected one of from, param` | E | `input` has none or both |
+| `[schema error]: Unexpected side on input <input>` | E | `side` without `from`, also with the default value |
 | `[schema error]: Unexpected via on input <input>` | E | `via` without `from` |
 | `[schema error]: Unexpected param on block <block>` | E | `param` in a block without `graph` |
 | `[schema error]: Unexpected <property> on bool parameter <param>` | E | `quantity`, `min` or `max` on `type=bool` |
@@ -271,6 +291,7 @@ nothing. A block that no such block reaches is furthest.
 | `[reference error]: Unknown quantity <quantity>` | E | The `quantity` of a param or an inport names none of `units.nfunits` |
 | `[reference error]: Unknown argument <argument> of <module>` | E | Property of `arg`; also for an argument of `kind=link`. For an instance, `<module>` is the graph reference |
 | `[reference error]: Unknown input <input> of <module>` | E | As above, for an `input` node |
+| `[reference error]: Unknown output <output> of <module>` | E | As above, for an `output` node with another side than the default |
 | `[argument error]: Missing argument <argument> of <module>` | E | A required argument or schedule port is left out; at the `block` node. Not reported for a block with an unknown argument or input, which may be the missing one |
 | `[argument error]: Missing input <input> of <module>` | E | A required link argument or an inport has no `input` node; as above |
 | `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
@@ -316,7 +337,7 @@ inport in quantity="x" {
     doc "Value to filter."
 }
 outport out from="int.out" {
-    at 460 70
+    at 620 60
     doc "Filtered value; 0 before the first run."
 }
 
@@ -325,20 +346,19 @@ block err module=sub_f {
     arg schedule=loop
     input in_1 from="in"
     // Feedback: err reads int.out of the run before (the compiler places the delay here)
-    input in_2 from="int.out" {
-        via 420 80
-        via 420 160
-        via 80 160
-        via 80 90
+    input in_2 from="int.out" side=bottom {
+        via 580 70
+        via 580 130
+        via 160 130
     }
 }
 block int module=int_f {
-    at 340 60
+    at 420 50
     arg schedule=loop
     input in from="rate.out"
 }
 block rate module=mul_f {
-    at 220 60
+    at 260 50
     arg schedule=loop
     input in_1 from="err.out"
     input in_2 param=gain

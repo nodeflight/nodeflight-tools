@@ -19,10 +19,12 @@
 use nf_core::Span;
 use nf_core::catalog::{ArgumentKind, Direction, Quantity};
 use nf_core::format::Format;
+use nf_core::model::{Orientation, Side};
 use nf_core::netlist::Keyword;
 use nf_kdl::Node;
 
 use super::describe::{self, section};
+use super::document::Document;
 use super::project::{first_text, text_of};
 use super::snapshot::Snapshot;
 use super::symbol::{self, BlockType, Local, LocalKind, Symbol, block_types};
@@ -37,7 +39,7 @@ pub struct Hover {
 }
 
 /// Describes the name at `offset`, and the argument or slot that it is the
-/// value of.
+/// value of, or the side of a port.
 pub fn hover(snapshot: &Snapshot, path: &str, offset: usize) -> Option<Hover> {
     let mut texts: Vec<String> = Vec::new();
     let mut span: Option<Span> = None;
@@ -49,10 +51,47 @@ pub fn hover(snapshot: &Snapshot, path: &str, offset: usize) -> Option<Hover> {
             span.get_or_insert(occurrence.span);
         }
     }
+    let Some(span) = span else {
+        return side(&*snapshot.document(path).ok()?, offset);
+    };
     Some(Hover {
-        span: span?,
+        span,
         text: texts.join("\n\n---\n\n"),
     })
+}
+
+/// Describes the property `side` at `offset`: the side of the port in the
+/// diagram, which depends on the orientation of its block.
+fn side(document: &Document, offset: usize) -> Option<Hover> {
+    if document.format() != Some(Format::Graph) {
+        return None;
+    }
+    let contains = |span: Option<Span>| span.filter(|s| s.start <= offset && offset <= s.end);
+    let mut blocks = document.nodes().iter();
+    let block = blocks.find(|node| contains(node.span()).is_some())?;
+    let mut ports = block.children().iter();
+    let port = ports.find(|node| contains(node.span()).is_some())?;
+    let kind = port.name().value.as_str();
+    if block.name().value.as_str() != "block" || !matches!(kind, "input" | "output") {
+        return None;
+    }
+    let mut properties = port.props();
+    let (key, value) = properties.find(|(key, _)| key.value.as_str() == "side")?;
+    let span = contains(key.span).or_else(|| contains(value.span))?;
+    let side = Side::parse(&value.value.as_text()?)?;
+    let mut nodes = block.children().iter();
+    let at = nodes.find(|node| node.name().value.as_str() == "at");
+    let orientation = at.and_then(|at| text_of(at, "orient"));
+    let orientation = orientation.map_or(Some(Orientation::default()), |word| {
+        Orientation::parse(&word)
+    })?;
+    let mut facts = format!("of {kind} `{}`", first_text(port)?);
+    let drawn = side.turned(orientation);
+    if drawn != side {
+        facts += &format!(", drawn on the {drawn} with orientation {orientation}");
+    }
+    let text = section("side", &side.to_string(), &facts, "");
+    Some(Hover { span, text })
 }
 
 /// Describes a symbol as the file `path` uses it.

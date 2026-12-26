@@ -192,7 +192,11 @@ impl Context<'_> {
         }
         let value = |key: &str| node.property(key).map(str::to_owned);
         for entry in vocabulary::properties(self.format, &parents, &node.name, value) {
-            add(entry.key, entry.value.kind, "");
+            // An input that reads a param has no port.
+            let is_param = node.name == "input" && node.property("param").is_some();
+            if entry.key != "side" || !is_param {
+                add(entry.key, entry.value.kind, "");
+            }
         }
         match (self.format, &parents[..], node.name.as_str()) {
             (Format::Graph, ["block"], "arg") => {
@@ -225,6 +229,13 @@ impl Context<'_> {
         nodes.iter().rev().skip(1).find(|node| node.name == "block")
     }
 
+    /// Returns whether the block that contains the line has a node `kind` for
+    /// `name` above the line.
+    fn has_sibling(&self, kind: &str, name: &str) -> bool {
+        let mut nodes = self.block().into_iter().flat_map(|block| &block.children);
+        nodes.any(|(node, first)| node == kind && first == name)
+    }
+
     /// Returns the module of the block that contains the line.
     fn module(&self) -> Option<&Module> {
         let module = self.block()?.property("module")?;
@@ -253,11 +264,7 @@ impl Context<'_> {
         match (self.format, &parents[..], name) {
             (Format::Graph, ["block"], "input") if index == 0 => {
                 let units = self.known().and_then(|catalog| catalog.units());
-                let taken = |name: &str| {
-                    let block = self.block().map(|block| &block.children);
-                    let mut inputs = block.into_iter().flatten();
-                    inputs.any(|(kind, input)| kind == "input" && input == name)
-                };
+                let taken = |name: &str| self.has_sibling("input", name);
                 for argument in self.module().into_iter().flat_map(|m| &m.arguments) {
                     let is_link = matches!(argument.kind, ArgumentKind::Link { .. });
                     if is_link && !taken(&argument.name) {
@@ -269,6 +276,22 @@ impl Context<'_> {
                 for name in self.inner_names(Item::Inport) {
                     if !taken(&name) {
                         found.add(Form::Bare, CompletionKind::Name, &name, "inport");
+                    }
+                }
+            }
+            (Format::Graph, ["block"], "output") if index == 0 => {
+                let units = self.known().and_then(|catalog| catalog.units());
+                let taken = |name: &str| self.has_sibling("output", name);
+                for output in self.module().into_iter().flat_map(|m| &m.outputs) {
+                    if !taken(&output.name) {
+                        let detail = describe::output_kind(output, units);
+                        let kind = CompletionKind::Output;
+                        found.add_with(Form::Bare, kind, &output.name, &detail, &output.doc);
+                    }
+                }
+                for name in self.inner_names(Item::Outport) {
+                    if !taken(&name) {
+                        found.add(Form::Bare, CompletionKind::Output, &name, "outport");
                     }
                 }
             }

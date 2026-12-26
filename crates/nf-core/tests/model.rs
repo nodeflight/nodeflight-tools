@@ -23,8 +23,8 @@ use common::projects::{assert_same_model, format, model_text, sources};
 use nf_core::format::Format;
 use nf_core::model::{
     Access, ArgumentValue, BlockKind, Digest, Graph, Hardware, Manifest, ManifestComments,
-    Orientation, ParamKind, Point, Project, ScheduleRole, Source, SourceFile, Variables,
-    WireReference, canonical, check,
+    MovedOutput, Name, Orientation, ParamKind, Point, Project, ScheduleRole, Side, Source,
+    SourceFile, Variables, WireReference, canonical, check,
 };
 
 fn text(file: &SourceFile) -> &str {
@@ -77,21 +77,21 @@ fn a_graph_has_typed_blocks_and_params() {
 
     let sensor = graph.blocks.get("sensor").expect("block exists");
     assert_eq!(sensor.orientation, Orientation::Left);
-    assert_eq!(sensor.position, Point { x: 380, y: 180 });
+    assert_eq!(sensor.position, Point { x: 560, y: 180 });
     let BlockKind::Graph { reference, .. } = &sensor.kind else {
         panic!("block is an instance of a graph");
     };
     assert_eq!(reference.value.to_string(), "wave/lowpass1");
     let argument = sensor.arguments.get("loop").expect("argument exists");
     assert_eq!(argument.value.value, ArgumentValue::Text("loop".to_owned()));
-    let Source::Wire { from, via } = &sensor.inputs.as_slice()[0].source else {
+    let Source::Wire { from, side, via } = &sensor.inputs.as_slice()[0].source else {
         panic!("input is a wire");
     };
     assert!(
         matches!(&from.value, WireReference::Output { block, output }
         if *block == "plant" && *output == "out")
     );
-    assert_eq!(via.len(), 2);
+    assert_eq!((*side, via.len()), (Side::Left, 2));
     // The place of a property is its key.
     let start = from.span.expect("wire has a place").start;
     assert!(text(&source)[start..].starts_with("from=\"plant.out\" {"));
@@ -253,6 +253,63 @@ note \"x\" {
 }
 ";
     assert_eq!(formatted("g.nfgraph", &disturbed), expected);
+}
+
+#[test]
+fn sides_are_written_when_they_are_not_the_default() {
+    let graph = |children: &str| {
+        format!("nodeflight-graph version=1\n\nblock b module=m {{\n    at 0 0\n{children}}}\n")
+    };
+    let sides = "    input a from=\"b.o\"
+    input b from=\"b.o\" side=right
+    input c from=\"b.o\" side=top {
+        via 1 2
+    }
+    input d from=\"b.o\" side=bottom
+    input e param=p
+    output z side=left
+    output o side=top
+    output p side=bottom
+";
+    // Every order of nodes and properties, with the defaults written out.
+    let disturbed = "output z side=\"left\"; output x side=right; output o side=top; output y
+        input a side=left from=\"b.o\"; input b side=right from=\"b.o\"
+        input c side=top from=\"b.o\" { via 1 2; }; output p side=bottom
+        input d from=\"b.o\" side=bottom; input e param=p\n";
+    assert_eq!(formatted("g.nfgraph", &graph(disturbed)), graph(sides));
+    let plain = "    input a from=\"b.o\"\n";
+    assert_eq!(
+        formatted(
+            "g.nfgraph",
+            &graph("input a from=\"b.o\" side=left; output o side=right\n")
+        ),
+        graph(plain)
+    );
+
+    let source = file("g.nfgraph", &graph(sides));
+    let model = Graph::parse(&source).expect("graph is valid");
+    assert_eq!(model.to_text(), graph(sides));
+    let block = model.blocks.get("b").expect("block exists");
+    let sides = block.inputs.iter().map(|input| match &input.source {
+        Source::Wire { side, .. } => Some(*side),
+        Source::Param(_) => None,
+    });
+    let expected = [
+        Some(Side::Left),
+        Some(Side::Right),
+        Some(Side::Top),
+        Some(Side::Bottom),
+        None,
+    ];
+    assert_eq!(sides.collect::<Vec<_>>(), expected);
+    let side = |output| block.output_side(output);
+    assert_eq!(
+        ["z", "o", "p", "x"].map(side),
+        [Side::Left, Side::Top, Side::Bottom, Side::Right]
+    );
+    let name = || Name::new("o").expect("text is a name").into();
+    assert_eq!(MovedOutput::new(name(), Side::Right), None);
+    assert!(MovedOutput::new(name(), Side::Top).is_some());
 }
 
 #[test]

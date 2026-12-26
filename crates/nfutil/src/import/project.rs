@@ -23,7 +23,7 @@ use nf_core::model::{
     Argument, ArgumentValue, At, Block, BlockKind, CatalogEntry, DevicePath, Graph, Hardware,
     HierarchicalName, Input, Items, Key, Limits, Name, Named, NumericParam, Orientation, Output,
     Param, ParamKind, Peripheral, Place, Point, Project, ProjectPath, QuantityText, Real, Schedule,
-    ScheduleRole, SlotAssignment, Source, Variables, WireReference,
+    ScheduleRole, Side, SlotAssignment, Source, Variables, WireReference,
 };
 use nf_core::netlist::{Instruction, Netlist, Range, VarValue};
 
@@ -278,6 +278,7 @@ fn block(item: &super::read::Block<'_>, name: &Name, names: &ItemNames) -> Block
                 };
                 Err(Source::Wire {
                     from: from.into(),
+                    side: Side::INPUT,
                     via: Vec::new(),
                 })
             }
@@ -300,6 +301,7 @@ fn block(item: &super::read::Block<'_>, name: &Name, names: &ItemNames) -> Block
         kind: BlockKind::Module(declared(&item.module.name).into()),
         arguments: unique(arguments),
         inputs: unique(inputs),
+        moved_outputs: Items::default(),
         position: Point { x: 0, y: 0 },
         orientation: Orientation::default(),
         size: None,

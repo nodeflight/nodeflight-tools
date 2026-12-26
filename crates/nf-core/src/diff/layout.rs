@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use super::graph::Versions;
 use super::rename::Renames;
 use super::{Edit, Pair, by_name};
-use crate::model::{Block, Input, Note, Orientation, Point, Size, Source};
+use crate::model::{Block, Input, Note, Orientation, Point, Side, Size, Source};
 
 /// Change of the drawing of an item that both versions have, or of a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,17 @@ pub enum LayoutChange<'a> {
     Orientation {
         block: &'a str,
         change: Pair<Orientation>,
+    },
+    /// Side of an input that a wire feeds in both versions.
+    InputSide {
+        block: &'a str,
+        input: &'a str,
+        change: Pair<Side>,
+    },
+    OutputSide {
+        block: &'a str,
+        output: &'a str,
+        change: Pair<Side>,
     },
     /// Bends of the wire to an input.
     Bends {
@@ -107,22 +118,38 @@ fn block<'a>(name: &'a str, old: &'a Block, new: &'a Block, changes: &mut Vec<La
     }));
     for (input, versions) in by_name(&old.inputs, &new.inputs) {
         if let Edit::Changed { old, new } = versions
-            && let (Some(old), Some(new)) = (bends(old), bends(new))
+            && let (Some((old_side, old_bends)), Some((new_side, new_bends))) =
+                (wire(old), wire(new))
         {
-            let change = Pair::of(old, new);
-            changes.extend(change.map(|change| LayoutChange::Bends {
+            let side = Pair::of(old_side, new_side);
+            changes.extend(side.map(|change| LayoutChange::InputSide {
+                block: name,
+                input,
+                change,
+            }));
+            let bends = Pair::of(old_bends, new_bends);
+            changes.extend(bends.map(|change| LayoutChange::Bends {
                 block: name,
                 input,
                 change,
             }));
         }
     }
+    for (output, _) in by_name(&old.moved_outputs, &new.moved_outputs) {
+        let side = Pair::of(old.output_side(output), new.output_side(output));
+        changes.extend(side.map(|change| LayoutChange::OutputSide {
+            block: name,
+            output,
+            change,
+        }));
+    }
 }
 
-/// Returns the bends of the wire to an input; `None` when a param feeds it.
-fn bends(input: &Input) -> Option<&[Point]> {
+/// Returns side and bends of the wire to an input; `None` when a param feeds
+/// it.
+fn wire(input: &Input) -> Option<(Side, &[Point])> {
     match &input.source {
-        Source::Wire { via, .. } => Some(via),
+        Source::Wire { side, via, .. } => Some((*side, via)),
         Source::Param(_) => None,
     }
 }

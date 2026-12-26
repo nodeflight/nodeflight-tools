@@ -195,15 +195,22 @@ pub(crate) static GRAPH: Schema = Schema {
                     .properties(&[
                         optional("from", Type::WireReference),
                         optional("param", Type::Name),
+                        PropertyRule::default("side", Type::Side, "left"),
                     ])
                     .constraints(&[
                         Constraint::OneOf(&["from", "param"]),
+                        Constraint::PropertyNeeds("side", "from"),
                         Constraint::ChildNeeds {
                             child: "via",
                             property: "from",
                         },
                     ])
                     .children(&[node("via", POINT).repeated()]),
+                node("output", &[Type::Name])
+                    .repeated()
+                    .unique()
+                    .omittable()
+                    .properties(&[PropertyRule::default("side", Type::Side, "right")]),
             ]),
         node("note", &[Type::Text])
             .repeated()

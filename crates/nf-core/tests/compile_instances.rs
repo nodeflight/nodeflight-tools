@@ -502,6 +502,14 @@ fn instances_connect_every_port() {
                 "top.nfgraph:6:62: error: [reference error]: Unknown input im of offset",
             ],
         ),
+        // An unknown output says nothing about the missing input.
+        (
+            "arg loop=fast; output on side=top",
+            &[
+                "top.nfgraph:6:1: error: [argument error]: Missing input in of offset",
+                "top.nfgraph:6:54: error: [reference error]: Unknown output on of offset",
+            ],
+        ),
         (
             "arg loop=1; input in from=\"s.out\"",
             &["top.nfgraph:6:36: error: [type error]: Expected name for loop, found 1"],

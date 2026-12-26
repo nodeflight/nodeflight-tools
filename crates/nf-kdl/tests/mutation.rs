@@ -54,6 +54,7 @@ impl Form for Sorted {
             row: node.name().value.as_str().len(),
             order: Order::Sorted,
             arguments: Order::Sorted,
+            is_omitted: node.name().value.as_str().len() % 2 == 1 && node.props().next().is_none(),
         }
     }
 

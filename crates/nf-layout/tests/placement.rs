@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use common::{World, graph, overlaps};
-use nf_core::model::{Graph, Items, Point, Source, WireReference};
+use nf_core::model::{Block, Graph, Items, Point, Source, WireReference};
 use nf_layout::place;
 
 fn placed(world: &World, graph: &Graph) -> Graph {
@@ -55,7 +55,7 @@ fn backward(world: &World, graph: &Graph) -> BTreeSet<(String, String)> {
     };
     for block in &graph.blocks {
         for input in &block.inputs {
-            let Source::Wire { from, via } = &input.source else {
+            let Source::Wire { from, via, .. } = &input.source else {
                 continue;
             };
             assert!(via.is_empty());
@@ -155,22 +155,36 @@ fn random_graph(random: &mut Random, count: usize, has_loops: bool) -> Graph {
     let mut nodes = String::from("schedule s0 priority=1\nschedule s1 priority=2\n");
     for block in 0..count {
         let limit = if has_loops { count } else { block };
+        const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
+        let side = SIDES[random.next(4)];
+        let at = format!(
+            "at 0 0 orient={}",
+            ["right", "left", "up", "down"][random.next(4)]
+        );
         let mut source = |input: &str| {
             if limit == 0 || random.next(4) == 0 {
                 return format!("input {input} param=p;");
             }
-            format!("input {input} from=\"b{}.out\";", random.next(limit))
+            let from = random.next(limit);
+            format!(
+                "input {input} from=\"b{from}.out\" side={};",
+                SIDES[random.next(4)]
+            )
         };
-        let inputs = format!("{} {}", source("in_1"), source("in_2"));
+        let inputs = format!(
+            "{} {} output out side={side};",
+            source("in_1"),
+            source("in_2")
+        );
         nodes += &match random.next(12) {
             0 => format!("block b{block} module=time_diff_f {{ at 0 0; }}\n"),
-            1 => format!("block b{block} module=add_f {{ at 0 0; size 75 35; {inputs} }}\n"),
+            1 => format!("block b{block} module=add_f {{ {at}; size 75 35; {inputs} }}\n"),
             2 => format!(
                 "block b{block} module=sch_decim {{ at 0 0; arg schedule_in=s{} schedule_out=s{}; }}\n",
                 random.next(2),
                 random.next(2)
             ),
-            _ => format!("block b{block} module=add_f {{ at 0 0; {inputs} }}\n"),
+            _ => format!("block b{block} module=add_f {{ {at}; {inputs} }}\n"),
         };
     }
     graph(&nodes)
@@ -189,6 +203,17 @@ fn random_graphs_have_a_placement_without_overlaps() {
             assert_eq!(backward(&world, &result), BTreeSet::new());
         }
         assert_eq!(place(&graph, |block| world.interface(block)), result);
+        // Only the positions change.
+        for (old, new) in graph.blocks.iter().zip(&result.blocks) {
+            let position = old.position;
+            assert_eq!(
+                &Block {
+                    position,
+                    ..new.clone()
+                },
+                old
+            );
+        }
 
         // The order of the blocks does not matter.
         let mut blocks = graph.blocks.as_slice().to_vec();

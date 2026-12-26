@@ -228,8 +228,8 @@ fn parts<'w>(count: usize, wires: impl Iterator<Item = &'w Wire>) -> Vec<Vec<usi
 /// Places connected nodes in columns, one per layer, below `top`. Returns the
 /// top of what comes below them.
 ///
-/// A node is at the height where its wires from the left are straight, on
-/// average, or below the node above it in the column.
+/// A node is at the height where the ends of its wires from the left are level,
+/// on average, or below the node above it in the column.
 fn place_part(
     nodes: &[Node<'_>],
     part: &[usize],

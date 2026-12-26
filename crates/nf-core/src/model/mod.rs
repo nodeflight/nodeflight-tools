@@ -50,8 +50,8 @@ mod variables;
 
 pub use file::{File, canonical, check, format_of};
 pub use graph::{
-    Argument, Binding, Block, BlockKind, Graph, Inport, Input, Limits, Note, NumericParam, Outport,
-    Param, ParamKind, Point, Schedule, ScheduleRole, Size, Source,
+    Argument, Binding, Block, BlockKind, Graph, Inport, Input, Limits, MovedOutput, Note,
+    NumericParam, Outport, Param, ParamKind, Point, Schedule, ScheduleRole, Size, Source,
 };
 pub use hardware::{Hardware, Peripheral, SlotAssignment};
 pub use items::{Items, Named};
@@ -67,5 +67,5 @@ pub use crate::netlist::SourceFile;
 pub use crate::schema::types::{
     Access, ArgumentValue, At, BuildId, Commit, DevicePath, GraphReference, HierarchicalName,
     InnerPath, Literal, MAX_NAME_BYTES, Name, Orientation, ParamValue, Place, ProjectPath,
-    QuantityText, Real, Release, Requirement, WireReference, Word,
+    QuantityText, Real, Release, Requirement, Side, WireReference, Word,
 };

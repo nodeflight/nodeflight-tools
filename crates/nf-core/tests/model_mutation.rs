@@ -25,7 +25,7 @@ use nf_core::model::{SourceFile, canonical, check};
 /// Runs per file.
 const RUNS: usize = 300;
 
-const PIECES: [&[u8]; 24] = [
+const PIECES: [&[u8]; 28] = [
     b"\n",
     b";",
     b" ",
@@ -49,6 +49,10 @@ const PIECES: [&[u8]; 24] = [
     b" priority=1",
     b" min=1 max=2",
     b"value a 1\n",
+    b" side=left",
+    b" side=top",
+    b"output o\n",
+    b"output o side=bottom\n",
     b"\xc3\xa5",
 ];
 

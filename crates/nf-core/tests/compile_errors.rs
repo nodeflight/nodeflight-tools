@@ -124,6 +124,56 @@ fn schedules_have_one_source() {
 }
 
 #[test]
+fn outputs_on_a_side_exist() {
+    let with = |nodes: &str| format!("input k param=level; {nodes}");
+    errors(&[
+        (
+            &[(GRAPH, "input k param=level;", &with("output on side=top;"))],
+            &["top.nfgraph:6:100: error: [reference error]: Unknown output on of gain"],
+        ),
+        // An input is no output. Apart from the missing input.
+        (
+            &[(GRAPH, "input k param=level;", "output k side=left;")],
+            &[
+                "top.nfgraph:6:1: error: [argument error]: Missing input k of gain",
+                "top.nfgraph:6:79: error: [reference error]: Unknown output k of gain",
+            ],
+        ),
+        (
+            &[(GRAPH, "arg count=3;", "arg count=3; output low side=top;")],
+            &["top.nfgraph:9:56: error: [reference error]: Unknown output low of every"],
+        ),
+        // Nothing is known about the outputs of an unknown module.
+        (
+            &[
+                (GRAPH, "module=every", "module=none"),
+                (GRAPH, "arg count=3;", "output low side=top;"),
+            ],
+            &["top.nfgraph:9:13: error: [reference error]: Unknown module none"],
+        ),
+    ]);
+    notices(&[
+        (
+            &[(
+                GRAPH,
+                "input k param=level;",
+                &with("output out side=left;"),
+            )],
+            &[],
+        ),
+        // The canonical form leaves the node out.
+        (
+            &[(
+                GRAPH,
+                "input k param=level;",
+                &with("output on side=right;"),
+            )],
+            &[],
+        ),
+    ]);
+}
+
+#[test]
 fn names_have_a_target() {
     errors(&[
         (

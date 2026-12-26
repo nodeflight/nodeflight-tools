@@ -500,6 +500,68 @@ impl Keyword for Orientation {
     ];
 }
 
+/// Side of a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Keyword for Side {
+    const TABLE: &'static [(&'static str, Self)] = &[
+        ("left", Self::Left),
+        ("right", Self::Right),
+        ("top", Self::Top),
+        ("bottom", Self::Bottom),
+    ];
+}
+
+impl Side {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+    /// Side of an input that the file does not place.
+    pub const INPUT: Self = Self::Left;
+    /// Side of an output that the file does not place.
+    pub const OUTPUT: Self = Self::Right;
+
+    /// Returns the side in the diagram for a side of the block while it faces
+    /// right: `left` mirrors, `down` swaps the axes, `up` mirrors `down`.
+    pub fn turned(self, orientation: Orientation) -> Self {
+        match (orientation, self) {
+            (Orientation::Right, side) => side,
+            (Orientation::Left, Self::Left) => Self::Right,
+            (Orientation::Left, Self::Right) => Self::Left,
+            (Orientation::Left, side) => side,
+            (Orientation::Down, Self::Left) | (Orientation::Up, Self::Right) => Self::Top,
+            (Orientation::Down, Self::Right) | (Orientation::Up, Self::Left) => Self::Bottom,
+            (Orientation::Down | Orientation::Up, Self::Top) => Self::Left,
+            (Orientation::Down | Orientation::Up, Self::Bottom) => Self::Right,
+        }
+    }
+}
+
+/// Adds the conversion from and to the word of a file.
+macro_rules! word {
+    ($($type:ty),+) => {
+        $(impl $type {
+            /// Returns the value of a word of a file.
+            pub fn parse(word: &str) -> Option<Self> {
+                let mut entries = Self::TABLE.iter();
+                entries.find(|(other, _)| *other == word).map(|(_, value)| *value)
+            }
+        }
+
+        impl fmt::Display for $type {
+            /// Writes the word of a file.
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.word())
+            }
+        })+
+    };
+}
+word!(Orientation, Side);
+
 /// Type of a param, without the values that depend on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParamType {

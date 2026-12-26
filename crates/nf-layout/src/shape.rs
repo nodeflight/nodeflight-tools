@@ -18,14 +18,14 @@
 
 use nf_core::catalog::{ArgumentKind, Direction, Module};
 use nf_core::model::{
-    Argument, ArgumentValue, Block, Graph, Inport, Named, Orientation, Outport, Point, Size, Source,
+    Argument, ArgumentValue, Block, Graph, Inport, Named, Orientation, Outport, Point, Side, Size,
+    Source,
 };
 
 /// Distance of two ports of a block with the default size.
 const PORT_PITCH: i32 = 20;
-/// Side of a block across its ports.
-const BLOCK_WIDTH: i32 = 60;
-const MIN_BLOCK_HEIGHT: i32 = 40;
+/// Least default size of a block that faces right.
+const MIN_BLOCK: (i32, i32) = (120, 40);
 const PORT_NODE: (i32, i32) = (30, 20);
 
 /// Rectangle in the diagram.
@@ -40,6 +40,8 @@ pub struct Rectangle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
     pub name: String,
+    /// Side of the block in the diagram, where the wires leave.
+    pub side: Side,
     pub position: Point,
 }
 
@@ -47,7 +49,7 @@ pub struct Port {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
     pub rectangle: Rectangle,
-    /// Inputs with a wire.
+    /// Every input that no param feeds, with a wire or without.
     pub inputs: Vec<Port>,
     pub outputs: Vec<Port>,
 }
@@ -58,39 +60,48 @@ pub enum Interface<'a> {
     Module(&'a Module),
     Graph(&'a Graph),
     /// Neither the catalog nor the project has it. The inputs are those of the
-    /// block, in the order of the file; the outputs are not known.
+    /// block, in the order of the file; the only known outputs are those that
+    /// the block places on a side.
     Unknown,
 }
 
 impl<'a> Interface<'a> {
-    /// Returns the wired inputs of `block`, in the order of the description.
-    fn wired_inputs(self, block: &'a Block) -> Vec<&'a str> {
-        let is_wired = |name: &&str| {
-            let input = block.inputs.get(name);
-            input.is_some_and(|input| matches!(input.source, Source::Wire { .. }))
+    /// Returns the inputs of `block` that have a port, in the order of the
+    /// description, with their sides while the block faces right.
+    fn inputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
+        let port = |name: &'a str| match block.inputs.get(name).map(|input| &input.source) {
+            Some(Source::Wire { side, .. }) => Some((name, *side)),
+            Some(Source::Param(_)) => None,
+            None => Some((name, Side::INPUT)),
         };
         match self {
             Self::Module(module) => {
                 let arguments = module.arguments.iter();
                 let links = arguments.filter(|a| matches!(a.kind, ArgumentKind::Link { .. }));
-                links.map(|a| a.name.as_str()).filter(is_wired).collect()
+                links.filter_map(|a| port(&a.name)).collect()
             }
             Self::Graph(graph) => {
                 let inports = graph.inports.iter();
-                inports.map(Named::name).filter(is_wired).collect()
+                inports.filter_map(|i| port(i.name())).collect()
             }
             Self::Unknown => {
                 let inputs = block.inputs.iter();
-                inputs.map(Named::name).filter(is_wired).collect()
+                inputs.filter_map(|i| port(i.name())).collect()
             }
         }
     }
 
-    fn outputs(self) -> Vec<&'a str> {
+    /// Returns the outputs in the order of the description, with their sides
+    /// while the block faces right.
+    fn outputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
+        let port = |name: &'a str| (name, block.output_side(name));
         match self {
-            Self::Module(module) => module.outputs.iter().map(|o| o.name.as_str()).collect(),
-            Self::Graph(graph) => graph.outports.iter().map(Named::name).collect(),
-            Self::Unknown => Vec::new(),
+            Self::Module(module) => module.outputs.iter().map(|o| port(&o.name)).collect(),
+            Self::Graph(graph) => graph.outports.iter().map(|o| port(o.name())).collect(),
+            Self::Unknown => {
+                let outputs = block.moved_outputs.iter();
+                outputs.map(|o| port(o.name())).collect()
+            }
         }
     }
 
@@ -131,21 +142,54 @@ impl Rectangle {
             && self.position.y < other.bottom()
             && other.position.y < self.bottom()
     }
+
+    /// Returns the place of port `index`, counted from 1, of the `count` ports
+    /// of a side: at equal distances from each other and from the corners,
+    /// rounded down.
+    fn port(&self, side: Side, index: usize, count: usize) -> Point {
+        let along = |start: i32, end: i32| {
+            let length = i64::from(end) - i64::from(start);
+            // Between the ends, so in the range of the type.
+            let offset = length * index as i64 / (count as i64 + 1);
+            start.saturating_add(i32::try_from(offset).unwrap_or(i32::MAX))
+        };
+        let Point { x, y } = self.position;
+        let (right, bottom) = (self.right(), self.bottom());
+        match side {
+            Side::Left | Side::Right => Point {
+                x: if side == Side::Left { x } else { right },
+                y: along(y, bottom),
+            },
+            Side::Top | Side::Bottom => Point {
+                x: along(x, right),
+                y: if side == Side::Top { y } else { bottom },
+            },
+        }
+    }
 }
 
 impl Shape {
     /// Returns the shape of a block. Its stored size and orientation count
     /// before the defaults.
     pub fn of_block(block: &Block, interface: Interface<'_>) -> Self {
-        let inputs = interface.wired_inputs(block);
-        let outputs = interface.outputs();
+        let inputs = interface.inputs(block);
+        let outputs = interface.outputs(block);
         let size = block.size.unwrap_or_else(|| {
-            let count = i32::try_from(inputs.len().max(outputs.len())).unwrap_or(i32::MAX);
-            let along = count.saturating_add(1).saturating_mul(PORT_PITCH);
-            let along = along.max(MIN_BLOCK_HEIGHT);
+            let count = |side| {
+                let ports = inputs.iter().chain(&outputs);
+                ports.filter(|(_, own)| *own == side).count()
+            };
+            // Length of two opposite sides.
+            let length = |a, b, min: i32| {
+                let count = i32::try_from(count(a).max(count(b))).unwrap_or(i32::MAX);
+                let length = count.saturating_add(1).saturating_mul(PORT_PITCH);
+                length.max(min)
+            };
+            let width = length(Side::Top, Side::Bottom, MIN_BLOCK.0);
+            let height = length(Side::Left, Side::Right, MIN_BLOCK.1);
             match block.orientation {
-                Orientation::Right | Orientation::Left => size(BLOCK_WIDTH, along),
-                Orientation::Up | Orientation::Down => size(along, BLOCK_WIDTH),
+                Orientation::Right | Orientation::Left => size(width, height),
+                Orientation::Up | Orientation::Down => size(height, width),
             }
         });
         let rectangle = Rectangle {
@@ -158,13 +202,23 @@ impl Shape {
     /// Returns the shape of an inport, whose port is an output in the diagram.
     pub fn of_inport(port: &Inport) -> Self {
         let rectangle = port_node(port.position);
-        Self::new(rectangle, Orientation::Right, &[], &[port.name()])
+        Self::new(
+            rectangle,
+            Orientation::Right,
+            &[],
+            &[(port.name(), Side::OUTPUT)],
+        )
     }
 
     /// Returns the shape of an outport, whose port is an input in the diagram.
     pub fn of_outport(port: &Outport) -> Self {
         let rectangle = port_node(port.position);
-        Self::new(rectangle, Orientation::Right, &[port.name()], &[])
+        Self::new(
+            rectangle,
+            Orientation::Right,
+            &[(port.name(), Side::INPUT)],
+            &[],
+        )
     }
 
     /// Returns the shape moved to the origin of the diagram.
@@ -178,26 +232,33 @@ impl Shape {
         self
     }
 
-    /// Spaces the ports evenly on the sides where the signal enters and leaves.
+    /// Spaces the ports of each side evenly, inputs before outputs. The sides
+    /// of the ports are those of a block that faces right; the order from the
+    /// top or left is the same for every orientation.
     fn new(
         rectangle: Rectangle,
         orientation: Orientation,
-        inputs: &[&str],
-        outputs: &[&str],
+        inputs: &[(&str, Side)],
+        outputs: &[(&str, Side)],
     ) -> Self {
-        let Point { x, y } = rectangle.position;
-        let (right, bottom) = (rectangle.right(), rectangle.bottom());
-        let on_vertical = |x, names| spread(names, y, bottom, |y| Point { x, y });
-        let on_horizontal = |y, names| spread(names, x, right, |x| Point { x, y });
-        let (inputs, outputs) = match orientation {
-            Orientation::Right => (on_vertical(x, inputs), on_vertical(right, outputs)),
-            Orientation::Left => (on_vertical(right, inputs), on_vertical(x, outputs)),
-            Orientation::Up => (on_horizontal(bottom, inputs), on_horizontal(y, outputs)),
-            Orientation::Down => (on_horizontal(y, inputs), on_horizontal(bottom, outputs)),
-        };
+        let ports = inputs.iter().chain(outputs).map(|(name, side)| Port {
+            name: (*name).to_owned(),
+            side: side.turned(orientation),
+            position: rectangle.position,
+        });
+        let mut ports: Vec<Port> = ports.collect();
+        for side in Side::ALL {
+            let on_side = ports.iter_mut().filter(|port| port.side == side);
+            let on_side: Vec<&mut Port> = on_side.collect();
+            let count = on_side.len();
+            for (port, index) in on_side.into_iter().zip(1..) {
+                port.position = rectangle.port(side, index, count);
+            }
+        }
+        let outputs = ports.split_off(inputs.len());
         Self {
             rectangle,
-            inputs,
+            inputs: ports,
             outputs,
         }
     }
@@ -213,20 +274,4 @@ fn port_node(position: Point) -> Rectangle {
 /// Builds a size from sides that are at least 1.
 fn size(width: i32, height: i32) -> Size {
     Size::new(width, height).expect("default sizes are positive")
-}
-
-/// Places ports between `start` and `end`, with equal distances between each
-/// other and to the ends, rounded down.
-fn spread(names: &[&str], start: i32, end: i32, point: impl Fn(i32) -> Point) -> Vec<Port> {
-    let length = i64::from(end) - i64::from(start);
-    let parts = names.len() as i64 + 1;
-    let ports = names.iter().zip(1..).map(|(name, index)| {
-        // Between the ends, so in the range of the type.
-        let offset = i32::try_from(length * index / parts).unwrap_or(i32::MAX);
-        Port {
-            name: (*name).to_owned(),
-            position: point(start.saturating_add(offset)),
-        }
-    });
-    ports.collect()
 }

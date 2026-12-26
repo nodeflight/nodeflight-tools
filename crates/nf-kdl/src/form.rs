@@ -52,6 +52,9 @@ pub struct NodeForm {
     /// sorted. Nodes of one row have the same order.
     pub order: Order,
     pub arguments: Order,
+    /// Whether the node is left out, as it says nothing but defaults. A node
+    /// with a comment or with a child node that is printed stays.
+    pub is_omitted: bool,
 }
 
 /// Order of items of one kind.
@@ -177,7 +180,7 @@ impl<'a> Printer<'a> {
     }
 
     fn ordered(&self, nodes: &'a [Node]) -> Vec<&'a Node> {
-        let mut ordered: Vec<&Node> = nodes.iter().collect();
+        let mut ordered: Vec<&Node> = nodes.iter().filter(|node| !self.omits(node)).collect();
         if let Mode::Canonical(form) = self.mode {
             ordered.sort_by_cached_key(|node| {
                 let place = form.node(&self.parents, node);
@@ -192,6 +195,14 @@ impl<'a> Printer<'a> {
             });
         }
         ordered
+    }
+
+    /// Returns whether a node of the innermost of `parents` is left out.
+    fn omits(&self, node: &Node) -> bool {
+        match self.mode {
+            Mode::Layout => false,
+            Mode::Canonical(form) => is_omitted(form, &self.parents, node),
+        }
     }
 
     fn start_line(&mut self, depth: usize, blank: &mut Blank) {
@@ -234,18 +245,25 @@ impl<'a> Printer<'a> {
         self.start_line(depth, blank);
         self.out.push_str(node.name.value.as_str());
         self.entries(node);
-        if let Some(block) = node.block.as_ref().filter(|block| !block.is_empty()) {
+        if let Some(block) = &node.block {
             self.block(node, block, depth);
         }
         self.end_line(&node.after);
     }
 
+    /// Prints a child block, unless nothing of it is printed.
     fn block(&mut self, node: &'a Node, block: &'a Block, depth: usize) {
+        self.parents.push(node);
+        if block.has_comment() || block.nodes.iter().any(|node| !self.omits(node)) {
+            self.open_block(block, depth);
+        }
+        self.parents.pop();
+    }
+
+    fn open_block(&mut self, block: &'a Block, depth: usize) {
         self.out.push_str(" {");
         self.end_line(&block.open);
-        self.parents.push(node);
         self.nodes(&block.nodes, &block.tail, depth + 1);
-        self.parents.pop();
         self.out.push_str(&Self::indent(depth));
         self.out.push('}');
     }
@@ -317,4 +335,16 @@ impl<'a> Printer<'a> {
         };
         canonical.to_string()
     }
+}
+
+fn is_omitted(form: &dyn Form, parents: &[&Node], node: &Node) -> bool {
+    let is_empty = |block: &Block| {
+        let parents = [parents, &[node]].concat();
+        let mut nodes = block.nodes.iter();
+        !block.has_comment() && nodes.all(|node| is_omitted(form, &parents, node))
+    };
+    form.node(parents, node).is_omitted
+        && node.before.comment().is_none()
+        && node.after.comment().is_none()
+        && node.block.as_ref().is_none_or(is_empty)
 }

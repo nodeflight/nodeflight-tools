@@ -60,7 +60,7 @@ fn changes_of_a_graph() {
         .replace("default=10.0", "default=12.5")
         .replace("err", "sum")
         .replace("from=\"int.out\"", "from=\"rate.out\"")
-        .replace("at 220 60", "at 220 80");
+        .replace("at 260 50", "at 260 80");
     let new = write(&root, "new.nfgraph", &new);
     let changes = [
         "interface param gain default: 10.0 -> 12.5",
@@ -71,7 +71,7 @@ fn changes_of_a_graph() {
     ];
     let summary = [&changes[..], &["layout: also changed"]].concat();
     assert_diff(&[LOWPASS, &new], 1, &summary);
-    let listed = [&changes[..], &["layout block rate at: 220 60 -> 220 80"]].concat();
+    let listed = [&changes[..], &["layout block rate at: 260 50 -> 260 80"]].concat();
     assert_diff(&["--layout", LOWPASS, &new], 1, &listed);
 }
 
@@ -87,15 +87,28 @@ fn a_renamed_block_is_one_line() {
 fn layout_alone_is_no_difference() {
     let root = scratch("diff-layout");
     let new = fixture(SYSTEM)
-        .replace("at 340 60", "at 340 70")
-        .replace("via 440 150", "via 430 150");
+        .replace("at 520 60", "at 520 70")
+        .replace("via 680 150", "via 670 150");
     let new = write(&root, "new.nfgraph", &new);
     assert_diff(&[SYSTEM, &new], 0, &["layout: only layout changed"]);
     let listed = [
-        "layout block gen at: 340 60 -> 340 70",
-        "layout lp_err.in_2 via: 740 90, 740 150, 440 150, 440 100 -> 740 90, 740 150, 430 150, 440 100",
+        "layout block gen at: 520 60 -> 520 70",
+        "layout lp_err.in_2 via: 1200 90, 1200 150, 680 150, 680 100 -> 1200 90, 1200 150, 670 150, 680 100",
     ];
     assert_diff(&[SYSTEM, &new, "--layout"], 0, &listed);
+
+    // The side of a port.
+    let new = fixture(LOWPASS).replace(" side=bottom", "").replace(
+        "input in_2 param=gain\n",
+        "input in_2 param=gain\n    output out side=top\n",
+    );
+    let new = write(&root, "sides.nfgraph", &new);
+    assert_diff(&[LOWPASS, &new], 0, &["layout: only layout changed"]);
+    let listed = [
+        "layout err.in_2 side: bottom -> left",
+        "layout block rate output out side: right -> top",
+    ];
+    assert_diff(&["--layout", LOWPASS, &new], 0, &listed);
 }
 
 #[test]
@@ -281,8 +294,8 @@ fn projects_compare_the_files_that_both_name() {
     change(
         &new_root,
         "lib/wave/lowpass1.nfgraph",
-        "at 340 60",
-        "at 340 80",
+        "at 420 50",
+        "at 420 80",
     );
     let (code, out, err) = run(&["diff", &old, &new], "");
     assert_eq!((code, err.as_str()), (Some(1), ""));

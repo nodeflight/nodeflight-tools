@@ -23,7 +23,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nf_core::catalog::{Catalog, Descriptions};
-use nf_core::model::{Block, BlockKind, Graph, GraphReference, SourceFile};
+use nf_core::model::{
+    Block, BlockKind, Graph, GraphReference, Point, Source, SourceFile, WireReference,
+};
 use nf_layout::{Interface, Shape};
 
 /// Returns the files below a directory of the fixtures with a suffix, sorted by
@@ -118,6 +120,51 @@ pub fn overlaps(shapes: &[(String, Shape)]) -> Vec<(&str, &str)> {
         }
     }
     found
+}
+
+/// Wire that the file routes, from the output over the bends to the input.
+pub struct Route {
+    /// Reading block and input.
+    pub name: String,
+    pub points: Vec<Point>,
+}
+
+impl World {
+    /// Returns the wires with bends.
+    pub fn routes(&self, graph: &Graph) -> Vec<Route> {
+        let shapes = self.shapes(graph);
+        let find = |node: &str, port: &str, is_output: bool| {
+            let (_, shape) = shapes.iter().find(|(name, _)| name == node)?;
+            let ports = if is_output {
+                &shape.outputs
+            } else {
+                &shape.inputs
+            };
+            ports.iter().find(|p| p.name == port).map(|p| p.position)
+        };
+        let mut routes = Vec::new();
+        for block in &graph.blocks {
+            for input in &block.inputs {
+                let Source::Wire { from, via, .. } = &input.source else {
+                    continue;
+                };
+                if via.is_empty() {
+                    continue;
+                }
+                let start = match &from.value {
+                    WireReference::Inport(name) => find(&format!("inport {name}"), name, true),
+                    WireReference::Output { block, output } => find(block, output, true),
+                };
+                let end = find(&block.name.value, &input.name.value, false);
+                let ends = (start.expect("output exists"), end.expect("input exists"));
+                routes.push(Route {
+                    name: format!("{}.{}", block.name.value, input.name.value),
+                    points: [&[ends.0], &via[..], &[ends.1]].concat(),
+                });
+            }
+        }
+        routes
+    }
 }
 
 /// Parses the nodes of a graph.

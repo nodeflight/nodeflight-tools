@@ -70,11 +70,11 @@ fn a_graph_suggests_names_of_every_kind() {
         ),
         (
             "block a module=gain {\n  |",
-            &["at", "size", "doc", "arg", "param", "input"],
+            &["at", "size", "doc", "arg", "param", "input", "output"],
         ),
         (
             "block a module=gain { at 0 0; |",
-            &["size", "doc", "arg", "param", "input"],
+            &["size", "doc", "arg", "param", "input", "output"],
         ),
         ("block a module=gain { arg |", &["s"]),
         ("block a module=gain { arg s=|", &["fast"]),
@@ -83,7 +83,27 @@ fn a_graph_suggests_names_of_every_kind() {
             "block a module=gain { input in from=\"time.t\"; input |",
             &["k"],
         ),
-        ("block a module=gain { input in |", &["from", "param"]),
+        (
+            "block a module=gain { input in |",
+            &["from", "param", "side"],
+        ),
+        (
+            "block a module=gain { input in from=\"time.t\" |",
+            &["param", "side"],
+        ),
+        // An input that reads a param has no port.
+        ("block a module=gain { input in param=level |", &["from"]),
+        (
+            "block a module=gain { input in from=\"time.t\" side=|",
+            &["left", "right", "top", "bottom"],
+        ),
+        ("block a module=gain { output |", &["out"]),
+        ("block a module=gain { output out side=top; output |", &[]),
+        ("block a module=gain { output out |", &["side"]),
+        (
+            "block a module=gain { output out side=|",
+            &["left", "right", "top", "bottom"],
+        ),
         (
             "block a module=gain { input in from=|",
             &["a.out", "time.t", "scaled.out", "const.high"],
@@ -253,6 +273,7 @@ fn instances_of_graphs_suggest_their_ports() {
     assert_labels(&memory, path, from, "arg |", &["loop"]);
     assert_labels(&memory, path, from, "arg loop=|", &["fast", "slow"]);
     assert_labels(&memory, path, from, "param |", &["amp", "offset", "omega"]);
+    assert_labels(&memory, path, from, "output |", &["out"]);
     assert_has(
         &memory,
         path,

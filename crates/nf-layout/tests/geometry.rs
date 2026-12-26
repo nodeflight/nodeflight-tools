@@ -19,7 +19,7 @@
 mod common;
 
 use common::{World, graph, overlaps};
-use nf_core::model::{Graph, Point};
+use nf_core::model::{Graph, Point, Side};
 use nf_layout::{Port, Shape};
 
 /// Returns the shape of the only block of a graph.
@@ -45,36 +45,51 @@ fn size_follows_the_number_of_ports() {
     let world = World::new();
     for (block, expected) in [
         // No port, one output, one input and one output.
-        ("module=stdout { at 0 0; }", (60, 40)),
-        ("module=time_diff_f { at 0 0; }", (60, 40)),
+        ("module=stdout { at 0 0; }", (120, 40)),
+        ("module=time_diff_f { at 0 0; }", (120, 40)),
         (
             "module=sin_f { at 0 0; input in from=\"a.out\"; }",
-            (60, 40),
+            (120, 40),
+        ),
+        // An input has a port without a wire as well, but not with a param.
+        ("module=add_f { at 0 0; }", (120, 60)),
+        (
+            "module=add_f { at 0 0; input in_1 from=\"a.out\"; }",
+            (120, 60),
+        ),
+        ("module=add_f { at 0 0; input in_1 param=p; }", (120, 40)),
+        // Each direction has the larger number of ports of two sides.
+        (
+            "module=add_f { at 0 0; input in_1 from=\"a.out\" side=top; }",
+            (120, 40),
         ),
         (
-            "module=add_f { at 0 0; input in_1 from=\"a.out\"; input in_2 from=\"a.out\"; }",
-            (60, 60),
+            "module=add_f { at 0 0; input in_1 from=\"a.out\" side=right; }",
+            (120, 60),
         ),
-        // A param takes no port, and neither does an input without a source.
+        ("module=motion_mpu6500 { at 0 0; }", (120, 160)),
+        ("module=motion_mpu6500 { at 0 0 orient=left; }", (120, 160)),
+        ("module=motion_mpu6500 { at 0 0 orient=up; }", (160, 120)),
+        ("module=stdout { at 0 0 orient=down; }", (40, 120)),
         (
-            "module=add_f { at 0 0; input in_1 from=\"a.out\"; input in_2 param=p; }",
-            (60, 40),
+            "module=motion_mpu6500 { at 0 0; output gyro_x side=top; output gyro_y side=top; output gyro_z side=top; \
+             output accel_x side=top; output accel_y side=top; output accel_z side=top; output temperature side=top; }",
+            (160, 40),
         ),
-        ("module=motion_mpu6500 { at 0 0; }", (60, 160)),
-        ("module=motion_mpu6500 { at 0 0 orient=up; }", (160, 60)),
         ("module=motion_mpu6500 { at 0 0; size 100 90; }", (100, 90)),
         (
             "module=stdout { at 0 0 orient=down; size 10 20; }",
             (10, 20),
         ),
-        (
-            "graph=\"wave/lowpass1\" { at 0 0; input in from=\"a.out\"; }",
-            (60, 40),
-        ),
-        // The inputs of an unknown module are those of the block.
+        ("graph=\"wave/lowpass1\" { at 0 0; }", (120, 40)),
+        // The ports of an unknown module are those that the block names.
         (
             "module=none { at 0 0; input a from=\"a.out\"; input b from=\"a.out\"; input c from=\"a.out\"; }",
-            (60, 80),
+            (120, 80),
+        ),
+        (
+            "module=none { at 0 0; output a side=left; output b side=left; input c param=p; }",
+            (120, 60),
         ),
     ] {
         let graph = graph(&format!("block b {block}"));
@@ -100,25 +115,96 @@ fn ports_are_spaced_evenly_in_the_order_of_the_description() {
     };
     assert_eq!(
         block("at 100 50"),
-        expected((100, 70), (100, 90), (160, 80))
+        expected((100, 70), (100, 90), (220, 80))
     );
     assert_eq!(
         block("at 100 50 orient=left"),
-        expected((160, 70), (160, 90), (100, 80))
+        expected((220, 70), (220, 90), (100, 80))
     );
     assert_eq!(
         block("at 100 50 orient=up"),
-        expected((120, 110), (140, 110), (130, 50))
+        expected((120, 170), (140, 170), (130, 50))
     );
     assert_eq!(
         block("at 100 50 orient=down"),
-        expected((120, 50), (140, 50), (130, 110))
+        expected((120, 50), (140, 50), (130, 170))
     );
     // Rounded down: a third of 50.
     assert_eq!(
         block("at 100 50; size 70 50"),
         expected((100, 66), (100, 83), (170, 75))
     );
+}
+
+/// One input and one output on the same side, for each side in the file and
+/// each orientation: the side in the diagram, and both ports, the input first.
+#[test]
+fn an_orientation_turns_every_side() {
+    use Side::{Bottom, Left, Right, Top};
+    let world = World::new();
+    let cases = [
+        ("right", "left", Left, [(100, 70), (100, 90)]),
+        ("right", "right", Right, [(220, 70), (220, 90)]),
+        ("right", "top", Top, [(140, 50), (180, 50)]),
+        ("right", "bottom", Bottom, [(140, 90), (180, 90)]),
+        ("left", "left", Right, [(220, 70), (220, 90)]),
+        ("left", "right", Left, [(100, 70), (100, 90)]),
+        ("left", "top", Top, [(140, 50), (180, 50)]),
+        ("left", "bottom", Bottom, [(140, 90), (180, 90)]),
+        ("down", "left", Top, [(120, 50), (140, 50)]),
+        ("down", "right", Bottom, [(120, 170), (140, 170)]),
+        ("down", "top", Left, [(100, 90), (100, 130)]),
+        ("down", "bottom", Right, [(140, 90), (140, 130)]),
+        ("up", "left", Bottom, [(120, 170), (140, 170)]),
+        ("up", "right", Top, [(120, 50), (140, 50)]),
+        ("up", "top", Left, [(100, 90), (100, 130)]),
+        ("up", "bottom", Right, [(140, 90), (140, 130)]),
+    ];
+    for (orientation, side, drawn, [input, output]) in cases {
+        let nodes = format!(
+            "block b module=sub_f {{ at 100 50 orient={orientation}; output out side={side}; \
+             input in_2 param=p; input in_1 from=\"a.out\" side={side}; }}"
+        );
+        let shape = shape(&world, &graph(&nodes));
+        let case = format!("{side} of {orientation}");
+        assert_eq!(ports(&shape.inputs), [("in_1", input.0, input.1)], "{case}");
+        assert_eq!(
+            ports(&shape.outputs),
+            [("out", output.0, output.1)],
+            "{case}"
+        );
+        assert_eq!(
+            [shape.inputs[0].side, shape.outputs[0].side],
+            [drawn; 2],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn ports_of_one_side_are_in_the_order_of_the_description() {
+    let world = World::new();
+    // The node of an output that the module lacks has no port.
+    let nodes = "block b module=motion_mpu6500 { at 0 0; output gyro_z side=bottom; output none side=bottom; \
+                 output gyro_x side=bottom; output accel_x side=left; }";
+    let shape = shape(&world, &graph(nodes));
+    assert_eq!(size(&shape), (120, 100));
+    let on = |side| {
+        let ports = shape.outputs.iter().filter(move |port| port.side == side);
+        ports
+            .map(|p| (p.name.as_str(), p.position.x, p.position.y))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on(Side::Bottom), [("gyro_x", 40, 100), ("gyro_z", 80, 100)]);
+    assert_eq!(on(Side::Left), [("accel_x", 0, 50)]);
+    let right = [
+        ("gyro_y", 120, 20),
+        ("accel_y", 120, 40),
+        ("accel_z", 120, 60),
+        ("temperature", 120, 80),
+    ];
+    assert_eq!(on(Side::Right), right);
+    assert_eq!(shape.outputs.len(), 7);
 }
 
 #[test]
@@ -159,29 +245,32 @@ fn the_examples_do_not_overlap() {
     }
 }
 
-/// The last bend of a wire that the examples route by hand is at the height of
-/// the port.
+/// Wires that the examples route by hand run horizontally and vertically from
+/// port to port, leave the ports outwards, and cross no node.
 #[test]
-fn hand_made_wires_meet_the_ports() {
+fn hand_made_wires_meet_the_ports_and_avoid_the_blocks() {
     let world = World::new();
-    let mut count = 0;
+    let mut names = Vec::new();
     for (path, graph) in &world.graphs {
-        for block in &graph.blocks {
-            let shape = Shape::of_block(block, world.interface(block));
-            for input in &block.inputs {
-                let nf_core::model::Source::Wire { via, .. } = &input.source else {
-                    continue;
-                };
-                let port = shape
-                    .inputs
-                    .iter()
-                    .find(|p| p.name == input.name.value.as_str());
-                if let (Some(bend), Some(port)) = (via.last(), port) {
-                    assert_eq!(bend.y, port.position.y, "{path}: {}", port.name);
-                    count += 1;
+        let shapes = world.shapes(graph);
+        for route in world.routes(graph) {
+            for pair in route.points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                assert!((a.x == b.x) != (a.y == b.y), "{path}: {}", route.name);
+                let (left, right) = (a.x.min(b.x), a.x.max(b.x));
+                let (top, bottom) = (a.y.min(b.y), a.y.max(b.y));
+                for (name, shape) in &shapes {
+                    let node = &shape.rectangle;
+                    let is_apart = right <= node.position.x
+                        || node.right() <= left
+                        || bottom <= node.position.y
+                        || node.bottom() <= top;
+                    assert!(is_apart, "{path}: {} crosses {name}", route.name);
                 }
             }
+            names.push(route.name);
         }
     }
-    assert_eq!(count, 4);
+    names.sort();
+    assert_eq!(names, ["err.in_2", "err.in_2", "lp_err.in_2", "sensor.in"]);
 }

@@ -105,7 +105,7 @@ fn run(memory: &Memory, folder: &str, paths: &[&str], pieces: &[&str], runs: u64
     }
 }
 
-const KDL: [&str; 24] = [
+const KDL: [&str; 27] = [
     "{",
     "}",
     ";",
@@ -121,6 +121,9 @@ const KDL: [&str; 24] = [
     "arg s=fast",
     "input in from=\"time.t\"",
     "param=level",
+    "output out side=top\n",
+    " side=bottom",
+    " orient=up",
     "quantity=\"x/time\"",
     "value level 3\n",
     "schedule fast",

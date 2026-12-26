@@ -27,7 +27,8 @@ file. The suffix matches it; the pairs are in the [index](README.md).
 - A node takes exactly the listed arguments, properties and children.
 - "default" in the column Required gives the meaning of a property that is
   left out. The canonical form leaves out a property that has its default
-  value.
+  value. A format can say the same of a node whose properties all have their
+  defaults.
 
 ## Types
 

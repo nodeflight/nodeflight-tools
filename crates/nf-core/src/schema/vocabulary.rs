@@ -174,5 +174,7 @@ mod tests {
         assert_eq!(orient[0].value.words, ["right", "left", "up", "down"]);
         let from = properties(Format::Graph, &["block"], "input", |_| None);
         assert!(from[0].value.is_quoted && !from[1].value.is_quoted);
+        let side = properties(Format::Graph, &["block"], "output", |_| None);
+        assert_eq!(side[0].value.words, ["left", "right", "top", "bottom"]);
     }
 }

@@ -36,7 +36,7 @@ use field::{Field, Keyword, Tagged};
 use types::{
     Access, ArgumentValue, BuildId, Commit, DevicePath, GraphReference, HierarchicalName,
     InnerPath, Name, Orientation, ParamType, ParamValue, ProjectPath, QuantityText, Real, Release,
-    Requirement, WireReference, Word, is_name,
+    Requirement, Side, WireReference, Word, is_name,
 };
 pub(crate) use view::{Build, Model, View, doc_node, read, validate};
 
@@ -64,6 +64,9 @@ pub(crate) struct NodeRule {
     order: Order,
     /// Whether the nodes of one parent have different first arguments.
     is_unique: bool,
+    /// Whether the canonical form leaves out a node whose properties all have
+    /// their default.
+    is_omittable: bool,
     /// Group of a top-level node in the canonical form.
     group: usize,
     constraints: &'static [Constraint],
@@ -128,6 +131,8 @@ pub(crate) enum Constraint {
         child: &'static str,
         property: &'static str,
     },
+    /// The first property needs the second one.
+    PropertyNeeds(&'static str, &'static str),
 }
 
 /// Row of the type table.
@@ -164,6 +169,7 @@ pub(crate) enum Type {
     ArgumentValue,
     Access,
     Orientation,
+    Side,
     ParamKeyword,
 }
 
@@ -219,6 +225,7 @@ impl NodeRule {
             is_repeated: false,
             order: Order::File,
             is_unique: false,
+            is_omittable: false,
             group: 0,
             constraints: &[],
             children: &[],
@@ -259,6 +266,15 @@ impl NodeRule {
     pub(crate) const fn unique(self) -> Self {
         Self {
             is_unique: true,
+            ..self
+        }
+    }
+
+    /// The canonical form leaves out a node whose properties all have their
+    /// default.
+    pub(crate) const fn omittable(self) -> Self {
+        Self {
+            is_omittable: true,
             ..self
         }
     }
@@ -390,7 +406,7 @@ impl Type {
             Self::Bool => "bool",
             Self::ParamValue => "int, float or bool",
             Self::ArgumentValue => "argument value",
-            Self::Access | Self::Orientation | Self::ParamKeyword => "keyword",
+            Self::Access | Self::Orientation | Self::Side | Self::ParamKeyword => "keyword",
         }
     }
 
@@ -402,6 +418,7 @@ impl Type {
         match self {
             Self::Access => words::<Access>(),
             Self::Orientation => words::<Orientation>(),
+            Self::Side => words::<Side>(),
             Self::ParamKeyword => words::<ParamType>(),
             _ => None,
         }
@@ -438,6 +455,7 @@ impl Type {
             Self::ArgumentValue => is::<ArgumentValue>(value),
             Self::Access => is::<Access>(value),
             Self::Orientation => is::<Orientation>(value),
+            Self::Side => is::<Side>(value),
             Self::ParamKeyword => is::<ParamType>(value),
         }
     }
@@ -445,7 +463,12 @@ impl Type {
     /// Returns the canonical spelling of the string `content`.
     fn text_form(self, content: &str) -> TextForm {
         let is_bare = match self {
-            Self::Name | Self::Word | Self::Access | Self::Orientation | Self::ParamKeyword => true,
+            Self::Name
+            | Self::Word
+            | Self::Access
+            | Self::Orientation
+            | Self::Side
+            | Self::ParamKeyword => true,
             Self::HierarchicalName | Self::ArgumentValue => is_name(content),
             _ => false,
         };

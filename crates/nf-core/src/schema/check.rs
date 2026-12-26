@@ -194,6 +194,11 @@ fn is_in_any(tables: &[(&str, &[PropertyRule])], key: &str) -> bool {
 /// Checks a condition. Returns whether it holds.
 fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constraint) -> bool {
     let has = |key: &str| node.prop(key).is_some();
+    let unexpected = |item: &str| {
+        let name = node.args().next();
+        let name = name.map_or(String::new(), |name| show(&name.value));
+        format!("Unexpected {item} on {} {name}", node.name().value.as_str())
+    };
     match constraint {
         Constraint::OneOf(keys) => {
             let holds = keys.iter().filter(|key| has(key)).count() == 1;
@@ -217,11 +222,16 @@ fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constrain
             let Some(found) = found.filter(|_| !has(property)) else {
                 return true;
             };
-            let parent = node.name().value.as_str();
-            let name = node.args().next();
-            let name = name.map_or(String::new(), |name| show(&name.value));
-            let headline = format!("Unexpected {child} on {parent} {name}");
-            reader.node_error(found, SCHEMA, headline);
+            reader.node_error(found, SCHEMA, unexpected(child));
+            false
+        }
+        Constraint::PropertyNeeds(key, needed) => {
+            let mut keys = node.props().map(|(key, _)| key);
+            let found = keys.find(|word| word.value.as_str() == *key);
+            let Some(found) = found.filter(|_| !has(needed)) else {
+                return true;
+            };
+            reader.error(found.span, SCHEMA, unexpected(key));
             false
         }
     }

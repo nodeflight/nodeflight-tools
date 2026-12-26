@@ -410,6 +410,50 @@ fn graphs_have_structural_errors() {
                 &["11:9: [schema error]: Unexpected via on input a"],
             ),
             (
+                "b param=f",
+                "b param=f side=top",
+                &["13:21: [schema error]: Unexpected side on input b"],
+            ),
+            // Also the default, since the input has no port.
+            (
+                "b param=f",
+                "b side=left param=f",
+                &["13:13: [schema error]: Unexpected side on input b"],
+            ),
+            (
+                "b param=f",
+                "b side=top",
+                &["13:5: [schema error]: Expected one of from, param"],
+            ),
+            (
+                "b param=f",
+                "b from=i side=up",
+                &["13:20: [schema error]: Invalid keyword up, expected left, right, top, bottom"],
+            ),
+            (
+                "    input b param=f",
+                "    output o side=top\n    output p\n    output o",
+                &["15:5: [name error]: Duplicate output o"],
+            ),
+            (
+                "    input b param=f",
+                "    output o\n    output o",
+                &["14:5: [name error]: Duplicate output o"],
+            ),
+            (
+                "    input b param=f",
+                "    output side=top",
+                &["13:5: [schema error]: Expected 1 arguments, found 0"],
+            ),
+            (
+                "    input b param=f",
+                "    output o from=i {\n        via 0 0\n    }",
+                &[
+                    "13:14: [schema error]: Unknown property from",
+                    "14:9: [schema error]: Unknown node via",
+                ],
+            ),
+            (
                 "type=bool",
                 "type=bool quantity=\"1\"",
                 &["4:19: [schema error]: Unexpected quantity on bool parameter b"],

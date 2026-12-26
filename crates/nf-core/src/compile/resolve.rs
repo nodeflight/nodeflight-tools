@@ -254,6 +254,8 @@ impl<'p> Resolver<'_, 'p> {
                 arguments: if self.is_misplaced(item, module, diagnostics) {
                     vec![None; module.arguments.len()]
                 } else {
+                    let has = |name: &str| module.outputs.iter().any(|o| o.name == name);
+                    self.unknown_outputs(item, &module.name, has, diagnostics);
                     self.block(item, module, types, diagnostics)
                 },
             },
@@ -371,6 +373,8 @@ impl<'p> Resolver<'_, 'p> {
         }
         // As for modules.
         let has_unknown = diagnostics.len() > count;
+        let has = |name: &str| content.outports.get(name).is_some();
+        self.unknown_outputs(item, reference, has, diagnostics);
         let missing = |kind, name: &model::Name, diagnostics: &mut Vec<Diagnostic>| {
             if !has_unknown {
                 let headline = format!("Missing {kind} {name} of {reference}");
@@ -709,6 +713,24 @@ impl<'p> Resolver<'_, 'p> {
             }
         }
         diagnostics.len() > count
+    }
+
+    /// Reports the outputs on a side of their own that the module or graph
+    /// `reference` does not have.
+    fn unknown_outputs(
+        &self,
+        item: &model::Block,
+        reference: &dyn std::fmt::Display,
+        has: impl Fn(&str) -> bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for output in &item.moved_outputs {
+            let name = &output.name.value;
+            if !has(name) {
+                let headline = format!("Unknown output {name} of {reference}");
+                diagnostics.push(self.error(output.name.span, REFERENCE, headline));
+            }
+        }
     }
 
     /// Returns the value of an argument that the block does not give.

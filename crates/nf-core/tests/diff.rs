@@ -295,6 +295,55 @@ fn layout_is_apart_from_the_meaning() {
     assert_layout(old, old, &[]);
 }
 
+#[test]
+fn sides_are_layout() {
+    let old = [
+        block(
+            "a",
+            "module=m",
+            "input x from=i; input y from=i side=top; input z from=i side=top { via 1 2; }; input w param=p; output o side=top; output p side=left; output q",
+        ),
+        block("b", "module=m", ""),
+    ];
+    let new = [
+        block(
+            "a",
+            "module=m",
+            "output q side=bottom; output p side=left; input x from=i side=bottom; input y from=i side=left; input z from=i side=right { via 1 3; }; input w param=p; output o side=right",
+        ),
+        block("b", "module=m", "output o side=top"),
+    ];
+    let expected = [
+        "a.x side: left -> bottom",
+        "a.y side: top -> left",
+        "a.z side: top -> right",
+        "a.z via: 1 2 -> 1 3",
+        "block a output o side: top -> right",
+        "block a output q side: right -> bottom",
+        "block b output o side: right -> top",
+    ];
+    assert_layout(&old.concat(), &new.concat(), &expected);
+
+    // A side takes part in no change of the meaning.
+    let format = "nodeflight-graph version=1\n";
+    let versions = |old: &str, new: &str| {
+        let version = |rest| format!("{format}{}", block("a", "module=m", rest));
+        graph_lines(&version(old), &version(new))
+    };
+    let (lines, layout) = versions("input x param=p", "input x from=i side=top");
+    assert_eq!((lines, layout), (vec!["a.x: @p -> i".to_owned()], vec![]));
+    let (lines, layout) = versions("", "input x from=i side=top; output o side=top");
+    assert_eq!(lines, ["a.x: added i"]);
+    assert_eq!(layout, ["block a output o side: right -> top"]);
+    // A new block has the whole drawing.
+    let (old, new) = (format.to_owned(), format!("{format}{}", new[1]));
+    let (lines, layout) = graph_lines(&old, &new);
+    assert_eq!(
+        (lines, layout),
+        (vec!["block b: added m".to_owned()], vec![])
+    );
+}
+
 /// Loop of three blocks, with a reader outside.
 fn ring(names: [&str; 3]) -> String {
     let [a, b, c] = names;
@@ -338,6 +387,22 @@ fn renamed_blocks() {
     );
     assert_eq!(lines, ["block a: renamed to b", "block b doc: added"]);
     assert_eq!(layout, ["block b at: 0 0 -> 5 5"]);
+    let version = |a: &str, b: &str, sides: [&str; 2]| {
+        let inner = block(a, "module=m", &format!("input x from=i{}", sides[0]));
+        let input = format!("input x from=\"{a}.o\"{}; output o{}", sides[0], sides[1]);
+        format!("{format}{inner}{}", block(b, "module=n", &input))
+    };
+    let (lines, layout) = graph_lines(
+        &version("a", "b", ["", ""]),
+        &version("y", "z", [" side=top", " side=left"]),
+    );
+    assert_eq!(lines, ["block a: renamed to y", "block b: renamed to z"]);
+    let expected = [
+        "y.x side: left -> top",
+        "z.x side: left -> top",
+        "block z output o side: right -> left",
+    ];
+    assert_eq!(layout, expected);
 }
 
 #[test]

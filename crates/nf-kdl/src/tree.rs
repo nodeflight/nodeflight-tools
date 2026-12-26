@@ -239,7 +239,13 @@ impl Node {
 impl Block {
     /// Returns whether the block has neither nodes nor comments.
     pub(crate) fn is_empty(&self) -> bool {
-        self.nodes.is_empty() && self.open.comment().is_none() && self.tail.comment().is_none()
+        self.nodes.is_empty() && !self.has_comment()
+    }
+
+    /// Returns whether a comment belongs to the block and to none of its
+    /// nodes.
+    pub(crate) fn has_comment(&self) -> bool {
+        self.open.comment().is_some() || self.tail.comment().is_some()
     }
 }
 

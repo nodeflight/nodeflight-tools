@@ -143,6 +143,43 @@ fn a_rename_follows_instances_and_includes() {
     assert!(text(&after, "/w/flat.nfproj").contains("include screen port"));
 }
 
+/// Every node that names an outport changes with it, also one without a side.
+#[test]
+fn a_rename_of_an_outport_changes_output_nodes() {
+    let mut memory = flat();
+    let project = text(&memory, "/w/flat.nfproj").replace(
+        "output dir=",
+        "graph double \"double.nfgraph\"\noutput dir=",
+    );
+    memory.insert("/w/flat.nfproj".to_owned(), project.into_bytes());
+    let double = "nodeflight-graph version=1\nschedule s\ninport in { at 0 0; }\n\
+                  outport out from=\"m.out\" { at 0 0; }\n\
+                  block m module=sum { at 0 0; arg s=s; input a from=in; output out side=top; }\n";
+    memory.insert("/w/double.nfgraph".to_owned(), double.into());
+    let top = text(&memory, "/w/top.nfgraph")
+        + "block d graph=double { at 0 0; arg s=fast; input in from=\"scaled.out\"; output out side=top; }\n\
+           block e graph=double { at 0 0; arg s=fast; input in from=\"d.out\"; output out; }\n";
+    memory.insert("/w/top.nfgraph".to_owned(), top.clone().into_bytes());
+    let before = build(&memory, "flat.nfproj");
+
+    for (path, pattern) in [
+        ("/w/double.nfgraph", "outport o|ut"),
+        ("/w/top.nfgraph", "\"scaled.out\"; output o|ut"),
+        ("/w/top.nfgraph", "from=\"d.o|ut"),
+    ] {
+        let after = renamed(&memory, path, pattern, "twice").expect("name can change");
+        let expected = top
+            .replace("output out side=top", "output twice side=top")
+            .replace("\"d.out", "\"d.twice")
+            .replace("output out;", "output twice;");
+        assert_eq!(text(&after, "/w/top.nfgraph"), expected, "{pattern}");
+        // The output of the module `sum` keeps its name.
+        let expected = double.replace("outport out", "outport twice");
+        assert_eq!(text(&after, "/w/double.nfgraph"), expected, "{pattern}");
+        assert_eq!(build(&after, "flat.nfproj"), before, "{pattern}");
+    }
+}
+
 #[test]
 fn a_rename_uses_the_open_documents() {
     let memory = flat();
@@ -255,12 +292,12 @@ fn formatting_gives_the_canonical_text() {
     // One line out of form gives one edit of that line.
     let memory = example("bench");
     let path = "/w/system.nfgraph";
-    let (state, _) = opened(&memory, path, "    at 240 280", "  at   240 280");
+    let (state, _) = opened(&memory, path, "    at 360 280", "  at   360 280");
     let document = state.document(path).expect("file is open");
     let edits = format(&document);
     assert_eq!(edits.len(), 1);
-    assert_eq!(document.slice(edits[0].span), "  at   240 280\n");
+    assert_eq!(document.slice(edits[0].span), "  at   360 280\n");
     // None for a file with an error.
-    let (state, _) = opened(&memory, path, "    at 240 280", "  at   240");
+    let (state, _) = opened(&memory, path, "    at 360 280", "  at   360");
     assert!(format(&state.document(path).expect("file is open")).is_empty());
 }

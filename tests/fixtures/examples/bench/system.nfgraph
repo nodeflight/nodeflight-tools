@@ -22,7 +22,7 @@ param tf_scale type=float quantity="1" default=1000000.0 {
 }
 
 block dt module=print_f {
-    at 240 280
+    at 360 280
     arg schedule=fast every=1000
     input in from="tf_us.out"
 }
@@ -31,18 +31,18 @@ block fast_src module=sch_timer {
     arg timer=bench_tim schedule=fast frequency=1000
 }
 block filt module=print_f {
-    at 800 70
+    at 1240 70
     arg schedule=slow every=10
     input in from="lp.out"
 }
 block gen module=add_f {
-    at 340 60
+    at 520 60
     arg schedule=slow
     input in_1 from="gen_amp_m.out"
     input in_2 param=gen_offset
 }
 block gen_amp_m module=mul_f {
-    at 240 60
+    at 360 60
     arg schedule=slow
     input in_1 from="gen_sin.out"
     input in_2 param=gen_amp
@@ -53,40 +53,40 @@ block gen_ph module=int_wrap_f {
     input in param=gen_omega
 }
 block gen_sin module=sin_f {
-    at 140 60
+    at 200 60
     arg schedule=slow
     input in from="gen_ph.out"
 }
 block lp module=int_f {
-    at 660 70
+    at 1040 70
     arg schedule=fast
     input in from="lp_rate.out"
 }
 // The feedback of the low-pass, routed by hand below the forward path
 block lp_err module=sub_f {
-    at 460 60
+    at 720 60
     arg schedule=fast
     input in_1 from="gen.out"
     input in_2 from="lp.out" {
-        via 740 90
-        via 740 150
-        via 440 150
-        via 440 100
+        via 1200 90
+        via 1200 150
+        via 680 150
+        via 680 100
     }
 }
 block lp_rate module=mul_f {
-    at 560 70
+    at 880 70
     arg schedule=fast
     input in_1 from="lp_err.out"
     input in_2 param=lp_gain
 }
 block sine module=print_f {
-    at 460 200
+    at 720 200
     arg schedule=slow every=10
     input in from="gen.out"
 }
 block slow_src module=sch_decim {
-    at 140 380
+    at 200 380
     arg schedule_in=fast schedule_out=slow decimation_factor=10 out_frequency=100
 }
 block tf module=time_diff_f {
@@ -94,12 +94,12 @@ block tf module=time_diff_f {
     arg schedule=fast
 }
 block tf_us module=mul_f {
-    at 140 280
+    at 200 280
     arg schedule=fast
     input in_1 from="tf.out"
     input in_2 param=tf_scale
 }
 
 note "Low-pass: lp = int(lp_gain * (gen - lp)). lp_err reads lp.out of the run before." {
-    at 460 260
+    at 720 260
 }

@@ -16,7 +16,7 @@
 
 //! Canonical form of the formats with a table.
 
-use nf_kdl::{Form, Node, NodeForm, Order, PropertyForm, Slot, TextForm, Value};
+use nf_kdl::{Form, Node, NodeForm, Order, PropertyForm, Slot, Spanned, TextForm, Value, Word};
 
 use super::{Arguments, Presence, Properties, PropertyRule, Schema, Type, find};
 
@@ -34,7 +34,12 @@ impl Form for Schema {
                 row: 0,
                 order: Order::File,
                 arguments: Order::File,
+                is_omitted: false,
             };
+        };
+        let is_default = |(key, value): (&Spanned<Word>, &Spanned<Value>)| {
+            let place = self.property(parents, node, key.value.as_str(), &value.value);
+            place == PropertyForm::Omitted
         };
         NodeForm {
             row: index + 1,
@@ -43,6 +48,7 @@ impl Form for Schema {
                 Arguments::Fixed(_) => Order::File,
                 Arguments::List(_) => Order::Sorted,
             },
+            is_omitted: rule.is_omittable && node.props().all(is_default),
         }
     }
 

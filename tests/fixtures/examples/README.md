@@ -38,8 +38,9 @@ format of `nodeflight-fw` defines.
 - `servo-wave/build/wave.nfnet`: a later stage joins the schedules of an
   earlier one; if it fails to load, `sensors` keeps running.
 - `nf-wave/lowpass1.nfgraph` and `loop-sim/system.nfgraph`: `via` lines
-  route feedback wires right to left below the forward path; `orient=left`
-  turns a block on the feedback path.
+  route feedback wires right to left below the forward path; `side=bottom`
+  takes the one of `lowpass1` into the block from below; `orient=left` turns a
+  block on the feedback path.
 
 ## Expected diagnostics
 

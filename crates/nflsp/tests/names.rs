@@ -116,6 +116,69 @@ fn a_hover_has_documentation_and_computed_values() {
     assert!(found.contains("**slot** `uart.pin_tx`"), "{found}");
 }
 
+/// Small design whose block `scaled` has ports on sides of their own.
+fn with_sides() -> Memory {
+    let mut memory = flat();
+    let graph = text(&memory, "/w/top.nfgraph").replace(
+        "input in from=\"time.t\"; input k param=level;",
+        "input in side=top from=\"time.t\"; input k param=level; output out side=bottom;",
+    );
+    memory.insert("/w/top.nfgraph".to_owned(), graph.into_bytes());
+    memory
+}
+
+#[test]
+fn outputs_and_sides_have_a_hover() {
+    let memory = with_sides();
+    let graph = "/w/top.nfgraph";
+    let found = hovered(&memory, graph, "output o|ut side");
+    assert!(
+        found.contains("**output** `gain.out`\n\nfloat x*y"),
+        "{found}"
+    );
+    for pattern in ["out si|de=bottom", "out side=bot|tom"] {
+        let found = hovered(&memory, graph, pattern);
+        assert_eq!(found, "**side** `bottom`\n\nof output `out`");
+    }
+    let found = hovered(&memory, graph, "in sid|e=top");
+    assert_eq!(found, "**side** `top`\n\nof input `in`");
+    // The orientation turns the side.
+    let (state, at) = opened(
+        &memory,
+        graph,
+        "module=gain { at 0 0; arg s=fast; input in side=top",
+        "module=gain { at 0 0 orient=down; arg s=fast; input in side=t|op",
+    );
+    let found = hover(&state, graph, at).expect("side has a hover");
+    assert_eq!(
+        found.text,
+        "**side** `top`\n\nof input `in`, drawn on the left with orientation down"
+    );
+    let state = snapshot(&memory);
+    for pattern in ["out|put out", "input in fr|om=\"scaled"] {
+        assert_eq!(hover(&state, graph, cursor(&memory, graph, pattern)), None);
+    }
+}
+
+#[test]
+fn an_output_node_leads_to_the_output() {
+    let memory = with_sides();
+    let graph = "/w/top.nfgraph";
+    let module = defined(&memory, graph, "output o|ut side");
+    assert_eq!(module, defined(&memory, graph, "from=\"scaled.o|ut"));
+    assert!(module[0].ends_with(" out"), "{module:?}");
+    let node = "/w/top.nfgraph:6:109 out".to_owned();
+    let uses = used(&memory, graph, "from=\"scaled.o|ut");
+    assert!(uses.contains(&node), "{uses:?}");
+
+    let mut memory = example("bench-lib");
+    let system = text(&memory, "/w/system.nfgraph");
+    let system = system.replace("arg loop=slow", "arg loop=slow\n    output out side=top");
+    memory.insert("/w/system.nfgraph".to_owned(), system.into_bytes());
+    let found = defined(&memory, "/w/system.nfgraph", "output o|ut side");
+    assert_eq!(found, ["/w/lib/nf-wave/sine_gen.nfgraph:17:9 out"]);
+}
+
 #[test]
 fn a_hover_in_a_netlist_tells_the_argument() {
     let memory = firmware();
@@ -409,6 +472,16 @@ fn words_have_kinds() {
             ("k", WordKind::Property),
             ("param", WordKind::Property),
             ("level", WordKind::Param),
+        ],
+    );
+    let memory = with_sides();
+    check(
+        kinds(&memory, "/w/top.nfgraph", "output out side=bottom"),
+        &[
+            ("output", WordKind::Keyword),
+            ("out", WordKind::Property),
+            ("side", WordKind::Property),
+            ("bottom", WordKind::Constant),
         ],
     );
     let memory = firmware();

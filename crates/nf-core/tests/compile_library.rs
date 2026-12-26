@@ -21,10 +21,13 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
+use common::Random;
 use common::function::{Function, stream};
 use common::projects::{Files, load, project, servo_wave, texts};
 use nf_core::compile::{Compiled, compile, computed, execution_order, param_quantities};
-use nf_core::model::{Digest, Manifest, SourceFile};
+use nf_core::model::{
+    Digest, Graph, Items, Manifest, MovedOutput, Side, Source, SourceFile, WireReference,
+};
 
 fn compiled(files: &Files, name: &str) -> Compiled {
     let project = load(files, name).unwrap_or_else(|errors| panic!("{errors:#?}"));
@@ -323,4 +326,95 @@ fn a_schedule_counts_its_blocks_over_all_stages() {
     let order = execution_order(&project).expect("every block is known");
     assert_eq!(order.first().map(|name| &**name), Some("motion"));
     assert_eq!(order.last().map(|name| &**name), Some("servo_1"));
+}
+
+/// Places every wired input and every output that a wire reads on random
+/// sides.
+fn with_sides(graph: &Graph, random: &mut Random) -> Graph {
+    let mut read = BTreeSet::new();
+    let mut wire = |from: &WireReference| {
+        if let WireReference::Output { block, output } = from {
+            read.insert((block.clone(), output.clone()));
+        }
+    };
+    for block in &graph.blocks {
+        for input in &block.inputs {
+            if let Source::Wire { from, .. } = &input.source {
+                wire(&from.value);
+            }
+        }
+    }
+    graph
+        .outports
+        .iter()
+        .for_each(|port| wire(&port.from.value));
+
+    let mut blocks = graph.blocks.as_slice().to_vec();
+    for block in &mut blocks {
+        let mut inputs = block.inputs.as_slice().to_vec();
+        for input in &mut inputs {
+            if let Source::Wire { side, .. } = &mut input.source {
+                *side = Side::ALL[random.next(4)];
+            }
+        }
+        block.inputs = Items::new(inputs).expect("names are unique");
+        let own = read.iter().filter(|(name, _)| *name == block.name.value);
+        let moved = own.filter_map(|(_, output)| {
+            MovedOutput::new(output.clone().into(), Side::ALL[random.next(4)])
+        });
+        block.moved_outputs = Items::new(moved.collect()).expect("names are unique");
+    }
+    Graph {
+        blocks: Items::new(blocks).expect("names are unique"),
+        ..graph.clone()
+    }
+}
+
+#[test]
+fn sides_do_not_change_the_netlists() {
+    let mut random = Random(0x2545_f491_4f6c_dd1d);
+    let examples = [
+        ("bench", "bench.nfproj", project("bench")),
+        ("bench-lib", "bench-lib.nfproj", project("bench-lib")),
+        ("servo-wave", "servo-wave.nfproj", servo_wave()),
+    ];
+    for (example, name, files) in examples {
+        for _ in 0..10 {
+            let mut edited = files.clone();
+            let mut count = 0;
+            for (path, bytes) in &mut edited {
+                if path.ends_with(".nfgraph") {
+                    let file = SourceFile {
+                        name: path.clone(),
+                        bytes: bytes.clone(),
+                    };
+                    let graph = Graph::parse(&file).expect("graph is valid");
+                    let text = with_sides(&graph, &mut random).to_text();
+                    count += text.matches(" side=").count();
+                    *bytes = text.into_bytes();
+                }
+            }
+            assert!(count > 0);
+            let names: &[&str] = match example {
+                "bench" => &["main.nfnet", "vars.nfnet", "bench.nfnet"],
+                "bench-lib" => &BENCH,
+                _ => &SERVO,
+            };
+            assert_golden(&compiled(&edited, name), example, names);
+        }
+    }
+}
+
+#[test]
+fn outputs_of_an_instance_of_a_library_graph_are_checked() {
+    let mut files = project("bench-lib");
+    let path = "system.nfgraph";
+    let text = String::from_utf8(files[path].clone()).expect("fixture is UTF-8");
+    let edited = text.replace("arg loop=slow", "arg loop=slow\n    output sine side=top");
+    files.insert(path.to_owned(), edited.into_bytes());
+    let loaded = load(&files, "bench-lib.nfproj").expect("project loads");
+    let errors = compile(&loaded).expect_err("output is unknown");
+    let expected =
+        "system.nfgraph:20:12: error: [reference error]: Unknown output sine of wave/sine_gen";
+    assert_eq!(texts(&errors), [expected]);
 }

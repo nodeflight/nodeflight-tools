@@ -25,8 +25,8 @@ use common::{Random, files, mutate, read_model};
 use nf_core::diff;
 use nf_core::model::{
     Argument, ArgumentValue, At, Block, BlockKind, Graph, Hardware, Input, Items, Library,
-    Manifest, Name, Named, ParamKind, Point, Project, Real, ScheduleRole, Source, SourceFile,
-    Variables, WireReference,
+    Manifest, MovedOutput, Name, Named, ParamKind, Point, Project, Real, ScheduleRole, Side,
+    Source, SourceFile, Variables, WireReference,
 };
 use nf_core::netlist::Netlist;
 
@@ -55,6 +55,14 @@ fn edit<T: Named + Clone>(items: &mut Items<T>, name: &str, edit: impl Fn(&mut T
     *items = Items::new(list).expect("names are unique");
 }
 
+/// Puts an output of a block on a side.
+fn place_output(block: &mut Block, output: &str, side: Side) {
+    retain(&mut block.moved_outputs, |moved| moved.name() != output);
+    let mut outputs = block.moved_outputs.as_slice().to_vec();
+    outputs.extend(MovedOutput::new(name(output).into(), side));
+    block.moved_outputs = Items::new(outputs).expect("names are unique");
+}
+
 fn retain<T: Named + Clone>(items: &mut Items<T>, keep: impl Fn(&T) -> bool) {
     let list = items.iter().filter(|item| keep(item)).cloned().collect();
     *items = Items::new(list).expect("names are unique");
@@ -78,6 +86,7 @@ fn shuffle_all(graph: &mut Graph, random: &mut Random) {
     for block in &mut blocks {
         shuffle(&mut block.arguments, random);
         shuffle(&mut block.inputs, random);
+        shuffle(&mut block.moved_outputs, random);
     }
     graph.blocks = Items::new(blocks).expect("names are unique");
     shuffle(&mut graph.blocks, random);
@@ -96,6 +105,8 @@ enum Target {
     Module(String),
     New(usize),
     Position(String),
+    InputSide(String, String),
+    OutputSide(String),
 }
 
 /// Returns every edit of the values of a graph.
@@ -123,6 +134,10 @@ fn targets(graph: &Graph) -> Vec<Target> {
         targets.push(Target::Block(block_name()));
         targets.push(Target::Module(block_name()));
         targets.push(Target::Position(block_name()));
+        targets.push(Target::OutputSide(block_name()));
+        let wires = block.inputs.iter();
+        let wires = wires.filter(|input| matches!(input.source, Source::Wire { .. }));
+        targets.extend(wires.map(|i| Target::InputSide(block_name(), own(i.name()))));
         let arguments = block.arguments.iter();
         targets.extend(arguments.map(|a| Target::Argument(block_name(), own(a.name()))));
         let inputs = block.inputs.iter();
@@ -139,9 +154,17 @@ impl Target {
             Self::Argument(block, _)
             | Self::Input(block, _)
             | Self::Module(block)
+            | Self::OutputSide(block)
             | Self::Position(block) => Some(Self::Block(block.clone())),
+            Self::InputSide(block, input) => Some(Self::Input(block.clone(), input.clone())),
             _ => None,
         }
+    }
+
+    /// Returns whether another edit of `targets` takes the edit along.
+    fn is_covered(&self, targets: &BTreeSet<Self>) -> bool {
+        self.parent()
+            .is_some_and(|parent| targets.contains(&parent) || parent.is_covered(targets))
     }
 
     /// Edits the graph. Returns the start of the line that reports the edit.
@@ -226,6 +249,22 @@ impl Target {
                 });
                 format!("layout block {name} at: ")
             }
+            Self::InputSide(block, name) => {
+                edit(&mut graph.blocks, block, |block| {
+                    edit(&mut block.inputs, name, |input: &mut Input| {
+                        if let Source::Wire { side, .. } = &mut input.source {
+                            *side = Side::Top;
+                        }
+                    });
+                });
+                format!("layout {block}.{name} side: ")
+            }
+            Self::OutputSide(name) => {
+                edit(&mut graph.blocks, name, |block| {
+                    place_output(block, "out", Side::Top);
+                });
+                format!("layout block {name} output out side: right -> top")
+            }
         }
     }
 }
@@ -257,7 +296,7 @@ fn every_edit_gives_its_line_and_no_other() {
                 chosen.insert(targets[random.next(targets.len())].clone());
             }
             let removed = chosen.clone();
-            chosen.retain(|target| target.parent().is_none_or(|p| !removed.contains(&p)));
+            chosen.retain(|target| !target.is_covered(&removed));
 
             let mut edited = graph.clone();
             // Additions copy a block, so they come before the edits of it.
@@ -283,7 +322,7 @@ fn every_edit_gives_its_line_and_no_other() {
             );
         }
     }
-    assert_eq!(seen.len(), 10, "kinds of edits");
+    assert_eq!(seen.len(), 12, "kinds of edits");
 }
 
 #[test]
@@ -314,10 +353,12 @@ fn renames_of_any_blocks_are_found() {
                 }
                 let mut inputs = block.inputs.as_slice().to_vec();
                 for input in &mut inputs {
-                    if let Source::Wire { from, .. } = &mut input.source {
+                    if let Source::Wire { from, side, .. } = &mut input.source {
                         renamed(from);
+                        *side = Side::ALL[random.next(4)];
                     }
                 }
+                place_output(block, "out", Side::ALL[random.next(4)]);
                 block.inputs = Items::new(inputs).expect("names are unique");
             }
             edited.blocks = Items::new(blocks).expect("names are unique");
@@ -328,8 +369,11 @@ fn renames_of_any_blocks_are_found() {
 
             let line = |(old, new): (&&str, &String)| format!("block {old}: renamed to {new}");
             let expected: BTreeSet<String> = names.iter().map(line).collect();
-            let found: BTreeSet<String> = lines(&graph, &edited).into_iter().collect();
+            let found = lines(&graph, &edited).into_iter();
+            let (layout, found): (BTreeSet<String>, BTreeSet<String>) =
+                found.partition(|line| line.starts_with("layout "));
             assert_eq!(found, expected);
+            assert!(layout.iter().all(|line| line.contains(" side: ")));
         }
     }
 }
@@ -382,7 +426,7 @@ fn words(file: &SourceFile) -> Vec<String> {
 #[test]
 fn a_file_without_a_reported_change_has_the_same_values() {
     let mut random = Random(0x1234_5678_9abc_def1);
-    const PIECES: [&[u8]; 10] = [
+    const PIECES: [&[u8]; 13] = [
         b"\n",
         b" ",
         b"1",
@@ -393,6 +437,9 @@ fn a_file_without_a_reported_change_has_the_same_values() {
         b"doc \"x\"\n",
         b"at 1 2\n",
         b"value a 1\n",
+        b" side=top",
+        b" side=left",
+        b"output o side=right\n",
     ];
     let (mut changed, mut equal) = (0, 0);
     for source in sources() {

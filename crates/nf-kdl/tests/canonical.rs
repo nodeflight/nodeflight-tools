@@ -21,7 +21,9 @@
 
 mod common;
 
-use nf_kdl::{Form, Node, NodeForm, Order, PropertyForm, Slot, TextForm, Value, parse};
+use nf_kdl::{
+    Form, Node, NodeForm, Order, PropertyForm, Slot, Spanned, TextForm, Value, Word, parse,
+};
 
 /// Row of the node table: path of the node, group of a top-level node, order
 /// of the nodes, indices of the quoted arguments.
@@ -74,6 +76,7 @@ const GRAPH: Table = Table(&[
     ("*/arg", 0, FILE, BARE),
     ("*/param", 0, FILE, BARE),
     ("*/input", 0, FILE, BARE),
+    ("*/output", 0, FILE, BARE),
     ("*/*/via", 0, FILE, BARE),
 ]);
 const HARDWARE: Table = Table(&[
@@ -104,7 +107,7 @@ const CATALOG: Table = Table(&[
 ]);
 
 /// Properties with a fixed place, in canonical order; others keep theirs.
-const PROPERTIES: [&str; 17] = [
+const PROPERTIES: [&str; 19] = [
     "path",
     "version",
     "deployment",
@@ -122,6 +125,8 @@ const PROPERTIES: [&str; 17] = [
     "dir",
     "sha256",
     "orient",
+    "from",
+    "side",
 ];
 const QUOTED: [&str; 10] = [
     "version",
@@ -163,6 +168,10 @@ impl Form for Table {
     fn node(&self, parents: &[&Node], node: &Node) -> NodeForm {
         let (row, (path, _, order, _)) = self.row(parents, node);
         let is_port = *path == "schedule" && node.prop("priority").is_none();
+        let is_default = |(key, value): (&Spanned<Word>, &Spanned<Value>)| {
+            let place = self.property(parents, node, key.value.as_str(), &value.value);
+            place == PropertyForm::Omitted
+        };
         NodeForm {
             row: 2 * row + usize::from(is_port),
             order: *order,
@@ -171,11 +180,17 @@ impl Form for Table {
             } else {
                 FILE
             },
+            is_omitted: *path == "*/output" && node.props().all(is_default),
         }
     }
 
     fn property(&self, _: &[&Node], node: &Node, key: &str, value: &Value) -> PropertyForm {
-        if key == "orient" && value.as_text().as_deref() == Some("right") {
+        let default = match (node.name().value.as_str(), key) {
+            ("at", "orient") | ("output", "side") => Some("right"),
+            ("input", "side") => Some("left"),
+            _ => None,
+        };
+        if default.is_some() && value.as_text().as_deref() == default {
             return PropertyForm::Omitted;
         }
         if node.name().value.as_str() == "arg" {
@@ -311,4 +326,46 @@ fn values_have_one_spelling() {
         let printed = canonical(&format!("value a {value}"), &VARIABLES);
         assert_eq!(printed, format!("value a {expected}\n"));
     }
+}
+
+#[test]
+fn a_node_that_says_nothing_is_left_out() {
+    let print = |children: &str| {
+        let text = format!("block a module=m {{ {children}\n}}");
+        canonical(&text, &GRAPH)
+    };
+    for children in [
+        "",
+        "output o",
+        "output o side=right; output p { }",
+        "output o side=\"right\"",
+    ] {
+        assert_eq!(print(children), "block a module=m\n", "{children}");
+    }
+    // A comment that belongs to the node stays with it.
+    assert_eq!(
+        print("output o side=top; output p side=right // why\n// above\noutput q\noutput r\n"),
+        "block a module=m {
+    output o side=top
+    output p // why
+    // above
+    output q
+}
+"
+    );
+    assert_eq!(
+        print("output o side=right { // open\n}\noutput p {\n// in\n}"),
+        "block a module=m {
+    output o { // open
+    }
+    output p {
+        // in
+    }
+}
+"
+    );
+    assert_eq!(
+        print("output o\n// last"),
+        "block a module=m {\n    // last\n}\n"
+    );
 }

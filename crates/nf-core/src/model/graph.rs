@@ -23,7 +23,7 @@ use nf_kdl::Node;
 use super::items::named;
 use super::{
     ArgumentValue, At, GraphReference, Items, Key, Name, Orientation, Place, QuantityText, Real,
-    WireReference,
+    Side, WireReference,
 };
 use crate::catalog::Bounds;
 use crate::schema::field::{Field, Keyword};
@@ -130,6 +130,9 @@ pub struct Block {
     pub arguments: Items<Argument>,
     /// Inputs in the order of the file.
     pub inputs: Items<Input>,
+    /// Outputs on another side than [`Side::OUTPUT`], in the order of the
+    /// file.
+    pub moved_outputs: Items<MovedOutput>,
     pub position: Point,
     pub orientation: Orientation,
     /// `None` leaves the size to the editor.
@@ -180,12 +183,21 @@ pub struct Input {
 pub enum Source {
     Wire {
         from: At<WireReference>,
+        /// Side of the input while the block faces right.
+        side: Side,
         /// Bends from the source to the input. Without one, the editor
         /// routes the wire.
         via: Vec<Point>,
     },
     /// Param of the graph.
     Param(At<Name>),
+}
+
+/// Output of a block on another side than [`Side::OUTPUT`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedOutput {
+    pub name: At<Name>,
+    side: Side,
 }
 
 /// Text in the diagram.
@@ -209,7 +221,16 @@ pub struct Size {
     height: i32,
 }
 
-named!(Schedule, Param, Inport, Outport, Block, Binding, Input);
+named!(
+    Schedule,
+    Param,
+    Inport,
+    Outport,
+    Block,
+    Binding,
+    Input,
+    MovedOutput
+);
 
 impl super::Named for Argument {
     fn name(&self) -> &str {
@@ -229,6 +250,18 @@ impl Size {
 
     pub fn height(self) -> i32 {
         self.height
+    }
+}
+
+impl MovedOutput {
+    /// Places an output; `None` for the side that it has without a node.
+    pub fn new(name: At<Name>, side: Side) -> Option<Self> {
+        (side != Side::OUTPUT).then_some(Self { name, side })
+    }
+
+    /// Returns the side while the block faces right.
+    pub fn side(&self) -> Side {
+        self.side
     }
 }
 
@@ -473,12 +506,19 @@ impl Block {
             None => None,
         };
         let orientation = node.child("at")?.property("orient");
+        let outputs: Vec<Option<MovedOutput>> = node.read_all("output", |node| {
+            let side = node
+                .property("side")
+                .map_or(Side::OUTPUT, |side| side.value);
+            Some(MovedOutput::new(node.argument(0)?, side))
+        })?;
         Some(Self {
             node: node.place(),
             name: node.argument(0)?,
             kind,
             arguments: Items::new(arguments)?,
             inputs: Items::new(node.read_all("input", Input::read)?)?,
+            moved_outputs: Items::new(outputs.into_iter().flatten().collect())?,
             position: Point::of(node)?,
             orientation: orientation.map_or(Orientation::default(), |word| word.value),
             size,
@@ -519,6 +559,17 @@ impl Block {
             .with_doc(&self.doc)
             .containing(arguments)
             .containing(self.inputs.iter().map(Input::write))
+            .containing(self.moved_outputs.iter().map(|output| {
+                Node::build("output")
+                    .argument(&output.name.value)
+                    .with("side", &output.side)
+            }))
+    }
+
+    /// Returns the side of the output `name` while the block faces right.
+    pub fn output_side(&self, name: &str) -> Side {
+        let moved = self.moved_outputs.get(name);
+        moved.map_or(Side::OUTPUT, MovedOutput::side)
     }
 }
 
@@ -527,6 +578,7 @@ impl Input {
         let source = match node.property("from") {
             Some(from) => Source::Wire {
                 from,
+                side: node.property("side").map_or(Side::INPUT, |side| side.value),
                 via: node.read_all("via", Point::read)?,
             },
             None => Source::Param(node.property("param")?),
@@ -541,8 +593,9 @@ impl Input {
     fn write(&self) -> Node {
         let node = Node::build("input").argument(&self.name.value);
         match &self.source {
-            Source::Wire { from, via } => node
+            Source::Wire { from, side, via } => node
                 .with("from", &from.value)
+                .with("side", side)
                 .containing(via.iter().map(|point| point.write("via"))),
             Source::Param(param) => node.with("param", &param.value),
         }
