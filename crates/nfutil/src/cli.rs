@@ -50,6 +50,8 @@ pub enum Command {
     Fmt(FmtArgs),
     /// Creates a project from a netlist.
     Import(ImportArgs),
+    /// Describes a project as JSON.
+    Query(QueryArgs),
     /// Draws a graph as SVG.
     Render(RenderArgs),
 }
@@ -155,6 +157,54 @@ pub struct FmtArgs {
     /// Writes nothing, and reports the files that are not in canonical form.
     #[arg(long)]
     pub check: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(disable_help_subcommand = true)]
+pub struct QueryArgs {
+    /// Project to describe.
+    #[arg(value_name = "PROJECT")]
+    pub project: PathBuf,
+    #[command(subcommand)]
+    pub subject: Subject,
+}
+
+/// Subject of a query. A `GRAPH` is the path of a file, the name of a graph
+/// of the project, or `<library>/<graph>`.
+#[derive(Debug, Subcommand)]
+pub enum Subject {
+    /// Project file, libraries, and the access to each file.
+    Project,
+    /// One graph, by default the top graph.
+    Graph {
+        #[arg(value_name = "GRAPH")]
+        graph: Option<String>,
+    },
+    /// One block with the description of its module or graph.
+    Block {
+        #[arg(value_name = "GRAPH")]
+        graph: String,
+        #[arg(value_name = "BLOCK")]
+        block: String,
+    },
+    /// Params of the netlist with their values.
+    Params,
+    /// Peripherals of the project and of the board.
+    Peripherals,
+    /// Names of the modules, quantities and peripheral instances.
+    Catalog,
+    /// One module of the catalog.
+    Module {
+        #[arg(value_name = "MODULE")]
+        module: String,
+    },
+    /// One peripheral instance of the chip with the resources of its slots.
+    Chip {
+        #[arg(value_name = "INSTANCE")]
+        instance: String,
+    },
+    /// Errors, warnings and infos of the project.
+    Diagnostics,
 }
 
 #[derive(Debug, Args)]

@@ -555,6 +555,7 @@ dependencies = [
  "nf-app",
  "nf-core",
  "nf-layout",
+ "serde",
  "serde_json",
 ]
 

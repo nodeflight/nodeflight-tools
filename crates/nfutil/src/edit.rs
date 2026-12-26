@@ -68,7 +68,7 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
             }
         }
     } else {
-        for path in workspace.save(Origin::User).map_err(Failure::Save)? {
+        for path in workspace.save(Origin::User).map_err(Failure::Project)? {
             text.push_str(&format!("{path}\n"));
         }
     }

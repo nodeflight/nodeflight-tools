@@ -1,0 +1,777 @@
+$ project
+{
+  "name": "bench",
+  "doc": "Sine generator and first-order low-pass on the NUCLEO-F746ZG test bed, without peripherals, monitored over the log.",
+  "catalog": {
+    "path": "catalog",
+    "deployment": "nucleo-f746zg",
+    "target": "stm32f746xg",
+    "format": "0.1"
+  },
+  "top": "system.nfgraph",
+  "hardware": "bench.nfhw",
+  "variables": ["variables.nfvars"],
+  "output": {"dir": "/ext/nf"},
+  "file": {
+    "bench.nfhw": "edit",
+    "bench.nfproj": "edit",
+    "system.nfgraph": "edit",
+    "variables.nfvars": "edit"
+  }
+}
+$ graph
+{
+  "in": "system.nfgraph",
+  "doc": "Sine on slow (100 Hz) into a first-order low-pass on fast (1 kHz); the period of fast, the sine and the filtered value go to the log.",
+  "schedule": [{"name": "fast", "priority": 4}, {"name": "slow", "priority": 2}],
+  "param": [
+    {
+      "name": "gen_omega",
+      "type": "float",
+      "quantity": "angle/time",
+      "default": 6.2831855,
+      "min": -1000.0,
+      "max": 1000.0,
+      "doc": "Angular frequency of the sine in rad/s; 2 pi is 1 Hz."
+    },
+    {
+      "name": "gen_amp",
+      "type": "float",
+      "quantity": "1",
+      "default": 1.0,
+      "min": -100.0,
+      "max": 100.0,
+      "doc": "Amplitude of the sine."
+    },
+    {
+      "name": "gen_offset",
+      "type": "float",
+      "quantity": "1",
+      "default": 0.0,
+      "min": -100.0,
+      "max": 100.0,
+      "doc": "Offset of the sine."
+    },
+    {
+      "name": "lp_gain",
+      "type": "float",
+      "quantity": "1/time",
+      "default": 10.0,
+      "min": 0.0,
+      "max": 500.0,
+      "doc": "Gain of the low-pass in 1/s; cut-off lp_gain / (2 pi) Hz, stable below 2000."
+    },
+    {
+      "name": "tf_scale",
+      "type": "float",
+      "quantity": "1",
+      "default": 1000000.0,
+      "doc": "Seconds to microseconds, for the 0.001 resolution of print_f."
+    }
+  ],
+  "block": [
+    {
+      "name": "dt",
+      "module": "print_f",
+      "at": [360, 280],
+      "arg": {"every": 1000, "schedule": "fast"},
+      "input": {"in": {"from": "tf_us.out"}}
+    },
+    {
+      "name": "fast_src",
+      "module": "sch_timer",
+      "at": [40, 380],
+      "arg": {"frequency": 1000, "schedule": "fast", "timer": "bench_tim"}
+    },
+    {
+      "name": "filt",
+      "module": "print_f",
+      "at": [1240, 70],
+      "arg": {"every": 10, "schedule": "slow"},
+      "input": {"in": {"from": "lp.out"}}
+    },
+    {
+      "name": "gen",
+      "module": "add_f",
+      "at": [520, 60],
+      "arg": {"schedule": "slow"},
+      "input": {"in_1": {"from": "gen_amp_m.out"}, "in_2": {"param": "gen_offset"}}
+    },
+    {
+      "name": "gen_amp_m",
+      "module": "mul_f",
+      "at": [360, 60],
+      "arg": {"schedule": "slow"},
+      "input": {"in_1": {"from": "gen_sin.out"}, "in_2": {"param": "gen_amp"}}
+    },
+    {
+      "name": "gen_ph",
+      "module": "int_wrap_f",
+      "at": [40, 60],
+      "arg": {"max": 3.1415927, "min": -3.1415927, "schedule": "slow"},
+      "input": {"in": {"param": "gen_omega"}}
+    },
+    {
+      "name": "gen_sin",
+      "module": "sin_f",
+      "at": [200, 60],
+      "arg": {"schedule": "slow"},
+      "input": {"in": {"from": "gen_ph.out"}}
+    },
+    {
+      "name": "lp",
+      "module": "int_f",
+      "at": [1040, 70],
+      "arg": {"schedule": "fast"},
+      "input": {"in": {"from": "lp_rate.out"}}
+    },
+    {
+      "name": "lp_err",
+      "module": "sub_f",
+      "at": [720, 60],
+      "arg": {"schedule": "fast"},
+      "input": {
+        "in_1": {"from": "gen.out"},
+        "in_2": {
+          "from": "lp.out",
+          "via": [[1200, 90], [1200, 150], [680, 150], [680, 100]]
+        }
+      }
+    },
+    {
+      "name": "lp_rate",
+      "module": "mul_f",
+      "at": [880, 70],
+      "arg": {"schedule": "fast"},
+      "input": {"in_1": {"from": "lp_err.out"}, "in_2": {"param": "lp_gain"}}
+    },
+    {
+      "name": "sine",
+      "module": "print_f",
+      "at": [720, 200],
+      "arg": {"every": 10, "schedule": "slow"},
+      "input": {"in": {"from": "gen.out"}}
+    },
+    {
+      "name": "slow_src",
+      "module": "sch_decim",
+      "at": [200, 380],
+      "arg": {
+        "decimation_factor": 10,
+        "out_frequency": 100,
+        "schedule_in": "fast",
+        "schedule_out": "slow"
+      }
+    },
+    {"name": "tf", "module": "time_diff_f", "at": [40, 280], "arg": {"schedule": "fast"}},
+    {
+      "name": "tf_us",
+      "module": "mul_f",
+      "at": [200, 280],
+      "arg": {"schedule": "fast"},
+      "input": {"in_1": {"from": "tf.out"}, "in_2": {"param": "tf_scale"}}
+    }
+  ],
+  "note": [
+    {
+      "text": "Low-pass: lp = int(lp_gain * (gen - lp)). lp_err reads lp.out of the run before.",
+      "at": [720, 260]
+    }
+  ],
+  "interface": {
+    "module": {
+      "add_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
+      "int_wrap_f": {"arg": ["schedule", "min", "max"], "input": ["in"], "output": ["out"]},
+      "mul_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "print_f": {"arg": ["schedule", "every"], "input": ["in"]},
+      "sch_decim": {
+        "arg": ["schedule_in", "schedule_out", "decimation_factor", "out_frequency"]
+      },
+      "sch_timer": {"arg": ["timer", "schedule", "frequency"]},
+      "sin_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
+      "sub_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "time_diff_f": {"arg": ["schedule"], "output": ["out"]}
+    }
+  },
+  "default_size": {
+    "dt": [120, 40],
+    "fast_src": [120, 40],
+    "filt": [120, 40],
+    "gen": [120, 40],
+    "gen_amp_m": [120, 40],
+    "gen_ph": [120, 40],
+    "gen_sin": [120, 40],
+    "lp": [120, 40],
+    "lp_err": [120, 60],
+    "lp_rate": [120, 40],
+    "sine": [120, 40],
+    "slow_src": [120, 40],
+    "tf": [120, 40],
+    "tf_us": [120, 40]
+  },
+  "computed": [
+    {
+      "rate": {"fast": 1000, "slow": 100},
+      "place": {
+        "fast": {
+          "dt": 3,
+          "lp": 6,
+          "lp_err": 4,
+          "lp_rate": 5,
+          "slow_src": 7,
+          "tf": 1,
+          "tf_us": 2
+        },
+        "slow": {"filt": 5, "gen": 4, "gen_amp_m": 3, "gen_ph": 1, "gen_sin": 2, "sine": 6}
+      },
+      "delay": ["lp_err.in_2"],
+      "transition": {
+        "filt.in": {"from": "fast", "to": "slow"},
+        "lp_err.in_1": {"from": "slow", "to": "fast"}
+      },
+      "quantity": {
+        "dt.in": "time",
+        "filt.in": "1",
+        "gen.in_1": "1",
+        "gen.in_2": "1",
+        "gen_amp_m.in_1": "1",
+        "gen_amp_m.in_2": "1",
+        "gen_ph.in": "angle/time",
+        "gen_sin.in": "angle",
+        "lp.in": "1/time",
+        "lp_err.in_1": "1",
+        "lp_err.in_2": "1",
+        "lp_rate.in_1": "1",
+        "lp_rate.in_2": "1/time",
+        "sine.in": "1",
+        "tf_us.in_1": "time",
+        "tf_us.in_2": "1"
+      }
+    }
+  ]
+}
+$ block system.nfgraph lp
+{
+  "in": "system.nfgraph",
+  "block": {
+    "name": "lp",
+    "module": "int_f",
+    "at": [1040, 70],
+    "arg": {"schedule": "fast"},
+    "input": {"in": {"from": "lp_rate.out"}}
+  },
+  "interface": {
+    "name": "int_f",
+    "doc": "Integrates a float link over time: adds in times the nominal period of the schedule on each run.",
+    "arg": [
+      {
+        "name": "schedule",
+        "kind": "scheduler",
+        "dir": "in",
+        "doc": "Schedule that runs the integration. Its nominal period, set by its source, is the time step."
+      },
+      {
+        "name": "in",
+        "kind": "link",
+        "type": "float",
+        "quantity": "x",
+        "doc": "Value to integrate."
+      }
+    ],
+    "output": [
+      {
+        "name": "out",
+        "type": "float",
+        "quantity": "x*time",
+        "doc": "Sum of in * period over all runs, starting at 0. Never reset."
+      }
+    ]
+  },
+  "reader": {"out": ["filt.in", "lp_err.in_2"]},
+  "default_size": [120, 40],
+  "computed": [
+    {
+      "rate": {"fast": 1000, "slow": 100},
+      "place": {"fast": {"lp": 6}},
+      "quantity": {"lp.in": "1/time"}
+    }
+  ]
+}
+$ params
+{
+  "param": [
+    {
+      "name": "gen_amp",
+      "type": "float",
+      "quantity": "1",
+      "default": 1.0,
+      "min": -100.0,
+      "max": 100.0,
+      "doc": "Amplitude of the sine.",
+      "value": 1.0,
+      "in": "variables.nfvars"
+    },
+    {
+      "name": "gen_offset",
+      "type": "float",
+      "quantity": "1",
+      "default": 0.0,
+      "min": -100.0,
+      "max": 100.0,
+      "doc": "Offset of the sine.",
+      "value": 0.0,
+      "in": "variables.nfvars"
+    },
+    {
+      "name": "gen_omega",
+      "type": "float",
+      "quantity": "angle/time",
+      "default": 6.2831855,
+      "min": -1000.0,
+      "max": 1000.0,
+      "doc": "Angular frequency of the sine in rad/s; 2 pi is 1 Hz.",
+      "value": 6.2831855,
+      "in": "variables.nfvars"
+    },
+    {
+      "name": "lp_gain",
+      "type": "float",
+      "quantity": "1/time",
+      "default": 10.0,
+      "min": 0.0,
+      "max": 500.0,
+      "doc": "Gain of the low-pass in 1/s; cut-off lp_gain / (2 pi) Hz, stable below 2000.",
+      "value": 10.0,
+      "in": "variables.nfvars"
+    },
+    {
+      "name": "tf_scale",
+      "type": "float",
+      "quantity": "1",
+      "default": 1000000.0,
+      "doc": "Seconds to microseconds, for the 0.001 resolution of print_f.",
+      "value": 1000000.0
+    }
+  ]
+}
+$ peripherals
+{
+  "in": "bench.nfhw",
+  "doc": "No peripherals wired. Timer 4 drives schedule fast; it drives no pin and uses no DMA. TIM7 is the system time.",
+  "peripheral": [
+    {"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}
+  ],
+  "board": []
+}
+$ catalog
+{
+  "module": [
+    {"name": "add_f", "doc": "Adds two float links on each run of a schedule."},
+    {"name": "div_f", "doc": "Divides one float link by another on each run of a schedule."},
+    {
+      "name": "fport",
+      "doc": "FrSky FPort receiver on an inverted half-duplex serial port at 115200 baud. Decodes control frames into 18 channels; no telemetry."
+    },
+    {
+      "name": "int_f",
+      "doc": "Integrates a float link over time: adds in times the nominal period of the schedule on each run."
+    },
+    {
+      "name": "int_wrap_f",
+      "doc": "Integrates a float link over time like int_f, and wraps the sum into the interval [min, max). Generates the phase of a wave: the sum stays below max, where a sum from int_f grows without bound and loses resolution in single precision."
+    },
+    {
+      "name": "map_f",
+      "doc": "Maps a float link linearly from an input interval to an output interval and clips it to the output interval, on each run of a schedule."
+    },
+    {
+      "name": "motion_mpu6500",
+      "doc": "InvenSense MPU-6500 gyroscope and accelerometer on SPI, read at 8 kHz on its data ready interrupt. Ranges ±2000 °/s and ±8 g, g standard gravity: ±78.45 m/s²."
+    },
+    {"name": "mul_f", "doc": "Multiplies two float links on each run of a schedule."},
+    {"name": "neg_f", "doc": "Negates a float link on each run of a schedule."},
+    {
+      "name": "nfcp",
+      "doc": "NodeFlight Control Protocol to a host on a serial port, HDLC framed with CRC-16; classes MGMT, CAP, FILE, STATE and PARAM. See docs/nfcp-specification.md."
+    },
+    {
+      "name": "print_f",
+      "doc": "Logs a float link on every n-th run of a schedule, as one line `<instance> <value>`; `-` names an unnamed instance. The value has 3 decimals, rounded to 0.001; a magnitude of 2^32 or more reads `ovf`, and an infinity or a NaN `inf` or `nan`, each with its sign. A line that finds the log queue full is dropped: the schedule never waits for the log."
+    },
+    {
+      "name": "sch_decim",
+      "doc": "Triggers a schedule on every n-th run of another schedule."
+    },
+    {
+      "name": "sch_timer",
+      "doc": "Triggers a schedule at a fixed rate from a hardware timer."
+    },
+    {
+      "name": "sdcard",
+      "doc": "SD card on SPI, mounted under the instance name, which is required: `mod ext sdcard ...` gives /ext. The card initializes on the first access, with tries for up to 1 s. Standard capacity, SDHC and SDXC cards, read and written in blocks of 512 bytes."
+    },
+    {
+      "name": "servo",
+      "doc": "Drives a servo with 50 Hz PWM: pulses of 1 ms to 2 ms, 1.5 ms until the first run."
+    },
+    {
+      "name": "sin_f",
+      "doc": "Takes the sine of a float link on each run of a schedule. Fed by int_wrap_f, it generates a sine wave."
+    },
+    {
+      "name": "stdout",
+      "doc": "Writes the log to a serial port, one line per message with time and task name. Messages before the first stdout instance are not shown."
+    },
+    {
+      "name": "sub_f",
+      "doc": "Subtracts one float link from another on each run of a schedule."
+    },
+    {
+      "name": "time_diff_f",
+      "doc": "Measures the time between the runs of a schedule, from the microsecond counter of the system time."
+    },
+    {
+      "name": "usb_msc",
+      "doc": "Exports a disk over USB mass storage as the next LUN, writable unless the disk is write protected. The host sees a medium only after NFCP FILE EXPORT, until it ejects the disk. Up to 2 lines, one per disk."
+    }
+  ],
+  "quantity": [
+    {
+      "name": "acceleration",
+      "symbol": "m/s²",
+      "doc": "Acceleration, in metres per second squared."
+    },
+    {"name": "angle", "symbol": "rad", "doc": "Plane angle, in radians."},
+    {"name": "temperature", "symbol": "°C", "doc": "Temperature, in degrees Celsius."},
+    {"name": "time", "symbol": "s", "doc": "Time, in seconds."}
+  ],
+  "peripheral": [
+    {
+      "name": "gpio",
+      "type": "gpio",
+      "doc": "One pin of the STM32 as a digital input or output, with an edge interrupt on its EXTI line.",
+      "instance": [
+        "gpio_a00",
+        "gpio_a01",
+        "gpio_a02",
+        "gpio_a03",
+        "gpio_a04",
+        "gpio_a05",
+        "gpio_a06",
+        "gpio_a07",
+        "gpio_a08",
+        "gpio_a09",
+        "gpio_a10",
+        "gpio_a11",
+        "gpio_a12",
+        "gpio_a13",
+        "gpio_a14",
+        "gpio_a15",
+        "gpio_b00",
+        "gpio_b01",
+        "gpio_b02",
+        "gpio_b03",
+        "gpio_b04",
+        "gpio_b05",
+        "gpio_b06",
+        "gpio_b07",
+        "gpio_b08",
+        "gpio_b09",
+        "gpio_b10",
+        "gpio_b11",
+        "gpio_b12",
+        "gpio_b13",
+        "gpio_b14",
+        "gpio_b15",
+        "gpio_c00",
+        "gpio_c01",
+        "gpio_c02",
+        "gpio_c03",
+        "gpio_c04",
+        "gpio_c05",
+        "gpio_c06",
+        "gpio_c07",
+        "gpio_c08",
+        "gpio_c09",
+        "gpio_c10",
+        "gpio_c11",
+        "gpio_c12",
+        "gpio_c13",
+        "gpio_c14",
+        "gpio_c15",
+        "gpio_d00",
+        "gpio_d01",
+        "gpio_d02",
+        "gpio_d03",
+        "gpio_d04",
+        "gpio_d05",
+        "gpio_d06",
+        "gpio_d07",
+        "gpio_d08",
+        "gpio_d09",
+        "gpio_d10",
+        "gpio_d11",
+        "gpio_d12",
+        "gpio_d13",
+        "gpio_d14",
+        "gpio_d15",
+        "gpio_e00",
+        "gpio_e01",
+        "gpio_e02",
+        "gpio_e03",
+        "gpio_e04",
+        "gpio_e05",
+        "gpio_e06",
+        "gpio_e07",
+        "gpio_e08",
+        "gpio_e09",
+        "gpio_e10",
+        "gpio_e11",
+        "gpio_e12",
+        "gpio_e13",
+        "gpio_e14",
+        "gpio_e15",
+        "gpio_f00",
+        "gpio_f01",
+        "gpio_f02",
+        "gpio_f03",
+        "gpio_f04",
+        "gpio_f05",
+        "gpio_f06",
+        "gpio_f07",
+        "gpio_f08",
+        "gpio_f09",
+        "gpio_f10",
+        "gpio_f11",
+        "gpio_f12",
+        "gpio_f13",
+        "gpio_f14",
+        "gpio_f15",
+        "gpio_g00",
+        "gpio_g01",
+        "gpio_g02",
+        "gpio_g03",
+        "gpio_g04",
+        "gpio_g05",
+        "gpio_g06",
+        "gpio_g07",
+        "gpio_g08",
+        "gpio_g09",
+        "gpio_g10",
+        "gpio_g11",
+        "gpio_g12",
+        "gpio_g13",
+        "gpio_g14",
+        "gpio_g15",
+        "gpio_h00",
+        "gpio_h01",
+        "gpio_h02",
+        "gpio_h03",
+        "gpio_h04",
+        "gpio_h05",
+        "gpio_h06",
+        "gpio_h07",
+        "gpio_h08",
+        "gpio_h09",
+        "gpio_h10",
+        "gpio_h11",
+        "gpio_h12",
+        "gpio_h13",
+        "gpio_h14",
+        "gpio_h15",
+        "gpio_i00",
+        "gpio_i01",
+        "gpio_i02",
+        "gpio_i03",
+        "gpio_i04",
+        "gpio_i05",
+        "gpio_i06",
+        "gpio_i07",
+        "gpio_i08",
+        "gpio_i09",
+        "gpio_i10",
+        "gpio_i11",
+        "gpio_i12",
+        "gpio_i13",
+        "gpio_i14",
+        "gpio_i15",
+        "gpio_j00",
+        "gpio_j01",
+        "gpio_j02",
+        "gpio_j03",
+        "gpio_j04",
+        "gpio_j05",
+        "gpio_j06",
+        "gpio_j07",
+        "gpio_j08",
+        "gpio_j09",
+        "gpio_j10",
+        "gpio_j11",
+        "gpio_j12",
+        "gpio_j13",
+        "gpio_j14",
+        "gpio_j15",
+        "gpio_k00",
+        "gpio_k01",
+        "gpio_k02",
+        "gpio_k03",
+        "gpio_k04",
+        "gpio_k05",
+        "gpio_k06",
+        "gpio_k07",
+        "gpio_k08",
+        "gpio_k09",
+        "gpio_k10",
+        "gpio_k11",
+        "gpio_k12",
+        "gpio_k13",
+        "gpio_k14",
+        "gpio_k15"
+      ]
+    },
+    {
+      "name": "spi",
+      "type": "spi",
+      "doc": "SPI of the STM32 as master, 8-bit transfers, chip select by a gpio of the module that uses it.",
+      "instance": ["spi1", "spi2", "spi3", "spi4", "spi5", "spi6"]
+    },
+    {
+      "name": "timer",
+      "type": "pwm",
+      "doc": "One channel of a timer of the STM32 as a pulse output. The channels of one timer share its clock rate and period.",
+      "instance": [
+        "tim10_ch1",
+        "tim11_ch1",
+        "tim12_ch1",
+        "tim12_ch2",
+        "tim13_ch1",
+        "tim14_ch1",
+        "tim1_ch1",
+        "tim1_ch2",
+        "tim1_ch3",
+        "tim1_ch4",
+        "tim2_ch1",
+        "tim2_ch2",
+        "tim2_ch3",
+        "tim2_ch4",
+        "tim3_ch1",
+        "tim3_ch2",
+        "tim3_ch3",
+        "tim3_ch4",
+        "tim4_ch1",
+        "tim4_ch2",
+        "tim4_ch3",
+        "tim4_ch4",
+        "tim5_ch1",
+        "tim5_ch2",
+        "tim5_ch3",
+        "tim5_ch4",
+        "tim8_ch1",
+        "tim8_ch2",
+        "tim8_ch3",
+        "tim8_ch4",
+        "tim9_ch1",
+        "tim9_ch2"
+      ]
+    },
+    {
+      "name": "uart",
+      "type": "serial",
+      "doc": "UART or USART of the STM32, 8 data bits, no parity, 1 stop bit, at the baud rate of the module that uses it.",
+      "instance": ["uart1", "uart2", "uart3", "uart4", "uart5", "uart6", "uart7", "uart8"]
+    },
+    {
+      "name": "usb_vcp",
+      "type": "serial",
+      "doc": "Serial port over USB (CDC ACM), a function of the USB device. The pins of the USB port are not resources.",
+      "instance": ["usb_vcp", "usb_vcp2"]
+    }
+  ]
+}
+$ module sch_timer
+{
+  "name": "sch_timer",
+  "doc": "Triggers a schedule at a fixed rate from a hardware timer.",
+  "arg": [
+    {
+      "name": "timer",
+      "kind": "peripheral",
+      "type": "pwm",
+      "doc": "Timer that generates the rate, clocked at 1000 times frequency, with a period of 1000 ticks."
+    },
+    {
+      "name": "schedule",
+      "kind": "scheduler",
+      "dir": "out",
+      "doc": "Schedule triggered on each timer period."
+    },
+    {
+      "name": "frequency",
+      "kind": "const",
+      "type": "int",
+      "quantity": "1/time",
+      "min": 1,
+      "doc": "Rate of the schedule in Hz. Sets the nominal period of the schedule to 1/frequency."
+    }
+  ]
+}
+$ chip spi1
+{
+  "instance": "spi1",
+  "peripheral": "spi",
+  "type": "spi",
+  "slot": [
+    {"name": "pin_sck", "doc": "Clock pin.", "resource": ["pin_a05", "pin_b03"]},
+    {
+      "name": "pin_mosi",
+      "doc": "Data pin from the master.",
+      "resource": ["pin_a07", "pin_b05"]
+    },
+    {
+      "name": "pin_miso",
+      "doc": "Data pin to the master.",
+      "resource": ["pin_a06", "pin_b04"]
+    },
+    {
+      "name": "dma_tx",
+      "doc": "DMA stream of transmission. Give both streams to transfer over DMA, or `dma_none` for both to transfer by interrupt.",
+      "resource": ["dma_2_3", "dma_2_5", "dma_none"]
+    },
+    {
+      "name": "dma_rx",
+      "doc": "DMA stream of reception. Give both streams to transfer over DMA, or `dma_none` for both to transfer by interrupt.",
+      "resource": ["dma_2_0", "dma_2_2", "dma_none"]
+    }
+  ]
+}
+$ diagnostics
+{
+  "diagnostic": [
+    {
+      "path": "system.nfgraph",
+      "line": 36,
+      "column": 5,
+      "severity": "warning",
+      "code": "rate warning",
+      "headline": "filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass"
+    },
+    {
+      "path": "system.nfgraph",
+      "line": 69,
+      "column": 5,
+      "severity": "info",
+      "code": "rate info",
+      "headline": "lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz"
+    },
+    {
+      "path": "system.nfgraph",
+      "line": 70,
+      "column": 5,
+      "severity": "info",
+      "code": "feedback info",
+      "headline": "lp_err.in_2 reads lp.out of the previous run"
+    }
+  ],
+  "complete": true
+}

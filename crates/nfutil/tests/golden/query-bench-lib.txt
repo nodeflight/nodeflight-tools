@@ -1,0 +1,342 @@
+$ project
+{
+  "name": "bench_lib",
+  "doc": "Sine generator and first-order low-pass from the library wave, on the NUCLEO-F746ZG test bed.",
+  "catalog": {
+    "path": "catalog",
+    "deployment": "nucleo-f746zg",
+    "target": "stm32f746xg",
+    "format": "0.1"
+  },
+  "top": "system.nfgraph",
+  "hardware": "bench.nfhw",
+  "variables": ["variables.nfvars"],
+  "library": [
+    {
+      "name": "wave",
+      "path": "lib/nf-wave",
+      "version": "0.1",
+      "found": "0.1.0",
+      "doc": "Signal generators and filters built from the NodeFlight primitives. No hardware blocks.",
+      "graph": [
+        {"name": "wave/lowpass1", "path": "lib/nf-wave/lowpass1.nfgraph"},
+        {"name": "wave/sine_gen", "path": "lib/nf-wave/sine_gen.nfgraph"}
+      ]
+    }
+  ],
+  "output": {"dir": "/ext/nf"},
+  "file": {
+    "bench-lib.nfproj": "edit",
+    "bench.nfhw": "edit",
+    "lib/nf-wave/lowpass1.nfgraph": "read",
+    "lib/nf-wave/sine_gen.nfgraph": "read",
+    "lib/nf-wave/wave.nflib": "read",
+    "system.nfgraph": "edit",
+    "variables.nfvars": "edit"
+  }
+}
+$ graph
+{
+  "in": "system.nfgraph",
+  "doc": "Sine on slow (100 Hz) into a first-order low-pass on fast (1 kHz); both values go to the log.",
+  "schedule": [{"name": "fast", "priority": 4}, {"name": "slow", "priority": 2}],
+  "block": [
+    {
+      "name": "fast_src",
+      "module": "sch_timer",
+      "at": [40, 200],
+      "arg": {"frequency": 1000, "schedule": "fast", "timer": "bench_tim"}
+    },
+    {
+      "name": "filt",
+      "module": "print_f",
+      "at": [440, 50],
+      "arg": {"every": 10, "schedule": "slow"},
+      "input": {"in": {"from": "lp.out"}}
+    },
+    {"name": "gen", "graph": "wave/sine_gen", "at": [40, 50], "arg": {"loop": "slow"}},
+    {
+      "name": "lp",
+      "graph": "wave/lowpass1",
+      "at": [240, 50],
+      "arg": {"loop": "fast"},
+      "input": {"in": {"from": "gen.out"}}
+    },
+    {
+      "name": "sine",
+      "module": "print_f",
+      "at": [240, 120],
+      "arg": {"every": 10, "schedule": "slow"},
+      "input": {"in": {"from": "gen.out"}}
+    },
+    {
+      "name": "slow_src",
+      "module": "sch_decim",
+      "at": [200, 200],
+      "arg": {
+        "decimation_factor": 10,
+        "out_frequency": 100,
+        "schedule_in": "fast",
+        "schedule_out": "slow"
+      }
+    }
+  ],
+  "interface": {
+    "module": {
+      "print_f": {"arg": ["schedule", "every"], "input": ["in"]},
+      "sch_decim": {
+        "arg": ["schedule_in", "schedule_out", "decimation_factor", "out_frequency"]
+      },
+      "sch_timer": {"arg": ["timer", "schedule", "frequency"]}
+    },
+    "graph": {
+      "wave/lowpass1": {
+        "arg": ["loop"],
+        "param": ["gain"],
+        "input": ["in"],
+        "output": ["out"]
+      },
+      "wave/sine_gen": {
+        "arg": ["loop"],
+        "param": ["omega", "amp", "offset"],
+        "output": ["out"]
+      }
+    }
+  },
+  "default_size": {
+    "fast_src": [120, 40],
+    "filt": [120, 40],
+    "gen": [120, 40],
+    "lp": [120, 40],
+    "sine": [120, 40],
+    "slow_src": [120, 40]
+  },
+  "computed": [
+    {
+      "rate": {"fast": 1000, "slow": 100},
+      "place": {"fast": {"slow_src": 4}, "slow": {"filt": 5, "sine": 6}},
+      "transition": {"filt.in": {"from": "fast", "to": "slow"}},
+      "quantity": {"filt.in": "1", "lp.in": "1", "sine.in": "1"}
+    }
+  ]
+}
+$ graph wave/lowpass1
+{
+  "in": "lib/nf-wave/lowpass1.nfgraph",
+  "doc": "First-order low-pass: out follows in with the time constant 1 / gain, by Euler steps of the nominal period of loop.",
+  "schedule": [
+    {
+      "name": "loop",
+      "doc": "Schedule that runs the filter. Its nominal period is the step."
+    }
+  ],
+  "param": [
+    {
+      "name": "gain",
+      "type": "float",
+      "quantity": "1/time",
+      "default": 10.0,
+      "min": 0.0,
+      "max": 500.0,
+      "doc": "Gain in 1/s; the cut-off frequency is gain / (2 pi) Hz. Stable below 2 / period."
+    }
+  ],
+  "inport": [{"name": "in", "quantity": "x", "at": [0, 60], "doc": "Value to filter."}],
+  "outport": [
+    {
+      "name": "out",
+      "from": "int.out",
+      "at": [620, 60],
+      "doc": "Filtered value; 0 before the first run."
+    }
+  ],
+  "block": [
+    {
+      "name": "err",
+      "module": "sub_f",
+      "at": [100, 50],
+      "arg": {"schedule": "loop"},
+      "input": {
+        "in_1": {"from": "in"},
+        "in_2": {
+          "from": "int.out",
+          "side": "bottom",
+          "via": [[580, 70], [580, 130], [160, 130]]
+        }
+      }
+    },
+    {
+      "name": "int",
+      "module": "int_f",
+      "at": [420, 50],
+      "arg": {"schedule": "loop"},
+      "input": {"in": {"from": "rate.out"}}
+    },
+    {
+      "name": "rate",
+      "module": "mul_f",
+      "at": [260, 50],
+      "arg": {"schedule": "loop"},
+      "input": {"in_1": {"from": "err.out"}, "in_2": {"param": "gain"}}
+    }
+  ],
+  "interface": {
+    "module": {
+      "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
+      "mul_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "sub_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]}
+    }
+  },
+  "default_size": {"err": [120, 40], "int": [120, 40], "rate": [120, 40]},
+  "computed": [
+    {
+      "name": "lp",
+      "schedule": {"loop": "fast"},
+      "param": {"gain": "lp/gain"},
+      "rate": {"fast": 1000},
+      "place": {"fast": {"err": 1, "int": 3, "rate": 2}},
+      "delay": ["err.in_2"],
+      "transition": {"err.in_1": {"from": "slow", "to": "fast"}},
+      "quantity": {
+        "err.in_1": "1",
+        "err.in_2": "1",
+        "int.in": "1/time",
+        "rate.in_1": "1",
+        "rate.in_2": "1/time"
+      }
+    }
+  ]
+}
+$ block system.nfgraph lp
+{
+  "in": "system.nfgraph",
+  "block": {
+    "name": "lp",
+    "graph": "wave/lowpass1",
+    "at": [240, 50],
+    "arg": {"loop": "fast"},
+    "input": {"in": {"from": "gen.out"}}
+  },
+  "interface": {
+    "in": "lib/nf-wave/lowpass1.nfgraph",
+    "doc": "First-order low-pass: out follows in with the time constant 1 / gain, by Euler steps of the nominal period of loop.",
+    "schedule": [
+      {
+        "name": "loop",
+        "doc": "Schedule that runs the filter. Its nominal period is the step."
+      }
+    ],
+    "param": [
+      {
+        "name": "gain",
+        "type": "float",
+        "quantity": "1/time",
+        "default": 10.0,
+        "min": 0.0,
+        "max": 500.0,
+        "doc": "Gain in 1/s; the cut-off frequency is gain / (2 pi) Hz. Stable below 2 / period."
+      }
+    ],
+    "inport": [{"name": "in", "quantity": "x", "at": [0, 60], "doc": "Value to filter."}],
+    "outport": [
+      {
+        "name": "out",
+        "from": "int.out",
+        "at": [620, 60],
+        "doc": "Filtered value; 0 before the first run."
+      }
+    ]
+  },
+  "reader": {"out": ["filt.in"]},
+  "default_size": [120, 40],
+  "computed": [
+    {"rate": {"fast": 1000, "slow": 100}, "place": {}, "quantity": {"lp.in": "1"}}
+  ]
+}
+$ params
+{
+  "param": [
+    {
+      "name": "gen/amp",
+      "type": "float",
+      "quantity": "1",
+      "default": 1.0,
+      "min": -100.0,
+      "max": 100.0,
+      "doc": "Amplitude.",
+      "value": 1.0,
+      "in": "variables.nfvars"
+    },
+    {
+      "name": "gen/offset",
+      "type": "float",
+      "quantity": "1",
+      "default": 0.0,
+      "min": -100.0,
+      "max": 100.0,
+      "doc": "Offset.",
+      "value": 0.0
+    },
+    {
+      "name": "gen/omega",
+      "type": "float",
+      "quantity": "angle/time",
+      "default": 6.2831855,
+      "min": -1000.0,
+      "max": 1000.0,
+      "doc": "Angular frequency in rad/s; 2 pi is 1 Hz.",
+      "value": 6.2831855,
+      "in": "variables.nfvars"
+    },
+    {
+      "name": "lp/gain",
+      "type": "float",
+      "quantity": "1/time",
+      "default": 10.0,
+      "min": 0.0,
+      "max": 500.0,
+      "doc": "Gain in 1/s; the cut-off frequency is gain / (2 pi) Hz. Stable below 2 / period.",
+      "value": 10.0,
+      "in": "variables.nfvars"
+    }
+  ]
+}
+$ peripherals
+{
+  "in": "bench.nfhw",
+  "doc": "No peripherals wired. Timer 4 drives schedule fast; it drives no pin and uses no DMA.",
+  "peripheral": [
+    {"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}
+  ],
+  "board": []
+}
+$ diagnostics
+{
+  "diagnostic": [
+    {
+      "path": "lib/nf-wave/lowpass1.nfgraph",
+      "line": 23,
+      "column": 5,
+      "severity": "info",
+      "code": "rate info",
+      "headline": "lp/err.in_1 reads gen/add.out at 1000 Hz from 100 Hz"
+    },
+    {
+      "path": "lib/nf-wave/lowpass1.nfgraph",
+      "line": 25,
+      "column": 5,
+      "severity": "info",
+      "code": "feedback info",
+      "headline": "lp/err.in_2 reads lp/int.out of the previous run"
+    },
+    {
+      "path": "system.nfgraph",
+      "line": 15,
+      "column": 5,
+      "severity": "warning",
+      "code": "rate warning",
+      "headline": "filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass"
+    }
+  ],
+  "complete": true
+}

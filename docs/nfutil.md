@@ -13,6 +13,7 @@ nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<direc
 nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
 nfutil catalog import <source> <catalog directory>
 nfutil edit [--dry-run] <project file> <commands.json>
+nfutil query <project file> <subject>
 nfutil render <project file> [--graph <reference>] [--out <file.svg>]
 nfutil render <file.nfgraph> [--out <file.svg>]
 ```
@@ -544,6 +545,39 @@ system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz fr
   `[save error]: Cannot save <path>, changed in storage`, with the exit code 2.
   Each file is replaced as a whole; several files are replaced one after another.
 
+## query
+
+Describes a project as JSON for scripts. [Queries](queries.md) defines the
+subjects and the answers.
+
+```sh
+nfutil query bench/bench.nfproj project
+nfutil query bench/bench.nfproj graph
+nfutil query bench/bench.nfproj graph wave/lowpass1
+nfutil query bench/bench.nfproj block system.nfgraph lp
+nfutil query bench/bench.nfproj params
+nfutil query bench/bench.nfproj peripherals
+nfutil query bench/bench.nfproj catalog
+nfutil query bench/bench.nfproj module sch_timer
+nfutil query bench/bench.nfproj chip spi1
+nfutil query bench/bench.nfproj diagnostics
+```
+
+```console
+$ nfutil query bench/bench.nfproj chip usb_vcp
+{"instance":"usb_vcp","peripheral":"usb_vcp","type":"serial"}
+```
+
+- The answer is one line on stdout. Nothing is written to files.
+- The names of the answers are those of the [edit commands](commands.md), so a
+  part of an answer can go into a batch of [`edit`](#edit).
+- Errors of the project, as `check` reports them, are on stderr with the exit
+  code 1. Warnings and infos are left out. The answer has what is known in spite
+  of them. The answer to `diagnostics` has every diagnostic, and stderr none.
+- An unknown graph, block, module or instance gives
+  `[query error]: Unknown <kind> <name>`, with the exit code 2. A graph or a
+  catalog with errors of its own has no answer, with the exit code 1.
+
 ## render
 
 Draws one graph as SVG, on stdout or into the file `--out`.
@@ -634,8 +668,8 @@ nodes, nothing is written.
 | Exit code | Meaning |
 | - | - |
 | 0 | No error; for `check`, also no warning; for `fmt --check`, every file is in canonical form |
-| 1 | The input has errors or cannot be read, also when `render` writes a drawing or `edit` the files; a batch of `edit` that is refused; for `check`, also warnings; for `fmt --check`, also a file in another form |
-| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, an output directory or file with other content, a directory that `fmt` cannot search, output or a file that cannot be written, or a file that changed while `edit` ran |
+| 1 | The input has errors or cannot be read, also when `render` writes a drawing, `edit` the files or `query` an answer; a batch of `edit` that is refused; for `check`, also warnings; for `fmt --check`, also a file in another form |
+| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, a name that the project of `query` does not have, an output directory or file with other content, a directory that `fmt` cannot search, output or a file that cannot be written, or a file that changed while `edit` ran |
 
 A usage error prints `[usage error]: <headline>` on stderr, followed by the
 usage of the command where it is known.

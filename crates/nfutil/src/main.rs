@@ -26,6 +26,7 @@ mod edit;
 mod fmt;
 mod import;
 mod input;
+mod query;
 mod render;
 mod tree;
 mod workspace;
@@ -63,8 +64,9 @@ enum Failure {
     Output(io::Error),
     /// A file cannot be replaced.
     Write(PathBuf, io::Error),
-    /// The files of a project cannot be written.
-    Save(nf_app::Error),
+    /// The files of a project cannot be written, or a name of the command line
+    /// is not in the project.
+    Project(nf_app::Error),
 }
 
 impl From<io::Error> for Failure {
@@ -90,7 +92,7 @@ impl Display for Failure {
                 let path = path.display().to_string();
                 write!(f, "[io error]: Cannot write {}: {error}", Shown(&path))
             }
-            Self::Save(error) => error.fmt(f),
+            Self::Project(error) => error.fmt(f),
             Self::Output(error) => write!(f, "[io error]: Cannot write output: {error}"),
         }
     }
@@ -109,6 +111,7 @@ fn main() -> ExitCode {
         Command::Edit(arguments) => edit::run(arguments),
         Command::Fmt(arguments) => fmt::run(arguments),
         Command::Import(arguments) => import::run(arguments),
+        Command::Query(arguments) => query::run(arguments),
         Command::Render(arguments) => render::run(arguments),
     };
     match result {
