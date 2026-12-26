@@ -215,6 +215,38 @@ fn changes_never_join_text() {
 }
 
 #[test]
+fn an_empty_block_goes_without_its_comments_only() {
+    let mut document = valid("a { b; }\nc { // x\n    d\n}\ne { f; } // y\n");
+    for node in document.nodes_mut() {
+        node.remove_empty_block();
+        assert!(!node.children().is_empty());
+        node.children_mut().clear();
+        node.remove_empty_block();
+    }
+    assert_eq!(document.to_source(), "a\nc { // x\n}\ne // y\n");
+}
+
+#[test]
+fn items_change_at_their_place() {
+    let mut document = valid("a 1  b=2   c = 3 \"x\"k=4 // x\n");
+    let node = &mut document.nodes_mut()[0];
+    node.insert_prop(Some("c"), word("n"), number(5));
+    node.insert_prop(Some("k"), word("m"), number(6));
+    node.insert_prop(None, word("z"), number(7));
+    node.insert_prop(Some("none"), word("y"), number(8));
+    node.insert_prop(Some("b"), word("c"), number(9));
+    assert!(node.rename_prop("b", word("d")));
+    assert!(!node.rename_prop("b", word("e")));
+    assert!(!node.rename_prop("d", word("c")));
+    assert_eq!(node.remove_arg(2), None);
+    assert_eq!(node.remove_arg(0), Some(number(1)));
+    assert_eq!(
+        document.to_source(),
+        "a  d=2 n=5   c = 9 \"x\" m=6 k=4 z=7 y=8 // x\n"
+    );
+}
+
+#[test]
 fn moved_nodes_take_their_comments() {
     let mut document = valid("// one\na // tail\n\n// two\nb\n");
     document.nodes_mut().swap(0, 1);

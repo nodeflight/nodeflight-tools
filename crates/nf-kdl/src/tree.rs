@@ -158,6 +158,15 @@ impl Node {
         &mut self.block.get_or_insert_default().nodes
     }
 
+    /// Removes the child block when it has neither nodes nor comments.
+    pub fn remove_empty_block(&mut self) {
+        let is_empty = |block: &mut Block| {
+            let comments = [block.open.comment(), block.tail.comment()];
+            block.nodes.is_empty() && comments.iter().all(Option::is_none)
+        };
+        self.block.take_if(is_empty);
+    }
+
     /// Adds an argument after the present arguments and properties.
     pub fn push_arg(&mut self, value: Value) {
         self.push(Item::Argument(Spanned::built(value)));
@@ -205,6 +214,57 @@ impl Node {
         match entry.item {
             Item::Argument(value) | Item::Property { value, .. } => Some(value.value),
         }
+    }
+
+    /// Removes the argument `index` and returns it; `None` when the node has no
+    /// such argument.
+    pub fn remove_arg(&mut self, index: usize) -> Option<Value> {
+        let entries = self.entries.iter().enumerate();
+        let mut arguments = entries.filter(|(_, e)| matches!(e.item, Item::Argument(_)));
+        let (at, _) = arguments.nth(index)?;
+        let entry = self.entries.remove(at);
+        self.separate(at);
+        match entry.item {
+            Item::Argument(value) | Item::Property { value, .. } => Some(value.value),
+        }
+    }
+
+    /// Replaces the value of the property `key`, or adds the property directly
+    /// before the property `next`; without `next`, after the present ones.
+    pub fn insert_prop(&mut self, next: Option<&str>, key: Word, value: Value) {
+        let at = next.and_then(|next| self.position(next));
+        let (Some(at), None) = (at, self.position(key.as_str())) else {
+            self.set_prop(key, value);
+            return;
+        };
+        self.entries.insert(
+            at,
+            Entry {
+                gap: " ".to_owned(),
+                item: Item::Property {
+                    key: Spanned::built(key),
+                    equals: "=".to_owned(),
+                    value: Spanned::built(value),
+                },
+            },
+        );
+        self.separate(at + 1);
+    }
+
+    /// Gives the property `old` the key `new`, at its place and with its
+    /// value. Changes nothing and returns `false` when the node lacks `old` or
+    /// has `new`.
+    pub fn rename_prop(&mut self, old: &str, new: Word) -> bool {
+        if self.position(new.as_str()).is_some() {
+            return false;
+        }
+        let Some(at) = self.position(old) else {
+            return false;
+        };
+        if let Item::Property { key, .. } = &mut self.entries[at].item {
+            *key = Spanned::built(new);
+        }
+        true
     }
 
     /// Adds a comment line per line of `text` directly above the node, below
