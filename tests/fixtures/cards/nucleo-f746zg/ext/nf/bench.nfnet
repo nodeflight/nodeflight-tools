@@ -1,0 +1,57 @@
+# First bench setup: a sine generator (a wrapped phase, its sine, an
+# amplitude and an offset) and a low-pass filter, without peripherals,
+# monitored over the log. main.nfll loads it with
+# `inc /ext/nf/bench.nfll`. NFCP PARAM SET tunes the vars live.
+
+begin bench 0.1
+
+# Schedules: fast at 1 kHz from TIM4, free on this board (TIM7 is the
+# system time); slow at 100 Hz from every 10th run of fast. The timer
+# drives no pin and uses no DMA.
+
+sch fast 4
+sch slow 2
+
+per bench_tim tim4_ch1 pin_none dma_none
+mod - sch_timer bench_tim fast 1000
+mod - sch_decim fast slow 10 100
+
+# Parameters: the angular frequency of the sine in rad/s (2 pi is 1 Hz),
+# its amplitude and offset, and the gain of the low-pass in 1/s (cut-off
+# lp_gain / (2 pi) Hz)
+
+var gen_omega float 6.2831855 -1000 1000
+var gen_amp float 1 -100 100
+var gen_offset float 0 -100 100
+var lp_gain float 10 0 500
+
+# Sine on slow; fast reads its last value. The phase in rad wraps into
+# [-pi, pi), so it stays small and the single-precision sine keeps its
+# accuracy however long the bench runs.
+
+mod gen_ph int_wrap_f slow @gen_omega -3.1415927 3.1415927
+mod gen_sin sin_f slow gen_ph.out
+mod gen_amp_m mul_f slow gen_sin.out @gen_amp
+mod gen add_f slow gen_amp_m.out @gen_offset
+
+# First-order low-pass on fast: y = int(lp_gain * (x - y)), Euler steps
+# of the nominal 1 ms, stable for lp_gain below 2000. lp_err reads lp.out
+# of the run before.
+
+mod lp_err sub_f fast gen.out lp.out
+mod lp_rate mul_f fast lp_err.out @lp_gain
+mod lp int_f fast lp_rate.out
+
+# Measured period of fast, in us for the 0.001 resolution of print_f
+
+var tf_scale float 1000000
+mod tf time_diff_f fast
+mod tf_us mul_f fast tf.out @tf_scale
+
+# Log: the sine and the filtered value at 10 Hz, the period once a second
+
+mod sine print_f slow gen.out 10
+mod filt print_f slow lp.out 10
+mod dt print_f fast tf_us.out 1000
+
+end bench

@@ -1,0 +1,348 @@
+# nfutil
+
+Tools for netlists, `.nfnet`, and for the [project files](formats/README.md).
+The commands need no device. `fmt`, `import` and `catalog import` write files.
+
+```sh
+nfutil check <file.nfnet>... [--map <device directory>=<directory>]... [--catalog <path>]... [--target <target>] [--format text|json]
+nfutil check <project file>... [--format text|json]
+nfutil fmt [--check] <file or directory>...
+nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<directory>]... <file.nfnet>
+nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
+nfutil catalog import <source> <catalog directory>
+```
+
+`-` as a file names stdin, for `check`, `digest` and `import` a netlist.
+`nfutil --help` and `nfutil <command> --help` print the arguments.
+
+## Included files
+
+A netlist names other files by their path on the device: `inc
+/ext/nf/main.nfnet`. `--map /ext=card/ext` serves the top directory `/ext` of
+the device from the local directory `card/ext`, so `/ext/nf/main.nfnet` is
+`card/ext/nf/main.nfnet`. The option is repeated for further directories; the
+last one for a directory counts. A local directory that does not exist is an
+error with the exit code 2.
+
+Files load in the order of the device: first in, first out, each after the
+file that includes it. Names of files are compared as the local file system
+does, while the FAT file system of a device ignores case.
+
+## check
+
+The suffix of a file selects the checks. One command may name files of
+several kinds.
+
+| Suffix | Checks |
+| - | - |
+| `.nfnet` | [Netlists](#netlists) |
+| `.nfproj` | [Projects](#projects) |
+| `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfman`, `.nfcat`, `.nfscen` | [Single project files](#single-project-files) |
+
+The description files of `nodeflight-fw` are an error, `Unsupported suffix`:
+`--catalog` reads them.
+
+### Netlists
+
+Checks each file as the start file of a load of its own, together with the
+files that it includes. The checks are those of the configuration loader of
+`nodeflight-fw`: line length and number of words, instructions and their
+number of arguments, stages, names, versions, numbers, types and ranges of
+`var` lines, priorities, duplicates, and the `inc` queue. Checks of modules
+and peripherals need a [catalog](#catalog-of-a-netlist).
+
+An included file that is missing from a mapped directory is an error. A file of
+a directory without `--map`, `/int` included, is left out, and the check goes
+on with the next file.
+
+```console
+$ nfutil check boot.nfnet --map /ext=card/ext
+card/ext/nf/main.nfnet:4:13: error: [config error]: Bad float 1e3
+```
+
+### Projects
+
+Compiles the project as [`nfbuild`](nfbuild.md) does, and writes nothing.
+`--map`, `--catalog` and `--target` do not apply. The paths in the diagnostics
+are relative to the directory of the project file.
+
+```console
+$ nfutil check bench/bench.nfproj
+system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass
+system.nfgraph:69:5: info: [rate info]: lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz
+system.nfgraph:70:5: info: [feedback info]: lp_err.in_2 reads lp.out of the previous run
+```
+
+The checks are the errors, warnings and infos of the
+[formats](formats/README.md), within the [limits](nfbuild.md#limits) of the
+compiler. A project without errors compiles.
+
+### Single project files
+
+Checks one file without the files that it names: the errors of every format,
+and these rules.
+
+| Suffix | Rules |
+| - | - |
+| `.nflib` | Suffixes of the graphs, files listed twice, a library that names itself |
+| `.nfgraph` | Ranges and defaults of params; blocks and inports of wires, params, and schedules of instances that the graph does not have |
+
+A `.nfproj` file gets the rules on suffixes, files listed twice, names, number
+and `include` nodes of stages, and locks of files with the level `edit`, in
+addition to those of its project. Of a `.nfscen` file, only the format node is
+checked.
+
+### Catalog of a netlist
+
+`--catalog` names descriptions of the firmware that runs the netlist:
+
+| `<path>` | Meaning |
+| - | - |
+| Directory with the file `catalog.nfcat`, or that file | Exported [catalog](formats/nfcat.md), with its own target. The only `--catalog`, without `--target` |
+| Other directory | Every `.nfmod`, `.nfunits`, `.nfperiph` and `.nfchip` file in it and its subdirectories. Links to directories are not followed |
+| Other file | Description file of one of these suffixes |
+
+The option is repeated for further files and directories; a file counts once.
+`--target` selects the chip of the `.nfchip` files:
+
+```sh
+nfutil check --catalog nodeflight-fw/src --target stm32f722xe boot.nfnet
+```
+
+Give the directory `src` of `nodeflight-fw`, not the repository: the build
+directory holds copies of the files, whose modules would be duplicates.
+
+| Check | Needs |
+| - | - |
+| `mod`: module type, number of arguments, constants with type and range, `-` for optional arguments only, schedules, sources of schedules, peripheral tags, names of instances, links to parameters | Module descriptions |
+| `end`: links between instances, and schedules of the stage that no module drives | Module descriptions |
+| `per`: peripheral, number of resources, resource per slot | Peripherals of a target |
+| `mod`: type of the peripheral, resources that another module uses | Module descriptions, peripherals of a target |
+| `begin`: version that the firmware accepts | `catalog.nfcat` |
+
+A check without its data is left out without a message. Errors that a driver
+or a module finds when it starts are not checked, such as a combination of
+resources that the driver rejects. After a file that is left out or cannot be
+read, a name that no line defines is not an error, since that file may define
+it.
+
+Errors of the catalog are in [Descriptions](formats/descriptions.md#errors)
+and [nfcat](formats/nfcat.md#errors). With one of them, the netlists get the
+checks without a catalog only.
+
+### Output
+
+Form, order and positions of the diagnostics are in
+[Common rules](formats/common.md#diagnostics). The path of an included file is
+its local path.
+
+`--format json` prints one JSON array on stdout in place of the text on stderr;
+it is empty without diagnostics. Each element is an object:
+
+| Key | Value |
+| - | - |
+| `path` | Path of the file |
+| `line`, `column` | Position, counted from 1 |
+| `severity` | `error`, `warning` or `info` |
+| `code` | Error code without brackets, such as `config error` |
+| `headline` | Text after the code |
+
+## fmt
+
+Rewrites KDL files in place, in the
+[canonical form](formats/common.md#canonical-form). Files in the formats of
+`nodeflight-fw` and `.nfscen` files take the layout-only form of the
+[last section](formats/common.md#formats-of-nodeflight-fw-and-scenarios).
+
+```sh
+nfutil fmt .
+nfutil fmt --check .
+nfutil fmt - < system.nfgraph
+```
+
+- A directory is searched with its subdirectories for the suffixes of the
+  [index](formats/README.md). Hidden subdirectories, whose names start with a
+  dot, and symbolic links are left out.
+- A [catalog](formats/nfcat.md), a directory with the file `catalog.nfcat`, is
+  left out, also when the command line names it: its files are copies of those
+  of a firmware build. Naming a file in it formats the file.
+- Netlists are not KDL, and only `nfbuild` writes manifests. A search leaves
+  out `.nfnet` and `.nfman` files; naming one is an error.
+- `-` reads stdin and writes stdout. The format node gives the format.
+- `--check` writes nothing, and reports each file that is not in its canonical
+  form at the first line that differs.
+
+A file with an error of its text, its format node or its nodes stays as it is,
+and the command goes on with the next file. For the layout-only form, the
+nodes after the format node are not checked. The rules across nodes do not
+matter: a file that breaks them is formatted.
+
+The new content replaces the file in one step, through a temporary file in the
+same directory. The file keeps its permissions, and a symbolic link on the
+command line stays a link. A file that is in canonical form is not written.
+
+## digest
+
+Loads the configuration that starts at the file, and prints the config digest
+of `docs/identity.md` in `nodeflight-fw`: the SHA-256 that a device reports
+after the same load. The directory of the file serves `/int`, unless `--map`
+maps it; for stdin, `/int` has no files.
+
+```sh
+nfutil digest --map /ext=card/ext deployments/nucleo-f722ze/boot.nfnet
+```
+
+| Option | Effect |
+| - | - |
+| `--stream` | Prints the canonical stream, the input of the digest, in its place |
+| `--params` | Prints the parameter digest in its place: SHA-256 over the `var` lines, as `docs/nfcp-specification.md` in `nodeflight-fw` defines it in section 7.6 |
+| `--outcome` | Prints the outcome of the load in a further line |
+
+A device without the card stops at the first file of `/ext`. The digest then
+covers the lines up to there, and the outcome names the file:
+
+```
+load: stopped outside a stage at /ext/nf/main.nfnet, line 0
+```
+
+The load stops in this way at a file of `/ext` without `--map`, and at a
+missing file of every mapped directory except `/int`. A missing file of `/int`,
+and a file of another directory without `--map`, is an error. The outcome of
+every other load is `load: complete`.
+
+A configuration with an error that `nfutil check` reports has no digest: the
+command prints the diagnostics and exits with 1.
+
+## import
+
+Creates a project from the netlist of a card. The directory `--out` is missing
+or empty; its parent directory exists.
+
+```sh
+nfutil import card/ext/nf/main.nfnet --map /ext=card/ext --catalog out/nucleo-f746zg/catalog --out bench
+```
+
+| File | Content |
+| - | - |
+| `<project>.nfproj` | Project with one stage, the version of the stage, and the output directory `/ext/nf` |
+| `system.nfgraph` | Schedules, params, and one block per `mod` line, with a computed layout |
+| `<project>.nfhw` | Peripherals |
+| `variables.nfvars` | No values |
+| `catalog/` | Copy of `--catalog`, byte for byte |
+
+The files are in canonical form. After an error, except for
+[quantities](#quantities), nothing is written.
+
+### Input
+
+The netlist gets the checks of `nfutil check` with the catalog. The catalog has
+the files of `/int`, so `--map /int` is a usage error. Unlike in `check`, an
+included file that is missing or not mapped is an error.
+
+- The files of `/int` are not imported. `inc /int/defaults.nfnet` is the only
+  include of `/int`. Its peripheral tags stay references to the board; a tag of
+  the board is known only when the imported netlist includes that file, as
+  `main.nfnet` of a card does. Other things that it defines cannot be used.
+- At most one stage has `sch` and `mod` lines. The `var` and `per` lines of the
+  other stages are joined with it.
+- Comments are dropped, also `#@` annotations.
+
+### Names
+
+The project has the name of `--name`, else of the stage with blocks, else of
+the file. The name is also that of the stage: an identifier of at most 31
+bytes, other than `main` and `vars`.
+
+- A name that is not an identifier, or that is taken, is rewritten: each other
+  character becomes `_`, and `_2`, `_3` and so on are appended until the name is
+  free. An info reports each change. Valid names have precedence.
+- An instance without a name, `-`, gets the name `<schedule>_src` when it drives
+  a schedule, else the name of its module, with a number where that is taken.
+  These names are not reported.
+- A peripheral tag that is defined again gives a second peripheral. A definition
+  that no block uses before the next one is dropped.
+
+### Quantities
+
+A netlist has no quantities. The value of a `var` line becomes the `default` of
+the param, and its quantity follows from the inputs that read it. A quantity
+that they leave open is `"1"`.
+
+Wires can connect different quantities, which the firmware accepts and the
+compiler does not. The project is then written, the errors of the compiler are
+printed with the paths of the new files, and the exit code is 1. The project
+compiles once the quantities are corrected.
+
+Other errors of the compiler, such as a param with the name of a `var` line of
+`/int/boot.nfnet`, write nothing. Their paths are those that the files would
+have.
+
+### Execution order
+
+The compiler orders the blocks by their wires, a netlist by its lines. Where
+that changes the function, a warning at the `mod` line reports it:
+
+- per input that reads the value of the same run in one of the two and of the
+  previous run in the other. This takes schedules that `sch_decim` triggers, and
+  their priorities, into account;
+- per block without a schedule that starts before another one in place of after
+  it. Some modules depend on the order, such as those that number USB ports.
+
+Warnings and infos do not change the exit code. The import does not print the
+warnings of the compiler; `nfutil check` on the project does.
+
+### Messages
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[stage error]: Unsupported stage <stage>, blocks also in <stage>` | error | Several stages with `sch` or `mod` lines |
+| `[import error]: Unsupported inc <path>` | error | File of `/int` other than `defaults.nfnet` |
+| `[import error]: Unsupported use of <word>, defined in /int` | error | Not a peripheral tag |
+| `[import error]: Unsupported name <name> of catalog` | error | Name that project files cannot hold |
+| `[io error]: Cannot read <path>` | error | Missing or unmapped file |
+| `[order warning]: <input> reads <output> of the same run, previous run in netlist` | warning | Also the reverse |
+| `[order warning]: <block> starts after <block>, before it in netlist` | warning | Blocks without a schedule |
+| `[name info]: Renamed <kind> <name> to <name>` | info | Changed name |
+| `[import info]: Dropped peripheral <tag>, replaced before use` | info | Tag defined again |
+
+## catalog import
+
+Copies the [catalog](formats/nfcat.md) of a firmware build into a project.
+
+```sh
+nfutil catalog import out/nucleo-f746zg/catalog bench/catalog
+```
+
+- The source gets all checks of a catalog, those of its `/int` netlists
+  included. The `/int` directory of a device has no `catalog.nfcat` and is an
+  error.
+- The target is missing, empty, or a catalog. A directory with other files, and
+  a catalog with a file that is not one of a catalog, is an error and stays as
+  it is.
+- The target has exactly the files of a catalog afterwards, byte for byte. Other
+  files of the source are left out.
+- The new catalog is written beside the target and then renamed. After an error,
+  the target has its old content. A process that is killed between the two
+  renames leaves the old catalog in `.<name>.<process id>.old` beside the
+  target.
+
+When a catalog is replaced, infos report the modules that differ. They do not
+change the exit code; `nfutil check` on the project shows what they affect.
+
+| Info | Condition |
+| - | - |
+| `[compatibility info]: Added module <module>` | Only in the new catalog |
+| `[compatibility info]: Removed module <module>` | Only in the old catalog |
+| `[compatibility info]: Expected <declaration> as <item> of <module>, found <declaration>` | First difference of the arguments or outputs |
+| `[compatibility info]: Invalid previous catalog, not compared` | The old catalog has errors |
+
+## Exit codes
+
+| Exit code | Meaning |
+| - | - |
+| 0 | No error; for `check`, also no warning; for `fmt --check`, every file is in canonical form |
+| 1 | The input has errors or cannot be read; for `check`, also warnings; for `fmt --check`, also a file in another form |
+| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, an output directory with other files, a directory that `fmt` cannot search, or output or a file that cannot be written |
+
+A usage error prints `[usage error]: <headline>` on stderr, followed by the
+usage of the command where it is known.

@@ -1,0 +1,151 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Lines of the output that the example projects do not have.
+
+mod common;
+
+use common::flat::{NAME, edited, files, output, report, stage, with_graph};
+use common::projects::{Files, load};
+use nf_core::compile::compile;
+
+fn put(files: &mut Files, path: &str, text: &str) {
+    files.insert(path.to_owned(), text.as_bytes().to_vec());
+}
+
+#[test]
+fn arguments_are_in_the_order_of_the_module() {
+    let files = edited(&[
+        (
+            "top.nfgraph",
+            "arg count=3;",
+            "arg flag=#false free=-7 count=3 real=-0.25;",
+        ),
+        (
+            "top.nfgraph",
+            "show { at 0 0; arg s=fast",
+            "show { at 0 0; arg label=\"two words\" s=fast",
+        ),
+    ]);
+    assert_eq!(
+        stage(&files),
+        [
+            "begin flat 0.1",
+            "sch fast 4",
+            "per ser uart2 pin_a02 dma_none",
+            "mod clock clock fast 1000",
+            "mod const every -0.25 3 false -7 -",
+            "mod port send ser -",
+            "mod time elapsed fast",
+            "mod scaled gain fast time.t @level",
+            "mod view show fast scaled.out \"two words\"",
+            "end flat",
+        ]
+    );
+}
+
+#[test]
+fn params_have_their_last_value() {
+    let graph = "param b type=bool default=#false
+param f type=float quantity=\"1\" default=3
+param i type=int quantity=\"1\" default=3 min=-5 max=5
+param tiny type=float quantity=\"1\" default=1.0e-7
+";
+    let mut files = with_graph(graph);
+    let header = "nodeflight-vars version=1\n";
+    put(
+        &mut files,
+        "a.nfvars",
+        &format!("{header}value b #true\nvalue i 4"),
+    );
+    put(&mut files, "b.nfvars", &format!("{header}value i -5"));
+    assert_eq!(report(&files), (true, Vec::new()));
+    assert_eq!(
+        output(&files, "vars.nfnet"),
+        "# Compiled by nfbuild 0.1.0 from flat.nfproj; do not edit
+# Values from a.nfvars, b.nfvars, else the default of the declaration
+
+begin vars 0.1
+#@ origin top.nfgraph param=b
+var b bool true
+#@ origin top.nfgraph param=f
+var f float 3
+#@ origin top.nfgraph param=i
+var i int -5 -5 5
+#@ origin top.nfgraph param=tiny
+var tiny float 0.0000001
+end vars
+"
+    );
+}
+
+#[test]
+fn a_project_may_be_empty() {
+    let mut files = with_graph("");
+    for path in [
+        "flat.nfhw",
+        "a.nfvars",
+        "b.nfvars",
+        "catalog/int/defaults.nfnet",
+    ] {
+        files.remove(path);
+    }
+    let project = "nodeflight-project version=1
+name flat
+catalog \"catalog\"
+top \"top.nfgraph\"
+output dir=\"/ext/nf\"
+";
+    put(&mut files, NAME, project);
+    assert_eq!(report(&files), (true, Vec::new()));
+    let header = "# Compiled by nfbuild 0.1.0 from flat.nfproj; do not edit\n";
+    assert_eq!(
+        output(&files, "main.nfnet"),
+        format!("{header}inc /ext/nf/vars.nfnet\ninc /ext/nf/flat.nfnet\n")
+    );
+    assert_eq!(
+        output(&files, "vars.nfnet"),
+        format!("{header}\nbegin vars 0.1\nend vars\n")
+    );
+    assert_eq!(
+        output(&files, "flat.nfnet"),
+        format!("{header}\nbegin flat 0.1\n\nend flat\n")
+    );
+    let manifest = output(&files, "main.nfman");
+    assert!(manifest.contains("\n// Over /int/boot.nfnet and the files below, as"));
+}
+
+#[test]
+fn comments_above_a_limit_are_left_out() {
+    let mut files = files();
+    let long = format!("{}.nfvars", "a".repeat(495));
+    let values = files.remove("a.nfvars").expect("file exists");
+    files.insert(long.clone(), values);
+    let project = String::from_utf8(files[NAME].clone()).expect("file is UTF-8");
+    put(&mut files, NAME, &project.replace("a.nfvars", &long));
+    assert_eq!(report(&files), (true, Vec::new()));
+    let vars = output(&files, "vars.nfnet");
+    assert!(!vars.contains("Values from"), "{vars}");
+}
+
+#[test]
+fn the_output_does_not_depend_on_unrelated_files() {
+    let mut files = files();
+    let first = compile(&load(&files, NAME).expect("project loads"));
+    put(&mut files, "other.nfgraph", "nodeflight-graph version=1\n");
+    let second = compile(&load(&files, NAME).expect("project loads"));
+    assert_eq!(first, second);
+}

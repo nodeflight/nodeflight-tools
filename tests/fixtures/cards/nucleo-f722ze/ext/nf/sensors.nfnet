@@ -1,0 +1,49 @@
+# Sensors and servos on the breadboard of the test bed, wired to the
+# NUCLEO-F722ZE: MPU6500 on SPI4, servos on TIM2/TIM3. Not part of the
+# board, so on the card: /ext/nf/main.nfll loads it with
+# `inc /ext/nf/sensors.nfll`.
+# Test setup: servo 1 follows a 1 Hz sine, servo 2 the acceleration, only
+# to exercise the outputs. Servo 3 is not connected.
+
+begin sensors 0.1
+
+# Schedules
+
+sch gyro 4
+sch pid 3
+
+mod - sch_decim gyro pid 2 4000
+
+# Motion
+
+per motion_cs gpio_d04 pin_d04
+per motion_int gpio_c00 pin_c00
+# Alternative on SPI2; dma_1_4 clashes with uart_st of boot.nfll
+#per motion_spi spi2 pin_d03 pin_c03 pin_c02 dma_1_4 dma_1_3
+per motion_spi spi4 pin_e02 pin_e06 pin_e05 dma_2_4 dma_2_3
+
+mod motion motion_mpu6500 motion_spi motion_cs motion_int gyro
+
+# Servos
+
+per pwm1 tim2_ch1 pin_a00 dma_none
+per pwm2 tim3_ch3 pin_b00 dma_none
+
+# Servo 1: a sine of 1 Hz (gen_omega in rad/s, 2 pi is 1 Hz) and amplitude
+# 0.8, inside the -1 to 1 of servo, on pid (4 kHz). The phase wraps into
+# [-pi, pi), so it keeps its resolution however long it runs.
+var gen_omega float 6.2831855 -100 100
+var gen_amp float 0.8 0 1
+
+mod gen_ph int_wrap_f pid @gen_omega -3.1415927 3.1415927
+mod gen_sin sin_f pid gen_ph.out
+mod servo_1 mul_f pid gen_sin.out @gen_amp
+
+# Servo 2: acceleration of +-1 g (m/s2) mapped to -1 to 1 and clipped. The map
+# comes after motion, so a run of gyro reads the value of the same run.
+mod servo_2 map_f gyro motion.accel_z -9.80665 9.80665 -1 1
+
+mod - servo pwm1 gyro servo_1.out
+mod - servo pwm2 gyro servo_2.out
+
+end sensors

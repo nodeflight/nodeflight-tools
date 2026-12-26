@@ -1,0 +1,347 @@
+# Graph, `.nfgraph`
+
+One diagram: interface, blocks, wires and layout. The top graph of a project
+is the hardware patch; every other graph is a control loop. Both levels have
+one format. Types, paths and the canonical form: [Common rules](common.md).
+
+## Nodes
+
+| Node | Parent | Arguments | Count | Order | Meaning |
+| - | - | - | - | - | - |
+| `nodeflight-graph` | file | none | 1 | | Format node |
+| `doc` | file | text | 0..1 | | Description |
+| `schedule` | file | name | 0..n | file | Schedule of the hardware patch, or schedule port of a control loop |
+| `param` | file | name | 0..n | file | Param: a tunable value |
+| `inport` | file | name | 0..n | file | Input of a control loop |
+| `outport` | file | name | 0..n | file | Output of a control loop |
+| `block` | file | name | 0..n | sorted | Instance of a module or of a graph |
+| `note` | file | text | 0..n | file | Text in the diagram |
+| `doc` | `schedule`, `param` | text | 0..1 | | Description |
+| `at` | `inport`, `outport`, `note` | int, int | 1 | | Position, x and y |
+| `doc` | `inport`, `outport` | text | 0..1 | | Description |
+| `at` | `block` | int, int | 1 | | Position, x and y |
+| `size` | `block` | int, int | 0..1 | | Width and height, each at least 1 |
+| `doc` | `block` | text | 0..1 | | Description |
+| `arg` | `block` | none | 0..1 | | Arguments other than wires |
+| `param` | `block` | name | 0..n | file | Binding of a param of the instantiated graph |
+| `input` | `block` | name | 0..n | file | Source of one input |
+| `via` | `input` | int, int | 0..n | file | One bend of the wire, x and y |
+
+| Node | Property | Type | Required | Meaning |
+| - | - | - | - | - |
+| `nodeflight-graph` | `version` | int | yes | `1` |
+| `schedule` | `priority` | int, 0 to 7 | by level | Priority of a schedule; a schedule port has none |
+| `param` | `type` | keyword `float`, `int` or `bool` | yes | Type of the value |
+| `param` | `quantity` | quantity | by type | Quantity; none for `bool` |
+| `param` | `default` | `type` | yes | Value without a `.nfvars` file |
+| `param` | `min` | `type` | no | Lower limit, inclusive; none for `bool` |
+| `param` | `max` | `type` | no | Upper limit, inclusive; none for `bool` |
+| `inport` | `quantity` | quantity | no | Quantity of a `float` or `int` input |
+| `outport` | `from` | wire reference | yes | Block output that drives the outport |
+| `block` | `module` | name | one of the two | Module type of the catalog |
+| `block` | `graph` | graph reference | one of the two | Graph to instantiate |
+| `at` of `block` | `orient` | keyword `right`, `left`, `up` or `down` | default `right` | Direction of the signal flow through the block |
+| `arg` | `<argument>` | see [Arguments](#arguments) | see [Arguments](#arguments) | Value of the argument of that name |
+| `param` of `block` | `from` | name | yes | Param of this graph |
+| `input` | `from` | wire reference | one of the two | Wire from a block output or an inport |
+| `input` | `param` | name | one of the two | Value of a param of this graph |
+
+Groups of the canonical form: `nodeflight-graph`, top-level `doc`; `schedule`
+with `priority`; `schedule` without `priority`, `param`, `inport`, `outport`;
+`block`; `note`.
+
+## Rules
+
+### Levels
+
+| Level | Never holds |
+| - | - |
+| Hardware patch | `inport`, `outport`, `schedule` without `priority` |
+| Control loop | Hardware blocks, sources of schedules, `schedule` with `priority` |
+
+A hardware block is a block of a module with an argument of
+`kind=peripheral`. The source of a schedule is a block of a module with an
+argument of `kind=scheduler dir=out`. Everything else is valid on both levels;
+the hardware patch may hold primitives and params.
+
+### Interface
+
+- The interface of a graph is its `schedule` ports, `param`, `inport` and
+  `outport` nodes. The order of a kind is the order of its ports on the block
+  of an instance.
+- An inport has the structural type of the inputs that read it, which are of
+  one type. An outport has type and quantity of the output that drives it.
+- A quantity may contain quantity variables, such as `x`. A quantity variable
+  has one value in the interface and the params of one instance.
+
+### Params
+
+- `min` and `max` are both given or both left out, `min` is at most `max`, and
+  `default` is within them. Without them the range is the one of the type.
+- A `float` param takes integers as values. Comparisons use binary32 values.
+- The integer `-2147483648` has no spelling in a netlist. Values, defaults and
+  limits of params and `const` arguments start at `-2147483647`.
+- Every param of an instance is a param of the project, with the hierarchical
+  name `<instance>/<param>`, unless the block binds it.
+- `param <name> from=<param>` in a block binds the param of the instance to a
+  param of the graph that holds the block. Type and quantity are equal, and
+  the range of the outer param is within the one of the inner param. Default
+  and range of the outer param apply.
+
+### Arguments
+
+`arg` has one property per argument, by the name in the module description:
+
+| Argument of the module | Property value |
+| - | - |
+| `kind=scheduler` | Name of a schedule of this graph |
+| `kind=peripheral` | Tag of a [peripheral](nfhw.md) |
+| `kind=const` | Value of the type and within the range of the argument. A `float` takes integers |
+| `kind=string` | String of printable ASCII without `"`, other than `-`: the others have no spelling in a netlist |
+| `kind=link` | None: an `input` node |
+
+- On an instance of a graph, `arg` has one property per schedule port, with
+  the name of a schedule of the graph that holds the block.
+- A left-out argument is `-` in the netlist when the module description has
+  `optional=#true`, and its `default` when it has one. Every other argument
+  is required, and so are all schedule ports.
+- Properties of `arg`, `param` nodes and `input` nodes keep the order of the
+  file. A tool that adds one inserts it at its place in the order of the
+  module description or of the interface.
+
+### Wires
+
+- A wire is stored on the input that it feeds. `<name>` of `input` is an
+  argument of `kind=link` of the module, or an inport of the instantiated
+  graph.
+- A link argument without `input` node is left out: valid with
+  `optional=#true` only. Every inport of an instance has an `input` node.
+- Both ends of a wire have the same structural type.
+- Quantities agree: each instance of a module and of a graph has its own
+  quantity variables, and one assignment of quantities to all quantity
+  variables of the project makes the two ends of every wire equal, as
+  products of powers of quantities with integer exponents. An input that reads
+  a param counts as a wire. Wires are added sorted by the hierarchical name of the reading
+  block, then in the order of its arguments; the first one that leaves no
+  assignment is the error.
+
+### Computed values
+
+These values are never stored in a file: execution order, the wire that takes
+the delay of a feedback, rate transitions, rates of schedules, quantities of
+wires, and types of ports.
+
+### Layout
+
+- Coordinates and sizes are integers in diagram units, one pixel at 100 %
+  zoom; x grows to the right, y downwards. `at` is the top left corner.
+- `size` is given only when the user set it. The default for `orient="right"`
+  and `"left"` is 60 wide and 20*(n+1) high, at least 40, where n is the larger
+  number of wired inputs and outputs; for `"up"` and `"down"`, width and height
+  are swapped. Inports and outports are 30 by 20.
+- Outputs are on the side that `orient` names, inputs on the opposite side. An
+  input bound to a param has no port. Port i of k on a side of length l is at
+  i*l/(k+1), rounded down, from the top or left, in the order of the
+  description.
+- `via` nodes are in the order from the source to the input, and valid only
+  with `from`. The router connects them with horizontal and vertical
+  segments. A wire without `via` is routed automatically.
+- Layout and `note` nodes do not change the netlist.
+
+## Compiled lines
+
+`nfbuild` flattens the instances of the top graph. [Output](nfproj.md#output)
+places the lines in files.
+
+### Lines
+
+| Item | Line |
+| - | - |
+| `schedule` of the top graph | `sch <name> <priority>` |
+| Param, not bound | `var <name> <type> <value> [<min> <max>]` |
+| Block of a module | `mod <name> <module> <argument>...` |
+
+Names are hierarchical names. The arguments of a `mod` line are in the order
+of the module description. A wire is written as `<block>.<output>`, where
+wires through inports and outports are followed to the output that drives
+them; a param is written as `@<name>`. Instances, inports and outports give no
+line.
+
+### Annotations
+
+Annotations are comments directly above a line, words separated by one space:
+
+| Annotation | Above |
+| - | - |
+| `#@ origin <file> block=<block> [instance=<instance>]` | `mod` |
+| `#@ origin <file> param=<param> [instance=<instance>]` | `var` |
+| `#@ origin <file> peripheral=<tag>` | `per` |
+| `#@ feedback <input> <output>` | `mod`, per input that takes a delay |
+| `#@ rate <input> <output> <schedule> <rate> <schedule> <rate>` | `mod`, per rate transition |
+
+- `<block>` and `<param>` are names in `<file>`. `<instance>` is the
+  hierarchical name of the instance that contains the item; left out for the
+  top graph.
+- `<file>` is the project path of a file of the project. For a file of a
+  library it is the last component of the library path, then the path in the
+  library: `nf-wave/sine_gen.nfgraph` for the library at `lib/nf-wave`.
+- `<output>` is the output as on the `mod` line. `rate` gives the schedule of
+  the producer and its rate, then those of the consumer; an unknown rate is
+  `-`.
+- `origin` comes first, then `feedback`, then `rate`, each kind in the order
+  of the arguments.
+- An annotation or a comment that exceeds a limit of the loader, 509 bytes or
+  32 words, is left out.
+
+### Schedules and rates
+
+- Every schedule has one source.
+- The rate of a schedule is the value, in Hz, of the `kind=const` argument
+  with `quantity="1/time"` of its source. It is unknown when the module does
+  not have exactly one such argument.
+- A block is run by the schedule of its first argument of `kind=scheduler
+  dir=in` that is not left out. The outputs of a block without one belong to the schedule that it
+  is the source of; without that, to none.
+- A rate transition is a wire whose output belongs to another schedule than
+  the one that runs the reading block. An output that belongs to none makes
+  no transition, and neither does a block that no schedule runs.
+- The schedules of a stage are written in this order: repeatedly the first
+  one left, in the order of the top graph, that has no wire in this stage
+  from the blocks of another one left; if every one has, the first one left.
+
+### Execution order
+
+The blocks of one stage that one schedule runs form a group. The
+blocks of a group that are the source of another schedule come last, sorted by
+name. The compiler places the others one by one; an input waits while the
+block that drives it is one of them and not placed:
+
+1. Of the blocks without waiting input, take one whose module has outputs
+   before one whose module has none, then the lowest name.
+2. If every block left has a waiting input, one input stops
+   waiting: of the waiting inputs whose wire is part of a loop of
+   blocks left and wires of waiting inputs, the one whose driving block is furthest from the sources;
+   among equals, the one with the lowest block name, then the first in the
+   order of the arguments. Continue with step 1.
+
+An input that is driven by a block placed after its own, or by its own block,
+takes the delay of one run; the others read the value of the same run.
+
+The distance of a block from the sources is the least number of wires from
+any block without `from` inputs, over the blocks of all stages and schedules.
+A block that no such block reaches is furthest.
+
+## Errors
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[schema error]: Expected one of module, graph` | E | `block` has none or both |
+| `[schema error]: Expected one of from, param` | E | `input` has none or both |
+| `[schema error]: Unexpected via on input <input>` | E | `via` without `from` |
+| `[schema error]: Unexpected param on block <block>` | E | `param` in a block without `graph` |
+| `[schema error]: Unexpected <property> on bool parameter <param>` | E | `quantity`, `min` or `max` on `type=bool` |
+| `[schema error]: Expected both min and max` | E | `param` has one of them |
+| `[graph error]: Invalid <node> <name> in hardware patch` | E | `inport`, `outport`, or `schedule` without `priority`, in the top graph |
+| `[graph error]: Invalid hardware block <block> in control loop` | E | A block with a peripheral argument below the top graph |
+| `[graph error]: Invalid schedule source <block> in control loop` | E | A source of a schedule below the top graph |
+| `[graph error]: Invalid priority of schedule <schedule> in control loop` | E | `priority` below the top graph |
+| `[graph error]: Recursive graph <reference>` | E | The graph contains itself, directly or not |
+| `[graph error]: Missing source of schedule <schedule>` | E | No block of the top graph is its source |
+| `[graph error]: Duplicate source of schedule <schedule>, also <block>` | E | At the `arg` of the later block |
+| `[compile error]: Unsupported graph instance <block>` | E | `nfbuild` does not compile instances of graphs yet; at `graph` |
+| `[reference error]: Unknown module <module>` | E | Not in the catalog |
+| `[reference error]: Unknown graph <reference>` | E | Not in the project, the library, or the libraries that the library lists |
+| `[reference error]: Unknown source <reference>` | E | No block with that output, or no inport of that name |
+| `[reference error]: Unknown parameter <param>` | E | `param` or `from` names no param of this graph, or a binding no param of the instance |
+| `[reference error]: Unknown schedule <schedule>` | E | The graph has no such schedule |
+| `[reference error]: Unknown peripheral <tag>` | E | Neither in the hardware file nor in the defaults of the board |
+| `[reference error]: Unknown quantity <quantity>` | E | The `quantity` of a param names none of `units.nfunits` |
+| `[reference error]: Unknown argument <argument> of <module>` | E | Property of `arg`; also for an argument of `kind=link`. For an instance, `<module>` is the graph reference |
+| `[reference error]: Unknown input <input> of <module>` | E | As above, for an `input` node |
+| `[argument error]: Missing argument <argument> of <module>` | E | A required argument or schedule port is left out; at the `block` node. Not reported for a block with an unknown argument or input, which may be the missing one |
+| `[argument error]: Missing input <input> of <module>` | E | A required link argument or an inport has no `input` node; as above |
+| `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
+| `[type error]: Expected <type> for <name>, found <value>` | E | A value of `arg`, or a value of a param, has another type. `<type>` is `name` for a schedule or a peripheral |
+| `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ |
+| `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |
+| `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; quantity variables are written as in the declarations |
+| `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A `const` argument or a `default` outside the range, or an integer without a spelling in a netlist |
+| `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one |
+| `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog |
+| `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
+| `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |
+| `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
+| `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
+
+- `<rate>` in a diagnostic is `<n> Hz` or `unknown rate`: the rate of the
+  consumer, then the one of the producer.
+- `<block>` and `<output>` in a warning or info are hierarchical, as in the
+  netlist. The position is the `input` node of the reading block in its graph
+  file.
+- Rate and feedback diagnostics need the execution order: a project with an
+  error does not have them.
+- No module description identifies a low-pass filter, so every transition to
+  a lower rate gives the warning.
+
+## Example
+
+`lowpass1.nfgraph`, a control loop:
+
+```kdl
+// First-order low-pass from primitives, drawn as a control loop with its feedback below
+nodeflight-graph version=1
+doc "First-order low-pass: out follows in with the time constant 1 / gain, by Euler steps of the nominal period of loop."
+
+schedule loop {
+    doc "Schedule that runs the filter. Its nominal period is the step."
+}
+param gain type=float quantity="1/time" default=10.0 min=0.0 max=500.0 {
+    doc "Gain in 1/s; the cut-off frequency is gain / (2 pi) Hz. Stable below 2 / period."
+}
+inport in quantity="x" {
+    at 0 60
+    doc "Value to filter."
+}
+outport out from="int.out" {
+    at 460 70
+    doc "Filtered value; 0 before the first run."
+}
+
+block err module=sub_f {
+    at 100 50
+    arg schedule=loop
+    input in_1 from="in"
+    // Feedback: err reads int.out of the run before (the compiler places the delay here)
+    input in_2 from="int.out" {
+        via 420 80
+        via 420 160
+        via 80 160
+        via 80 90
+    }
+}
+block int module=int_f {
+    at 340 60
+    arg schedule=loop
+    input in from="rate.out"
+}
+block rate module=mul_f {
+    at 220 60
+    arg schedule=loop
+    input in_1 from="err.out"
+    input in_2 param=gain
+}
+```
+
+As the instance `lp` on the schedule `fast`, reading `gen.out` of a library
+graph on `slow`, it gives:
+
+```
+#@ origin nf-wave/lowpass1.nfgraph block=err instance=lp
+#@ feedback in_2 lp/int.out
+#@ rate in_1 gen/add.out slow 100 fast 1000
+mod lp/err sub_f fast gen/add.out lp/int.out
+#@ origin nf-wave/lowpass1.nfgraph block=rate instance=lp
+mod lp/rate mul_f fast lp/err.out @lp/gain
+#@ origin nf-wave/lowpass1.nfgraph block=int instance=lp
+mod lp/int int_f fast lp/rate.out
+```

@@ -1,0 +1,36 @@
+# Test fixtures
+
+| Directory | Content |
+| - | - |
+| `examples/` | Example projects with their expected compiler output and diagnostics; see [examples/README.md](examples/README.md) |
+| `firmware/` | Copies of the description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`) and of `boot.nfnet` and `defaults.nfnet` of `nodeflight-fw`, at their paths in that repository |
+| `cards/` | The `/ext/nf/` netlists on the SD cards of the NUCLEO-F722ZE and NUCLEO-F746ZG test beds, as `<board>/ext/nf/<file>` |
+
+The files in `firmware/` and `cards/` are byte-exact copies; do not edit
+them. Comments in the card netlists name files with the former suffix of
+netlists.
+
+## Source revision
+
+`firmware/` holds the files of `nodeflight-fw` commit
+`7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea`.
+
+## Refresh the copies
+
+With `fw` set to a checkout of `nodeflight-fw`, from the repository root:
+
+```sh
+commit=$(git -C "${fw:?}" rev-parse HEAD) &&
+    rm -rf tests/fixtures/firmware
+git -C "$fw" ls-tree -r --name-only "$commit" |
+    grep -E '^src/.*\.(nfmod|nfunits|nfperiph|nfchip)$|^deployments/.*/(board\.nfboard|boot\.nfnet|defaults\.nfnet)$' |
+    while read -r path; do
+        mkdir -p "tests/fixtures/firmware/$(dirname "$path")"
+        git -C "$fw" show "$commit:$path" > "tests/fixtures/firmware/$path"
+    done
+echo "$commit"
+```
+
+Put the printed hash into this file. The card netlists come from the SD cards
+of the test beds: copy their `/ext/nf/*.nfnet` files into
+`cards/<board>/ext/nf/`.

@@ -1,0 +1,2 @@
+# Fixtures are byte-exact copies and golden files; no end-of-line conversion.
+tests/fixtures/** -text

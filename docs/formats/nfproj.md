@@ -1,0 +1,181 @@
+# Project, `.nfproj`
+
+What one `nfbuild` run builds: the files it reads and the netlist it writes.
+A directory may hold several projects that share files. Types, paths and the
+canonical form: [Common rules](common.md).
+
+## Nodes
+
+| Node | Parent | Arguments | Count | Order | Meaning |
+| - | - | - | - | - | - |
+| `nodeflight-project` | file | none | 1 | | Format node |
+| `name` | file | name | 1 | | Name of the project |
+| `doc` | file | text | 0..1 | | Description |
+| `catalog` | file | path | 1 | | Directory of the [catalog](nfcat.md) |
+| `top` | file | path | 1 | | Top graph, a [`.nfgraph`](nfgraph.md) |
+| `hardware` | file | path | 0..1 | | Hardware file, a [`.nfhw`](nfhw.md) |
+| `variables` | file | path | 0..n | file | One [`.nfvars`](nfvars.md) |
+| `library` | file | name | 0..n | sorted | One [library](nflib.md) |
+| `graph` | file | name, path | 0..n | sorted | One graph of the project beside the top graph |
+| `output` | file | none | 1 | | Netlist to write |
+| `stage` | `output` | name | 0..n | file | One stage of the netlist |
+| `include` | `stage` | one or more names | 0..1 | sorted arguments | Blocks of the stage |
+| `ai` | file | none | 0..1 | | Access of AI clients |
+| `level` | `ai` | path, keyword `off`, `read` or `edit` | 0..n | sorted | Access to one file or directory |
+| `lock` | `ai` | path | 0..n | sorted | Accepted content of one file |
+
+| Node | Property | Type | Required | Meaning |
+| - | - | - | - | - |
+| `nodeflight-project` | `version` | int | yes | `1` |
+| `library` | `path` | path | yes | Directory of the library |
+| `library` | `version` | version | yes | Lowest accepted version, 2 or 3 numbers |
+| `output` | `dir` | device path | yes | Directory on the device |
+| `ai` | `default` | keyword `off`, `read` or `edit` | yes | Level of every file without a `level` |
+| `lock` | `sha256` | hex | yes | SHA-256 of the bytes of the file, 64 digits |
+
+Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
+`top`, `hardware`, `variables`; `library`, `graph`; `output`; `ai`.
+
+## Rules
+
+- The project lists every library it uses, including the libraries that its
+  libraries need. The name of a `library` node equals the `name` of the
+  `.nflib` file.
+- A library version satisfies a required version when it is not lower and has
+  the same major number; for major number 0, also the same minor number. A
+  missing third number of the required version is 0.
+- `variables` files apply in the order of the file. The last value of a param
+  wins.
+- The top graph is not listed as `graph`. A graph file is listed once.
+
+### Stages
+
+- Without `stage` nodes, the netlist has one stage with the name of the
+  project, which holds every block.
+- With `stage` nodes, the stages load in the order of the file, the most
+  critical first. The first stage has no `include`. Every other stage has
+  one: it names blocks of the top graph. A block that no `include` names
+  belongs to the first stage. An instance of a graph belongs to one stage
+  with all its contents.
+- A stage name has at most 31 bytes, and is neither `main` nor `vars`, in any
+  case. Stage names differ also when case is ignored, since each names a file
+  on a FAT file system. There are at most 13 stages, the limit of the `inc` queue of
+  the firmware.
+- A block reads outputs of its own stage and of earlier ones, and uses
+  schedules whose source is in its own stage or in an earlier one.
+
+### AI access
+
+- `off` hides a file from AI clients, `read` lets them read it, `edit` lets
+  them change it. Without an `ai` node the level is `off` for every file.
+- The path of a `level` is a file, or a directory, which covers every file
+  below it. The longest path that covers a file gives its level.
+- The access also needs the consent of the user settings of the tool. No
+  level lets an AI client change the `ai` node.
+- `lock` records the content of a file that the user accepted. The level of
+  the file is `off` or `read`. `nfbuild` fails when the file differs.
+
+## Output
+
+`nfbuild <project.nfproj> --out <dir>` writes these files. `<out>` is the
+`dir` of `output`, the place of the files on the device.
+
+| File | Content |
+| - | - |
+| `main.nfnet` | `inc` lines: `/int/defaults.nfnet` if the catalog has it, `<out>/vars.nfnet`, then `<out>/<stage>.nfnet` per stage |
+| `vars.nfnet` | Stage `vars`: one `var` line per param, sorted by name. Written also without params |
+| `<stage>.nfnet` | One stage: `sch`, `per` and `mod` lines |
+| `main.nfman` | [Manifest](nfman.md) |
+
+Every netlist is ASCII, ends lines with a line feed, and separates words by
+one space. Its first line is
+
+```
+# Compiled by nfbuild <version> from <project file>; do not edit
+```
+
+where `<project file>` is the file name without directory. The lines after it:
+
+- `main.nfnet`: the `inc` lines, without blank lines.
+- `vars.nfnet`: with at least one `variables` node, `# Values from <files>,
+  else the default of the declaration`, where `<files>` holds the paths of the
+  `variables` nodes joined by a comma and a space. Then a blank line,
+  `begin vars <format>`, the `var` lines, `end vars`.
+- `<stage>.nfnet`: for each earlier stage whose schedules the stage uses, `#
+  Joins the schedule <name> of stage <stage>`, or `schedules` and the names
+  joined as `a and b` or `a, b and c`, in the order of the top graph. Then,
+  each after a blank line and left out when empty:
+  1. `begin <stage> <format>`
+  2. the `sch` lines, in the order of the top graph
+  3. the `per` lines, sorted by tag
+  4. the `mod` lines of blocks that no schedule runs, sorted by name
+  5. per schedule, `# Schedule <name>, <rate> Hz, in execution order` or,
+     with an unknown rate, `# Schedule <name>, in execution order`; a blank
+     line; the `mod` lines of its blocks in execution order
+  6. `end <stage>`
+
+`<format>` is the `format` of the catalog. A `sch` line is in the stage of the
+source of the schedule, a `per` line in the stage of the block that uses it.
+[Compiled lines](nfgraph.md#compiled-lines) gives the lines, the order of the
+schedules, the execution order, the rates and the annotations.
+
+A `float` word of a netlist is the shortest decimal that rounds to the
+binary32 value, without exponent, and without fraction when it is an integer:
+`10`, `0.8`, `1000000`. A string word that is empty or contains a space is in
+double quotes.
+
+## Errors
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[path error]: Expected suffix <suffix>, found <path>` | E | `top`, `graph`, `hardware` or `variables` names another kind of file |
+| `[path error]: Duplicate file <path>` | E | Two `variables` nodes, or two of `top` and `graph`, name one file |
+| `[library error]: Expected one .nflib file in <path>, found <n>` | E | The directory is no library |
+| `[library error]: Expected library <name>, found <name>` | E | The name differs from the `.nflib` file |
+| `[library error]: Expected version <version>, found <version>` | E | The library does not satisfy the version |
+| `[library error]: Missing library <name>, used by <library>` | E | A library needs one that the project does not list; at the format node of the project |
+| `[stage error]: Invalid stage name <name>` | E | Longer than 31 bytes, `main` or `vars`; also for the name of a project without `stage` nodes |
+| `[stage error]: Duplicate stage <name>` | E | Only case differs, or a stage of `/int` files of the catalog has the name; at `catalog` for `vars`. Two equal names are a `[name error]` |
+| `[stage error]: Expected at most 13 stages, found <n>` | E | Too many stages; at the 14th |
+| `[stage error]: Invalid include in first stage` | E | The first stage has an `include` |
+| `[stage error]: Missing include in stage <name>` | E | A later stage has none |
+| `[stage error]: Unknown block <name>` | E | `include` names no block of the top graph |
+| `[stage error]: Duplicate block <name>` | E | Two `include` nodes, or one twice, name the block |
+| `[stage error]: Invalid read of <reference> in stage <stage>, defined in later stage <stage>` | E | An input reads an output of a later stage; at the `input` |
+| `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in later stage <stage>` | E | At the `arg` |
+| `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of a catalog file names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |
+| `[output error]: Invalid line of <item>, expected at most 509 bytes and 32 words` | E | The line of a block, param, peripheral, schedule, stage or `inc` path exceeds a limit of the loader; at the node of the item, for a path at `dir` |
+| `[output warning]: Missing inc <path> in int/boot.nfnet` | W | The boot file does not load `<out>/main.nfnet`, directly or not; at `dir`. Not reported with a `Missing file` error |
+| `[compile error]: Unsupported stage <name>` | E | `nfbuild` does not compile `stage` nodes yet |
+| `[compile error]: Unsupported lock of <path>` | E | `nfbuild` does not compare locks yet, and fails in place of ignoring them |
+| `[internal error]: Invalid netlist, <finding>` | E | The loader would reject the output, a fault of the compiler; at the format node |
+| `[ai error]: Unknown path <path>` | E | A `level` or `lock` names no input file, and `level` no directory of one |
+| `[ai error]: Invalid lock of <path>, level edit` | E | The level of a locked file is `edit` |
+| `[ai error]: Changed file <path>, differs from lock` | E | The SHA-256 of the file differs |
+
+## Example
+
+`servo-wave.nfproj`:
+
+```kdl
+// NUCLEO-F722ZE test bed: the sine generator of the library wave on servo 1, the accelerometer on servo 2
+nodeflight-project version=1
+name servo_wave
+doc "Servo 1 follows a 1 Hz sine from the library wave, servo 2 the z acceleration of the MPU-6500."
+
+catalog "catalog"
+top "system.nfgraph"
+hardware "servo-wave.nfhw"
+variables "variables.nfvars"
+
+library wave path="lib/nf-wave" version="0.1"
+
+// Stages in the order of their criticality: sensors starts first and keeps running
+// when wave fails to load. A top-level block not named here belongs to the first stage.
+output dir="/ext/nf" {
+    stage sensors
+    stage wave {
+        include gen servo_1
+    }
+}
+```

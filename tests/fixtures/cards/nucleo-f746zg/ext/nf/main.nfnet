@@ -1,0 +1,4 @@
+# Expected content of /ext/nf/main.nfnet on the test card: the defaults,
+# then the bench graph of the first example project
+inc /int/defaults.nfnet
+inc /ext/nf/bench.nfnet

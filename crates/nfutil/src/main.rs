@@ -1,0 +1,106 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! `nfutil`: tools for NodeFlight netlists and project files.
+
+mod catalog;
+mod catalog_import;
+mod check;
+mod cli;
+mod digest;
+mod fmt;
+mod import;
+mod input;
+mod tree;
+
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::Parser;
+use nf_core::Shown;
+
+use cli::{CatalogCommand, Cli, Command};
+
+/// Result of a command that did its work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Success,
+    /// The input has errors or warnings.
+    Findings,
+}
+
+/// Reason why a command did not do its work.
+#[derive(Debug)]
+enum Failure {
+    /// The arguments do not fit the files that they name.
+    Usage(String),
+    /// A path of the command line cannot be read.
+    Input(PathBuf),
+    /// A directory to write into holds something else.
+    Target(String),
+    Output(io::Error),
+    /// A file cannot be replaced.
+    Write(PathBuf, io::Error),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Output(error)
+    }
+}
+
+impl Display for Failure {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Usage(headline) => write!(f, "[usage error]: {headline}"),
+            Self::Target(headline) => write!(f, "[output error]: {headline}"),
+            Self::Input(path) => {
+                let path = path.display().to_string();
+                write!(f, "[io error]: Cannot read {}", Shown(&path))
+            }
+            Self::Write(path, error) => {
+                let path = path.display().to_string();
+                write!(f, "[io error]: Cannot write {}: {error}", Shown(&path))
+            }
+            Self::Output(error) => write!(f, "[io error]: Cannot write output: {error}"),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let command = match Cli::try_parse() {
+        Ok(cli) => cli.command,
+        Err(error) => return cli::report(&error),
+    };
+    let result = match &command {
+        Command::Catalog(CatalogCommand::Import(arguments)) => catalog_import::run(arguments),
+        Command::Check(arguments) => check::run(arguments),
+        Command::Digest(arguments) => digest::run(arguments),
+        Command::Fmt(arguments) => fmt::run(arguments),
+        Command::Import(arguments) => import::run(arguments),
+    };
+    match result {
+        Ok(Status::Success) => ExitCode::SUCCESS,
+        Ok(Status::Findings) => ExitCode::from(1),
+        Err(failure) => {
+            // Without a working stderr, the exit code is all that is left.
+            let _ = writeln!(io::stderr(), "{failure}");
+            ExitCode::from(2)
+        }
+    }
+}

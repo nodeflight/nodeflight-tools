@@ -1,0 +1,3 @@
+# Expected content of /ext/nf/main.nfnet on the test card: the defaults and the sensor setup
+inc /int/defaults.nfnet
+inc /ext/nf/sensors.nfnet

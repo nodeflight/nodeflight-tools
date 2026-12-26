@@ -1,0 +1,68 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Start files and directories of a load.
+
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+
+use nf_core::Position;
+use nf_core::diagnostic::{Diagnostic, Severity};
+use nf_core::netlist::{Directory, PathMap, SourceFile};
+
+use crate::Failure;
+use crate::cli::Map;
+
+/// Reads the file that the command line names, or stdin for `-`.
+pub fn read(path: &Path) -> Result<SourceFile, Diagnostic> {
+    let name = path.display().to_string();
+    let bytes = if is_stdin(path) {
+        let mut bytes = Vec::new();
+        io::stdin().read_to_end(&mut bytes).map(|_| bytes)
+    } else {
+        fs::read(path)
+    };
+    match bytes {
+        Ok(bytes) => Ok(SourceFile { name, bytes }),
+        Err(_) => Err(Diagnostic {
+            position: Position { line: 1, column: 1 },
+            severity: Severity::Error,
+            code: "io error",
+            headline: format!("Cannot read {name}"),
+            path: name,
+        }),
+    }
+}
+
+/// Returns whether `path` stands for stdin.
+pub fn is_stdin(path: &Path) -> bool {
+    path == Path::new("-")
+}
+
+/// Maps the directories of the command line. The last map of a directory
+/// counts.
+pub fn path_map(maps: &[Map]) -> Result<PathMap<'static>, Failure> {
+    let mut result = PathMap::default();
+    for map in maps {
+        // Without this check, every file of the directory would be missing.
+        if !map.local.is_dir() {
+            return Err(Failure::Input(map.local.clone()));
+        }
+        result.insert(map.device.clone(), Directory(map.local.clone()));
+    }
+    Ok(result)
+}

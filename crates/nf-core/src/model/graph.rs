@@ -1,0 +1,550 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Graph, `.nfgraph`.
+
+use std::fmt;
+
+use nf_kdl::Node;
+
+use super::items::named;
+use super::{
+    ArgumentValue, At, GraphReference, Items, Key, Name, Orientation, Place, QuantityText, Real,
+    WireReference,
+};
+use crate::catalog::Bounds;
+use crate::schema::field::{Field, Keyword};
+use crate::schema::types::ParamType;
+use crate::schema::{Build, Model, Schema, View, doc_node, tables};
+
+/// One diagram: interface, blocks, wires and layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Graph {
+    pub doc: Option<String>,
+    /// Schedules of a hardware patch before the ports of a control loop.
+    pub schedules: Items<Schedule>,
+    pub params: Items<Param>,
+    pub inports: Items<Inport>,
+    pub outports: Items<Outport>,
+    /// Blocks, sorted by name.
+    pub blocks: Items<Block>,
+    pub notes: Vec<Note>,
+}
+
+/// Schedule of a graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Schedule {
+    pub node: Place,
+    pub name: At<Name>,
+    pub role: ScheduleRole,
+    pub doc: Option<String>,
+}
+
+/// Role of a [`Schedule`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleRole {
+    /// Schedule of the hardware patch.
+    Definition {
+        /// From 0 to 7.
+        priority: At<u8>,
+    },
+    /// Port of a control loop, which its instances connect.
+    Port,
+}
+
+/// Tunable value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Param {
+    pub node: Place,
+    pub name: At<Name>,
+    pub kind: ParamKind,
+    pub doc: Option<String>,
+}
+
+/// Type of a [`Param`] with the values that depend on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamKind {
+    Float(NumericParam<Real>),
+    Int(NumericParam<i32>),
+    Bool { default: At<bool> },
+}
+
+/// Declaration of a param that is a number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumericParam<T> {
+    pub quantity: At<QuantityText>,
+    /// Value without a variables file.
+    pub default: At<T>,
+    /// `None` for the range of the type.
+    pub limits: Option<Limits<T>>,
+}
+
+/// Inclusive range of a param.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits<T> {
+    pub min: At<T>,
+    pub max: At<T>,
+}
+
+/// Input of a control loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inport {
+    pub node: Place,
+    pub name: At<Name>,
+    pub quantity: Option<At<QuantityText>>,
+    pub position: Point,
+    pub doc: Option<String>,
+}
+
+/// Output of a control loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outport {
+    pub node: Place,
+    pub name: At<Name>,
+    /// Block output that drives the outport.
+    pub from: At<WireReference>,
+    pub position: Point,
+    pub doc: Option<String>,
+}
+
+/// Instance of a module or of a graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub node: Place,
+    pub name: At<Name>,
+    pub kind: BlockKind,
+    /// Arguments other than wires, in the order of the file.
+    pub arguments: Items<Argument>,
+    /// Inputs in the order of the file.
+    pub inputs: Items<Input>,
+    pub position: Point,
+    pub orientation: Orientation,
+    /// `None` leaves the size to the editor.
+    pub size: Option<Size>,
+    pub doc: Option<String>,
+}
+
+/// What a [`Block`] instantiates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockKind {
+    /// Module type of the catalog.
+    Module(At<Name>),
+    Graph {
+        reference: At<GraphReference>,
+        /// Params of the instance that follow params of this graph.
+        bindings: Items<Binding>,
+    },
+}
+
+/// Value of an argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Argument {
+    pub name: Key,
+    /// Its place is the name.
+    pub value: At<ArgumentValue>,
+}
+
+/// Param of an instance that takes its value from a param of the graph that
+/// holds the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub node: Place,
+    /// Param of the instance.
+    pub name: At<Name>,
+    pub from: At<Name>,
+}
+
+/// Input of a block with its source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub node: Place,
+    pub name: At<Name>,
+    pub source: Source,
+}
+
+/// What feeds an [`Input`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Wire {
+        from: At<WireReference>,
+        /// Bends from the source to the input. Without one, the editor
+        /// routes the wire.
+        via: Vec<Point>,
+    },
+    /// Param of the graph.
+    Param(At<Name>),
+}
+
+/// Text in the diagram.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub text: String,
+    pub position: Point,
+}
+
+/// Place in the diagram, in diagram units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Size of a block in diagram units, each at least 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    width: i32,
+    height: i32,
+}
+
+named!(Schedule, Param, Inport, Outport, Block, Binding, Input);
+
+impl super::Named for Argument {
+    fn name(&self) -> &str {
+        self.name.as_str()
+    }
+}
+
+impl Size {
+    /// Checks a size; `None` when a side is less than 1.
+    pub fn new(width: i32, height: i32) -> Option<Self> {
+        (width >= 1 && height >= 1).then_some(Self { width, height })
+    }
+
+    pub fn width(self) -> i32 {
+        self.width
+    }
+
+    pub fn height(self) -> i32 {
+        self.height
+    }
+}
+
+impl NumericParam<Real> {
+    /// Returns the range of the binary32 values.
+    pub fn bounds(&self) -> Bounds<f32> {
+        let limits = self.limits.as_ref();
+        Bounds {
+            min: limits.map(|limits| limits.min.value.get()),
+            max: limits.map(|limits| limits.max.value.get()),
+        }
+    }
+}
+
+impl NumericParam<i32> {
+    /// Returns the range of the values.
+    pub fn bounds(&self) -> Bounds<i32> {
+        let limits = self.limits.as_ref();
+        Bounds {
+            min: limits.map(|limits| limits.min.value),
+            max: limits.map(|limits| limits.max.value),
+        }
+    }
+}
+
+impl fmt::Display for ParamKind {
+    /// Writes the type as in the file.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.param_type().word())
+    }
+}
+
+impl ParamKind {
+    fn param_type(&self) -> ParamType {
+        match self {
+            Self::Float(_) => ParamType::Float,
+            Self::Int(_) => ParamType::Int,
+            Self::Bool { .. } => ParamType::Bool,
+        }
+    }
+
+    fn read(node: &View<'_>) -> Option<Self> {
+        let kind: At<ParamType> = node.property("type")?;
+        Some(match kind.value {
+            ParamType::Float => Self::Float(NumericParam::read(node)?),
+            ParamType::Int => Self::Int(NumericParam::read(node)?),
+            ParamType::Bool => Self::Bool {
+                default: node.property("default")?,
+            },
+        })
+    }
+
+    fn write(&self, node: Node) -> Node {
+        let node = node.with("type", &self.param_type());
+        match self {
+            Self::Float(number) => number.write(node),
+            Self::Int(number) => number.write(node),
+            Self::Bool { default } => node.with("default", &default.value),
+        }
+    }
+}
+
+impl<T> NumericParam<T> {
+    fn read(node: &View<'_>) -> Option<Self>
+    where
+        T: Field,
+    {
+        let limits = match (node.property("min"), node.property("max")) {
+            (Some(min), Some(max)) => Some(Limits { min, max }),
+            _ => None,
+        };
+        Some(Self {
+            quantity: node.property("quantity")?,
+            default: node.property("default")?,
+            limits,
+        })
+    }
+
+    fn write(&self, node: Node) -> Node
+    where
+        T: Field,
+    {
+        let limits = self.limits.as_ref();
+        node.with("quantity", &self.quantity.value)
+            .with("default", &self.default.value)
+            .with_optional("min", limits.map(|limits| &limits.min.value))
+            .with_optional("max", limits.map(|limits| &limits.max.value))
+    }
+}
+
+impl Point {
+    /// Reads the two arguments of a node.
+    fn read(node: &View<'_>) -> Option<Self> {
+        Some(Self {
+            x: node.argument(0)?.value,
+            y: node.argument(1)?.value,
+        })
+    }
+
+    /// Reads the `at` node of a node.
+    fn of(node: &View<'_>) -> Option<Self> {
+        Self::read(&node.child("at")?)
+    }
+
+    fn write(self, name: &str) -> Node {
+        Node::build(name).argument(&self.x).argument(&self.y)
+    }
+}
+
+impl Model for Graph {
+    const SCHEMA: &'static Schema = &tables::GRAPH;
+
+    fn read(file: &View<'_>) -> Option<Self> {
+        let schedule = |node: &View<'_>| {
+            Some(Schedule {
+                node: node.place(),
+                name: node.argument(0)?,
+                role: match node.property("priority") {
+                    Some(priority) => ScheduleRole::Definition { priority },
+                    None => ScheduleRole::Port,
+                },
+                doc: node.doc(),
+            })
+        };
+        let param = |node: &View<'_>| {
+            Some(Param {
+                node: node.place(),
+                name: node.argument(0)?,
+                kind: ParamKind::read(node)?,
+                doc: node.doc(),
+            })
+        };
+        let inport = |node: &View<'_>| {
+            Some(Inport {
+                node: node.place(),
+                name: node.argument(0)?,
+                quantity: node.property("quantity"),
+                position: Point::of(node)?,
+                doc: node.doc(),
+            })
+        };
+        let outport = |node: &View<'_>| {
+            Some(Outport {
+                node: node.place(),
+                name: node.argument(0)?,
+                from: node.property("from")?,
+                position: Point::of(node)?,
+                doc: node.doc(),
+            })
+        };
+        let note = |node: &View<'_>| {
+            Some(Note {
+                text: node.argument(0)?.value,
+                position: Point::of(node)?,
+            })
+        };
+        Some(Self {
+            doc: file.doc(),
+            schedules: Items::new(file.read_all("schedule", schedule)?)?,
+            params: Items::new(file.read_all("param", param)?)?,
+            inports: Items::new(file.read_all("inport", inport)?)?,
+            outports: Items::new(file.read_all("outport", outport)?)?,
+            blocks: Items::new(file.read_all("block", Block::read)?)?,
+            notes: file.read_all("note", note)?,
+        })
+    }
+
+    fn write(&self) -> Vec<Node> {
+        let mut nodes: Vec<Node> = doc_node(&self.doc).into_iter().collect();
+        nodes.extend(self.schedules.iter().map(|schedule| {
+            let priority = match &schedule.role {
+                ScheduleRole::Definition { priority } => Some(&priority.value),
+                ScheduleRole::Port => None,
+            };
+            Node::build("schedule")
+                .argument(&schedule.name.value)
+                .with_optional("priority", priority)
+                .with_doc(&schedule.doc)
+        }));
+        nodes.extend(self.params.iter().map(|param| {
+            let node = Node::build("param").argument(&param.name.value);
+            param.kind.write(node).with_doc(&param.doc)
+        }));
+        nodes.extend(self.inports.iter().map(|port| {
+            let quantity = port.quantity.as_ref().map(|quantity| &quantity.value);
+            Node::build("inport")
+                .argument(&port.name.value)
+                .with_optional("quantity", quantity)
+                .containing([port.position.write("at")])
+                .with_doc(&port.doc)
+        }));
+        nodes.extend(self.outports.iter().map(|port| {
+            Node::build("outport")
+                .argument(&port.name.value)
+                .with("from", &port.from.value)
+                .containing([port.position.write("at")])
+                .with_doc(&port.doc)
+        }));
+        nodes.extend(self.blocks.iter().map(Block::write));
+        nodes.extend(self.notes.iter().map(|note| {
+            Node::build("note")
+                .argument(&note.text)
+                .containing([note.position.write("at")])
+        }));
+        nodes
+    }
+}
+
+impl Block {
+    fn read(node: &View<'_>) -> Option<Self> {
+        let kind = match node.property("module") {
+            Some(module) => BlockKind::Module(module),
+            None => BlockKind::Graph {
+                reference: node.property("graph")?,
+                bindings: Items::new(node.read_all("param", |node| {
+                    Some(Binding {
+                        node: node.place(),
+                        name: node.argument(0)?,
+                        from: node.property("from")?,
+                    })
+                })?)?,
+            },
+        };
+        let arguments = match node.child("arg") {
+            Some(node) => {
+                let keys = node.open_keys().into_iter();
+                let read = |key: &Key| {
+                    Some(Argument {
+                        name: key.clone(),
+                        value: node.property(key.as_str())?,
+                    })
+                };
+                keys.map(read).collect::<Option<_>>()?
+            }
+            None => Vec::new(),
+        };
+        let size = match node.child("size") {
+            Some(node) => {
+                let (width, height) = (node.argument(0)?, node.argument(1)?);
+                Some(Size::new(width.value, height.value)?)
+            }
+            None => None,
+        };
+        let orientation = node.child("at")?.property("orient");
+        Some(Self {
+            node: node.place(),
+            name: node.argument(0)?,
+            kind,
+            arguments: Items::new(arguments)?,
+            inputs: Items::new(node.read_all("input", Input::read)?)?,
+            position: Point::of(node)?,
+            orientation: orientation.map_or(Orientation::default(), |word| word.value),
+            size,
+            doc: node.doc(),
+        })
+    }
+
+    fn write(&self) -> Node {
+        let node = Node::build("block").argument(&self.name.value);
+        let node = match &self.kind {
+            BlockKind::Module(module) => node.with("module", &module.value),
+            BlockKind::Graph {
+                reference,
+                bindings,
+            } => {
+                let bindings = bindings.iter().map(|binding| {
+                    Node::build("param")
+                        .argument(&binding.name.value)
+                        .with("from", &binding.from.value)
+                });
+                node.with("graph", &reference.value).containing(bindings)
+            }
+        };
+        let at = self.position.write("at").with("orient", &self.orientation);
+        let size = self.size.map(|size| {
+            Node::build("size")
+                .argument(&size.width)
+                .argument(&size.height)
+        });
+        let arguments = (!self.arguments.is_empty()).then(|| {
+            let arguments = self.arguments.iter();
+            arguments.fold(Node::build("arg"), |node, argument| {
+                node.with(argument.name.as_str(), &argument.value.value)
+            })
+        });
+        node.containing([at])
+            .containing(size)
+            .with_doc(&self.doc)
+            .containing(arguments)
+            .containing(self.inputs.iter().map(Input::write))
+    }
+}
+
+impl Input {
+    fn read(node: &View<'_>) -> Option<Self> {
+        let source = match node.property("from") {
+            Some(from) => Source::Wire {
+                from,
+                via: node.read_all("via", Point::read)?,
+            },
+            None => Source::Param(node.property("param")?),
+        };
+        Some(Self {
+            node: node.place(),
+            name: node.argument(0)?,
+            source,
+        })
+    }
+
+    fn write(&self) -> Node {
+        let node = Node::build("input").argument(&self.name.value);
+        match &self.source {
+            Source::Wire { from, via } => node
+                .with("from", &from.value)
+                .containing(via.iter().map(|point| point.write("via"))),
+            Source::Param(param) => node.with("param", &param.value),
+        }
+    }
+}

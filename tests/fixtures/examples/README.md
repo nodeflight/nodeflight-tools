@@ -1,0 +1,82 @@
+# Example projects
+
+Example files of the NodeFlight project formats, with the expected compiler
+output. The KDL files keep to the KDL subset that the module description
+format of `nodeflight-fw` defines. Digests, build IDs, commits and file
+hashes in the manifests and catalogs are placeholders.
+
+| Directory | Shows |
+| - | - |
+| `bench/` | The first bench setup of the NUCLEO-F746ZG as a flat project; `build/` is the expected output, equivalent in function to the card `bench.nfnet` of the NUCLEO-F746ZG |
+| `nf-wave/` | Library `wave`: `sine_gen`, and `lowpass1` with its feedback wire routed below the forward path |
+| `bench-lib/` | The bench from the library: two instances, names flattened to `gen/ph`, `lp/err` |
+| `servo-wave/` | NUCLEO-F722ZE: the same `sine_gen` on servo 1; another hardware patch and other variables; two stages (`sensors`, `wave`) |
+| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen`. The modules `sch_sim`, `sim_in` and `sim_out` do not exist yet |
+
+## Files of a project
+
+| File | Content |
+| - | - |
+| `<name>.nfproj` | Catalog, top graph, hardware file, variables files, libraries, local graphs, output stages, AI access |
+| `system.nfgraph` | Top graph: the hardware patch (schedule sources, sensor and actuator blocks) and instances of library graphs |
+| `<name>.nfhw` | `per` lines by slot name |
+| `variables.nfvars` | Values by hierarchical name |
+| `catalog/` | Copy of the firmware side: `catalog.nfcat`, `board.nfboard`, `int/boot.nfnet`, `int/defaults.nfnet`, `units.nfunits`, `modules/*.nfmod`, `hw/*.nfperiph`, `hw/<family>.nfchip`. Only `bench/catalog/catalog.nfcat` is present |
+| `lib/nf-wave/` | The library as a git submodule; in these examples its content is `nf-wave/` |
+| `build/` | Compiler output, not under git in a project repository |
+
+## What to look at
+
+- `bench/system.nfgraph` against `bench/build/bench.nfnet`: arguments by name
+  become positional words; `input ... param=` becomes `@name`; the compiler
+  orders each schedule, places the feedback delay on `lp_err.in_2` and
+  annotates the rate transitions (`#@ feedback`, `#@ rate`, comments outside
+  the digest).
+- `bench/build/vars.nfnet`: values of `variables.nfvars` merged with the
+  declarations of `system.nfgraph` (`tf_scale` has no value there: its default).
+- `servo-wave/` against `bench-lib/`: the library is the same; the project
+  files differ in the hardware patch, the variables and the blocks.
+- `servo-wave/build/wave.nfnet`: a later stage joins the schedules of an
+  earlier one; if it fails to load, `sensors` keeps running.
+- `nf-wave/lowpass1.nfgraph` and `loop-sim/system.nfgraph`: `via` lines
+  route feedback wires right to left below the forward path; `orient=left`
+  turns a block on the feedback path.
+
+## Expected diagnostics
+
+`nfutil check bench/bench.nfproj`:
+
+```
+system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass
+system.nfgraph:69:5: info: [rate info]: lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz
+system.nfgraph:70:5: info: [feedback info]: lp_err.in_2 reads lp.out of the previous run
+```
+
+`nfutil check servo-wave/servo-wave.nfproj`, once the compiler propagates
+ranges, can add:
+
+```
+system.nfgraph:28:5: warning: [range warning]: servo_1.value takes -1 to 1, gen.out spans -200 to 200 by the ranges of gen/amp and gen/offset
+```
+
+## Git and CI in a project repository
+
+```sh
+# CI job
+nfutil fmt --check .
+nfutil check bench.nfproj
+rm -rf build && nfbuild bench.nfproj --out build
+nfutil render system.nfgraph -o system.svg
+
+# The checkout matches the sources listed in the manifest
+sed -n 's/^source "\(.*\)" sha256="\(.*\)"$/\2  \1/p' build/main.nfman | sha256sum -c
+
+# Reproducibility: a second build elsewhere gives identical bytes
+second=$(mktemp -d) && nfbuild bench.nfproj --out "$second" && diff -r build "$second"
+
+# Variables from a script: canonical files allow sed, nfutil vars is safer
+nfutil vars set variables.nfvars lp_gain=20.0
+
+# Semantic diff of a graph between two commits
+git difftool -x 'nfutil diff' HEAD~1 -- system.nfgraph
+```

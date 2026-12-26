@@ -1,0 +1,97 @@
+# Descriptions of nodeflight-fw
+
+`nodeflight-fw` defines the formats `.nfmod`, `.nfunits`, `.nfperiph`,
+`.nfchip` and `.nfboard`; the [index](README.md) names the documents. The
+tools check the files by the rules of the firmware build, and report the
+errors as [diagnostics](common.md#diagnostics) with the texts below.
+
+The tables of [Common rules](common.md#errors-of-every-format) hold for these
+formats as well. A `name` in them is a C identifier, and a `<type>` can also
+be `quantity`, `name template`, `unit`, `storage argument`, `address`, `size`
+or `sectors`.
+
+## Checks
+
+- Every chip of an `.nfchip` file is checked, not only the target. The file is
+  checked against the peripheral types of all `.nfperiph` files, once these
+  have no errors.
+- The names of quantities are checked when a `.nfunits` file is given.
+- An `int` limit or default is in the range of `int32_t`, and a `float` one
+  rounds to a finite binary32 value.
+- The comparison of `.nfboard` with the boot file and with the build of its
+  deployment is left to the firmware build.
+
+## Errors
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[schema error]: Invalid order of <node>, expected before <node>` | E | A node comes after one that it precedes |
+| `[schema error]: Missing text of <item>` | E | A `doc` or a `symbol` is empty or has only spaces |
+| `[catalog error]: Expected one .nfunits file, found <n>` | E | More than one file, without a catalog directory |
+| `[catalog error]: Duplicate <item> <name>, also <path>` | E | Another file describes the module, the peripheral or the chip |
+
+### Modules and units
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[name error]: Invalid unit name <name>, one letter is a variable` | E | A quantity expression cannot name the unit |
+| `[reference error]: Unknown quantity <name>` | E | The units file does not have it |
+| `[quantity error]: Unbound variable <letter>` | E | A variable of an output is in no argument |
+| `[range error]: Invalid range <min> to <max> of <item>` | E | The minimum is above the maximum |
+| `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
+| `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |
+| `[schema error]: Unexpected default on optional <item>` | E | `-` leaves out an optional constant |
+
+### Families and chips
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[reference error]: Unknown <item> <name>` | E | No family, peripheral type, resource kind or resource has the name |
+| `[reference error]: Unknown <item> <name> of <owner>` | E | The kind, type or instance has no such unit, instance or variant |
+| `[name error]: Duplicate <item> <name>` | E | An instance, variant, unit, pin group or memory region is given twice. An instance also has a name other than those of the pin groups |
+| `[range error]: Invalid value <n> of <property>, range <min> to <max>` | E | An `af`, `channel`, `members`, `storage` or `first` is out of range |
+| `[hardware error]: Invalid pin group of <type>, <reason>` | E | The type has other slots than one pin, or named instances |
+| `[hardware error]: Invalid instance of <type>, type has pin group` | E | A pin group and a named instance have the same type |
+| `[hardware error]: Invalid type <type> of <instance>, expected <type>` | E | The variants of an instance have different types |
+| `[hardware error]: Unknown slot <slot> of <type>` | E | An option names no slot of the type |
+| `[hardware error]: Invalid resource <resource> in slot <slot> of <instance>` | E | The resource is of another kind than the slot |
+| `[hardware error]: Conflicting option <resource> of <slot>` | E | A slot has the resource twice, with different properties |
+| `[hardware error]: Missing option of slot <slot> in <instance>` | E | No resource fits the slot |
+| `[hardware error]: Invalid instance <instance>, <n> options, expected at most 255` | E | Limit of the firmware |
+| `[hardware error]: Missing unit of <instance>, expected storage argument <n>` | E | The type numbers its instances by this argument |
+| `[hardware error]: Invalid unit <value> of <instance>, expected int from <n>` | E | The argument is not such a number |
+| `[hardware error]: Invalid units of <kind>, <reason>` | E | The units do not fit the name template, or have more than 65534 members in all |
+| `[hardware error]: Invalid unit "" of <kind> for name with {unit}` | E | The name template needs the name of the unit |
+| `[hardware error]: Missing variant of <instance>` | E | The chip does not select one of the variants |
+| `[hardware error]: Missing variant of <instance> in one of its declarations` | E | Of several declarations each needs `variant` |
+| `[hardware error]: Unexpected variant <variant> of <instance>` | E | The instance has no variants |
+| `[hardware error]: Unknown resource <resource> of <instance> on chip <chip>` | E | The chip lacks the unit of an option; at the option, once per unit |
+| `[hardware error]: Unknown unit <unit> of <type> on chip <chip>` | E | A pin group uses a unit that the chip lacks |
+| `[hardware error]: Invalid resource order of chip <chip>, <resource> before <resource>` | E | The numbers of the resources are not in the order of their names |
+| `[hardware error]: Invalid resource name <resource>, expected at most 15 bytes` | E | Limit of the firmware |
+| `[hardware error]: Invalid resources of chip <chip>, <n> claims, expected at most 65536` | E | Limit of the firmware |
+| `[hardware error]: Unexpected <node> in chip <chip> with memory=host` | E | Such a chip has no `flash` and no `ram` |
+| `[hardware error]: Invalid sectors, <n> bytes in all, expected <n>` | E | The sum of the sectors differs from `size` |
+| `[hardware error]: Invalid region <region>, end <address> above 0x100000000` | E | The region leaves the address space |
+| `[hardware error]: Overlapping regions <region> and <region>` | E | Two memory regions share addresses |
+
+### Boards
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[schema error]: Invalid kind <kind> of disk <disk>, expected <kind>` | E | `int` is the kind of the disk `int` only |
+| `[reference error]: Unknown disk <disk>` | E | An `usb-msc` node names a disk without a `disk` node |
+
+## Compatibility of modules
+
+Two catalogs are compatible for a configuration when every module type that it
+uses has the same arguments and outputs in both, in the same order: name,
+kind, type, direction of a schedule, and whether the argument is optional.
+Documentation, quantities, ranges and defaults do not count, since the
+firmware does not contain them.
+
+| Error | Severity | Condition |
+| - | - | - |
+| `[compatibility error]: Missing module <module>` | E | The other catalog does not have it |
+| `[compatibility error]: Expected <item> as argument <n> of <module>, found <item>` | E | The first argument that differs. `<item>` is `nothing` past the last one |
+| `[compatibility error]: Expected <item> as output <n> of <module>, found <item>` | E | The first output that differs |

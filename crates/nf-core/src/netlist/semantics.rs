@@ -1,0 +1,517 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Checks of a load against the modules and peripherals of a firmware.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use nf_kdl::Span;
+
+use super::Version;
+use super::fault::{Fault, FaultKind};
+use super::instruction::{Instruction, Keyword, bool, float, int};
+use super::parser::{Statement, Word};
+use crate::catalog::{
+    ArgumentKind, Bounds, Catalog, Constant, Direction, Instance, Module, Number, PeripheralFilter,
+    Resource, ValueType,
+};
+
+/// Names that the lines of a load define, with the first definition.
+#[derive(Debug, Default)]
+pub(super) struct Names {
+    pub(super) schedules: BTreeSet<String>,
+    /// With the type; `None` for a parameter whose type is not known.
+    pub(super) vars: BTreeMap<String, Option<ValueType>>,
+}
+
+impl Names {
+    /// Adds the parameter of a `var` line, valid or not.
+    pub(super) fn add_var(&mut self, statement: &Statement) {
+        let [name, rest @ ..] = &statement.arguments[..] else {
+            return;
+        };
+        let value_type = match rest.first().map(|word| word.value.as_str()) {
+            Some("float") => Some(ValueType::Float),
+            Some("int") => Some(ValueType::Int),
+            Some("bool") => Some(ValueType::Bool),
+            _ => None,
+        };
+        let known = self.vars.entry(name.value.clone()).or_insert(value_type);
+        // Of two lines with different types, either may be the mistake.
+        if *known != value_type {
+            *known = None;
+        }
+    }
+}
+
+/// State of a load that depends on the catalog.
+///
+/// A mistake can hide a definition. A name that such a line may have defined
+/// is not reported as unknown.
+#[derive(Debug)]
+pub(super) struct Semantics<'c> {
+    catalog: &'c Catalog,
+    /// Peripherals by tag.
+    peripherals: BTreeMap<String, Peripheral<'c>>,
+    /// Instances with outputs, by name.
+    sources: BTreeMap<String, Source<'c>>,
+    /// Resources of the peripherals that modules use.
+    claimed: BTreeSet<&'c str>,
+    /// Schedules that a module drives.
+    driven: BTreeSet<String>,
+    /// Words of rejected lines, any of which may be a schedule that the line
+    /// was to drive.
+    maybe_driven: BTreeSet<String>,
+    /// Names that a rejected line may have defined.
+    maybe_defined: BTreeSet<(Namespace, String)>,
+    /// Whether a file of the load is not read, which may define any name.
+    is_incomplete: bool,
+    /// Links that the open stage requests.
+    links: Vec<Link>,
+    /// Schedules that the open stage defines.
+    schedules: Vec<(String, Span)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Namespace {
+    Peripheral,
+    Instance,
+    Schedule,
+    Var,
+}
+
+/// Meaning of a peripheral tag.
+#[derive(Debug, Clone)]
+enum Peripheral<'c> {
+    Known {
+        /// Name of the instance in the firmware, such as `uart3`.
+        name: String,
+        instance: &'c Instance,
+        claims: Vec<&'c str>,
+    },
+    /// The line has an error, or the catalog has no peripherals.
+    Unknown,
+}
+
+/// Outputs of an instance.
+#[derive(Debug, Clone, Copy)]
+enum Source<'c> {
+    Known(&'c Module),
+    /// The line has an error that hides the module type.
+    Unknown,
+}
+
+/// Request for an output.
+#[derive(Debug)]
+struct Link {
+    instance: String,
+    output: String,
+    value_type: ValueType,
+    span: Span,
+}
+
+/// Effects of a valid `mod` line.
+#[derive(Default)]
+struct Effects<'c> {
+    claims: Vec<&'c str>,
+    driven: Vec<String>,
+    links: Vec<Link>,
+    /// Constant outside the range of its description. The firmware does not
+    /// know the range and accepts the line.
+    out_of_range: Option<Fault>,
+}
+
+impl<'c> Semantics<'c> {
+    pub(super) fn new(catalog: &'c Catalog) -> Self {
+        Self {
+            catalog,
+            peripherals: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            claimed: BTreeSet::new(),
+            driven: BTreeSet::new(),
+            maybe_driven: BTreeSet::new(),
+            maybe_defined: BTreeSet::new(),
+            is_incomplete: false,
+            links: Vec::new(),
+            schedules: Vec::new(),
+        }
+    }
+
+    /// Checks the version of a `begin` line.
+    pub(super) fn check_version(&self, word: &Word, version: Version) -> Result<(), Fault> {
+        match self.catalog.format_version() {
+            Some(firmware) if !firmware.accepts(version) => {
+                Err(word.fault(|found| FaultKind::UnsupportedVersion { found, firmware }))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Notes that a file of the load is not read.
+    pub(super) fn skip_file(&mut self) {
+        self.is_incomplete = true;
+    }
+
+    /// Checks a line that is valid without the catalog, and applies it.
+    /// `names` holds the definitions of the lines before. Returns the error of
+    /// a line that the loader accepts, if any.
+    pub(super) fn line(
+        &mut self,
+        statement: &Statement,
+        instruction: Instruction<'_>,
+        names: &Names,
+    ) -> Result<Option<Fault>, Fault> {
+        match instruction {
+            Instruction::Per {
+                tag,
+                peripheral,
+                resources,
+            } => {
+                let peripheral = self.peripheral(statement, peripheral, resources)?;
+                self.peripherals.insert(tag.value.clone(), peripheral);
+                Ok(None)
+            }
+            Instruction::Mod {
+                name,
+                module,
+                arguments,
+            } => self.module(statement, name, module, arguments, names),
+            Instruction::Sch { name, .. } => {
+                self.schedules.push((name.value.clone(), name.span));
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Notes what a rejected line may have defined.
+    pub(super) fn rejected(&mut self, statement: &Statement, is_in_stage: bool) {
+        let keyword = statement.keyword().ok();
+        let first = statement.arguments.first().map(|word| word.value.clone());
+        let words = statement.arguments.iter().map(|word| word.value.clone());
+        let mut define = |namespaces: &[Namespace]| {
+            let names = namespaces
+                .iter()
+                .filter_map(|space| Some((*space, first.clone()?)));
+            self.maybe_defined.extend(names);
+        };
+        match keyword {
+            Some(Keyword::Per) if is_in_stage => {
+                if let Some(tag) = first {
+                    self.peripherals.insert(tag, Peripheral::Unknown);
+                }
+            }
+            Some(Keyword::Per) => define(&[Namespace::Peripheral]),
+            Some(Keyword::Sch) => define(&[Namespace::Schedule]),
+            Some(Keyword::Var) => define(&[Namespace::Var]),
+            Some(Keyword::Mod) => {
+                self.maybe_driven.extend(words);
+                let module = statement.arguments.get(1);
+                let source = module.and_then(|word| self.catalog.modules()?.get(&word.value));
+                let source = source.map_or(Source::Unknown, Source::Known);
+                if let Some(name) = first {
+                    self.add_source(name, source);
+                }
+            }
+            Some(Keyword::Inc) => self.skip_file(),
+            Some(Keyword::Begin | Keyword::End) => {}
+            None => {
+                define(&[
+                    Namespace::Peripheral,
+                    Namespace::Instance,
+                    Namespace::Schedule,
+                    Namespace::Var,
+                ]);
+                self.maybe_driven.extend(words);
+            }
+        }
+    }
+
+    /// Checks the links and the schedules of the stage that ends.
+    pub(super) fn end_stage(&mut self, faults: &mut Vec<Fault>) {
+        let links = std::mem::take(&mut self.links);
+        let schedules = std::mem::take(&mut self.schedules);
+        if self.catalog.modules().is_none() {
+            return;
+        }
+        faults.extend(links.iter().filter_map(|link| self.resolve(link).err()));
+        for (name, span) in schedules {
+            if !self.driven.contains(&name) && !self.maybe_driven.contains(&name) {
+                faults.push(Fault {
+                    kind: FaultKind::NoPeriod(name),
+                    span,
+                });
+            }
+        }
+    }
+
+    /// Drops the requests of a stage without an `end` line.
+    pub(super) fn drop_stage(&mut self) {
+        self.links.clear();
+        self.schedules.clear();
+    }
+
+    fn may_exist(&self, space: Namespace, name: &str) -> bool {
+        self.is_incomplete || self.maybe_defined.contains(&(space, name.to_owned()))
+    }
+
+    fn peripheral(
+        &self,
+        statement: &Statement,
+        name: &Word,
+        resources: &[Word],
+    ) -> Result<Peripheral<'c>, Fault> {
+        let Some(hardware) = self.catalog.hardware() else {
+            return Ok(Peripheral::Unknown);
+        };
+        let Some(instance) = hardware.instance(&name.value) else {
+            return Err(name.fault(FaultKind::UnknownPeripheral));
+        };
+        let slots = instance.slots();
+        if slots.len() != resources.len() {
+            return Err(statement.arguments_fault(slots.len() + 2));
+        }
+        let mut claims = Vec::new();
+        for ((_, accepted), word) in slots.zip(resources) {
+            match accepted.iter().find(|r| r.is_named(&word.value)) {
+                Some(Resource::Claimed(resource)) => claims.push(resource.as_str()),
+                Some(Resource::None(_)) => {}
+                None => return Err(word.fault(FaultKind::BadResource)),
+            }
+        }
+        Ok(Peripheral::Known {
+            name: name.value.clone(),
+            instance,
+            claims,
+        })
+    }
+
+    fn module(
+        &mut self,
+        statement: &Statement,
+        name: Option<&Word>,
+        module_type: &Word,
+        arguments: &[Word],
+        names: &Names,
+    ) -> Result<Option<Fault>, Fault> {
+        let Some(modules) = self.catalog.modules() else {
+            return Ok(None);
+        };
+        let Some(module) = modules.get(&module_type.value) else {
+            return Err(module_type.fault(FaultKind::UnknownModule));
+        };
+        if arguments.len() != module.arguments.len() {
+            return Err(statement.arguments_fault(module.arguments.len() + 2));
+        }
+        let effects = self.effects(name, module, arguments, names)?;
+        self.claimed.extend(effects.claims);
+        self.driven.extend(effects.driven);
+        self.links.extend(effects.links);
+        if let Some(name) = name {
+            self.add_source(name.value.clone(), Source::Known(module));
+        }
+        Ok(effects.out_of_range)
+    }
+
+    /// Checks the arguments in the order of the loader, then what the module
+    /// checks when it starts.
+    fn effects(
+        &self,
+        name: Option<&Word>,
+        module: &'c Module,
+        words: &[Word],
+        names: &Names,
+    ) -> Result<Effects<'c>, Fault> {
+        let mut effects = Effects::default();
+        let given = || {
+            let pairs = module.arguments.iter().zip(words);
+            pairs.filter(|(argument, word)| !(argument.kind.is_optional() && word.value == "-"))
+        };
+        for (argument, word) in given() {
+            match &argument.kind {
+                ArgumentKind::Peripheral { accepts, .. } => {
+                    self.claim(word, *accepts, &mut effects.claims)?;
+                }
+                ArgumentKind::Schedule { .. } => {
+                    let is_known = names.schedules.contains(&word.value);
+                    if !is_known && !self.may_exist(Namespace::Schedule, &word.value) {
+                        return Err(word.fault(FaultKind::UnknownSchedule));
+                    }
+                }
+                ArgumentKind::Const(constant) => {
+                    let fault = check_constant(&argument.name, constant, word)?;
+                    effects.out_of_range = effects.out_of_range.or(fault);
+                }
+                ArgumentKind::Link { .. } | ArgumentKind::Text { .. } => {}
+            }
+        }
+        for (argument, word) in given() {
+            if let ArgumentKind::Schedule {
+                direction: Direction::Out,
+                ..
+            } = argument.kind
+            {
+                if self.driven.contains(&word.value) || effects.driven.contains(&word.value) {
+                    return Err(word.fault(FaultKind::ScheduleHasSource));
+                }
+                effects.driven.push(word.value.clone());
+            }
+        }
+        if let Some(name) = name
+            && !module.outputs.is_empty()
+            && self.sources.contains_key(&name.value)
+        {
+            return Err(name.fault(FaultKind::DuplicateSource));
+        }
+        for (argument, word) in given() {
+            if let ArgumentKind::Link { signal, .. } = &argument.kind {
+                let link = self.link(word, signal.value_type(), names)?;
+                effects.links.extend(link);
+            }
+        }
+        Ok(effects)
+    }
+
+    /// Checks the tag of a peripheral argument and adds its resources to
+    /// `claims`, the ones of the line so far.
+    fn claim(
+        &self,
+        tag: &Word,
+        accepts: PeripheralFilter,
+        claims: &mut Vec<&'c str>,
+    ) -> Result<(), Fault> {
+        let (name, instance, resources) = match self.peripherals.get(&tag.value) {
+            Some(Peripheral::Known {
+                name,
+                instance,
+                claims,
+            }) => (name, instance, claims),
+            Some(Peripheral::Unknown) => return Ok(()),
+            None if self.may_exist(Namespace::Peripheral, &tag.value) => return Ok(()),
+            None => return Err(tag.fault(FaultKind::UnknownTag)),
+        };
+        if !accepts.accepts(instance.peripheral_type().interface) {
+            return Err(tag.fault(|_| FaultKind::PeripheralType(name.clone())));
+        }
+        for resource in resources {
+            if self.claimed.contains(resource) || claims.contains(resource) {
+                return Err(tag.fault(|_| FaultKind::ResourceBusy((*resource).to_owned())));
+            }
+            claims.push(resource);
+        }
+        Ok(())
+    }
+
+    /// Checks a link word. Returns the request for an output; a parameter
+    /// resolves at once.
+    fn link(
+        &self,
+        word: &Word,
+        value_type: ValueType,
+        names: &Names,
+    ) -> Result<Option<Link>, Fault> {
+        if let Some(name) = word.value.strip_prefix('@') {
+            return match names.vars.get(name) {
+                Some(Some(found)) if *found != value_type => Err(word.fault(FaultKind::LinkType)),
+                Some(_) => Ok(None),
+                None if self.may_exist(Namespace::Var, name) => Ok(None),
+                None => Err(word.fault(FaultKind::UnknownLink)),
+            };
+        }
+        match word.value.split_once('.') {
+            Some((instance, output)) if !instance.is_empty() && !output.is_empty() => {
+                Ok(Some(Link {
+                    instance: instance.to_owned(),
+                    output: output.to_owned(),
+                    value_type,
+                    span: word.span,
+                }))
+            }
+            _ => Err(word.fault(FaultKind::BadLinkName)),
+        }
+    }
+
+    fn resolve(&self, link: &Link) -> Result<(), Fault> {
+        let fault = |kind: fn(String) -> FaultKind| {
+            Err(Fault {
+                kind: kind(format!("{}.{}", link.instance, link.output)),
+                span: link.span,
+            })
+        };
+        let module = match self.sources.get(&link.instance) {
+            Some(Source::Known(module)) => module,
+            Some(Source::Unknown) => return Ok(()),
+            None if self.may_exist(Namespace::Instance, &link.instance) => return Ok(()),
+            None => return fault(FaultKind::UnknownLink),
+        };
+        match module.outputs.iter().find(|o| o.name == link.output) {
+            Some(output) if output.signal.value_type() == link.value_type => Ok(()),
+            Some(_) => fault(FaultKind::LinkType),
+            None => fault(FaultKind::UnknownLink),
+        }
+    }
+
+    /// Adds an instance. After two lines for a name, only the outputs that
+    /// both have are certain.
+    fn add_source(&mut self, name: String, source: Source<'c>) {
+        // The firmware registers the names of instances with outputs only.
+        if name == "-" || matches!(source, Source::Known(module) if module.outputs.is_empty()) {
+            return;
+        }
+        let is_same = |other: &Source<'_>| match (other, &source) {
+            (Source::Known(a), Source::Known(b)) => a.name == b.name,
+            _ => false,
+        };
+        let known = self.sources.get(&name);
+        let source = if known.is_none_or(is_same) {
+            source
+        } else {
+            Source::Unknown
+        };
+        self.sources.insert(name, source);
+    }
+}
+
+/// Checks a constant. Returns the error of a value outside its range.
+fn check_constant(
+    argument: &str,
+    constant: &Constant,
+    word: &Word,
+) -> Result<Option<Fault>, Fault> {
+    fn within<T: Number>(
+        argument: &str,
+        range: &Bounds<T>,
+        value: T,
+        word: &Word,
+    ) -> Option<Fault> {
+        let fault = || {
+            word.fault(|value| FaultKind::ConstantRange {
+                value,
+                argument: argument.to_owned(),
+                range: range.to_string(),
+            })
+        };
+        (!range.contains(value)).then(fault)
+    }
+    Ok(match constant {
+        Constant::Float { numeric, .. } => within(argument, &numeric.range, float(word)?, word),
+        Constant::Int { numeric, .. } => within(argument, &numeric.range, int(word)?, word),
+        Constant::Bool { .. } => {
+            bool(word)?;
+            None
+        }
+    })
+}

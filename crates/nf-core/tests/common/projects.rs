@@ -1,0 +1,154 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Projects of the fixtures as files in memory.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use nf_core::format::{FileKind, Format};
+use nf_core::model::{
+    Graph, Hardware, Library, LoadedProject, Manifest, Project, SourceFile, Variables,
+};
+
+use nf_core::catalog::Index;
+use nf_core::diagnostic::Diagnostic;
+
+/// Files by project path.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// Suffixes of the formats with a canonical form.
+pub const SUFFIXES: [&str; 7] = [
+    "nfproj", "nflib", "nfgraph", "nfhw", "nfvars", "nfman", "nfcat",
+];
+
+/// Returns the canonical text of the typed model of a file, which has every
+/// value of the model.
+pub fn model_text(file: &SourceFile) -> Result<String, Vec<Diagnostic>> {
+    Ok(match format(file) {
+        Format::Project => Project::parse(file)?.to_text(),
+        Format::Library => Library::parse(file)?.to_text(),
+        Format::Graph => Graph::parse(file)?.to_text(),
+        Format::Hardware => Hardware::parse(file)?.to_text(),
+        Format::Variables => Variables::parse(file)?.to_text(),
+        Format::Manifest => Manifest::parse(file)?.to_text(),
+        Format::Catalog => Index::parse(file)?.to_text(),
+        format => panic!("{format:?} has no model"),
+    })
+}
+
+/// Checks that two files have equal models.
+pub fn assert_same_model(a: &SourceFile, b: &SourceFile) {
+    macro_rules! compare {
+        ($($format:ident => $type:ty),+) => {
+            match format(a) {
+                $(Format::$format => assert_eq!(<$type>::parse(a), <$type>::parse(b)),)+
+                format => panic!("{format:?} has no model"),
+            }
+        };
+    }
+    compare!(
+        Project => Project, Library => Library, Graph => Graph, Hardware => Hardware,
+        Variables => Variables, Manifest => Manifest, Catalog => Index
+    );
+}
+
+/// Returns the format that the suffix of a file gives.
+pub fn format(file: &SourceFile) -> Format {
+    match FileKind::of_path(&file.name) {
+        Some(FileKind::Kdl(format)) => format,
+        kind => panic!("{} is {kind:?}", file.name),
+    }
+}
+
+/// Returns the files of the fixtures in the project formats.
+pub fn sources() -> Vec<SourceFile> {
+    let paths = SUFFIXES.map(super::files).into_iter().flatten();
+    let read = |path: std::path::PathBuf| SourceFile {
+        bytes: fs::read(&path).expect("fixture is readable"),
+        name: path.display().to_string(),
+    };
+    let files: Vec<_> = paths.map(read).collect();
+    assert!(files.len() > 15, "{} files", files.len());
+    files
+}
+
+fn insert(files: &mut Files, directory: &str, path: &Path) {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let name = name.expect("fixture has a name");
+    let bytes = fs::read(path).expect("fixture is readable");
+    files.insert(format!("{directory}{name}"), bytes);
+}
+
+/// Returns the project `name` of the examples, with the library in its place
+/// and a catalog of the firmware for the NUCLEO-F746ZG.
+pub fn project(name: &str) -> Files {
+    let mut files = Files::new();
+    let root = super::root();
+    let mut add = |directory: &str, source: &str| {
+        for entry in fs::read_dir(root.join(source)).expect("directory is readable") {
+            let path = entry.expect("entry is readable").path();
+            if path.is_file() {
+                insert(&mut files, directory, &path);
+            }
+        }
+    };
+    add("", &format!("examples/{name}"));
+    if name != "bench" {
+        add("lib/nf-wave/", "examples/nf-wave");
+    }
+    add("catalog/", "examples/bench/catalog");
+    add("catalog/hw/", "firmware/src/platform/stm32/peripheral");
+    let board = root.join("firmware/deployments/nucleo-f746zg");
+    insert(&mut files, "catalog/", &board.join("board.nfboard"));
+    insert(&mut files, "catalog/int/", &board.join("boot.nfnet"));
+    insert(&mut files, "catalog/int/", &board.join("defaults.nfnet"));
+    let source = root.join("firmware/src");
+    insert(&mut files, "catalog/", &source.join("module/units.nfunits"));
+    insert(
+        &mut files,
+        "catalog/hw/",
+        &source.join("usb/usb_vcp.nfperiph"),
+    );
+    let chip = source.join("platform/stm32f7xx/stm32f7xx.nfchip");
+    insert(&mut files, "catalog/hw/", &chip);
+    for path in super::files("nfmod") {
+        insert(&mut files, "catalog/modules/", &path);
+    }
+    files
+}
+
+/// Loads the project file `name` of `files`.
+pub fn load(files: &Files, name: &str) -> Result<LoadedProject, Vec<String>> {
+    let project = SourceFile {
+        name: name.to_owned(),
+        bytes: files[name].clone(),
+    };
+    LoadedProject::load(project, files).map_err(|errors| texts(&errors))
+}
+
+/// Returns the lines of diagnostics.
+pub fn texts(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostics.iter().map(ToString::to_string).collect()
+}
+
+/// Replaces the first `from` in the file `path`, which must be there.
+pub fn edit(files: &mut Files, path: &str, from: &str, to: &str) {
+    let bytes = files.get_mut(path).expect("file exists");
+    let text = std::str::from_utf8(bytes).expect("file is UTF-8");
+    *bytes = super::descriptions::replace(text, from, to).into_bytes();
+}
