@@ -20,6 +20,7 @@ mod catalog;
 mod catalog_import;
 mod check;
 mod cli;
+mod diff;
 mod digest;
 mod fmt;
 mod import;
@@ -33,6 +34,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use nf_core::Shown;
+use nf_core::diagnostic::Diagnostic;
 
 use cli::{CatalogCommand, Cli, Command};
 
@@ -40,7 +42,7 @@ use cli::{CatalogCommand, Cli, Command};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
     Success,
-    /// The input has errors or warnings.
+    /// The input has errors or warnings, or two versions differ.
     Findings,
 }
 
@@ -51,6 +53,8 @@ enum Failure {
     Usage(String),
     /// A path of the command line cannot be read.
     Input(PathBuf),
+    /// Files to compare have errors: at least one, sorted.
+    Files(Vec<Diagnostic>),
     /// A directory to write into holds something else.
     Target(String),
     Output(io::Error),
@@ -68,6 +72,10 @@ impl Display for Failure {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Usage(headline) => write!(f, "[usage error]: {headline}"),
+            Self::Files(diagnostics) => {
+                let lines: Vec<_> = diagnostics.iter().map(Diagnostic::to_string).collect();
+                f.write_str(&lines.join("\n"))
+            }
             Self::Target(headline) => write!(f, "[output error]: {headline}"),
             Self::Input(path) => {
                 let path = path.display().to_string();
@@ -90,6 +98,7 @@ fn main() -> ExitCode {
     let result = match &command {
         Command::Catalog(CatalogCommand::Import(arguments)) => catalog_import::run(arguments),
         Command::Check(arguments) => check::run(arguments),
+        Command::Diff(arguments) => diff::run(arguments),
         Command::Digest(arguments) => digest::run(arguments),
         Command::Fmt(arguments) => fmt::run(arguments),
         Command::Import(arguments) => import::run(arguments),

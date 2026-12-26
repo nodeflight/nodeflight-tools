@@ -7,6 +7,7 @@ The commands need no device. `fmt`, `import` and `catalog import` write files.
 nfutil check <file.nfnet>... [--map <device directory>=<directory>]... [--catalog <path>]... [--target <target>] [--format text|json]
 nfutil check <project file>... [--format text|json]
 nfutil fmt [--check] <file or directory>...
+nfutil diff [--layout] <old> <new>
 nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<directory>]... <file.nfnet>
 nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
 nfutil catalog import <source> <catalog directory>
@@ -181,6 +182,166 @@ The new content replaces the file in one step, through a temporary file in the
 same directory. The file keeps its permissions, and a symbolic link on the
 command line stays a link. A file that is in canonical form is not written.
 
+## diff
+
+Prints the difference in meaning of two versions of a file, one change per
+line. Without a difference, it prints nothing.
+
+```console
+$ nfutil diff old/lowpass1.nfgraph new/lowpass1.nfgraph
+interface param gain default: 10.0 -> 12.5
+interface param gain range: 0.0 to 500.0 -> 0.0 to 200.0
+interface inport ref: added quantity x
+block err: renamed to diff
+int.in: rate.out -> lim.out
+block lim: added clamp_f(max=1.0, min=-1.0, schedule=loop, in=rate.out)
+layout: also changed
+```
+
+The suffix selects the format, one for both files: `.nfgraph`, `.nfvars`,
+`.nfhw`, `.nflib`, `.nfproj`, `.nfman` or `.nfnet`. Every other suffix is an
+error; `catalog import` reports the modules that differ between two catalogs.
+
+### Lines
+
+A line is `<item>: <change>`:
+
+| Change | Meaning |
+| - | - |
+| `added <new>` | Only the new version has the item |
+| `removed <old>` | Only the old version has the item |
+| `<old> -> <new>` | Both versions have it, with other values |
+| `added`, `removed`, `changed` | As above, without the content: documentation, digests, or an item without a value |
+| `renamed to <name>` | See [Renamed blocks](#renamed-blocks) |
+
+An item that is added or removed gives one line with its values, without its
+documentation and layout.
+
+| Item | Example |
+| - | - |
+| Documentation | `doc: changed`, `block gen doc: added` |
+| Schedule | `schedule fast priority: 4 -> 5` |
+| Param | `param gain default: 10.0 -> 12.5`; also `type`, `quantity`, `range` |
+| Inport, outport | `inport in quantity: x -> length`, `outport out: int.out -> lim.out` |
+| Block | `block gen module: add_f -> sub_f`, `block gen: add_f -> graph wave/sine_gen` |
+| Argument of a block | `block filt arg every: 10 -> 20` |
+| Param of an instance | `block lp param gain: added @lp_gain` |
+| Input of a block | `lp_err.in_1: gen.out -> ref.out`, `lp_rate.in_2: @lp_gain -> lim.out` |
+| Variable | `value lp/gain: 10.0 -> 12.5` |
+| Peripheral | `peripheral uart instance: uart3 -> uart4`, `peripheral uart slot pin_tx: pin_d08 -> pin_c10` |
+| Library file | `version: 0.1.0 -> 0.2.0`, `library math version: 1.0 -> 1.1`, `graph pi path: pi.nfgraph -> sub/pi.nfgraph` |
+| Project file | `top path: a.nfgraph -> b.nfgraph`, `library wave required: 0.1 -> 0.2`, `stage wave block gen: added` |
+| Order | `stages: sensors, wave -> wave, sensors`, `variables paths: a.nfvars, b.nfvars -> b.nfvars, a.nfvars` |
+| AI access | `ai default: read -> off`, `ai level system.nfgraph: added edit`, `ai lock system.nfgraph: changed` |
+| Manifest | `catalog deployment: nucleo-f722ze -> nucleo-f746zg`, `source bench.nfhw: changed` |
+| Line of a netlist | `line: removed mod dt print_f fast tf_us.out 1000` |
+
+- `@<name>` is a param of the graph, as in a netlist. A block is written as
+  `<module>(<argument>=<value>, param <param>=@<param>, <input>=<source>)`.
+- `interface` marks a change that affects the graphs that instantiate this
+  one: a schedule port, param, inport or outport that is added, removed or
+  declared in another way. A graph with a `priority` at a schedule, in either
+  version, is a top graph and has no marker.
+- The lines are sorted by kind, for a graph in the order of the table, then by
+  name. The lines of a block, its arguments and its inputs are together, for a
+  renamed block at its new name.
+
+### What counts
+
+- The order of nodes and properties, comments and formatting do not count,
+  except for the order of `variables` and `stage` nodes, which has a meaning.
+  The order of the schedules of a top graph changes only the order of the
+  lines of the netlist, and is not reported.
+- Numbers are equal when they give the same value: `10`, `10.0` and `1e1`.
+  `0.0` and `-0.0` differ. Quantities are equal when they mean the same:
+  `x*time/time` and `x`.
+- A default that is written out equals one that is left out: `pin_none`, the
+  third number of a required version, the level `off` without an `ai` node.
+- The layout is `at`, `size`, `orient`, `via` and `note`. One line reports it:
+  `layout: also changed`, or `layout: only layout changed` when nothing else
+  differs. `--layout` lists the changes in its place:
+
+  ```
+  layout block gen at: 340 60 -> 340 70
+  layout lp_err.in_2 via: 740 90, 740 150 -> 740 90
+  layout note "Low-pass": added 460 260
+  ```
+
+- Netlists are compared line by line, by their words, without comments and
+  blank lines. The order counts, since it is the order of execution: a line
+  that moved is removed and added. Numbers are compared as they are written.
+  The changes are in the order of the lines.
+
+### Renamed blocks
+
+A name that both versions have is the same block, so two blocks that swap
+their names change both. A block that only the old version has is reported as
+renamed to one that only the new version has when all of these hold:
+
+- Module or graph, arguments and params of the two are equal.
+- Their inputs read the same sources, apart from the names of blocks that are
+  renamed as well.
+- Every input and outport of both versions that reads one of the two reads the
+  other.
+- No other block fits either of them.
+
+Otherwise the block is removed and added. The inputs that read a renamed block
+give no line. Documentation and layout of the block may differ, and are
+reported.
+
+### Projects
+
+Two `.nfproj` files are compared, then the files that both name in the same
+role. The lines of such a file start with its role:
+
+```
+name: bench -> bench_2
+top: block gen module: add_f -> sub_f
+hardware: peripheral bench_tim instance: tim4_ch1 -> tim3_ch1
+variables: value lp_gain: 10.0 -> 12.5
+graph pi: interface param kp default: 1.0 -> 2.0
+library wave: version: 0.1.0 -> 0.1.1
+library wave graph lowpass1: interface param gain range: 0.0 to 500.0 -> 0.0 to 200.0
+```
+
+- `variables` are the values that apply after all files, not those of each
+  file.
+- Graphs and libraries are paired by name. A file that only one project names
+  gives the line of the project file alone.
+- The content of the catalog is not compared.
+- A file that cannot be read is left out, with an info on stderr that does not
+  change the exit code:
+  `[diff info]: Cannot read <path>, <path>: not compared`. With `git difftool`
+  this holds for the files of a project in an earlier commit, since git passes
+  the project file alone; compare two checkouts to include them.
+
+### git
+
+```sh
+git difftool -y -x 'nfutil diff' HEAD~1 -- system.nfgraph
+git difftool -y -x 'echo "# $BASE"; nfutil diff' main -- '*.nfgraph' '*.nfvars' '*.nfhw'
+```
+
+The second command writes the path of each file above its changes. `nfutil`
+does not run git. `/dev/null`, which git passes for a file that is added or
+removed, is a version without content; its format is that of the other file.
+Two times `/dev/null` is no difference. `--dir-diff` is not supported, since it
+passes directories.
+
+### Errors and exit codes
+
+| Exit code | Meaning |
+| - | - |
+| 0 | Same meaning, also when the layout differs |
+| 1 | Different meaning; a documentation text counts |
+| 2 | An error; stdout is empty |
+
+A file with an error of its text or its nodes, or of a single line of a
+netlist, gives the [diagnostics](formats/common.md#diagnostics) on stderr. The
+rules across nodes and lines do not matter, so that a version that `check`
+rejects can be compared with its correction. Files of two formats are a usage
+error.
+
 ## digest
 
 Loads the configuration that starts at the file, and prints the config digest
@@ -338,6 +499,8 @@ change the exit code; `nfutil check` on the project shows what they affect.
 | `[compatibility info]: Invalid previous catalog, not compared` | The old catalog has errors |
 
 ## Exit codes
+
+[`diff`](#errors-and-exit-codes) has its own.
 
 | Exit code | Meaning |
 | - | - |

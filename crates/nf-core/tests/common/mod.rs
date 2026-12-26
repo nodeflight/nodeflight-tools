@@ -28,6 +28,9 @@ pub mod projects;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nf_core::diagnostic::Diagnostic;
+use nf_core::model::SourceFile;
+
 /// Returns the directory of the fixtures.
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
@@ -63,6 +66,15 @@ fn collect(directory: &Path, suffix: &str, paths: &mut Vec<PathBuf>) {
             paths.push(path);
         }
     }
+}
+
+/// Parses the text of a valid file with the reader of its format.
+pub fn read_model<T>(text: &str, parse: fn(&SourceFile) -> Result<T, Vec<Diagnostic>>) -> T {
+    let file = SourceFile {
+        name: "file".to_owned(),
+        bytes: text.as_bytes().to_vec(),
+    };
+    parse(&file).unwrap_or_else(|errors| panic!("{errors:?}\n{text}"))
 }
 
 /// Xorshift generator, so that every run tests the same texts.

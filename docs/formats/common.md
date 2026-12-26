@@ -218,6 +218,8 @@ reported once.
 | 1 | The input has errors, or fails the check of the line above |
 | 2 | Usage error, or an I/O failure other than an input file that cannot be read |
 
+`nfutil diff` uses the [codes of `diff`](../nfutil.md#errors-and-exit-codes).
+
 ### Netlists
 
 Severities, form, order and exit codes hold for `.nfnet` files as well. The

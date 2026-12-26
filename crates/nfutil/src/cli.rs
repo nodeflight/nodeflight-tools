@@ -40,6 +40,8 @@ pub enum Command {
     Catalog(CatalogCommand),
     /// Checks netlists, projects and single project files.
     Check(CheckArgs),
+    /// Prints the difference in meaning of two versions of a file.
+    Diff(DiffArgs),
     /// Prints the digest of a configuration, as the device computes it.
     Digest(DigestArgs),
     /// Rewrites KDL files in their canonical form.
@@ -95,6 +97,19 @@ pub struct CheckArgs {
     /// Form of the diagnostics: text on stderr, or a JSON array on stdout.
     #[arg(long, value_enum, default_value_t = Format::Text, value_name = "FORMAT")]
     pub format: Format,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// Old version; `/dev/null` for a file that is added.
+    #[arg(value_name = "OLD")]
+    pub old: PathBuf,
+    /// New version; `/dev/null` for a file that is removed.
+    #[arg(value_name = "NEW")]
+    pub new: PathBuf,
+    /// Lists the changes of the layout of graphs.
+    #[arg(long)]
+    pub layout: bool,
 }
 
 #[derive(Debug, Args)]

@@ -19,6 +19,7 @@
 pub mod catalog;
 pub mod compile;
 pub mod diagnostic;
+pub mod diff;
 pub mod digest;
 pub mod format;
 pub mod model;
