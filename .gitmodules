@@ -1,0 +1,3 @@
+[submodule "vendor/egui_flowgraph"]
+	path = vendor/egui_flowgraph
+	url = https://github.com/nodeflight/egui_flowgraph.git

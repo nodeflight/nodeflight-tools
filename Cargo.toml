@@ -10,6 +10,8 @@ members = [
     "crates/nflsp",
     "crates/nfutil",
 ]
+# Workspaces of their own, as git submodules.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,6 +30,7 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 clap = { version = "4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 crc32fast = "1.5.0"
+egui_flowgraph_geom = { path = "vendor/egui_flowgraph/crates/egui_flowgraph_geom" }
 fastrand = "2.5.0"
 nf-core = { path = "crates/nf-core" }
 nf-kdl = { path = "crates/nf-kdl" }

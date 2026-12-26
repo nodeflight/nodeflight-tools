@@ -7,6 +7,12 @@ graphical editor, later simulation and analysis. The firmware lives in the
 
 ## Build
 
+`vendor/egui_flowgraph` is a git submodule. Fetch it after a clone:
+
+```sh
+git submodule update --init
+```
+
 Requires Rust 1.95 or later, with the `clippy` and `rustfmt` components for
 the checks.
 
