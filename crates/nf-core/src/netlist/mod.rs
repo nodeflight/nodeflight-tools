@@ -46,7 +46,7 @@ mod write;
 pub use fault::{Fault, FaultKind};
 pub use files::{DeviceDirectory, Directory, Files, PathMap, ReadError, SourceFile};
 pub use instruction::{Instruction, Keyword, Range, VarValue, Version};
-pub use load::{Load, Loaded, LoadedFile, check, load};
+pub use load::{Inspection, Load, Loaded, LoadedFile, check, inspect, load};
 pub use parser::{Comment, Content, Line, Netlist, Statement, Word};
 pub use write::{WriteError, Writer, format_float};
 

@@ -25,6 +25,7 @@ mod form;
 pub(crate) mod tables;
 pub(crate) mod types;
 mod view;
+pub mod vocabulary;
 
 use nf_kdl::{Node, Order, TextForm, Value};
 

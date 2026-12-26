@@ -248,6 +248,62 @@ pub(super) fn infer(draft: &Draft<'_>) -> Vec<Quantity> {
     params.collect()
 }
 
+/// Wires that [`of_inputs`] leaves out before it stops. A project with more
+/// contradictions has no useful quantities.
+const MAX_CONFLICTS: usize = 8;
+
+/// Finds the quantity of each input that reads a number, in the order of the
+/// blocks and their arguments; `None` for one that the wires leave open. A
+/// wire that leaves no assignment does not count.
+pub(super) fn of_inputs<'p>(
+    draft: &Draft<'p>,
+    units: &Units,
+) -> Vec<(BlockId, &'p Argument, Option<Quantity>)> {
+    let mut inputs = Vec::new();
+    for (id, block) in draft.blocks() {
+        for (argument, link) in block.links() {
+            if let ArgumentKind::Link { signal, .. } = &argument.kind
+                && let Some(expected) = signal.quantity()
+            {
+                let expected = Product::new(expected, |letter| Variable::Block(id, letter));
+                let equation = source(draft, link, units).and_then(|(_, found)| {
+                    let mut equation = expected.clone();
+                    equation.multiply(&found, -1).is_ok().then_some(equation)
+                });
+                inputs.push((id, argument, expected, equation));
+            }
+        }
+    }
+    let mut conflicts = Vec::new();
+    let assignment = loop {
+        let mut assignment = Assignment::default();
+        let conflict = inputs.iter().enumerate().position(|(index, input)| {
+            let equation = input.3.clone().filter(|_| !conflicts.contains(&index));
+            equation.is_some_and(|equation| !matches!(assignment.unify(equation), Ok(true)))
+        });
+        // The failed wire may have left a part of its equation.
+        match conflict {
+            None => break assignment,
+            Some(_) if conflicts.len() == MAX_CONFLICTS => break Assignment::default(),
+            Some(index) => conflicts.push(index),
+        }
+    };
+    let solved = |mut product: Product| {
+        let variables: Vec<_> = product.variables().map(|(v, _)| v.clone()).collect();
+        for variable in variables {
+            let value = assignment.solved.get(&variable);
+            if let Some(value) = value {
+                product.substitute(&variable, value).ok()?;
+            }
+        }
+        product.quantity()
+    };
+    let inputs = inputs.into_iter();
+    inputs
+        .map(|(id, argument, expected, _)| (id, argument, solved(expected)))
+        .collect()
+}
+
 /// Checks the quantities of all inputs. Reports the first one that leaves no
 /// assignment.
 pub(super) fn check(project: &LoadedProject, draft: &Draft<'_>, diagnostics: &mut Vec<Diagnostic>) {

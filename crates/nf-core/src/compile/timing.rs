@@ -17,7 +17,7 @@
 //! Rates of the schedules, rate transitions and the inputs that take the delay
 //! of a feedback.
 
-use super::design::{Argument, Block, BlockId, Design, Link, ScheduleId};
+use super::design::{Argument, Block, BlockId, Design, Link, ScheduleId, Slot};
 use super::order::Execution;
 use super::value::Constant;
 use crate::catalog::{ArgumentKind, Constant as ConstantKind, Direction, Quantity};
@@ -119,7 +119,7 @@ impl<'a, 'p> Timing<'a, 'p> {
 
 /// Returns the rate of the schedule that a block drives: the only constant with
 /// the quantity `1/time`.
-fn rate<'p>(block: &Block<'p, Argument<'p>>) -> Option<Constant> {
+pub(super) fn rate<'p, A: Slot<'p>>(block: &Block<'p, A>) -> Option<Constant> {
     let frequency = Quantity::parse("1/time");
     let is_rate = |kind: &ArgumentKind| match kind {
         ArgumentKind::Const(ConstantKind::Float { numeric, .. }) => {
@@ -133,7 +133,10 @@ fn rate<'p>(block: &Block<'p, Argument<'p>>) -> Option<Constant> {
     let slots = block.module.arguments.iter().zip(&block.arguments);
     let mut rates = slots.filter(|(argument, _)| is_rate(&argument.kind));
     match (rates.next(), rates.next()) {
-        (Some((_, Argument::Constant(rate))), None) => Some(*rate),
+        (Some((_, slot)), None) => match slot.value() {
+            Some(Argument::Constant(rate)) => Some(rate),
+            _ => None,
+        },
         _ => None,
     }
 }

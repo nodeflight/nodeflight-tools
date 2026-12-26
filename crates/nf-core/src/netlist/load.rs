@@ -137,7 +137,26 @@ pub fn load(start: SourceFile, map: &PathMap<'_>) -> Load {
 /// them. After a file that is left out, a name that no line defines is not an
 /// error.
 pub fn check(start: SourceFile, map: &PathMap<'_>, catalog: Option<&Catalog>) -> Vec<Diagnostic> {
-    walk(start, map, Unavailable::Skipped, catalog).diagnostics
+    inspect(start, map, catalog).diagnostics
+}
+
+/// Files of a load that may have errors, with what [`check`] finds in them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inspection {
+    /// Files that were read, in the order of the load. A file that is included
+    /// twice is there twice.
+    pub files: Vec<LoadedFile>,
+    /// Sorted for output.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Checks a start file as [`check`] does, and returns the files as well.
+pub fn inspect(start: SourceFile, map: &PathMap<'_>, catalog: Option<&Catalog>) -> Inspection {
+    let walk = walk(start, map, Unavailable::Skipped, catalog);
+    Inspection {
+        files: walk.files,
+        diagnostics: walk.diagnostics,
+    }
 }
 
 /// Meaning of a file that is not available.

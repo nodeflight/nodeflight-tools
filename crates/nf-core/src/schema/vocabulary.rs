@@ -1,0 +1,178 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Vocabulary of the project formats: the nodes, properties and words that a
+//! place of a file can have, for tools that suggest text.
+
+use super::{Arguments, NodeRule, Presence, Properties, PropertyRule, Schema, Type};
+use crate::format::Format;
+
+/// Node that a parent can have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeEntry {
+    pub name: &'static str,
+    /// Whether the parent can have more than one.
+    pub is_repeated: bool,
+    /// Types of the arguments. A node with a list of arguments has the type of
+    /// all of them.
+    pub arguments: Vec<ValueEntry>,
+    pub takes_list: bool,
+}
+
+/// Property that a node can have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertyEntry {
+    pub key: &'static str,
+    pub is_required: bool,
+    pub value: ValueEntry,
+}
+
+/// Type of a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueEntry {
+    /// Name of the type in messages.
+    pub kind: &'static str,
+    /// Words of a keyword; empty for every other type.
+    pub words: Vec<&'static str>,
+    /// Whether the canonical form quotes every string of the type.
+    pub is_quoted: bool,
+}
+
+/// Returns the nodes that the innermost of `parents`, or the file without any,
+/// can have, in canonical order. `parents` holds the names of the nodes around
+/// the place, outermost first.
+///
+/// Empty for an unknown parent, for scenarios and for the formats that
+/// `nodeflight-fw` defines.
+pub fn nodes(format: Format, parents: &[&str]) -> Vec<NodeEntry> {
+    let mut entries: Vec<NodeEntry> = Vec::new();
+    for rule in children(format, parents).unwrap_or_default() {
+        if entries.iter().any(|entry| entry.name == rule.name) {
+            continue;
+        }
+        let (types, takes_list) = match rule.arguments {
+            Arguments::Fixed(types) => (types.to_vec(), false),
+            Arguments::List(kind) => (vec![kind], true),
+        };
+        entries.push(NodeEntry {
+            name: rule.name,
+            is_repeated: rule.is_repeated,
+            arguments: types.into_iter().map(ValueEntry::of).collect(),
+            takes_list,
+        });
+    }
+    entries
+}
+
+/// Returns the properties with a fixed key that the node `name` below `parents`
+/// can have, in canonical order. `value` gives the text of a property that the
+/// node has already: the type of a param selects its properties. Without it,
+/// the properties of every type are there.
+pub fn properties(
+    format: Format,
+    parents: &[&str],
+    name: &str,
+    value: impl Fn(&str) -> Option<String>,
+) -> Vec<PropertyEntry> {
+    let mut entries: Vec<PropertyEntry> = Vec::new();
+    let rules = children(format, parents).unwrap_or_default().iter();
+    for rule in rules.filter(|rule| rule.name == name) {
+        let tables: Vec<&[PropertyRule]> = match rule.properties {
+            Properties::Fixed(rules) | Properties::Open { fixed: rules, .. } => vec![rules],
+            Properties::ByKeyword { key, tables, .. } => {
+                let word = value(key);
+                let selected = tables
+                    .iter()
+                    .filter(|(name, _)| Some(*name) == word.as_deref());
+                let selected: Vec<_> = selected.map(|(_, rules)| *rules).collect();
+                if selected.is_empty() {
+                    tables.iter().map(|(_, rules)| *rules).collect()
+                } else {
+                    selected
+                }
+            }
+        };
+        for property in tables.into_iter().flatten() {
+            if entries.iter().all(|entry| entry.key != property.key) {
+                entries.push(PropertyEntry {
+                    key: property.key,
+                    is_required: property.presence == Presence::Required,
+                    value: ValueEntry::of(property.kind),
+                });
+            }
+        }
+    }
+    entries
+}
+
+impl ValueEntry {
+    fn of(kind: Type) -> Self {
+        Self {
+            kind: kind.name(),
+            words: kind.words().unwrap_or_default(),
+            is_quoted: kind.text_form("a") == nf_kdl::TextForm::Quoted,
+        }
+    }
+}
+
+fn children(format: Format, parents: &[&str]) -> Option<&'static [NodeRule]> {
+    let mut rules = Schema::of(format)?.nodes;
+    for parent in parents {
+        rules = rules.iter().find(|rule| rule.name == *parent)?.children;
+    }
+    Some(rules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{nodes, properties};
+    use crate::format::Format;
+
+    #[test]
+    fn nodes_follow_the_tables() {
+        let names = |format, parents: &[&str]| -> Vec<_> {
+            nodes(format, parents).iter().map(|n| n.name).collect()
+        };
+        assert_eq!(
+            names(Format::Graph, &[]),
+            [
+                "doc", "schedule", "param", "inport", "outport", "block", "note"
+            ]
+        );
+        assert_eq!(names(Format::Graph, &["block", "input"]), ["via"]);
+        assert_eq!(names(Format::Project, &["output", "stage"]), ["include"]);
+        assert!(names(Format::Graph, &["unknown"]).is_empty());
+        assert!(names(Format::Modules, &[]).is_empty());
+        assert!(nodes(Format::Project, &["output", "stage"])[0].takes_list);
+    }
+
+    #[test]
+    fn the_type_of_a_param_selects_its_properties() {
+        let keys = |word: Option<&str>| -> Vec<_> {
+            let value = |_: &str| word.map(str::to_owned);
+            let found = properties(Format::Graph, &[], "param", value);
+            found.iter().map(|p| p.key).collect()
+        };
+        assert_eq!(keys(Some("bool")), ["type", "default"]);
+        let all = ["type", "quantity", "default", "min", "max"];
+        assert_eq!(keys(Some("int")), all);
+        assert_eq!(keys(None), all);
+        let orient = properties(Format::Graph, &["block"], "at", |_| None);
+        assert_eq!(orient[0].value.words, ["right", "left", "up", "down"]);
+        let from = properties(Format::Graph, &["block"], "input", |_| None);
+        assert!(from[0].value.is_quoted && !from[1].value.is_quoted);
+    }
+}

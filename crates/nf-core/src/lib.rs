@@ -26,4 +26,6 @@ pub mod netlist;
 mod reader;
 mod schema;
 
-pub use nf_kdl::{LineIndex, Position, Shown, Span};
+pub use schema::vocabulary;
+
+pub use nf_kdl::{LineIndex, Position, Shown, Span, Utf16Position};

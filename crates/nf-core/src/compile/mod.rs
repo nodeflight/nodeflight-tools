@@ -50,7 +50,7 @@ use crate::catalog::Catalog;
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::{LoadedProject, Name};
 use crate::reader::{COMPILE, INTERNAL, STAGE};
-pub use analysis::{execution_order, param_quantities};
+pub use analysis::{Computed, Placement, computed, execution_order, param_quantities};
 use design::Draft;
 use device::{Definition, Internal, OutputPaths};
 use hardware::Peripherals;
