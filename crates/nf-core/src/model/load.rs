@@ -215,15 +215,16 @@ impl LoadedProject {
         self.inputs.iter().map(digest).collect()
     }
 
-    /// Checks the rules within each file, and those of the library list.
-    /// Returns the sorted diagnostics.
+    /// Checks the rules within each file, those of the library list, and the
+    /// paths and digests of the `ai` node. Returns the sorted diagnostics.
     ///
-    /// These are the rules of the third phase that need neither the catalog
-    /// nor the netlist. [`compile`](crate::compile::compile) checks them
+    /// These are the rules of the third phase that need neither the content
+    /// of the catalog nor the netlist. [`compile`](crate::compile::compile) checks them
     /// together with the others.
     pub fn check(&self) -> Vec<Diagnostic> {
         let mut errors = Vec::new();
         rules::project(&self.project, &mut errors);
+        rules::access(&self.project, &self.inputs, &mut errors);
         rules::graph(&self.top, &mut errors);
         for graph in self.graphs.values() {
             rules::graph(graph, &mut errors);

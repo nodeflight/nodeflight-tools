@@ -289,6 +289,9 @@ projects use.
 Comments, order and layout of the files stay. Numbers get the shortest spelling
 that gives the same binary32 value. The command compiles the project with the new
 files in memory before it writes, and checks that it has exactly the new values.
+A `.nfvars` file with a [`lock`](formats/nfproj.md#ai-access) is not changed: the
+command ends with `[ai error]: Changed file <path>, differs from lock`, also with
+`--dry-run`, and writes no file.
 Each file is replaced as a whole; several files are replaced one after another.
 
 ## vars

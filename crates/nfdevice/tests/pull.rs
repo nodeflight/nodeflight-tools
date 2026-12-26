@@ -19,6 +19,7 @@
 mod common;
 
 use common::{Device, Project};
+use nf_core::digest::Digest;
 
 const HEADER: &str = "nodeflight-vars version=1\n";
 
@@ -214,6 +215,31 @@ fn refuses_another_configuration() {
     project.edit("system.nfgraph", "module=sin_f", "module=sine_f");
     let output = device.run(&["pull", &project.file()]).expect(1);
     assert!(output.err.starts_with("system.nfgraph:"), "{}", output.err);
+}
+
+#[test]
+fn leaves_a_locked_file_as_it_is() {
+    let project = Project::new("pull_lock");
+    let values = project.read("variables.nfvars");
+    let digest = Digest::of(&values);
+    let text = project.read("bench.nfproj")
+        + &format!("ai default=read {{\n    lock \"variables.nfvars\" sha256=\"{digest}\"\n}}\n");
+    project.write("bench.nfproj", &text);
+    let device = Device::running(project.build());
+    device.run(&["vars", "set", "gen_amp=2"]).expect(0);
+    for option in [&[][..], &["--dry-run"]] {
+        let file = project.file();
+        let arguments = [&["pull", &file], option].concat();
+        let output = device.run(&arguments).expect(1);
+        assert!(
+            output
+                .err
+                .contains("[ai error]: Changed file variables.nfvars, differs from lock"),
+            "{}",
+            output.err
+        );
+        assert_eq!(project.read("variables.nfvars"), values);
+    }
 }
 
 #[test]

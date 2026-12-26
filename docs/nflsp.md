@@ -48,6 +48,9 @@ and also publishes findings of files that are not open. A finding disappears
 with the check that no longer reports it. A check that a further change
 overtakes publishes nothing.
 
+A [`lock`](formats/nfproj.md#ai-access) is compared with the text of an open
+document, saved or not.
+
 ### Instances
 
 A name of a graph has its uses in the graph, in the graphs that instantiate it,

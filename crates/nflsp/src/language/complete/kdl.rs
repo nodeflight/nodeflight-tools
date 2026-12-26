@@ -325,6 +325,8 @@ impl Context<'_> {
             (Format::Project, ["ai"], "level" | "lock") if index == 0 => {
                 let own = self.project().into_iter().flat_map(ProjectView::own_files);
                 let directory = path::parent(self.document.path()).unwrap_or("/");
+                // The project file cannot contain its own digest.
+                let own = own.filter(|file| name == "level" || *file != self.document.path());
                 for file in own {
                     let file = path::relative(directory, file);
                     found.add(Form::Quoted, CompletionKind::File, &file, "file");

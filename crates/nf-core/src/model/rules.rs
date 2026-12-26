@@ -16,13 +16,14 @@
 
 //! Rules across the nodes of one file, of the third phase of the checks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use nf_kdl::Shown;
 
 use super::{
-    Access, ArgumentValue, At, BlockKind, File, Graph, Library, Name, NumericParam, Param,
-    ParamKind, Project, Real, Source, WireReference,
+    Access, ArgumentValue, At, BlockKind, Digest, File, Graph, Level, Library, Lock, Name,
+    NumericParam, Param, ParamKind, Project, ProjectPath, Real, Source, SourceFile, WireReference,
 };
 use crate::catalog::{Bounds, Number};
 use crate::diagnostic::Diagnostic;
@@ -51,6 +52,38 @@ pub(super) fn project(file: &File<Project>, errors: &mut Vec<Diagnostic>) {
         if ai.access(&path.value) == Access::Edit {
             let headline = format!("Invalid lock of {}, level edit", path.value);
             errors.push(file.error(path.span, AI, headline));
+        }
+    }
+}
+
+/// Checks the paths of the `ai` node of a project file and the digests of its
+/// locks against the input files of the project.
+pub(super) fn access(
+    file: &File<Project>,
+    inputs: &BTreeMap<ProjectPath, Arc<SourceFile>>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let Some(ai) = &file.content().ai else { return };
+    let mut error = |path: &At<ProjectPath>, headline| {
+        errors.push(file.error(path.span, AI, headline));
+    };
+    for Level { path, .. } in &ai.levels {
+        if !inputs.keys().any(|input| input.is_within(&path.value)) {
+            error(path, format!("Unknown path {}", path.value));
+        }
+    }
+    for Lock { path, sha256 } in &ai.locks {
+        let name = &path.value;
+        match inputs.get(name) {
+            None => error(path, format!("Unknown path {name}")),
+            // The file cannot contain its own digest.
+            Some(_) if *name == file.path() => {
+                error(path, format!("Invalid lock of {name}, project file"));
+            }
+            Some(input) if Digest::of(&input.bytes) != sha256.value => {
+                error(path, format!("Changed file {name}, differs from lock"));
+            }
+            Some(_) => {}
         }
     }
 }

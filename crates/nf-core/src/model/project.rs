@@ -127,17 +127,26 @@ impl Named for Lock {
     }
 }
 
+impl Project {
+    /// Returns the access of AI clients to the file at `path`, which is
+    /// [`Access::Off`] without an `ai` node.
+    ///
+    /// The project file has a level like any other file. No level covers its
+    /// `ai` node.
+    pub fn access(&self, path: &ProjectPath) -> Access {
+        let ai = self.ai.as_ref();
+        ai.map_or(Access::Off, |ai| ai.access(path))
+    }
+}
+
 impl Ai {
-    /// Returns the access to the file at `path`: the level with the longest
+    /// Returns the access to the file at `path`: the level of the innermost
     /// path that covers it, else the default.
     pub fn access(&self, path: &ProjectPath) -> Access {
-        let covers = |level: &&Level| {
-            let rest = path.strip_prefix(level.path.value.as_str());
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-        let covering = self.levels.iter().filter(covers);
-        let longest = covering.max_by_key(|level| level.path.value.len());
-        longest.map_or(self.default, |level| level.access)
+        let levels = self.levels.iter();
+        let covering = levels.filter(|level| path.is_within(&level.path.value));
+        let innermost = covering.max_by_key(|level| level.path.value.depth());
+        innermost.map_or(self.default, |level| level.access)
     }
 }
 

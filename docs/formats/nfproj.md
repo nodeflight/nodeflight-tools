@@ -68,12 +68,30 @@ Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
 
 - `off` hides a file from AI clients, `read` lets them read it, `edit` lets
   them change it. Without an `ai` node the level is `off` for every file.
-- The path of a `level` is a file, or a directory, which covers every file
-  below it. The longest path that covers a file gives its level.
+- The input files of a project are those that
+  [the manifest lists](nfman.md#input-files): the `.nfproj` file, the files that
+  it names, each library with all its graphs, and the catalog. `level` and
+  `lock` name input files only, not a scenario or another file beside them.
+- The path of a `level` is an input file, or a directory that contains one. A
+  directory covers every file below it. The longest path that covers a file
+  gives its level. `..` covers the directory of the `.nfproj` file as well, and
+  `../..` covers `..`; both give way to a path further inside, whatever its
+  length.
 - The access also needs the consent of the user settings of the tool. No
   level lets an AI client change the `ai` node.
-- `lock` records the content of a file that the user accepted. The level of
-  the file is `off` or `read`. `nfbuild` fails when the file differs.
+- `lock` records the content of a file that the user accepted. `nfbuild`
+  fails when the SHA-256 of the file differs. Every byte counts, also of a
+  comment or a line end, so a checkout that converts line ends breaks the lock.
+- The level of a locked file is `off` or `read`, whether it comes from a `level`
+  of the file, from one of a directory, or from `default`.
+- The `.nfproj` file has a level but no lock, since it cannot contain its own
+  digest.
+- The path of a `level` or `lock` has the spelling of the
+  [project path](common.md#paths) of the file, and compares bytewise. Another
+  spelling, such as one in another case, through a symbolic link, or through
+  `..` and the name of the directory of the project, is an unknown path and not
+  a lock without effect. When the project itself names one file by two such
+  paths, they are two input files, each with its own level and lock.
 
 ## Output
 
@@ -146,11 +164,11 @@ double quotes.
 | `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of an `/int` file of the load names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |
 | `[output error]: Invalid line of <item>, expected at most 509 bytes and 32 words` | E | The line of a block, param, peripheral, schedule, stage or `inc` path exceeds a limit of the loader; at the node of the item, for a path at `dir` |
 | `[output warning]: Missing inc <path> in int/boot.nfnet` | W | The boot file does not load `<out>/main.nfnet`, directly or not; at `dir`. Not reported with a `Missing file` error |
-| `[compile error]: Unsupported lock of <path>` | E | `nfbuild` does not compare locks yet, and fails in place of ignoring them |
 | `[internal error]: Invalid netlist, <finding>` | E | The loader would reject the output, a fault of the compiler; at the format node |
-| `[ai error]: Unknown path <path>` | E | A `level` or `lock` names no input file, and `level` no directory of one |
-| `[ai error]: Invalid lock of <path>, level edit` | E | The level of a locked file is `edit` |
-| `[ai error]: Changed file <path>, differs from lock` | E | The SHA-256 of the file differs |
+| `[ai error]: Unknown path <path>` | E | A `level` or `lock` names no input file, and `level` no directory of one; at the path |
+| `[ai error]: Invalid lock of <path>, level edit` | E | The level of a locked file is `edit`, also from a directory or `default`; at the path of the `lock` |
+| `[ai error]: Invalid lock of <path>, project file` | E | The `lock` names the `.nfproj` file; at the path |
+| `[ai error]: Changed file <path>, differs from lock` | E | The SHA-256 of the bytes of the file differs; at the path of the `lock` |
 
 ## Example
 

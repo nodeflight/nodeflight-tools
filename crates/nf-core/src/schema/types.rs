@@ -20,6 +20,7 @@
 //! `parse` check the text.
 
 use std::borrow::Borrow;
+use std::cmp::Reverse;
 use std::fmt;
 use std::ops::Deref;
 
@@ -196,6 +197,37 @@ impl ProjectPath {
     /// Returns the path of `inner` below the directory `self`.
     pub fn join(&self, inner: &InnerPath) -> Self {
         Self(format!("{self}/{inner}"))
+    }
+
+    /// Returns whether the path is `directory` or lies below it.
+    ///
+    /// `..` contains the directory of the project file, and `../..` contains
+    /// `..`. A path that enters the directory of the project file by its name
+    /// lies outside of it here, since the name is not known.
+    pub fn is_within(&self, directory: &Self) -> bool {
+        let (parents, inner) = self.split();
+        let (directory_parents, directory) = directory.split();
+        if directory.is_empty() {
+            return parents <= directory_parents;
+        }
+        let rest = inner.strip_prefix(directory);
+        parents == directory_parents
+            && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+
+    /// Returns the rank among the directories that contain one file: the
+    /// innermost has the greatest.
+    pub(crate) fn depth(&self) -> impl Ord + use<> {
+        let (parents, inner) = self.split();
+        (Reverse(parents), inner.len())
+    }
+
+    /// Returns the number of leading `..` components and the path after them.
+    fn split(&self) -> (usize, &str) {
+        let components = self.0.split('/');
+        let parents = components.take_while(|c| *c == "..").count();
+        let inner = self.0.get(3 * parents..).unwrap_or_default();
+        (parents, inner)
     }
 }
 

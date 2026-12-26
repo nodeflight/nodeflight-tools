@@ -263,6 +263,10 @@ fn project_files_suggest_names_of_the_project() {
         &more("ai default=|"),
         &["off", "read", "edit"],
     );
+    let files = ["a.nfvars", "b.nfvars", "flat.nfhw", "top.nfgraph"];
+    assert_labels(&memory, path, end, &more("ai { lock |"), &files);
+    let files = [&files[..], &["flat.nfproj"]].concat();
+    assert_labels(&memory, path, end, &more("ai { level |"), &files);
     let stage = more("output dir=\"/ext/nf\" { stage a { include clock |");
     let blocks = ["time", "scaled", "view", "port", "const"];
     assert_labels(&memory, path, end, &stage, &blocks);

@@ -55,7 +55,7 @@ mod write;
 use crate::catalog::Catalog;
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::LoadedProject;
-use crate::reader::{COMPILE, INTERNAL, NAME};
+use crate::reader::{INTERNAL, NAME};
 pub use analysis::{
     Computed, Instance, Placement, Transfer, computed, execution_order, param_quantities,
 };
@@ -94,8 +94,8 @@ pub struct OutputFile {
 /// Compiles a project, or returns its diagnostics, of which at least one is an
 /// error. Both lists are sorted for output.
 ///
-/// Checks every rule of the third phase. Locks are errors, since they are not
-/// compared.
+/// Checks every rule of the third phase, the locks of the project file
+/// included.
 pub fn compile(project: &LoadedProject) -> Result<Compiled, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let files = output(project, &mut diagnostics);
@@ -119,7 +119,6 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let paths = paths(project, &stages);
 
     diagnostics.extend(project.check());
-    unsupported(project, diagnostics);
     let resolution = Resolution::read(project, diagnostics);
     let internal = &resolution.internal;
     internal.check(project, &paths, &catalog, diagnostics);
@@ -298,15 +297,6 @@ fn paths(project: &LoadedProject, stages: &Stages<'_>) -> OutputPaths {
     let names = ["main", "vars"].into_iter().chain(stages);
     let paths = names.map(|name| format!("{directory}/{name}.nfnet"));
     OutputPaths(paths.collect())
-}
-
-/// Reports the nodes of the project file that the compiler does not support.
-fn unsupported(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
-    let file = project.project();
-    for lock in file.content().ai.iter().flat_map(|ai| &ai.locks) {
-        let headline = format!("Unsupported lock of {}", lock.path.value);
-        diagnostics.push(file.error(lock.path.span, COMPILE, headline));
-    }
 }
 
 /// Builds the error of output that the compiler must not write. It is a

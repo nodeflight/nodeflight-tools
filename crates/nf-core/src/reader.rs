@@ -51,7 +51,6 @@ pub(crate) const ARGUMENT: &str = "argument error";
 pub(crate) const TYPE: &str = "type error";
 pub(crate) const QUANTITY: &str = "quantity error";
 pub(crate) const OUTPUT: &str = "output error";
-pub(crate) const COMPILE: &str = "compile error";
 pub(crate) const INTERNAL: &str = "internal error";
 
 /// Version of every format that the readers know.

@@ -26,6 +26,7 @@ use std::process::Command;
 
 use common::projects::{edit, project};
 use nf_core::compile::VERSION;
+use nf_core::digest::Digest;
 
 const FILES: [&str; 4] = ["bench.nfnet", "main.nfman", "main.nfnet", "vars.nfnet"];
 
@@ -132,6 +133,31 @@ fn an_error_writes_nothing() {
     fs::create_dir(root.join("empty")).expect("directory is made");
     assert_eq!(run(&root, &["bench.nfproj", "--out", "empty"]), expected);
     assert!(read_all(&root.join("empty")).is_empty());
+}
+
+#[test]
+fn a_file_that_differs_from_its_lock_fails_the_build() {
+    let root = scratch("build-lock");
+    write_project(&root, "", "");
+    let graph = root.join("system.nfgraph");
+    let mut bytes = fs::read(&graph).expect("file is readable");
+    let project = root.join("bench.nfproj");
+    let mut source = fs::read_to_string(&project).expect("file is readable");
+    let line = source.lines().count() + 2;
+    let digest = Digest::of(&bytes);
+    source += &format!("ai default=read {{\n    lock \"system.nfgraph\" sha256=\"{digest}\"\n}}\n");
+    fs::write(&project, source).expect("file is written");
+    let arguments = ["bench.nfproj", "--out", "build"];
+    assert_eq!(run(&root, &arguments).0, Some(0));
+    fs::remove_dir_all(root.join("build")).expect("directory is removed");
+
+    bytes.extend(b"// Comment\n");
+    fs::write(&graph, bytes).expect("file is written");
+    let error = format!(
+        "bench.nfproj:{line}:10: error: [ai error]: Changed file system.nfgraph, differs from lock\n"
+    );
+    assert_eq!(run(&root, &arguments), (Some(1), String::new(), error));
+    assert!(!root.join("build").exists());
 }
 
 #[test]

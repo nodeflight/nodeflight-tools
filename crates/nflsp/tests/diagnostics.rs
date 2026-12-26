@@ -22,6 +22,7 @@ use common::core::projects::texts;
 use common::{add, example, firmware, flat, opened, snapshot, text, tree};
 use nf_core::compile::compile;
 use nf_core::diagnostic::Diagnostic;
+use nf_core::digest::Digest;
 use nf_core::netlist::SourceFile;
 use nflsp::language::catalog::CatalogSource;
 use nflsp::language::diagnostics::check;
@@ -112,6 +113,29 @@ fn findings_are_at_the_file_with_the_mistake() {
     assert!(findings(&fixed).is_empty());
     // The text of the editor counts until the document is closed.
     assert_eq!(findings(&fixed.without("/w/flat.nfhw")), found);
+}
+
+#[test]
+fn a_lock_covers_the_text_of_an_open_document() {
+    let mut memory = flat();
+    let lock = Digest::of(&memory["/w/a.nfvars"]);
+    let project = text(&memory, "/w/flat.nfproj")
+        + &format!("ai default=read {{\n    lock \"a.nfvars\" sha256=\"{lock}\"\n}}\n");
+    memory.insert("/w/flat.nfproj".to_owned(), project.into_bytes());
+    let values = text(&memory, "/w/a.nfvars");
+    let state = snapshot(&memory).with_texts([("/w/a.nfvars", values.clone())]);
+    assert!(findings(&state).is_empty());
+
+    let changed = format!("{values}// Comment\n");
+    let state = state.with_texts([("/w/a.nfvars", changed.clone())]);
+    let expected = "/w/flat.nfproj: \"a.nfvars\": Changed file a.nfvars, differs from lock";
+    assert_eq!(findings(&state), [expected]);
+
+    // The other way round, the document has the accepted text.
+    memory.insert("/w/a.nfvars".to_owned(), changed.into_bytes());
+    let state = snapshot(&memory).with_texts([("/w/a.nfvars", values)]);
+    assert!(findings(&state).is_empty());
+    assert_eq!(findings(&state.without("/w/a.nfvars")).len(), 0);
 }
 
 #[test]

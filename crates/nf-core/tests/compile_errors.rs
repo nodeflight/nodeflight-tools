@@ -23,7 +23,6 @@ use common::projects::texts;
 
 const GRAPH: &str = "top.nfgraph";
 const HARDWARE: &str = "flat.nfhw";
-const PROJECT: &str = "flat.nfproj";
 const BOOT: &str = "catalog/int/boot.nfnet";
 const DEFAULTS: &str = "catalog/int/defaults.nfnet";
 
@@ -50,18 +49,6 @@ fn notices(cases: &[(&[Edit<'_>], &[&str])]) {
 #[test]
 fn the_project_has_no_diagnostics() {
     assert_eq!(report(&files()), (true, Vec::new()));
-}
-
-#[test]
-fn unsupported_items_have_one_error_each() {
-    errors(&[(
-        &[(
-            PROJECT,
-            "dir=\"/ext/nf\"",
-            "dir=\"/ext/nf\"\nai default=read {\n lock \"a.nfvars\" sha256=\"0000000000000000000000000000000000000000000000000000000000000000\"\n}",
-        )],
-        &["flat.nfproj:10:7: error: [compile error]: Unsupported lock of a.nfvars"],
-    )]);
 }
 
 #[test]

@@ -297,4 +297,17 @@ fn check_compiles_a_project() {
         err,
         "system.nfgraph:81:16: error: [reference error]: Unknown parameter gain\n"
     );
+
+    // A lock is compared, and has its error beside the others.
+    let source = fs::read_to_string(&project).expect("file is readable");
+    let line = source.lines().count() + 2;
+    let digest = "0".repeat(64);
+    let node = format!("ai default=read {{\n    lock \"bench.nfhw\" sha256=\"{digest}\"\n}}\n");
+    fs::write(&project, source + &node).expect("file is written");
+    let (code, _, found) = run(&["check", &project], "");
+    assert_eq!(code, Some(1));
+    let lock = format!(
+        "bench.nfproj:{line}:10: error: [ai error]: Changed file bench.nfhw, differs from lock\n"
+    );
+    assert_eq!(found, lock + &err);
 }

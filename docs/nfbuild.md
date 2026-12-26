@@ -40,10 +40,11 @@ error, so output never mixes with files of an earlier build:
 rm -rf build && nfbuild bench.nfproj --out build
 ```
 
-An error of the project writes nothing. When writing fails, the program removes
-the files that it wrote, and the directory if it created it. The manifest is
-the last file: a directory without it, such as after a loss of power, holds no
-complete output.
+An error of the project writes nothing. An input file that differs from its
+[`lock`](formats/nfproj.md#ai-access) is such an error. When writing fails, the
+program removes the files that it wrote, and the directory if it created it. The
+manifest is the last file: a directory without it, such as after a loss of
+power, holds no complete output.
 
 Before writing, the compiler checks the netlists together with the `/int` files
 of the catalog, as the loader of the firmware does. A finding is an
@@ -76,8 +77,6 @@ same ones without writing output.
   modules that the board does not have. The `graph` nodes of the project are all
   checked against the catalog.
 - A graph has at most 10000 blocks, counted with those of its instances.
-- `lock` nodes of AI access are errors, `Unsupported lock`. The paths of
-  `level` nodes are not checked.
 - One quantity error is reported per run.
 - Two peripherals with the same instance are found by their resources only: an
   instance without pins and DMA streams, such as `usb_vcp`, may have two tags.
