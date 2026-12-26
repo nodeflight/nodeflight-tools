@@ -19,6 +19,7 @@
 use std::fmt;
 
 use super::module::{ArgumentKind, Direction, Module, Modules, PeripheralFilter, ValueType};
+use super::quantity::Quantity;
 use crate::diagnostic::{self, Diagnostic};
 use crate::reader::{Location, diagnostic};
 
@@ -70,6 +71,63 @@ impl Modules {
         diagnostic::sort(&mut errors);
         errors
     }
+
+    /// Checks that the module types `names` of these modules measure their
+    /// arguments and outputs in the same quantities as those of `found`: a
+    /// module that takes milliseconds in place of seconds has the same
+    /// interface and another function.
+    ///
+    /// Compares the items with the same name; [`check_compatible`] reports the
+    /// others. The diagnostics are at the descriptions of these modules, sorted
+    /// for output.
+    ///
+    /// [`check_compatible`]: Self::check_compatible
+    pub fn check_quantities<'n>(
+        &self,
+        found: &Self,
+        names: impl IntoIterator<Item = &'n str>,
+    ) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
+        for name in names {
+            let (Some(expected), Some(found)) = (self.get(name), found.get(name)) else {
+                continue;
+            };
+            let found = quantities_of(found);
+            for ((kind, item), quantity, place) in quantities_of(expected) {
+                let same = |(key, ..): &&(_, &Quantity, _)| *key == (kind, item);
+                if let Some((_, other, _)) = found.iter().find(same)
+                    && *other != quantity
+                {
+                    let headline = format!(
+                        "Expected quantity {quantity} of {kind} {item} of {name}, found {other}"
+                    );
+                    errors.push(diagnostic(place, CODE, headline));
+                }
+            }
+        }
+        diagnostic::sort(&mut errors);
+        errors
+    }
+}
+
+/// Returns kind and name, quantity and place of every argument and output that
+/// has a quantity.
+fn quantities_of(module: &Module) -> Vec<((&str, &str), &Quantity, &Location)> {
+    let arguments = module.arguments.iter().filter_map(|argument| {
+        let quantity = match &argument.kind {
+            ArgumentKind::Link { signal, .. } => signal.quantity(),
+            ArgumentKind::Const(constant) => constant.quantity(),
+            _ => None,
+        };
+        let key = ("argument", argument.name.as_str());
+        Some((key, quantity?, &argument.location))
+    });
+    let outputs = module.outputs.iter().filter_map(|output| {
+        let quantity = output.signal.quantity()?;
+        let key = ("output", output.name.as_str());
+        Some((key, quantity, &output.location))
+    });
+    arguments.chain(outputs).collect()
 }
 
 fn compare(expected: &Module, found: &Module, errors: &mut Vec<Diagnostic>) {

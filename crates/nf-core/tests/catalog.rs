@@ -614,6 +614,24 @@ fn compatibility_counts_what_a_firmware_contains() {
 }
 
 #[test]
+fn quantities_are_compared_by_name() {
+    let own = modules(MODULES);
+    let compare = |from: &str, to: &str| {
+        let found = modules(&replace(MODULES, from, to));
+        texts(&own.check_quantities(&found, ["m", "other"]))
+    };
+    for (from, to) in [("min=-1 max=1", ""), ("arg a kind", "arg z kind")] {
+        assert_eq!(compare(from, to), [""; 0], "{from} => {to}");
+    }
+    assert_eq!(
+        compare("x/time", "x"),
+        [
+            "m.nfmod:10:9: error: [compatibility error]: Expected quantity x/time of argument a of m, found x"
+        ]
+    );
+}
+
+#[test]
 fn compatibility_counts_the_modules_of_a_netlist() {
     let own = modules(&(MODULES.to_owned() + "module n {\n    doc \"N.\"\n}\n"));
     let found = modules(MODULES);
