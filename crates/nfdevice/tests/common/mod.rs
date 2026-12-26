@@ -14,10 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Simulated device that loads its netlists, and builds of the example bench.
+//! Simulated device that loads its netlists, and builds of the examples.
 
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
+
+#[path = "../../../nf-core/tests/common/mod.rs"]
+pub mod core;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
@@ -32,7 +35,7 @@ use nf_core::catalog::{Catalog, Descriptions};
 use nf_core::compile::compile;
 use nf_core::diagnostic::Severity;
 use nf_core::digest::Digest;
-use nf_core::model::LoadedProject;
+use nf_core::model::{self, LoadedProject, Manifest};
 use nf_core::netlist::{
     DeviceDirectory, Files, Instruction, Load, Netlist, PathMap, ReadError, SourceFile, VarValue,
     inspect, load,
@@ -47,8 +50,6 @@ use nfdevice::{ConnectError, Connector};
 /// Files with their paths on the device.
 pub type Held = Vec<(String, Vec<u8>)>;
 
-/// Build ID of the catalog of the bench.
-pub const BUILD_ID: &str = "929f1424f160d7439436326bf8e1a77061602b50";
 /// Files of a build of the bench, in the order of the renames.
 pub const FINAL: [&str; 4] = [
     "/ext/nf/main.nfman",
@@ -82,20 +83,39 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// Copy of the project of the bench, with its catalog and its build.
+/// Copy of the project of an example, with its catalog and its build.
 pub struct Project {
     pub root: PathBuf,
+    /// Name of the project file.
+    file: &'static str,
 }
 
 impl Project {
     pub fn new(name: &str) -> Self {
         let root = scratch(name);
         copy(&bench(), &root);
-        Self { root }
+        Self {
+            root,
+            file: "bench.nfproj",
+        }
+    }
+
+    /// Writes the files of a project and builds it.
+    pub fn of(name: &str, file: &'static str, files: &core::projects::Files) -> Self {
+        let root = scratch(name);
+        for (path, bytes) in files {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        fs::create_dir_all(root.join("build")).unwrap();
+        let project = Self { root, file };
+        project.build();
+        project
     }
 
     pub fn file(&self) -> String {
-        self.path("bench.nfproj")
+        self.path(self.file)
     }
 
     pub fn out(&self) -> String {
@@ -124,7 +144,7 @@ impl Project {
 
     /// Compiles the project into its directory `build`, as `nfbuild` does.
     pub fn build(&self) -> &Self {
-        let project = LoadedProject::open(&self.root.join("bench.nfproj"));
+        let project = LoadedProject::open(&self.root.join(self.file));
         let compiled = compile(&project.expect("project loads")).expect("project compiles");
         for file in &compiled.files {
             fs::write(self.root.join("build").join(&file.name), &file.bytes).unwrap();
@@ -132,13 +152,24 @@ impl Project {
         self
     }
 
-    /// Returns the files of the build by their paths on the device.
+    /// Returns the files of the build by their paths on the device, in the
+    /// order of the renames.
     pub fn built(&self) -> Held {
+        let name = "main.nfman".to_owned();
+        let bytes = fs::read(self.root.join("build").join(&name)).unwrap();
+        let manifest = Manifest::parse(&model::SourceFile { name, bytes }).unwrap();
+        let mut paths: Vec<String> = manifest.files.iter().map(|f| f.path.to_string()).collect();
+        paths.sort_by_key(|path| path.ends_with("/main.nfnet"));
+        paths.insert(0, "/ext/nf/main.nfman".to_owned());
         let content = |path: &str| {
             let name = path.rsplit('/').next().unwrap();
             fs::read(self.root.join("build").join(name)).unwrap()
         };
-        FINAL.map(|path| (path.to_owned(), content(path))).to_vec()
+        let files = paths.into_iter().map(|path| {
+            let bytes = content(&path);
+            (path, bytes)
+        });
+        files.collect()
     }
 }
 
@@ -202,9 +233,13 @@ impl Device {
         }
         let units = fs::read(catalog.join("units.nfunits")).unwrap();
         internal = internal.with_file("modules/units.nfunits", &units);
-        let id: Vec<u8> = (0..BUILD_ID.len() / 2)
-            .map(|at| u8::from_str_radix(&BUILD_ID[2 * at..2 * at + 2], 16).unwrap())
+        let index = fs::read_to_string(catalog.join("catalog.nfcat")).unwrap();
+        let after = |text: &str| index.split_once(text).unwrap().1;
+        let build_id = after("build-id=\"").split('"').next().unwrap();
+        let id: Vec<u8> = (0..build_id.len() / 2)
+            .map(|at| u8::from_str_radix(&build_id[2 * at..2 * at + 2], 16).unwrap())
             .collect();
+        let target = after("\ntarget ").lines().next().unwrap();
         let simulator = Simulator::new(Setup {
             port,
             max_packet: 512,
@@ -214,7 +249,7 @@ impl Device {
                 hash: [0xab; 20],
                 modified: false,
             }),
-            target: "nodeflight-stm32f746xg".to_owned(),
+            target: format!("nodeflight-{target}"),
             volumes: vec![internal, Volume::writable("ext")],
             ..Setup::default()
         });

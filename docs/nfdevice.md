@@ -175,6 +175,10 @@ origin: system.nfgraph block=fast_src
 log: loader: /ext/nf/bench.nfnet:12: Cannot start timer
 ```
 
+The origin of a block in a library graph has the library and the instance, such
+as `nf-wave/sine_gen.nfgraph block=sin instance=gen`. The
+stages before the one that stops keep running.
+
 ### Interruption
 
 No file has incomplete content under its final name at any time. The device
@@ -268,6 +272,19 @@ A value goes into the last variables file that has the parameter, whose value is
 the one that counts. A parameter that no file has, and that had its default until
 now, is added to the last variables file of the project. A project without a
 variables file is an error.
+
+The parameter of an [instance](formats/nfgraph.md) has its hierarchical name on
+the device and in the variables files:
+
+```console
+$ nfdevice --port <port> vars set gen/amp=0.25
+gen/amp: 1 -> 0.25
+$ nfdevice --port <port> pull bench-lib.nfproj
+variables.nfvars: gen/amp 1 -> 0.25
+```
+
+A value never goes into the `default` of a graph, which other instances and
+projects use.
 
 Comments, order and layout of the files stay. Numbers get the shortest spelling
 that gives the same binary32 value. The command compiles the project with the new
