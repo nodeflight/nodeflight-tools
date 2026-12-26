@@ -451,9 +451,8 @@ fn wires_avoid_blocks_beside_distant_nodes() {
     }
 }
 
-/// From 101 bends of a wire on, the other wires have simple shapes.
 #[test]
-fn wires_with_many_bends_are_drawn() {
+fn wires_avoid_blocks_beside_wires_with_many_bends() {
     let world = World::new();
     let way = |bends: usize| {
         let via: String = (0..bends)
@@ -467,9 +466,9 @@ block e module=sin_f {{ at 2000 1600; input in from=\"d.out\" {{ {via} }}; }}"
         assert_eq!(svg.matches("<polygon").count(), 2, "{svg}");
         wire_to(&svg, "396.1,20").to_owned()
     };
-    assert!(is_around_the_wall(&way(100)));
-    assert_eq!(way(100), way(2));
-    // The simpler search passes the wall on its other side.
-    assert_ne!(way(101), way(100));
-    assert_eq!(way(5000), way(101));
+    let route = way(2);
+    assert!(is_around_the_wall(&route));
+    for bends in [100, 101, 5000] {
+        assert_eq!(way(bends), route);
+    }
 }

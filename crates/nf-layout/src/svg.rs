@@ -20,8 +20,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui_flowgraph_geom::{
-    self as geom, Anchor, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Route, Router, Scene,
-    Side, SimpleRouter, SvgElements, SvgStyle, TextAlign, Vec2, WireOf, escape_xml, svg_port_names,
+    self as geom, Anchor, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Scene, Side,
+    SvgElements, SvgStyle, TextAlign, Vec2, WireOf, escape_xml, svg_port_names,
 };
 use nf_core::model::{Block, BlockKind, Named, Source};
 
@@ -62,14 +62,6 @@ const RATE: Vec2 = Vec2::new(5.0, 5.0);
 const SAMPLE: Vec2 = Vec2::new(18.0, 12.0);
 const ROW: f32 = 18.0;
 
-/// Largest number of bends of a wire for the search of [`MazeRouter`]. With more,
-/// all automatic wires have the shapes of [`SimpleRouter`].
-///
-/// The search for a wire has a grid with lines through the corners of the other
-/// wires from its output. Two automatic wires beside one of 500 bends take
-/// 1.5 s and 1 GB of memory, and beside one of 2000 bends 26 s and 18 GB.
-const MAX_BENDS: usize = 100;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Colour {
     line: &'static str,
@@ -84,10 +76,9 @@ impl Colour {
 
 /// Returns an SVG document of a graph. Equal input gives equal output.
 ///
-/// Wires without bends are routed automatically around the blocks. In a graph
-/// with a wire of more than 100 bends they have simple shapes, which can cross
-/// blocks. A wire whose source or input has no port is left out. `annotations`
-/// adds the marks of the wires and the rates of the schedules.
+/// Wires without bends are routed automatically around the blocks. A wire whose
+/// source or input has no port is left out. `annotations` adds the marks of the
+/// wires and the rates of the schedules.
 pub fn render_svg(diagram: &GraphDiagram<'_>, annotations: &Annotations) -> String {
     let nodes = diagram.nodes().iter().map(|node| (node.id, node));
     let style = Style {
@@ -96,21 +87,7 @@ pub fn render_svg(diagram: &GraphDiagram<'_>, annotations: &Annotations) -> Stri
         nodes: nodes.collect(),
     };
     let scene = Scene::new(diagram);
-    let mut wires = scene.wires().iter();
-    let router: &dyn Router = if wires.all(is_searchable) {
-        &MazeRouter::default()
-    } else {
-        &SimpleRouter::default()
-    };
-    geom::render_svg(&scene, router, &style)
-}
-
-/// Returns whether a search beside a wire stays within its limits.
-fn is_searchable(wire: &WireOf<'_, GraphDiagram<'_>>) -> bool {
-    match &wire.route {
-        Route::Automatic => true,
-        Route::Manual(bends) => bends.points().len() <= MAX_BENDS,
-    }
+    geom::render_svg(&scene, &MazeRouter::default(), &style)
 }
 
 /// Entry of the legend.

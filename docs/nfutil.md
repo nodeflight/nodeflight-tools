@@ -626,8 +626,8 @@ graph.
 - The schedules of a graph take eight colours in the order of the file: blue,
   orange, green, purple, red, teal, olive, brown. The ninth is blue again.
 - A wire whose source or input does not exist is left out.
-- In a graph with a wire of more than 100 bends, wires without `via` have simple
-  shapes, which can cross blocks and run on top of other wires.
+- A wire without `via` can have a simple shape, which can cross blocks, when it
+  shares its output with wires of about 1000 bends or more.
 
 Marks at the input of a wire show the values that the compiler computes. The
 title of a mark, which browsers show under the pointer, has the details.
