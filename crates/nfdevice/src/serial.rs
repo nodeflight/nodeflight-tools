@@ -16,23 +16,180 @@
 
 //! Serial ports of the host.
 
+use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::time::Duration;
 
 use nfcp::{SystemClock, Transport};
 use nfdevice::{ConnectError, Connector};
+use serialport::SerialPort;
 
-/// Serial ports. This build has no driver for them, so every port fails.
+/// Rate of a UART of the device. A USB port ignores it.
+const BAUD_RATE: u32 = 230_400;
+
+/// Time for one write. The largest frame of the client takes 0.4 s at
+/// [`BAUD_RATE`].
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Opens serial ports by their path.
 pub struct SerialPorts;
 
 impl Connector for SerialPorts {
-    type Transport = Box<dyn Transport>;
+    type Transport = Serial;
     type Clock = SystemClock;
 
-    fn open(&self, _port: &Path) -> Result<Self::Transport, ConnectError> {
-        Err(ConnectError::new("Missing serial port support in nfdevice"))
+    fn open(&self, port: &Path) -> Result<Serial, ConnectError> {
+        let shown = port.display();
+        let path = port
+            .to_str()
+            .ok_or_else(|| ConnectError::new(format!("Invalid UTF-8 in path {shown}")))?;
+        let port = open(path)
+            .map_err(|error| ConnectError::new(format!("Cannot open {shown}, {error}")))?;
+        Ok(Serial {
+            path: path.to_owned(),
+            state: State::Open(port),
+        })
     }
 
     fn clock(&self) -> SystemClock {
         SystemClock::new()
+    }
+}
+
+fn open(path: &str) -> serialport::Result<Box<dyn SerialPort>> {
+    serialport::new(path, BAUD_RATE)
+        .timeout(WRITE_TIMEOUT)
+        .open()
+}
+
+/// Serial port that can be opened again under its path.
+pub struct Serial {
+    path: String,
+    state: State,
+}
+
+enum State {
+    Open(Box<dyn SerialPort>),
+    /// A reopening failed, for a USB device that has not returned.
+    Closed,
+}
+
+impl Serial {
+    fn port(&mut self) -> io::Result<&mut dyn SerialPort> {
+        match &mut self.state {
+            State::Open(port) => Ok(port.as_mut()),
+            State::Closed => Err(ErrorKind::NotConnected.into()),
+        }
+    }
+}
+
+impl Transport for Serial {
+    fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        let port = self.port()?;
+        port.set_timeout(timeout)?;
+        match port.read(buffer) {
+            // A removed port reads as the end of a file.
+            Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
+            Ok(count) => Ok(count),
+            Err(error) if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted) => {
+                Ok(0)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let port = self.port()?;
+        port.set_timeout(WRITE_TIMEOUT)?;
+        port.write_all(bytes)
+    }
+
+    fn reopen(&mut self) -> io::Result<()> {
+        // The port is exclusive, so the old one closes first.
+        self.state = State::Closed;
+        self.state = State::Open(open(&self.path)?);
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::{Read, Write};
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use nfcp::Transport;
+    use nfdevice::Connector;
+    use serialport::{SerialPort, TTYPort};
+
+    use super::{Serial, SerialPorts};
+
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// Opens a pseudo terminal, and its other side as a port.
+    fn pair() -> (TTYPort, Serial) {
+        let (mut device, side) = TTYPort::pair().expect("pseudo terminal opens");
+        device.set_timeout(TIMEOUT).expect("timeout is valid");
+        let path = side.name().expect("pseudo terminal has a path");
+        // The port is exclusive.
+        drop(side);
+        let port = SerialPorts.open(Path::new(&path)).expect("port opens");
+        (device, port)
+    }
+
+    #[test]
+    fn bytes_pass_unchanged() {
+        let (mut device, mut port) = pair();
+        let all: Vec<u8> = (0..=255).collect();
+
+        port.write(&all).expect("port writes");
+        let mut received = [0; 256];
+        device.read_exact(&mut received).expect("device reads");
+        assert_eq!(received[..], all);
+
+        device.write_all(&all).expect("device writes");
+        let mut received: Vec<u8> = Vec::new();
+        while received.len() < all.len() {
+            let mut buffer = [0; 100];
+            let count = port.read(&mut buffer, TIMEOUT).expect("port reads");
+            assert_ne!(count, 0, "{} bytes", received.len());
+            received.extend(&buffer[..count]);
+        }
+        assert_eq!(received, all);
+    }
+
+    #[test]
+    fn a_silent_port_gives_no_bytes() {
+        let (_device, mut port) = pair();
+        let start = Instant::now();
+        let timeout = Duration::from_millis(50);
+        assert_eq!(port.read(&mut [0; 8], timeout).expect("port reads"), 0);
+        assert!(start.elapsed() >= timeout);
+    }
+
+    #[test]
+    fn a_port_opens_again() {
+        let (mut device, mut port) = pair();
+        port.reopen().expect("port opens again");
+        device.write_all(b"a").expect("device writes");
+        assert_eq!(port.read(&mut [0; 8], TIMEOUT).expect("port reads"), 1);
+    }
+
+    #[test]
+    fn a_removed_port_is_an_error() {
+        let (device, mut port) = pair();
+        drop(device);
+        assert!(port.read(&mut [0; 8], TIMEOUT).is_err());
+        assert!(port.reopen().is_err());
+        assert!(port.read(&mut [0; 8], TIMEOUT).is_err());
+        assert!(port.write(b"a").is_err());
+    }
+
+    #[test]
+    fn a_missing_port_has_an_error_text() {
+        let error = SerialPorts.open(Path::new("/nonexistent/port")).err();
+        let text = error.expect("port is missing").to_string();
+        let expected = "[port error]: Cannot open /nonexistent/port, ";
+        assert!(text.starts_with(expected), "{text}");
     }
 }

@@ -386,13 +386,14 @@ fn a_silent_device_is_an_io_error() {
 }
 
 #[test]
-fn the_program_has_no_serial_port_yet() {
+fn the_program_reports_a_missing_port() {
     let output = Command::new(env!("CARGO_BIN_EXE_nfdevice"))
-        .args(["--port", "none", "info"])
+        .args(["--port", "/nonexistent/port", "info"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(output.stdout, b"");
-    let error = b"[port error]: Missing serial port support in nfdevice\n";
-    assert_eq!(output.stderr, error);
+    let error = String::from_utf8(output.stderr).unwrap();
+    let expected = "[port error]: Cannot open /nonexistent/port, ";
+    assert!(error.starts_with(expected), "{error}");
 }

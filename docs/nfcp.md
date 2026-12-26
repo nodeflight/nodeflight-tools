@@ -94,8 +94,8 @@ across the sessions of a client: `first.is_before_restart(&second)`.
 `Transport` has three methods: `read` with a timeout, `write`, and `reopen`. A
 read returns the bytes that are available, or 0 at the timeout. Any I/O error
 means that the port is gone; the client returns `Error::Transport`. `reopen` makes
-one attempt; the client repeats it. The crate has no implementation for serial
-ports.
+one attempt; the client repeats it. [nfdevice](nfdevice.md) has the
+implementation for serial ports.
 
 ## Simulator
 

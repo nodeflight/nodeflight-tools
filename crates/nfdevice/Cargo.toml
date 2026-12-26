@@ -14,6 +14,7 @@ clap.workspace = true
 nf-core.workspace = true
 nf-kdl.workspace = true
 nfcp.workspace = true
+serialport.workspace = true
 
 [dev-dependencies]
 nfcp = { workspace = true, features = ["simulator"] }

@@ -45,7 +45,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 
 | Crate | Purpose | State |
 | - | - | - |
-| `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring, simulation control and a serial port; see [nfcp](docs/nfcp.md) |
+| `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
 
 ## Documentation
 

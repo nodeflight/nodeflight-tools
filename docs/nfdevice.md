@@ -4,9 +4,11 @@ Deploys the output of [`nfbuild`](nfbuild.md) to a device, and reads files, log,
 state and parameters of a device over the NodeFlight Control Protocol. The client
 is the crate [`nfcp`](nfcp.md).
 
-The program has no serial port yet: every command ends with `[port error]:
-Missing serial port support in nfdevice`. The commands are tested with the
-simulated device of `nfcp`.
+`--port` is the path of a serial port: the USB port of the device, or a UART,
+which runs at 230400 baud, 8N1. On Linux, the paths in `/dev/serial/by-id/` stay
+the same after a restart of the device, while the number of `/dev/ttyACM0` can
+change. The program uses the port alone: a second program cannot open it
+meanwhile.
 
 ```sh
 nfdevice --port <port> info [<build>]
@@ -355,7 +357,7 @@ Diagnostics of project files and netlists have the
 | Code | Condition |
 | - | - |
 | `usage error` | Wrong arguments; the usage follows where it is known |
-| `port error` | The port cannot be opened |
+| `port error` | The port cannot be opened: missing, in use, or without permission |
 | `transport error`, `timeout error` | The device is gone or does not answer |
 | `device error`, `reset error` | The device refuses a request |
 | `load error` | The load of the device stopped |
