@@ -170,7 +170,7 @@ error `ContentModified`. For a rename, a change of any document counts.
 
 - Only `file:` URIs. An unsaved document without a path gets no answers.
 - No rename in netlists, and no formatting of them.
-- No hints for the quantities and the execution order of projects that
-  `nfbuild` does not support, such as those with instances of graphs.
+- Hints for the quantities and the execution order only in the top graph: a
+  graph with several instances has values per instance.
 - Of `.nfscen` files, only the format node is checked.
 - Semantic tokens of whole documents only, without ranges and differences.

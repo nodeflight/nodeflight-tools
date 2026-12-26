@@ -21,14 +21,20 @@
 //! solved one by one, in the order of the wires, for integer exponents: a
 //! solved variable is replaced everywhere by its value, a product of variables
 //! that are not solved. The first equation without a solution is the error.
+//!
+//! The wires are those of the graphs, not of the netlist: a wire into an
+//! instance ends at the inport, whose quantity the wires inside the instance
+//! share. These come first, so a contradiction inside a graph is found there,
+//! and one with the surroundings of an instance at the wire that leads to it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::design::{Block, BlockId, Draft, Link, ParamId};
+use super::design::{BlockId, ParamId};
+use super::flatten::{End, Flat, InstanceId, Wire, WireNode};
 use super::variables;
-use crate::catalog::{Argument, ArgumentKind, Factor, Quantity, Units};
+use crate::catalog::{ArgumentKind, Factor, Quantity, Units};
 use crate::diagnostic::Diagnostic;
-use crate::model::{HierarchicalName, LoadedProject, Source};
+use crate::model::{HierarchicalName, ParamKind};
 use crate::reader::QUANTITY;
 
 /// Variable of the project.
@@ -36,9 +42,10 @@ use crate::reader::QUANTITY;
 enum Variable {
     /// Of the arguments and outputs of a block.
     Block(BlockId, char),
-    /// Of the interface and the params of an instance of a graph; `None` is
-    /// the top graph.
-    Instance(Option<HierarchicalName>, char),
+    /// Of the interface and the params of an instance of a graph.
+    Instance(InstanceId, char),
+    /// Quantity of an inport that declares none, by index in its graph.
+    Inport(InstanceId, usize),
     /// Quantity of a param, for [`infer`].
     Param(ParamId),
     /// Helper of the solver, by number.
@@ -104,6 +111,30 @@ impl Product {
         powers.collect()
     }
 
+    /// Writes the product with a letter per variable: the one of its
+    /// declaration, or another one when it has none or shares it.
+    fn shown(&self) -> String {
+        let mut letters: BTreeSet<char> = BTreeSet::new();
+        let powers = self.0.iter().map(|(base, power)| {
+            let factor = match base {
+                Base::Named(name) => Factor::Named(name.clone()),
+                Base::Variable(variable) => {
+                    let own = match variable {
+                        Variable::Block(_, letter) | Variable::Instance(_, letter) => Some(*letter),
+                        Variable::Inport(..) | Variable::Param(_) | Variable::Helper(_) => None,
+                    };
+                    let mut choice = own.into_iter().chain("xyz".chars()).chain('a'..='w');
+                    let letter = choice.find(|letter| !letters.contains(letter));
+                    let letter = letter.unwrap_or('x');
+                    letters.insert(letter);
+                    Factor::Variable(letter)
+                }
+            };
+            (factor, i32::try_from(*power).unwrap_or(i32::MAX))
+        });
+        powers.collect::<Quantity>().to_string()
+    }
+
     /// Replaces a variable by its value.
     fn substitute(&mut self, variable: &Variable, value: &Self) -> Result<(), Overflow> {
         match self.0.remove(&Base::Variable(variable.clone())) {
@@ -124,13 +155,8 @@ impl Product {
 impl Assignment {
     /// Extends the assignment so that `product` is 1. Returns whether that is
     /// possible.
-    fn unify(&mut self, mut product: Product) -> Result<bool, Overflow> {
-        let variables: Vec<_> = product.variables().map(|(v, _)| v.clone()).collect();
-        for variable in variables {
-            if let Some(value) = self.solved.get(&variable) {
-                product.substitute(&variable, value)?;
-            }
-        }
+    fn unify(&mut self, product: Product) -> Result<bool, Overflow> {
+        let mut product = self.solve(product)?;
         // Each round solves the variable with the smallest exponent n. Its
         // value takes the part of the other exponents that n divides; the rest
         // is left to a helper, so the exponents of the next round are smaller
@@ -186,11 +212,92 @@ impl Assignment {
         is_solved
     }
 
+    /// Replaces the solved variables of a product.
+    fn solve(&self, mut product: Product) -> Result<Product, Overflow> {
+        let variables: Vec<_> = product.variables().map(|(v, _)| v.clone()).collect();
+        for variable in variables {
+            if let Some(value) = self.solved.get(&variable) {
+                product.substitute(&variable, value)?;
+            }
+        }
+        Ok(product)
+    }
+
     /// Returns the value of a variable.
     fn value(&self, variable: &Variable) -> Product {
         let own = || Product(BTreeMap::from([(Base::Variable(variable.clone()), 1)]));
         self.solved.get(variable).cloned().unwrap_or_else(own)
     }
+}
+
+/// Where the quantity of a param comes from.
+#[derive(Clone, Copy)]
+enum Params {
+    /// Its declaration.
+    Declared,
+    /// The inputs that read it, whatever the declaration says.
+    Inferred,
+}
+
+/// Returns the quantity of an end as its file declares it; `None` when the end
+/// has none.
+fn declared(flat: &Flat<'_, '_>, end: End<'_>) -> Option<Quantity> {
+    match end {
+        End::Argument { argument, .. } => match &argument.kind {
+            ArgumentKind::Link { signal, .. } => signal.quantity().cloned(),
+            _ => None,
+        },
+        End::Output { block, output } => {
+            let module = flat.draft.block(block).module;
+            module.outputs[output].signal.quantity().cloned()
+        }
+        End::Param { item, .. } => Some(variables::quantity(&item.kind)?.value.quantity()),
+        End::Inport { port, .. } => Some(port.quantity.as_ref()?.value.quantity()),
+    }
+}
+
+/// Returns the quantity of an end with the variables of the project; `None`
+/// when it has none or names an unknown one.
+fn product(flat: &Flat<'_, '_>, units: &Units, end: End<'_>, params: Params) -> Option<Product> {
+    let own = |variable| Assignment::default().value(&variable);
+    if let (End::Param { id, item, .. }, Params::Inferred) = (end, params) {
+        let is_number = !matches!(item.kind, ParamKind::Bool { .. });
+        return is_number.then(|| own(Variable::Param(id)));
+    }
+    let Some(quantity) = declared(flat, end) else {
+        return match end {
+            End::Inport {
+                instance, index, ..
+            } => Some(own(Variable::Inport(instance, index))),
+            _ => None,
+        };
+    };
+    let is_known = |factor: &Factor| match factor {
+        Factor::Named(name) => units.get(name).is_some(),
+        Factor::Variable(_) => true,
+    };
+    if !quantity.powers().all(|(factor, _)| is_known(factor)) {
+        return None;
+    }
+    Some(Product::new(&quantity, |letter| match end {
+        End::Argument { block, .. } | End::Output { block, .. } => Variable::Block(block, letter),
+        End::Param { instance, .. } | End::Inport { instance, .. } => {
+            Variable::Instance(instance, letter)
+        }
+    }))
+}
+
+/// Returns the product that is 1 when both ends of a wire have one quantity;
+/// `None` for a wire without quantities.
+fn equation(
+    flat: &Flat<'_, '_>,
+    units: &Units,
+    wire: &Wire<'_>,
+    params: Params,
+) -> Option<Result<Product, Overflow>> {
+    let mut equation = product(flat, units, wire.reader, params)?;
+    let source = product(flat, units, wire.source, params)?;
+    Some(equation.multiply(&source, -1).map(|()| equation))
 }
 
 /// Finds a quantity for each param from the inputs that read it, whatever its
@@ -199,40 +306,16 @@ impl Assignment {
 /// The wires between blocks count before those of params, and a wire that
 /// leaves no assignment is left out. A quantity that the wires leave open is
 /// 1 where that is possible, for the params in their order.
-pub(super) fn infer(draft: &Draft<'_>) -> Vec<Quantity> {
-    let mut wires = Vec::new();
-    let mut readers = Vec::new();
-    for (id, block) in draft.blocks() {
-        for (argument, link) in block.links() {
-            let ArgumentKind::Link { signal, .. } = &argument.kind else {
-                continue;
-            };
-            let Some(expected) = signal.quantity() else {
-                continue;
-            };
-            let expected = Product::new(expected, |letter| Variable::Block(id, letter));
-            match link {
-                Link::Output { block, output } => {
-                    let signal = &draft.block(block).module.outputs[output].signal;
-                    if let Some(found) = signal.quantity() {
-                        let found = Product::new(found, |letter| Variable::Block(block, letter));
-                        wires.push((expected, found));
-                    }
-                }
-                Link::Param(param) => {
-                    let found = Assignment::default().value(&Variable::Param(param));
-                    readers.push((expected, found));
-                }
-            }
-        }
-    }
+pub(super) fn infer(flat: &Flat<'_, '_>, units: &Units) -> Vec<Quantity> {
+    let is_reader = |wire: &&Wire<'_>| matches!(wire.source, End::Param { .. });
+    let (readers, wires): (Vec<_>, Vec<_>) = flat.wires.iter().partition(is_reader);
     let mut assignment = Assignment::default();
-    for (mut equation, found) in wires.into_iter().chain(readers) {
-        if equation.multiply(&found, -1).is_ok() {
+    for wire in wires.into_iter().chain(readers) {
+        if let Some(Ok(equation)) = equation(flat, units, wire, Params::Inferred) {
             assignment.try_unify(equation);
         }
     }
-    let params = (0..draft.params.len()).map(|param| {
+    let params = (0..flat.draft.params.len()).map(|param| {
         let param = Variable::Param(ParamId(param));
         if !assignment.try_unify(assignment.value(&param)) {
             // Such as `time*x*x`: without its variables, the quantity stays.
@@ -252,33 +335,23 @@ pub(super) fn infer(draft: &Draft<'_>) -> Vec<Quantity> {
 /// contradictions has no useful quantities.
 const MAX_CONFLICTS: usize = 8;
 
-/// Finds the quantity of each input that reads a number, in the order of the
-/// blocks and their arguments; `None` for one that the wires leave open. A
+/// Finds the quantity of each input of a block or an instance that reads a
+/// number, by the names of both; `None` for one that the wires leave open. A
 /// wire that leaves no assignment does not count.
-pub(super) fn of_inputs<'p>(
-    draft: &Draft<'p>,
+pub(super) fn of_inputs(
+    flat: &Flat<'_, '_>,
     units: &Units,
-) -> Vec<(BlockId, &'p Argument, Option<Quantity>)> {
-    let mut inputs = Vec::new();
-    for (id, block) in draft.blocks() {
-        for (argument, link) in block.links() {
-            if let ArgumentKind::Link { signal, .. } = &argument.kind
-                && let Some(expected) = signal.quantity()
-            {
-                let expected = Product::new(expected, |letter| Variable::Block(id, letter));
-                let equation = source(draft, link, units).and_then(|(_, found)| {
-                    let mut equation = expected.clone();
-                    equation.multiply(&found, -1).is_ok().then_some(equation)
-                });
-                inputs.push((id, argument, expected, equation));
-            }
-        }
-    }
+) -> Vec<(HierarchicalName, String, Option<Quantity>)> {
+    let equations = flat
+        .wires
+        .iter()
+        .map(|wire| equation(flat, units, wire, Params::Declared)?.ok());
+    let equations: Vec<_> = equations.collect();
     let mut conflicts = Vec::new();
     let assignment = loop {
         let mut assignment = Assignment::default();
-        let conflict = inputs.iter().enumerate().position(|(index, input)| {
-            let equation = input.3.clone().filter(|_| !conflicts.contains(&index));
+        let conflict = equations.iter().enumerate().position(|(index, equation)| {
+            let equation = equation.clone().filter(|_| !conflicts.contains(&index));
             equation.is_some_and(|equation| !matches!(assignment.unify(equation), Ok(true)))
         });
         // The failed wire may have left a part of its equation.
@@ -288,90 +361,55 @@ pub(super) fn of_inputs<'p>(
             Some(index) => conflicts.push(index),
         }
     };
-    let solved = |mut product: Product| {
-        let variables: Vec<_> = product.variables().map(|(v, _)| v.clone()).collect();
-        for variable in variables {
-            let value = assignment.solved.get(&variable);
-            if let Some(value) = value {
-                product.substitute(&variable, value).ok()?;
-            }
-        }
-        product.quantity()
-    };
-    let inputs = inputs.into_iter();
-    inputs
-        .map(|(id, argument, expected, _)| (id, argument, solved(expected)))
-        .collect()
+    let inputs = flat.wires.iter().filter_map(|wire| {
+        let WireNode::Input(input) = wire.node else {
+            return None;
+        };
+        let expected = product(flat, units, wire.reader, Params::Declared)?;
+        let quantity = assignment.solve(expected).ok();
+        Some((
+            flat.reader(wire)?.clone(),
+            input.name.value.to_string(),
+            quantity.and_then(|product| product.quantity()),
+        ))
+    });
+    inputs.collect()
 }
 
-/// Checks the quantities of all inputs. Reports the first one that leaves no
-/// assignment.
-pub(super) fn check(project: &LoadedProject, draft: &Draft<'_>, diagnostics: &mut Vec<Diagnostic>) {
-    let units = &project.catalog().units;
+/// Checks the quantities of all wires and bindings. Returns the error of the
+/// first one that leaves no assignment.
+pub(super) fn check(flat: &Flat<'_, '_>, units: &Units) -> Option<Diagnostic> {
     let mut assignment = Assignment::default();
-    for (id, block) in draft.blocks() {
-        for (argument, link) in block.links() {
-            let ArgumentKind::Link { signal, .. } = &argument.kind else {
-                continue;
-            };
-            let Some(expected) = signal.quantity() else {
-                continue;
-            };
-            let Some((found, product)) = source(draft, link, units) else {
-                continue;
-            };
-            let mut equation = Product::new(expected, |letter| Variable::Block(id, letter));
-            let result = equation.multiply(&product, -1);
-            if !matches!(result.and_then(|()| assignment.unify(equation)), Ok(true)) {
-                diagnostics.push(mismatch(block, argument, expected, &found));
-                return;
-            }
+    let index = flat.wires.iter().position(|wire| {
+        let equation = equation(flat, units, wire, Params::Declared);
+        let result = equation.map(|equation| assignment.unify(equation?));
+        !matches!(result, None | Some(Ok(true)))
+    })?;
+    let wire = &flat.wires[index];
+
+    // The failed wire may have left a part of its equation. The wires before
+    // it give the quantity of an inport that declares none.
+    let mut assignment = Assignment::default();
+    for wire in &flat.wires[..index] {
+        if let Some(Ok(equation)) = equation(flat, units, wire, Params::Declared) {
+            assignment.try_unify(equation);
         }
     }
-}
-
-/// Returns the quantity of what an input reads, as declared and with the
-/// quantity variables of the project; `None` when it has none or an unknown
-/// one.
-fn source(draft: &Draft<'_>, link: Link, units: &Units) -> Option<(Quantity, Product)> {
-    match link {
-        Link::Output { block: id, output } => {
-            let quantity = draft.block(id).module.outputs[output].signal.quantity()?;
-            let product = Product::new(quantity, |letter| Variable::Block(id, letter));
-            Some((quantity.clone(), product))
+    let shown = |end| match declared(flat, end) {
+        Some(quantity) => quantity.to_string(),
+        None => {
+            let product = product(flat, units, end, Params::Declared);
+            let solved = product.and_then(|product| assignment.solve(product).ok());
+            solved.unwrap_or_default().shown()
         }
-        Link::Param(id) => {
-            let param = draft.param(id);
-            let quantity = variables::quantity(param.kind())?.value.quantity();
-            let is_known = |factor: &Factor| match factor {
-                Factor::Named(name) => units.get(name).is_some(),
-                Factor::Variable(_) => true,
-            };
-            if !quantity.powers().all(|(factor, _)| is_known(factor)) {
-                return None;
-            }
-            let instance = &param.origin.instance;
-            let variable = |letter| Variable::Instance(instance.clone(), letter);
-            let product = Product::new(&quantity, variable);
-            Some((quantity, product))
-        }
-    }
-}
-
-fn mismatch<A>(
-    block: &Block<'_, A>,
-    argument: &Argument,
-    expected: &Quantity,
-    found: &Quantity,
-) -> Diagnostic {
-    let (span, source) = match block.input(argument).map(|input| &input.source) {
-        Some(Source::Wire { from, .. }) => (from.span, from.value.to_string()),
-        Some(Source::Param(param)) => (param.span, param.value.to_string()),
-        None => (block.item.node.span, String::new()),
     };
-    let name = &argument.name;
-    let headline = format!("Expected {expected} for {name}, found {found} of {source}");
-    block.origin.graph.error(span, QUANTITY, headline)
+    let (name, from) = (wire.node.name(), wire.node.source());
+    let (expected, found) = (shown(wire.reader), shown(wire.source));
+    let headline = format!("Expected {expected} for {name}, found {found} of {from}");
+    Some(
+        wire.graph
+            .error(wire.node.source_span(), QUANTITY, headline),
+    )
 }
 
 #[cfg(test)]

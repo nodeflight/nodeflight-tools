@@ -37,7 +37,7 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `param` | `min` | `type` | no | Lower limit, inclusive; none for `bool` |
 | `param` | `max` | `type` | no | Upper limit, inclusive; none for `bool` |
 | `inport` | `quantity` | quantity | no | Quantity of a `float` or `int` input |
-| `outport` | `from` | wire reference | yes | Block output that drives the outport |
+| `outport` | `from` | wire reference | yes | Block output or inport that drives the outport |
 | `block` | `module` | name | one of the two | Module type of the catalog |
 | `block` | `graph` | graph reference | one of the two | Graph to instantiate |
 | `at` of `block` | `orient` | keyword `right`, `left`, `up` or `down` | default `right` | Direction of the signal flow through the block |
@@ -70,7 +70,9 @@ the hardware patch may hold primitives and params.
   `outport` nodes. The order of a kind is the order of its ports on the block
   of an instance.
 - An inport has the structural type of the inputs that read it, which are of
-  one type. An outport has type and quantity of the output that drives it.
+  one type. An outport has type and quantity of the output or the inport that
+  drives it.
+- An inport without `quantity` has the one that its wires give it.
 - A quantity may contain quantity variables, such as `x`. A quantity variable
   has one value in the interface and the params of one instance.
 
@@ -116,14 +118,22 @@ the hardware patch may hold primitives and params.
   graph.
 - A link argument without `input` node is left out: valid with
   `optional=#true` only. Every inport of an instance has an `input` node.
+- An input of an instance may read a param. The inputs that read the inport
+  then read the param.
+- A wire that passes instances only, from outport to inport, ends at an output
+  or a param: it does not return to itself.
 - Both ends of a wire have the same structural type.
 - Quantities agree: each instance of a module and of a graph has its own
   quantity variables, and one assignment of quantities to all quantity
   variables of the project makes the two ends of every wire equal, as
   products of powers of quantities with integer exponents. An input that reads
-  a param counts as a wire. Wires are added sorted by the hierarchical name of the reading
-  block, then in the order of its arguments; the first one that leaves no
-  assignment is the error.
+  a param, and the binding of a param, count as wires. The wires in an instance
+  are added before those of the graph that holds it, so an error of a graph
+  is in its own file. Those of one graph are added by the name of the reading
+  block; for a module in the order of its arguments, for an instance first
+  the bindings, then the inputs, both in the order of the interface. The first
+  wire that leaves no assignment is the error.
+- A graph without an instance is checked by itself.
 
 ### Computed values
 
@@ -163,8 +173,9 @@ places the lines in files.
 
 Names are hierarchical names. The arguments of a `mod` line are in the order
 of the module description. A wire is written as `<block>.<output>`, where
-wires through inports and outports are followed to the output that drives
-them; a param is written as `@<name>`. Instances, inports and outports give no
+wires through inports and outports are followed to the output or the param
+that drives them; a param is written as `@<name>`, and a bound param by the name
+of the one that it is bound to. Instances, inports and outports give no
 line.
 
 ### Annotations
@@ -228,8 +239,9 @@ An input that is driven by a block placed after its own, or by its own block,
 takes the delay of one run; the others read the value of the same run.
 
 The distance of a block from the sources is the least number of wires from
-any block without `from` inputs, over the blocks of all stages and schedules.
-A block that no such block reaches is furthest.
+any block that reads no output, over the blocks of all stages and schedules. It
+counts the wires of the netlist, so instances, inports and outports add
+nothing. A block that no such block reaches is furthest.
 
 ## Errors
 
@@ -242,31 +254,32 @@ A block that no such block reaches is furthest.
 | `[schema error]: Unexpected <property> on bool parameter <param>` | E | `quantity`, `min` or `max` on `type=bool` |
 | `[schema error]: Expected both min and max` | E | `param` has one of them |
 | `[graph error]: Invalid <node> <name> in hardware patch` | E | `inport`, `outport`, or `schedule` without `priority`, in the top graph |
-| `[graph error]: Invalid hardware block <block> in control loop` | E | A block with a peripheral argument below the top graph |
-| `[graph error]: Invalid schedule source <block> in control loop` | E | A source of a schedule below the top graph |
+| `[graph error]: Invalid hardware block <block> in control loop` | E | A block with a peripheral argument below the top graph; at the name of the block |
+| `[graph error]: Invalid schedule source <block> in control loop` | E | A source of a schedule below the top graph; as above |
 | `[graph error]: Invalid priority of schedule <schedule> in control loop` | E | `priority` below the top graph |
-| `[graph error]: Recursive graph <reference>` | E | The graph contains itself, directly or not |
+| `[graph error]: Recursive graph <reference>` | E | The graph contains itself, directly or not; at the `graph` that closes the loop, once per loop |
+| `[graph error]: Recursive wire <reference>` | E | A wire through instances only returns to itself; at the `from` of the first input of the loop, by the name of the block |
+| `[graph error]: Expected at most 10000 blocks, found <n>` | E | Blocks and instances of a graph with those of its instances; at the format node |
 | `[graph error]: Missing source of schedule <schedule>` | E | No block of the top graph is its source |
 | `[graph error]: Duplicate source of schedule <schedule>, also <block>` | E | At the `arg` of the later block |
-| `[compile error]: Unsupported graph instance <block>` | E | `nfbuild` does not compile instances of graphs yet; at `graph` |
 | `[reference error]: Unknown module <module>` | E | Not in the catalog |
 | `[reference error]: Unknown graph <reference>` | E | Not in the project, the library, or the libraries that the library lists |
 | `[reference error]: Unknown source <reference>` | E | No block with that output, or no inport of that name |
 | `[reference error]: Unknown parameter <param>` | E | `param` or `from` names no param of this graph, or a binding no param of the instance |
 | `[reference error]: Unknown schedule <schedule>` | E | The graph has no such schedule |
 | `[reference error]: Unknown peripheral <tag>` | E | Neither in the hardware file nor in the defaults of the board |
-| `[reference error]: Unknown quantity <quantity>` | E | The `quantity` of a param names none of `units.nfunits` |
+| `[reference error]: Unknown quantity <quantity>` | E | The `quantity` of a param or an inport names none of `units.nfunits` |
 | `[reference error]: Unknown argument <argument> of <module>` | E | Property of `arg`; also for an argument of `kind=link`. For an instance, `<module>` is the graph reference |
 | `[reference error]: Unknown input <input> of <module>` | E | As above, for an `input` node |
 | `[argument error]: Missing argument <argument> of <module>` | E | A required argument or schedule port is left out; at the `block` node. Not reported for a block with an unknown argument or input, which may be the missing one |
 | `[argument error]: Missing input <input> of <module>` | E | A required link argument or an inport has no `input` node; as above |
 | `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
 | `[type error]: Expected <type> for <name>, found <value>` | E | A value of `arg`, or a value of a param, has another type. `<type>` is `name` for a schedule or a peripheral |
-| `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ |
+| `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ; at `from` or `param`. An inport has the type of its first reader, by the name of the block |
 | `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |
-| `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; quantity variables are written as in the declarations |
+| `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; at `from` or `param`. Quantity variables are written as in the declarations. For an inport without `quantity`, `<quantity>` is the one that the wires before give |
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A `const` argument or a `default` outside the range, or an integer without a spelling in a netlist |
-| `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one |
+| `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one, at `from` of the binding, with range and name of the outer param |
 | `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |

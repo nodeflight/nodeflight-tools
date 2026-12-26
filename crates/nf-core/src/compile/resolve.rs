@@ -14,78 +14,197 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Resolves the names of the graphs of a project against the catalog, the
-//! hardware and the graph itself.
+//! Resolves the names of each graph against the catalog, the hardware, the
+//! graph itself and the interfaces of the graphs that it instantiates.
+//!
+//! Each graph is resolved once, however many instances it has, so an error in
+//! a graph is reported once. [`flatten`](super::flatten) instantiates the
+//! result.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nf_kdl::Span;
 
-use super::design::{Argument, Block, BlockId, Draft, Link, Origin, Param, ParamId, Schedule};
-use super::design::{Design, ScheduleId};
-use super::device::{Definition, Internal};
+use super::graphs::{GraphId, Graphs, Source as GraphSource};
 use super::hardware::Peripherals;
-use super::value::{self, Constant, Rejection, type_error};
-use crate::catalog::{self, ArgumentKind, Constant as ConstantKind, Module, Omission, Signal};
+use super::value::{self, Constant, INTEGERS, Rejection, type_error};
+use super::variables;
+use crate::catalog::{
+    self, ArgumentKind, Bounds, Constant as ConstantKind, Direction, Export, Module, Number,
+    Omission, ValueType,
+};
 use crate::diagnostic::Diagnostic;
 use crate::model::{
-    self, ArgumentValue, BlockKind, HierarchicalName, LoadedProject, ScheduleRole, Source,
-    WireReference,
+    self, ArgumentValue, Binding, BlockKind, Input, ParamKind, ScheduleRole, Source, WireReference,
 };
-use crate::reader::{ARGUMENT, COMPILE, GRAPH, NAME, REFERENCE, TYPE, show};
+use crate::reader::{ARGUMENT, GRAPH, RANGE, REFERENCE, TYPE, show};
 use crate::schema::field::Field;
 
-/// Resolves the top graph. Instances of graphs are not supported, and an error
-/// each.
-pub(super) fn resolve<'p>(
-    project: &'p LoadedProject,
-    params: Vec<Param<'p>>,
-    peripherals: &Peripherals<'p>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Draft<'p> {
-    let top = project.top();
-    let graph = top.content();
-    levels(project, diagnostics);
+/// Graph whose names are resolved within the graph.
+pub(super) struct Unit<'p> {
+    pub(super) source: GraphSource<'p>,
+    /// One per block, sorted by name.
+    pub(super) members: Vec<Member<'p>>,
+    /// Index in `members` by the name of the block.
+    indices: BTreeMap<&'p str, usize>,
+}
 
-    let mut schedules = Vec::new();
-    for schedule in &graph.schedules {
-        if let ScheduleRole::Definition { priority } = &schedule.role {
-            schedules.push(Schedule {
-                graph: top,
-                name: &schedule.name,
-                priority: priority.value,
-            });
-        }
-    }
-    let modules = modules(project, diagnostics);
-    let ids = modules.iter().enumerate();
-    let resolver = Resolver {
-        origin: Origin {
-            graph: top,
-            instance: None,
-        },
-        blocks: ids
-            .map(|(id, (item, module))| (item.name.value.as_str(), (BlockId(id), *module)))
-            .collect(),
-        params: &params,
-        schedules: &schedules,
-        peripherals,
-    };
-    let blocks = modules
-        .iter()
-        .map(|(item, module)| resolver.block(item, module, diagnostics))
-        .collect();
-    Design {
-        blocks,
-        schedules,
-        params,
+/// Block of a [`Unit`].
+pub(super) struct Member<'p> {
+    pub(super) item: &'p model::Block,
+    pub(super) kind: MemberKind<'p>,
+}
+
+pub(super) enum MemberKind<'p> {
+    Module {
+        module: &'p Module,
+        /// One per argument of the module; `None` for one with an error.
+        arguments: Vec<Option<Value<'p>>>,
+    },
+    Instance(Interconnection<'p>),
+    /// Unknown module, or a graph that cannot be instantiated.
+    Unknown,
+}
+
+/// Connections of an instance of a graph, without those that have an error.
+pub(super) struct Interconnection<'p> {
+    pub(super) graph: GraphId,
+    /// Index of the inport in its graph, and what feeds it.
+    pub(super) inputs: Vec<(usize, &'p Input)>,
+    /// Index of the param in its graph, and what it is bound to.
+    pub(super) bindings: Vec<(usize, &'p Binding)>,
+}
+
+/// Value of an argument by the names of the graph.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Value<'p> {
+    LeftOut,
+    /// Argument with the name of a schedule of the graph.
+    Schedule(&'p model::Argument),
+    /// Tag of a peripheral.
+    Peripheral(&'p str),
+    Constant(Constant),
+    Text(&'p str),
+    Input(&'p Input),
+}
+
+/// Structural types of the ports of a graph.
+#[derive(Default)]
+struct Interface {
+    /// `None` for an inport that takes any type.
+    inports: Vec<Option<ValueType>>,
+    outports: Vec<Outlet>,
+}
+
+/// What drives an outport.
+#[derive(Clone, Copy)]
+enum Outlet {
+    Typed(ValueType),
+    /// Inport of the same graph, by index.
+    Inport(usize),
+    /// The outport has an error.
+    Unknown,
+}
+
+/// Start of a wire after the instances that it passes through.
+struct Start {
+    /// Type of the output, the param or an inport on the way; `None` when none
+    /// of them has one.
+    value_type: Option<ValueType>,
+    /// Inport of the graph where the wire starts, by index.
+    inport: Option<usize>,
+}
+
+impl<'p> Unit<'p> {
+    /// Returns the index of the block `name`.
+    pub(super) fn member(&self, name: &str) -> Option<usize> {
+        self.indices.get(name).copied()
     }
 }
 
-/// Reports the nodes that a hardware patch never holds.
-fn levels(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
-    let top = project.top();
-    let graph = top.content();
+/// Resolves every graph and reports its errors. The result has the order of
+/// the indices of the graphs.
+pub(super) fn resolve<'p>(
+    graphs: &Graphs<'p>,
+    catalog: &'p Export,
+    peripherals: &Peripherals<'p>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<Unit<'p>> {
+    let mut interfaces: Vec<Interface> = Vec::new();
+    interfaces.resize_with(graphs.len(), Interface::default);
+    let mut units = BTreeMap::new();
+    // A graph needs the interfaces of the graphs that it instantiates.
+    for id in graphs.order() {
+        let source = graphs.source(*id);
+        let blocks = &source.content().blocks;
+        levels(source, diagnostics);
+        for param in &source.content().params {
+            variables::declaration(source, param, diagnostics);
+        }
+        variables::quantity_names(source, &catalog.units, diagnostics);
+
+        let targets = blocks.iter().map(|item| match &item.kind {
+            BlockKind::Module(name) => {
+                let module = catalog.modules.get(&name.value);
+                if module.is_none() {
+                    let headline = format!("Unknown module {}", name.value);
+                    diagnostics.push(source.error(name.span, REFERENCE, headline));
+                }
+                module.map_or(Target::Unknown, Target::Module)
+            }
+            BlockKind::Graph { bindings, .. } => {
+                let graph = graphs.target(*id, &item.name.value);
+                graph.map_or(Target::Unknown, |graph| Target::Graph {
+                    graph,
+                    content: graphs.source(graph).content(),
+                    bindings,
+                })
+            }
+        });
+        let targets: Vec<_> = targets.collect();
+        let names = blocks.iter().map(|item| item.name.value.as_str());
+        let resolver = Resolver {
+            source,
+            indices: names.zip(0..).collect(),
+            targets,
+            interfaces: &interfaces,
+            peripherals,
+        };
+        let mut types = vec![None; source.content().inports.len()];
+        let members = blocks.iter().zip(&resolver.targets);
+        let members = members
+            .map(|(item, target)| resolver.member(item, target, &mut types, diagnostics))
+            .collect();
+        let outports = resolver.outports(diagnostics);
+        resolver.loops(diagnostics);
+        let indices = resolver.indices;
+        interfaces[id.0] = Interface {
+            inports: types,
+            outports,
+        };
+        let unit = Unit {
+            source,
+            members,
+            indices,
+        };
+        units.insert(*id, unit);
+    }
+    units.into_values().collect()
+}
+
+/// Reports the nodes of the interface that a graph of its level never holds.
+fn levels(source: GraphSource<'_>, diagnostics: &mut Vec<Diagnostic>) {
+    let graph = source.content();
+    if !source.is_top() {
+        for schedule in &graph.schedules {
+            if let ScheduleRole::Definition { priority } = &schedule.role {
+                let name = &schedule.name.value;
+                let headline = format!("Invalid priority of schedule {name} in control loop");
+                diagnostics.push(source.error(priority.span, GRAPH, headline));
+            }
+        }
+        return;
+    }
     let ports = graph.schedules.iter();
     let ports = ports.filter(|schedule| schedule.role == ScheduleRole::Port);
     let ports = ports.map(|schedule| ("schedule", &schedule.name));
@@ -93,112 +212,465 @@ fn levels(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
     let outports = graph.outports.iter().map(|port| ("outport", &port.name));
     for (node, name) in ports.chain(inports).chain(outports) {
         let headline = format!("Invalid {node} {} in hardware patch", name.value);
-        diagnostics.push(top.error(name.span, GRAPH, headline));
+        diagnostics.push(source.error(name.span, GRAPH, headline));
     }
 }
 
-/// Returns the blocks of known modules, sorted by name.
-fn modules<'p>(
-    project: &'p LoadedProject,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<(&'p model::Block, &'p Module)> {
-    let top = project.top();
-    let mut modules = Vec::new();
-    for block in &top.content().blocks {
-        match &block.kind {
-            BlockKind::Module(name) => match project.catalog().modules.get(&name.value) {
-                Some(module) => modules.push((block, module)),
-                None => {
-                    let headline = format!("Unknown module {}", name.value);
-                    diagnostics.push(top.error(name.span, REFERENCE, headline));
-                }
-            },
-            BlockKind::Graph { reference, .. } => {
-                let headline = format!("Unsupported graph instance {}", block.name.value);
-                diagnostics.push(top.error(reference.span, COMPILE, headline));
-            }
-        }
-    }
-    modules
-}
-
-/// Reports the names of schedules, params and blocks that the `/int` files of
-/// the catalog define.
-pub(super) fn name_clashes(
-    project: &LoadedProject,
-    internal: &Internal<'_>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let top = project.top();
-    let graph = top.content();
-    let schedules = graph.schedules.iter().map(|item| &item.name);
-    let params = graph.params.iter().map(|item| &item.name);
-    let blocks = graph.blocks.iter().map(|item| &item.name);
-    let names = schedules
-        .map(|name| (Definition::Schedule, "schedule", name))
-        .chain(params.map(|name| (Definition::Param, "param", name)))
-        .chain(blocks.map(|name| (Definition::Block, "block", name)));
-    for (kind, node, name) in names {
-        if let Some(path) = internal.definition(kind, &name.value) {
-            let headline = format!("Duplicate {node} {}, also {path}", name.value);
-            diagnostics.push(top.error(name.span, NAME, headline));
-        }
-    }
+/// What a block instantiates.
+enum Target<'p> {
+    Module(&'p Module),
+    Graph {
+        graph: GraphId,
+        content: &'p model::Graph,
+        bindings: &'p model::Items<Binding>,
+    },
+    Unknown,
 }
 
 /// Resolves the blocks of one graph.
 struct Resolver<'a, 'p> {
-    origin: Origin<'p>,
-    /// Blocks of known modules, by the name in the graph.
-    blocks: BTreeMap<&'p str, (BlockId, &'p Module)>,
-    params: &'a [Param<'p>],
-    schedules: &'a [Schedule<'p>],
+    source: GraphSource<'p>,
+    /// Index of each block by name.
+    indices: BTreeMap<&'p str, usize>,
+    /// One per block.
+    targets: Vec<Target<'p>>,
+    /// Of the graphs that this one instantiates, by index of the graph.
+    interfaces: &'a [Interface],
     peripherals: &'a Peripherals<'p>,
 }
 
 impl<'p> Resolver<'_, 'p> {
+    /// Resolves a block. `types` takes the types of the inports that it reads.
+    fn member(
+        &self,
+        item: &'p model::Block,
+        target: &Target<'p>,
+        types: &mut [Option<ValueType>],
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Member<'p> {
+        let kind = match target {
+            Target::Module(module) => MemberKind::Module {
+                module,
+                arguments: if self.is_misplaced(item, module, diagnostics) {
+                    vec![None; module.arguments.len()]
+                } else {
+                    self.block(item, module, types, diagnostics)
+                },
+            },
+            Target::Graph {
+                graph,
+                content,
+                bindings,
+            } => {
+                let connected = self.instance(item, *graph, content, types, diagnostics);
+                let bindings = self.bindings(content, bindings, diagnostics);
+                MemberKind::Instance(Interconnection {
+                    graph: *graph,
+                    inputs: connected,
+                    bindings,
+                })
+            }
+            Target::Unknown => MemberKind::Unknown,
+        };
+        Member { item, kind }
+    }
+
+    /// Reports a block that a control loop never holds.
+    fn is_misplaced(
+        &self,
+        item: &model::Block,
+        module: &Module,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> bool {
+        if self.source.is_top() {
+            return false;
+        }
+        let has = |test: fn(&ArgumentKind) -> bool| module.arguments.iter().any(|a| test(&a.kind));
+        let is_hardware = has(|kind| matches!(kind, ArgumentKind::Peripheral { .. }));
+        let is_source = has(|kind| {
+            let direction = Direction::Out;
+            matches!(kind, ArgumentKind::Schedule { direction: own, .. } if *own == direction)
+        });
+        for (is_kind, kind) in [
+            (is_hardware, "hardware block"),
+            (is_source, "schedule source"),
+        ] {
+            if is_kind {
+                let headline = format!("Invalid {kind} {} in control loop", item.name.value);
+                diagnostics.push(self.error(item.name.span, GRAPH, headline));
+            }
+        }
+        is_hardware || is_source
+    }
+
     fn block(
         &self,
         item: &'p model::Block,
         module: &'p Module,
+        types: &mut [Option<ValueType>],
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Block<'p, Option<Argument<'p>>> {
+    ) -> Vec<Option<Value<'p>>> {
         // A name that is not known may be a missing one, misspelled.
         let has_unknown = self.unknown_names(item, module, diagnostics);
         let arguments = module.arguments.iter().map(|argument| {
-            let value = match argument.kind {
-                ArgumentKind::Link { .. } => self.input(item, argument),
+            let value = match &argument.kind {
+                ArgumentKind::Link { signal, .. } => match item.inputs.get(&argument.name) {
+                    Some(input) => self
+                        .input(input, Some(signal.value_type()), types)
+                        .map(|()| Some(Value::Input(input))),
+                    None => Ok(None),
+                },
                 _ => self.argument(item, argument),
             };
             match value {
                 Ok(Some(value)) => Some(value),
-                Ok(None) => {
-                    let missing = self.left_out(item, module, argument);
-                    match missing {
-                        Ok(value) => Some(value),
-                        Err(error) => {
-                            diagnostics.extend(error.filter(|_| !has_unknown));
-                            None
-                        }
+                Ok(None) => match self.left_out(item, module, argument) {
+                    Ok(value) => Some(value),
+                    Err(error) => {
+                        diagnostics.extend(error.filter(|_| !has_unknown));
+                        None
                     }
-                }
+                },
                 Err(error) => {
                     diagnostics.extend(error);
                     None
                 }
             }
         });
-        Block {
-            arguments: arguments.collect(),
-            name: HierarchicalName::from(item.name.value.clone()),
-            origin: self.origin.clone(),
-            item,
-            module,
+        arguments.collect()
+    }
+
+    /// Checks the schedule ports and the inports of an instance. Returns the
+    /// valid inputs.
+    fn instance(
+        &self,
+        item: &'p model::Block,
+        graph: GraphId,
+        content: &'p model::Graph,
+        types: &mut [Option<ValueType>],
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<(usize, &'p Input)> {
+        let BlockKind::Graph { reference, .. } = &item.kind else {
+            return Vec::new();
+        };
+        let reference = &reference.value;
+        let count = diagnostics.len();
+        for argument in &item.arguments {
+            let name = argument.name.as_str();
+            if content.schedules.get(name).is_none() {
+                let headline = format!("Unknown argument {name} of {reference}");
+                diagnostics.push(self.error(argument.value.span, REFERENCE, headline));
+            }
+        }
+        for input in &item.inputs {
+            let name = &input.name.value;
+            if content.inports.get(name).is_none() {
+                let headline = format!("Unknown input {name} of {reference}");
+                diagnostics.push(self.error(input.name.span, REFERENCE, headline));
+            }
+        }
+        // As for modules.
+        let has_unknown = diagnostics.len() > count;
+        let missing = |kind, name: &model::Name, diagnostics: &mut Vec<Diagnostic>| {
+            if !has_unknown {
+                let headline = format!("Missing {kind} {name} of {reference}");
+                diagnostics.push(self.error(item.node.span, ARGUMENT, headline));
+            }
+        };
+        for schedule in &content.schedules {
+            let name = &schedule.name.value;
+            match item.arguments.get(name).map(|argument| &argument.value) {
+                // The rules of the graph file report an unknown schedule.
+                Some(given) if matches!(given.value, ArgumentValue::Text(_)) => {}
+                Some(given) => {
+                    let error = type_error("name", name, &given.value);
+                    diagnostics.extend(self.rejected(given.span, error));
+                }
+                None => missing("argument", name, diagnostics),
+            }
+        }
+        let mut inputs = Vec::new();
+        for (index, port) in content.inports.iter().enumerate() {
+            let name = &port.name.value;
+            let Some(input) = item.inputs.get(name) else {
+                missing("input", name, diagnostics);
+                continue;
+            };
+            let expected = self.interfaces[graph.0].inports[index];
+            match self.input(input, expected, types) {
+                Ok(()) => inputs.push((index, input)),
+                Err(error) => diagnostics.extend(error),
+            }
+        }
+        inputs
+    }
+
+    /// Checks the bindings of the params of an instance. Returns the valid
+    /// ones, in the order of the params.
+    fn bindings(
+        &self,
+        content: &'p model::Graph,
+        bindings: &'p model::Items<Binding>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<(usize, &'p Binding)> {
+        let mut valid = Vec::new();
+        for binding in bindings {
+            let name = &binding.name.value;
+            let mut params = content.params.iter().enumerate();
+            let Some((index, inner)) = params.find(|(_, param)| param.name.value == *name) else {
+                let headline = format!("Unknown parameter {name}");
+                diagnostics.push(self.error(binding.name.span, REFERENCE, headline));
+                continue;
+            };
+            let from = &binding.from;
+            // The rules of the graph file report an unknown name.
+            let Some(outer) = self.source.content().params.get(&from.value) else {
+                continue;
+            };
+            let range = match (&inner.kind, &outer.kind) {
+                (ParamKind::Float(inner), ParamKind::Float(outer)) => {
+                    let limits = Bounds {
+                        min: Some(f32::MIN),
+                        max: Some(f32::MAX),
+                    };
+                    outside(&inner.bounds(), &outer.bounds(), &limits)
+                }
+                (ParamKind::Int(inner), ParamKind::Int(outer)) => {
+                    outside(&inner.bounds(), &outer.bounds(), &INTEGERS)
+                }
+                (ParamKind::Bool { .. }, ParamKind::Bool { .. }) => None,
+                (inner, outer) => {
+                    let source = &from.value;
+                    let headline =
+                        format!("Expected {inner} for {name}, found {outer} of {source}");
+                    diagnostics.push(self.error(from.span, TYPE, headline));
+                    continue;
+                }
+            };
+            if let Some(range) = range {
+                let headline = format!("Invalid range {range} of {}", from.value);
+                diagnostics.push(self.error(from.span, RANGE, headline));
+            }
+            valid.push((index, binding));
+        }
+        valid.sort_by_key(|(index, _)| *index);
+        valid
+    }
+
+    /// Resolves the outports.
+    fn outports(&self, diagnostics: &mut Vec<Diagnostic>) -> Vec<Outlet> {
+        let ports = self.source.content().outports.iter();
+        let ports = ports.map(|port| match self.start(&port.from.value) {
+            Ok(Start {
+                inport: Some(inport),
+                ..
+            }) => Outlet::Inport(inport),
+            Ok(Start { value_type, .. }) => value_type.map_or(Outlet::Unknown, Outlet::Typed),
+            Err(UnknownOutput) => {
+                let headline = format!("Unknown source {}", port.from.value);
+                diagnostics.push(self.error(port.from.span, REFERENCE, headline));
+                Outlet::Unknown
+            }
+        });
+        ports.collect()
+    }
+
+    /// Returns the input that feeds an outport of an instance through the
+    /// graph of the instance, as the index of the block and of the inport.
+    fn passed(&self, reference: &WireReference) -> Option<(usize, usize)> {
+        let WireReference::Output { block, output } = reference else {
+            return None;
+        };
+        let index = *self.indices.get(block.as_str())?;
+        let Target::Graph { graph, content, .. } = &self.targets[index] else {
+            return None;
+        };
+        let mut ports = content.outports.iter();
+        let port = ports.position(|port| port.name.value == *output)?;
+        match self.interfaces[graph.0].outports[port] {
+            Outlet::Inport(inport) => Some((index, inport)),
+            Outlet::Typed(_) | Outlet::Unknown => None,
+        }
+    }
+
+    /// Returns the node of an input of an instance.
+    fn fed_by(&self, (block, inport): (usize, usize)) -> Option<&'p Input> {
+        let Target::Graph { content, .. } = &self.targets[block] else {
+            return None;
+        };
+        let name = &content.inports.as_slice().get(inport)?.name.value;
+        let item = self.source.content().blocks.as_slice().get(block)?;
+        item.inputs.get(name)
+    }
+
+    /// Reports the wires that only pass through instances and lead back to
+    /// themselves, one error per loop: no module drives them.
+    fn loops(&self, diagnostics: &mut Vec<Diagnostic>) {
+        let next = |input| match &self.fed_by(input)?.source {
+            Source::Wire { from, .. } => self.passed(&from.value),
+            Source::Param(_) => None,
+        };
+        let mut done = BTreeSet::new();
+        for (block, target) in self.targets.iter().enumerate() {
+            let Target::Graph { content, .. } = target else {
+                continue;
+            };
+            for inport in 0..content.inports.len() {
+                let mut path = Vec::new();
+                let mut on_path = BTreeSet::new();
+                let mut at = Some((block, inport));
+                while let Some(input) = at.filter(|input| !done.contains(input)) {
+                    if !on_path.insert(input) {
+                        // The first input in the order of the blocks stands
+                        // for the loop.
+                        let start = path.iter().position(|other| *other == input);
+                        let first = path[start.unwrap_or(0)..].iter().min();
+                        if let Some(Source::Wire { from, .. }) = first
+                            .and_then(|first| self.fed_by(*first))
+                            .map(|input| &input.source)
+                        {
+                            let headline = format!("Recursive wire {}", from.value);
+                            diagnostics.push(self.error(from.span, GRAPH, headline));
+                        }
+                        break;
+                    }
+                    path.push(input);
+                    at = next(input);
+                }
+                done.extend(path);
+            }
+        }
+    }
+
+    /// Follows a wire to its start. The error is an output or outport that its
+    /// block does not have.
+    fn start(&self, reference: &WireReference) -> Result<Start, UnknownOutput> {
+        let nowhere = Start {
+            value_type: None,
+            inport: None,
+        };
+        let mut value_type = None;
+        let mut reference = reference;
+        let mut is_first = true;
+        let mut seen = BTreeSet::new();
+        loop {
+            // The input at fault has the error of a wire further up.
+            let unknown = if is_first { Err(UnknownOutput) } else { Ok(()) };
+            is_first = false;
+            let (block, output) = match reference {
+                WireReference::Inport(name) => {
+                    let mut ports = self.source.content().inports.iter();
+                    let inport = ports.position(|port| port.name.value == *name);
+                    return Ok(Start { value_type, inport });
+                }
+                WireReference::Output { block, output } => (block, output),
+            };
+            // The rules of the graph file report a block that does not exist.
+            let Some(index) = self.indices.get(block.as_str()) else {
+                return Ok(nowhere);
+            };
+            match &self.targets[*index] {
+                Target::Unknown => return Ok(nowhere),
+                Target::Module(module) => {
+                    let mut outputs = module.outputs.iter();
+                    let Some(found) = outputs.find(|o| *output == o.name.as_str()) else {
+                        unknown?;
+                        return Ok(nowhere);
+                    };
+                    return Ok(Start {
+                        value_type: value_type.or(Some(found.signal.value_type())),
+                        inport: None,
+                    });
+                }
+                Target::Graph { graph, content, .. } => {
+                    let mut ports = content.outports.iter();
+                    let Some(port) = ports.position(|port| port.name.value == *output) else {
+                        unknown?;
+                        return Ok(nowhere);
+                    };
+                    let interface = &self.interfaces[graph.0];
+                    let inport = match interface.outports[port] {
+                        Outlet::Typed(found) => {
+                            return Ok(Start {
+                                value_type: value_type.or(Some(found)),
+                                inport: None,
+                            });
+                        }
+                        Outlet::Unknown => return Ok(nowhere),
+                        Outlet::Inport(inport) => inport,
+                    };
+                    value_type = value_type.or(interface.inports[inport]);
+                    let input = (*index, inport);
+                    match self.fed_by(input).map(|input| &input.source) {
+                        // A loop has an error of its own.
+                        Some(Source::Wire { from, .. }) if seen.insert(input) => {
+                            reference = &from.value;
+                        }
+                        Some(Source::Param(name)) => {
+                            let param = self.source.content().params.get(&name.value);
+                            let found = param.map(|param| value_type_of(&param.kind));
+                            return Ok(Start {
+                                value_type: value_type.or(found),
+                                inport: None,
+                            });
+                        }
+                        _ => {
+                            return Ok(Start {
+                                value_type,
+                                inport: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Checks the source of an input against its type, `None` for any. The
+    /// first input that reads an inport of this graph gives its type.
+    fn input(
+        &self,
+        input: &Input,
+        expected: Option<ValueType>,
+        types: &mut [Option<ValueType>],
+    ) -> Resolved<()> {
+        let name = &input.name.value;
+        let (span, source): (_, &dyn std::fmt::Display) = match &input.source {
+            Source::Wire { from, .. } => (from.span, &from.value),
+            Source::Param(param) => (param.span, &param.value),
+        };
+        let found = match &input.source {
+            Source::Wire { from, .. } => {
+                let start = self.start(&from.value).map_err(|UnknownOutput| {
+                    let headline = format!("Unknown source {}", from.value);
+                    Some(self.error(from.span, REFERENCE, headline))
+                })?;
+                match (start.value_type, start.inport) {
+                    (None, Some(inport)) => {
+                        let own = &mut types[inport];
+                        *own = own.or(expected);
+                        *own
+                    }
+                    (found, _) => found,
+                }
+            }
+            Source::Param(param) => {
+                let param = self.source.content().params.get(&param.value);
+                // The rules of the graph file report an unknown name.
+                Some(value_type_of(&param.ok_or(None)?.kind))
+            }
+        };
+        match (expected, found) {
+            (Some(expected), Some(found)) if expected != found => {
+                let headline = format!("Expected {expected} for {name}, found {found} of {source}");
+                Err(Some(self.error(span, TYPE, headline)))
+            }
+            _ => Ok(()),
         }
     }
 
     fn error(&self, span: Option<Span>, code: &'static str, headline: String) -> Diagnostic {
-        self.origin.graph.error(span, code, headline)
+        self.source.error(span, code, headline)
     }
 
     fn rejected(&self, span: Option<Span>, rejection: Rejection) -> Option<Diagnostic> {
@@ -245,7 +717,7 @@ impl<'p> Resolver<'_, 'p> {
         item: &model::Block,
         module: &Module,
         argument: &catalog::Argument,
-    ) -> Resolved<Argument<'p>> {
+    ) -> Resolved<Value<'p>> {
         let name = &argument.name;
         let default = match &argument.kind {
             ArgumentKind::Const(ConstantKind::Float {
@@ -266,8 +738,8 @@ impl<'p> Resolver<'_, 'p> {
             _ => None,
         };
         match default {
-            Some(value) => Ok(Argument::Constant(value)),
-            None if argument.kind.is_optional() => Ok(Argument::LeftOut),
+            Some(value) => Ok(Value::Constant(value)),
+            None if argument.kind.is_optional() => Ok(Value::LeftOut),
             None => {
                 let kind = match argument.kind {
                     ArgumentKind::Link { .. } => "input",
@@ -285,7 +757,7 @@ impl<'p> Resolver<'_, 'p> {
         &self,
         item: &'p model::Block,
         argument: &'p catalog::Argument,
-    ) -> Resolved<Option<Argument<'p>>> {
+    ) -> Resolved<Option<Value<'p>>> {
         let name = &argument.name;
         let Some(given) = item.arguments.get(name) else {
             return Ok(None);
@@ -307,15 +779,10 @@ impl<'p> Resolver<'_, 'p> {
         let value = match &argument.kind {
             ArgumentKind::Schedule { .. } => {
                 let text = text("name")?;
-                let mut schedules = self.schedules.iter();
-                if let Some(id) = schedules.position(|schedule| schedule.name.value == *text) {
-                    Argument::Schedule(ScheduleId(id))
-                } else if self.origin.graph.content().schedules.get(text).is_some() {
-                    // The port has an error of its own.
-                    return Err(None);
-                } else {
+                if self.source.content().schedules.get(text).is_none() {
                     return unknown("schedule");
                 }
+                Value::Schedule(given)
             }
             ArgumentKind::Peripheral { accepts, .. } => {
                 let tag = text("name")?;
@@ -330,7 +797,7 @@ impl<'p> Resolver<'_, 'p> {
                     );
                     return Err(Some(self.error(span, TYPE, headline)));
                 }
-                Argument::Peripheral(tag)
+                Value::Peripheral(tag)
             }
             ArgumentKind::Const(constant) => {
                 let checked = match constant {
@@ -347,7 +814,7 @@ impl<'p> Resolver<'_, 'p> {
                         _ => Err(type_error("bool", name, value)),
                     },
                 };
-                Argument::Constant(checked.map_err(|error| self.rejected(span, error))?)
+                Value::Constant(checked.map_err(|error| self.rejected(span, error))?)
             }
             ArgumentKind::Text { .. } => {
                 let text = text("string")?;
@@ -358,86 +825,35 @@ impl<'p> Resolver<'_, 'p> {
                     let headline = format!("Invalid string {} for {name}", shown());
                     return Err(Some(self.error(span, ARGUMENT, headline)));
                 }
-                Argument::Text(text)
+                Value::Text(text)
             }
             ArgumentKind::Link { .. } => return Ok(None),
         };
         Ok(Some(value))
     }
+}
 
-    /// Resolves an input; `None` when the block does not have its node.
-    fn input(
-        &self,
-        item: &model::Block,
-        argument: &catalog::Argument,
-    ) -> Resolved<Option<Argument<'p>>> {
-        let (Some(input), ArgumentKind::Link { signal, .. }) =
-            (item.inputs.get(&argument.name), &argument.kind)
-        else {
-            return Ok(None);
-        };
-        let link = match &input.source {
-            Source::Wire { from, .. } => {
-                let (link, found) = self.output(&from.value).map_err(|is_known| {
-                    let headline = format!("Unknown source {}", from.value);
-                    (!is_known).then(|| self.error(from.span, REFERENCE, headline))
-                })?;
-                self.check_types(argument, signal, found, from.span, &from.value)?;
-                link
-            }
-            Source::Param(name) => {
-                let mut params = self.params.iter();
-                let id = params.position(|param| param.name.as_str() == name.value.as_str());
-                let Some(id) = id else {
-                    // The rules of the graph file report the name.
-                    return Err(None);
-                };
-                let kind = self.params[id].kind();
-                self.check_types(argument, signal, kind, name.span, &name.value)?;
-                Link::Param(ParamId(id))
-            }
-        };
-        Ok(Some(Argument::Link(link)))
-    }
+/// A block does not have the output that a wire names.
+struct UnknownOutput;
 
-    /// Finds the output that a wire reads. The error is whether the reference
-    /// has or hides an error of its own.
-    fn output(&self, reference: &WireReference) -> Result<(Link, catalog::ValueType), bool> {
-        let WireReference::Output { block, output } = reference else {
-            // An inport has an error in a hardware patch, and the rules of the
-            // graph file report a name that is none.
-            return Err(true);
-        };
-        // The rules of the graph file report a block that does not exist, and
-        // the outputs of an unknown module are not known.
-        let (id, module) = *self.blocks.get(block.as_str()).ok_or(true)?;
-        let mut outputs = module.outputs.iter();
-        let index = outputs.position(|o| *output == o.name.as_str());
-        let index = index.ok_or(false)?;
-        let link = Link::Output {
-            block: id,
-            output: index,
-        };
-        Ok((link, module.outputs[index].signal.value_type()))
+fn value_type_of(kind: &ParamKind) -> ValueType {
+    match kind {
+        ParamKind::Float(_) => ValueType::Float,
+        ParamKind::Int(_) => ValueType::Int,
+        ParamKind::Bool { .. } => ValueType::Bool,
     }
+}
 
-    fn check_types(
-        &self,
-        argument: &catalog::Argument,
-        expected: &Signal,
-        found: impl std::fmt::Display,
-        span: Option<Span>,
-        source: &dyn std::fmt::Display,
-    ) -> Resolved<()> {
-        let expected = expected.value_type().to_string();
-        let found = found.to_string();
-        if expected == found {
-            return Ok(());
-        }
-        let name = &argument.name;
-        let headline = format!("Expected {expected} for {name}, found {found} of {source}");
-        Err(Some(self.error(span, TYPE, headline)))
+/// Returns the range of the outer param of a binding when it is not within the
+/// one of the inner param. `limits` stands for a limit that is not given. An
+/// empty range has an error of its own.
+fn outside<T: Number>(inner: &Bounds<T>, outer: &Bounds<T>, limits: &Bounds<T>) -> Option<String> {
+    if inner.is_empty() || outer.is_empty() {
+        return None;
     }
+    let is_within = |limit: Option<T>| limit.is_none_or(|limit| inner.contains(limit));
+    let is_valid = is_within(outer.min.or(limits.min)) && is_within(outer.max.or(limits.max));
+    (!is_valid).then(|| outer.to_string())
 }
 
 /// Result of resolving an item. The error is `None` when the item depends on

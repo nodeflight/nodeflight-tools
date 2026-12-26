@@ -17,16 +17,16 @@
 //! Flat netlist: blocks of modules with hierarchical names, params and
 //! schedules, before the blocks have an order.
 //!
-//! [`resolve`](super::resolve) builds it from the graphs of a project. Nothing
-//! after it reads the structure of the graphs, so an instance of a graph needs
-//! no representation here: its blocks and params are in the lists, under
-//! their hierarchical names.
+//! [`flatten`](super::flatten) builds it from the graphs of a project. An
+//! instance of a graph has no representation here: its blocks and params are
+//! in the lists, under their hierarchical names, each with its origin.
 
 use nf_kdl::Span;
 
+use super::graphs::Source;
 use super::value::Constant;
 use crate::catalog::{self, Direction, Module};
-use crate::model::{At, File, Graph, HierarchicalName, Input, Name, ParamKind};
+use crate::model::{At, HierarchicalName, Input, Name, ParamKind};
 
 /// Index of a block in [`Design::blocks`], which is in the order of the names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -59,7 +59,7 @@ pub(super) type Draft<'p> = Design<'p, Option<Argument<'p>>>;
 /// Schedule of the top graph.
 #[derive(Debug)]
 pub(super) struct Schedule<'p> {
-    pub(super) graph: &'p File<Graph>,
+    pub(super) graph: Source<'p>,
     pub(super) name: &'p At<Name>,
     pub(super) priority: u8,
 }
@@ -67,7 +67,7 @@ pub(super) struct Schedule<'p> {
 /// Graph that holds an item, and the instance of the graph.
 #[derive(Debug, Clone)]
 pub(super) struct Origin<'p> {
-    pub(super) graph: &'p File<Graph>,
+    pub(super) graph: Source<'p>,
     /// `None` for the top graph.
     pub(super) instance: Option<HierarchicalName>,
 }

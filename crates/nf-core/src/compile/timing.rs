@@ -28,7 +28,7 @@ pub(super) struct Timing<'a, 'p> {
     design: &'a Design<'p, Argument<'p>>,
     /// Per schedule, in Hz; `None` when it is not known.
     rates: Vec<Option<Constant>>,
-    /// Per block the place in the group of its schedule.
+    /// Per block the place among the lines of all stages.
     places: Vec<usize>,
 }
 
@@ -40,17 +40,23 @@ pub(super) struct Transition {
 }
 
 impl<'a, 'p> Timing<'a, 'p> {
-    pub(super) fn new(design: &'a Design<'p, Argument<'p>>, execution: &Execution) -> Self {
+    pub(super) fn new(design: &'a Design<'p, Argument<'p>>, executions: &[Execution]) -> Self {
         let mut rates = vec![None; design.schedules.len()];
         for block in &design.blocks {
             for (_, schedule) in block.schedules(Direction::Out) {
                 rates[schedule.0] = rate(block);
             }
         }
+        // The blocks of an earlier stage run first in their schedule.
+        let mut places = vec![0; design.blocks.len()];
+        let blocks = executions.iter().flat_map(Execution::blocks);
+        for (place, block) in blocks.enumerate() {
+            places[block.0] = place;
+        }
         Self {
             design,
             rates,
-            places: execution.places(),
+            places,
         }
     }
 

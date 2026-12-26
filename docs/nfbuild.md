@@ -71,9 +71,10 @@ same ones without writing output.
 
 ## Limits
 
-- Instances of graphs and `stage` nodes are errors, `Unsupported graph instance`
-  and `Unsupported stage`. The graphs of libraries and `graph` nodes are
-  checked by themselves, without the catalog.
+- Every graph that the project or one of its libraries lists is checked against
+  the catalog, also one without an instance: a library with a graph for
+  modules that the board does not have gives errors.
+- A graph has at most 10000 blocks, counted with those of its instances.
 - `lock` nodes of AI access are errors, `Unsupported lock`. The paths of
   `level` nodes are not checked.
 - One quantity error is reported per run.

@@ -14,14 +14,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Execution order: the blocks of each schedule in the order in which they
-//! run, so that an input reads the value of the same run wherever possible.
+//! Execution order: the blocks of each stage and schedule in the order in
+//! which they run, so that an input reads the value of the same run wherever
+//! possible.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::design::{Argument, BlockId, Design, Link, ScheduleId};
 use super::loops;
+use super::stages::Stages;
 use crate::catalog::Direction;
 
 /// Blocks of a stage in the order of their lines.
@@ -41,36 +43,46 @@ pub(super) struct Group {
 }
 
 impl Execution {
-    /// Returns the place of each block in its group, by index of the block; 0
-    /// for a block that no schedule runs.
-    pub(super) fn places(&self) -> Vec<usize> {
-        let count = self.unscheduled.len();
-        let count = count + self.groups.iter().map(|g| g.blocks.len()).sum::<usize>();
-        let mut places = vec![0; count];
-        for group in &self.groups {
-            for (place, block) in group.blocks.iter().enumerate() {
-                places[block.0] = place;
-            }
-        }
-        places
+    /// Returns the blocks in the order of their lines.
+    pub(super) fn blocks(&self) -> impl Iterator<Item = BlockId> {
+        let groups = self.groups.iter().flat_map(|group| &group.blocks);
+        self.unscheduled.iter().chain(groups).copied()
     }
 }
 
-/// Orders the blocks of a design.
-pub(super) fn order(design: &Design<'_, Argument<'_>>) -> Execution {
+/// Orders the blocks of a design. The result has one entry per stage.
+pub(super) fn order(design: &Design<'_, Argument<'_>>, stages: &Stages<'_>) -> Vec<Execution> {
     let drivers: Vec<Vec<BlockId>> = design.blocks.iter().map(drivers_of).collect();
     let distances = distances(&drivers);
-    let mut unscheduled = Vec::new();
-    // The blocks are sorted by name, and so are those of each group.
-    let mut members: BTreeMap<ScheduleId, Vec<BlockId>> = BTreeMap::new();
+    let mut members = vec![Vec::new(); stages.iter().count()];
     for (id, block) in design.blocks() {
+        members[stages.of(&block.name).0].push(id);
+    }
+    let executions = members.iter();
+    executions
+        .map(|members| stage_order(design, members, &drivers, &distances))
+        .collect()
+}
+
+/// Orders the blocks of one stage, which are sorted by name.
+fn stage_order(
+    design: &Design<'_, Argument<'_>>,
+    blocks: &[BlockId],
+    drivers: &[Vec<BlockId>],
+    distances: &[usize],
+) -> Execution {
+    let mut unscheduled = Vec::new();
+    // The blocks of each group are sorted by name as well.
+    let mut members: BTreeMap<ScheduleId, Vec<BlockId>> = BTreeMap::new();
+    for id in blocks.iter().copied() {
+        let block = design.block(id);
         match block.run_by() {
             Some(schedule) => members.entry(schedule).or_default().push(id),
             None => unscheduled.push(id),
         }
     }
     let mut groups = Vec::new();
-    for schedule in schedule_order(design, &members, &drivers) {
+    for schedule in schedule_order(design, blocks, &members, drivers) {
         let is_source = |id: &BlockId| {
             let mut driven = design.block(*id).schedules(Direction::Out);
             driven.any(|(_, driven)| driven != schedule)
@@ -78,7 +90,7 @@ pub(super) fn order(design: &Design<'_, Argument<'_>>) -> Execution {
         let all = members.get(&schedule).into_iter().flatten().copied();
         let (sources, others): (Vec<_>, Vec<_>) = all.partition(is_source);
         let has_outputs = |id: BlockId| !design.block(id).module.outputs.is_empty();
-        let mut blocks = Placement::new(&others, &drivers, has_outputs).run(&distances);
+        let mut blocks = Placement::new(&others, drivers, has_outputs).run(distances);
         blocks.extend(sources);
         groups.push(Group { schedule, blocks });
     }
@@ -127,10 +139,12 @@ fn distances(drivers: &[Vec<BlockId>]) -> Vec<usize> {
     distances
 }
 
-/// Orders the schedules that run blocks: one after those that it reads, as
-/// far as possible, else in the order of the top graph.
+/// Orders the schedules that run blocks of a stage: one after those that it
+/// reads in the stage, as far as possible, else in the order of the top graph.
+/// `stage` holds the blocks of the stage, sorted.
 fn schedule_order(
     design: &Design<'_, Argument<'_>>,
+    stage: &[BlockId],
     members: &BTreeMap<ScheduleId, Vec<BlockId>>,
     drivers: &[Vec<BlockId>],
 ) -> Vec<ScheduleId> {
@@ -139,6 +153,7 @@ fn schedule_order(
     for (schedule, blocks) in members {
         let drivers = blocks.iter().flat_map(|block| &drivers[block.0]);
         let mut read: BTreeSet<_> = drivers
+            .filter(|driver| stage.binary_search(driver).is_ok())
             .filter_map(|driver| design.block(*driver).run_by())
             .collect();
         read.remove(schedule);

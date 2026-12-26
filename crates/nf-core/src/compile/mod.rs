@@ -20,20 +20,25 @@
 //! no environment and no clock. The steps, one per module:
 //!
 //! 1. `device`: checks the `/int` netlists of the catalog.
-//! 2. `hardware`, `variables`: peripherals, params with their values.
-//! 3. `resolve`: the graph as a flat list of blocks (`design`), whose
-//!    arguments refer to schedules, peripherals, blocks and params.
-//! 4. `source`, `hardware`, `quantity`: rules across the blocks.
-//! 5. `order`, `timing`: execution order, delays and rate transitions.
-//! 6. `write`, `manifest`: text and digests. The result is checked as the
+//! 2. `hardware`: peripherals.
+//! 3. `graphs`, `resolve`: the graphs of the project and its libraries, each
+//!    resolved and checked once.
+//! 4. `flatten`: instances of the graphs as a flat list of blocks (`design`),
+//!    whose arguments refer to schedules, peripherals, blocks and params.
+//! 5. `variables`: values of the params.
+//! 6. `source`, `hardware`, `stages`, `quantity`: rules across the blocks.
+//! 7. `order`, `timing`: execution order, delays and rate transitions.
+//! 8. `write`, `manifest`: text and digests. The result is checked as the
 //!    loader of the device checks it.
 //!
-//! The steps up to the fourth collect their errors; the others need a project
+//! The steps up to the sixth collect their errors; the others need a project
 //! without any.
 
 mod analysis;
 mod design;
 mod device;
+mod flatten;
+mod graphs;
 mod hardware;
 mod loops;
 mod manifest;
@@ -41,6 +46,7 @@ mod order;
 mod quantity;
 mod resolve;
 mod source;
+mod stages;
 mod timing;
 mod value;
 mod variables;
@@ -48,12 +54,16 @@ mod write;
 
 use crate::catalog::Catalog;
 use crate::diagnostic::{self, Diagnostic, Severity};
-use crate::model::{LoadedProject, Name};
-use crate::reader::{COMPILE, INTERNAL, STAGE};
+use crate::model::LoadedProject;
+use crate::reader::{COMPILE, INTERNAL, NAME};
 pub use analysis::{Computed, Placement, computed, execution_order, param_quantities};
 use design::Draft;
 use device::{Definition, Internal, OutputPaths};
+use flatten::Flat;
+use graphs::Graphs;
 use hardware::Peripherals;
+use resolve::Unit;
+use stages::Stages;
 
 /// Name of the compiler in its output.
 pub const TOOL: &str = "nfbuild";
@@ -82,9 +92,8 @@ pub struct OutputFile {
 /// Compiles a project, or returns its diagnostics, of which at least one is an
 /// error. Both lists are sorted for output.
 ///
-/// Checks every rule of the third phase that applies to a project with one
-/// stage and without instances of graphs. Instances, `stage` nodes and locks
-/// are errors.
+/// Checks every rule of the third phase. Locks are errors, since they are not
+/// compared.
 pub fn compile(project: &LoadedProject) -> Result<Compiled, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let files = output(project, &mut diagnostics);
@@ -103,36 +112,51 @@ fn has_errors(diagnostics: &[Diagnostic]) -> bool {
 /// `diagnostics`.
 fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<Vec<OutputFile>> {
     let catalog = Catalog::Export(Box::new(project.catalog().clone()));
-    let internal = Internal::read(project.catalog());
-    let content = project.project().content();
-    let stage = &content.name.value;
-    let paths = paths(project, stage);
+    let units = &project.catalog().units;
+    let stages = Stages::read(project);
+    let paths = paths(project, &stages);
 
     diagnostics.extend(project.check());
     unsupported(project, diagnostics);
+    let resolution = Resolution::read(project, diagnostics);
+    let internal = &resolution.internal;
     internal.check(project, &paths, &catalog, diagnostics);
-    // Only a project without `stage` nodes names its stage after itself.
-    if content.output.stages.is_empty() && internal.definition(Definition::Stage, stage).is_some() {
-        let headline = format!("Duplicate stage {stage}");
-        let place = content.name.span;
-        diagnostics.push(project.project().error(place, STAGE, headline));
+    stages.check_names(project, internal, diagnostics);
+    if resolution.graphs.is_oversized(Graphs::TOP) {
+        // The checks below would miss the blocks of the top graph.
+        return None;
     }
-    resolve::name_clashes(project, &internal, diagnostics);
-    let (peripherals, draft) = draft(project, &internal, diagnostics);
-    source::check(project, &draft, diagnostics);
-    peripherals.check_use(&draft, &internal, diagnostics);
-    quantity::check(project, &draft, diagnostics);
+    let flat = resolution.flat(project, diagnostics);
+    name_clashes(&flat.draft, internal, diagnostics);
+    source::check(project, &flat.draft, diagnostics);
+    resolution
+        .peripherals
+        .check_use(&flat.draft, internal, diagnostics);
+    stages.check_order(project, &flat, diagnostics);
+    // Of a graph without instances, the project has no other flat netlist.
+    let unused = resolution.graphs.unused();
+    let error = quantity::check(&flat, units).or_else(|| {
+        let mut errors = unused.filter_map(|graph| {
+            // Its names are not those of the project, whatever their length.
+            let units_of = &resolution.units;
+            let flat = flatten::flatten(&resolution.graphs, units_of, graph, &mut Vec::new());
+            quantity::check(&flat, units)
+        });
+        errors.next()
+    });
+    diagnostics.extend(error);
     if has_errors(diagnostics) {
         return None;
     }
 
-    peripherals.report_unused(&draft, diagnostics);
-    let Some(design) = draft.complete() else {
+    let peripherals = &resolution.peripherals;
+    peripherals.report_unused(&flat.draft, diagnostics);
+    let Some(design) = flat.draft.complete() else {
         diagnostics.push(internal_error(project, "argument without value"));
         return None;
     };
-    let execution = order::order(&design);
-    let timing = timing::Timing::new(&design, &execution);
+    let executions = order::order(&design, &stages);
+    let timing = timing::Timing::new(&design, &executions);
     timing.report(diagnostics);
 
     let context = write::Context {
@@ -145,18 +169,22 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
         .into_iter()
         .chain(paths.0.iter().skip(1).map(String::as_str))
         .collect();
-    let stage = write::Stage {
-        name: stage,
-        design: &design,
-        peripherals: &peripherals,
-        execution: &execution,
-        timing: &timing,
-    };
-    let texts = [
+    let mut texts = vec![
         write::main(&context, &includes),
         write::vars(&context, &design),
-        stage.write(&context),
     ];
+    for ((id, name), execution) in stages.iter().zip(&executions) {
+        let stage = write::Stage {
+            id,
+            name,
+            stages: &stages,
+            design: &design,
+            peripherals,
+            execution,
+            timing: &timing,
+        };
+        texts.push(stage.write(&context));
+    }
     let mut netlists = Vec::new();
     for (path, text) in paths.0.iter().zip(texts) {
         match text {
@@ -167,7 +195,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     if has_errors(diagnostics) {
         return None;
     }
-    let manifest = manifest::write(project, &internal, &netlists, &catalog);
+    let manifest = manifest::write(project, internal, &netlists, &catalog);
     let manifest = match manifest {
         Ok(manifest) => manifest,
         Err(findings) => {
@@ -190,36 +218,89 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     Some(files)
 }
 
-/// Resolves the peripherals, the params and the blocks of a project.
-fn draft<'p>(
-    project: &'p LoadedProject,
-    internal: &Internal<'p>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> (Peripherals<'p>, Draft<'p>) {
-    let peripherals = Peripherals::read(project, internal, diagnostics);
-    let params = variables::params(project, diagnostics);
-    let draft = resolve::resolve(project, params, &peripherals, diagnostics);
-    (peripherals, draft)
+/// Resolved graphs of a project with what they refer to.
+struct Resolution<'p> {
+    internal: Internal<'p>,
+    peripherals: Peripherals<'p>,
+    graphs: Graphs<'p>,
+    units: Vec<Unit<'p>>,
+}
+
+impl<'p> Resolution<'p> {
+    fn read(project: &'p LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Self {
+        let internal = Internal::read(project.catalog());
+        let peripherals = Peripherals::read(project, &internal, diagnostics);
+        let graphs = Graphs::read(project, diagnostics);
+        let units = resolve::resolve(&graphs, project.catalog(), &peripherals, diagnostics);
+        Self {
+            internal,
+            peripherals,
+            graphs,
+            units,
+        }
+    }
+
+    /// Instantiates the top graph, whose params get their values.
+    fn flat(&self, project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Flat<'_, 'p> {
+        let mut flat = flatten::flatten(&self.graphs, &self.units, Graphs::TOP, diagnostics);
+        variables::apply(project, &mut flat, diagnostics);
+        flat
+    }
+}
+
+/// Reports the names of schedules, params and blocks that the `/int` files of
+/// the catalog define.
+fn name_clashes(draft: &Draft<'_>, internal: &Internal<'_>, diagnostics: &mut Vec<Diagnostic>) {
+    let schedules = draft.schedules.iter().map(|schedule| {
+        let name = &schedule.name.value;
+        (
+            Definition::Schedule,
+            "schedule",
+            name.as_str(),
+            schedule.graph,
+            schedule.name,
+        )
+    });
+    let params = draft.params.iter().map(|param| {
+        let name = param.name.as_str();
+        (
+            Definition::Param,
+            "param",
+            name,
+            param.origin.graph,
+            &param.item.name,
+        )
+    });
+    let blocks = draft.blocks.iter().map(|block| {
+        let name = block.name.as_str();
+        (
+            Definition::Block,
+            "block",
+            name,
+            block.origin.graph,
+            &block.item.name,
+        )
+    });
+    for (kind, node, name, graph, item) in schedules.chain(params).chain(blocks) {
+        if let Some(path) = internal.definition(kind, name) {
+            let headline = format!("Duplicate {node} {name}, also {path}");
+            diagnostics.push(graph.error(item.span, NAME, headline));
+        }
+    }
 }
 
 /// Returns the paths of the netlists on the device.
-fn paths(project: &LoadedProject, stage: &Name) -> OutputPaths {
+fn paths(project: &LoadedProject, stages: &Stages<'_>) -> OutputPaths {
     let directory = &project.project().content().output.directory.value;
-    let names = ["main", "vars", stage.as_str()];
-    OutputPaths(
-        names
-            .map(|name| format!("{directory}/{name}.nfnet"))
-            .to_vec(),
-    )
+    let stages = stages.iter().map(|(_, name)| name.value.as_str());
+    let names = ["main", "vars"].into_iter().chain(stages);
+    let paths = names.map(|name| format!("{directory}/{name}.nfnet"));
+    OutputPaths(paths.collect())
 }
 
 /// Reports the nodes of the project file that the compiler does not support.
 fn unsupported(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
     let file = project.project();
-    for stage in &file.content().output.stages {
-        let headline = format!("Unsupported stage {}", stage.name.value);
-        diagnostics.push(file.error(stage.name.span, COMPILE, headline));
-    }
     for lock in file.content().ai.iter().flat_map(|ai| &ai.locks) {
         let headline = format!("Unsupported lock of {}", lock.path.value);
         diagnostics.push(file.error(lock.path.span, COMPILE, headline));

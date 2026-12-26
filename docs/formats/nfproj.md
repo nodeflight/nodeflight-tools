@@ -141,12 +141,11 @@ double quotes.
 | `[stage error]: Missing include in stage <name>` | E | A later stage has none |
 | `[stage error]: Unknown block <name>` | E | `include` names no block of the top graph |
 | `[stage error]: Duplicate block <name>` | E | Two `include` nodes, or one twice, name the block |
-| `[stage error]: Invalid read of <reference> in stage <stage>, defined in later stage <stage>` | E | An input reads an output of a later stage; at the `input` |
-| `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in later stage <stage>` | E | At the `arg` |
+| `[stage error]: Invalid read of <reference> in stage <stage>, defined in later stage <stage>` | E | An input reads an output of a later stage; at the `input` of the top graph that the wire passes first, with its `from` as `<reference>` |
+| `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in later stage <stage>` | E | A block, or one in the instance, is run by it or uses it; at the property of `arg` in the top graph |
 | `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of an `/int` file of the load names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |
 | `[output error]: Invalid line of <item>, expected at most 509 bytes and 32 words` | E | The line of a block, param, peripheral, schedule, stage or `inc` path exceeds a limit of the loader; at the node of the item, for a path at `dir` |
 | `[output warning]: Missing inc <path> in int/boot.nfnet` | W | The boot file does not load `<out>/main.nfnet`, directly or not; at `dir`. Not reported with a `Missing file` error |
-| `[compile error]: Unsupported stage <name>` | E | `nfbuild` does not compile `stage` nodes yet |
 | `[compile error]: Unsupported lock of <path>` | E | `nfbuild` does not compare locks yet, and fails in place of ignoring them |
 | `[internal error]: Invalid netlist, <finding>` | E | The loader would reject the output, a fault of the compiler; at the format node |
 | `[ai error]: Unknown path <path>` | E | A `level` or `lock` names no input file, and `level` no directory of one |

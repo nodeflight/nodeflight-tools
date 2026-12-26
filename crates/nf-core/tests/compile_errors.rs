@@ -54,39 +54,14 @@ fn the_project_has_no_diagnostics() {
 
 #[test]
 fn unsupported_items_have_one_error_each() {
-    errors(&[
-        (
-            &[
-                (
-                    GRAPH,
-                    "block view",
-                    "block lp graph=\"none\" { at 0 0; arg x=1; input y from=\"time.t\"; param z from=level; }\nblock view",
-                ),
-                (GRAPH, "from=\"scaled.out\"", "from=\"lp.out\""),
-                ("a.nfvars", "version=1", "version=1\nvalue \"lp/gain\" 1"),
-            ],
-            &["top.nfgraph:7:10: error: [compile error]: Unsupported graph instance lp"],
-        ),
-        (
-            &[(
-                PROJECT,
-                "dir=\"/ext/nf\"",
-                "dir=\"/ext/nf\" {\n stage a\n stage b { include view; }\n}",
-            )],
-            &[
-                "flat.nfproj:9:8: error: [compile error]: Unsupported stage a",
-                "flat.nfproj:10:8: error: [compile error]: Unsupported stage b",
-            ],
-        ),
-        (
-            &[(
-                PROJECT,
-                "dir=\"/ext/nf\"",
-                "dir=\"/ext/nf\"\nai default=read {\n lock \"a.nfvars\" sha256=\"0000000000000000000000000000000000000000000000000000000000000000\"\n}",
-            )],
-            &["flat.nfproj:10:7: error: [compile error]: Unsupported lock of a.nfvars"],
-        ),
-    ]);
+    errors(&[(
+        &[(
+            PROJECT,
+            "dir=\"/ext/nf\"",
+            "dir=\"/ext/nf\"\nai default=read {\n lock \"a.nfvars\" sha256=\"0000000000000000000000000000000000000000000000000000000000000000\"\n}",
+        )],
+        &["flat.nfproj:10:7: error: [compile error]: Unsupported lock of a.nfvars"],
+    )]);
 }
 
 #[test]

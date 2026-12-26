@@ -19,48 +19,31 @@
 
 use std::collections::BTreeMap;
 
-use super::design::{Origin, Param};
+use super::flatten::Flat;
+use super::graphs::Source;
 use super::value::{self, Constant, INTEGERS};
 use crate::catalog::{Factor, Units};
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
-    BlockKind, File, Graph, HierarchicalName, LoadedProject, NumericParam, ParamKind, QuantityText,
+    At, HierarchicalName, LoadedProject, NumericParam, Param, ParamKind, QuantityText,
 };
 use crate::reader::{RANGE, REFERENCE};
 
-/// Reads the params of the top graph, sorted by name, and checks the values of
-/// the variables files.
-pub(super) fn params<'p>(
-    project: &'p LoadedProject,
+/// Gives the params the values of the variables files, and checks these.
+pub(super) fn apply(
+    project: &LoadedProject,
+    flat: &mut Flat<'_, '_>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<Param<'p>> {
-    let top = project.top();
-    let mut params: Vec<Param<'p>> = Vec::new();
-    for item in &top.content().params {
-        declaration(top, &item.kind, &item.name.value, diagnostics);
-        quantity_names(top, &item.kind, &project.catalog().units, diagnostics);
-        params.push(Param {
-            name: HierarchicalName::from(item.name.value.clone()),
-            origin: Origin {
-                graph: top,
-                instance: None,
-            },
-            item,
-            value: default(&item.kind),
-        });
-    }
-    params.sort_by(|a, b| a.name.cmp(&b.name));
+) {
+    let params = flat.draft.params.iter().enumerate();
     let indices: BTreeMap<HierarchicalName, usize> = params
-        .iter()
-        .enumerate()
         .map(|(index, param)| (param.name.clone(), index))
         .collect();
-
     for file in project.variables() {
         for entry in &file.content().values {
             let name = &entry.name.value;
             let Some(index) = indices.get(name.as_str()) else {
-                if !is_in_instance(top.content(), name) {
+                if !flat.may_have(name) {
                     diagnostics.push(file.diagnostic(
                         entry.name.span,
                         Severity::Warning,
@@ -70,7 +53,7 @@ pub(super) fn params<'p>(
                 }
                 continue;
             };
-            let param = &mut params[*index];
+            let param = &mut flat.draft.params[*index];
             if has_empty_range(param.kind()) {
                 continue;
             }
@@ -82,15 +65,6 @@ pub(super) fn params<'p>(
             }
         }
     }
-    params
-}
-
-/// Returns whether a name is below an instance of a graph, whose params are
-/// not known: instances are not supported.
-fn is_in_instance(top: &Graph, name: &HierarchicalName) -> bool {
-    let first = name.split('/').next().unwrap_or_default();
-    let block = top.blocks.get(first);
-    block.is_some_and(|block| matches!(block.kind, BlockKind::Graph { .. }))
 }
 
 /// Returns whether no value is valid, which is an error of the declaration.
@@ -102,7 +76,8 @@ fn has_empty_range(kind: &ParamKind) -> bool {
     }
 }
 
-fn default(kind: &ParamKind) -> Constant {
+/// Returns the default of a declaration.
+pub(super) fn default(kind: &ParamKind) -> Constant {
     match kind {
         ParamKind::Float(param) => Constant::Float(param.default.value.get()),
         ParamKind::Int(param) => Constant::Int(param.default.value),
@@ -112,49 +87,46 @@ fn default(kind: &ParamKind) -> Constant {
 
 /// Checks that the numbers of a declaration have a spelling in a netlist. The
 /// rules of the graph file cover the rest.
-fn declaration(
-    file: &File<Graph>,
-    kind: &ParamKind,
-    name: &str,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+pub(super) fn declaration(source: Source<'_>, param: &Param, diagnostics: &mut Vec<Diagnostic>) {
     let ParamKind::Int(NumericParam {
         default, limits, ..
-    }) = kind
+    }) = &param.kind
     else {
         return;
     };
     let limits = limits.iter().flat_map(|limits| [&limits.min, &limits.max]);
     for number in [default].into_iter().chain(limits) {
         if !INTEGERS.contains(number.value) {
+            let name = &param.name.value;
             let headline = format!("Invalid value {} of {name}, range {INTEGERS}", number.value);
-            diagnostics.push(file.error(number.span, RANGE, headline));
+            diagnostics.push(source.error(number.span, RANGE, headline));
         }
     }
 }
 
-/// Checks that the quantity of a param names quantities of the catalog.
-fn quantity_names(
-    file: &File<Graph>,
-    kind: &ParamKind,
-    units: &Units,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let Some(quantity) = quantity(kind) else {
-        return;
-    };
-    for (factor, _) in quantity.value.quantity().powers() {
-        if let Factor::Named(name) = factor
-            && units.get(name).is_none()
-        {
-            let headline = format!("Unknown quantity {name}");
-            diagnostics.push(file.error(quantity.span, REFERENCE, headline));
+/// Checks that the quantities of the params and inports of a graph name
+/// quantities of the catalog.
+pub(super) fn quantity_names(source: Source<'_>, units: &Units, diagnostics: &mut Vec<Diagnostic>) {
+    let graph = source.content();
+    let params = graph.params.iter().filter_map(|item| quantity(&item.kind));
+    let inports = graph
+        .inports
+        .iter()
+        .filter_map(|port| port.quantity.as_ref());
+    for quantity in params.chain(inports) {
+        for (factor, _) in quantity.value.quantity().powers() {
+            if let Factor::Named(name) = factor
+                && units.get(name).is_none()
+            {
+                let headline = format!("Unknown quantity {name}");
+                diagnostics.push(source.error(quantity.span, REFERENCE, headline));
+            }
         }
     }
 }
 
 /// Returns the quantity of a param; `None` for a bool.
-pub(super) fn quantity(kind: &ParamKind) -> Option<&crate::model::At<QuantityText>> {
+pub(super) fn quantity(kind: &ParamKind) -> Option<&At<QuantityText>> {
     match kind {
         ParamKind::Float(param) => Some(&param.quantity),
         ParamKind::Int(param) => Some(&param.quantity),

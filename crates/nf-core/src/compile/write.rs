@@ -16,13 +16,17 @@
 
 //! Text of the netlists.
 
+use std::collections::BTreeSet;
+
 use super::design::{Argument, Block, BlockId, Design, Origin, ScheduleId};
 use super::hardware::Peripherals;
 use super::order::Execution;
+use super::stages::{StageId, Stages};
 use super::timing::Timing;
 use super::value::Constant;
+use crate::catalog::Direction;
 use crate::diagnostic::Diagnostic;
-use crate::model::{File, HierarchicalName, ParamKind, Project, Real};
+use crate::model::{At, File, HierarchicalName, Name, ParamKind, Project, Real};
 use crate::netlist::{Keyword, MAX_LINE_BYTES, MAX_WORDS, WriteError, Writer};
 use crate::reader::OUTPUT;
 
@@ -83,9 +87,15 @@ impl Output {
         }
     }
 
-    /// Adds a `begin` or `end` line.
-    fn stage<S: AsRef<str>>(&mut self, context: &Context<'_>, keyword: Keyword, words: &[S]) {
-        let name = &context.project.content().name;
+    /// Adds a `begin` or `end` line. `name` is the item of the project file
+    /// that names the stage.
+    fn stage<S: AsRef<str>>(
+        &mut self,
+        context: &Context<'_>,
+        keyword: Keyword,
+        words: &[S],
+        name: &At<Name>,
+    ) {
         self.line(keyword, words, &name.value, |code, headline| {
             context.project.error(name.span, code, headline)
         });
@@ -127,7 +137,8 @@ pub(super) fn vars(
         ));
     }
     output.writer.blank();
-    output.stage(context, Keyword::Begin, &["vars", &context.format]);
+    let name = &context.project.content().name;
+    output.stage(context, Keyword::Begin, &["vars", &context.format], name);
     for param in &design.params {
         origin(&mut output, &param.origin, "param", &param.item.name.value);
         let kind = param.kind();
@@ -139,7 +150,7 @@ pub(super) fn vars(
             param.origin.graph.error(place, code, headline)
         });
     }
-    output.stage(context, Keyword::End, &["vars"]);
+    output.stage(context, Keyword::End, &["vars"], name);
     output.finish()
 }
 
@@ -167,26 +178,31 @@ fn origin(output: &mut Output, origin: &Origin<'_>, key: &str, name: &str) {
     let item = format!("{key}={name}");
     let instance = |name: &HierarchicalName| format!("instance={name}");
     let instance = origin.instance.as_ref().map(instance);
-    let mut words = vec!["origin", origin.graph.path(), &item];
+    let file = origin.graph.label();
+    let mut words = vec!["origin", &file, &item];
     words.extend(instance.as_deref());
     output.annotation(&words);
 }
 
 /// Parts of the file of a stage.
 pub(super) struct Stage<'a, 'p> {
-    pub(super) name: &'a str,
+    pub(super) id: StageId,
+    pub(super) name: &'a At<Name>,
+    pub(super) stages: &'a Stages<'p>,
     pub(super) design: &'a Design<'p, Argument<'p>>,
     pub(super) peripherals: &'a Peripherals<'p>,
     pub(super) execution: &'a Execution,
     pub(super) timing: &'a Timing<'a, 'p>,
 }
 
-impl Stage<'_, '_> {
+impl<'p> Stage<'_, 'p> {
     /// Writes the file of the stage.
     pub(super) fn write(&self, context: &Context<'_>) -> Result<String, Vec<Diagnostic>> {
         let mut output = Output::new(context);
+        self.joins(&mut output);
         output.writer.blank();
-        output.stage(context, Keyword::Begin, &[self.name, &context.format]);
+        let name = self.name.value.as_str();
+        output.stage(context, Keyword::Begin, &[name, &context.format], self.name);
         self.schedules(&mut output);
         self.peripherals(&mut output);
         self.blocks(&mut output, &self.execution.unscheduled);
@@ -201,15 +217,54 @@ impl Stage<'_, '_> {
             self.blocks(&mut output, &group.blocks);
         }
         output.writer.blank();
-        output.stage(context, Keyword::End, &[self.name]);
+        output.stage(context, Keyword::End, &[name], self.name);
         output.finish()
     }
 
-    fn schedules(&self, output: &mut Output) {
-        if !self.design.schedules.is_empty() {
-            output.writer.blank();
+    /// Returns the blocks of the stage.
+    fn own_blocks(&self) -> impl Iterator<Item = &Block<'p, Argument<'p>>> {
+        let blocks = self.design.blocks.iter();
+        blocks.filter(|block| self.stages.of(&block.name) == self.id)
+    }
+
+    /// Returns the schedules that have their source in the stage `id`, in the
+    /// order of the top graph.
+    fn schedules_of(&self, id: StageId) -> impl Iterator<Item = ScheduleId> {
+        let stages = self.stages.of_schedules(self.design).into_iter();
+        let stages = stages.enumerate();
+        stages.filter_map(move |(index, stage)| (stage == Some(id)).then_some(ScheduleId(index)))
+    }
+
+    /// Adds a comment per earlier stage whose schedules this one uses.
+    fn joins(&self, output: &mut Output) {
+        let used: BTreeSet<ScheduleId> = self
+            .own_blocks()
+            .flat_map(|block| block.schedules(Direction::In))
+            .map(|(_, schedule)| schedule)
+            .collect();
+        for (id, stage) in self.stages.iter().take_while(|(id, _)| *id < self.id) {
+            let names = self.schedules_of(id).filter(|id| used.contains(id));
+            let names: Vec<_> = names
+                .map(|id| self.design.schedule(id).name.value.as_str())
+                .collect();
+            let names = match &names[..] {
+                [] => continue,
+                [name] => format!("schedule {name}"),
+                [names @ .., last] => format!("schedules {} and {last}", names.join(", ")),
+            };
+            output.comment(&format!("Joins the {names} of stage {}", stage.value));
         }
-        for schedule in &self.design.schedules {
+    }
+
+    /// Adds the `sch` lines of the schedules that the stage has the source of.
+    fn schedules(&self, output: &mut Output) {
+        let mut is_first = true;
+        for id in self.schedules_of(self.id) {
+            if is_first {
+                output.writer.blank();
+                is_first = false;
+            }
+            let schedule = self.design.schedule(id);
             let name = &schedule.name.value;
             let priority = schedule.priority.to_string();
             let words = [name.as_str(), &priority];
@@ -219,13 +274,13 @@ impl Stage<'_, '_> {
         }
     }
 
-    /// Adds the `per` lines of the peripherals that blocks use, sorted by tag.
+    /// Adds the `per` lines of the peripherals that blocks of the stage use,
+    /// sorted by tag.
     fn peripherals(&self, output: &mut Output) {
         let Some(file) = self.peripherals.file() else {
             return;
         };
-        let blocks = self.design.blocks.iter();
-        let values = blocks.flat_map(|block| &block.arguments);
+        let values = self.own_blocks().flat_map(|block| &block.arguments);
         let tags = values.filter_map(|value| match value {
             Argument::Peripheral(tag) => Some(*tag),
             _ => None,

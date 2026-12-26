@@ -51,8 +51,29 @@ system.nfgraph:69:5: info: [rate info]: lp_err.in_1 reads gen.out at 1000 Hz fro
 system.nfgraph:70:5: info: [feedback info]: lp_err.in_2 reads lp.out of the previous run
 ```
 
-`nfutil check servo-wave/servo-wave.nfproj`, once the compiler propagates
-ranges, can add:
+`nfutil check bench-lib/bench-lib.nfproj`:
+
+```
+lib/nf-wave/lowpass1.nfgraph:23:5: info: [rate info]: lp/err.in_1 reads gen/add.out at 1000 Hz from 100 Hz
+lib/nf-wave/lowpass1.nfgraph:25:5: info: [feedback info]: lp/err.in_2 reads lp/int.out of the previous run
+system.nfgraph:15:5: warning: [rate warning]: filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass
+```
+
+`nfutil check servo-wave/servo-wave.nfproj`:
+
+```
+system.nfgraph:28:5: info: [rate info]: servo_1.value reads gen/add.out at unknown rate from 4000 Hz
+```
+
+`nfutil check loop-sim/loop-sim.nfproj`:
+
+```
+system.nfgraph:7:13: error: [reference error]: Unknown module sch_sim
+system.nfgraph:30:13: error: [reference error]: Unknown module sim_out
+system.nfgraph:44:16: error: [reference error]: Unknown module sim_in
+```
+
+Once the compiler propagates ranges, it can add for `servo-wave`:
 
 ```
 system.nfgraph:28:5: warning: [range warning]: servo_1.value takes -1 to 1, gen.out spans -200 to 200 by the ranges of gen/amp and gen/offset

@@ -118,6 +118,52 @@ pub fn project(name: &str) -> Files {
     files
 }
 
+/// Returns the project `servo-wave` of the examples with a catalog of the
+/// NUCLEO-F722ZE, assembled from the copies of the firmware sources.
+pub fn servo_wave() -> Files {
+    let mut files = project("servo-wave");
+    files.retain(|path, _| !path.starts_with("catalog/"));
+    let root = super::root();
+    let deployment = "firmware/deployments/nucleo-f722ze";
+    insert(
+        &mut files,
+        "catalog/",
+        &root.join(format!("{deployment}/board.nfboard")),
+    );
+    for name in ["boot.nfnet", "defaults.nfnet"] {
+        insert(
+            &mut files,
+            "catalog/int/",
+            &root.join(format!("{deployment}/{name}")),
+        );
+    }
+    insert(
+        &mut files,
+        "catalog/",
+        &root.join("firmware/src/module/units.nfunits"),
+    );
+    for path in super::descriptions("nfmod") {
+        insert(&mut files, "catalog/modules/", &path);
+    }
+    let is_native = |path: &Path| path.components().any(|part| part.as_os_str() == "native");
+    let types = super::descriptions("nfperiph").into_iter();
+    for path in types.filter(|path| !is_native(path)) {
+        insert(&mut files, "catalog/hw/", &path);
+    }
+    let chips = super::descriptions("nfchip").into_iter();
+    for path in chips.filter(|path| path.ends_with("stm32f7xx.nfchip")) {
+        insert(&mut files, "catalog/hw/", &path);
+    }
+    let index = "nodeflight-catalog version=1
+deployment nucleo-f722ze
+target stm32f722xe
+format \"0.1\"
+firmware commit=\"7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea\" build-id=\"0123456789abcdef0123456789abcdef01234567\"
+";
+    files.insert("catalog/catalog.nfcat".to_owned(), index.into());
+    files
+}
+
 /// Loads the project file `name` of `files`.
 pub fn load(files: &Files, name: &str) -> Result<LoadedProject, Vec<String>> {
     let project = SourceFile {
