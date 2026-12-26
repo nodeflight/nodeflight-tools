@@ -1,0 +1,571 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Operations of the client on a simulated device without faults.
+
+mod common;
+
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use common::{client, content, name, path, setup};
+use nfcp::cap::{
+    Argument, ArgumentType, Module, Output, Peripheral, PeripheralType, Resource, ResourceOption,
+};
+use nfcp::client::Comparison;
+use nfcp::error::{Error, Failure, ReplaceOutcome};
+use nfcp::file::{Attributes, Directory, Entry, EntryName, Existing, Kind, VolumeName};
+use nfcp::identity::{BuildId, Commit, Configuration, LoadEnd};
+use nfcp::mgmt::{LogMessage, ResetRefusal};
+use nfcp::param::{Value, ValueType};
+use nfcp::simulator::{Port, Setup, Simulator, Volume};
+use nfcp::state::{LoadStatus, Schedule, Spans, Timing};
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn tick(number: u32) -> LogMessage {
+    LogMessage::Task {
+        task: "timer".to_owned(),
+        text: format!("tick {number}"),
+    }
+}
+
+#[test]
+fn state() {
+    let spans = |last, max| Spans {
+        last: Duration::from_micros(last),
+        max: Duration::from_micros(max),
+    };
+    let schedule = |name: &str, timing| Schedule {
+        name: name.to_owned(),
+        timing,
+    };
+    let schedules = vec![
+        schedule("idle", Timing::NotRun),
+        schedule(
+            "once",
+            Timing::RunOnce {
+                execution: spans(5, 5),
+            },
+        ),
+        schedule(
+            "ctrl",
+            Timing::Running {
+                runs: 2,
+                period: spans(1000, 1001),
+                execution: spans(5, 6),
+            },
+        ),
+    ];
+    let commit = Commit {
+        hash: [7; 20],
+        modified: true,
+    };
+    let simulator = Simulator::new(Setup {
+        schedules: schedules.clone(),
+        chip_id: vec![1, 2, 0xab],
+        build_id: BuildId::new(&[9, 8]).unwrap(),
+        commit: Some(commit),
+        ..setup()
+    });
+    simulator.advance(3 * SECOND);
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let identity = session.identity().unwrap();
+    assert_eq!(session.information().identity, identity);
+    assert_eq!(identity.build_id.as_bytes(), [9, 8]);
+    assert_eq!(identity.commit, Some(commit));
+    let summary = session.parameter_summary().unwrap();
+    let Configuration::Loaded {
+        end, param_digest, ..
+    } = identity.configuration
+    else {
+        panic!("Configuration not loaded");
+    };
+    assert_eq!(end, LoadEnd::Complete);
+    assert_eq!(param_digest, Some(summary.digest));
+    assert_eq!(session.load_status().unwrap(), LoadStatus::Complete);
+    let health = session.health().unwrap();
+    assert!((3 * SECOND..4 * SECOND).contains(&health.uptime));
+    assert_eq!((health.heap_size, health.heap_used), (65536, 1024));
+    assert_eq!(session.schedules().unwrap(), schedules);
+    let chip_id = session.chip_id().unwrap().unwrap();
+    assert_eq!(chip_id.to_string(), "0102ab");
+    simulator.configure(|setup| setup.chip_id.clear());
+    assert_eq!(session.chip_id().unwrap(), None);
+    session.close().unwrap();
+}
+
+#[test]
+fn capabilities() {
+    let argument = |optional, kind, name: &str| Argument {
+        optional,
+        kind,
+        name: name.to_owned(),
+    };
+    let unknown = ArgumentType::Unknown {
+        kind: 9,
+        subtype: 1,
+    };
+    let resources = vec![Resource {
+        kind: 1,
+        count: 2,
+        name: "pin_c10".to_owned(),
+    }];
+    let option = |slot, resource: &str| ResourceOption {
+        slot,
+        resource: resource.to_owned(),
+    };
+    let peripherals = vec![
+        Peripheral {
+            kind: PeripheralType::Serial,
+            slots: 2,
+            name: "uart3".to_owned(),
+            options: vec![option(0, "pin_c10"), option(1, "pin_c11")],
+        },
+        Peripheral {
+            kind: PeripheralType::Unknown(77),
+            slots: 0,
+            name: "can1".to_owned(),
+            options: Vec::new(),
+        },
+    ];
+    let modules = vec![Module {
+        name: "all".to_owned(),
+        arguments: vec![
+            argument(false, ArgumentType::Peripheral(PeripheralType::Spi), "spi"),
+            argument(false, ArgumentType::ScheduleInput, "run"),
+            argument(true, ArgumentType::ScheduleOutput, "trigger"),
+            argument(true, ArgumentType::Link(ValueType::Bool), "enable"),
+            argument(false, ArgumentType::String, "text"),
+            argument(false, ArgumentType::Constant(ValueType::Int), "n"),
+            argument(false, unknown, "later"),
+        ],
+        outputs: vec![Output {
+            kind: ValueType::Float,
+            name: "out".to_owned(),
+        }],
+    }];
+    let simulator = Simulator::new(Setup {
+        resources: resources.clone(),
+        peripherals: peripherals.clone(),
+        modules: modules.clone(),
+        ..setup()
+    });
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let info = session.capabilities().unwrap();
+    assert_eq!((info.cpu_mhz, info.modules), (216, 1));
+    assert_eq!(session.resources().unwrap(), resources);
+    assert_eq!(session.peripherals().unwrap(), peripherals);
+    assert_eq!(session.modules().unwrap(), modules);
+}
+
+#[test]
+fn load_states() {
+    let reason = || "Unknown".to_owned();
+    let path = || "/ext/nf/main.nfnet".to_owned();
+    let states = [
+        LoadStatus::Complete,
+        LoadStatus::StoppedAtFile {
+            path: path(),
+            reason: reason(),
+        },
+        LoadStatus::StoppedAtLine {
+            path: path(),
+            line: NonZeroU32::MIN,
+            reason: reason(),
+        },
+        LoadStatus::StoppedAtLink { reason: reason() },
+        LoadStatus::StoppedAtSchedule { reason: reason() },
+    ];
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    for state in states {
+        simulator.configure(|setup| setup.load = state.clone());
+        let mut session = client.open().unwrap();
+        assert_eq!(session.restart(10 * SECOND).unwrap(), state);
+        assert_eq!(session.load_status().unwrap(), state);
+    }
+}
+
+#[test]
+fn parameters() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    assert_eq!(session.parameters().unwrap(), common::parameters());
+    let kp = name("kp");
+    let before = session.parameter_summary().unwrap();
+    let value = Value::Float(2.5);
+    assert_eq!(session.set_parameter(&kp, value).unwrap(), value);
+    assert_eq!(session.parameter(&kp).unwrap(), value);
+    let after = session.parameter_summary().unwrap();
+    assert_eq!((before.changes, after.changes), (0, 1));
+    assert_ne!(before.digest, after.digest);
+    let armed = Value::Bool(true);
+    assert_eq!(session.set_parameter(&name("armed"), armed).unwrap(), armed);
+
+    let mut fails = |text, value, failure| {
+        let error = session.set_parameter(&name(text), value).unwrap_err();
+        assert_eq!(error.failure(), Some(failure), "{text}");
+    };
+    fails("kp", Value::Float(10.5), Failure::Range);
+    fails("kp", Value::Float(f32::NAN), Failure::Range);
+    fails("kp", Value::Int(1), Failure::Type);
+    fails("ki", Value::Int(1), Failure::NotFound);
+    simulator.set_prohibit_write(true);
+    fails("kp", Value::Float(1.0), Failure::Blocked);
+}
+
+#[test]
+fn files_of_every_size() {
+    for max_packet in [128, 129, 1024, 65535] {
+        let simulator = Simulator::new(Setup {
+            max_packet,
+            latency: Duration::ZERO,
+            ..setup()
+        });
+        let mut client = client(&simulator);
+        let mut session = client.open().unwrap();
+        let file = path("/ext/data.bin");
+        let write = usize::from(max_packet - 11);
+        let read = usize::from(max_packet - 8);
+        let mut sizes = vec![0, 1, 65535, 65536, 65537, 131072];
+        for chunk in [write, read, 4096] {
+            sizes.extend([chunk - 1, chunk, chunk + 1]);
+        }
+        for size in sizes {
+            let data = content(size);
+            session.write_file(&file, &data).unwrap();
+            assert_eq!(simulator.file("/ext/data.bin"), Some(data.clone()));
+            assert_eq!(session.read_file(&file).unwrap(), data, "{size}");
+            session.replace_file(&file, &data).unwrap();
+            assert_eq!(simulator.file("/ext/data.bin"), Some(data), "{size}");
+        }
+        for request in simulator.requests() {
+            assert!(request.packet.len() <= max_packet.into());
+        }
+    }
+}
+
+#[test]
+fn comparison_finds_every_difference() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let file = path("/ext/a");
+    let data = content(3 * 65536);
+    simulator.put("/ext/a", &data);
+    let mut compare = |data: &[u8]| session.compare_file(&file, data).unwrap();
+    assert_eq!(compare(&data), Comparison::Same);
+    let differs = |offset| Comparison::Differs { offset };
+    // The local data ends at the end of a range, and the file goes on.
+    assert_eq!(compare(&data[..65536]), differs(65536));
+    assert_eq!(compare(&data[..0]), differs(0));
+    assert_eq!(compare(&data[..70000]), differs(65536));
+    assert_eq!(compare(&[&data[..], &[0]].concat()), differs(3 * 65536));
+    let mut changed = data;
+    changed[65536] ^= 1;
+    assert_eq!(compare(&changed), differs(65536));
+}
+
+#[test]
+fn directories() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let names = |entries: Vec<Entry>| -> Vec<EntryName> {
+        entries.into_iter().map(|entry| entry.name).collect()
+    };
+    let whole = |text: &str| EntryName::Whole(text.to_owned());
+    let volumes = session.list(Directory::Root).unwrap();
+    assert_eq!(names(volumes), [whole("int"), whole("ext")]);
+    let boot = Attributes {
+        kind: Kind::File { size: 75 },
+        read_only: true,
+    };
+    let entry = Entry {
+        name: whole("boot.nfnet"),
+        attributes: boot,
+    };
+    assert_eq!(session.list(&path("/int")).unwrap(), [entry]);
+    assert_eq!(session.stat(&path("/int/boot.nfnet")).unwrap(), boot);
+
+    let directory = path("/ext/nf");
+    session.make_directory(&directory).unwrap();
+    let error = session.make_directory(&directory).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Exists));
+    assert_eq!(session.stat(&directory).unwrap().kind, Kind::Directory);
+    let (a, b) = (directory.join("a").unwrap(), directory.join("b").unwrap());
+    session.write_file(&a, b"1").unwrap();
+    session.write_file(&b, b"2").unwrap();
+    let error = session.rename(&a, &b, Existing::Keep).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Exists));
+    session.rename(&a, &b, Existing::Replace).unwrap();
+    assert_eq!(simulator.file("/ext/nf/b"), Some(b"1".to_vec()));
+    let error = session.remove(&directory).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Denied));
+    session.remove(&b).unwrap();
+    session.remove(&directory).unwrap();
+    assert_eq!(session.list(&path("/ext")).unwrap(), []);
+    let error = session.list(&directory).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::NotFound));
+}
+
+#[test]
+fn long_names_are_cut() {
+    let simulator = Simulator::new(setup());
+    let long = "é".repeat(100);
+    simulator.put(&format!("/ext/{long}"), b"");
+    let mut client = client(&simulator);
+    let entries = client.open().unwrap().list(&path("/ext")).unwrap();
+    assert_eq!(entries[0].name, EntryName::Cut("é".repeat(59)));
+}
+
+#[test]
+fn paths_of_largest_size() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let largest = path(&format!("/ext/{}", "a".repeat(55)));
+    let other = path(&format!("/ext/{}", "b".repeat(55)));
+    session.replace_file(&largest, b"data").unwrap();
+    assert_eq!(session.read_file(&largest).unwrap(), b"data");
+    session.rename(&largest, &other, Existing::Keep).unwrap();
+    assert_eq!(simulator.files(), ["/int/boot.nfnet", other.as_str()]);
+
+    // The type of the client refuses 61 bytes, and so does the device.
+    let mut packet = vec![0x0a, 0x00, 0x01];
+    packet.extend(format!("/ext/{}", "a".repeat(56)).into_bytes());
+    let answer = common::exchange(&simulator, &mut simulator.transport(), &packet);
+    assert_eq!(answer, [[0x0b, 0x00, 0x01, 0x01]]);
+}
+
+#[test]
+fn export() {
+    let simulator = Simulator::new(setup());
+    simulator.put("/ext/a", b"a");
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let ext = VolumeName::new("ext").unwrap();
+    session.export(&ext).unwrap();
+    session.export(&ext).unwrap();
+    let error = session.read_file(&path("/ext/a")).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Busy));
+    simulator.eject("ext");
+    assert_eq!(session.read_file(&path("/ext/a")).unwrap(), b"a");
+    let error = session.export(&VolumeName::new("int").unwrap());
+    assert_eq!(error.unwrap_err().failure(), Some(Failure::NotFound));
+}
+
+#[test]
+fn log_messages_during_transfers() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    simulator.log_every(Duration::from_millis(7));
+    let data = content(20_000);
+    session.write_file(&path("/ext/a"), &data).unwrap();
+    assert_eq!(session.read_file(&path("/ext/a")).unwrap(), data);
+    session.close().unwrap();
+    let logs = client.take_logs();
+    let sent = simulator.logs_sent();
+    assert!(sent > 40, "{sent}");
+    // A line can be on its way when the session ends.
+    assert!(sent - logs.len() <= 1, "{sent} {}", logs.len());
+    let expected: Vec<LogMessage> = (0..logs.len() as u32).map(tick).collect();
+    assert_eq!(logs, expected);
+    assert_eq!(client.take_logs(), []);
+}
+
+#[test]
+fn waiting_for_log_messages() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    simulator.log_every(20 * SECOND);
+    let waited = session.wait_log(15 * SECOND).unwrap();
+    assert_eq!(waited, None);
+    assert!(simulator.requests().len() > 14);
+    assert_eq!(session.wait_log(Duration::MAX).unwrap(), Some(tick(0)));
+    session.identity().unwrap();
+    assert_refreshed(&simulator);
+}
+
+/// Checks that session IDs arrive at least every 1 s.
+fn assert_refreshed(simulator: &Simulator) {
+    let times: Vec<Duration> = simulator
+        .requests()
+        .into_iter()
+        .filter(|request| request.packet.starts_with(&[0x02, 0x00]))
+        .map(|request| request.at)
+        .collect();
+    assert!(times.len() > 5);
+    for pair in times.windows(2) {
+        assert!(pair[1] - pair[0] <= SECOND, "{pair:?}");
+    }
+}
+
+#[test]
+fn session_stays_alive_during_transfer() {
+    let simulator = Simulator::new(Setup {
+        latency: Duration::from_millis(400),
+        ..setup()
+    });
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let start = simulator.requests()[0].at;
+    session.write_file(&path("/ext/a"), &content(5000)).unwrap();
+    assert!(simulator.requests().last().unwrap().at - start > 15 * SECOND);
+    assert_refreshed(&simulator);
+}
+
+#[test]
+fn pause_of_four_seconds_keeps_the_session() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    simulator.advance(4 * SECOND);
+    session.identity().unwrap();
+    simulator.advance(6 * SECOND);
+    let error = session.identity().unwrap_err();
+    assert!(matches!(error, Error::SessionRestarted), "{error}");
+    // The new session works.
+    session.read_file(&path("/int/boot.nfnet")).unwrap();
+}
+
+#[test]
+fn end_of_session_stops_the_log() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    client.open().unwrap().close().unwrap();
+    let last = simulator.requests().pop().unwrap();
+    assert_eq!(last.packet[3..], [0; 4]);
+    simulator.log("main", "unheard");
+    assert_eq!(simulator.logs_sent(), 0);
+}
+
+#[test]
+fn messages_of_an_earlier_session_are_dropped() {
+    let simulator = Simulator::new(setup());
+    // The host of the session does not read its messages.
+    let packet = [0x02, 0x00, 0x01, 0, 0, 0, 1];
+    common::exchange(&simulator, &mut simulator.transport(), &packet);
+    simulator.send_raw(&[0x7e]);
+    simulator.log("main", "old");
+    simulator.advance(Duration::from_millis(10));
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    simulator.log("main", "new");
+    let message = session.wait_log(SECOND).unwrap();
+    let text = "new".to_owned();
+    let task = "main".to_owned();
+    assert_eq!(message, Some(LogMessage::Task { task, text }));
+}
+
+#[test]
+fn other_version_is_refused() {
+    let simulator = Simulator::new(Setup {
+        version: 2,
+        ..setup()
+    });
+    let error = client(&simulator).open().unwrap_err();
+    assert!(matches!(error, Error::Version(2)), "{error}");
+}
+
+#[test]
+fn restart_on_both_ports() {
+    for port in [Port::Uart, Port::UsbCdc] {
+        let simulator = Simulator::new(Setup { port, ..setup() });
+        simulator.advance(SECOND);
+        let mut client = client(&simulator);
+        let mut session = client.open().unwrap();
+        let kp = name("kp");
+        session.set_parameter(&kp, Value::Float(2.0)).unwrap();
+        assert_eq!(
+            session.restart(10 * SECOND).unwrap(),
+            LoadStatus::Complete,
+            "{port:?}"
+        );
+        assert_eq!(simulator.restarts(), 1);
+        assert_eq!(session.parameter(&kp).unwrap(), Value::Float(1.5));
+        assert!(session.health().unwrap().uptime < 5 * SECOND);
+    }
+}
+
+#[test]
+fn restart_refused() {
+    let simulator = Simulator::new(setup());
+    simulator.set_prohibit_write(true);
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let error = session.restart(SECOND).unwrap_err();
+    assert!(
+        matches!(error, Error::Reset(ResetRefusal::Blocked)),
+        "{error}"
+    );
+    assert_eq!(simulator.restarts(), 0);
+    session.identity().unwrap();
+}
+
+#[test]
+fn restart_with_long_load() {
+    let simulator = Simulator::new(Setup {
+        load_time: 20 * SECOND,
+        ..setup()
+    });
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let error = session.restart(5 * SECOND).unwrap_err();
+    assert!(matches!(error, Error::LoadTimeout), "{error}");
+    let status = session.wait_loaded(30 * SECOND).unwrap();
+    assert_eq!(status, LoadStatus::Complete);
+}
+
+#[test]
+fn read_only_target_stays() {
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let error = session
+        .replace_file(&path("/int/boot.nfnet"), b"new")
+        .unwrap_err();
+    assert_eq!(error.cause.failure(), Some(Failure::ReadOnly));
+    let unchanged = ReplaceOutcome::Unchanged { leftover: None };
+    assert_eq!(error.outcome, unchanged);
+    assert_eq!(
+        error.to_string(),
+        "[device error]: FILE OPEN: Read-only volume or file, target unchanged"
+    );
+}
+
+#[test]
+fn full_volume_keeps_the_target() {
+    let mut setup = setup();
+    setup.volumes[1] = Volume::writable("ext")
+        .with_file("a.txt", b"old")
+        .with_capacity(1000);
+    let simulator = Simulator::new(setup);
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let error = session
+        .replace_file(&path("/ext/a.txt"), &content(2000))
+        .unwrap_err();
+    assert_eq!(error.cause.failure(), Some(Failure::Full));
+    assert_eq!(simulator.files(), ["/int/boot.nfnet", "/ext/a.txt"]);
+    assert_eq!(simulator.file("/ext/a.txt"), Some(b"old".to_vec()));
+}

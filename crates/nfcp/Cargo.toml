@@ -1,0 +1,24 @@
+[package]
+name = "nfcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Simulated device, for tests without hardware.
+simulator = ["dep:sha2"]
+
+[dependencies]
+crc32fast.workspace = true
+fastrand.workspace = true
+sha2 = { workspace = true, optional = true }
+
+[dev-dependencies]
+fastrand.workspace = true
+# Turns the feature on for the tests of this crate.
+nfcp = { path = ".", features = ["simulator"] }

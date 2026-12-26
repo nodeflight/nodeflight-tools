@@ -41,11 +41,18 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | `nfgui` | Graphical editor | Planned |
 | `nfsim` | Scenario runs and reports | Planned |
 
+## Libraries
+
+| Crate | Purpose | State |
+| - | - | - |
+| `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring, simulation control and a serial port; see [nfcp](docs/nfcp.md) |
+
 ## Documentation
 
 - [nfbuild](docs/nfbuild.md)
 - [nfutil](docs/nfutil.md)
 - [nflsp](docs/nflsp.md)
+- [nfcp](docs/nfcp.md)
 - [File formats](docs/formats/README.md)
 - [Terminology](docs/terminology.md)
 

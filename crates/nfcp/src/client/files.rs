@@ -1,0 +1,323 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Transfers and changes of files.
+
+use std::time::Duration;
+
+use super::Session;
+use crate::clock::Clock;
+use crate::error::{Error, Failure, ReplaceError, ReplaceOutcome};
+use crate::file::{
+    Attributes, Checksum, Close, DevicePath, Directory, Entry, Existing, Export, List,
+    MAX_CHECKSUM_RANGE, MakeDirectory, Mode, Open, READ_OVERHEAD, Read, Remove, Rename, Stat,
+    VolumeName, WRITE_OVERHEAD, Write,
+};
+use crate::transport::Transport;
+
+/// Largest chunk of a transfer. A frame of twice the size, with every byte
+/// stuffed, takes 0.4 s at 230400 baud and stays within the reply timeout.
+const MAX_CHUNK: u16 = 4096;
+
+/// Time for a restarted device to load its configuration, during which it
+/// refuses changes of files.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Number of attempts of a request that only a restarted device refuses.
+const SETTLE_ATTEMPTS: u32 = 3;
+
+/// Comparison of a stored file with local data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comparison {
+    Same,
+    /// The range that starts at `offset` is the first with a difference.
+    Differs {
+        offset: u32,
+    },
+}
+
+/// Failure of an upload.
+enum UploadError {
+    /// The device refused to open the file and changed nothing.
+    NotOpened(Error),
+    /// The file may exist with a part of the data.
+    Incomplete(Error),
+}
+
+impl UploadError {
+    fn into_cause(self) -> Error {
+        match self {
+            Self::NotOpened(error) | Self::Incomplete(error) => error,
+        }
+    }
+}
+
+impl<T: Transport, C: Clock> Session<'_, T, C> {
+    /// Requests type, size and access of a path.
+    pub fn stat(&mut self, path: &DevicePath) -> Result<Attributes, Error> {
+        self.call(&Stat { path })
+    }
+
+    /// Requests every entry of a directory, or every volume of the root.
+    pub fn list<'p>(&mut self, directory: impl Into<Directory<'p>>) -> Result<Vec<Entry>, Error> {
+        let directory = directory.into();
+        let mut entries = Vec::new();
+        for index in 0..=u16::MAX {
+            match self.call(&List { index, directory })? {
+                Some(entry) => entries.push(entry),
+                None => return Ok(entries),
+            }
+        }
+        Err(Error::DirectoryTooLong)
+    }
+
+    /// Reads a whole file. The CRC-32 of every chunk is checked.
+    pub fn read_file(&mut self, path: &DevicePath) -> Result<Vec<u8>, Error> {
+        let mode = Mode::Read;
+        let size = self.call(&Open { mode, path })?;
+        let data = self.read_open_file(size);
+        self.close_after(data)
+    }
+
+    fn read_open_file(&mut self, size: u32) -> Result<Vec<u8>, Error> {
+        let mut data = Vec::new();
+        let mut offset = 0;
+        while offset < size {
+            let chunk = (self.information.max_packet - READ_OVERHEAD).min(MAX_CHUNK);
+            let length = u16::try_from(size - offset).map_or(chunk, |rest| rest.min(chunk));
+            let read = self.call(&Read { offset, length })?;
+            if read.is_empty() {
+                return Err(Error::FileEnded { offset });
+            }
+            // The reply is at most `length`, so the sum is at most `size`.
+            offset += read.len() as u32;
+            data.extend(read);
+        }
+        Ok(data)
+    }
+
+    /// Closes the open file and returns `result`, or the failure of the close.
+    fn close_after<R>(&mut self, result: Result<R, Error>) -> Result<R, Error> {
+        if result.as_ref().is_err_and(Error::is_unreachable) {
+            return result;
+        }
+        let closed = self.call(&Close);
+        let value = result?;
+        closed.map(|()| value)
+    }
+
+    /// Writes a whole file and compares its checksum. A failure leaves a part
+    /// of the data under `path`; [`replace_file`](Self::replace_file) does not.
+    pub fn write_file(&mut self, path: &DevicePath, data: &[u8]) -> Result<(), Error> {
+        self.upload(path, data).map_err(UploadError::into_cause)
+    }
+
+    fn upload(&mut self, path: &DevicePath, data: &[u8]) -> Result<(), UploadError> {
+        if u32::try_from(data.len()).is_err() {
+            return Err(UploadError::NotOpened(Error::FileTooLarge));
+        }
+        let mode = Mode::Write;
+        self.call(&Open { mode, path }).map_err(|error| {
+            if error.failure().is_some() {
+                UploadError::NotOpened(error)
+            } else {
+                UploadError::Incomplete(error)
+            }
+        })?;
+        let written = self.write_open_file(data);
+        self.close_after(written)
+            .and_then(|()| self.compare_file(path, data))
+            // CLOSE succeeds without an open file, so only the comparison shows
+            // that the data survived a restart before the CLOSE.
+            .and_then(|comparison| match comparison {
+                Comparison::Same => Ok(()),
+                Comparison::Differs { offset } => Err(Error::ContentDiffers { offset }),
+            })
+            .map_err(UploadError::Incomplete)
+    }
+
+    fn write_open_file(&mut self, data: &[u8]) -> Result<(), Error> {
+        let mut offset = 0;
+        let mut rest = data;
+        while !rest.is_empty() {
+            let chunk = (self.information.max_packet - WRITE_OVERHEAD).min(MAX_CHUNK);
+            let (data, after) = rest.split_at(rest.len().min(chunk.into()));
+            self.call(&Write { offset, data })?;
+            offset += data.len() as u32;
+            rest = after;
+        }
+        Ok(())
+    }
+
+    /// Compares a stored file with `data` by the CRC-32 of its ranges.
+    pub fn compare_file(&mut self, path: &DevicePath, data: &[u8]) -> Result<Comparison, Error> {
+        let length = MAX_CHECKSUM_RANGE;
+        let mut offset: u32 = 0;
+        let mut rest = data;
+        loop {
+            let (range, after) = rest.split_at(rest.len().min(length as usize));
+            let covered = self.call(&Checksum {
+                offset,
+                length,
+                path,
+            })?;
+            if covered.length as usize != range.len() || covered.crc32 != crc32fast::hash(range) {
+                return Ok(Comparison::Differs { offset });
+            }
+            // A full range does not show the end of the stored file. The range
+            // after it does, with 0 bytes for data of a multiple of the range.
+            if covered.length < length {
+                return Ok(Comparison::Same);
+            }
+            offset = offset.checked_add(length).ok_or(Error::FileTooLarge)?;
+            rest = after;
+        }
+    }
+
+    /// Renames a file or directory within its volume.
+    pub fn rename(
+        &mut self,
+        from: &DevicePath,
+        to: &DevicePath,
+        existing: Existing,
+    ) -> Result<(), Error> {
+        self.call(&Rename { from, to, existing })
+    }
+
+    /// Removes a file or an empty directory.
+    pub fn remove(&mut self, path: &DevicePath) -> Result<(), Error> {
+        self.call(&Remove { path })
+    }
+
+    /// Creates a directory in an existing one.
+    pub fn make_directory(&mut self, path: &DevicePath) -> Result<(), Error> {
+        self.call(&MakeDirectory { path })
+    }
+
+    /// Hands a volume to the USB host of the device.
+    pub fn export(&mut self, volume: &VolumeName) -> Result<(), Error> {
+        self.call(&Export { volume })
+    }
+
+    /// Writes `data` to [`DevicePath::temporary`] of `target`, compares its
+    /// checksum and renames it over `target`.
+    ///
+    /// The target changes only in the rename. The rename is not atomic on the
+    /// device: a restart within it leaves the new content under the temporary
+    /// name and no target. The error tells which files are left.
+    pub fn replace_file(&mut self, target: &DevicePath, data: &[u8]) -> Result<(), ReplaceError> {
+        let unchanged = |cause, leftover| ReplaceError {
+            cause,
+            outcome: ReplaceOutcome::Unchanged { leftover },
+        };
+        let temporary = target
+            .temporary()
+            .map_err(|error| unchanged(error.into(), None))?;
+        match self.upload(&temporary, data) {
+            Ok(()) => {}
+            Err(UploadError::NotOpened(cause)) => return Err(unchanged(cause, None)),
+            Err(UploadError::Incomplete(cause)) => {
+                let leftover = self.discard(temporary, &cause);
+                return Err(unchanged(cause, leftover));
+            }
+        }
+        let had_target = match self.exists(target) {
+            Ok(exists) => exists,
+            Err(cause) => {
+                let leftover = self.discard(temporary, &cause);
+                return Err(unchanged(cause, leftover));
+            }
+        };
+        self.rename(&temporary, target, Existing::Replace)
+            .map_err(|cause| {
+                let outcome = self.failed_rename(temporary, target, had_target, &cause);
+                ReplaceError { cause, outcome }
+            })
+    }
+
+    fn exists(&mut self, path: &DevicePath) -> Result<bool, Error> {
+        match self.stat(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.failure() == Some(Failure::NotFound) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Finds out what a rename without a successful reply did.
+    fn failed_rename(
+        &mut self,
+        temporary: DevicePath,
+        target: &DevicePath,
+        had_target: bool,
+        cause: &Error,
+    ) -> ReplaceOutcome {
+        if cause.is_unreachable() {
+            return ReplaceOutcome::Unknown { temporary };
+        }
+        let found = self.settled(|session| {
+            let temporary = session.exists(&temporary)?;
+            Ok((temporary, session.exists(target)?))
+        });
+        match found {
+            Ok((false, true)) => ReplaceOutcome::Replaced,
+            Ok((true, false)) if had_target => ReplaceOutcome::TargetMissing { temporary },
+            Ok((true, _)) => ReplaceOutcome::Unchanged {
+                leftover: self.discard(temporary, cause),
+            },
+            Ok((false, false)) | Err(_) => ReplaceOutcome::Unknown { temporary },
+        }
+    }
+
+    /// Removes a temporary file after the failure `cause`. Returns the path if
+    /// the file may be left.
+    fn discard(&mut self, temporary: DevicePath, cause: &Error) -> Option<DevicePath> {
+        if cause.is_unreachable() {
+            return Some(temporary);
+        }
+        let removed = self.settled(|session| {
+            // The device removes no file while one is open.
+            session.call(&Close)?;
+            session.remove(&temporary)
+        });
+        match removed {
+            Ok(()) => None,
+            Err(error) if error.failure() == Some(Failure::NotFound) => None,
+            Err(_) => Some(temporary),
+        }
+    }
+
+    /// Runs `operation`, again after the load of the configuration when the
+    /// device has restarted.
+    fn settled<R>(
+        &mut self,
+        mut operation: impl FnMut(&mut Self) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let mut result = operation(self);
+        for _ in 1..SETTLE_ATTEMPTS {
+            match &result {
+                Err(Error::SessionRestarted) => {}
+                Err(error) if error.failure() == Some(Failure::Busy) => {}
+                _ => break,
+            }
+            match self.wait_loaded(SETTLE_TIMEOUT) {
+                Ok(_) | Err(Error::SessionRestarted) => {}
+                Err(error) => return Err(error),
+            }
+            result = operation(self);
+        }
+        result
+    }
+}

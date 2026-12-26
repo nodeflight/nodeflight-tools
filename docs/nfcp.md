@@ -1,0 +1,125 @@
+# nfcp
+
+Crate with a blocking host client of the NodeFlight Control Protocol, version 1.
+`docs/nfcp-specification.md` in `nodeflight-fw` specifies the protocol. The crate
+covers the classes `MGMT`, `CAP`, `FILE`, `STATE` and `PARAM`, and drops the
+packets of `MONITOR` and `SIM`.
+
+```rust
+use std::time::Duration;
+use nfcp::file::DevicePath;
+use nfcp::{Client, SystemClock, Transport};
+
+fn deploy(port: impl Transport, netlist: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut client = Client::new(port, SystemClock::new());
+    let mut session = client.open()?;
+    session.replace_file(&DevicePath::new("/ext/nf/main.nfnet")?, netlist)?;
+    let load = session.restart(Duration::from_secs(20))?;
+    println!("{load:?}");
+    session.close()?;
+    println!("{:?}", client.take_logs());
+    Ok(())
+}
+```
+
+## Layers
+
+| Modules | Contents |
+| - | - |
+| `frame` | CRC-16, byte stuffing, incremental `Decoder` |
+| `packet`, `operation` | Header, and the trait `Operation` that ties a request to the type of its reply |
+| `mgmt`, `cap`, `file`, `state`, `param`, `identity` | One type per request, with its reply |
+| `transport`, `clock` | Traits for the byte stream and the time |
+| `client` | `Client` and `Session` |
+| `simulator` | Simulated device, with the cargo feature `simulator` |
+
+The modules above `transport` do no I/O. Their decoders accept any bytes without
+a panic.
+
+## Client and session
+
+`Client::open` opens a session and returns a `Session`, which borrows the client.
+All operations are methods of the session. `Session::call` sends any single
+`Operation`; the other methods combine such calls.
+
+- A request is sent up to 3 times, 1 s apart, with the same sequence number.
+- Each call first refreshes the session if the last refresh is 500 ms old. A
+  caller without requests calls `wait_log`, which refreshes as well. The device
+  ends a session after 5 s without a refresh.
+- `Error::SessionRestarted` reports that the device opened the session anew,
+  after a restart or a timeout. The open file of the old session is gone. The
+  session is usable again.
+- Log messages arrive during any call. The client keeps them until `take_logs` or
+  `wait_log`, without a limit, also after the end of a session.
+- Dropping a session sends nothing. `close` ends it on the device.
+
+### Files
+
+`write_file` compares the stored file with the data by `FILE CHECKSUM`, as a
+`FILE CLOSE` also succeeds after a restart that lost the data. A failure leaves a
+part of the data under the path.
+
+`replace_file` writes to `DevicePath::temporary`, compares, and renames over the
+target. An existing file with the temporary name is overwritten.
+`ReplaceError::outcome` tells what a failure left:
+
+| Outcome | Target | Temporary file |
+| - | - | - |
+| `Unchanged` | As before | Removed, or `leftover` |
+| `Replaced` | New content; the reply to the rename did not arrive | None |
+| `TargetMissing` | Removed: the device does not replace in one step | New content |
+| `Unknown` | Device unreachable during the rename | Unknown |
+
+### Restart
+
+`Session::restart` sends `MGMT RESET`, opens the transport again, opens a new
+session, and waits for the end of the load. It compares the uptime of the device
+before and after, so a lost reply neither hides a restart nor claims one.
+`Client::reconnect` opens transport and session again after a removed port.
+
+## Transport
+
+`Transport` has three methods: `read` with a timeout, `write`, and `reopen`. A
+read returns the bytes that are available, or 0 at the timeout. Any I/O error
+means that the port is gone; the client returns `Error::Transport`. `reopen` makes
+one attempt; the client repeats it. The crate has no implementation for serial
+ports.
+
+## Simulator
+
+`Simulator::new(Setup)` starts a device in memory. `transport()` and `clock()`
+connect a client; time passes only while the client waits.
+
+```rust
+let simulator = Simulator::new(Setup::default());
+simulator.inject(Fault::LoseReply, Trigger::on(2, 4).after(3));
+let mut client = Client::new(simulator.transport(), simulator.clock());
+```
+
+`Fault` lists the faults of link and device, and `Trigger` selects the requests by
+class and operation. `file`, `files`, `requests` and `restarts` show what the
+device did. `Setup::stored_reply` turns off the stored reply of section 5.7, which
+not every firmware has. The simulator frames, encodes and decodes by code of its
+own. It shares the types of the data and the CRC-32 with the client.
+
+## Errors
+
+| Type | Failure of |
+| - | - |
+| `Error` | A client operation. `failure()` returns the status that the device answered |
+| `ReplaceError` | `replace_file`: the `Error` and what is left on the device |
+| `DecodeError` | Decoding of a packet |
+| `Failure`, `ResetRefusal` | The device; `Unknown` keeps a number that the specification does not define |
+
+`NoReply` leaves open whether the device executed the request.
+
+## Limits
+
+| Value | Limit |
+| - | - |
+| Received packet | 65535 bytes |
+| Chunk of a transfer | Maximum packet size of the device, and 4096 bytes, which stay within the reply timeout at 230400 baud |
+| Path | 60 bytes |
+| Parameter name | 64 bytes |
+| File | 4 GiB − 1 byte, held in memory |
+| Requests at a time | 1 |
