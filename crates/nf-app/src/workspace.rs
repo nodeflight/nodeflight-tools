@@ -1,0 +1,528 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Open project.
+
+use std::collections::BTreeMap;
+
+use nf_core::Shown;
+use nf_core::catalog::Listing;
+use nf_core::compile::{Compiled, compile};
+use nf_core::diagnostic::{Diagnostic, Severity};
+use nf_core::model::{Access, LoadedProject, Project, ProjectPath, SourceFile};
+use nf_core::netlist::{Files, ReadError};
+
+use crate::change::{Change, Direction};
+use crate::command::Command;
+use crate::edit::{self, own_files};
+use crate::error::{BatchError, Error, HISTORY, IO, PROJECT, SAVE};
+use crate::policy::{Origin, Policy};
+use crate::storage::Storage;
+use crate::view::View;
+
+/// Project with its present texts, its undo history, and the rules for AI
+/// clients.
+///
+/// The project file and the files that it lists, other than libraries and the
+/// catalog, are the own files of the project. Commands change own files only:
+/// a library belongs to its own repository and can be in use by several
+/// projects, also when its directory is below the one of the project.
+///
+/// The methods without an [`Origin`] are for the user. An AI client reads
+/// through [`view`](Self::view).
+#[derive(Debug)]
+pub struct Workspace<S> {
+    pub(crate) storage: S,
+    /// Path of the project file.
+    pub(crate) project: ProjectPath,
+    consent: Access,
+    pub(crate) files: BTreeMap<ProjectPath, OpenFile>,
+    pub(crate) state: State,
+    undo: Vec<Step>,
+    /// Undone steps, the next one to redo last.
+    redo: Vec<Step>,
+}
+
+/// Contents of an own file, `None` for no file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OpenFile {
+    /// Content in the storage as of the last read or write.
+    saved: Option<Vec<u8>>,
+    pub(crate) present: Option<Vec<u8>>,
+}
+
+/// Result of loading the present texts.
+#[derive(Debug)]
+pub(crate) enum State {
+    Loaded(Box<LoadedProject>),
+    /// Errors of the texts, or of references between the files.
+    Invalid(Vec<Diagnostic>),
+}
+
+/// Batch in the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    label: String,
+    origin: Origin,
+    change: Change,
+}
+
+impl Step {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn origin(&self) -> Origin {
+        self.origin
+    }
+
+    /// Returns the paths of the files that the step changes.
+    pub fn files(&self) -> impl Iterator<Item = &ProjectPath> {
+        self.change.paths()
+    }
+}
+
+/// Present texts of a project. The inputs that are no own files come from the
+/// last load, as far as it had them, so that an edit does not mix two states
+/// of a library.
+struct Overlay<'a, S> {
+    storage: &'a S,
+    files: &'a BTreeMap<ProjectPath, OpenFile>,
+    foreign: BTreeMap<&'a str, &'a SourceFile>,
+}
+
+impl<'a, S> Overlay<'a, S> {
+    fn new(
+        storage: &'a S,
+        files: &'a BTreeMap<ProjectPath, OpenFile>,
+        base: Option<&'a LoadedProject>,
+    ) -> Self {
+        let inputs = base.into_iter().flat_map(LoadedProject::inputs);
+        Self {
+            storage,
+            files,
+            foreign: inputs.map(|file| (file.name.as_str(), file)).collect(),
+        }
+    }
+}
+
+impl<S: Storage> Files for Overlay<'_, S> {
+    fn name(&self, path: &str) -> String {
+        // Not the one of the storage, which can tell the directory.
+        path.to_owned()
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
+        let own = self.files.iter().find(|(own, _)| own.as_str() == path);
+        if let Some((_, file)) = own {
+            return file.present.clone().ok_or(ReadError::Missing);
+        }
+        match self.foreign.get(path) {
+            Some(file) => Ok(file.bytes.clone()),
+            None => self.storage.read(path),
+        }
+    }
+}
+
+impl<S: Storage> Listing for Overlay<'_, S> {
+    fn list(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        let below = |path: &str| -> Option<String> {
+            let name = path.strip_prefix(directory)?.strip_prefix('/')?;
+            (!name.contains('/')).then(|| name.to_owned())
+        };
+        let known: Vec<String> = self.foreign.keys().filter_map(|path| below(path)).collect();
+        if known.is_empty() {
+            return self.storage.list(directory);
+        }
+        Ok(known)
+    }
+}
+
+/// Result of a batch that changed something, an undo or a redo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    /// Files with another content than before, sorted.
+    pub files: Vec<ProjectPath>,
+}
+
+impl<S: Storage> Workspace<S> {
+    /// Opens the project file `name` of a storage. A project with errors
+    /// opens, and [`diagnostics`](Self::diagnostics) reports them. Fails
+    /// when the project file cannot be read.
+    ///
+    /// AI clients have no access until [`set_ai_consent`](Self::set_ai_consent).
+    pub fn open(storage: S, name: &str) -> Result<Self, Error> {
+        let error = || Error::new(IO, format!("Invalid project file name {}", Shown(name)));
+        let project = ProjectPath::new(name).ok_or_else(error)?;
+        if name.contains('/') {
+            return Err(error());
+        }
+        let mut workspace = Self {
+            storage,
+            project,
+            consent: Access::Off,
+            files: BTreeMap::new(),
+            state: State::Invalid(Vec::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        workspace.files = workspace.read_files()?;
+        workspace.refresh(false);
+        Ok(workspace)
+    }
+
+    /// Sets the access that the user settings grant to AI clients at most.
+    /// The levels of the `ai` node apply within it.
+    pub fn set_ai_consent(&mut self, consent: Access) {
+        self.consent = consent;
+    }
+
+    pub fn ai_consent(&self) -> Access {
+        self.consent
+    }
+
+    /// Returns the loaded project; `None` while a file has an error that
+    /// hinders it. For the user only.
+    pub fn loaded(&self) -> Option<&LoadedProject> {
+        match &self.state {
+            State::Loaded(project) => Some(project),
+            State::Invalid(_) => None,
+        }
+    }
+
+    /// Returns the project as `origin` may see it.
+    pub fn view(&self, origin: Origin) -> View<'_, S> {
+        View::new(self, self.policy(origin))
+    }
+
+    /// Returns the diagnostics of the compiler, sorted.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        match &self.state {
+            State::Loaded(project) => match compile(project) {
+                Ok(compiled) => compiled.diagnostics,
+                Err(diagnostics) => diagnostics,
+            },
+            State::Invalid(errors) => errors.clone(),
+        }
+    }
+
+    /// Compiles the present texts.
+    pub fn compile(&self) -> Result<Compiled, Vec<Diagnostic>> {
+        match &self.state {
+            State::Loaded(project) => compile(project),
+            State::Invalid(errors) => Err(errors.clone()),
+        }
+    }
+
+    /// Returns the steps that can be undone, the last one first.
+    pub fn undo_steps(&self) -> impl Iterator<Item = &Step> {
+        self.undo.iter().rev()
+    }
+
+    /// Returns the steps that can be redone, the next one first.
+    pub fn redo_steps(&self) -> impl Iterator<Item = &Step> {
+        self.redo.iter().rev()
+    }
+
+    /// Returns the own files whose content differs from the one in the
+    /// storage, as of the last read or write.
+    pub fn unsaved(&self) -> impl Iterator<Item = &ProjectPath> {
+        let files = self.files.iter();
+        let files = files.filter(|(_, file)| file.present != file.saved);
+        files.map(|(path, _)| path)
+    }
+
+    /// Returns the own files whose content in the storage is no longer the one
+    /// that the workspace has read or written.
+    pub fn changed_in_storage(&self) -> Vec<ProjectPath> {
+        let files = self.files.iter();
+        let changed =
+            files.filter(|(path, file)| self.stored(path).ok() != Some(file.saved.clone()));
+        changed.map(|(path, _)| path.clone()).collect()
+    }
+
+    /// Applies commands, all or none, as one step of the history. `label`
+    /// describes the step to the user. A batch without effect adds no step.
+    pub fn apply(
+        &mut self,
+        origin: Origin,
+        label: &str,
+        commands: &[Command],
+    ) -> Result<Applied, BatchError> {
+        let policy = self.policy(origin);
+        policy.check_open()?;
+        let project = match &self.state {
+            State::Loaded(project) => project,
+            State::Invalid(errors) => return Err(invalid_project(errors, &policy).into()),
+        };
+        let present = Overlay::new(&self.storage, &self.files, Some(project));
+        let result = edit::apply(project, &policy, &self.storage, &present, commands)?;
+        let texts = result
+            .texts
+            .into_iter()
+            .map(|(path, text)| (path, Some(text)));
+        let texts: BTreeMap<_, _> = texts.collect();
+        let change = self.change_to(&texts);
+        let applied = Applied {
+            files: change.paths().cloned().collect(),
+        };
+        if !change.is_empty() {
+            self.set_present(texts);
+            self.state = State::Loaded(Box::new(result.project));
+            self.push(label, origin, change);
+        }
+        Ok(applied)
+    }
+
+    /// Takes back the last step. An AI client can take back its own steps
+    /// only, while it may still change their files.
+    pub fn undo(&mut self, origin: Origin) -> Result<Applied, Error> {
+        let applied = self.travel(origin, Direction::Backward)?;
+        self.redo.extend(self.undo.pop());
+        Ok(applied)
+    }
+
+    /// Applies the last undone step again, under the rules of
+    /// [`undo`](Self::undo).
+    pub fn redo(&mut self, origin: Origin) -> Result<Applied, Error> {
+        let applied = self.travel(origin, Direction::Forward)?;
+        self.undo.extend(self.redo.pop());
+        Ok(applied)
+    }
+
+    /// Writes the changed files, each at once, and removes those that a step
+    /// has removed. Returns their paths.
+    ///
+    /// Nothing is written when the content of one of them in the storage is
+    /// not the one that the workspace knows. After an error of the storage,
+    /// the files before it are written.
+    pub fn save(&mut self, origin: Origin) -> Result<Vec<ProjectPath>, Error> {
+        let policy = self.policy(origin);
+        policy.check_open()?;
+        let mut paths: Vec<ProjectPath> = self.unsaved().cloned().collect();
+        for path in &paths {
+            policy.check_edit(path, &self.storage)?;
+            if self
+                .files
+                .get(path)
+                .is_some_and(|file| file.saved.is_none())
+            {
+                policy.check_create(path, &self.storage)?;
+            }
+        }
+        for path in &paths {
+            let stored = self.stored(path)?;
+            if self.files.get(path).map(|file| &file.saved) != Some(&stored) {
+                let headline = format!("Cannot save {path}, changed in storage");
+                return Err(Error::new(SAVE, headline));
+            }
+        }
+        // First new files, then those that can refer to them, then removals:
+        // an interrupted save leaves no reference to a missing file.
+        paths.sort_by_key(|path| match self.files.get(path) {
+            Some(OpenFile { saved: None, .. }) => 0,
+            Some(OpenFile {
+                present: Some(_), ..
+            }) => 1,
+            _ => 2,
+        });
+        for path in &paths {
+            let Some(file) = self.files.get_mut(path) else {
+                continue;
+            };
+            let result = match (&file.saved, &file.present) {
+                (None, Some(text)) => self.storage.create(path, text),
+                (Some(_), Some(text)) => self.storage.replace(path, text),
+                (_, None) => self.storage.remove(path),
+            };
+            result.map_err(|error| {
+                Error::new(IO, format!("Cannot write {path}, {}", error.kind()))
+            })?;
+            file.saved.clone_from(&file.present);
+        }
+        self.files.retain(|_, file| *file != OpenFile::default());
+        paths.sort();
+        Ok(paths)
+    }
+
+    /// Reads every file again. The difference to the present texts, including
+    /// unsaved changes that get lost, is a step of the user with the label
+    /// `Reload`.
+    pub fn reload(&mut self) -> Result<Applied, Error> {
+        let files = self.read_files()?;
+        let all = self.files.keys().chain(files.keys());
+        let texts = all.map(|path| {
+            let file = files.get(path);
+            (path.clone(), file.and_then(|file| file.present.clone()))
+        });
+        let texts: BTreeMap<_, _> = texts.collect();
+        let change = self.change_to(&texts);
+        self.files = files;
+        self.refresh(false);
+        let applied = Applied {
+            files: change.paths().cloned().collect(),
+        };
+        if !change.is_empty() {
+            self.push("Reload", Origin::User, change);
+        }
+        Ok(applied)
+    }
+
+    pub(crate) fn policy(&self, origin: Origin) -> Policy {
+        let parsed = match &self.state {
+            State::Loaded(project) => {
+                let project = project.project().content();
+                return Policy::new(origin, Some(project), self.consent, &self.storage);
+            }
+            State::Invalid(_) => self.parsed_project(),
+        };
+        Policy::new(origin, parsed.as_ref(), self.consent, &self.storage)
+    }
+
+    fn project_file(&self) -> SourceFile {
+        let present = self.present(&self.project).unwrap_or_default();
+        SourceFile {
+            name: self.project.to_string(),
+            bytes: present.to_vec(),
+        }
+    }
+
+    fn parsed_project(&self) -> Option<Project> {
+        Project::parse(&self.project_file()).ok()
+    }
+
+    pub(crate) fn present(&self, path: &ProjectPath) -> Option<&[u8]> {
+        self.files.get(path)?.present.as_deref()
+    }
+
+    /// Reads a file of the storage, `None` when there is none.
+    fn stored(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, Error> {
+        match self.storage.read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(ReadError::Missing) => Ok(None),
+            Err(ReadError::Unreadable) => Err(Error::new(IO, format!("Cannot read {path}"))),
+        }
+    }
+
+    /// Reads the own files. One that is missing or unreadable is left out,
+    /// and an error of the load names it.
+    fn read_files(&self) -> Result<BTreeMap<ProjectPath, OpenFile>, Error> {
+        let read = |bytes: Vec<u8>| OpenFile {
+            saved: Some(bytes.clone()),
+            present: Some(bytes),
+        };
+        let project = &self.project;
+        let missing = || Error::new(IO, format!("Missing file {project}"));
+        let bytes = self.stored(project)?.ok_or_else(missing)?;
+        let source = SourceFile {
+            name: project.to_string(),
+            bytes: bytes.clone(),
+        };
+        let mut files = BTreeMap::from([(project.clone(), read(bytes))]);
+        if let Ok(content) = Project::parse(&source) {
+            for (path, _) in own_files(&content) {
+                if let Ok(Some(bytes)) = self.stored(path) {
+                    files.insert(path.clone(), read(bytes));
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    /// Loads the present texts, with the libraries and the catalog of the last
+    /// load when `keeps_foreign`.
+    fn refresh(&mut self, keeps_foreign: bool) {
+        let base = match &self.state {
+            State::Loaded(project) if keeps_foreign => Some(&**project),
+            _ => None,
+        };
+        let files = Overlay::new(&self.storage, &self.files, base);
+        self.state = match LoadedProject::load(self.project_file(), &files) {
+            Ok(project) => State::Loaded(Box::new(project)),
+            Err(errors) => State::Invalid(errors),
+        };
+    }
+
+    fn change_to(&self, texts: &BTreeMap<ProjectPath, Option<Vec<u8>>>) -> Change {
+        Change::between(
+            texts
+                .iter()
+                .map(|(path, text)| (path, self.present(path), text.as_deref())),
+        )
+    }
+
+    fn set_present(&mut self, texts: BTreeMap<ProjectPath, Option<Vec<u8>>>) {
+        for (path, text) in texts {
+            self.files.entry(path).or_default().present = text;
+        }
+        self.files.retain(|_, file| *file != OpenFile::default());
+    }
+
+    fn push(&mut self, label: &str, origin: Origin, change: Change) {
+        self.redo.clear();
+        self.undo.push(Step {
+            label: label.to_owned(),
+            origin,
+            change,
+        });
+    }
+
+    /// Applies the next step in a direction, without moving it.
+    fn travel(&mut self, origin: Origin, direction: Direction) -> Result<Applied, Error> {
+        let policy = self.policy(origin);
+        policy.check_open()?;
+        let (steps, word) = match direction {
+            Direction::Backward => (&self.undo, "undo"),
+            Direction::Forward => (&self.redo, "redo"),
+        };
+        let error = |headline| Err(Error::new(HISTORY, headline));
+        let Some(step) = steps.last() else {
+            return error(format!("Missing step to {word}"));
+        };
+        if origin == Origin::Ai && step.origin != Origin::Ai {
+            return error(format!("Cannot {word} step of user"));
+        }
+        for path in step.change.paths() {
+            policy.check_edit(path, &self.storage)?;
+            if step.change.creates(path, direction) {
+                policy.check_create(path, &self.storage)?;
+            }
+        }
+        let files = step.change.paths().cloned().collect();
+        let texts = step.change.applied(|path| self.present(path), direction);
+        let Some(texts) = texts else {
+            // Every change of a text is a step, so the texts fit.
+            return error(format!("Cannot {word} step, changed files"));
+        };
+        self.set_present(texts);
+        self.refresh(true);
+        Ok(Applied { files })
+    }
+}
+
+/// Builds the error of an edit of a project that does not load.
+fn invalid_project(errors: &[Diagnostic], policy: &Policy) -> Error {
+    let mut errors = errors.iter();
+    let error = errors.find(|error| error.severity == Severity::Error);
+    match error {
+        Some(error) if !policy.may_hide() => {
+            let Diagnostic { path, headline, .. } = error;
+            let headline = format!("Cannot edit project with errors, {headline} in {path}");
+            Error::new(PROJECT, headline)
+        }
+        _ => Error::new(PROJECT, "Cannot edit project with errors".to_owned()),
+    }
+}

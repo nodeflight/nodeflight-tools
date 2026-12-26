@@ -1,0 +1,1194 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Effect of the commands on the texts, and their errors.
+
+mod support;
+
+use nf_app::Origin;
+use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
+
+/// Applies a command and returns the changed lines per file: `-` removed, `+`
+/// added, each in their order.
+fn lines(workspace: &mut Memory, json: &str) -> Vec<String> {
+    let before = texts(workspace);
+    apply(workspace, Origin::User, json).unwrap_or_else(|error| panic!("{error}\n{json}"));
+    let after = texts(workspace);
+    let mut found = Vec::new();
+    for (path, new) in &after {
+        let old = before.get(path).map_or("", String::as_str);
+        if old == new {
+            continue;
+        }
+        found.push(path.clone());
+        found.extend(difference(old, new));
+    }
+    found
+}
+
+/// Returns the removed and the added lines, by the longest common subsequence.
+fn difference(old: &str, new: &str) -> Vec<String> {
+    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let mut common = vec![vec![0; new.len() + 1]; old.len() + 1];
+    for (i, a) in old.iter().enumerate().rev() {
+        for (j, b) in new.iter().enumerate().rev() {
+            common[i][j] = if a == b {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            (i, j) = (i + 1, j + 1);
+        } else if j == new.len() || (i < old.len() && common[i + 1][j] >= common[i][j + 1]) {
+            removed.push(format!("-{}", old[i]));
+            i += 1;
+        } else {
+            added.push(format!("+{}", new[j]));
+            j += 1;
+        }
+    }
+    removed.into_iter().chain(added).collect()
+}
+
+fn bench() -> Memory {
+    open(&projects::project("bench"), "bench.nfproj")
+}
+
+fn three() -> Memory {
+    open(&levels(), flat::NAME)
+}
+
+#[track_caller]
+fn assert_lines(workspace: &mut Memory, json: &str, expected: &[&str]) {
+    let found = lines(workspace, json);
+    assert_eq!(found, expected, "{json}\n{found:#?}");
+}
+
+#[test]
+fn blocks_change_at_their_place() {
+    let mut w = bench();
+    let system = "system.nfgraph";
+    let g = r#""in": "system.nfgraph""#;
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "move_block", {g}, "name": "lp_err", "at": [1, -2]}}"#),
+        &[system, "-    at 720 60", "+    at 1 -2"],
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "orient_block", {g}, "name": "tf", "orient": "up"}}"#),
+        &[system, "-    at 40 280", "+    at 40 280 orient=up"],
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "orient_block", {g}, "name": "tf", "orient": "right"}}"#),
+        &[system, "-    at 40 280 orient=up", "+    at 40 280"],
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "resize_block", {g}, "name": "tf", "size": [200, 50]}}"#),
+        &[system, "+    size 200 50"],
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "resize_block", {g}, "name": "tf", "size": null}}"#),
+        &[system, "-    size 200 50"],
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "set_block_doc", {g}, "name": "tf", "doc": "Time"}}"#),
+        &[system, "+    doc \"Time\""],
+    );
+    assert_lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "add_block", {g}, "name": "half", "module": "mul_f", "at": [880, 200], "orient": "left",
+                "size": [120, 60], "doc": "Half.", "arg": {{"schedule": "fast"}},
+                "input": {{"in_2": {{"param": "gen_amp"}}, "in_1": {{"from": "lp.out", "side": "right", "via": [[1100, 90]]}}}},
+                "output": {{"out": {{"side": "bottom"}}}}}}"#
+        ),
+        &[
+            system,
+            "+block half module=mul_f {",
+            "+    at 880 200 orient=left",
+            "+    size 120 60",
+            "+    doc \"Half.\"",
+            "+    arg schedule=fast",
+            "+    input in_1 from=\"lp.out\" side=right {",
+            "+        via 1100 90",
+            "+    }",
+            "+    input in_2 param=gen_amp",
+            "+    output out side=bottom",
+            "+}",
+        ],
+    );
+    let text = text(&w, system);
+    let order: Vec<_> = text.lines().filter(|l| l.starts_with("block ")).collect();
+    assert!(order.is_sorted(), "{order:?}");
+}
+
+#[test]
+fn wires_and_arguments_change_at_their_place() {
+    let mut w = bench();
+    let system = "system.nfgraph";
+    let g = r#""in": "system.nfgraph""#;
+    // The side stays, the bends go.
+    assert_lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "set_input_side", {g}, "block": "lp_err", "input": "in_2", "side": "bottom"}}"#
+        ),
+        &[
+            system,
+            "-    input in_2 from=\"lp.out\" {",
+            "+    input in_2 from=\"lp.out\" side=bottom {",
+        ],
+    );
+    let found = lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "connect", {g}, "block": "lp_err", "input": "in_2", "from": "tf.out"}}"#
+        ),
+    );
+    assert_eq!(
+        found.last().map(String::as_str),
+        Some("+    input in_2 from=\"tf.out\" side=bottom")
+    );
+    assert_lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "set_via", {g}, "block": "lp_err", "input": "in_2", "via": [[1, 2]]}}"#
+        ),
+        &[
+            system,
+            "-    input in_2 from=\"tf.out\" side=bottom",
+            "+    input in_2 from=\"tf.out\" side=bottom {",
+            "+        via 1 2",
+            "+    }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "bind_input", {g}, "block": "lp_err", "input": "in_2", "param": "gen_amp"}}"#
+        ),
+        &[
+            system,
+            "-    input in_2 from=\"tf.out\" side=bottom {",
+            "-        via 1 2",
+            "-    }",
+            "+    input in_2 param=gen_amp",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "disconnect", {g}, "block": "lp_err", "input": "in_1"}}"#),
+        &[system, "-    input in_1 from=\"gen.out\""],
+    );
+    // A new input goes to its place in the order of the module.
+    assert_lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "connect", {g}, "block": "lp_err", "input": "in_1", "from": "gen.out"}}"#
+        ),
+        &[system, "+    input in_1 from=\"gen.out\""],
+    );
+    let new = text(&w, system);
+    assert!(
+        new.contains("    input in_1 from=\"gen.out\"\n    input in_2 param=gen_amp\n"),
+        "{new}"
+    );
+    assert_lines(
+        &mut w,
+        &format!(r#"{{"op": "clear_arg", {g}, "block": "filt", "arg": "schedule"}}"#),
+        &[
+            system,
+            "-    arg schedule=slow every=10",
+            "+    arg every=10",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        &format!(
+            r#"{{"op": "set_arg", {g}, "block": "filt", "arg": "schedule", "value": "fast"}}"#
+        ),
+        &[
+            system,
+            "-    arg every=10",
+            "+    arg schedule=fast every=10",
+        ],
+    );
+    for arg in ["schedule", "every"] {
+        let json = format!(r#"{{"op": "clear_arg", {g}, "block": "filt", "arg": "{arg}"}}"#);
+        apply(&mut w, Origin::User, &json).expect("argument is set");
+    }
+    let new = text(&w, system);
+    assert!(
+        new.contains("block filt module=print_f {\n    at 1240 70\n    input"),
+        "{new}"
+    );
+}
+
+#[test]
+fn interface_changes_in_place() {
+    let mut w = three();
+    assert_lines(
+        &mut w,
+        r#"{"op": "add_param", "in": "inner", "name": "p", "type": "int", "quantity": "1", "default": 3, "min": 0, "max": 5, "doc": "P.", "index": 1}"#,
+        &[
+            "sub/inner.nfgraph",
+            "+param p type=int quantity=\"1\" default=3 min=0 max=5 {",
+            "+    doc \"P.\"",
+            "+}",
+        ],
+    );
+    let new = text(&w, "sub/inner.nfgraph");
+    let params: Vec<_> = new
+        .lines()
+        .filter_map(|l| l.strip_prefix("param "))
+        .map(|l| &l[..2])
+        .collect();
+    assert_eq!(params, ["k ", "p ", "c "]);
+    assert_lines(
+        &mut w,
+        r#"{"op": "change_param", "in": "inner", "name": "p", "type": "bool", "quantity": null, "default": true, "min": null, "max": null, "doc": null}"#,
+        &[
+            "sub/inner.nfgraph",
+            "-param p type=int quantity=\"1\" default=3 min=0 max=5 {",
+            "-    doc \"P.\"",
+            "-}",
+            "+param p type=bool default=#true",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "change_inport", "in": "inner", "name": "u", "quantity": null, "at": [5, 6], "doc": "In."}"#,
+        &[
+            "sub/inner.nfgraph",
+            "-inport u quantity=\"1\" { at 0 0; }",
+            "+inport u { at 5 6;",
+            "+    doc \"In.\"",
+            "+ }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "change_schedule", "in": "top.nfgraph", "name": "slow", "priority": 5, "index": 0}"#,
+        &[
+            "top.nfgraph",
+            "-schedule slow priority=1",
+            "+schedule slow priority=5",
+        ],
+    );
+    assert!(
+        text(&w, "top.nfgraph").contains("schedule slow priority=5\nschedule fast priority=2\n")
+    );
+    // The side of an outport on an instance goes with it.
+    apply(
+        &mut w,
+        Origin::User,
+        r#"{"op": "add_outport", "in": "inner", "name": "w", "from": "s.out", "at": [0, 0]}"#,
+    )
+    .expect("outport is new");
+    apply(
+        &mut w,
+        Origin::User,
+        r#"{"op": "set_output_side", "in": "outer", "block": "j", "output": "w", "side": "left"}"#,
+    )
+    .expect("instance has the outport");
+    let files = apply(
+        &mut w,
+        Origin::User,
+        r#"{"op": "remove_outport", "in": "inner", "name": "w"}"#,
+    );
+    assert_eq!(
+        files.as_deref(),
+        Ok(&["outer.nfgraph".to_owned(), "sub/inner.nfgraph".to_owned()][..])
+    );
+    assert!(!text(&w, "outer.nfgraph").contains("output w"));
+}
+
+#[test]
+fn notes_and_values_change_in_place() {
+    let mut w = three();
+    assert_lines(
+        &mut w,
+        r#"{"op": "add_note", "in": "inner", "text": "New \"one\"", "at": [1, 2], "index": 0}"#,
+        &[
+            "sub/inner.nfgraph",
+            "+note \"New \\\"one\\\"\" {",
+            "+    at 1 2",
+            "+}",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "change_note", "in": "inner", "note": 1, "text": "Old"}"#,
+        &[
+            "sub/inner.nfgraph",
+            "-note \"Inner\" { at 0 100; }",
+            "+note \"Old\" { at 0 100; }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "remove_note", "in": "inner", "note": 0}"#,
+        &[
+            "sub/inner.nfgraph",
+            "-note \"New \\\"one\\\"\" {",
+            "-    at 1 2",
+            "-}",
+        ],
+    );
+    // The file that has the value, then the last one.
+    assert_lines(
+        &mut w,
+        r#"{"op": "set_value", "name": "one/gain", "value": 2.5}"#,
+        &[
+            "a.nfvars",
+            "-value \"one/gain\" 4",
+            "+value \"one/gain\" 2.5",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "set_value", "name": "solo/c", "value": 1}"#,
+        &["b.nfvars", "+value \"solo/c\" 1"],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "remove_value", "name": "one/gain"}"#,
+        &["a.nfvars", "-value \"one/gain\" 2.5"],
+    );
+    let mut w = open(&flat::files(), flat::NAME);
+    assert_lines(
+        &mut w,
+        r#"{"op": "change_peripheral", "name": "ser", "instance": "uart3", "slot": {"pin_tx": null, "pin_rx": "pin_a03"}}"#,
+        &[
+            "flat.nfhw",
+            "-peripheral ser instance=uart2 pin_tx=pin_a02",
+            "+peripheral ser instance=uart3 pin_rx=pin_a03",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "add_peripheral", "name": "aux", "instance": "uart2", "slot": {"pin_tx": "pin_a02"}}"#,
+        &["flat.nfhw", "+peripheral aux instance=uart2 pin_tx=pin_a02"],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "rename_peripheral", "name": "ser", "to": "serial"}"#,
+        &[
+            "flat.nfhw",
+            "-peripheral ser instance=uart3 pin_rx=pin_a03",
+            "+peripheral serial instance=uart3 pin_rx=pin_a03",
+            "top.nfgraph",
+            "-block port module=send { at 0 0; arg port=ser; }",
+            "+block port module=send { at 0 0; arg port=serial; }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "remove_peripheral", "name": "aux"}"#,
+        &["flat.nfhw", "-peripheral aux instance=uart2 pin_tx=pin_a02"],
+    );
+}
+
+/// Applies commands in turn, and checks each with its undo and redo.
+#[track_caller]
+fn assert_steps(workspace: &mut Memory, steps: &[(&str, &[&str])]) {
+    for (json, expected) in steps {
+        let before = texts(workspace);
+        assert_lines(workspace, json, expected);
+        let after = texts(workspace);
+        workspace.undo(Origin::User).expect("step can be undone");
+        assert_eq!(texts(workspace), before, "{json}");
+        workspace.redo(Origin::User).expect("step can be redone");
+        assert_eq!(texts(workspace), after, "{json}");
+    }
+}
+
+#[test]
+fn schedules_inports_and_notes_have_exact_steps() {
+    assert_steps(
+        &mut three(),
+        &[
+            (
+                r#"{"op": "add_schedule", "in": "top.nfgraph", "name": "idle", "priority": 0, "doc": "Rest."}"#,
+                &[
+                    "top.nfgraph",
+                    "+schedule idle priority=0 {",
+                    "+    doc \"Rest.\"",
+                    "+}",
+                ],
+            ),
+            (
+                r#"{"op": "add_schedule", "in": "outer", "name": "c", "index": 1}"#,
+                &["outer.nfgraph", "+schedule c"],
+            ),
+            (
+                r#"{"op": "change_schedule", "in": "top.nfgraph", "name": "idle", "priority": 7, "doc": null}"#,
+                &[
+                    "top.nfgraph",
+                    "-schedule idle priority=0 {",
+                    "-    doc \"Rest.\"",
+                    "-}",
+                    "+schedule idle priority=7",
+                ],
+            ),
+            (
+                r#"{"op": "change_schedule", "in": "outer", "name": "c", "doc": "Third.", "index": 2}"#,
+                &[
+                    "outer.nfgraph",
+                    "-schedule c",
+                    "+schedule c {",
+                    "+    doc \"Third.\"",
+                    "+}",
+                ],
+            ),
+            (
+                r#"{"op": "remove_schedule", "in": "top.nfgraph", "name": "idle"}"#,
+                &["top.nfgraph", "-schedule idle priority=7"],
+            ),
+            (
+                r#"{"op": "remove_schedule", "in": "outer", "name": "c"}"#,
+                &[
+                    "outer.nfgraph",
+                    "-schedule c {",
+                    "-    doc \"Third.\"",
+                    "-}",
+                ],
+            ),
+            (
+                r#"{"op": "change_inport", "in": "outer", "name": "x", "quantity": "1", "at": [7, -8]}"#,
+                &[
+                    "outer.nfgraph",
+                    "-inport x { at 0 0; }",
+                    "+inport x quantity=\"1\" { at 7 -8; }",
+                ],
+            ),
+            (
+                r#"{"op": "change_inport", "in": "outer", "name": "x", "quantity": null}"#,
+                &[
+                    "outer.nfgraph",
+                    "-inport x quantity=\"1\" { at 7 -8; }",
+                    "+inport x { at 7 -8; }",
+                ],
+            ),
+            (
+                r#"{"op": "change_note", "in": "inner", "note": 0, "text": "Two\nlines", "at": [3, 4]}"#,
+                &[
+                    "sub/inner.nfgraph",
+                    "-note \"Inner\" { at 0 100; }",
+                    "+note \"Two\\nlines\" { at 3 4; }",
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn peripherals_have_exact_steps() {
+    assert_steps(
+        &mut open(&flat::files(), flat::NAME),
+        &[
+            (
+                r#"{"op": "add_peripheral", "name": "aux", "instance": "uart3", "slot": {"pin_tx": "pin_d08", "pin_rx": "pin_d09"}}"#,
+                &[
+                    "flat.nfhw",
+                    "+peripheral aux instance=uart3 pin_rx=pin_d09 pin_tx=pin_d08",
+                ],
+            ),
+            (
+                r#"{"op": "change_peripheral", "name": "aux", "instance": "uart1", "slot": {"pin_rx": null, "pin_tx": "pin_a09"}}"#,
+                &[
+                    "flat.nfhw",
+                    "-peripheral aux instance=uart3 pin_rx=pin_d09 pin_tx=pin_d08",
+                    "+peripheral aux instance=uart1 pin_tx=pin_a09",
+                ],
+            ),
+            (
+                r#"{"op": "remove_peripheral", "name": "aux"}"#,
+                &["flat.nfhw", "-peripheral aux instance=uart1 pin_tx=pin_a09"],
+            ),
+        ],
+    );
+}
+
+/// Every use changes, in every file, and nothing else.
+#[test]
+fn renames_change_every_use() {
+    for (json, expected) in [
+        (
+            r#"{"op": "rename_param", "in": "inner", "name": "k", "to": "factor"}"#,
+            &[
+                "a.nfvars",
+                "-value \"solo/k\" 1",
+                "+value \"solo/factor\" 1",
+                "b.nfvars",
+                "-value \"two/j/k\" 7 // tuned",
+                "+value \"two/j/factor\" 7 // tuned",
+                "outer.nfgraph",
+                "-    param k from=gain",
+                "+    param factor from=gain",
+                "sub/inner.nfgraph",
+                "-param k type=float quantity=\"1\" default=2 min=0 max=10 {",
+                "-block g module=gain { at 250 0; arg s=run; input in from=\"s.out\"; input k param=k; }",
+                "+param factor type=float quantity=\"1\" default=2 min=0 max=10 {",
+                "+block g module=gain { at 250 0; arg s=run; input in from=\"s.out\"; input k param=factor; }",
+            ][..],
+        ),
+        (
+            r#"{"op": "rename_schedule", "in": "inner", "name": "run", "to": "tick"}"#,
+            &[
+                "outer.nfgraph",
+                "-    arg run=a",
+                "-block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"i.y\"; }",
+                "+    arg tick=a",
+                "+block j graph=\"inner\" { at 400 0; arg tick=b; input u from=\"i.y\"; }",
+                "sub/inner.nfgraph",
+                "-schedule run",
+                "-    arg s=run",
+                "-block g module=gain { at 250 0; arg s=run; input in from=\"s.out\"; input k param=k; }",
+                "+schedule tick",
+                "+    arg s=tick",
+                "+block g module=gain { at 250 0; arg s=tick; input in from=\"s.out\"; input k param=k; }",
+                "top.nfgraph",
+                "-block solo graph=\"inner\" { at 0 300; arg run=fast; input u from=\"sum.out\"; }",
+                "+block solo graph=\"inner\" { at 0 300; arg tick=fast; input u from=\"sum.out\"; }",
+            ],
+        ),
+        (
+            // `label=run` is a text, not the schedule.
+            r#"{"op": "rename_schedule", "in": "outer", "name": "b", "to": "run"}"#,
+            &[
+                "outer.nfgraph",
+                "-schedule b",
+                "-block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"i.y\"; }",
+                "-block end module=show { at 600 0; arg s=b label=run; input in from=\"j.y\"; }",
+                "+schedule run",
+                "+block j graph=\"inner\" { at 400 0; arg run=run; input u from=\"i.y\"; }",
+                "+block end module=show { at 600 0; arg s=run label=run; input in from=\"j.y\"; }",
+                "top.nfgraph",
+                "-block one graph=\"outer\" { at 100 0; arg a=fast b=slow; input x from=\"two.one\"; }",
+                "-block two graph=\"outer\" { at 300 0; arg a=slow b=fast; input x param=level; param gain from=level; }",
+                "+block one graph=\"outer\" { at 100 0; arg a=fast run=slow; input x from=\"two.one\"; }",
+                "+block two graph=\"outer\" { at 300 0; arg a=slow run=fast; input x param=level; param gain from=level; }",
+            ],
+        ),
+        (
+            r#"{"op": "rename_outport", "in": "inner", "name": "y", "to": "out"}"#,
+            &[
+                "outer.nfgraph",
+                "-outport one from=\"i.y\" { at 900 0; }",
+                "-    output y side=top",
+                "-block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"i.y\"; }",
+                "-block end module=show { at 600 0; arg s=b label=run; input in from=\"j.y\"; }",
+                "+outport one from=\"i.out\" { at 900 0; }",
+                "+    output out side=top",
+                "+block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"i.out\"; }",
+                "+block end module=show { at 600 0; arg s=b label=run; input in from=\"j.out\"; }",
+                "sub/inner.nfgraph",
+                "-outport y from=\"g.out\" { at 500 0; }",
+                "+outport out from=\"g.out\" { at 500 0; }",
+                "top.nfgraph",
+                "-block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input b from=\"solo.y\"; input c from=\"two.two\"; }",
+                "+block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input b from=\"solo.out\"; input c from=\"two.two\"; }",
+            ],
+        ),
+        (
+            r#"{"op": "rename_inport", "in": "inner", "name": "u", "to": "x"}"#,
+            &[
+                "outer.nfgraph",
+                "-    input u from=\"x\"",
+                "-block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"i.y\"; }",
+                "+    input x from=\"x\"",
+                "+block j graph=\"inner\" { at 400 0; arg run=b; input x from=\"i.y\"; }",
+                "sub/inner.nfgraph",
+                "-inport u quantity=\"1\" { at 0 0; }",
+                "-    input a from=\"u\"",
+                "+inport x quantity=\"1\" { at 0 0; }",
+                "+    input a from=\"x\"",
+                "top.nfgraph",
+                "-block solo graph=\"inner\" { at 0 300; arg run=fast; input u from=\"sum.out\"; }",
+                "+block solo graph=\"inner\" { at 0 300; arg run=fast; input x from=\"sum.out\"; }",
+            ],
+        ),
+        (
+            r#"{"op": "rename_block", "in": "outer", "name": "i", "to": "first"}"#,
+            &[
+                "a.nfvars",
+                "-value \"one/i/c\" 1.50",
+                "+value \"one/first/c\" 1.50",
+                "outer.nfgraph",
+                "-outport one from=\"i.y\" { at 900 0; }",
+                "-block i graph=\"inner\" {",
+                "-block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"i.y\"; }",
+                "+outport one from=\"first.y\" { at 900 0; }",
+                "+block first graph=\"inner\" {",
+                "+block j graph=\"inner\" { at 400 0; arg run=b; input u from=\"first.y\"; }",
+            ],
+        ),
+        (
+            r#"{"op": "rename_block", "in": "top.nfgraph", "name": "view", "to": "eye"}"#,
+            &[
+                "flat.nfproj",
+                "-stage first; stage second { include view; }",
+                "+stage first; stage second { include eye; }",
+                "top.nfgraph",
+                "-block view module=show { at 700 0; arg s=slow; input in from=\"sum.out\"; }",
+                "+block eye module=show { at 700 0; arg s=slow; input in from=\"sum.out\"; }",
+            ],
+        ),
+    ] {
+        assert_lines(&mut three(), json, expected);
+    }
+}
+
+#[test]
+fn removals_take_what_belongs_to_the_item() {
+    let mut w = three();
+    // `view` is the only block of its stage.
+    assert_lines(
+        &mut w,
+        r#"{"op": "remove_block", "in": "top.nfgraph", "name": "view"}"#,
+        &[
+            "flat.nfproj",
+            "-stage first; stage second { include view; }",
+            "-}",
+            "+stage first;}",
+            "top.nfgraph",
+            "-block view module=show { at 700 0; arg s=slow; input in from=\"sum.out\"; }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "remove_block", "in": "top.nfgraph", "name": "solo"}"#,
+        &[
+            "a.nfvars",
+            "-value \"solo/k\" 1",
+            "top.nfgraph",
+            "-block solo graph=\"inner\" { at 0 300; arg run=fast; input u from=\"sum.out\"; }",
+            "-block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input b from=\"solo.y\"; input c from=\"two.two\"; }",
+            "+block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input c from=\"two.two\"; }",
+        ],
+    );
+}
+
+const SUBSYSTEM: &str = r#"nodeflight-graph version=1
+
+schedule fast
+param lp_gain type=float quantity="1/time" default=10.0 min=0.0 max=500.0 {
+    doc "Gain of the low-pass in 1/s; cut-off lp_gain / (2 pi) Hz, stable below 2000."
+}
+inport gen {
+    at 600 60
+}
+outport lp from="lp.out" {
+    at 1280 60
+}
+
+block lp module=int_f {
+    at 1040 70
+    arg schedule=fast
+    input in from="lp_rate.out"
+}
+// The feedback of the low-pass, routed by hand below the forward path
+block lp_err module=sub_f {
+    at 720 60
+    arg schedule=fast
+    input in_1 from="gen"
+    input in_2 from="lp.out" {
+        via 1200 90
+        via 1200 150
+        via 680 150
+        via 680 100
+    }
+}
+block lp_rate module=mul_f {
+    at 880 70
+    arg schedule=fast
+    input in_1 from="lp_err.out"
+    input in_2 param=lp_gain
+}
+"#;
+
+#[test]
+fn a_subsystem_has_the_interface_of_its_blocks() {
+    let mut w = bench();
+    let json = r#"{"op": "create_subsystem", "in": "system.nfgraph", "blocks": ["lp", "lp_err", "lp_rate"], "name": "lowpass", "graph": "pass", "path": "graphs/lowpass.nfgraph"}"#;
+    let files = apply(&mut w, Origin::User, json).expect("blocks can move");
+    assert_eq!(
+        files,
+        ["bench.nfproj", "graphs/lowpass.nfgraph", "system.nfgraph"]
+    );
+    assert_eq!(text(&w, "graphs/lowpass.nfgraph"), SUBSYSTEM);
+    let project = text(&w, "bench.nfproj");
+    assert!(
+        project.contains("\ngraph pass \"graphs/lowpass.nfgraph\"\n"),
+        "{project}"
+    );
+    let top = text(&w, "system.nfgraph");
+    let instance = "block lowpass graph=\"pass\" {
+    at 720 60
+    arg fast=fast
+    param lp_gain from=lp_gain
+    input gen from=\"gen.out\"
+}
+";
+    assert!(top.contains(instance), "{top}");
+    assert!(top.contains("    input in from=\"lowpass.lp\"\n"), "{top}");
+    let unsaved: Vec<_> = w.unsaved().map(ToString::to_string).collect();
+    assert_eq!(unsaved, files);
+}
+
+#[test]
+fn a_subsystem_takes_its_stage_and_values_along() {
+    let mut w = three();
+    let json = r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["view"], "name": "view", "graph": "shown", "at": [9, 9]}"#;
+    apply(&mut w, Origin::User, json).expect("block can move");
+    assert!(text(&w, flat::NAME).contains("include view"));
+    let json = r#"{"op": "create_subsystem", "in": "outer", "blocks": ["i", "j"], "name": "pair", "graph": "pair"}"#;
+    apply(&mut w, Origin::User, json).expect("blocks can move");
+    assert!(text(&w, "a.nfvars").contains("value \"one/pair/i/c\" 1.50\n"));
+    assert!(text(&w, "b.nfvars").contains("value \"two/pair/j/k\" 7 // tuned\n"));
+    let outer = text(&w, "outer.nfgraph");
+    // Two outputs of `j` and one of `i` cross the border.
+    for wire in ["from=\"pair.i\"", "from=\"pair.j_z\"", "from=\"pair.j_y\""] {
+        assert!(outer.contains(wire), "{wire}\n{outer}");
+    }
+    assert!(w.compile().is_ok(), "{:?}", w.diagnostics());
+}
+
+#[test]
+fn wires_can_come_before_their_source() {
+    let mut w = open(&flat::files(), flat::NAME);
+    let batch = commands(
+        r#"[{"op": "connect", "in": "top.nfgraph", "block": "view", "input": "in", "from": "late.out"},
+            {"op": "add_block", "in": "top.nfgraph", "name": "late", "module": "sum", "at": [0, 0], "arg": {"s": "fast"}}]"#,
+    );
+    w.apply(Origin::User, "Test", &batch)
+        .expect("batch is complete");
+    // The error is at the command of the wire, not at the last one.
+    let batch = commands(
+        r#"[{"op": "move_block", "in": "top.nfgraph", "name": "view", "at": [5, 5]},
+            {"op": "connect", "in": "top.nfgraph", "block": "view", "input": "in", "from": "never.out"},
+            {"op": "move_block", "in": "top.nfgraph", "name": "view", "at": [6, 6]}]"#,
+    );
+    let before = texts(&w);
+    let error = w
+        .apply(Origin::User, "Test", &batch)
+        .expect_err("source is missing");
+    assert_eq!(
+        error.to_string(),
+        "[edit error]: Unknown source never.out, command 1"
+    );
+    assert_eq!(error.command, Some(1));
+    assert_eq!(texts(&w), before);
+    // A later rename in the batch keeps the wire.
+    let batch = commands(
+        r#"[{"op": "connect", "in": "top.nfgraph", "block": "view", "input": "in", "from": "late.out"},
+            {"op": "rename_block", "in": "top.nfgraph", "name": "late", "to": "early"}]"#,
+    );
+    w.apply(Origin::User, "Test", &batch)
+        .expect("wire follows the name");
+    assert!(text(&w, "top.nfgraph").contains("from=\"early.out\""));
+}
+
+#[track_caller]
+fn assert_error(workspace: &mut Memory, json: &str, expected: &str) {
+    let before = texts(workspace);
+    let error = apply(workspace, Origin::User, json).expect_err(json);
+    assert_eq!(error, expected, "{json}");
+    assert_eq!(texts(workspace), before);
+    assert_eq!(workspace.undo_steps().count(), 0);
+}
+
+#[test]
+fn errors_name_the_cause() {
+    for (json, expected) in [
+        (
+            r#""op": "remove_block", "in": "none", "name": "a""#,
+            "Unknown graph none",
+        ),
+        (
+            r#""op": "remove_block", "in": "../top.nfgraph", "name": "a""#,
+            "Unknown graph ../top.nfgraph",
+        ),
+        (
+            r#""op": "remove_block", "in": "a.nfvars", "name": "a""#,
+            "Unknown graph a.nfvars",
+        ),
+        (
+            r#""op": "remove_block", "in": "outer", "name": "a""#,
+            "Unknown block a",
+        ),
+        (
+            r#""op": "remove_block", "in": "outer", "name": "i""#,
+            "Cannot remove block i, read by outport one",
+        ),
+        (
+            r#""op": "rename_param", "in": "outer", "name": "z", "to": "y""#,
+            "Unknown param z",
+        ),
+        (
+            r#""op": "rename_block", "in": "outer", "name": "i", "to": "j""#,
+            "Duplicate block j",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "i", "module": "sum", "at": [0, 0]"#,
+            "Duplicate block i",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "module": "none", "at": [0, 0]"#,
+            "Unknown module none",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "graph": "lib/none", "at": [0, 0]"#,
+            "Unknown graph lib/none",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "module": "sum", "at": [0, 0], "arg": {"a": 1}"#,
+            "Unknown argument a of sum",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "module": "sum", "at": [0, 0], "input": {"s": {"from": "x"}}"#,
+            "Unknown input s of sum",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "module": "sum", "at": [0, 0], "output": {"s": {"side": "top"}}"#,
+            "Unknown output s of sum",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "graph": "inner", "at": [0, 0], "param": {"s": {"from": "gain"}}"#,
+            "Unknown param s of inner",
+        ),
+        (
+            r#""op": "connect", "in": "outer", "block": "i", "input": "v", "from": "x""#,
+            "Unknown input v of inner",
+        ),
+        (
+            r#""op": "connect", "in": "outer", "block": "i", "input": "u", "from": "j.x""#,
+            "Unknown source j.x",
+        ),
+        (
+            r#""op": "bind_input", "in": "outer", "block": "i", "input": "u", "param": "x""#,
+            "Unknown param x",
+        ),
+        (
+            r#""op": "disconnect", "in": "inner", "block": "s", "input": "d""#,
+            "Unconnected input d of block s",
+        ),
+        (
+            r#""op": "set_via", "in": "inner", "block": "s", "input": "c", "via": [[1, 1]]"#,
+            "Unexpected via on input c, reads param",
+        ),
+        (
+            r#""op": "set_input_side", "in": "inner", "block": "s", "input": "c", "side": "top""#,
+            "Unexpected side on input c, reads param",
+        ),
+        (
+            r#""op": "clear_arg", "in": "inner", "block": "s", "arg": "x""#,
+            "Unknown argument x in block s",
+        ),
+        (
+            r#""op": "bind_param", "in": "inner", "block": "s", "param": "x", "from": "k""#,
+            "Unexpected param on block s",
+        ),
+        (
+            r#""op": "unbind_param", "in": "outer", "block": "j", "param": "k""#,
+            "Unbound param k in block j",
+        ),
+        (
+            r#""op": "add_param", "in": "inner", "name": "k", "type": "bool", "default": true"#,
+            "Duplicate param k",
+        ),
+        (
+            r#""op": "add_param", "in": "inner", "name": "x", "type": "bool", "default": true, "index": 3"#,
+            "Invalid index 3 of param, range 0 to 2",
+        ),
+        (
+            r#""op": "change_param", "in": "inner", "name": "k", "type": "bool""#,
+            "Invalid change of sub/inner.nfgraph, Unexpected quantity on bool parameter k",
+        ),
+        (
+            r#""op": "change_param", "in": "inner", "name": "k", "min": null"#,
+            "Invalid change of sub/inner.nfgraph, Expected both min and max",
+        ),
+        (
+            r#""op": "remove_block", "in": "outer", "name": "x""#,
+            "Unknown block x",
+        ),
+        (
+            r#""op": "remove_param", "in": "inner", "name": "k""#,
+            "Cannot remove param k, used by block i in outer.nfgraph",
+        ),
+        (
+            r#""op": "remove_param", "in": "outer", "name": "gain""#,
+            "Cannot remove param gain, used by block i",
+        ),
+        (
+            r#""op": "remove_schedule", "in": "outer", "name": "b""#,
+            "Cannot remove schedule b, used by block j",
+        ),
+        (
+            r#""op": "remove_inport", "in": "inner", "name": "u""#,
+            "Cannot remove inport u, used by block i in outer.nfgraph",
+        ),
+        (
+            r#""op": "remove_outport", "in": "outer", "name": "two""#,
+            "Cannot remove outport two, used by block sum in top.nfgraph",
+        ),
+        (
+            r#""op": "remove_note", "in": "inner", "note": 1"#,
+            "Unknown note 1",
+        ),
+        (
+            r#""op": "set_value", "in": "c.nfvars", "name": "a", "value": 1"#,
+            "Unknown variables file c.nfvars",
+        ),
+        (r#""op": "remove_value", "name": "a""#, "Unknown value a"),
+        (
+            r#""op": "add_peripheral", "name": "a", "instance": "uart2""#,
+            "Missing hardware file",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": [], "name": "a", "graph": "a""#,
+            "Missing block in blocks",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": ["i", "i"], "name": "a", "graph": "a""#,
+            "Duplicate block i in blocks",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "j", "graph": "a""#,
+            "Duplicate block j",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "a", "graph": "inner""#,
+            "Duplicate graph inner",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "a", "graph": "a", "path": "SUB/Inner.nfgraph""#,
+            "Duplicate file SUB/Inner.nfgraph",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "a", "graph": "a", "path": "a.nfvars""#,
+            "Expected suffix nfgraph, found a.nfvars",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "a", "graph": "a", "path": "catalog/a.nfgraph""#,
+            "Invalid path catalog/a.nfgraph, in catalog directory",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "top.nfgraph", "blocks": ["clock"], "name": "a", "graph": "a""#,
+            "Cannot move block clock, source of schedule",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "top.nfgraph", "blocks": ["sum", "view"], "name": "a", "graph": "a""#,
+            "Cannot move blocks of several stages",
+        ),
+    ] {
+        let expected = format!("[edit error]: {expected}");
+        assert_error(&mut three(), &format!("{{{json}}}"), &expected);
+    }
+    let mut w = open(&flat::files(), flat::NAME);
+    for (json, expected) in [
+        (
+            r#""op": "remove_peripheral", "name": "ser""#,
+            "Cannot remove peripheral ser, used by block port in top.nfgraph",
+        ),
+        (
+            r#""op": "remove_peripheral", "name": "a""#,
+            "Unknown peripheral a",
+        ),
+        (
+            r#""op": "add_peripheral", "name": "ser", "instance": "uart2""#,
+            "Duplicate peripheral ser",
+        ),
+        (
+            r#""op": "change_peripheral", "name": "ser", "slot": {"pin_rx": null}"#,
+            "Unknown slot pin_rx of peripheral ser",
+        ),
+        (
+            r#""op": "change_peripheral", "name": "ser", "slot": {"instance": "a"}"#,
+            "Invalid slot instance",
+        ),
+        (
+            r#""op": "create_subsystem", "in": "top.nfgraph", "blocks": ["port"], "name": "a", "graph": "a""#,
+            "Cannot move block port, hardware block",
+        ),
+    ] {
+        assert_error(
+            &mut w,
+            &format!("{{{json}}}"),
+            &format!("[edit error]: {expected}"),
+        );
+    }
+}
+
+fn edited(edits: &[flat::Edit<'_>]) -> Files {
+    let mut files = levels();
+    for (path, from, to) in edits {
+        projects::edit(&mut files, path, from, to);
+    }
+    files
+}
+
+#[test]
+fn values_need_a_variables_file() {
+    let mut files = levels();
+    for name in ["a", "b"] {
+        projects::edit(
+            &mut files,
+            flat::NAME,
+            &format!("variables \"{name}.nfvars\"\n"),
+            "",
+        );
+    }
+    assert_error(
+        &mut open(&files, flat::NAME),
+        r#"{"op": "set_value", "name": "level", "value": 1}"#,
+        "[edit error]: Missing variables file",
+    );
+}
+
+#[test]
+fn uncertain_renames_are_refused() {
+    // A value that no param has yet.
+    let files = edited(&[("b.nfvars", "two/j/k", "two/j/new")]);
+    assert_error(
+        &mut open(&files, flat::NAME),
+        r#"{"op": "rename_param", "in": "inner", "name": "k", "to": "new"}"#,
+        "[edit error]: Cannot rename param k, new used by value two/j/new",
+    );
+    let files = edited(&[("outer.nfgraph", "module=show", "module=unknown")]);
+    assert_error(
+        &mut open(&files, flat::NAME),
+        r#"{"op": "rename_schedule", "in": "outer", "name": "b", "to": "new"}"#,
+        "[edit error]: Uncertain use of schedule b, unknown module unknown of block end",
+    );
+    assert_error(
+        &mut open(&files, flat::NAME),
+        r#"{"op": "create_subsystem", "in": "outer", "blocks": ["end"], "name": "a", "graph": "a"}"#,
+        "[edit error]: Cannot move block end, unknown module unknown",
+    );
+    // The delay of the loop between `g` and `s` depends on their order.
+    let reason = "changed delay of feedback loop";
+    let mut files = support::nested::project(
+        r#"block a module=sum { at 0 0; arg s=fast; input a from="b.out"; }
+block b module=sum { at 0 0; arg s=fast; input a from="a.out"; }
+block c module=show { at 0 0; arg s=fast; input in from="b.out"; }"#,
+        &[],
+    );
+    assert_error(
+        &mut open(&files, flat::NAME),
+        r#"{"op": "rename_block", "in": "top.nfgraph", "name": "a", "to": "z"}"#,
+        &format!("[edit error]: Cannot rename block a, {reason}"),
+    );
+    assert_error(
+        &mut open(&files, flat::NAME),
+        r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["a"], "name": "z", "graph": "z"}"#,
+        &format!("[edit error]: Cannot create graph z, {reason}"),
+    );
+    // Without a netlist there is nothing to compare.
+    projects::edit(&mut files, "top.nfgraph", "f=1000", "f=0");
+    let json = r#"{"op": "rename_block", "in": "top.nfgraph", "name": "a", "to": "z"}"#;
+    apply(&mut open(&files, flat::NAME), Origin::User, json).expect("project does not compile");
+}
+
+#[test]
+fn library_files_do_not_change() {
+    let mut files = projects::project("bench-lib");
+    let mut w = open(&files, "bench-lib.nfproj");
+    for target in ["wave/lowpass1", "lib/nf-wave/lowpass1.nfgraph"] {
+        assert_error(
+            &mut w,
+            &format!(r#"{{"op": "set_graph_doc", "in": "{target}", "doc": null}}"#),
+            "[edit error]: Cannot change lib/nf-wave/lowpass1.nfgraph, file of library wave",
+        );
+    }
+    assert_error(
+        &mut w,
+        r#"{"op": "create_subsystem", "in": "system.nfgraph", "blocks": ["lp"], "name": "a", "graph": "a", "path": "lib/nf-wave/a.nfgraph"}"#,
+        "[edit error]: Cannot change lib/nf-wave/a.nfgraph, file of library wave",
+    );
+    // The same file as a graph of the project.
+    projects::edit(
+        &mut files,
+        "bench-lib.nfproj",
+        "\noutput",
+        "\ngraph mine \"lib/nf-wave/lowpass1.nfgraph\"\noutput",
+    );
+    assert_error(
+        &mut open(&files, "bench-lib.nfproj"),
+        r#"{"op": "set_graph_doc", "in": "mine", "doc": null}"#,
+        "[edit error]: Cannot change lib/nf-wave/lowpass1.nfgraph, file of library wave",
+    );
+}
+
+#[test]
+fn a_file_with_two_paths_does_not_change() {
+    let mut files = levels();
+    let alias = files["sub/inner.nfgraph"].clone();
+    files.insert("../project/sub/inner.nfgraph".to_owned(), alias);
+    projects::edit(
+        &mut files,
+        flat::NAME,
+        "graph outer",
+        "graph twin \"../project/sub/inner.nfgraph\"\ngraph outer",
+    );
+    let mut w = open(&files, flat::NAME);
+    let batch = commands(r#"[{"op": "set_graph_doc", "in": "inner", "doc": "x"}]"#);
+    let error = w
+        .apply(Origin::User, "Test", &batch)
+        .expect_err("file has two paths");
+    assert_eq!(
+        error.to_string(),
+        "[edit error]: Cannot edit project, ../project/sub/inner.nfgraph and sub/inner.nfgraph name one file"
+    );
+    let error = w
+        .apply(Origin::User, "Test", &[])
+        .expect_err("batch is empty");
+    assert_eq!(error.to_string(), "[edit error]: Missing command in batch");
+}
+
+/// Names that are words of KDL, or look like a number.
+#[test]
+fn names_keep_their_meaning_in_the_text() {
+    for name in ["_", "e1", "at", "block"] {
+        let mut w = three();
+        for json in [
+            format!(r#"{{"op": "rename_block", "in": "outer", "name": "i", "to": "{name}"}}"#),
+            format!(r#"{{"op": "rename_param", "in": "inner", "name": "k", "to": "{name}"}}"#),
+            format!(r#"{{"op": "rename_schedule", "in": "inner", "name": "run", "to": "{name}"}}"#),
+        ] {
+            match apply(&mut w, Origin::User, &json) {
+                Ok(_) => assert!(w.compile().is_ok(), "{json}"),
+                Err(error) => assert_eq!(
+                    error,
+                    format!("[edit error]: Invalid name {name}"),
+                    "{json}"
+                ),
+            }
+        }
+    }
+}

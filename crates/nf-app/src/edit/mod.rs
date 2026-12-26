@@ -1,0 +1,886 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Application of commands to the texts of a project.
+//!
+//! A command changes the lossless trees of the files, see [`tree`]. The file
+//! is then printed from its tree, in the canonical form when it had that form
+//! before, and read again: a command whose result is not a valid file of its
+//! format does not apply. Rules across files are left to the compiler, whose
+//! diagnostics a client reads after the batch, with these exceptions:
+//!
+//! - A name in a command is one that exists, as far as the project tells: the
+//!   source of a wire, at the end of the batch, a param, an input of a module.
+//! - An item that is used is not removed.
+//! - A rename and a new subsystem leave the netlist the same, apart from names
+//!   and order, when the project compiles.
+
+mod block;
+mod function;
+mod interface;
+mod names;
+mod source;
+mod subsystem;
+mod tree;
+mod values;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use nf_core::Shown;
+use nf_core::catalog::{ArgumentKind, Listing, Module};
+use nf_core::diagnostic::Diagnostic;
+use nf_core::model::{
+    Block, BlockKind, Graph, GraphReference, Hardware, Items, LoadedProject, Name, Project,
+    ProjectPath, SourceFile, WireReference,
+};
+use nf_core::netlist::{Files, ReadError};
+use nf_kdl::Document;
+
+use crate::command::{Command, graph_reference};
+use crate::error::{ACCESS, BatchError, EDIT, Error, Evidence, Refusal};
+use crate::policy::{Policy, hidden};
+use crate::storage::Storage;
+use source::{Content, Kind, Source};
+
+type Outcome<T = ()> = Result<T, Refusal>;
+
+/// Files of a project with the changes of a batch so far.
+pub(crate) struct Draft<'w> {
+    /// Project before the batch. No command changes its libraries and its
+    /// catalog.
+    base: &'w LoadedProject,
+    policy: &'w Policy,
+    storage: &'w dyn Storage,
+    /// Files as the workspace sees them, for the check of a new path.
+    present: &'w dyn Files,
+    /// Path of the project file.
+    project: ProjectPath,
+    sources: BTreeMap<ProjectPath, Arc<Source>>,
+    /// References that the end of the batch has to resolve, with the index of
+    /// their command.
+    pending: Vec<(usize, ProjectPath, Pending)>,
+    command: usize,
+}
+
+/// Reference that a later command of a batch may resolve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pending {
+    Source(WireReference),
+    Param(Name),
+}
+
+/// Ports of a module or a graph, in the order of a block.
+struct Interface<'d> {
+    /// Name in messages: the module, or the graph reference.
+    shown: String,
+    /// Arguments other than wires.
+    arguments: Vec<&'d str>,
+    params: Vec<&'d str>,
+    inputs: Vec<&'d str>,
+    outputs: Vec<&'d str>,
+}
+
+/// What a block instantiates.
+enum Target<'d> {
+    Module(&'d Module),
+    /// Graph of the project.
+    Own(&'d ProjectPath, &'d Graph),
+    /// Graph of a library, with the path of its file.
+    Library(&'d str, &'d Graph),
+}
+
+/// Returns the files that a project lists itself, with their kinds.
+pub(crate) fn own_files(project: &Project) -> impl Iterator<Item = (&ProjectPath, Kind)> {
+    let graphs = project.graphs.iter().map(|graph| &graph.path.value);
+    let graphs = [&project.top.value].into_iter().chain(graphs);
+    let hardware = project.hardware.iter().map(|path| &path.value);
+    let variables = project.variables.iter().map(|path| &path.value);
+    graphs
+        .map(|path| (path, Kind::Graph))
+        .chain(hardware.map(|path| (path, Kind::Hardware)))
+        .chain(variables.map(|path| (path, Kind::Variables)))
+}
+
+/// Checks that each file of a project has one path only.
+fn check_paths(draft: &Draft<'_>) -> Outcome {
+    let mut resolved: BTreeMap<String, &ProjectPath> = BTreeMap::new();
+    for path in draft.sources.keys() {
+        let Ok(place) = draft.storage.resolve(path) else {
+            let headline = format!("Cannot resolve {path}");
+            return Err(Refusal::from_files(headline, vec![path.clone()]));
+        };
+        if let Some(other) = resolved.insert(place, path) {
+            let headline = format!("Cannot edit project, {other} and {path} name one file");
+            let files = vec![other.clone(), path.clone()];
+            return Err(Refusal::from_files(headline, files));
+        }
+    }
+    Ok(())
+}
+
+/// Result of a batch.
+pub(crate) struct Edited {
+    /// Files whose text differs.
+    pub(crate) texts: BTreeMap<ProjectPath, Vec<u8>>,
+    pub(crate) project: LoadedProject,
+}
+
+/// Applies commands to a project, all or none.
+pub(crate) fn apply(
+    base: &LoadedProject,
+    policy: &Policy,
+    storage: &dyn Storage,
+    present: &dyn Files,
+    commands: &[Command],
+) -> Result<Edited, BatchError> {
+    if commands.is_empty() {
+        let headline = "Missing command in batch".to_owned();
+        return Err(Error::new(EDIT, headline).into());
+    }
+    let mut draft = Draft::new(base, policy, storage, present)?;
+    let start = draft.sources.clone();
+    check_paths(&draft).map_err(|refusal| draft.disclosed(refusal))?;
+    for (index, command) in commands.iter().enumerate() {
+        draft.command = index;
+        if let Err(refusal) = draft.run(command) {
+            return Err(BatchError {
+                command: Some(index),
+                error: draft.disclosed(refusal),
+            });
+        }
+    }
+    if let Some((index, refusal)) = draft.unresolved() {
+        return Err(BatchError {
+            command: Some(index),
+            error: draft.disclosed(refusal),
+        });
+    }
+    // The checks above keep every rule of the load, so this is the last resort.
+    let project = draft.load().map_err(|errors| {
+        let reason = errors.first().map_or("", |error| &error.headline);
+        draft.disclosed(Refusal::from_project(format!("Invalid batch, {reason}")))
+    })?;
+    let sources = draft.sources.into_iter();
+    let changed = sources.filter(|(path, source)| {
+        let old = start.get(path);
+        old.is_none_or(|old| old.file.bytes != source.file.bytes)
+    });
+    let texts = changed.map(|(path, source)| (path, source.file.bytes.clone()));
+    Ok(Edited {
+        texts: texts.collect(),
+        project,
+    })
+}
+
+impl<'w> Draft<'w> {
+    fn new(
+        base: &'w LoadedProject,
+        policy: &'w Policy,
+        storage: &'w dyn Storage,
+        present: &'w dyn Files,
+    ) -> Result<Self, Error> {
+        let file = base.project();
+        let error = |path: &str| Error::new(EDIT, format!("Cannot read {path}"));
+        let project = ProjectPath::new(file.path()).ok_or_else(|| error(file.path()))?;
+        let mut sources = BTreeMap::new();
+        let own = own_files(file.content()).map(|(path, kind)| (path.clone(), kind));
+        for (path, kind) in own.chain([(project.clone(), Kind::Project)]) {
+            let mut inputs = base.inputs();
+            let input = inputs.find(|input| input.name == *path);
+            let source = input.and_then(|input| {
+                // The project is loaded, so the file has no error.
+                Source::parse(&path, input.bytes.clone(), kind).ok()
+            });
+            let source = source.ok_or_else(|| error(&path))?;
+            sources.insert(path, source);
+        }
+        Ok(Self {
+            base,
+            policy,
+            storage,
+            present,
+            project,
+            sources,
+            pending: Vec::new(),
+            command: 0,
+        })
+    }
+
+    /// Returns the error of a refusal, without the content of hidden files.
+    fn disclosed(&self, refusal: Refusal) -> Error {
+        let is_hidden = match &refusal.evidence {
+            Evidence::Files(files) => files.iter().any(|path| self.is_hidden(path)),
+            Evidence::Project => {
+                self.policy.may_hide() && self.base.inputs().any(|file| self.is_hidden(&file.name))
+            }
+        };
+        if is_hidden { hidden() } else { refusal.error }
+    }
+
+    fn is_hidden(&self, path: &str) -> bool {
+        self.policy.is_hidden(path, self.storage)
+    }
+
+    fn run(&mut self, command: &Command) -> Outcome {
+        use Command as C;
+        use names::Symbol as S;
+        match command {
+            C::AddBlock(block) => self.add_block(block),
+            C::RemoveBlock { graph, name } => self.remove_block(graph, name),
+            C::MoveBlock { graph, name, at } => {
+                self.edit_block(graph, name, |node| tree::set_at(node, *at))
+            }
+            C::ResizeBlock { graph, name, size } => {
+                self.edit_block(graph, name, |node| tree::set_size(node, *size))
+            }
+            C::OrientBlock {
+                graph,
+                name,
+                orient,
+            } => self.edit_block(graph, name, |node| block::orient(node, *orient)),
+            C::SetBlockDoc { graph, name, doc } => self.edit_block(graph, name, |node| {
+                tree::set_doc(node.children_mut(), tree::ITEM, doc.as_deref())
+            }),
+            C::RenameBlock { graph, name, to } => self.rename_in(graph, S::Block, name, to),
+            C::Connect {
+                graph,
+                block,
+                input,
+                from,
+                side,
+                via,
+            } => self.connect(graph, block, input, from, *side, via),
+            C::BindInput {
+                graph,
+                block,
+                input,
+                param,
+            } => self.bind_input(graph, block, input, param),
+            C::Disconnect {
+                graph,
+                block,
+                input,
+            } => self.disconnect(graph, block, input),
+            C::SetVia {
+                graph,
+                block,
+                input,
+                via,
+            } => self.edit_wire(graph, block, input, "via", |node| tree::set_via(node, via)),
+            C::SetInputSide {
+                graph,
+                block,
+                input,
+                side,
+            } => self.edit_wire(graph, block, input, "side", |node| {
+                block::set_side(node, *side, nf_core::model::Side::INPUT)
+            }),
+            C::SetOutputSide {
+                graph,
+                block,
+                output,
+                side,
+            } => self.set_output_side(graph, block, output, *side),
+            C::SetArg {
+                graph,
+                block,
+                arg,
+                value,
+            } => self.set_arg(graph, block, arg, value),
+            C::ClearArg { graph, block, arg } => self.clear_arg(graph, block, arg),
+            C::BindParam {
+                graph,
+                block,
+                param,
+                from,
+            } => self.bind_param(graph, block, param, from),
+            C::UnbindParam {
+                graph,
+                block,
+                param,
+            } => self.unbind_param(graph, block, param),
+            C::AddParam(param) => self.add_param(param),
+            C::ChangeParam {
+                graph,
+                name,
+                kind,
+                quantity,
+                default,
+                min,
+                max,
+                doc,
+                index,
+            } => {
+                let change = interface::ParamChange {
+                    kind: *kind,
+                    quantity,
+                    default: default.as_ref(),
+                    limits: [min, max],
+                };
+                self.change_item(graph, S::Param, name, doc, *index, |node| {
+                    change.apply(node)
+                })
+            }
+            C::RemoveParam { graph, name } => self.remove_item(graph, S::Param, name),
+            C::RenameParam { graph, name, to } => self.rename_in(graph, S::Param, name, to),
+            C::AddSchedule {
+                graph,
+                name,
+                priority,
+                doc,
+                index,
+            } => self.add_item(graph, S::Schedule, name, doc.as_deref(), *index, |node| {
+                interface::set_priority(node, *priority)
+            }),
+            C::ChangeSchedule {
+                graph,
+                name,
+                priority,
+                doc,
+                index,
+            } => self.change_item(graph, S::Schedule, name, doc, *index, |node| {
+                interface::set_priority(node, *priority)
+            }),
+            C::RemoveSchedule { graph, name } => self.remove_item(graph, S::Schedule, name),
+            C::RenameSchedule { graph, name, to } => self.rename_in(graph, S::Schedule, name, to),
+            C::AddInport {
+                graph,
+                name,
+                quantity,
+                at,
+                doc,
+                index,
+            } => self.add_item(graph, S::Inport, name, doc.as_deref(), *index, |node| {
+                if let Some(quantity) = quantity {
+                    node.set_prop(tree::word("quantity")?, tree::quoted(quantity));
+                }
+                tree::set_at(node, *at)
+            }),
+            C::ChangeInport {
+                graph,
+                name,
+                quantity,
+                at,
+                doc,
+                index,
+            } => self.change_item(graph, S::Inport, name, doc, *index, |node| {
+                interface::set_quantity(node, quantity)?;
+                at.map_or(Ok(()), |at| tree::set_at(node, at))
+            }),
+            C::RemoveInport { graph, name } => self.remove_item(graph, S::Inport, name),
+            C::RenameInport { graph, name, to } => self.rename_in(graph, S::Inport, name, to),
+            C::AddOutport {
+                graph,
+                name,
+                from,
+                at,
+                doc,
+                index,
+            } => {
+                self.expect_source(graph, from)?;
+                self.add_item(graph, S::Outport, name, doc.as_deref(), *index, |node| {
+                    node.set_prop(tree::word("from")?, tree::quoted(&from.to_string()));
+                    tree::set_at(node, *at)
+                })
+            }
+            C::ChangeOutport {
+                graph,
+                name,
+                from,
+                at,
+                doc,
+                index,
+            } => {
+                if let Some(from) = from {
+                    self.expect_source(graph, from)?;
+                }
+                self.change_item(graph, S::Outport, name, doc, *index, |node| {
+                    if let Some(from) = from {
+                        node.set_prop(tree::word("from")?, tree::quoted(&from.to_string()));
+                    }
+                    at.map_or(Ok(()), |at| tree::set_at(node, at))
+                })
+            }
+            C::RemoveOutport { graph, name } => self.remove_item(graph, S::Outport, name),
+            C::RenameOutport { graph, name, to } => self.rename_in(graph, S::Outport, name, to),
+            C::AddNote {
+                graph,
+                text,
+                at,
+                index,
+            } => self.add_note(graph, text, *at, *index),
+            C::ChangeNote {
+                graph,
+                note,
+                text,
+                at,
+            } => self.edit_note(graph, *note, |nodes, place| {
+                interface::change_note(&mut nodes[place], text.as_deref(), *at)
+            }),
+            C::RemoveNote { graph, note } => self.edit_note(graph, *note, |nodes, place| {
+                nodes.remove(place);
+                Ok(())
+            }),
+            C::SetGraphDoc { graph, doc } => {
+                let path = self.graph_path(graph)?;
+                self.edit(&path, |document| {
+                    tree::set_doc(document.nodes_mut(), tree::GRAPH, doc.as_deref())
+                })
+            }
+            C::SetValue { file, name, value } => self.set_value(file.as_deref(), name, value),
+            C::RemoveValue { file, name } => self.remove_value(file.as_deref(), name),
+            C::AddPeripheral {
+                name,
+                instance,
+                slot,
+            } => self.add_peripheral(name, instance, slot),
+            C::ChangePeripheral {
+                name,
+                instance,
+                slot,
+            } => self.change_peripheral(name, instance.as_ref(), slot),
+            C::RemovePeripheral { name } => self.remove_peripheral(name),
+            C::RenamePeripheral { name, to } => {
+                let path = self.hardware_path()?;
+                self.rename(&path, S::Peripheral, name, to)
+            }
+            C::CreateSubsystem {
+                graph,
+                blocks,
+                name,
+                new_graph,
+                path,
+                at,
+            } => self.create_subsystem(&subsystem::Request {
+                graph: self.graph_path(graph)?,
+                blocks,
+                name,
+                new_graph,
+                path: path.as_ref(),
+                at: *at,
+            }),
+        }
+    }
+
+    /// Returns the content of the project file.
+    fn project(&self) -> &Project {
+        match self
+            .sources
+            .get(&self.project)
+            .map(|source| &source.content)
+        {
+            Some(Content::Project(project)) => project,
+            // No command removes the project file or changes its kind.
+            _ => self.base.project().content(),
+        }
+    }
+
+    fn graph(&self, path: &ProjectPath) -> Outcome<&Graph> {
+        match self.sources.get(path).map(|source| &source.content) {
+            Some(Content::Graph(graph)) => Ok(graph),
+            _ => Err(Refusal::new(format!("Unknown graph {path}"))),
+        }
+    }
+
+    /// Returns the paths of the graphs, the top graph first.
+    fn graph_paths(&self) -> Vec<ProjectPath> {
+        let own = own_files(self.project());
+        let graphs = own.filter(|(_, kind)| *kind == Kind::Graph);
+        graphs.map(|(path, _)| path.clone()).collect()
+    }
+
+    fn is_top(&self, path: &ProjectPath) -> bool {
+        self.project().top.value == *path
+    }
+
+    fn hardware(&self, path: &ProjectPath) -> Option<&Hardware> {
+        match &self.sources.get(path)?.content {
+            Content::Hardware(hardware) => Some(hardware),
+            _ => None,
+        }
+    }
+
+    /// Finds the graph that a command names, by the path of its file or by its
+    /// name in the project file. A hidden graph is as unknown as one that does
+    /// not exist.
+    fn graph_path(&self, target: &str) -> Outcome<ProjectPath> {
+        let unknown = || Refusal::new(format!("Unknown graph {}", Shown(target)));
+        let own = self.graph_paths().into_iter().find(|path| path == target);
+        if let Some(path) = own {
+            let is_hidden = self.is_hidden(&path);
+            return if is_hidden { Err(unknown()) } else { Ok(path) };
+        }
+        let mut library_files = self.base.libraries().iter().flat_map(|library| {
+            let graphs = library.graphs().map(|(_, file)| file.path());
+            graphs.map(|path| (path, library.entry().name.value.as_str()))
+        });
+        let mut found = library_files.find(|(path, _)| *path == target);
+        // The names of the graphs are content of the project file.
+        if found.is_none()
+            && !self.is_hidden(&self.project)
+            && let Some(reference) = graph_reference(target)
+        {
+            match reference {
+                GraphReference::Own(name) => {
+                    let entry = self.project().graphs.get(&name);
+                    let path = entry.map(|entry| entry.path.value.clone());
+                    let path = path.filter(|path| !self.is_hidden(path));
+                    return path.ok_or_else(unknown);
+                }
+                GraphReference::Library { library, graph } => {
+                    let entry = self.base.libraries().get(&library);
+                    found = entry.and_then(|entry| {
+                        let file = entry.graph(&graph)?;
+                        Some((file.path(), entry.entry().name.value.as_str()))
+                    });
+                }
+            }
+        }
+        match found {
+            Some((path, library)) if !self.is_hidden(path) => Err(library_file(path, library)),
+            _ => Err(unknown()),
+        }
+    }
+
+    /// Refuses a file of a library, which other projects use as well, in every
+    /// way to name it.
+    fn check_library(&self, path: &ProjectPath) -> Outcome {
+        for library in self.project().libraries.iter() {
+            if self.is_below(path, &library.path.value)? {
+                return Err(library_file(path, &library.name.value));
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns whether a file is in a directory, by its path or by the one
+    /// that the storage resolves.
+    fn is_below(&self, path: &ProjectPath, directory: &ProjectPath) -> Outcome<bool> {
+        let resolve = |path: &ProjectPath| {
+            let error = |_| Refusal::new(format!("Cannot resolve {path}"));
+            self.storage.resolve(path).map_err(error)
+        };
+        let (file, below) = (resolve(path)?, resolve(directory)?);
+        let rest = file.strip_prefix(below.as_str());
+        let is_resolved = rest.is_some_and(|rest| rest.starts_with('/'));
+        Ok(is_resolved || path.is_within(directory))
+    }
+
+    /// Changes the tree of a file.
+    fn edit(
+        &mut self,
+        path: &ProjectPath,
+        change: impl FnOnce(&mut Document) -> Outcome,
+    ) -> Outcome {
+        let Some(source) = self.sources.get(path) else {
+            return Err(Refusal::new(format!("Unknown file {path}")));
+        };
+        self.policy.check_edit(path, self.storage)?;
+        self.check_library(path)?;
+        let mut document = source.document.clone();
+        change(&mut document)?;
+        if document == source.document {
+            return Ok(());
+        }
+        let changed = source.with(path, &document);
+        let changed = changed.map_err(|errors| invalid_result(path, &errors))?;
+        if *path == self.project
+            && !matches!(self.policy, Policy::Unrestricted)
+            && access_nodes(&changed.document) != access_nodes(&source.document)
+        {
+            let headline = format!("Cannot change ai node of {path}");
+            return Err(Error::new(ACCESS, headline).into());
+        }
+        self.sources.insert(path.clone(), changed);
+        Ok(())
+    }
+
+    /// Adds a file with the canonical form of `document`.
+    fn create(&mut self, path: &ProjectPath, kind: Kind, document: &Document) -> Outcome {
+        self.policy.check_create(path, self.storage)?;
+        self.check_library(path)?;
+        let is_same = |other: &ProjectPath| other.eq_ignore_ascii_case(path);
+        let is_missing = matches!(self.present.read(path), Err(ReadError::Missing));
+        if self.sources.keys().any(is_same) || !is_missing {
+            return Err(Refusal::new(format!("Duplicate file {path}")));
+        }
+        let file = SourceFile {
+            name: path.to_string(),
+            bytes: document.to_source().into_bytes(),
+        };
+        let source = nf_core::model::canonical(&file, kind.format())
+            .and_then(|text| Source::parse(path, text.into_bytes(), kind));
+        let source = source.map_err(|errors| invalid_result(path, &errors))?;
+        self.sources.insert(path.clone(), source);
+        Ok(())
+    }
+
+    /// Returns what a block instantiates; `None` when the project does not
+    /// tell.
+    fn target(&self, block: &Block) -> Option<Target<'_>> {
+        match &block.kind {
+            BlockKind::Module(module) => {
+                let modules = &self.base.catalog().modules;
+                modules.get(&module.value).map(Target::Module)
+            }
+            BlockKind::Graph { reference, .. } => self.referenced(&reference.value),
+        }
+    }
+
+    fn referenced(&self, reference: &GraphReference) -> Option<Target<'_>> {
+        match reference {
+            GraphReference::Own(name) => {
+                let path = &self.project().graphs.get(name)?.path.value;
+                let (path, source) = self.sources.get_key_value(path)?;
+                match &source.content {
+                    Content::Graph(graph) => Some(Target::Own(path, graph)),
+                    _ => None,
+                }
+            }
+            GraphReference::Library { library, graph } => {
+                let file = self.base.libraries().get(library)?.graph(graph)?;
+                Some(Target::Library(file.path(), file.content()))
+            }
+        }
+    }
+
+    /// Returns the ports of a block; `None` when they are unknown or in a
+    /// hidden file, so that neither an error nor the place of a new input
+    /// discloses them.
+    fn interface(&self, block: &Block) -> Option<Interface<'_>> {
+        let target = self.target(block)?;
+        let file: &str = match &target {
+            Target::Module(module) => &module.location.path,
+            Target::Own(path, _) => path,
+            Target::Library(path, _) => path,
+        };
+        if self.is_hidden(file) {
+            return None;
+        }
+        let shown = match &block.kind {
+            BlockKind::Module(module) => module.value.to_string(),
+            BlockKind::Graph { reference, .. } => reference.value.to_string(),
+        };
+        Some(match target {
+            Target::Module(module) => {
+                let is_link = |kind: &ArgumentKind| matches!(kind, ArgumentKind::Link { .. });
+                let names = |wanted: bool| {
+                    let arguments = module.arguments.iter();
+                    let arguments = arguments.filter(|a| is_link(&a.kind) == wanted);
+                    arguments.map(|argument| argument.name.as_str()).collect()
+                };
+                let outputs = module.outputs.iter();
+                Interface {
+                    shown,
+                    arguments: names(false),
+                    params: Vec::new(),
+                    inputs: names(true),
+                    outputs: outputs.map(|output| output.name.as_str()).collect(),
+                }
+            }
+            Target::Own(_, graph) | Target::Library(_, graph) => Interface {
+                shown,
+                arguments: item_names(&graph.schedules),
+                params: item_names(&graph.params),
+                inputs: item_names(&graph.inports),
+                outputs: item_names(&graph.outports),
+            },
+        })
+    }
+
+    /// Records the source of a wire for the end of the batch.
+    fn expect_source(&mut self, graph: &str, from: &WireReference) -> Outcome {
+        let path = self.graph_path(graph)?;
+        self.expect(path, Pending::Source(from.clone()));
+        Ok(())
+    }
+
+    fn expect(&mut self, path: ProjectPath, reference: Pending) {
+        self.pending.push((self.command, path, reference));
+    }
+
+    /// Returns the first reference that the batch has added and that leads
+    /// nowhere, with the index of its command.
+    fn unresolved(&self) -> Option<(usize, Refusal)> {
+        self.pending.iter().find_map(|(index, path, reference)| {
+            let graph = self.graph(path).ok()?;
+            let is_missing = match reference {
+                Pending::Source(from) => names::reads(graph, from) && !self.has_source(graph, from),
+                Pending::Param(param) => {
+                    names::reads_param(graph, param) && graph.params.get(param).is_none()
+                }
+            };
+            is_missing.then(|| (*index, unknown_reference(reference)))
+        })
+    }
+
+    /// Returns whether a graph has the source of a wire, as far as is known.
+    fn has_source(&self, graph: &Graph, from: &WireReference) -> bool {
+        match from {
+            WireReference::Inport(inport) => graph.inports.get(inport).is_some(),
+            WireReference::Output { block, output } => graph.blocks.get(block).is_some_and(|b| {
+                let interface = self.interface(b);
+                interface.is_none_or(|i| i.outputs.contains(&output.as_str()))
+            }),
+        }
+    }
+
+    /// Loads the project with the changes so far.
+    fn load(&self) -> Result<LoadedProject, Vec<Diagnostic>> {
+        let files = Snapshot {
+            draft: self,
+            base: self.base.inputs().map(|f| (f.name.as_str(), f)).collect(),
+        };
+        let project = match self.sources.get(&self.project) {
+            Some(source) => source.file.clone(),
+            None => self.base.project().source().clone(),
+        };
+        LoadedProject::load(project, &files)
+    }
+}
+
+fn unknown_reference(reference: &Pending) -> Refusal {
+    Refusal::new(match reference {
+        Pending::Source(from) => format!("Unknown source {from}"),
+        Pending::Param(param) => format!("Unknown param {param}"),
+    })
+}
+
+fn item_names<T: nf_core::model::Named>(items: &Items<T>) -> Vec<&str> {
+    items.iter().map(nf_core::model::Named::name).collect()
+}
+
+fn library_file(path: &str, library: &str) -> Refusal {
+    Refusal::new(format!("Cannot change {path}, file of library {library}"))
+}
+
+fn invalid_result(path: &ProjectPath, errors: &[Diagnostic]) -> Refusal {
+    let reason = errors.first().map_or("", |error| &error.headline);
+    Refusal::new(format!("Invalid change of {path}, {reason}"))
+}
+
+/// Returns the text of the `ai` nodes with their comments.
+fn access_nodes(document: &Document) -> String {
+    let nodes = document.nodes().iter();
+    let mut found = Document::default();
+    let nodes = nodes.filter(|node| tree::kind(node) == "ai");
+    found.nodes_mut().extend(nodes.cloned());
+    found.to_layout()
+}
+
+/// Inputs of a project with the changes of a draft.
+struct Snapshot<'d> {
+    draft: &'d Draft<'d>,
+    base: BTreeMap<&'d str, &'d SourceFile>,
+}
+
+impl Files for Snapshot<'_> {
+    fn name(&self, path: &str) -> String {
+        path.to_owned()
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
+        let source = self.draft.sources.get(path);
+        let file = source.map(|source| &source.file);
+        let file = file.or_else(|| self.base.get(path).copied());
+        file.map(|file| file.bytes.clone())
+            .ok_or(ReadError::Missing)
+    }
+}
+
+impl Listing for Snapshot<'_> {
+    fn list(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        // The libraries and the catalog, the only directories that a project
+        // lists, are those of the base.
+        let below = self.base.keys().filter_map(|path| {
+            let rest = path.strip_prefix(directory)?;
+            rest.strip_prefix('/')
+        });
+        let below: Vec<&str> = below.collect();
+        if below.is_empty() {
+            return Err(ReadError::Missing);
+        }
+        let names = below.into_iter().filter(|path| !path.contains('/'));
+        Ok(names.map(str::to_owned).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use nf_core::model::{Access, LoadedProject, ProjectPath, SourceFile};
+    use nf_core::netlist::Directory;
+
+    use super::{Draft, tree};
+    use crate::policy::{Origin, Policy};
+
+    /// No command changes the `ai` node, so this calls the function below
+    /// them.
+    #[test]
+    fn an_edit_for_an_ai_client_keeps_the_ai_node() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let root = fixtures.join("examples/bench");
+        let mut bytes = std::fs::read(root.join("bench.nfproj")).expect("example is readable");
+        bytes.extend(b"ai default=edit\n");
+        let source = SourceFile {
+            name: "bench.nfproj".to_owned(),
+            bytes,
+        };
+        let storage = Directory(root);
+        // The names of the inputs are project paths, as in a workspace.
+        let project = LoadedProject::load(source, &Names(storage.clone())).expect("example loads");
+        let content = project.project().content();
+        let path = ProjectPath::new("bench.nfproj").expect("path is valid");
+        for (origin, expected) in [
+            (Origin::User, None),
+            (
+                Origin::Ai,
+                Some("[access error]: Cannot change ai node of bench.nfproj"),
+            ),
+        ] {
+            let policy = Policy::new(origin, Some(content), Access::Edit, &storage);
+            let mut draft = Draft::new(&project, &policy, &storage, &storage).expect("files fit");
+            let result = draft.edit(&path, |document| {
+                let node = tree::child(document.nodes_mut(), "ai").expect("node exists");
+                node.set_prop(tree::word("default")?, tree::bare("read"));
+                Ok(())
+            });
+            let error = result.err().map(|refusal| refusal.error.to_string());
+            assert_eq!(error.as_deref(), expected);
+        }
+    }
+
+    /// Files of a directory under their project paths.
+    struct Names(Directory);
+
+    impl nf_core::netlist::Files for Names {
+        fn name(&self, path: &str) -> String {
+            path.to_owned()
+        }
+
+        fn read(&self, path: &str) -> Result<Vec<u8>, nf_core::netlist::ReadError> {
+            self.0.read(path)
+        }
+    }
+
+    impl nf_core::catalog::Listing for Names {
+        fn list(&self, directory: &str) -> Result<Vec<String>, nf_core::netlist::ReadError> {
+            self.0.list(directory)
+        }
+    }
+}

@@ -1,0 +1,70 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Application layer of NodeFlight: what the GUI and the MCP server share.
+//!
+//! A [`Workspace`] holds an open project. [`Command`](command::Command)s change
+//! it in batches: every command of a batch applies or none does, and a batch is
+//! one step of the undo history.
+//!
+//! ```
+//! use std::collections::BTreeMap;
+//! use nf_app::{Origin, Workspace, command};
+//!
+//! # fn run(files: BTreeMap<String, Vec<u8>>) -> Result<(), Box<dyn std::error::Error>> {
+//! let mut workspace = Workspace::open(files, "bench.nfproj")?;
+//! let batch = r#"[{"op": "rename_block", "in": "system.nfgraph", "name": "lp", "to": "filter"}]"#;
+//! workspace.apply(Origin::User, "Rename block", &command::from_json(batch)?)?;
+//! workspace.undo(Origin::User)?;
+//! workspace.save(Origin::User)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Inverses
+//!
+//! A command has no inverse command. Its effect is recorded as the bytes that
+//! it removes and inserts in each file, and the inverse exchanges the two. An
+//! undo therefore restores comments, layout, and the spelling of numbers and
+//! strings, whatever the command does.
+//!
+//! A command changes the lossless syntax tree of a file. The text of the nodes
+//! that it does not touch stays. A file that is in the canonical form before a
+//! command has it afterwards; any other file keeps its layout.
+//!
+//! # Access of AI clients
+//!
+//! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
+//! workspace checks the level of every file at the place where its text
+//! changes, so the rule covers files that a command does not name. The levels
+//! are those of the project before the batch. The `ai` node does not change in
+//! an AI batch. [`Workspace::view`] gives the reads.
+
+mod change;
+pub mod command;
+mod edit;
+mod error;
+mod policy;
+mod storage;
+mod view;
+mod workspace;
+
+pub use error::{BatchError, Error};
+pub use nf_core::model::Access;
+pub use policy::Origin;
+pub use storage::Storage;
+pub use view::{Findings, View, VisibleFile};
+pub use workspace::{Applied, Step, Workspace};
