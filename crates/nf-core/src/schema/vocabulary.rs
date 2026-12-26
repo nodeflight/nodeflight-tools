@@ -17,7 +17,7 @@
 //! Vocabulary of the project formats: the nodes, properties and words that a
 //! place of a file can have, for tools that suggest text.
 
-use super::{Arguments, NodeRule, Presence, Properties, PropertyRule, Schema, Type};
+use super::{Arguments, Constraint, NodeRule, Presence, Properties, PropertyRule, Schema, Type};
 use crate::format::Format;
 
 /// Node that a parent can have.
@@ -77,10 +77,35 @@ pub fn nodes(format: Format, parents: &[&str]) -> Vec<NodeEntry> {
     entries
 }
 
+/// Returns whether the innermost of `parents` can have a child `child`, by the
+/// properties that it has: `via` needs `from`, for example.
+pub fn takes_child(
+    format: Format,
+    parents: &[&str],
+    child: &str,
+    has: impl Fn(&str) -> bool,
+) -> bool {
+    let Some((name, outer)) = parents.split_last() else {
+        return true;
+    };
+    let rules = children(format, outer).unwrap_or_default().iter();
+    let mut constraints = rules
+        .filter(|rule| rule.name == *name)
+        .flat_map(|rule| rule.constraints);
+    constraints.all(|constraint| match constraint {
+        Constraint::ChildNeeds {
+            child: name,
+            property,
+        } => *name != child || has(property),
+        Constraint::OneOf(_) | Constraint::Both(..) | Constraint::PropertyNeeds(..) => true,
+    })
+}
+
 /// Returns the properties with a fixed key that the node `name` below `parents`
 /// can have, in canonical order. `value` gives the text of a property that the
 /// node has already: the type of a param selects its properties. Without it,
-/// the properties of every type are there.
+/// the properties of every type are there. A property that one of the others
+/// excludes is left out.
 pub fn properties(
     format: Format,
     parents: &[&str],
@@ -106,6 +131,9 @@ pub fn properties(
             }
         };
         for property in tables.into_iter().flatten() {
+            if is_excluded(rule, property.key, &value) {
+                continue;
+            }
             if entries.iter().all(|entry| entry.key != property.key) {
                 entries.push(PropertyEntry {
                     key: property.key,
@@ -116,6 +144,24 @@ pub fn properties(
         }
     }
     entries
+}
+
+/// Returns whether a node with the properties that have a `value` cannot have
+/// the property `key` as well.
+fn is_excluded(rule: &NodeRule, key: &str, value: &impl Fn(&str) -> Option<String>) -> bool {
+    let has_other = |key: &str| {
+        rule.constraints.iter().any(|constraint| match constraint {
+            Constraint::OneOf(keys) => {
+                keys.contains(&key) && keys.iter().any(|k| *k != key && value(k).is_some())
+            }
+            _ => false,
+        })
+    };
+    let needs_excluded = rule.constraints.iter().any(|constraint| match constraint {
+        Constraint::PropertyNeeds(own, needed) => *own == key && has_other(needed),
+        _ => false,
+    });
+    has_other(key) || needs_excluded
 }
 
 impl ValueEntry {
@@ -138,7 +184,7 @@ fn children(format: Format, parents: &[&str]) -> Option<&'static [NodeRule]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{nodes, properties};
+    use super::{nodes, properties, takes_child};
     use crate::format::Format;
 
     #[test]
@@ -176,5 +222,33 @@ mod tests {
         assert!(from[0].value.is_quoted && !from[1].value.is_quoted);
         let side = properties(Format::Graph, &["block"], "output", |_| None);
         assert_eq!(side[0].value.words, ["left", "right", "top", "bottom"]);
+    }
+
+    #[test]
+    fn properties_of_a_node_exclude_others() {
+        let keys = |parents: &[&str], name, given: &str| -> Vec<_> {
+            let value = |key: &str| (key == given).then(String::new);
+            let found = properties(Format::Graph, parents, name, value);
+            found.iter().map(|p| p.key).collect()
+        };
+        assert_eq!(keys(&["block"], "input", ""), ["from", "param", "side"]);
+        assert_eq!(keys(&["block"], "input", "side"), ["from", "param", "side"]);
+        assert_eq!(keys(&["block"], "input", "from"), ["from", "side"]);
+        assert_eq!(keys(&["block"], "input", "param"), ["param"]);
+        assert_eq!(keys(&[], "block", "module"), ["module"]);
+        assert_eq!(keys(&[], "block", "graph"), ["graph"]);
+    }
+
+    #[test]
+    fn children_need_properties_of_their_parent() {
+        let takes = |parents: &[&str], child, given: &str| {
+            takes_child(Format::Graph, parents, child, |key| key == given)
+        };
+        assert!(takes(&["block"], "param", "graph"));
+        assert!(!takes(&["block"], "param", "module"));
+        assert!(takes(&["block"], "input", "module"));
+        assert!(takes(&["block", "input"], "via", "from"));
+        assert!(!takes(&["block", "input"], "via", "param"));
+        assert!(takes(&[], "param", ""));
     }
 }

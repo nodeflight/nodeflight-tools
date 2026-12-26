@@ -103,6 +103,10 @@ other projects may depend on its names. Without such a project, the names of a
 library change in the files that its `.nflib` lists, without the comparison of
 a compiled project.
 
+A rename does not move nodes. The canonical form sorts blocks and other nodes by
+name, so `nfutil fmt --check` can report a file after a rename until it is
+formatted.
+
 The execution order of blocks that do not depend on each other follows their
 names, so a rename of a block can change it. The rename then takes place, and the
 server shows a message per schedule:

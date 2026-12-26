@@ -70,11 +70,16 @@ fn a_graph_suggests_names_of_every_kind() {
         ),
         (
             "block a module=gain {\n  |",
+            &["at", "size", "doc", "arg", "input", "output"],
+        ),
+        // Only an instance of a graph binds params.
+        (
+            "block a graph=other {\n  |",
             &["at", "size", "doc", "arg", "param", "input", "output"],
         ),
         (
             "block a module=gain { at 0 0; |",
-            &["size", "doc", "arg", "param", "input", "output"],
+            &["size", "doc", "arg", "input", "output"],
         ),
         ("block a module=gain { arg |", &["s"]),
         ("block a module=gain { arg s=|", &["fast"]),
@@ -89,10 +94,15 @@ fn a_graph_suggests_names_of_every_kind() {
         ),
         (
             "block a module=gain { input in from=\"time.t\" |",
-            &["param", "side"],
+            &["side"],
         ),
-        // An input that reads a param has no port.
-        ("block a module=gain { input in param=level |", &["from"]),
+        // An input that reads a param has neither a wire nor a port.
+        ("block a module=gain { input in param=level |", &[]),
+        ("block a module=gain { input in param=level { |", &[]),
+        (
+            "block a module=gain { input in from=\"time.t\" { |",
+            &["via"],
+        ),
         (
             "block a module=gain { input in from=\"time.t\" side=|",
             &["left", "right", "top", "bottom"],
@@ -121,6 +131,7 @@ fn a_graph_suggests_names_of_every_kind() {
         ("block a module=every { arg flag=|", &["#true", "#false"]),
         ("block a module=every { arg real=|", &["0.5"]),
         ("block a |", &["module", "graph"]),
+        ("block a module=gain |", &[]),
         ("param a type=|", &["float", "int", "bool"]),
         ("param a type=bool |", &["default"]),
         ("param a quantity=|", &["angle", "time", "1"]),

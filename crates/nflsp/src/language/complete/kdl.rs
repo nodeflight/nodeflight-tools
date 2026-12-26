@@ -145,8 +145,11 @@ impl Context<'_> {
         let entries: Vec<(String, bool)> = if self.is_description() {
             descriptions::nodes(self.format, &parents, &types())
         } else {
+            let has = |key: &str| node.property(key).is_some();
+            let takes = |name| vocabulary::takes_child(self.format, &parents, name, has);
             let entries = vocabulary::nodes(self.format, &parents).into_iter();
             entries
+                .filter(|entry| takes(entry.name))
                 .map(|entry| (entry.name.to_owned(), entry.is_repeated))
                 .collect()
         };
@@ -197,11 +200,7 @@ impl Context<'_> {
         }
         let value = |key: &str| node.property(key).map(str::to_owned);
         for entry in vocabulary::properties(self.format, &parents, &node.name, value) {
-            // An input that reads a param has no port.
-            let is_param = node.name == "input" && node.property("param").is_some();
-            if entry.key != "side" || !is_param {
-                add(entry.key, entry.value.kind, "");
-            }
+            add(entry.key, entry.value.kind, "");
         }
         match (self.format, &parents[..], node.name.as_str()) {
             (Format::Graph, ["block"], "arg") => {
