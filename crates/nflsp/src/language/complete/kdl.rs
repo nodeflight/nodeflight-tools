@@ -16,11 +16,12 @@
 
 //! Suggestions in project files and description files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use nf_core::catalog::{ArgumentKind, Constant, Module, PeripheralFilter};
 use nf_core::format::{FileKind, Format};
+use nf_core::model::HierarchicalName;
 use nf_core::vocabulary::{self, ValueEntry};
 use nf_kdl::{Node, TokenKind};
 
@@ -31,7 +32,7 @@ use crate::language::catalog::CatalogSet;
 use crate::language::describe;
 use crate::language::document::Document;
 use crate::language::path;
-use crate::language::project::{ProjectView, first_text, text_of};
+use crate::language::project::{ProjectView, Scope, first_text, text_of};
 use crate::language::snapshot::Snapshot;
 use crate::language::symbol::{BlockType, block_types};
 
@@ -44,17 +45,17 @@ pub fn complete(
     let Some(place) = Place::find(document, offset) else {
         return Vec::new();
     };
-    let project = if format == Format::Project {
-        Some(snapshot.view(document.path()))
+    let scope = if format == Format::Project {
+        Some(Scope::Project(snapshot.view(document.path())))
     } else {
-        snapshot.projects_of(document.path()).first().cloned()
+        snapshot.scopes_of(document.path()).into_iter().next()
     };
     let context = Context {
         snapshot,
         document,
         format,
         place: &place,
-        project,
+        scope,
         catalog: snapshot.catalog_of(document.path()),
     };
     let mut found = Suggestions::new(place.word, place.is_quoted);
@@ -77,7 +78,7 @@ struct Context<'a> {
     document: &'a Document,
     format: Format,
     place: &'a Place,
-    project: Option<Arc<ProjectView>>,
+    scope: Option<Scope>,
     catalog: Option<Arc<CatalogSet>>,
 }
 
@@ -102,6 +103,10 @@ impl Item {
 }
 
 impl Context<'_> {
+    fn project(&self) -> Option<&ProjectView> {
+        self.scope.as_ref()?.project().map(|project| &**project)
+    }
+
     fn known(&self) -> Option<&nf_core::catalog::Catalog> {
         self.catalog.as_ref()?.known()
     }
@@ -247,10 +252,8 @@ impl Context<'_> {
     fn inner_names(&self, item: Item) -> Vec<String> {
         let inner = || {
             let reference = self.block()?.property("graph")?;
-            let path = self
-                .project
-                .as_ref()?
-                .graph(self.document.path(), reference)?;
+            let scope = self.scope.as_ref()?;
+            let path = scope.graph(self.document.path(), reference)?;
             self.snapshot.document(path).ok()
         };
         inner().map_or_else(Vec::new, |document| names(&document, item))
@@ -296,17 +299,15 @@ impl Context<'_> {
                 }
             }
             (Format::Graph, ["block"], "param") if index == 0 => {
-                for name in self.inner_names(Item::Param) {
+                let names = self.inner_names(Item::Param).into_iter();
+                for name in names.filter(|name| !self.has_sibling("param", name)) {
                     found.add(Form::Bare, CompletionKind::Name, &name, "param");
                 }
             }
             (Format::Hardware, [], "peripheral") if index == 0 => self.unassigned(found),
             (Format::Variables, [], "value") => self.variable(index, found),
             (Format::Project, ["output", "stage"], "include") => {
-                let top = self
-                    .project
-                    .as_ref()
-                    .and_then(|project| project.top.clone());
+                let top = self.project().and_then(|project| project.top.clone());
                 let top = top.and_then(|path| self.snapshot.document(&path).ok());
                 for (block, _) in top.iter().flat_map(|top| block_types(top, None)) {
                     if !node.arguments.contains(&block) {
@@ -323,7 +324,7 @@ impl Context<'_> {
                 self.files(Format::Variables, found);
             }
             (Format::Project, ["ai"], "level" | "lock") if index == 0 => {
-                let own = self.project.iter().flat_map(|project| project.own_files());
+                let own = self.project().into_iter().flat_map(ProjectView::own_files);
                 let directory = path::parent(self.document.path()).unwrap_or("/");
                 for file in own {
                     let file = path::relative(directory, file);
@@ -410,7 +411,9 @@ impl Context<'_> {
 
     /// Suggests the peripherals that the graphs use and the file lacks.
     fn unassigned(&self, found: &mut Suggestions) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = self.project() else {
+            return;
+        };
         let known: BTreeSet<String> = self
             .document
             .nodes()
@@ -449,10 +452,10 @@ impl Context<'_> {
 
     /// Suggests the params of a project, and the default of one.
     fn variable(&self, index: usize, found: &mut Suggestions) {
-        let Some(project) = &self.project else { return };
-        let Some(top) = &project.top else { return };
+        let top = self.project().and_then(|project| project.top.as_ref());
+        let Some(top) = top else { return };
         let mut params = Vec::new();
-        self.params(project, top, "", 0, &mut params);
+        self.params(top, None, &BTreeSet::new(), &mut 0, &mut params);
         match index {
             0 => {
                 for (name, default) in params {
@@ -473,34 +476,48 @@ impl Context<'_> {
         }
     }
 
-    /// Collects the params of a graph and of the instances in it that do not
-    /// take them from a param of the graph.
+    /// Collects the params of a graph other than `bound`, and those of the
+    /// instances in it. Counts the instances in `count`.
     fn params(
         &self,
-        project: &ProjectView,
         graph: &str,
-        prefix: &str,
-        depth: usize,
+        instance: Option<&HierarchicalName>,
+        bound: &BTreeSet<String>,
+        count: &mut usize,
         params: &mut Vec<(String, String)>,
     ) {
         // Graphs with an error can contain each other.
-        const MAX_DEPTH: usize = 8;
+        const MAX_INSTANCES: usize = 10_000;
         let Ok(document) = self.snapshot.document(graph) else {
             return;
         };
+        let name = |item: &str| match instance {
+            Some(instance) => HierarchicalName::new(&format!("{instance}/{item}")),
+            None => HierarchicalName::new(item),
+        };
+        let types = block_types(&document, self.scope.as_ref());
+        let mut blocks: BTreeMap<String, &Node> = BTreeMap::new();
         for node in document.nodes() {
-            if node.name().value.as_str() == "param"
-                && let (Some(name), Some(default)) = (first_text(node), node.prop("default"))
-            {
-                params.push((format!("{prefix}{name}"), default.value.to_string()));
+            match (node.name().value.as_str(), first_text(node)) {
+                ("param", Some(param)) if !bound.contains(&param) => {
+                    if let (Some(name), Some(default)) = (name(&param), node.prop("default")) {
+                        params.push((name.to_string(), default.value.to_string()));
+                    }
+                }
+                ("block", Some(block)) => drop(blocks.insert(block, node)),
+                _ => {}
             }
         }
-        for (block, kind) in block_types(&document, Some(project)) {
-            if let BlockType::Graph(Some(inner)) = kind
-                && depth < MAX_DEPTH
+        for (block, node) in blocks {
+            let graph = types.get(&block).and_then(BlockType::graph);
+            if let (Some(graph), Some(instance)) = (graph, name(&block))
+                && *count < MAX_INSTANCES
             {
-                let prefix = format!("{prefix}{block}/");
-                self.params(project, &inner, &prefix, depth + 1, params);
+                *count += 1;
+                let bindings = node.children().iter();
+                let bindings = bindings.filter(|child| child.name().value.as_str() == "param");
+                let bound = bindings.filter_map(first_text).collect();
+                self.params(graph, Some(&instance), &bound, count, params);
             }
         }
     }
@@ -611,30 +628,65 @@ impl Context<'_> {
     }
 
     fn graphs(&self, found: &mut Suggestions) {
-        let Some(project) = &self.project else { return };
+        let Some(scope) = &self.scope else { return };
         let path = self.document.path();
-        let mut add = |name: &str, file: &str| {
-            // A graph cannot contain itself.
-            if file != path {
-                let detail = path::relative(&project.directory, file);
+        // Every graph with the graphs that it instantiates.
+        let mut inner = BTreeMap::new();
+        let mut add = |name: &str, file: &str, directory: &str| {
+            if !self.reaches(file, path, &mut inner) {
+                let detail = path::relative(directory, file);
                 found.add(Form::Quoted, CompletionKind::File, name, &detail);
             }
         };
-        let mut libraries = project.libraries.values();
-        let own = project.own_files().any(|file| file == path);
-        let library = libraries.find(|l| l.graphs.values().any(|file| file == path));
-        let graphs = match library {
-            Some(library) if !own => &library.graphs,
-            _ => &project.graphs,
+        let (own, others, directory) = match scope {
+            Scope::Library(library) => (&library.graphs, Vec::new(), &library.directory),
+            Scope::Project(project) => {
+                let library = project.library_of(path);
+                // A library uses only those that it lists.
+                let is_listed =
+                    |name: &str| library.is_none_or(|library| library.libraries.contains(name));
+                let others = project.libraries.iter();
+                let others = others.filter(|(name, _)| is_listed(name)).collect();
+                let own = library.map_or(&project.graphs, |library| &library.graphs);
+                (own, others, &project.directory)
+            }
         };
-        for (name, file) in graphs {
-            add(name, file);
+        for (name, file) in own {
+            add(name, file, directory);
         }
-        for (name, library) in &project.libraries {
-            for (graph, file) in &library.graphs {
-                add(&format!("{name}/{graph}"), file);
+        for (library, content) in others {
+            for (graph, file) in &content.graphs {
+                add(&format!("{library}/{graph}"), file, directory);
             }
         }
+    }
+
+    /// Returns whether a graph is `target` or contains it, so that an instance
+    /// of it in `target` closes a loop.
+    fn reaches(
+        &self,
+        graph: &str,
+        target: &str,
+        inner: &mut BTreeMap<String, BTreeSet<String>>,
+    ) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![graph.to_owned()];
+        while let Some(graph) = pending.pop() {
+            if graph == target {
+                return true;
+            }
+            if !seen.insert(graph.clone()) {
+                continue;
+            }
+            let graphs = inner.entry(graph).or_insert_with_key(|graph| {
+                let document = self.snapshot.document(graph).ok();
+                let types = document.map(|d| block_types(&d, self.scope.as_ref()));
+                let types = types.iter().flat_map(BTreeMap::values);
+                types.filter_map(BlockType::graph).cloned().collect()
+            });
+            pending.extend(graphs.iter().cloned());
+        }
+        false
     }
 
     /// Suggests what a wire can start from.
@@ -643,7 +695,7 @@ impl Context<'_> {
         for name in names(self.document, Item::Inport) {
             found.add(Form::Quoted, CompletionKind::Name, &name, "inport");
         }
-        for (block, kind) in block_types(self.document, self.project.as_deref()) {
+        for (block, kind) in block_types(self.document, self.scope.as_ref()) {
             match kind {
                 BlockType::Module(module) => {
                     let module = self.catalog.as_ref().and_then(|c| c.module(&module));
@@ -654,8 +706,8 @@ impl Context<'_> {
                         found.add_with(Form::Quoted, kind, &label, &detail, &output.doc);
                     }
                 }
-                BlockType::Graph(graph) => {
-                    let graph = graph.and_then(|graph| self.snapshot.document(&graph).ok());
+                BlockType::Graph { path, .. } => {
+                    let graph = path.and_then(|graph| self.snapshot.document(&graph).ok());
                     for port in graph.iter().flat_map(|graph| names(graph, Item::Outport)) {
                         let label = format!("{block}.{port}");
                         found.add(Form::Quoted, CompletionKind::Output, &label, "outport");
@@ -699,10 +751,7 @@ impl Context<'_> {
 
     /// Suggests the peripherals of the hardware file with an interface.
     fn peripherals(&self, accepts: PeripheralFilter, found: &mut Suggestions) {
-        let file = self
-            .project
-            .as_ref()
-            .and_then(|project| project.hardware.clone());
+        let file = self.project().and_then(|project| project.hardware.clone());
         let Some(document) = file.and_then(|file| self.snapshot.document(&file).ok()) else {
             return;
         };

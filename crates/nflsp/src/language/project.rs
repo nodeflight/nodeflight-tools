@@ -16,7 +16,8 @@
 
 //! Files that a project names, as far as the files are valid.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use nf_core::format::{FileKind, Format};
 use nf_kdl::Node;
@@ -41,6 +42,8 @@ pub struct ProjectView {
     pub catalog: Option<String>,
     /// Directory of the output on the device.
     pub output: Option<String>,
+    /// Files whose content the user accepted.
+    locked: BTreeSet<String>,
 }
 
 /// Paths of a library of a project, absolute.
@@ -50,6 +53,44 @@ pub struct LibraryView {
     /// Path of the `.nflib` file.
     pub file: Option<String>,
     pub graphs: BTreeMap<String, String>,
+    /// Names of the libraries whose graphs this one can use.
+    pub libraries: BTreeSet<String>,
+}
+
+/// What gives the names in a file their meaning.
+#[derive(Debug, Clone)]
+pub enum Scope {
+    Project(Arc<ProjectView>),
+    /// Library that no project of the workspace uses. The places of the
+    /// libraries that it lists are not known.
+    Library(Arc<LibraryView>),
+}
+
+impl Scope {
+    /// Returns the project; `None` for a library alone.
+    pub fn project(&self) -> Option<&Arc<ProjectView>> {
+        match self {
+            Self::Project(project) => Some(project),
+            Self::Library(_) => None,
+        }
+    }
+
+    /// Returns the path of the graph that a block of the graph file `from`
+    /// names: `<graph>` or `<library>/<graph>`.
+    pub fn graph(&self, from: &str, reference: &str) -> Option<&String> {
+        match self {
+            Self::Project(project) => project.graph(from, reference),
+            Self::Library(library) => library.graphs.get(reference),
+        }
+    }
+
+    /// Returns the files that a rename may change.
+    pub fn own_files(&self) -> Vec<&String> {
+        match self {
+            Self::Project(project) => project.own_files().collect(),
+            Self::Library(library) => library.files().collect(),
+        }
+    }
 }
 
 /// Returns the text of the first argument of a node.
@@ -92,6 +133,13 @@ impl ProjectView {
                     "variables" => view.variables.extend(file()),
                     "catalog" => view.catalog = file(),
                     "output" => view.output = text_of(node, "dir"),
+                    "ai" => {
+                        let locks = node.children().iter();
+                        let locks = locks.filter(|node| node.name().value.as_str() == "lock");
+                        let paths = locks.filter_map(first_text);
+                        view.locked
+                            .extend(paths.map(|path| path::join(&directory, &path)));
+                    }
                     "library" => {
                         if let (Some(name), Some(path)) = (first_text(node), text_of(node, "path"))
                         {
@@ -121,7 +169,7 @@ impl ProjectView {
     /// Returns the files of the libraries, which the project must not change.
     pub fn library_files(&self) -> impl Iterator<Item = &String> {
         let libraries = self.libraries.values();
-        libraries.flat_map(|library| library.file.iter().chain(library.graphs.values()))
+        libraries.flat_map(LibraryView::files)
     }
 
     /// Returns whether the project uses a file, its catalog aside.
@@ -131,33 +179,51 @@ impl ProjectView {
             .any(|file| file == path)
     }
 
-    /// Returns the path of the graph that a block of the graph file `from`
-    /// names: `<graph>` or `<library>/<graph>`.
-    pub fn graph(&self, from: &str, reference: &str) -> Option<&String> {
+    /// Returns the library that lists a graph file which the project does not
+    /// have as its own.
+    pub fn library_of(&self, graph: &str) -> Option<&LibraryView> {
+        if self.own_files().any(|file| file == graph) {
+            return None;
+        }
+        let mut libraries = self.libraries.values();
+        libraries.find(|library| library.graphs.values().any(|file| file == graph))
+    }
+
+    fn graph(&self, from: &str, reference: &str) -> Option<&String> {
         if let Some((library, graph)) = reference.split_once('/') {
             return self.libraries.get(library)?.graphs.get(graph);
         }
-        let own = self.own_files().any(|file| file == from);
-        let mut libraries = self.libraries.values();
-        let library = libraries.find(|library| library.graphs.values().any(|file| file == from));
-        match library {
-            Some(library) if !own => library.graphs.get(reference),
-            _ => self.graphs.get(reference),
-        }
+        let graphs = self.library_of(from).map(|library| &library.graphs);
+        graphs.unwrap_or(&self.graphs).get(reference)
+    }
+
+    /// Returns whether an `ai` node of the project locks the content of a file.
+    pub fn locks(&self, path: &str) -> bool {
+        self.locked.contains(path)
     }
 }
 
 impl LibraryView {
-    fn read(snapshot: &Snapshot, directory: String) -> Self {
+    /// Reads the library in a directory.
+    pub fn read(snapshot: &Snapshot, directory: String) -> Self {
         let names = snapshot.list(&directory).unwrap_or_default();
         let kind = Some(FileKind::Kdl(Format::Library));
         let mut files = names.iter().filter(|name| FileKind::of_path(name) == kind);
         let file = files.next().map(|name| path::join(&directory, name));
         let document = file.as_ref().and_then(|file| snapshot.document(file).ok());
+        let nodes = document.as_ref().map_or(&[][..], |d| d.nodes());
+        let libraries = nodes.iter();
+        let libraries = libraries.filter(|node| node.name().value.as_str() == "library");
         Self {
-            graphs: document.map_or_else(BTreeMap::new, |d| graphs(d.nodes(), &directory)),
+            graphs: graphs(nodes, &directory),
+            libraries: libraries.filter_map(first_text).collect(),
             file,
             directory,
         }
+    }
+
+    /// Returns the files of the library.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        self.file.iter().chain(self.graphs.values())
     }
 }

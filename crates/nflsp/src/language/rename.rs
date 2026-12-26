@@ -16,7 +16,7 @@
 
 //! New names for the items of graphs and hardware files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use nf_core::diagnostic::{Diagnostic, Severity};
@@ -29,9 +29,9 @@ use super::document::Document;
 use super::edit::{TextEdit, apply};
 use super::navigate::{places, related_files};
 use super::path;
-use super::project::first_text;
+use super::project::{first_text, text_of};
 use super::snapshot::Snapshot;
-use super::symbol::{self, BlockType, Local, LocalKind, Role, Symbol, block_types};
+use super::symbol::{self, BlockType, Instances, Local, LocalKind, Role, Symbol, block_types};
 
 /// Reason why a name cannot change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +74,16 @@ fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Local
         return refuse("Unsupported rename in netlist".to_owned());
     }
     let names = symbol::at(snapshot, path, offset);
-    let Some(name) = names.into_iter().find(|name| name.role != Role::Value) else {
+    let mut names: Vec<_> = names
+        .into_iter()
+        .filter(|n| n.role != Role::Value)
+        .collect();
+    // Of the meanings in several projects, one with a definition.
+    let known = names.iter().position(|name| match &name.symbol {
+        Symbol::Local(local) => is_defined(snapshot, local),
+        _ => true,
+    });
+    let Some(name) = (!names.is_empty()).then(|| names.swap_remove(known.unwrap_or(0))) else {
         return refuse("Missing name at position".to_owned());
     };
     let of_catalog = |kind: &str, name: &str| {
@@ -112,29 +121,25 @@ fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Local
             ));
         }
     }
-    let files = [local.scope.clone()];
-    if places(
-        snapshot,
-        &files,
-        &Symbol::Local(local.clone()),
-        is_definition,
-    )
-    .is_empty()
-    {
+    if !is_defined(snapshot, &local) {
         return refuse(format!("Unknown {kind} {shown}"));
     }
     Ok((name.span, local))
 }
 
-fn is_definition(role: Role) -> bool {
-    role == Role::Definition
+fn is_defined(snapshot: &Snapshot, local: &Local) -> bool {
+    let scope = [local.scope.clone()];
+    let symbol = Symbol::Local(local.clone());
+    let definitions = places(snapshot, &scope, &symbol, |role| role == Role::Definition);
+    !definitions.is_empty()
 }
 
 /// Returns the edits, by file, that give the item at `offset` the name `new`
 /// in every file of the projects that contain it.
 ///
-/// Refuses a name that is not valid or that would cause an error, and an item
-/// with uses that are not certain.
+/// Refuses a name that is not valid or that would cause an error, an item with
+/// uses that are not certain, and one whose uses are in a file that must not
+/// change.
 pub fn rename(
     snapshot: &Snapshot,
     path: &str,
@@ -156,44 +161,59 @@ pub fn rename(
         return refuse(headline);
     }
     let kind = word(local.kind);
-    let taken = Symbol::Local(Local::new(&local.scope, local.kind, new));
-    let scope = [local.scope.clone()];
-    if !places(snapshot, &scope, &taken, is_definition).is_empty() {
+    if is_defined(snapshot, &Local::new(&local.scope, local.kind, new)) {
         return refuse(format!("Duplicate {kind} {new}"));
     }
 
-    let projects = snapshot.projects_of(&local.scope);
+    let name = &local.name;
     // A file with a syntax error can hide a use of the name.
-    let project_files = projects.iter().flat_map(|project| project.own_files());
-    for file in project_files.chain([&local.scope]) {
+    let mut files: BTreeSet<String> = [local.scope.clone()].into();
+    for scope in snapshot.scopes_of(&local.scope) {
+        files.extend(scope.own_files().into_iter().cloned());
+    }
+    for file in &files {
         if let Ok(document) = snapshot.document(file) {
             let shown = path::name(file);
             if !document.has_valid_syntax() {
                 return refuse(format!(
-                    "Cannot rename {kind} {}, syntax error in {shown}",
-                    local.name
+                    "Cannot rename {kind} {name}, syntax error in {shown}"
                 ));
             }
-            if let Some((block, module)) = uncertain_use(snapshot, &document, &local) {
-                let name = &local.name;
-                return refuse(format!(
-                    "Cannot rename {kind} {name}, unknown module {} of block {} in {shown}",
-                    Shown(&module),
-                    Shown(&block)
-                ));
+            if let Some(reason) = uncertain_use(snapshot, &document, &local) {
+                return refuse(format!("Cannot rename {kind} {name}, {reason} in {shown}"));
             }
         }
     }
 
     let mut edits: BTreeMap<String, Vec<TextEdit>> = BTreeMap::new();
     let files = related_files(snapshot, &local.scope);
-    for place in places(snapshot, &files, &Symbol::Local(local), |role| {
-        role != Role::Value
-    }) {
+    let symbol = Symbol::Local(local.clone());
+    for place in places(snapshot, &files, &symbol, |role| role != Role::Value) {
         edits.entry(place.path.clone()).or_default().push(TextEdit {
             span: place.range(),
             text: new.to_owned(),
         });
+    }
+
+    // Projects that share an edited file can give the name another meaning.
+    let mut projects = BTreeSet::new();
+    for file in edits.keys() {
+        for project in snapshot.projects_of(file).iter() {
+            let shown = || path::relative(&project.directory, file);
+            if !project.own_files().any(|own| own == file) {
+                let file = shown();
+                return refuse(format!(
+                    "Cannot rename {kind} {name}, used in library, {file}"
+                ));
+            }
+            if project.locks(file) {
+                let (file, project) = (shown(), path::name(&project.path));
+                return refuse(format!(
+                    "Cannot rename {kind} {name}, lock of {file} in {project}"
+                ));
+            }
+            projects.insert(project.path.clone());
+        }
     }
 
     let texts = edits.iter().filter_map(|(path, edits)| {
@@ -201,45 +221,161 @@ pub fn rename(
         Some((path.as_str(), apply(document.text(), edits)))
     });
     let renamed = snapshot.with_texts(texts);
-    for project in projects.iter() {
-        let before = snapshot.analysis(&project.path);
-        let after = renamed.analysis(&project.path);
-        if let Some(error) = new_error(before.diagnostics(), after.diagnostics()) {
+    for path in &projects {
+        let before = snapshot.analysis(path);
+        let after = renamed.analysis(path);
+        let (before, after) = (before.diagnostics(), after.diagnostics());
+        if let Some(error) = added(before, after, |d| d.severity == Severity::Error) {
             return refuse(format!("Invalid name {new}, {error}"));
+        }
+        // A value without its param is no error, and yet lost.
+        if let Some(warning) = added(before, after, |d| d.code == VARIABLES) {
+            let project = path::name(path);
+            return refuse(format!(
+                "Cannot rename {kind} {name}, {warning} in {project}"
+            ));
         }
     }
     Ok(edits)
 }
 
-/// Returns the headline of an error that only `after` has. A name in the
-/// headline of an error can change, so the numbers of errors count.
-fn new_error(before: &[Diagnostic], after: &[Diagnostic]) -> Option<String> {
-    let errors = |all: &[Diagnostic]| -> Vec<Diagnostic> {
-        let errors = all.iter().filter(|d| d.severity == Severity::Error);
-        errors.cloned().collect()
+/// Code of the warning about a value without a param.
+const VARIABLES: &str = "variables warning";
+
+/// Returns the headline of a diagnostic of a kind that only `after` has. A
+/// name in a headline can change, so the numbers count.
+fn added(
+    before: &[Diagnostic],
+    after: &[Diagnostic],
+    is_of_kind: impl Fn(&Diagnostic) -> bool,
+) -> Option<String> {
+    let of_kind = |all: &[Diagnostic]| -> Vec<Diagnostic> {
+        let found = all.iter().filter(|d| is_of_kind(d));
+        found.cloned().collect()
     };
-    let (before, after) = (errors(before), errors(after));
+    let (before, after) = (of_kind(before), of_kind(after));
     if after.len() <= before.len() {
         return None;
     }
-    let known = |error: &Diagnostic| before.iter().any(|b| b.headline == error.headline);
-    let error = after.iter().find(|error| !known(error)).or(after.first())?;
-    Some(error.headline.clone())
+    let known = |found: &Diagnostic| before.iter().any(|b| b.headline == found.headline);
+    let new = after.iter().find(|found| !known(found)).or(after.first())?;
+    Some(new.headline.clone())
 }
 
-/// Returns a block with a module that the catalog does not have, one of whose
+/// Returns why a file may use the name in a way that nobody can tell: an
+/// unknown module, one of whose arguments may use it, or an unknown graph,
+/// which may be the one that defines it.
+fn uncertain_use(snapshot: &Snapshot, document: &Document, local: &Local) -> Option<String> {
+    match document.format()? {
+        Format::Graph => unknown_module(snapshot, document, local)
+            .or_else(|| unknown_graph(snapshot, document, local)),
+        Format::Variables => unknown_instance(snapshot, document, local),
+        _ => None,
+    }
+}
+
+/// Returns whether a file is the top graph of a project, which has no
+/// instance.
+fn is_top(snapshot: &Snapshot, path: &str) -> bool {
+    let projects = snapshot.projects_of(path);
+    projects.iter().any(|p| p.top.as_deref() == Some(path))
+}
+
+fn graph_reason(reference: &str, block: &str) -> String {
+    format!(
+        "unknown graph {} of block {}",
+        Shown(reference),
+        Shown(block)
+    )
+}
+
+/// Finds an instance whose reference names no graph, with a use of the name at
+/// its interface.
+fn unknown_graph(snapshot: &Snapshot, document: &Document, local: &Local) -> Option<String> {
+    use LocalKind::{Inport, Outport, Param, Schedule};
+    let is_port = matches!(local.kind, Inport | Outport | Param | Schedule);
+    if !is_port || is_top(snapshot, &local.scope) {
+        return None;
+    }
+    let uses = |node: &nf_kdl::Node, block: &str| {
+        let is_wire = |node: &nf_kdl::Node| {
+            let from = text_of(node, "from");
+            from.is_some_and(|from| from.split_once('.') == Some((block, &local.name)))
+        };
+        let is_own = first_text(node).as_deref() == Some(block);
+        let mut children = node.children().iter();
+        match local.kind {
+            LocalKind::Outport if is_wire(node) || node.children().iter().any(is_wire) => true,
+            _ if !is_own => false,
+            LocalKind::Schedule => children
+                .filter(|child| child.name().value.as_str() == "arg")
+                .any(|child| child.prop(&local.name).is_some()),
+            _ => children.any(|child| {
+                let word = match local.kind {
+                    LocalKind::Inport => "input",
+                    LocalKind::Outport => "output",
+                    _ => "param",
+                };
+                child.name().value.as_str() == word
+                    && first_text(child).as_ref() == Some(&local.name)
+            }),
+        }
+    };
+    snapshot
+        .scopes_of(document.path())
+        .iter()
+        .find_map(|scope| {
+            let types = block_types(document, Some(scope)).into_iter();
+            types.into_iter().find_map(|(block, kind)| match kind {
+                // A graph of a library has another reference.
+                BlockType::Graph {
+                    reference,
+                    path: None,
+                } if !reference.contains('/') => {
+                    let is_used = document.nodes().iter().any(|node| uses(node, &block));
+                    is_used.then(|| graph_reason(&reference, &block))
+                }
+                _ => None,
+            })
+        })
+}
+
+/// Finds a value whose name leads through an instance without a known graph
+/// to the name of the item.
+fn unknown_instance(snapshot: &Snapshot, document: &Document, local: &Local) -> Option<String> {
+    let is_block = local.kind == LocalKind::Block;
+    if !(is_block || local.kind == LocalKind::Param) || is_top(snapshot, &local.scope) {
+        return None;
+    }
+    snapshot
+        .scopes_of(document.path())
+        .iter()
+        .find_map(|scope| {
+            let mut instances = Instances::new(snapshot, Some(scope));
+            document.nodes().iter().find_map(|node| {
+                let name = first_text(node)?;
+                let followed = instances.follow(&name);
+                let (block, reference) = followed.unresolved?;
+                let rest: Vec<&str> = name.split('/').skip(followed.symbols.len()).collect();
+                let is_used = if is_block {
+                    rest[..rest.len().saturating_sub(1)].contains(&local.name.as_str())
+                } else {
+                    rest.last() == Some(&local.name.as_str())
+                };
+                is_used.then(|| graph_reason(&reference, &block))
+            })
+        })
+}
+
+/// Finds a block with a module that the catalog does not have, one of whose
 /// arguments may use the name.
-fn uncertain_use(
-    snapshot: &Snapshot,
-    document: &Document,
-    local: &Local,
-) -> Option<(String, String)> {
+fn unknown_module(snapshot: &Snapshot, document: &Document, local: &Local) -> Option<String> {
     let is_candidate = match local.kind {
         LocalKind::Schedule => document.path() == local.scope,
         LocalKind::Peripheral => true,
         _ => false,
     };
-    if !is_candidate || document.format() != Some(Format::Graph) {
+    if !is_candidate {
         return None;
     }
     let catalog = snapshot.catalog_of(document.path());
@@ -257,6 +393,12 @@ fn uncertain_use(
             .filter(|child| child.name().value.as_str() == "arg")
             .flat_map(|arguments| arguments.props().map(|(_, value)| &value.value));
         let is_used = values.any(|value| value.as_text().is_some_and(|t| t == *local.name));
-        is_used.then(|| (block, module.clone()))
+        is_used.then(|| {
+            format!(
+                "unknown module {} of block {}",
+                Shown(module),
+                Shown(&block)
+            )
+        })
     })
 }

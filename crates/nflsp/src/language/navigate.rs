@@ -100,23 +100,28 @@ pub fn references(
     offset: usize,
     with_definition: bool,
 ) -> Vec<Place> {
-    let Some(occurrence) = symbol::at(snapshot, path, offset).into_iter().next() else {
+    let symbols = symbol::named(snapshot, path, offset);
+    if symbols.is_empty() {
         return Vec::new();
-    };
+    }
     let files = related_files(snapshot, path);
-    places(snapshot, &files, &occurrence.symbol, |role| {
-        with_definition || role != Role::Definition
-    })
+    let places = symbols.iter().flat_map(|symbol| {
+        places(snapshot, &files, symbol, |role| {
+            with_definition || role != Role::Definition
+        })
+    });
+    let places: BTreeSet<Place> = places.collect();
+    places.into_iter().collect()
 }
 
 /// Returns the places of the same symbol in one file.
 pub fn highlights(snapshot: &Snapshot, path: &str, offset: usize) -> Vec<(Span, Role)> {
-    let Some(target) = symbol::at(snapshot, path, offset).into_iter().next() else {
-        return Vec::new();
-    };
+    let symbols = symbol::named(snapshot, path, offset);
     let occurrences = snapshot.occurrences(path);
-    let same = occurrences.iter().filter(|o| o.symbol == target.symbol);
-    same.map(|o| (o.span, o.role)).collect()
+    let same = occurrences.iter().filter(|o| symbols.contains(&o.symbol));
+    let mut same: Vec<(Span, Role)> = same.map(|o| (o.span, o.role)).collect();
+    same.dedup();
+    same
 }
 
 fn is_netlist(path: &str) -> bool {
@@ -129,8 +134,10 @@ fn is_netlist(path: &str) -> bool {
 pub fn related_files(snapshot: &Snapshot, path: &str) -> Vec<String> {
     let mut files: BTreeSet<String> = snapshot.neighbours(path).into_iter().collect();
     files.extend(snapshot.open_documents().map(|d| d.path().to_owned()));
-    for project in snapshot.projects_of(path).iter() {
-        files.extend(project.own_files().chain(project.library_files()).cloned());
+    for scope in snapshot.scopes_of(path) {
+        files.extend(scope.own_files().into_iter().cloned());
+        let project = scope.project().into_iter();
+        files.extend(project.flat_map(|project| project.library_files().cloned()));
     }
     if is_netlist(path) {
         let load = snapshot.load_of(path);

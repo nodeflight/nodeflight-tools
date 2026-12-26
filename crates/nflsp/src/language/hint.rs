@@ -17,7 +17,6 @@
 //! Text that an editor shows between the words of a file.
 
 use nf_core::Span;
-use nf_core::catalog::Quantity;
 use nf_core::format::{FileKind, Format};
 use nf_core::netlist::Keyword;
 
@@ -25,6 +24,7 @@ use super::describe;
 use super::document::Document;
 use super::project::first_text;
 use super::snapshot::Snapshot;
+use super::uses::Uses;
 
 /// Text at a place of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,8 +47,9 @@ pub enum Side {
 ///
 /// - in a netlist, the names of the arguments of `mod` and of the slots of
 ///   `per`
-/// - in the top graph of a project, the quantity of each input that the wires
-///   determine, and the place of each block in the execution order
+/// - in a graph, the quantity of each input that the wires determine, and the
+///   place of each block in the execution order, where all projects and
+///   instances that use the graph agree
 pub fn hints(snapshot: &Snapshot, path: &str, range: Span) -> Vec<Hint> {
     let Ok(document) = snapshot.document(path) else {
         return Vec::new();
@@ -101,36 +102,22 @@ fn netlist(snapshot: &Snapshot, document: &Document) -> Vec<Hint> {
 
 fn graph(snapshot: &Snapshot, document: &Document) -> Vec<Hint> {
     let mut hints = Vec::new();
-    let path = document.path();
-    let projects = snapshot.projects_of(path);
-    let is_top = |project: &&std::sync::Arc<super::project::ProjectView>| {
-        project.top.as_deref() == Some(path)
-    };
-    let Some(project) = projects.iter().find(is_top) else {
+    let uses = Uses::of(snapshot, document.path());
+    if uses.iter().next().is_none() {
         return hints;
-    };
-    let analysis = snapshot.analysis(&project.path);
-    let Some(computed) = analysis.computed() else {
-        return hints;
-    };
-    let catalog = snapshot.catalog_of(path);
+    }
+    let catalog = snapshot.catalog_of(document.path());
     let units = catalog
         .as_ref()
         .and_then(|catalog| catalog.known()?.units());
-    let quantities: std::collections::BTreeMap<(&str, &str), &Quantity> = computed
-        .quantities
-        .iter()
-        .map(|((block, argument), quantity)| ((block.as_str(), argument.as_str()), quantity))
-        .collect();
     let blocks = document.nodes().iter();
     for node in blocks.filter(|node| node.name().value.as_str() == "block") {
         let Some(block) = first_text(node) else {
             continue;
         };
-        let mut places = computed.places.iter();
-        let place = places.find(|(name, _)| ***name == block);
+        let place = uses.common(|of| of.place(&block));
         let name = node.args().next().and_then(|name| name.span);
-        if let (Some((_, place)), Some(name)) = (place, name) {
+        if let (Some(place), Some(name)) = (place, name) {
             hints.push(Hint {
                 offset: name.end,
                 label: format!("{} #{}", place.schedule, place.place),
@@ -144,7 +131,7 @@ fn graph(snapshot: &Snapshot, document: &Document) -> Vec<Hint> {
             let Some(argument) = first_text(input) else {
                 continue;
             };
-            let quantity = quantities.get(&(block.as_str(), argument.as_str()));
+            let quantity = uses.common(|of| of.input(&block, &argument));
             let source = input.prop("from").or_else(|| input.prop("param"));
             if let (Some(quantity), Some(source)) = (quantity, source.and_then(|s| s.span)) {
                 hints.push(Hint {

@@ -40,3 +40,4 @@ pub mod snapshot;
 pub mod storage;
 pub mod symbol;
 pub mod tokens;
+pub mod uses;

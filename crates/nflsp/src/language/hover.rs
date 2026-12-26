@@ -17,7 +17,7 @@
 //! Documentation of the name at a position.
 
 use nf_core::Span;
-use nf_core::catalog::{ArgumentKind, Direction, Quantity};
+use nf_core::catalog::{ArgumentKind, Direction, Quantity, Units};
 use nf_core::format::Format;
 use nf_core::model::{Orientation, Side};
 use nf_core::netlist::Keyword;
@@ -28,6 +28,7 @@ use super::document::Document;
 use super::project::{first_text, text_of};
 use super::snapshot::Snapshot;
 use super::symbol::{self, BlockType, Local, LocalKind, Symbol, block_types};
+use super::uses::{Uses, Values};
 
 /// Text for a name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +52,10 @@ pub fn hover(snapshot: &Snapshot, path: &str, offset: usize) -> Option<Hover> {
             span.get_or_insert(occurrence.span);
         }
     }
+    if let Some((word, text)) = input(snapshot, path, offset) {
+        span.get_or_insert(word);
+        texts.push(text);
+    }
     let Some(span) = span else {
         return side(&*snapshot.document(path).ok()?, offset);
     };
@@ -60,6 +65,69 @@ pub fn hover(snapshot: &Snapshot, path: &str, offset: usize) -> Option<Hover> {
     })
 }
 
+/// Longest list of values per instance.
+const MAX_VALUES: usize = 20;
+
+/// Adds the value of an item to the facts, or a list to `lists` where the
+/// instances of the graph have different ones.
+fn add_values(title: &str, values: Values, facts: &mut Vec<String>, lists: &mut String) {
+    match values {
+        Values::None => {}
+        Values::Common(value) => facts.push(value),
+        Values::Differing(values) => {
+            *lists += &format!("\n\n{title} per instance:\n");
+            for (name, value) in values.iter().take(MAX_VALUES) {
+                let value = value.as_deref().unwrap_or("not known");
+                *lists += &format!("\n- {name}: {value}");
+            }
+            if let Some(rest) = values.len().checked_sub(MAX_VALUES + 1) {
+                *lists += &format!("\n- {} more", rest + 1);
+            }
+        }
+    }
+}
+
+/// Returns the node of the file, and the one in it, that contain `offset`.
+fn nodes_at(document: &Document, offset: usize) -> Option<(&Node, &Node)> {
+    let contains = |node: &&Node| {
+        let span = node.span();
+        span.is_some_and(|s| s.start <= offset && offset <= s.end)
+    };
+    let outer = document.nodes().iter().find(contains)?;
+    Some((outer, outer.children().iter().find(contains)?))
+}
+
+/// Describes the quantity of the input whose name or source is at `offset`.
+fn input(snapshot: &Snapshot, path: &str, offset: usize) -> Option<(Span, String)> {
+    let document = snapshot.document(path).ok()?;
+    if document.format() != Some(Format::Graph) {
+        return None;
+    }
+    let (block, node) = nodes_at(&document, offset)?;
+    if block.name().value.as_str() != "block" || node.name().value.as_str() != "input" {
+        return None;
+    }
+    let source = node.prop("from").or_else(|| node.prop("param"));
+    let words = [node.args().next(), source].into_iter().flatten();
+    let mut words = words.filter_map(|word| word.span);
+    let word = words.find(|s| s.start <= offset && offset <= s.end)?;
+    let (block, input) = (first_text(block)?, first_text(node)?);
+    let catalog = snapshot.catalog_of(path);
+    let units = catalog
+        .as_ref()
+        .and_then(|catalog| catalog.known()?.units());
+    let uses = Uses::of(snapshot, path);
+    let values = uses.values(|of| Some(describe::quantity(of.input(&block, &input)?, units)));
+    if values == Values::None {
+        return None;
+    }
+    let (mut facts, mut lists) = (Vec::new(), String::new());
+    add_values("Quantity", values, &mut facts, &mut lists);
+    let name = format!("{block}.{input}");
+    let text = section("input", &name, &facts.join(", "), "");
+    Some((word, text + &lists))
+}
+
 /// Describes the property `side` at `offset`: the side of the port in the
 /// diagram, which depends on the orientation of its block.
 fn side(document: &Document, offset: usize) -> Option<Hover> {
@@ -67,10 +135,7 @@ fn side(document: &Document, offset: usize) -> Option<Hover> {
         return None;
     }
     let contains = |span: Option<Span>| span.filter(|s| s.start <= offset && offset <= s.end);
-    let mut blocks = document.nodes().iter();
-    let block = blocks.find(|node| contains(node.span()).is_some())?;
-    let mut ports = block.children().iter();
-    let port = ports.find(|node| contains(node.span()).is_some())?;
+    let (block, port) = nodes_at(document, offset)?;
     let kind = port.name().value.as_str();
     if block.name().value.as_str() != "block" || !matches!(kind, "input" | "output") {
         return None;
@@ -204,14 +269,20 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
     let node = nodes.find(|node| {
         node.name().value.as_str() == word && first_text(node).as_ref() == Some(&local.name)
     })?;
-    let projects = snapshot.projects_of(&local.scope);
-    let project = projects.first();
+    let scopes = snapshot.scopes_of(&local.scope);
+    let project = scopes.first().and_then(|scope| scope.project());
+    let uses = Uses::of(snapshot, &local.scope);
+    let catalog = snapshot.catalog_of(path);
+    let units = catalog
+        .as_ref()
+        .and_then(|catalog| catalog.known()?.units());
+    let mut lists = String::new();
     let is_top = project.is_some_and(|project| project.top.as_ref() == Some(&local.scope));
     let mut facts: Vec<String> = Vec::new();
     match local.kind {
         LocalKind::Param => {
             facts.extend(text_of(node, "type"));
-            facts.extend(property_quantity(snapshot, path, node));
+            facts.extend(property_quantity(node, units));
             for key in ["default", "min", "max"] {
                 facts.extend(node.prop(key).map(|value| format!("{key} {}", value.value)));
             }
@@ -228,24 +299,40 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
                 }
                 facts.extend(value.map(|value| format!("value {value}")));
             }
+            let values = uses.values(|of| {
+                let (param, value) = of.param(&local.name)?;
+                // A param of an instance has a name of its own in each.
+                let is_own = of.owns(param, &local.name);
+                let bound = (!is_own).then(|| format!(" of `{param}`"));
+                Some(format!("value {value}{}", bound.unwrap_or_default()))
+            });
+            add_values("Value", values, &mut facts, &mut lists);
         }
         LocalKind::Schedule => {
             facts.extend(
                 node.prop("priority")
                     .map(|p| format!("priority {}", p.value)),
             );
-            if is_top && let Some(project) = project {
-                let analysis = snapshot.analysis(&project.path);
-                let rate = analysis.computed().and_then(|c| {
-                    let mut rates = c.rates.iter();
-                    rates
-                        .find(|(name, _)| ***name == local.name)
-                        .map(|(_, rate)| rate.clone())
-                });
-                facts.push(rate_text(rate));
+            let rates = uses.values(|of| {
+                let rate = rate_text(of.rate(&local.name));
+                Some(match of.schedule(&local.name) {
+                    Some(schedule) => format!("`{schedule}`, {rate}"),
+                    None => rate,
+                })
+            });
+            if is_top && rates == Values::None {
+                facts.push(rate_text(None));
             }
+            add_values("Rate", rates, &mut facts, &mut lists);
         }
-        LocalKind::Inport => facts.extend(property_quantity(snapshot, path, node)),
+        LocalKind::Inport => {
+            facts.extend(property_quantity(node, units));
+            let values = uses.values(|of| {
+                let quantity = describe::quantity(of.inport(&local.name)?, units);
+                Some(format!("reads {quantity}"))
+            });
+            add_values("Quantity", values, &mut facts, &mut lists);
+        }
         LocalKind::Outport => {
             facts.extend(text_of(node, "from").map(|from| format!("from `{from}`")));
         }
@@ -253,18 +340,14 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
             for key in ["module", "graph"] {
                 facts.extend(text_of(node, key).map(|name| format!("{key} `{name}`")));
             }
-            if is_top && let Some(project) = project {
-                let analysis = snapshot.analysis(&project.path);
-                let place = analysis.computed().and_then(|computed| {
-                    let mut places = computed.places.iter();
-                    places
-                        .find(|(name, _)| ***name == local.name)
-                        .map(|(_, place)| {
-                            format!("runs as number {} of `{}`", place.place, place.schedule)
-                        })
-                });
-                facts.extend(place);
-            }
+            let places = uses.values(|of| {
+                let place = of.place(&local.name)?;
+                Some(format!(
+                    "runs as number {} of `{}`",
+                    place.place, place.schedule
+                ))
+            });
+            add_values("Execution order", places, &mut facts, &mut lists);
         }
         LocalKind::Peripheral => {
             for (key, value) in node.props() {
@@ -273,13 +356,13 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
         }
         LocalKind::Stage => {}
     }
-    let mut text = section(word, &local.name, &facts.join(", "), &doc(node));
+    let mut text = section(word, &local.name, &facts.join(", "), &doc(node)) + &lists;
     // What a block is tells more than its name.
     if local.kind == LocalKind::Block {
-        let mut types = block_types(&document, project.map(|p| &**p));
+        let mut types = block_types(&document, scopes.first());
         let inner = match types.remove(&local.name) {
             Some(BlockType::Module(module)) => Some(Symbol::Module(module)),
-            Some(BlockType::Graph(graph)) => graph.map(Symbol::File),
+            Some(BlockType::Graph { path, .. }) => path.map(Symbol::File),
             None => None,
         };
         if let Some(inner) = inner.and_then(|inner| describe(snapshot, path, &inner)) {
@@ -290,16 +373,13 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
     Some(text)
 }
 
-fn property_quantity(snapshot: &Snapshot, path: &str, node: &Node) -> Option<String> {
+/// Returns the quantity that a node declares.
+fn property_quantity(node: &Node, units: Option<&Units>) -> Option<String> {
     let quantity = Quantity::parse(&text_of(node, "quantity")?)?;
-    let catalog = snapshot.catalog_of(path);
-    let units = catalog
-        .as_ref()
-        .and_then(|catalog| catalog.known()?.units());
     Some(describe::quantity(&quantity, units))
 }
 
-fn rate_text(rate: Option<String>) -> String {
+fn rate_text(rate: Option<&str>) -> String {
     rate.map_or("rate not known".to_owned(), |rate| {
         format!("rate {rate} Hz")
     })
@@ -334,7 +414,9 @@ fn netlist_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
         }
         Keyword::Sch => {
             facts.extend(line.get(2).map(|priority| format!("priority {priority}")));
-            facts.push(rate_text(snapshot.netlist_rate(path, &local.name)));
+            facts.push(rate_text(
+                snapshot.netlist_rate(path, &local.name).as_deref(),
+            ));
         }
         Keyword::Per => {
             let instance = line.get(2)?;

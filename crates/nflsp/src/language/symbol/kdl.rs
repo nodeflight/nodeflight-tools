@@ -16,7 +16,7 @@
 
 //! Names in project files and description files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use nf_core::Span;
@@ -28,20 +28,42 @@ use super::{Collector, LocalKind, Occurrence, Role, Symbol, local, quantity_name
 use crate::language::catalog::CatalogSet;
 use crate::language::document::{Document, span};
 use crate::language::path;
-use crate::language::project::{ProjectView, first_text, text_of};
+use crate::language::project::{ProjectView, Scope, first_text, text_of};
 use crate::language::snapshot::Snapshot;
 
 pub fn collect(snapshot: &Snapshot, document: &Document, format: Format) -> Vec<Occurrence> {
     let path = document.path();
-    let project = if format == Format::Project {
-        Some(snapshot.view(path))
+    let scopes = if format == Format::Project {
+        vec![Scope::Project(snapshot.view(path))]
     } else {
-        snapshot.projects_of(path).first().cloned()
+        snapshot.scopes_of(path)
     };
+    if scopes.is_empty() {
+        return names(snapshot, document, format, None);
+    }
+    let found = scopes.iter();
+    let mut found: Vec<Occurrence> = found
+        .flat_map(|scope| names(snapshot, document, format, Some(scope)))
+        .collect();
+    if scopes.len() > 1 {
+        let mut seen = BTreeSet::new();
+        found.retain(|o| seen.insert((o.span.start, o.span.end, o.role, o.symbol.clone())));
+    }
+    found
+}
+
+/// Returns the names with the meaning that `scope` gives them.
+fn names(
+    snapshot: &Snapshot,
+    document: &Document,
+    format: Format,
+    scope: Option<&Scope>,
+) -> Vec<Occurrence> {
+    let path = document.path();
     let mut names = Names {
-        snapshot,
         document,
-        project,
+        scope,
+        instances: Instances::new(snapshot, scope),
         catalog: snapshot.catalog_of(path),
         found: Collector::new(),
     };
@@ -74,9 +96,13 @@ pub fn collect(snapshot: &Snapshot, document: &Document, format: Format) -> Vec<
 /// Meaning of a block, as far as its file tells.
 pub enum BlockType {
     Module(String),
-    /// Path of the graph file; `None` when no project gives the reference a
-    /// file.
-    Graph(Option<String>),
+    Graph {
+        /// As the file has it.
+        reference: String,
+        /// Path of the graph file; `None` when no project gives the reference
+        /// a file.
+        path: Option<String>,
+    },
 }
 
 impl BlockType {
@@ -88,16 +114,21 @@ impl BlockType {
                 module: module.clone(),
                 name: name.to_owned(),
             }),
-            Self::Graph(graph) => Some(local(graph.as_ref()?, LocalKind::Outport, name)),
+            Self::Graph { path, .. } => Some(local(path.as_ref()?, LocalKind::Outport, name)),
+        }
+    }
+
+    /// Returns the path of the graph file of an instance.
+    pub fn graph(&self) -> Option<&String> {
+        match self {
+            Self::Module(_) => None,
+            Self::Graph { path, .. } => path.as_ref(),
         }
     }
 }
 
 /// Returns what the blocks of a graph file are, by name.
-pub fn block_types(
-    document: &Document,
-    project: Option<&ProjectView>,
-) -> BTreeMap<String, BlockType> {
+pub fn block_types(document: &Document, scope: Option<&Scope>) -> BTreeMap<String, BlockType> {
     let blocks = document.nodes().iter();
     let blocks = blocks.filter(|node| node.name().value.as_str() == "block");
     let blocks = blocks.filter_map(|node| {
@@ -105,23 +136,99 @@ pub fn block_types(
             BlockType::Module(module)
         } else {
             let reference = text_of(node, "graph")?;
-            let path = project.and_then(|p| p.graph(document.path(), &reference));
-            BlockType::Graph(path.cloned())
+            let path = scope.and_then(|scope| scope.graph(document.path(), &reference));
+            BlockType::Graph {
+                path: path.cloned(),
+                reference,
+            }
         };
         Some((first_text(node)?, kind))
     });
     blocks.collect()
 }
 
-struct Names<'d> {
+/// Way of a hierarchical name through the instances of a project.
+pub struct Followed {
+    /// One per part, from the first one on: blocks, then a param. The parts
+    /// after the first unknown one are left out.
+    pub symbols: Vec<Symbol>,
+    /// Instance after which the way ends, since its reference names no graph,
+    /// with the reference.
+    pub unresolved: Option<(String, String)>,
+}
+
+/// Follows the hierarchical names of params.
+pub struct Instances<'d> {
     snapshot: &'d Snapshot,
+    scope: Option<&'d Scope>,
+    /// Blocks of the graphs that a name led to, by path.
+    types: BTreeMap<String, BTreeMap<String, BlockType>>,
+}
+
+impl<'d> Instances<'d> {
+    pub fn new(snapshot: &'d Snapshot, scope: Option<&'d Scope>) -> Self {
+        Self {
+            snapshot,
+            scope,
+            types: BTreeMap::new(),
+        }
+    }
+
+    pub fn follow(&mut self, name: &str) -> Followed {
+        let mut followed = Followed {
+            symbols: Vec::new(),
+            unresolved: None,
+        };
+        let project = self.scope.and_then(Scope::project);
+        let Some(mut graph) = project.and_then(|project| project.top.clone()) else {
+            return followed;
+        };
+        let mut parts = name.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let kind = match parts.peek() {
+                Some(_) => LocalKind::Block,
+                None => LocalKind::Param,
+            };
+            followed.symbols.push(local(&graph, kind, part));
+            if kind == LocalKind::Param {
+                break;
+            }
+            let (snapshot, scope) = (self.snapshot, self.scope);
+            let types = self.types.entry(graph).or_insert_with_key(|graph| {
+                let document = snapshot.document(graph);
+                document.map_or_else(|_| BTreeMap::new(), |d| block_types(&d, scope))
+            });
+            match types.get(part) {
+                Some(BlockType::Graph {
+                    path: Some(inner), ..
+                }) => graph = inner.clone(),
+                Some(BlockType::Graph {
+                    path: None,
+                    reference,
+                }) => {
+                    followed.unresolved = Some((part.to_owned(), reference.clone()));
+                    break;
+                }
+                Some(BlockType::Module(_)) | None => break,
+            }
+        }
+        followed
+    }
+}
+
+struct Names<'d> {
     document: &'d Document,
-    project: Option<Arc<ProjectView>>,
+    scope: Option<&'d Scope>,
+    instances: Instances<'d>,
     catalog: Option<Arc<CatalogSet>>,
     found: Collector,
 }
 
 impl Names<'_> {
+    fn project_view(&self) -> Option<Arc<ProjectView>> {
+        self.scope.and_then(Scope::project).cloned()
+    }
+
     /// Adds the symbol of the first argument.
     fn first(&mut self, node: &Node, role: Role, symbol: impl Fn(String) -> Symbol) {
         if let Some(value) = node.args().next() {
@@ -169,7 +276,7 @@ impl Names<'_> {
     }
 
     fn project(&mut self, node: &Node) {
-        let Some(project) = self.project.clone() else {
+        let Some(project) = self.project_view() else {
             return;
         };
         match node.name().value.as_str() {
@@ -185,6 +292,11 @@ impl Names<'_> {
                 }
             }
             "output" => {
+                for stage in node.children() {
+                    self.first(stage, Role::Definition, |name| {
+                        local(&project.path, LocalKind::Stage, &name)
+                    });
+                }
                 let Some(top) = &project.top else { return };
                 let includes = node.children().iter().flat_map(Node::children);
                 for block in includes.flat_map(Node::args) {
@@ -208,7 +320,7 @@ impl Names<'_> {
             "graph" => self.graph_entry(node, &directory),
             "library" => {
                 let name = first_text(node);
-                let project = self.project.as_ref();
+                let project = self.project_view();
                 let library = project.and_then(|p| p.libraries.get(&name?)?.file.clone());
                 if let Some(file) = library {
                     self.first(node, Role::Reference, |_| Symbol::File(file.clone()));
@@ -262,39 +374,16 @@ impl Names<'_> {
     /// Adds the params that a variables file gives values, by the instances
     /// that lead to them.
     fn variables(&mut self, node: &Node) {
-        let top = self
-            .project
-            .as_ref()
-            .and_then(|project| project.top.clone());
-        let (Some(mut graph), Some(value)) = (top, node.args().next()) else {
+        let name = node.args().next();
+        let Some((text, place)) = name.and_then(|name| self.document.string(name)) else {
             return;
         };
-        let Some((text, place)) = self.document.string(value) else {
-            return;
-        };
+        let symbols = self.instances.follow(&text).symbols;
         let mut start = place.start;
-        let mut parts = text.split('/').peekable();
-        while let Some(part) = parts.next() {
+        for (part, symbol) in text.split('/').zip(symbols) {
             let place = span(start, start + part.len());
             start = place.end + 1;
-            if parts.peek().is_none() {
-                let symbol = local(&graph, LocalKind::Param, part);
-                self.found.add(place, symbol, Role::Reference);
-                return;
-            }
-            self.found.add(
-                place,
-                local(&graph, LocalKind::Block, part),
-                Role::Reference,
-            );
-            let Ok(document) = self.snapshot.document(&graph) else {
-                return;
-            };
-            let mut types = block_types(&document, self.project.as_deref());
-            let Some(BlockType::Graph(Some(inner))) = types.remove(part) else {
-                return;
-            };
-            graph = inner;
+            self.found.add(place, symbol, Role::Reference);
         }
     }
 
@@ -316,7 +405,7 @@ impl Names<'_> {
     fn graph(&mut self) {
         let document = self.document;
         let scope = document.path();
-        let types = block_types(document, self.project.as_deref());
+        let types = block_types(document, self.scope);
         for node in document.nodes() {
             let kind = match node.name().value.as_str() {
                 "schedule" => LocalKind::Schedule,
@@ -365,7 +454,8 @@ impl Names<'_> {
         if let Some(module) = node.prop("module") {
             self.text(module, Role::Reference, Symbol::Module);
         }
-        if let (Some(value), Some(BlockType::Graph(Some(graph)))) = (node.prop("graph"), own) {
+        let graph = own.and_then(BlockType::graph);
+        if let (Some(value), Some(graph)) = (node.prop("graph"), graph) {
             self.text(value, Role::Reference, |_| Symbol::File(graph.clone()));
         }
         for child in node.children() {
@@ -376,7 +466,7 @@ impl Names<'_> {
                     }
                 }
                 "param" => {
-                    if let Some(BlockType::Graph(Some(graph))) = own {
+                    if let Some(graph) = graph {
                         self.first(child, Role::Reference, |name| {
                             local(graph, LocalKind::Param, &name)
                         });
@@ -395,12 +485,13 @@ impl Names<'_> {
                                 name,
                             });
                         }
-                        Some(BlockType::Graph(Some(graph))) => {
-                            self.first(child, Role::Reference, |name| {
-                                local(graph, LocalKind::Inport, &name)
-                            });
+                        _ => {
+                            if let Some(graph) = graph {
+                                self.first(child, Role::Reference, |name| {
+                                    local(graph, LocalKind::Inport, &name)
+                                });
+                            }
                         }
-                        _ => {}
                     }
                     if let Some(from) = child.prop("from") {
                         self.wire(from, types);
@@ -443,7 +534,7 @@ impl Names<'_> {
                         });
                     }
                     Some(ArgumentKind::Peripheral { .. }) => {
-                        let hardware = self.project.as_ref().and_then(|p| p.hardware.clone());
+                        let hardware = self.project_view().and_then(|p| p.hardware.clone());
                         if let Some(hardware) = hardware {
                             self.text(value, Role::Reference, |name| {
                                 local(&hardware, LocalKind::Peripheral, &name)
@@ -453,8 +544,8 @@ impl Names<'_> {
                     _ => {}
                 }
             }
-            Some(BlockType::Graph(graph)) => {
-                if let Some(graph) = graph {
+            Some(BlockType::Graph { path, .. }) => {
+                if let Some(graph) = path {
                     self.word(
                         key,
                         Role::Reference,

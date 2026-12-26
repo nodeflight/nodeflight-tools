@@ -71,6 +71,89 @@ pub fn example(name: &str) -> Memory {
     memory
 }
 
+/// Graph with an adder, two instances of which are in [`MIDDLE`].
+pub const OFFSET: &str = "schedule loop
+param shift type=float quantity=\"x\" default=1 min=-10 max=10
+inport raw { at 0 0; }
+outport moved from=\"adder.out\" { at 0 0; }
+block adder module=sum { at 0 0; arg s=loop; input a from=\"raw\"; input b param=shift; }
+";
+
+/// Graph with two instances of [`OFFSET`], the first with a bound param.
+pub const MIDDLE: &str = "schedule run
+param bias type=float quantity=\"x\" default=2 min=-5 max=5
+inport feed { at 0 0; }
+outport done from=\"second.moved\" { at 0 0; }
+block first graph=offset { at 0 0; arg loop=run; param shift from=bias; input raw from=\"feed\"; }
+block second graph=offset { at 0 0; arg loop=run; input raw from=\"first.moved\"; }
+";
+
+/// Top graph with two instances of [`MIDDLE`], after the schedules of
+/// [`SOURCES`](core::nested::SOURCES).
+pub const TOP: &str = "param base type=float quantity=\"1\" default=1 min=-5 max=5
+block watch module=elapsed { at 0 0; arg s=fast; }
+block left graph=middle { at 0 0; arg run=fast; input feed from=\"watch.t\"; }
+block right graph=middle { at 0 0; arg run=slow; param bias from=base; input feed param=base; }
+block view module=show { at 0 0; arg s=fast; input in from=\"left.done\"; }
+";
+
+/// Returns a workspace in `/w` with a project of three levels of graphs, two
+/// stages and values in two files. Its names are all different.
+pub fn nested() -> Memory {
+    let project = core::nested::Nested {
+        lists: "graph middle \"middle.nfgraph\"\ngraph offset \"offset.nfgraph\"",
+        stages: "stage early\nstage late { include right; }",
+        top: &format!("{}{TOP}", core::nested::SOURCES),
+        files: &[
+            ("middle.nfgraph", MIDDLE),
+            ("offset.nfgraph", OFFSET),
+            (
+                "a.nfvars",
+                "value base 2\nvalue \"left/bias\" 3\nvalue \"left/second/shift\" 4\n",
+            ),
+            ("b.nfvars", "value \"right/second/shift\" 5\n"),
+        ],
+    };
+    let mut memory = Memory::new();
+    add(&mut memory, "/w", project.files());
+    for (module, name) in [("clock", "ticker"), ("divide", "split")] {
+        let (from, to) = (format!("block {module} "), format!("block {name} "));
+        edit(&mut memory, "/w/top.nfgraph", &from, &to);
+    }
+    memory
+}
+
+/// Returns the library `wave` as a submodule of a repository in `/w`, and the
+/// project `bench-lib`, which uses it, in `/w/projects/a`.
+pub fn submodule() -> Memory {
+    let mut memory = Memory::new();
+    for (path, bytes) in example("bench-lib") {
+        let path = &path["/w/".len()..];
+        let directory = if path.starts_with("lib/") {
+            "/w"
+        } else {
+            "/w/projects/a"
+        };
+        memory.insert(format!("{directory}/{path}"), bytes);
+    }
+    edit(
+        &mut memory,
+        "/w/projects/a/bench-lib.nfproj",
+        "path=\"lib/nf-wave\"",
+        "path=\"../../lib/nf-wave\"",
+    );
+    for repository in ["/w", "/w/lib/nf-wave"] {
+        memory.insert(format!("{repository}/.git"), Vec::new());
+    }
+    memory
+}
+
+/// Replaces a part of a file, which has it once.
+pub fn edit(memory: &mut Memory, path: &str, from: &str, to: &str) {
+    let text = core::descriptions::replace(&text(memory, path), from, to);
+    memory.insert(path.to_owned(), text.into_bytes());
+}
+
 /// Returns a workspace with the source tree of the firmware in `/fw`.
 pub fn firmware() -> Memory {
     let mut memory = Memory::new();

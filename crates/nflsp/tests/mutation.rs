@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use common::core::{Random, mutate};
-use common::{add, example, firmware, flat, text, tree};
+use common::{add, example, firmware, flat, nested, text, tree};
 use nf_core::Span;
 use nflsp::language::snapshot::{Settings, Snapshot};
 use nflsp::language::storage::Memory;
@@ -159,6 +159,39 @@ fn libraries_survive_changes() {
         "/w/lib/nf-wave/lowpass1.nfgraph",
     ];
     run(&example("bench-lib"), "/w", &paths, &KDL, 5, 5);
+}
+
+#[test]
+fn nested_graphs_survive_changes() {
+    let paths = [
+        "/w/top.nfgraph",
+        "/w/middle.nfgraph",
+        "/w/offset.nfgraph",
+        "/w/flat.nfproj",
+        "/w/a.nfvars",
+        "/w/b.nfvars",
+    ];
+    let pieces = [
+        "{",
+        "}",
+        "\"",
+        "\n",
+        "graph=middle",
+        "graph=offset",
+        "graph=\"other/offset\"",
+        "block second graph=middle {",
+        "param shift from=bias;",
+        "param base",
+        "input feed from=\"left.done\";",
+        "arg run=slow;",
+        "value \"left/second/shift\" 1\n",
+        "/first",
+        "stage late",
+        "include left",
+        "library other path=\".\" version=\"0.1\"\n",
+        "ai default=read { lock \"a.nfvars\" sha256=\"0\"; }\n",
+    ];
+    run(&nested(), "/w", &paths, &pieces, 40, 6);
 }
 
 #[test]

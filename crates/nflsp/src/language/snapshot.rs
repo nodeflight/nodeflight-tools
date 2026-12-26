@@ -29,7 +29,7 @@ use super::document::Document;
 use super::load::{LoadKey, LoadView};
 use super::memo::{Memo, lock};
 use super::path;
-use super::project::ProjectView;
+use super::project::{LibraryView, ProjectView, Scope};
 use super::scan::Scan;
 use super::storage::{EntryKind, Storage};
 use super::symbol::Occurrence;
@@ -59,6 +59,8 @@ pub struct Snapshot {
     scans: Arc<Memo<String, Arc<Scan>>>,
     cache: Arc<Cache>,
     documents: Memo<String, Result<Arc<Document>, ReadError>>,
+    /// Results of `search_root`, by directory.
+    roots: Memo<String, Option<String>>,
     views: Memo<String, Arc<ProjectView>>,
     covering: Memo<String, Arc<Vec<Arc<ProjectView>>>>,
     analyses: Memo<String, Arc<Analysis>>,
@@ -108,6 +110,7 @@ impl Snapshot {
             scans,
             cache,
             documents: Memo::default(),
+            roots: Memo::default(),
             views: Memo::default(),
             covering: Memo::default(),
             analyses: Memo::default(),
@@ -238,14 +241,17 @@ impl Snapshot {
     /// searched: the innermost repository in the workspace folder, or the
     /// folder. A file outside of every folder has none.
     fn search_root(&self, path: &str) -> Option<String> {
-        let folder = self.folder(path)?;
-        let is_repository = |directory: &&str| {
-            let entries = self.storage.list(directory).unwrap_or_default();
-            entries.iter().any(|entry| entry.name == ".git")
-        };
-        let mut inside =
-            path::ancestors(path).take_while(|directory| path::below(folder, directory).is_some());
-        Some(inside.find(is_repository).unwrap_or(folder).to_owned())
+        let directory = path::parent(path)?;
+        self.roots.get(&directory.to_owned(), || {
+            let folder = self.folder(path)?;
+            let is_repository = |directory: &&str| {
+                let entries = self.storage.list(directory).unwrap_or_default();
+                entries.iter().any(|entry| entry.name == ".git")
+            };
+            let mut inside = path::ancestors(path)
+                .take_while(|directory| path::below(folder, directory).is_some());
+            Some(inside.find(is_repository).unwrap_or(folder).to_owned())
+        })
     }
 
     /// Returns the files of the repository or workspace folder of `path`,
@@ -283,11 +289,54 @@ impl Snapshot {
             let mut projects: BTreeSet<String> = self.projects_above(path).collect();
             let neighbours = self.neighbours(path).into_iter();
             projects.extend(neighbours.filter(|path| is_project(path)));
+            if let Some(FileKind::Kdl(
+                Format::Graph | Format::Library | Format::Hardware | Format::Variables,
+            )) = FileKind::of_path(path)
+            {
+                for root in self.outer_roots(path) {
+                    let scan = self.scan(&root);
+                    projects.extend(scan.files().iter().filter(|path| is_project(path)).cloned());
+                }
+                projects.extend(self.open.keys().filter(|path| is_project(path)).cloned());
+            }
             let views = projects.iter().map(|project| self.view(project));
             let mut views: Vec<_> = views.filter(|view| view.contains(path)).collect();
             views.sort_by_key(|view| path::relative(&view.directory, path).split('/').count());
             Arc::new(views)
         })
+    }
+
+    /// Returns the directories beside the repository of `path` that can hold a
+    /// project with a file there: the workspace folders, the repositories
+    /// around `path`, of which it can be a submodule, and those of the open
+    /// documents.
+    fn outer_roots(&self, path: &str) -> BTreeSet<String> {
+        let mut roots: BTreeSet<String> = self.settings.folders.iter().cloned().collect();
+        let mut inner = self.search_root(path);
+        while let Some(root) = inner {
+            inner = self.search_root(&root);
+            roots.insert(root);
+        }
+        roots.extend(self.open.keys().filter_map(|path| self.search_root(path)));
+        roots
+    }
+
+    /// Returns what gives the names in a file their meaning: the projects that
+    /// contain it, the nearest one first, else the library that lists it.
+    pub fn scopes_of(&self, path: &str) -> Vec<Scope> {
+        let projects = self.projects_of(path);
+        if !projects.is_empty() {
+            return projects.iter().cloned().map(Scope::Project).collect();
+        }
+        let folder = self.folder(path).unwrap_or("/").to_owned();
+        let directories =
+            path::ancestors(path).take_while(|d| *d == folder || path::below(&folder, d).is_some());
+        let mut libraries = directories.map(|d| LibraryView::read(self, d.to_owned()));
+        let library = libraries.find(|library| library.files().any(|file| file == path));
+        library
+            .map(|library| Scope::Library(Arc::new(library)))
+            .into_iter()
+            .collect()
     }
 
     /// Returns the project files in the directories above `path`, innermost

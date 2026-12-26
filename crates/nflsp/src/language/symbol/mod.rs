@@ -19,7 +19,7 @@
 pub mod kdl;
 mod netlist;
 
-pub use kdl::{BlockType, block_types};
+pub use kdl::{BlockType, Followed, Instances, block_types};
 
 use nf_core::Span;
 use nf_core::format::FileKind;
@@ -132,6 +132,16 @@ pub fn at(snapshot: &Snapshot, path: &str, offset: usize) -> Vec<Occurrence> {
     }
     found.sort_by_key(|o| o.role);
     found
+}
+
+/// Returns the symbols that the name at an offset stands for, the most certain
+/// role first. There are several when projects that share the file give the
+/// name different meanings.
+pub fn named(snapshot: &Snapshot, path: &str, offset: usize) -> Vec<Symbol> {
+    let found = at(snapshot, path, offset);
+    let role = found.first().map(|occurrence| occurrence.role);
+    let found = found.into_iter().filter(|o| Some(o.role) == role);
+    found.map(|occurrence| occurrence.symbol).collect()
 }
 
 /// Collects the names of a file.

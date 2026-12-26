@@ -134,6 +134,57 @@ fn large_graph() -> String {
     graph
 }
 
+/// Builds a graph with 400 instances of a graph with 20 blocks.
+fn many_instances() -> (String, String) {
+    let mut top = "nodeflight-graph version=1\n\nschedule fast priority=4\n\n".to_owned();
+    top += "block clock module=clock {\n    at 0 0\n    arg s=fast f=1000\n}\n";
+    for index in 0..400 {
+        write!(
+            top,
+            "block i{index:03} graph=chain {{\n    at {} 0\n    arg run=fast\n}}\n",
+            index * 10
+        )
+        .expect("a string takes any text");
+    }
+    let mut graph = "nodeflight-graph version=1\n\nschedule run\n\n".to_owned();
+    graph += "param level type=float quantity=\"1\" default=2.0 min=0.0 max=10.0\n\n";
+    graph += "block b00 module=elapsed {\n    at 0 0\n    arg s=run\n}\n";
+    for index in 1..20 {
+        let output = if index == 1 { "t" } else { "out" };
+        write!(
+            graph,
+            "block b{index:02} module=gain {{\n    at {} 0\n    arg s=run\n    \
+             input in from=\"b{:02}.{output}\"\n    input k param=level\n}}\n",
+            index * 10,
+            index - 1,
+        )
+        .expect("a string takes any text");
+    }
+    (top, graph)
+}
+
+#[test]
+#[ignore = "measures times, without a result to check"]
+fn many_uses() {
+    let directory = Directory::new();
+    for (path, bytes) in common::core::flat::files() {
+        directory.write(&path, &bytes);
+    }
+    let (top, chain) = many_instances();
+    directory.write("top.nfgraph", top.as_bytes());
+    directory.write("chain.nfgraph", chain.as_bytes());
+    let project = directory.read("flat.nfproj");
+    let project = project.replacen("\noutput ", "\ngraph chain \"chain.nfgraph\"\n\noutput ", 1);
+    directory.write("flat.nfproj", project.as_bytes());
+    directory.write("flat.nfhw", b"nodeflight-hw version=1\n");
+    measure(
+        &directory,
+        "chain.nfgraph",
+        "block b10 module=gain",
+        "level type",
+    );
+}
+
 #[test]
 #[ignore = "measures times, without a result to check"]
 fn large_files() {

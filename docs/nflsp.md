@@ -28,11 +28,11 @@ several files of a project count together.
 | Feature | Netlists (`.nfnet`) | Project files (`.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`) | Description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`, `.nfcat`) |
 | - | - | - | - |
 | Diagnostics | Load of the netlist, with the catalog | Every project that contains the file | File, and the catalog that contains it |
-| Inlay hints | Names of the arguments of `mod` and of the slots of `per` | Quantity of each input that the wires determine, place of each block in the execution order | – |
+| Inlay hints | Names of the arguments of `mod` and of the slots of `per` | Quantity of each input that the wires determine, place of each block in the execution order; see [Instances](#instances) | – |
 | Hover | Modules, arguments, outputs, instances, variables, schedules, peripherals, resources | Same, with ranges, quantities and rates of schedules | Items of the catalog |
 | Definition, references, highlights | Links, variables, tags, included files, module types | Across the files of a project and its libraries, and into the catalog | Items of the catalog and their uses |
 | Completion | Instructions, module types, links, variables, tags, resources, paths | Nodes, properties and their values, names, module types, arguments, resources | Nodes, properties and their values |
-| Rename | – | Blocks, params, schedules, inports, outports, peripherals | – |
+| Rename | – | Blocks, params, schedules, inports, outports, peripherals, stages | – |
 | Formatting | – | As `nfutil fmt` | As `nfutil fmt` |
 | Semantic tokens, document symbols | Yes | Yes | Yes |
 
@@ -48,11 +48,46 @@ and also publishes findings of files that are not open. A finding disappears
 with the check that no longer reports it. A check that a further change
 overtakes publishes nothing.
 
+### Instances
+
+A name of a graph has its uses in the graph, in the graphs that instantiate it,
+and in the project files:
+
+| Name | Uses outside of its graph |
+| - | - |
+| Block | Hierarchical names in `.nfvars`, such as `gen` in `"gen/amp"`; `include` of a `stage`, for a block of the top graph |
+| Param | Last part of hierarchical names in `.nfvars`; `param` of the instance |
+| Schedule port | Property of `arg` of the instance |
+| Inport, outport | `input` and `output` of the instance; `from` of the wires that read the outport |
+
+Definition, references, rename and completion follow these uses through any
+number of levels, also into the graphs of a library. In a hierarchical name, each part leads to its block or param.
+
+A graph with several instances has values per instance: the quantity of an
+input, the place in the execution order, the value of a param, the rate of a
+schedule port. An inlay hint shows a value that all instances in all projects
+have, and is left out otherwise. A hover lists the values per instance where
+they differ, up to 20 of them:
+
+```text
+Execution order per instance:
+
+- `left/second`: runs as number 4 of `fast`
+- `right`: runs as number 1 of `slow`
+```
+
+The hover of an `input` shows its computed quantity.
+
+Completion offers the values of `.nfvars` by hierarchical name. It leaves out
+params that a graph binds, graphs that would contain themselves, and, in a
+library, the libraries that its `.nflib` does not list.
+
 ### Rename
 
-A rename changes every use in the graph and in the files of each project that
-contains it. The server compiles the result first and refuses a rename that
-adds an error. Other reasons for a refusal:
+A rename changes every use in the files of each project that contains the item.
+The server compiles each of these projects before and after, and refuses a
+rename that adds an error or that leaves a value without its param. Other
+reasons for a refusal:
 
 | Reason | Example |
 | - | - |
@@ -60,7 +95,16 @@ adds an error. Other reasons for a refusal:
 | Name is taken in the same graph | `[rename error]: Duplicate block` |
 | Item belongs to the catalog or to a library of the project | `[rename error]: Cannot rename module` |
 | File of the project has a syntax error, which can hide a use | `[rename error]: Cannot rename block` |
-| Block has an unknown module, one of whose arguments may use the name | `[rename error]: Cannot rename schedule` |
+| Block has an unknown module or graph, whose interface may use the name | `[rename error]: Cannot rename schedule` |
+| A project has a use in a file of a library, or a `lock` of a file with a use | `[rename error]: Cannot rename param` |
+
+A library that a project of the workspace uses cannot change through a rename:
+other projects may depend on its names. Without such a project, the names of a
+library change in the files that its `.nflib` lists, without the comparison of
+a compiled project.
+
+The execution order of blocks that do not depend on each other follows their
+names, so a rename can change it.
 
 ### Formatting
 
@@ -109,6 +153,13 @@ it.
 
 A project contains the files that it names, directly or through libraries. Of
 several projects that contain a file, the nearest one gives the catalog.
+
+The projects of a file are searched in the directories above it, in its
+repository and in the repositories around that one, in the workspace folders,
+and in the repositories of the open documents. A library in a submodule or in a
+repository beside the project thus gets the findings and the values of its
+projects. A graph of a library without a project gets names and completion from
+the files that the `.nflib` lists, and the findings of the file alone.
 
 The search for description files and projects leaves out:
 
@@ -170,7 +221,8 @@ error `ContentModified`. For a rename, a change of any document counts.
 
 - Only `file:` URIs. An unsaved document without a path gets no answers.
 - No rename in netlists, and no formatting of them.
-- Hints for the quantities and the execution order only in the top graph: a
-  graph with several instances has values per instance.
-- Of `.nfscen` files, only the format node is checked.
+- Of `.nfscen` files, only the format node is checked. A rename does not change
+  names in them.
+- A rename in a library does not find uses in projects and libraries that are
+  outside of the search.
 - Semantic tokens of whole documents only, without ranges and differences.
