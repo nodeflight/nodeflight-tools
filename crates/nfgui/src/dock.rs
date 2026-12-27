@@ -16,9 +16,11 @@
 
 //! Arrangement of the panes.
 
+use std::sync::Arc;
+
 use eframe::egui::{Id, Ui, WidgetText};
 use egui_tiles::{SimplificationOptions, TileId, Tiles, Tree, UiResponse};
-use nf_diagram::Canvas;
+use nf_diagram::{Canvas, Mode};
 
 /// Content of a tab.
 #[derive(Debug)]
@@ -40,7 +42,9 @@ pub struct Behavior;
 impl egui_tiles::Behavior<Pane> for Behavior {
     fn pane_ui(&mut self, ui: &mut Ui, _tile: TileId, pane: &mut Pane) -> UiResponse {
         match pane {
-            Pane::Graph(canvas) => canvas.show(ui),
+            Pane::Graph(canvas) => {
+                canvas.show(ui, "", &Arc::default(), Mode::ReadOnly);
+            }
         }
         UiResponse::None
     }

@@ -1,0 +1,257 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Painting of the items of a graph, as the SVG drawings of `nf-layout` do.
+
+use egui_flowgraph::egui::{
+    self, Align, Align2, Color32, CornerRadius, Label, Layout, Painter, RichText, Sense, Shape,
+    Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
+};
+use egui_flowgraph::geom::{Point, Rect, TextAlign, Vec2};
+use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter};
+use nf_layout::{Background, LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks};
+
+use crate::picture::{Block, Picture};
+
+/// Lengths of the dashes and gaps of the outline of an unknown block.
+const DASH: [f32; 2] = [4.0, 3.0];
+
+/// Texts of the symbol of a delay, with the offsets of their centres and their
+/// sizes. The superscript is a text of its own, since fonts lack the characters.
+const DELAY: [(&str, Vec2, f32); 2] = [
+    ("z", Vec2::new(-3.5, 0.5), 10.0),
+    ("-1", Vec2::new(3.5, -2.0), 7.0),
+];
+
+/// Sample of the legend: its size, and the size of a stripe in it.
+const SAMPLE: egui::Vec2 = vec2(36.0, 14.0);
+const STRIPE: egui::Vec2 = vec2(36.0, 4.0);
+/// Distance of the legend from the corner of the canvas, and of its texts from
+/// its edge.
+const LEGEND_MARGIN: f32 = 10.0;
+const LEGEND_PADDING: f32 = 6.0;
+
+/// Returns the background that the colours of the schedules are for.
+fn background(visuals: &Visuals) -> Background {
+    if visuals.dark_mode {
+        Background::Dark
+    } else {
+        Background::Light
+    }
+}
+
+impl Appearance<Picture> for Picture {
+    fn paint_block(&self, painter: &BlockPainter<'_, Picture>) {
+        let Some(block) = self.block(&painter.block.id) else {
+            return painter.paint_default();
+        };
+        // The block follows the pointer during a drag.
+        let moved = painter.block.rect.min() - block.rect.min();
+        outline(painter, block);
+        let background = background(painter.visuals);
+        for part in &block.stripe {
+            let rect = Rect::from_min_size(part.rect.min() + moved, part.rect.size());
+            stripe(
+                painter.painter,
+                &painter.transform,
+                part.style,
+                rect,
+                background,
+            );
+        }
+        for text in block.inside.iter().chain(&block.beside) {
+            let position = text.position + moved;
+            painter.text(position, alignment(text), text.size, &text.text);
+        }
+    }
+
+    fn decorate_wire(&self, wire: &WirePainter<'_, Picture>) {
+        let marks = self.marks(&wire.wire.id);
+        if marks.is_empty() {
+            return;
+        }
+        for mark in place_marks(wire.path.target(), marks) {
+            // Labels keep clear of texts only, so a text covers the symbol.
+            let height = mark.rect().size().y;
+            wire.text(
+                mark.center,
+                Align2::CENTER_CENTER,
+                height,
+                "mm",
+                Color32::TRANSPARENT,
+            );
+            symbol(
+                wire.painter,
+                &wire.transform,
+                mark.kind,
+                mark.center,
+                wire.visuals,
+            );
+        }
+    }
+}
+
+fn alignment(text: &Text) -> Align2 {
+    match text.align {
+        TextAlign::Start => Align2::LEFT_CENTER,
+        TextAlign::Middle => Align2::CENTER_CENTER,
+        TextAlign::End => Align2::RIGHT_CENTER,
+    }
+}
+
+fn outline(painter: &BlockPainter<'_, Picture>, block: &Block) {
+    let rect = painter.rect();
+    let scale = painter.transform.scale();
+    let radius = block.outline.radius() * scale;
+    let mut stroke = painter.stroke();
+    stroke.width *= block.outline.width() / Outline::Module.width();
+    let (canvas, fill) = (painter.painter, painter.fill());
+    match block.outline {
+        // A note shows only by a frame that it is selected or under the pointer.
+        Outline::Note => {
+            if painter.state.selected || painter.state.hovered {
+                let stroke = Stroke::new(1.0, painter.stroke().color);
+                canvas.rect_stroke(rect.expand(2.0 * scale), 0.0, stroke, StrokeKind::Middle);
+            }
+        }
+        Outline::Interface => {
+            let fill = fill.lerp_to_gamma(painter.text_color(), 0.08);
+            canvas.rect(rect, radius, fill, stroke, StrokeKind::Middle);
+        }
+        Outline::Module | Outline::Graph => {
+            canvas.rect(rect, radius, fill, stroke, StrokeKind::Middle);
+        }
+        Outline::Unknown => {
+            canvas.rect_filled(rect, radius, fill);
+            let corners = [
+                rect.left_top(),
+                rect.right_top(),
+                rect.right_bottom(),
+                rect.left_bottom(),
+                rect.left_top(),
+            ];
+            // Shorter dashes look like a solid line and take many shapes.
+            let [dash, gap] = DASH.map(|length| (length * scale).max(1.5));
+            canvas.extend(Shape::dashed_line(&corners, stroke, dash, gap));
+        }
+    }
+}
+
+/// Paints the marks of one schedule in an area of the canvas.
+fn stripe(
+    painter: &Painter,
+    transform: &Transform,
+    style: ScheduleStyle,
+    rect: Rect,
+    background: Background,
+) {
+    let [red, green, blue] = style.colour(background);
+    let colour = Color32::from_rgb(red, green, blue);
+    for mark in style.pattern().marks(rect) {
+        painter.rect_filled(transform.rect_to_screen(mark), CornerRadius::ZERO, colour);
+    }
+}
+
+/// Paints the symbol of a mark around a point of the canvas.
+fn symbol(
+    painter: &Painter,
+    transform: &Transform,
+    kind: MarkKind,
+    center: Point,
+    visuals: &Visuals,
+) {
+    let rect = transform.rect_to_screen(kind.rect(center));
+    let scale = transform.scale();
+    let ink = visuals.widgets.inactive.text_color();
+    match kind {
+        MarkKind::Delay => {
+            let (fill, stroke) = (visuals.extreme_bg_color, Stroke::new(1.5 * scale, ink));
+            painter.rect(rect, 2.0 * scale, fill, stroke, StrokeKind::Middle);
+            for (text, offset, size) in DELAY {
+                let size = size * scale;
+                // Smaller texts are not legible.
+                if size >= 3.0 {
+                    let position = transform.to_screen(center + offset);
+                    let font = egui::FontId::proportional(size);
+                    painter.text(position, Align2::CENTER_CENTER, text, font, ink);
+                }
+            }
+        }
+        MarkKind::Rate => {
+            let corners = [
+                rect.left_center(),
+                rect.center_top(),
+                rect.right_center(),
+                rect.center_bottom(),
+            ];
+            let edge = Stroke::new(scale, visuals.panel_fill);
+            painter.add(Shape::convex_polygon(corners.to_vec(), ink, edge));
+        }
+    }
+}
+
+/// Shows the legend at the bottom left of `canvas`, at the same size at every
+/// zoom. Without entries, or without room for all, there is none.
+pub(crate) fn legend(ui: &mut Ui, canvas: egui::Rect, entries: &[LegendEntry]) {
+    let row = SAMPLE.y + ui.spacing().item_spacing.y;
+    let height = entries.len() as f32 * row + 2.0 * LEGEND_PADDING;
+    if entries.is_empty() || height + 2.0 * LEGEND_MARGIN > canvas.height() / 2.0 {
+        return;
+    }
+    let min = canvas.left_bottom() + vec2(LEGEND_MARGIN, -LEGEND_MARGIN - height);
+    let size = vec2(canvas.width() / 2.0, height);
+    let mut ui = ui.new_child(
+        UiBuilder::new()
+            .id_salt("legend")
+            .max_rect(egui::Rect::from_min_size(min, size).shrink(LEGEND_PADDING))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    // A row is as high as its sample, not as a button.
+    ui.spacing_mut().interact_size.y = SAMPLE.y;
+    let frame = ui.painter().add(Shape::Noop);
+    for entry in entries {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(SAMPLE, Sense::hover());
+            sample(ui, rect, entry);
+            let text = RichText::new(entry.text()).small();
+            // The canvas below keeps the pointer.
+            ui.add(Label::new(text).selectable(false));
+        });
+    }
+    let visuals = ui.visuals();
+    let fill = visuals.panel_fill.gamma_multiply(0.9);
+    let stroke = visuals.widgets.noninteractive.bg_stroke;
+    let rect = ui.min_rect().expand(LEGEND_PADDING);
+    let shape = egui::epaint::RectShape::new(rect, 3.0, fill, stroke, StrokeKind::Inside);
+    ui.painter().set(frame, shape);
+}
+
+fn sample(ui: &Ui, rect: egui::Rect, entry: &LegendEntry) {
+    // Transform with a scale of 1, for the functions that paint on the canvas.
+    let center = Point::default();
+    let transform = egui_flowgraph::View::new(center, 1.0).transform(rect);
+    match entry {
+        LegendEntry::Schedule(style, _) => {
+            let size = Vec2::new(STRIPE.x, STRIPE.y);
+            let area = Rect::from_min_size(center + size * -0.5, size);
+            let background = background(ui.visuals());
+            stripe(ui.painter(), &transform, *style, area, background);
+        }
+        LegendEntry::Mark(kind) => {
+            symbol(ui.painter(), &transform, *kind, center, ui.visuals());
+        }
+    }
+}

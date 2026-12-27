@@ -16,16 +16,19 @@
 
 //! Diagrams of NodeFlight in a window.
 //!
-//! [`Canvas`] is the area of one graph, with its view. [`paint_stripe`] draws the
-//! schedules of a block as the SVG drawings of `nf-layout` do.
+//! A [`Picture`] is the drawing of a graph with ids and texts of its own, made once
+//! per change. A [`Canvas`] shows it in every frame with the view and the selection of
+//! the user, and translates what the user does into an [`Edit`]: a batch of commands of
+//! `nf-app` with a label. The canvas changes nothing by itself. The program applies the
+//! commands and shows the next picture.
 //!
-//! The ids of [`GraphDiagram`](nf_layout::GraphDiagram) borrow names from the
-//! graph. The state of the widget keeps ids between frames, while an edit
-//! replaces the graph, so the diagram of an editor needs ids of its own: owned
-//! names, and the index of a note.
+//! The look is the one of the SVG drawings of `nf-layout`, in the colours of the theme.
 
 mod canvas;
-mod stripe;
+mod edit;
+mod paint;
+mod picture;
 
-pub use canvas::Canvas;
-pub use stripe::paint_stripe;
+pub use canvas::{Canvas, CanvasEvent, Mode};
+pub use edit::Edit;
+pub use picture::{ItemId, Picture, PortId, WireId};

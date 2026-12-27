@@ -1,0 +1,295 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Drawing of a graph that owns its content.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use egui_flowgraph::geom::{
+    BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect, Route, Scene,
+    Vec2, WireOf,
+};
+use nf_core::model::{self, Graph};
+use nf_layout::{
+    Annotations, GraphDiagram, LegendEntry, Mark, NodeId, Outline, PlacedMark, ScheduleStyle, Text,
+    place_marks,
+};
+
+/// Item of a graph that has a place.
+///
+/// The ids are owned, since the widget keeps them between frames while an edit
+/// replaces the graph.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ItemId {
+    /// Index in the notes of the graph. A [`Canvas`](crate::Canvas) forgets it when
+    /// another note takes the place.
+    Note(usize),
+    Inport(Arc<str>),
+    Block(Arc<str>),
+    Outport(Arc<str>),
+}
+
+/// Port of an item.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PortId {
+    Input(Arc<str>),
+    Output(Arc<str>),
+}
+
+/// A wire is identified by the input that it feeds.
+pub type WireId = Endpoint<ItemId, PortId>;
+
+impl From<NodeId<'_>> for ItemId {
+    fn from(id: NodeId<'_>) -> Self {
+        match id {
+            NodeId::Note(index) => Self::Note(index),
+            NodeId::Inport(name) => Self::Inport(name.into()),
+            NodeId::Block(name) => Self::Block(name.into()),
+            NodeId::Outport(name) => Self::Outport(name.into()),
+        }
+    }
+}
+
+impl From<nf_layout::PortId<'_>> for PortId {
+    fn from(id: nf_layout::PortId<'_>) -> Self {
+        match id {
+            nf_layout::PortId::Input(name) => Self::Input(name.into()),
+            nf_layout::PortId::Output(name) => Self::Output(name.into()),
+        }
+    }
+}
+
+/// Graph with everything that a frame draws, computed once per change of the
+/// graph or of the values of the compiler. The default has no items.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Picture {
+    /// In drawing order.
+    blocks: Vec<Block>,
+    wires: Vec<Wire>,
+    legend: Vec<LegendEntry>,
+    blocks_by_id: HashMap<ItemId, usize>,
+    wires_by_id: HashMap<WireId, usize>,
+}
+
+/// Item of a [`Picture`]. The places of its parts belong to `rect`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Block {
+    pub(crate) id: ItemId,
+    /// Name of the item, or the text of a note.
+    pub(crate) name: String,
+    /// Place in the file.
+    pub(crate) position: model::Point,
+    pub(crate) rect: Rect,
+    orientation: Orientation,
+    ports: Vec<Port<'static, PortId, ()>>,
+    port_names: PortNames,
+    pub(crate) outline: Outline,
+    pub(crate) title: String,
+    pub(crate) stripe: Vec<StripePart>,
+    pub(crate) inside: Vec<Text>,
+    pub(crate) beside: Vec<Text>,
+}
+
+/// Part of a stripe that belongs to one schedule.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StripePart {
+    pub(crate) schedule: String,
+    pub(crate) style: ScheduleStyle,
+    pub(crate) rect: Rect,
+}
+
+/// Wire of a [`Picture`].
+#[derive(Debug, Clone, PartialEq)]
+struct Wire {
+    id: WireId,
+    source: Endpoint<ItemId, PortId>,
+    /// Corner points of the file; empty for an automatic route.
+    bends: Vec<Point>,
+    marks: Vec<Mark>,
+    /// Symbols at the input, while its block is in its place.
+    placed: Vec<PlacedMark>,
+    quantity: Option<String>,
+}
+
+impl Picture {
+    /// Copies what the drawing of `diagram` needs.
+    pub fn new(diagram: &GraphDiagram<'_>, annotations: &Annotations) -> Self {
+        let positions = positions(diagram.graph());
+        let items = diagram.blocks().zip(diagram.bodies()).zip(positions);
+        let blocks = items.map(|((block, body), position)| Block {
+            id: block.id.into(),
+            name: block.name.into_owned(),
+            position,
+            rect: block.rect,
+            orientation: block.orientation,
+            ports: block.ports.into_iter().map(owned_port).collect(),
+            port_names: block.port_names,
+            outline: body.outline,
+            title: body.title,
+            stripe: body
+                .stripe
+                .into_iter()
+                .map(|part| StripePart {
+                    schedule: part.schedule.to_owned(),
+                    style: part.style,
+                    rect: part.rect,
+                })
+                .collect(),
+            inside: body.inside,
+            beside: body.beside,
+        });
+        let blocks: Vec<Block> = blocks.collect();
+        let scene = Scene::new(diagram);
+        let wires = diagram.wires().map(|wire| {
+            let marks: Vec<Mark> = annotations.marks_of(&wire.id).cloned().collect();
+            let placed = match scene.anchor(&wire.target) {
+                Ok(anchor) => place_marks(anchor, &marks),
+                Err(_) => Vec::new(),
+            };
+            Wire {
+                id: owned_end(wire.id),
+                source: owned_end(wire.source),
+                bends: match &wire.route {
+                    Route::Automatic => Vec::new(),
+                    Route::Manual(bends) => bends.points().to_vec(),
+                },
+                marks,
+                placed,
+                quantity: annotations.quantity_of(&wire.id).map(str::to_owned),
+            }
+        });
+        let wires: Vec<Wire> = wires.collect();
+        let blocks_by_id = blocks.iter().enumerate();
+        let wires_by_id = wires.iter().enumerate();
+        Self {
+            blocks_by_id: blocks_by_id.map(|(i, b)| (b.id.clone(), i)).collect(),
+            wires_by_id: wires_by_id.map(|(i, w)| (w.id.clone(), i)).collect(),
+            blocks,
+            wires,
+            legend: diagram.legend(annotations),
+        }
+    }
+
+    pub(crate) fn block(&self, id: &ItemId) -> Option<&Block> {
+        self.blocks.get(*self.blocks_by_id.get(id)?)
+    }
+
+    pub(crate) fn legend(&self) -> &[LegendEntry] {
+        &self.legend
+    }
+
+    pub(crate) fn marks(&self, wire: &WireId) -> &[Mark] {
+        let wire = self.wires_by_id.get(wire).map(|index| &self.wires[*index]);
+        wire.map_or(&[], |wire| &wire.marks)
+    }
+
+    /// Returns the symbols on the wires at their places in the file.
+    pub(crate) fn placed_marks(&self) -> impl Iterator<Item = &PlacedMark> {
+        self.wires.iter().flat_map(|wire| &wire.placed)
+    }
+
+    /// Returns whether both pictures have the same items at the same places with
+    /// the same wires. The values of the compiler can differ.
+    pub(crate) fn has_same_items(&self, other: &Self) -> bool {
+        let block = |block: &Block| {
+            let ports = block.ports.iter();
+            let ports = ports.map(|p| (p.id.clone(), p.side, p.offset));
+            let ports: Vec<_> = ports.collect();
+            (block.rect, block.orientation, block.position, ports)
+        };
+        let blocks = self.blocks.iter().zip(&other.blocks);
+        let wires = self.wires.iter().zip(&other.wires);
+        self.blocks.len() == other.blocks.len()
+            && self.wires.len() == other.wires.len()
+            && blocks
+                .into_iter()
+                .all(|(a, b)| a.id == b.id && a.name == b.name && block(a) == block(b))
+            && wires
+                .into_iter()
+                .all(|(a, b)| a.id == b.id && a.source == b.source && a.bends == b.bends)
+    }
+}
+
+/// Returns the places of the items in the order of the diagram.
+fn positions(graph: &Graph) -> impl Iterator<Item = model::Point> {
+    let notes = graph.notes.iter().map(|note| note.position);
+    let inports = graph.inports.iter().map(|port| port.position);
+    let blocks = graph.blocks.iter().map(|block| block.position);
+    let outports = graph.outports.iter().map(|port| port.position);
+    notes.chain(inports).chain(blocks).chain(outports)
+}
+
+fn owned_port(port: Port<'_, nf_layout::PortId<'_>, ()>) -> Port<'static, PortId, ()> {
+    Port {
+        id: port.id.into(),
+        name: port.name.into_owned().into(),
+        direction: port.direction,
+        side: port.side,
+        offset: port.offset,
+        port_type: (),
+    }
+}
+
+fn owned_end(end: nf_layout::WireId<'_>) -> WireId {
+    Endpoint::new(end.block.into(), end.port.into())
+}
+
+impl Diagram for Picture {
+    type BlockId = ItemId;
+    type PortId = PortId;
+    type WireId = WireId;
+    type PortType = ();
+
+    fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
+        self.blocks.iter().map(|block| {
+            let ports = block.ports.iter().map(|port| Port {
+                id: port.id.clone(),
+                name: port.name.as_ref().into(),
+                ..*port
+            });
+            let rect = block.rect;
+            let (id, name) = (block.id.clone(), block.name.as_str());
+            egui_flowgraph::geom::Block::new(id, name, rect, block.orientation, ports)
+                .with_port_names(block.port_names)
+        })
+    }
+
+    fn wires(&self) -> impl Iterator<Item = WireOf<'_, Self>> {
+        self.wires.iter().map(|wire| {
+            let route = Route::from_bends(&wire.bends[..]);
+            let (id, source) = (wire.id.clone(), wire.source.clone());
+            let drawn = egui_flowgraph::geom::Wire::new(id.clone(), source, id, route);
+            match &wire.quantity {
+                Some(quantity) => drawn.with_label(quantity),
+                None => drawn,
+            }
+        })
+    }
+
+    fn can_connect(
+        &self,
+        _source: PortRefOf<'_, Self>,
+        _target: PortRefOf<'_, Self>,
+        _replaced: Option<&Self::WireId>,
+    ) -> bool {
+        false
+    }
+
+    fn min_size(&self, _block: &BlockOf<'_, Self>) -> Option<Vec2> {
+        None
+    }
+}

@@ -11,8 +11,11 @@ workspace = true
 
 [dependencies]
 egui_flowgraph.workspace = true
+nf-app.workspace = true
+nf-core.workspace = true
 nf-layout.workspace = true
 
 [dev-dependencies]
+# Turns on the fonts of egui, which the texts need.
+eframe.workspace = true
 egui_kittest.workspace = true
-nf-core.workspace = true

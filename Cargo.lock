@@ -2384,8 +2384,10 @@ dependencies = [
 name = "nf-diagram"
 version = "0.1.0"
 dependencies = [
+ "eframe",
  "egui_flowgraph",
  "egui_kittest",
+ "nf-app",
  "nf-core",
  "nf-layout",
 ]
