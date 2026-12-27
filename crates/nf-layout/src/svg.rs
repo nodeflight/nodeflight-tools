@@ -28,21 +28,10 @@ use nf_core::model::{Block, BlockKind, Named, Source};
 use crate::annotations::{Annotations, Mark, MarkKind};
 use crate::diagram::{GraphDiagram, Item, Node, NodeId, note_lines};
 use crate::shape::Interface;
+use crate::stripe::{ScheduleStyle, StripePart, stripe};
 use crate::text::{FONT, Line, SMALL_FONT, number};
 
-/// Outline and fill of the blocks of a schedule. The schedules of a graph take
-/// them in the order of the file, and start again after the last one.
-const PALETTE: [Colour; 8] = [
-    Colour::new("#1f5fa8", "#e6eff9"),
-    Colour::new("#b45309", "#fdf0e1"),
-    Colour::new("#1a7f5a", "#e3f4ec"),
-    Colour::new("#7b3fa0", "#f1e8f7"),
-    Colour::new("#b3262e", "#fbe7e8"),
-    Colour::new("#0b7285", "#dff4f8"),
-    Colour::new("#6b6b00", "#f5f5d9"),
-    Colour::new("#7a4a2b", "#f3eae3"),
-];
-/// Block that belongs to no schedule, or to several.
+/// Blocks.
 const NEUTRAL: Colour = Colour::new("#333333", "#ffffff");
 /// Inports and outports.
 const INTERFACE: Colour = Colour::new("#333333", "#eeeeee");
@@ -59,7 +48,8 @@ const ARROW: f32 = 10.0;
 const DELAY: Vec2 = Vec2::new(9.0, 6.5);
 const RATE: Vec2 = Vec2::new(5.0, 5.0);
 /// Width and height of a sample in the legend, and height of its row.
-const SAMPLE: Vec2 = Vec2::new(18.0, 12.0);
+const SAMPLE: Vec2 = Vec2::new(36.0, 12.0);
+const STRIPE: Vec2 = Vec2::new(SAMPLE.x, 4.0);
 const ROW: f32 = 18.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +82,7 @@ pub fn render_svg(diagram: &GraphDiagram<'_>, annotations: &Annotations) -> Stri
 
 /// Entry of the legend.
 enum Sample {
-    Schedule(Colour, String),
+    Schedule(ScheduleStyle, String),
     Mark(MarkKind),
 }
 
@@ -108,6 +98,7 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
         let Some(node) = self.nodes.get(&block.id) else {
             return BlockBody::Rectangle;
         };
+        let stripe = stripe(self.diagram.graph(), node, block);
         let mut elements = match node.item {
             Item::Note(_) => Vec::new(),
             Item::Inport | Item::Outport => {
@@ -119,21 +110,26 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
                 )]
             }
             Item::Block(item, interface) => {
-                let schedule = interface.schedule(item);
                 let dash = match interface {
-                    Interface::Module(_) => r#" rx="4" stroke-width="1.5""#,
-                    Interface::Graph(_) => r#" rx="4" stroke-width="3""#,
-                    Interface::Unknown(_) => r#" rx="4" stroke-width="1.5" stroke-dasharray="4 3""#,
+                    Interface::Module(_) | Interface::Graph(_) => "",
+                    Interface::Unknown(_) => r#" stroke-dasharray="4 3""#,
                 };
-                let title = title(item, interface, schedule);
-                vec![rectangle(block.rect, self.colour(schedule), dash, &title)]
+                let width = number(interface.outline_width());
+                let attributes = format!(r#" rx="4" stroke-width="{width}"{dash}"#);
+                let title = title(item, interface);
+                let outline = rectangle(block.rect, NEUTRAL, &attributes, &title);
+                let stripe = stripe.iter().map(|part| {
+                    let title = format!("schedule {}", part.schedule);
+                    stripe_element(part.style, part.rect, &title)
+                });
+                [outline].into_iter().chain(stripe).collect()
             }
         };
         let attributes = match node.item {
             Item::Note(_) => NOTE,
             _ => "",
         };
-        let texts = Texts::new(block, node).inside.into_iter();
+        let texts = Texts::new(block, node, &stripe).inside.into_iter();
         elements.extend(texts.map(|text| text.line.element(text.position, text.align, attributes)));
         BlockBody::Custom(elements.join("\n"))
     }
@@ -155,7 +151,8 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
     fn overlay(&self, scene: &Scene<'_, GraphDiagram<'a>>, content: Rect) -> Option<SvgElements> {
         let mut drawing = Drawing::default();
         for (block, node) in scene.blocks().iter().zip(self.diagram.nodes()) {
-            for text in Texts::new(block, node).beside {
+            let stripe = stripe(self.diagram.graph(), node, block);
+            for text in Texts::new(block, node, &stripe).beside {
                 drawing.text(&text, HALO);
             }
         }
@@ -173,14 +170,6 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
 }
 
 impl<'a> Style<'_, 'a> {
-    fn colour(&self, schedule: Option<&str>) -> Colour {
-        let schedules = &self.diagram.graph().schedules;
-        let index = schedules
-            .iter()
-            .position(|own| Some(own.name()) == schedule);
-        index.map_or(NEUTRAL, |index| PALETTE[index % PALETTE.len()])
-    }
-
     /// Returns the marks of a wire, sorted by kind.
     fn marks(&self, wire: &WireOf<'_, GraphDiagram<'a>>) -> Vec<&Mark> {
         match wire.target.block {
@@ -192,25 +181,26 @@ impl<'a> Style<'_, 'a> {
         }
     }
 
-    /// Lists the schedules that colour a block, then the kinds of marks on the
+    /// Lists the schedules of the blocks, then the kinds of marks on the
     /// wires.
     fn legend(&self, scene: &Scene<'_, GraphDiagram<'a>>) -> Vec<Sample> {
         let nodes = self.diagram.nodes().iter();
-        let used = nodes.filter_map(|node| match node.item {
-            Item::Block(block, interface) => interface.schedule(block),
-            Item::Note(_) | Item::Inport | Item::Outport => None,
+        let used = nodes.flat_map(|node| match node.item {
+            Item::Block(block, interface) => interface.schedules_of_outputs(block),
+            Item::Note(_) | Item::Inport | Item::Outport => BTreeSet::new(),
         });
         let used: BTreeSet<&str> = used.collect();
         let schedules = self.diagram.graph().schedules.iter();
         let schedules = schedules
             .map(Named::name)
             .filter(|name| used.contains(name));
-        let schedules = schedules.map(|name| {
+        let schedules = schedules.filter_map(|name| {
             let text = match self.annotations.rate(name) {
                 Some(rate) => format!("{name}, {rate} Hz"),
                 None => name.to_owned(),
             };
-            Sample::Schedule(self.colour(Some(name)), text)
+            let style = ScheduleStyle::of(self.diagram.graph(), name)?;
+            Some(Sample::Schedule(style, text))
         });
         // A wire without a port at an end is not drawn.
         let wires = scene.wires().iter().filter(|wire| {
@@ -233,16 +223,21 @@ fn kind(block: &Block) -> String {
     }
 }
 
-fn title(block: &Block, interface: Interface<'_>, schedule: Option<&str>) -> String {
+fn title(block: &Block, interface: Interface<'_>) -> String {
     let prefix = match (interface, &block.kind) {
         (Interface::Unknown(_), BlockKind::Module(_)) => "unknown module ",
         (Interface::Unknown(_), BlockKind::Graph { .. }) => "unknown graph ",
         (Interface::Module(_), _) => "module ",
         (Interface::Graph(_), _) => "graph ",
     };
-    let schedule = schedule.map(|name| format!(", schedule {name}"));
+    let schedules: Vec<&str> = interface.schedules_of_outputs(block).into_iter().collect();
+    let schedules = match &schedules[..] {
+        [] => String::new(),
+        [name] => format!(", schedule {name}"),
+        names => format!(", schedules {}", names.join(" ")),
+    };
     let (name, kind) = (block.name(), kind(block));
-    format!("{name}: {prefix}{kind}{}", schedule.unwrap_or_default())
+    format!("{name}: {prefix}{kind}{schedules}")
 }
 
 fn rectangle(rect: Rect, colour: Colour, attributes: &str, title: &str) -> String {
@@ -263,6 +258,23 @@ fn rectangle(rect: Rect, colour: Colour, attributes: &str, title: &str) -> Strin
     }
 }
 
+/// Returns the element of a stripe, a path with one rectangle per mark.
+fn stripe_element(style: ScheduleStyle, rect: Rect, title: &str) -> String {
+    let marks = style.pattern().marks(rect).into_iter().map(|mark| {
+        let (min, size) = (mark.min(), mark.size());
+        let [x, y, width, height] = [min.x, min.y, size.x, size.y].map(number);
+        format!("M{x} {y}h{width}v{height}h-{width}z")
+    });
+    let marks: String = marks.collect();
+    let [red, green, blue] = style.colour();
+    let start = format!(r##"<path d="{marks}" fill="#{red:02x}{green:02x}{blue:02x}""##);
+    if title.is_empty() {
+        format!("{start}/>")
+    } else {
+        format!("{start}><title>{}</title></path>", escape_xml(title))
+    }
+}
+
 /// Text with its place.
 struct Text {
     line: Line,
@@ -278,7 +290,11 @@ struct Texts {
 }
 
 impl Texts {
-    fn new<'a>(block: &BlockOf<'_, GraphDiagram<'a>>, node: &Node<'a>) -> Self {
+    fn new<'a>(
+        block: &BlockOf<'_, GraphDiagram<'a>>,
+        node: &Node<'a>,
+        stripe: &[StripePart<'_>],
+    ) -> Self {
         let rect = block.rect;
         match node.item {
             Item::Note(note) => Self {
@@ -291,7 +307,7 @@ impl Texts {
                 let lines = lines(item);
                 // As many lines as possible in the block, the first ones first.
                 let mut counts = (0..=lines.len()).rev();
-                let inside = counts.find_map(|count| stack_inside(block, &lines[..count]));
+                let inside = counts.find_map(|count| stack_inside(block, stripe, &lines[..count]));
                 let inside = inside.unwrap_or_default();
                 let beside = lines[inside.len()..].to_vec();
                 Self {
@@ -355,21 +371,50 @@ fn lines(block: &Block) -> Vec<Line> {
     lines
 }
 
-/// Places lines in a block: in the middle, else at the top or the bottom. `None`
-/// when each place meets an edge or a port name.
-fn stack_inside(block: &BlockOf<'_, GraphDiagram<'_>>, lines: &[Line]) -> Option<Vec<Text>> {
+/// Places lines in a block: in the middle of the block, else in the middle, at
+/// the top or at the bottom of the space that the stripe leaves. `None` when
+/// each place meets an edge, a port name or the stripe.
+fn stack_inside(
+    block: &BlockOf<'_, GraphDiagram<'_>>,
+    stripe: &[StripePart<'_>],
+    lines: &[Line],
+) -> Option<Vec<Text>> {
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+        return Some(Vec::new());
+    };
     let height: f32 = lines.iter().map(Line::height).sum();
     let (inner, center) = (block.rect.expanded(-1.0), block.rect.center());
     // The export draws the port names at these places.
     let names = svg_port_names(block, FONT);
+    let names = names.iter().map(|name| name.place.rect());
+    let taken: Vec<Rect> = names.chain(stripe.iter().map(|part| part.rect)).collect();
     let is_free = |text: &Text| {
         let place = text.line.place(text.position, text.align);
-        inner.contains_rect(&place) && !names.iter().any(|name| name.place.rect().overlaps(&place))
+        // Places that touch are free, whatever their coordinates round to.
+        let place = place.expanded(-0.01);
+        inner.contains_rect(&place) && !taken.iter().any(|taken| taken.overlaps(&place))
     };
+    let (mut start, mut end) = (inner.min().y, inner.max().y);
+    if let Some(part) = stripe.first() {
+        let (min, max) = (part.rect.min(), part.rect.max());
+        // A stripe at the left or right leaves the whole height.
+        if max.x - min.x > max.y - min.y {
+            if max.y < center.y {
+                start = max.y;
+            } else {
+                end = min.y;
+            }
+        }
+    }
+    // The space of the first line above and of the last line below its text.
+    let above = (first.height() - first.size) / 2.0;
+    let below = (last.height() - last.size) / 2.0;
+    let (start, end) = (start - above, end + below);
     let tops = [
         center.y - height / 2.0,
-        inner.min().y,
-        inner.max().y - height,
+        (start + end - height) / 2.0,
+        start,
+        end - height,
     ];
     let mut stacks = tops
         .into_iter()
@@ -496,9 +541,10 @@ impl Drawing {
             let min = start + Vec2::new(0.0, ROW * index as f32);
             let rect = Rect::from_min_size(min, SAMPLE);
             let text = match sample {
-                Sample::Schedule(colour, text) => {
-                    let attributes = r#" rx="3" stroke-width="1.5""#;
-                    self.elements.push(rectangle(rect, *colour, attributes, ""));
+                Sample::Schedule(style, text) => {
+                    let start = Point::new(rect.min().x, rect.center().y - STRIPE.y / 2.0);
+                    let stripe = Rect::from_min_size(start, STRIPE);
+                    self.elements.push(stripe_element(*style, stripe, ""));
                     self.include(rect);
                     text
                 }

@@ -622,12 +622,19 @@ graph.
   ports of bottom, top, right and left.
 - Names of ports at the top or bottom are upright where they would overlap.
   Port names of a block that still overlap are smaller, down to half the size.
-- The colour of a block is the one of its [schedule](formats/nfgraph.md#schedules-and-rates):
-  the schedule that runs it, else the one that it is the source of. An instance
-  has the colour of the only schedule at its schedule ports. Blocks without
-  schedule, with several schedules or of an unknown module are white.
+- A stripe along the inside of a block shows its
+  [schedule](formats/nfgraph.md#schedules-and-rates): the schedule that runs it,
+  else the one that it is the source of. The stripe of an instance has one part
+  per schedule at its schedule ports, in the order of the file.
+- The stripe is at the first side without ports of top, bottom, left and right.
+  With ports on every side, it is in the largest space between the port names.
+- Blocks without schedule or of an unknown module have no stripe, nor have blocks
+  that are too small for one.
 - The schedules of a graph take eight colours in the order of the file: blue,
-  orange, green, purple, red, teal, olive, brown. The ninth is blue again.
+  orange, green, purple, red, teal, olive, brown. The pattern of the stripe tells
+  them apart without colours: solid, dashed, dotted, dash-dotted, and again from
+  the fifth. The ninth schedule is blue again, but dashed. The 33rd has the look
+  of the first.
 - A wire whose source or input does not exist is left out.
 - A wire without `via` can have a simple shape, which can cross blocks, when it
   shares its output with wires of about 1000 bends or more.
@@ -645,8 +652,8 @@ title of a mark, which browsers show under the pointer, has the details.
   of the instance.
 - Below the top graph, a wire has the marks of all instances of the graph. The
   title begins with the name of the instance.
-- The legend below the diagram lists the schedules of the blocks, for the top
-  graph with their rates, and the marks in use.
+- The legend below the diagram lists the schedules of the blocks with their
+  stripes, for the top graph also with their rates, and the marks in use.
 - Without a resolution of every block of the project, or for a graph without
   instances, no wire has a mark.
 

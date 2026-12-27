@@ -116,29 +116,37 @@ impl<'a> Interface<'a> {
         }
     }
 
-    /// Returns the schedule that the outputs of `block` belong to: the one that
-    /// runs it, else the one that it is the source of. An instance has the one
-    /// that all of its schedule ports share.
-    pub(crate) fn schedule(self, block: &'a Block) -> Option<&'a str> {
+    /// Returns the width of the outline of a block, which is centred on the edges
+    /// of its rectangle.
+    pub fn outline_width(self) -> f32 {
+        match self {
+            Self::Module(_) | Self::Unknown(_) => 1.5,
+            Self::Graph(_) => 3.0,
+        }
+    }
+
+    /// Returns the schedules that the outputs of `block` belong to, sorted by
+    /// name: of a module the one that runs it, else the one that it is the source
+    /// of, and of an instance those at its schedule ports.
+    pub(crate) fn schedules_of_outputs(self, block: &'a Block) -> BTreeSet<&'a str> {
         match self {
             Self::Module(_) => {
                 let run_by = self.schedules(block, Direction::In);
                 let drives = self.schedules(block, Direction::Out);
-                run_by.into_iter().chain(drives).next()
+                run_by.into_iter().chain(drives).take(1).collect()
             }
             Self::Graph(graph) => {
                 let ports = graph.schedules.iter();
-                let names =
-                    ports.filter_map(
-                        |port| match &block.arguments.get(port.name())?.value.value {
-                            ArgumentValue::Text(name) => Some(name.as_str()),
-                            _ => None,
-                        },
-                    );
-                let names: BTreeSet<&str> = names.collect();
-                names.first().copied().filter(|_| names.len() == 1)
+                let names = ports.filter_map(|port| {
+                    let argument = block.arguments.get(port.name())?;
+                    match &argument.value.value {
+                        ArgumentValue::Text(name) => Some(name.as_str()),
+                        _ => None,
+                    }
+                });
+                names.collect()
             }
-            Self::Unknown(_) => None,
+            Self::Unknown(_) => BTreeSet::new(),
         }
     }
 

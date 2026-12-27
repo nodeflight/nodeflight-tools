@@ -110,7 +110,7 @@ block u module=none { at 0 200; input a from=\"b.out\"; input b from=\"u.x\"; }"
         "a",
         "b",
         "x", // Unknown module.
-        "s", // Legend, without the schedule that colours nothing.
+        "s", // Legend, without the schedule of no block.
     ];
     expected.sort_unstable();
     assert_eq!(texts, expected);
@@ -126,41 +126,27 @@ block u module=none { at 0 200; input a from=\"b.out\"; input b from=\"u.x\"; }"
     }
     assert_eq!(svg.matches("stroke-dasharray").count(), 1);
     assert_eq!(svg.matches("<polyline").count(), 4);
-    // The two blocks and the legend have the colour of the schedule.
-    assert_eq!(svg.matches("fill=\"#e6eff9\"").count(), 3);
+    // The two blocks and the legend have the stripe of the schedule.
+    assert_eq!(svg.matches("fill=\"#1f5fa8\"").count(), 3);
+    assert_eq!(svg.matches("<title>schedule s</title>").count(), 2);
 }
 
 #[test]
-fn colours_follow_the_order_of_the_schedules() {
+fn an_instance_and_the_legend_show_every_schedule() {
     let world = World::new();
-    let schedules: String = (0..9)
-        .map(|i| format!("schedule s{i} priority=1\n"))
-        .collect();
-    let block = |i: i32, schedule: &str| {
-        format!(
-            "block b{i} module=time_diff_f {{ at 0 {}; arg schedule={schedule}; }}\n",
-            i * 60
-        )
-    };
-    let fill = |schedule: &str| {
-        let svg = draw(
-            &world,
-            &graph(&format!("{schedules}{}", block(0, schedule))),
-        );
-        let line = svg.lines().find(|line| line.contains("<title>b0"));
-        let (_, fill) = line
-            .expect("block is drawn")
-            .split_once("fill=\"")
-            .expect("block has a fill");
-        fill[..7].to_owned()
-    };
-    let fills: Vec<String> = (0..9).map(|i| fill(&format!("s{i}"))).collect();
-    let mut distinct = fills[..8].to_vec();
-    distinct.sort();
-    distinct.dedup();
-    assert_eq!(distinct.len(), 8);
-    assert_eq!(fills[8], fills[0]);
-    assert_eq!(fill("none"), "#ffffff");
+    let two = graph("schedule x\nschedule y\n");
+    let holder = graph(
+        "schedule b priority=1\nschedule a priority=2\nblock i graph=two { at 0 0; arg x=a y=b; }",
+    );
+    let diagram = GraphDiagram::new(&holder, |_| nf_layout::Interface::Graph(&two));
+    let svg = render_svg(&diagram, &Annotations::default());
+    assert_well_formed(&svg);
+    assert!(svg.contains("<title>i: graph two, schedules a b</title>"));
+    let order = ["schedule b</title>", "schedule a</title>"].map(|title| svg.find(title));
+    assert!(order[0].is_some() && order[0] < order[1], "{svg}");
+    assert_eq!(texts(&svg), ["i", "two", "b", "a"]);
+    let missing = graph("block b module=time_diff_f { at 0 0; arg schedule=none; }");
+    assert!(!draw(&world, &missing).contains("<title>schedule"));
 }
 
 #[test]

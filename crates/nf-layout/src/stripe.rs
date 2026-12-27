@@ -1,0 +1,282 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Stripe that shows the schedules of a block.
+
+use egui_flowgraph_geom::{BlockOf, Point, Rect, Side, Vec2, svg_port_names};
+use nf_core::model::{Graph, Named};
+
+use crate::diagram::{GraphDiagram, Item, Node};
+use crate::text::FONT;
+
+/// Size of a stripe across its side.
+const THICKNESS: f32 = 3.0;
+/// Distance to the corners of the block, which are rounded.
+const CORNER: f32 = 4.0;
+/// Distance between a stripe and a port name, and between two parts.
+const NAME_GAP: f32 = 1.0;
+const PART_GAP: f32 = 4.0;
+/// Least length of a part. A pattern is not recognizable below it.
+const MIN_LENGTH: f32 = 14.0;
+/// Limit of the periods of a pattern, for blocks of the largest sizes.
+const MAX_PERIODS: f32 = 1000.0;
+
+/// Blue, orange, green, purple, red, teal, olive and brown. Colours that share a
+/// pattern stay apart in simulated colour blindness.
+const COLOURS: [[u8; 3]; 8] = [
+    [0x1f, 0x5f, 0xa8],
+    [0xd9, 0x6c, 0x06],
+    [0x1a, 0x7f, 0x5a],
+    [0x7b, 0x3f, 0xa0],
+    [0xb3, 0x26, 0x2e],
+    [0x0b, 0x72, 0x85],
+    [0xa3, 0x93, 0x00],
+    [0x6b, 0x3a, 0x1c],
+];
+const PATTERNS: [StripePattern; 4] = [
+    StripePattern::Solid,
+    StripePattern::Dashed,
+    StripePattern::Dotted,
+    StripePattern::DashDotted,
+];
+
+/// Look of a schedule: a colour, and a pattern that tells schedules apart
+/// without colours.
+///
+/// The schedules of a graph take the looks in the order of the file. Two of
+/// eight successive schedules share a pattern, and no two of the first 32
+/// share both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ScheduleStyle {
+    /// Index of the schedule in its graph.
+    index: usize,
+}
+
+/// Division of a stripe along its length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StripePattern {
+    Solid,
+    Dashed,
+    Dotted,
+    DashDotted,
+}
+
+/// Part of the stripe of a block that belongs to one schedule.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StripePart<'a> {
+    pub schedule: &'a str,
+    pub style: ScheduleStyle,
+    /// Area in the diagram, which [`StripePattern::marks`] divides.
+    pub rect: Rect,
+}
+
+impl ScheduleStyle {
+    /// Returns the look of a schedule; `None` when the graph does not have it.
+    pub fn of(graph: &Graph, schedule: &str) -> Option<Self> {
+        let mut schedules = graph.schedules.iter();
+        let index = schedules.position(|own| own.name() == schedule)?;
+        Some(Self { index })
+    }
+
+    /// Returns red, green and blue, for a light background.
+    pub fn colour(self) -> [u8; 3] {
+        COLOURS[self.index % COLOURS.len()]
+    }
+
+    pub fn pattern(self) -> StripePattern {
+        // Shifts by one per round of the colours.
+        PATTERNS[(self.index + self.index / COLOURS.len()) % PATTERNS.len()]
+    }
+}
+
+impl StripePattern {
+    /// Returns the filled areas of a stripe in the area `rect`, along its longer
+    /// side. The pattern stretches so that a mark is at both ends.
+    pub fn marks(self, rect: Rect) -> Vec<Rect> {
+        /// Distance between marks, and length of a dot.
+        const GAP: f32 = 3.0;
+        const DOT: f32 = 3.0;
+        const DASH: f32 = 9.0;
+        let lengths: &[f32] = match self {
+            Self::Solid => return vec![rect],
+            Self::Dashed => &[DASH],
+            Self::Dotted => &[DOT],
+            Self::DashDotted => &[DASH, DOT],
+        };
+        let size = rect.size();
+        let is_level = size.x >= size.y;
+        let length = if is_level { size.x } else { size.y };
+        let period: f32 = lengths.iter().map(|mark| mark + GAP).sum();
+        let periods = ((length + GAP) / period).round().clamp(1.0, MAX_PERIODS);
+        let scale = length / (periods * period - GAP);
+        let mut marks = Vec::new();
+        for index in 0..periods as usize {
+            let mut start = index as f32 * period;
+            for mark in lengths {
+                let [from, to] = [start * scale, (start + mark) * scale];
+                marks.push(part(rect, is_level, from, to));
+                start += mark + GAP;
+            }
+        }
+        marks
+    }
+}
+
+/// Returns the part of a rectangle between two distances from its left or top
+/// edge.
+fn part(rect: Rect, is_level: bool, from: f32, to: f32) -> Rect {
+    let (min, size) = (rect.min(), rect.size());
+    if is_level {
+        Rect::from_min_size(min + Vec2::new(from, 0.0), Vec2::new(to - from, size.y))
+    } else {
+        Rect::from_min_size(min + Vec2::new(0.0, from), Vec2::new(size.x, to - from))
+    }
+}
+
+impl<'a> GraphDiagram<'a> {
+    /// Returns the stripe of a block of the diagram, one part per schedule in
+    /// the order of the graph. Empty for inports, outports and notes, for blocks
+    /// without a known schedule, and for those without room between the names of
+    /// their ports.
+    ///
+    /// The stripe is inside the outline, along the first side without ports of
+    /// top, bottom, left and right, else in the largest space between port
+    /// names. The place follows `block.rect`, which can differ from the one of
+    /// the graph while the user moves the block.
+    pub fn stripe(&self, block: &BlockOf<'_, Self>) -> Vec<StripePart<'a>> {
+        let mut nodes = self.nodes().iter();
+        let node = nodes.find(|node| node.id == block.id);
+        node.map_or(Vec::new(), |node| stripe(self.graph(), node, block))
+    }
+}
+
+/// Returns the stripe of `node`, which `block` shows.
+pub(crate) fn stripe<'a>(
+    graph: &Graph,
+    node: &Node<'a>,
+    block: &BlockOf<'_, GraphDiagram<'a>>,
+) -> Vec<StripePart<'a>> {
+    let Item::Block(item, interface) = node.item else {
+        return Vec::new();
+    };
+    let schedules = interface.schedules_of_outputs(item).into_iter();
+    let styles = schedules.filter_map(|name| Some((ScheduleStyle::of(graph, name)?, name)));
+    let mut styles: Vec<_> = styles.collect();
+    styles.sort_unstable();
+    if styles.is_empty() {
+        return Vec::new();
+    }
+
+    let count = styles.len() as f32;
+    let least = count * (MIN_LENGTH + PART_GAP) - PART_GAP;
+    let Some((rect, is_level)) = space(block, interface.outline_width() / 2.0, least) else {
+        return Vec::new();
+    };
+    let length = if is_level {
+        rect.size().x
+    } else {
+        rect.size().y
+    };
+    let pitch = (length + PART_GAP) / count;
+    let parts = styles.into_iter().enumerate();
+    let parts = parts.map(|(index, (style, schedule))| {
+        let start = index as f32 * pitch;
+        StripePart {
+            schedule,
+            style,
+            rect: part(rect, is_level, start, start + pitch - PART_GAP),
+        }
+    });
+    parts.collect()
+}
+
+/// Returns the area of a stripe with the length `least` or more, and whether it
+/// is level. `outline` is the part of the outline inside the block.
+fn space(block: &BlockOf<'_, GraphDiagram<'_>>, outline: f32, least: f32) -> Option<(Rect, bool)> {
+    let names = svg_port_names(block, FONT);
+    let names = names
+        .iter()
+        .map(|name| name.place.rect().expanded(NAME_GAP));
+    let names: Vec<Rect> = names.collect();
+    let inner = block.rect.expanded(-outline);
+    let (min, max) = (block.rect.min(), block.rect.max());
+    let mut best: Option<(Rect, bool, f32)> = None;
+    for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+        let is_level = matches!(side, Side::Top | Side::Bottom);
+        let [a, b] = match side {
+            Side::Top => [
+                Point::new(min.x + CORNER, inner.min().y),
+                Point::new(max.x - CORNER, inner.min().y + THICKNESS),
+            ],
+            Side::Bottom => [
+                Point::new(min.x + CORNER, inner.max().y - THICKNESS),
+                Point::new(max.x - CORNER, inner.max().y),
+            ],
+            Side::Left => [
+                Point::new(inner.min().x, min.y + CORNER),
+                Point::new(inner.min().x + THICKNESS, max.y - CORNER),
+            ],
+            Side::Right => [
+                Point::new(inner.max().x - THICKNESS, min.y + CORNER),
+                Point::new(inner.max().x, max.y - CORNER),
+            ],
+        };
+        // A block that is smaller than its corners.
+        if a.x >= b.x || a.y >= b.y {
+            continue;
+        }
+        let band = Rect::from_corners(a, b);
+        let Some((from, to)) = largest_gap(band, is_level, &names) else {
+            continue;
+        };
+        let rect = part(band, is_level, from, to);
+        let meets_name = names.iter().any(|name| name.overlaps(&band));
+        let is_whole = !block.has_port_on(side) && !meets_name;
+        // A whole side comes before any space between names.
+        let rank = if is_whole { f32::INFINITY } else { to - from };
+        if to - from >= least && best.is_none_or(|(_, _, other)| rank > other) {
+            best = Some((rect, is_level, rank));
+        }
+    }
+    best.map(|(rect, is_level, _)| (rect, is_level))
+}
+
+/// Returns the largest part of `band` that no name meets, by the distances of
+/// its ends from the left or top edge.
+fn largest_gap(band: Rect, is_level: bool, names: &[Rect]) -> Option<(f32, f32)> {
+    let along = |point: Point| {
+        if is_level {
+            point.x - band.min().x
+        } else {
+            point.y - band.min().y
+        }
+    };
+    let names = names.iter().filter(|name| name.overlaps(&band));
+    let mut taken: Vec<_> = names
+        .map(|name| (along(name.min()), along(name.max())))
+        .collect();
+    taken.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let end = along(band.max());
+    let mut start = 0.0;
+    let mut gaps = Vec::new();
+    for (from, to) in taken.into_iter().chain([(end, end)]) {
+        gaps.push((start, from));
+        start = to.max(start);
+    }
+    let gaps = gaps.into_iter().filter(|(from, to)| from < to);
+    // The first one of equal gaps.
+    gaps.reduce(|a, b| if b.1 - b.0 > a.1 - a.0 { b } else { a })
+}

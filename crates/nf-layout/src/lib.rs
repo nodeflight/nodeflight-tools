@@ -20,12 +20,14 @@
 //! of the graph format. [`place`] gives the nodes of a graph without layout
 //! their positions. [`GraphDiagram`] lists a graph for the router and the
 //! widget of `egui_flowgraph`, and [`render_svg`] draws it.
+//! [`GraphDiagram::stripe`] shows the schedules of a block, for any drawing.
 
 mod annotations;
 mod diagram;
 mod layers;
 mod place;
 mod shape;
+mod stripe;
 mod svg;
 mod text;
 
@@ -33,4 +35,5 @@ pub use annotations::{Annotations, Mark, MarkKind};
 pub use diagram::{GraphDiagram, NodeId, PortId, WireId};
 pub use place::place;
 pub use shape::{Interface, Port, Rectangle, Shape};
+pub use stripe::{ScheduleStyle, StripePart, StripePattern};
 pub use svg::render_svg;
