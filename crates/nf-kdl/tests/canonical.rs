@@ -309,6 +309,17 @@ fn arguments_are_sorted_when_the_form_says_so() {
 }
 
 #[test]
+fn numbers_are_sorted_by_their_canonical_spelling() {
+    let text = "output dir=\"/ext\" { stage s { include +6 4 0x10; }; }";
+    let expected = "output dir=\"/ext\" {\n    stage s {\n        include 16 4 6\n    }\n}\n";
+    assert_eq!(canonical(text, &PROJECT), expected);
+    assert_eq!(canonical(expected, &PROJECT), expected);
+
+    let expected = "value 16 1\nvalue 6 2\n";
+    assert_eq!(canonical("value +6 2;value 0x10 1", &VARIABLES), expected);
+}
+
+#[test]
 fn values_have_one_spelling() {
     for (value, expected) in [
         ("+007", "7"),

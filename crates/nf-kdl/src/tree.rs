@@ -310,9 +310,13 @@ impl Block {
 }
 
 /// Returns the text that orders values: the content of a string, else the
-/// spelling.
+/// canonical spelling. The spelling of the source would order printed text
+/// differently from its source.
 pub(crate) fn sort_key(value: &Value) -> Cow<'_, str> {
-    value
-        .as_text()
-        .unwrap_or_else(|| Cow::Owned(value.to_string()))
+    match value {
+        Value::Text(text) => text.content(),
+        Value::Integer(integer) => Cow::Owned(Value::Integer(integer.canonical()).to_string()),
+        Value::Float(float) => Cow::Owned(Value::Float(float.canonical()).to_string()),
+        Value::Bool(_) => Cow::Owned(value.to_string()),
+    }
 }
