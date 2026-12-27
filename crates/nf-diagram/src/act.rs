@@ -21,7 +21,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use egui_flowgraph::geom::{Alignment, Axis};
-use nf_app::{GraphOwner, KeptValue, PastedParam, Snapshot};
+use nf_app::{CutWires, GraphOwner, KeptValue, PastedParam, Snapshot};
 use nf_core::model::{HierarchicalName, Name};
 
 use crate::edit::{self, Edit, Refusal};
@@ -184,6 +184,9 @@ pub struct Pasted {
     pub omitted: Vec<HierarchicalName>,
     /// Params of the graph with another value than in the text.
     pub kept: Vec<KeptValue>,
+    /// Wires that the cut of the items has removed. The edit does not have them: only the
+    /// undo history tells which can come back.
+    pub cut: Option<CutWires>,
 }
 
 /// Blocks that become a graph as soon as it has a name. They are those of the picture

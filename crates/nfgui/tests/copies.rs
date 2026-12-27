@@ -418,3 +418,53 @@ fn a_param_with_another_declaration_is_reported() {
     assert!(after.contains("param lp_gain_2 type=float quantity=\"1/time\" default=20.0"));
     assert!(after.contains("input in_2 param=lp_gain_2"));
 }
+
+/// Only the paste of a cut leads the wires back, once.
+#[test]
+fn a_paste_after_a_cut_reconnects_the_readers() {
+    let place = bench();
+    let before = place.read(TOP);
+    let wire = "from=\"gen_ph.out\"";
+    let count = |text: &str| text.matches(wire).count();
+    assert!(count(&before) > 0);
+    let mut editor = open_bench(&place);
+    editor.select("gen_ph");
+    let copied = editor.copy().expect("block is copied");
+    let text = editor.clipboard(|harness| harness.event(Event::Cut));
+    let text = text.expect("block is cut");
+    editor.save();
+    let cut = place.read(TOP);
+    assert!(count(&cut) < count(&before));
+
+    // The text of the copy leads no wire back.
+    editor.pointer(empty(&editor));
+    editor.paste(&copied);
+    editor.save();
+    assert_eq!(count(&place.read(TOP)), count(&cut));
+    editor.press("Undo");
+    editor.settle();
+
+    editor.pointer(empty(&editor));
+    editor.paste(&text);
+    assert!(!editor.has_part("Wires not restored"));
+    editor.save();
+    assert_eq!(count(&place.read(TOP)), count(&before));
+
+    editor.pointer(empty(&editor));
+    editor.paste(&text);
+    assert!(editor.has("gen_ph_2"));
+    assert!(editor.has_part("Wires not restored: gen_ph.out to "));
+    assert!(editor.has_part("(input in use)"));
+    // Each paste is one step.
+    for _ in 0..2 {
+        editor.press("Undo");
+        editor.settle();
+    }
+    editor.save();
+    assert_eq!(place.read(TOP), cut);
+    // The request of the menu takes the same way.
+    give(&mut editor, &text, |editor| editor.click("Menu"));
+    editor.settle();
+    editor.save();
+    assert_eq!(count(&place.read(TOP)), count(&before));
+}

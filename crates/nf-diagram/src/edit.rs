@@ -241,8 +241,12 @@ pub(crate) fn arrange(picture: &Picture, items: &[ItemId], act: Act) -> Option<E
 
 /// Copies the blocks and the notes among the items.
 pub(crate) fn copy(picture: &Picture, items: &[ItemId]) -> Result<Copied, Refusal> {
-    Ok(copied(Writer(picture).copy(items)?, items))
+    Ok(copied(Writer(picture).copy(items, Snapshot::copy)?, items))
 }
+
+/// [`Snapshot::copy`] or [`Snapshot::cut`].
+type CopyItems =
+    fn(&Snapshot, &str, &BTreeSet<&str>, &BTreeSet<usize>) -> Result<Copying, nf_app::Error>;
 
 fn copied(copying: Copying, items: &[ItemId]) -> Copied {
     let count = copying.copy.count();
@@ -257,7 +261,7 @@ fn copied(copying: Copying, items: &[ItemId]) -> Copied {
 /// Copies the blocks and the notes among the items, and removes them with their
 /// wires. The other items stay, since the copy does not have them.
 pub(crate) fn cut(picture: &Picture, items: &[ItemId]) -> Result<(Edit, Copied), Refusal> {
-    let copying = Writer(picture).copy(items)?;
+    let copying = Writer(picture).copy(items, Snapshot::cut)?;
     // The removal takes the values along, so these have to be the ones in the text.
     let sources = copying.revisions.clone();
     let copied = copied(copying, items);
@@ -277,7 +281,7 @@ pub(crate) fn paste(picture: &Picture, text: &str, near: Point) -> Result<(Edit,
 /// Adds a copy of items beside them.
 pub(crate) fn duplicate(picture: &Picture, items: &[ItemId]) -> Result<(Edit, Pasted), Refusal> {
     let writer = Writer(picture);
-    let copying = writer.copy(items)?;
+    let copying = writer.copy(items, Snapshot::copy)?;
     let copied = items.iter().filter(|item| is_copied(item));
     let rects = copied.filter_map(|item| Some(picture.block(item)?.rect));
     let around = rects.reduce(|all, rect| all.union(&rect));
@@ -550,18 +554,15 @@ impl Writer<'_> {
         Some(self.with_routes_of(edit, |item| moves.contains_key(item)))
     }
 
-    /// Copies the blocks and the notes among the items.
-    fn copy(&self, items: &[ItemId]) -> Result<Copying, Refusal> {
+    /// Copies the blocks and the notes among the items with `copy`.
+    fn copy(&self, items: &[ItemId], copy: CopyItems) -> Result<Copying, Refusal> {
         let blocks = items.iter().filter_map(block_name).collect();
         let notes = items.iter().filter_map(|item| match item {
             ItemId::Note(note) => Some(*note),
             ItemId::Inport(_) | ItemId::Block(_) | ItemId::Outport(_) => None,
         });
-        let copy = self
-            .0
-            .project()
-            .copy(self.0.path(), &blocks, &notes.collect());
-        Ok(copy?)
+        let (project, path) = (self.0.project(), self.0.path());
+        Ok(copy(project, path, &blocks, &notes.collect())?)
     }
 
     /// Adds the items of a copy around `near`, or at the nearest place where none of
@@ -600,6 +601,7 @@ impl Writer<'_> {
             open: paste.open,
             omitted: Vec::new(),
             kept: paste.kept,
+            cut: paste.cut,
         };
         let edit = Edit {
             label: format!("{verb} {}", shown(&items)),

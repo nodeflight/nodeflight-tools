@@ -30,6 +30,7 @@ use support::{Files, commands, projects};
 
 const NAME: &str = "bench-lib.nfproj";
 const TOP: &str = "system.nfgraph";
+const LOWPASS: &str = "lib/nf-wave/lowpass1.nfgraph";
 
 /// Files that the test changes behind the workspace.
 #[derive(Clone)]
@@ -370,4 +371,56 @@ fn instances_lead_to_their_graphs() {
     let targets: Vec<_> = targets.collect();
     let is_library = |owner: &GraphOwner<'_>| matches!(owner, GraphOwner::Library { .. });
     assert!(targets.iter().any(is_library), "{targets:?}");
+}
+
+/// A reload can replace any block, so the block has to be equal.
+#[test]
+fn a_wire_of_a_cut_comes_back_to_an_input_that_a_reload_keeps() {
+    let module = "catalog/modules/monitor.nfmod";
+    let input = "arg in kind=link type=float quantity=\"x\"";
+    let other = "arg in kind=link type=float quantity=\"time\"";
+    let project = "library wave path=\"lib/nf-wave\"";
+    let moved = "library wave path=\"lib/other\"";
+    let inport = "inport in quantity=\"x\"";
+    let edits: [(&str, &str, &str, &[&str]); 5] = [
+        (TOP, "at 200 200", "at 210 200", &[]),
+        (TOP, "at 240 120", "at 250 120", &["sine.in"]),
+        (module, input, other, &["sine.in"]),
+        (LOWPASS, inport, "inport in quantity=\"length\"", &["lp.in"]),
+        (NAME, project, moved, &["lp.in"]),
+    ];
+    for (path, from, to, changed) in edits {
+        let shared = Shared::new();
+        let library = shared.0.borrow().clone().into_iter();
+        let library = library.filter_map(|(path, bytes)| {
+            let rest = path.strip_prefix("lib/nf-wave/")?;
+            Some((format!("lib/other/{rest}"), bytes))
+        });
+        shared.0.borrow_mut().extend(library);
+        let mut workspace = shared.open();
+        let snapshot = workspace.snapshot().expect("project loads");
+        let blocks = BTreeSet::from(["gen"]);
+        let copying = snapshot.cut(TOP, &blocks, &BTreeSet::new());
+        let copy = copying.expect("block exists").copy;
+        let remove = commands(r#"[{"op": "remove_block", "in": "system.nfgraph", "name": "gen"}]"#);
+        let applied = workspace.apply(Origin::User, "Cut", &remove);
+        applied.expect("batch applies");
+        workspace.save(Origin::User).expect("storage is writable");
+        shared.edit(path, from, to);
+        workspace.reload().expect("files are readable");
+
+        let snapshot = workspace.snapshot().expect("project loads");
+        let paste = snapshot.paste(TOP, &copy, nf_core::model::Point { x: 0, y: 0 });
+        let cut = paste
+            .expect("paste is possible")
+            .cut
+            .expect("copy is a cut");
+        let wires = workspace.restore_wires(&cut);
+        let left: Vec<String> = wires.left.iter().map(ToString::to_string).collect();
+        let expected = changed
+            .iter()
+            .map(|to| format!("gen.out to {to} (input changed since cut)"));
+        assert_eq!(left, Vec::from_iter(expected), "{from}");
+        assert_eq!(wires.commands.len() + left.len(), 2);
+    }
 }

@@ -79,6 +79,9 @@
 //! them to a graph of the same or another project. The values of the variables files
 //! follow the blocks. Both name the values that do not.
 //!
+//! [`Snapshot::cut`] also names the wires that the removal of the blocks takes from other
+//! blocks. [`Workspace::restore_wires`] gives the commands that bring them back.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -104,7 +107,10 @@ mod unbind;
 mod view;
 mod workspace;
 
-pub use copy::{Copying, GraphCopy, KeptValue, Paste, PastedParam, UnsetReason, UnsetValue};
+pub use copy::{
+    Copying, CutWires, GraphCopy, KeptValue, LeftReason, LeftWire, Paste, PastedParam,
+    RestoredWires, UnsetReason, UnsetValue,
+};
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
 pub use nf_core::model::Access;

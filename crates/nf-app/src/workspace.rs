@@ -23,7 +23,7 @@ use nf_core::Shown;
 use nf_core::catalog::Listing;
 use nf_core::compile::{Compiled, compile};
 use nf_core::diagnostic::{Diagnostic, Severity};
-use nf_core::model::{Access, LoadedProject, Project, ProjectPath, SourceFile};
+use nf_core::model::{Access, LoadedProject, Name, Project, ProjectPath, SourceFile};
 use nf_core::netlist::{Files, ReadError};
 
 use crate::change::{Change, Direction};
@@ -86,7 +86,32 @@ pub struct Step {
     id: StepId,
     label: String,
     origin: Origin,
+    cause: Cause,
     change: Change,
+}
+
+/// What a step came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// Batch with the names that it gives to blocks and inports. An item that had one of
+    /// them before is another one.
+    Commands { names: BTreeSet<Name> },
+    /// Contents of the storage or of a recovery, which can replace any item.
+    Texts,
+}
+
+impl Cause {
+    fn of(commands: &[Command]) -> Self {
+        let names = commands.iter().filter_map(|command| match command {
+            Command::AddBlock(block) => Some(&block.name),
+            Command::CreateSubsystem { name, .. } | Command::AddInport { name, .. } => Some(name),
+            Command::RenameBlock { to, .. } | Command::RenameInport { to, .. } => Some(to),
+            _ => None,
+        });
+        Self::Commands {
+            names: names.cloned().collect(),
+        }
+    }
 }
 
 impl Step {
@@ -100,6 +125,20 @@ impl Step {
 
     pub fn origin(&self) -> Origin {
         self.origin
+    }
+
+    pub(crate) fn cause(&self) -> &Cause {
+        &self.cause
+    }
+
+    /// Returns the contents of the changed files before the step. `after` has those
+    /// after it.
+    pub(crate) fn before(
+        &self,
+        after: &BTreeMap<ProjectPath, Option<Vec<u8>>>,
+    ) -> Option<BTreeMap<ProjectPath, Option<Vec<u8>>>> {
+        let read = |path: &ProjectPath| after.get(path)?.as_deref();
+        self.change.applied(read, Direction::Backward)
     }
 
     /// Returns the paths of the files that the step changes.
@@ -389,7 +428,7 @@ impl<S: Storage> Workspace<S> {
             self.foreign.extend(reads);
             self.version.advance();
             self.state = State::Loaded(Arc::new(result.project));
-            self.push(label, origin, change);
+            self.push(label, origin, Cause::of(commands), change);
         }
         Ok(applied)
     }
@@ -501,7 +540,7 @@ impl<S: Storage> Workspace<S> {
             files: change.paths().cloned().collect(),
         };
         if !change.is_empty() {
-            self.push("Reload", Origin::User, change);
+            self.push("Reload", Origin::User, Cause::Texts, change);
         }
         Ok(applied)
     }
@@ -605,7 +644,7 @@ impl<S: Storage> Workspace<S> {
         if !change.is_empty() {
             self.set_present(texts);
             self.refresh(true);
-            self.push("Restore", Origin::User, change);
+            self.push("Restore", Origin::User, Cause::Texts, change);
         }
         Ok(applied)
     }
@@ -635,6 +674,13 @@ impl<S: Storage> Workspace<S> {
 
     pub(crate) fn present(&self, path: &ProjectPath) -> Option<&[u8]> {
         self.files.get(path)?.present.as_deref()
+    }
+
+    pub(crate) fn present_texts(&self) -> BTreeMap<ProjectPath, Option<Vec<u8>>> {
+        let files = self.files.iter();
+        files
+            .map(|(path, file)| (path.clone(), file.present.clone()))
+            .collect()
     }
 
     /// Reads a file of the storage, `None` when there is none.
@@ -708,7 +754,7 @@ impl<S: Storage> Workspace<S> {
         self.files.retain(|_, file| *file != OpenFile::default());
     }
 
-    fn push(&mut self, label: &str, origin: Origin, change: Change) {
+    fn push(&mut self, label: &str, origin: Origin, cause: Cause, change: Change) {
         self.redo.clear();
         // The step before it tells two equal changes apart. A step of another
         // origin can have the content of a hidden file, which an identifier
@@ -723,6 +769,7 @@ impl<S: Storage> Workspace<S> {
             id,
             label: label.to_owned(),
             origin,
+            cause,
             change,
         });
     }

@@ -453,11 +453,15 @@ impl App {
                 tab,
                 graph,
                 at,
-                edit,
+                mut edit,
                 pasted,
             } => {
+                let cut = pasted.cut.as_ref().zip(self.document.as_ref());
+                let wires = cut.map(|(cut, document)| document.restore_wires(cut));
+                let wires = wires.unwrap_or_default();
+                edit.commands.extend(wires.commands);
                 if self.edit(tab, &graph, at, &edit, now) {
-                    self.toasts.pasted(&pasted, &edit, now);
+                    self.toasts.pasted(&pasted, &edit, &wires.left, now);
                 }
             }
             Request::Subsystem { tab, subsystem } => {

@@ -33,6 +33,7 @@ block gen module=add_f {
 | `version` | `1`. A reader refuses any other version |
 | `project` | Name of the project |
 | `graph` | Project path of the graph |
+| `cut` | Only in the text of a [cut](#wires-of-a-cut) with a node `wire`. Revision of the graph file before the cut |
 
 - The nodes of the graph file are `param`, `block` and `note`. The text has at least
   one block or note, and each param that its blocks read.
@@ -70,6 +71,29 @@ nodeflight-copy version=1 project="bench_lib" graph="system.nfgraph" {
 - An unknown node, a value for a block or a param that is not in the text, and a second
   value for a name make the text invalid.
 
+### Wires of a cut
+
+A cut also takes the wires from its blocks to the blocks that stay. The text has a node
+`wire` for each:
+
+```
+nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a12" {
+    wire from="gen.out" to="lp.in" quantity="x"
+    wire from="gen.out" to="sine.in" type=float quantity="x"
+}
+```
+
+| Property | Value |
+| - | - |
+| `from` | Output of a block of the text |
+| `to` | Input of a block that is not in the text |
+| `type`, `quantity` | Declaration of the input. An inport has no `type`, and `quantity` only when it declares one |
+
+- The nodes are a list of names for [the paste](#restored-wires), and no order to
+  connect them. A program that writes a text cannot make a paste connect an input.
+- A text without `cut` is a copy. A paste of it connects no other block.
+- A version of the program that does not know `cut` refuses the text.
+
 ## Paste
 
 The items keep their distances to each other, with the bends of the wires between
@@ -88,11 +112,46 @@ them. All of them are added, or none is.
 | Module or graph that the project does not have | The paste is refused, with the names of all of them |
 | Graph that contains the graph of the paste, at any depth | The paste is refused, with the names of all of them |
 
-- The wires that read the copied blocks do not move to the new ones.
+- The wires that read the copied blocks do not move to the new ones. The paste of a cut
+  is the exception.
 - A block or a param does not take a name that a wire or an input of the graph reads
   without a present source, nor one that a value of a variables file has without a
   present param.
 - A new block in the top graph belongs to the first stage.
+
+### Restored wires
+
+The paste of a cut leads the wires to the other blocks from the new blocks again, under
+their new names and in the same batch. The undo history is the source of the wires, not
+the text. It tells that an input is the one of the cut: a name does not, since another
+block can have it by now.
+
+A wire comes back when all of these apply:
+
+- The paste goes to the graph of the cut.
+- The cut is among the steps that can be undone, so it was not taken back.
+- In every state since the cut, the block has existed under its name, with the same
+  module or graph, and the input had no source.
+- No batch since has given the name of the block to a new or a renamed one. After a
+  reload or a restore, the block is equal to the one before.
+- The input has the type and the quantity that it had. For an instance, the inport of the
+  graph is still the same one, by the same rules.
+
+The input keeps its side. The bends come back when the paste puts the block at the place
+that it had, and the other block has not moved, turned or changed its size. In every
+other case the wire gets an automatic route.
+
+An input is never taken from another source. The paste names each wire that it leaves
+out, with the reason:
+
+| Reason | Condition |
+| - | - |
+| `other graph` | The paste goes to another graph or project |
+| `input in use` | The input has a wire or a param, as after a first paste of the cut or an undo of the cut |
+| `unknown input` | The graph has no block of this name, or the block no such input |
+| `unknown output` | The new block has no such output |
+| `input changed since cut` | The block or the input can be another one, or the input had a source in between |
+| `cut not in history` | The project was opened after the cut, or the text comes from another program |
 
 ### Values
 

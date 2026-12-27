@@ -18,6 +18,7 @@
 //! programs. `docs/copies.md` has the form of the text.
 
 pub(crate) mod values;
+mod wires;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -32,10 +33,12 @@ use nf_kdl::Node;
 
 use values::Values;
 pub use values::{KeptValue, UnsetReason, UnsetValue};
+use wires::Cut;
+pub use wires::{CutWires, LeftReason, LeftWire, RestoredWires};
 
 use crate::command::{Command, NewBinding, NewBlock, NewBlockKind, NewInput, NewOutput, NewParam};
 use crate::error::{COPY, EDIT, Error};
-use crate::revision::Revisions;
+use crate::revision::{Revision, Revisions};
 use crate::snapshot::{GraphOwner, Snapshot, target};
 
 /// First node of the text.
@@ -55,6 +58,8 @@ pub struct GraphCopy {
     /// the one of a project, also in the copy of a library graph.
     content: Graph,
     values: Values,
+    /// `None` for a copy, and for a cut of blocks that no other block reads.
+    cut: Option<Cut>,
 }
 
 /// Result of [`Snapshot::copy`].
@@ -96,6 +101,11 @@ pub struct Paste {
     pub unset: Vec<UnsetValue>,
     /// Params of the graph with another value than in the copy.
     pub kept: Vec<KeptValue>,
+    /// Wires that the cut of the items has removed. [`Workspace::restore_wires`] tells
+    /// which of them can come back.
+    ///
+    /// [`Workspace::restore_wires`]: crate::Workspace::restore_wires
+    pub cut: Option<CutWires>,
 }
 
 /// Param that a [`Paste`] adds.
@@ -123,12 +133,17 @@ impl GraphCopy {
     pub fn to_text(&self) -> String {
         let Origin { project, graph } = &self.origin;
         let content = self.content.to_text();
-        let mut values = self.values.to_text();
-        if !values.is_empty() {
-            values = format!(" {{\n{values}}}");
+        let mut nodes = self.values.to_text();
+        let mut cut = String::new();
+        if let Some(own) = &self.cut {
+            nodes.push_str(&own.to_text());
+            cut = format!(" cut=\"{}\"", own.revision());
+        }
+        if !nodes.is_empty() {
+            nodes = format!(" {{\n{nodes}}}");
         }
         format!(
-            "{NODE} version={VERSION} project=\"{project}\" graph=\"{graph}\"{values}\n{content}"
+            "{NODE} version={VERSION} project=\"{project}\" graph=\"{graph}\"{cut}{nodes}\n{content}"
         )
     }
 
@@ -149,7 +164,7 @@ impl GraphCopy {
             return Err(invalid("Missing node"));
         }
         let header = document.nodes_mut().remove(0);
-        let origin = Origin::read(&header).map_err(|reason| invalid(&reason))?;
+        let (origin, revision) = Origin::read(&header).map_err(|reason| invalid(&reason))?;
         let file = SourceFile {
             name: origin.graph.clone(),
             bytes: document.to_source().into_bytes(),
@@ -168,19 +183,22 @@ impl GraphCopy {
         if content.blocks.is_empty() && content.notes.is_empty() {
             return Err(invalid("Missing blocks and notes"));
         }
-        let values =
-            Values::read(header.children(), &content).map_err(|reason| invalid(&reason))?;
+        let (cut, nodes) =
+            Cut::read(revision, header.children(), &content).map_err(|reason| invalid(&reason))?;
+        let values = Values::read(&nodes, &content).map_err(|reason| invalid(&reason))?;
         Ok(Self {
             origin,
             content,
             values,
+            cut,
         })
     }
 }
 
 impl Origin {
-    /// Reads the first node of a text. The error is a headline.
-    fn read(node: &Node) -> Result<Self, String> {
+    /// Reads the first node of a text, with the revision of the graph before a cut. The
+    /// error is a headline.
+    fn read(node: &Node) -> Result<(Self, Option<Revision>), String> {
         // The start of the text can also be the one of a longer word.
         let name = node.name().value.to_string();
         if name != NODE {
@@ -195,7 +213,7 @@ impl Origin {
             }
             None => return Err("Missing property version".to_owned()),
         }
-        let known = ["version", "project", "graph"];
+        let known = ["version", "project", "graph", "cut"];
         let mut keys = node.props().map(|(key, _)| key.value.to_string());
         if let Some(key) = keys.find(|key| !known.contains(&key.as_str())) {
             return Err(format!("Unknown property {}", Shown(&key)));
@@ -218,7 +236,11 @@ impl Origin {
         if nf_core::model::ProjectPath::new(&graph).is_none() {
             return Err(format!("Invalid graph {}", Shown(&graph)));
         }
-        Ok(Self { project, graph })
+        let cut = node.prop("cut").map(|_| {
+            let cut = text("cut")?;
+            Revision::parse(&cut).ok_or_else(|| format!("Invalid revision {}", Shown(&cut)))
+        });
+        Ok((Self { project, graph }, cut.transpose()?))
     }
 }
 
@@ -287,12 +309,27 @@ impl Snapshot {
                 outports: Items::default(),
             },
             values,
+            cut: None,
         };
         Ok(Copying {
             copy,
             omitted,
             revisions,
         })
+    }
+
+    /// Copies as [`Snapshot::copy`] does, for an edit that removes the items. The copy
+    /// names the wires from the blocks to other ones, which a paste into the same graph
+    /// can restore.
+    pub fn cut(
+        &self,
+        path: &str,
+        blocks: &BTreeSet<&str>,
+        notes: &BTreeSet<usize>,
+    ) -> Result<Copying, Error> {
+        let mut copying = self.copy(path, blocks, notes)?;
+        copying.copy.cut = Cut::of(self, path, blocks);
+        Ok(copying)
     }
 
     /// Returns the commands that add the items of a copy to the graph at `path`,
@@ -375,6 +412,7 @@ impl Snapshot {
             open,
             unset: values.unset,
             kept: values.kept,
+            cut: copy.cut.as_ref().map(|cut| cut.pasted(&pasting)),
         })
     }
 
