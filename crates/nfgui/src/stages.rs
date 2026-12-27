@@ -21,8 +21,7 @@
 //! project, so they are refused when one of them has changed.
 
 use eframe::egui::{
-    Align, Button, Frame, Label, Layout, PointerButton, Rect, Response, RichText, ScrollArea, Ui,
-    accesskit,
+    Align, Button, Frame, Label, Layout, PointerButton, Rect, RichText, ScrollArea, Ui, accesskit,
 };
 use egui_phosphor::regular as icon;
 use nf_app::command::{BlocksOfStage, Command, RemovedStage};
@@ -33,6 +32,7 @@ use nf_diagram::{Edit, ItemId, free_name};
 
 use crate::bars::{counted, keyed};
 use crate::command::Request;
+use crate::press::Press;
 
 /// Most stages that a netlist can have.
 const MAX: usize = 13;
@@ -71,14 +71,7 @@ impl StageAct {
 }
 
 fn edit(label: String, command: Command, revisions: Revisions) -> Edit {
-    Edit {
-        label,
-        commands: vec![command],
-        revisions,
-        select: Vec::new(),
-        unset: Vec::new(),
-        slots: Vec::new(),
-    }
+    Edit::new(label, vec![command], revisions)
 }
 
 fn invalid(name: &str) -> String {
@@ -446,18 +439,10 @@ pub struct StagePanel {
     /// Stage that the graph marks: the one under the pointer or the chosen one, while
     /// the panel is on the window.
     marked: Option<String>,
-    held: Option<Held>,
+    press: Press,
     /// Arrow that the pointer has clicked and not left. The arrow of another stage takes
     /// its place with the move, so a repeated click would move that one.
     clicked: Option<Rect>,
-}
-
-/// Button that is down.
-#[derive(Debug)]
-struct Held {
-    name: String,
-    /// Project in which the press began.
-    project: Snapshot,
 }
 
 /// Button of a stage.
@@ -477,11 +462,7 @@ impl StagePanel {
     /// Follows a change that the window makes for the user, such as the end of the
     /// entry of a text by a press on a button here.
     pub fn applied(&mut self, before: Version, project: &Snapshot) {
-        if let Some(held) = &mut self.held
-            && held.project.version() == before
-        {
-            held.project = project.clone();
-        }
+        self.press.applied(before, project);
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View<'_>, requests: &mut Vec<Request>) {
@@ -534,7 +515,7 @@ impl StagePanel {
         let response = keyed(ui, "add", |ui| ui.add_enabled(possible.is_ok(), button));
         let name = "Add stage";
         crate::bars::name(&response, name);
-        let project = self.pressed(name, &response, view.project);
+        let project = self.press.clicked(name, &response, view.project);
         let text = match possible {
             Ok(blocks) => {
                 let text = format!("Takes {}", counted(blocks.len(), "selected block"));
@@ -618,7 +599,7 @@ impl StagePanel {
         let button = Button::new(tool.icon).small().frame_when_inactive(false);
         let response = keyed(ui, &name, |ui| ui.add_enabled(barrier.is_none(), button));
         crate::bars::name(&response, &name);
-        if let Some(project) = self.pressed(&name, &response, view.project) {
+        if let Some(project) = self.press.clicked(&name, &response, view.project) {
             // A key acts on the focus, which moves with the stage.
             if is_move && response.clicked_by(PointerButton::Primary) {
                 self.clicked = Some(response.rect);
@@ -630,27 +611,6 @@ impl StagePanel {
             None => response.on_hover_text(name),
             Some(reason) => response.on_disabled_hover_text(format!("{name}\n{reason}")),
         };
-    }
-
-    /// Returns the project in which the user pressed a button, once it is clicked.
-    fn pressed(&mut self, name: &str, button: &Response, project: &Snapshot) -> Option<Snapshot> {
-        let is_held = self.held.as_ref().is_some_and(|held| held.name == name);
-        if button.clicked() {
-            // A key has no press before the click.
-            let held = self.held.take().filter(|_| is_held);
-            return Some(held.map_or_else(|| project.clone(), |held| held.project));
-        }
-        if !button.is_pointer_button_down_on() {
-            if is_held {
-                self.held = None;
-            }
-        } else if !is_held {
-            self.held = Some(Held {
-                name: name.to_owned(),
-                project: project.clone(),
-            });
-        }
-        None
     }
 }
 

@@ -24,7 +24,7 @@ use std::time::Duration;
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
 use nf_app::{Error, Recovery, Snapshot, Version};
-use nf_diagram::{Act, Copied, Edit, NewGraph, Point, Subsystem};
+use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Point, Subsystem};
 
 use crate::bars;
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
@@ -38,6 +38,7 @@ use crate::host::{FileChoice, Host, Wake};
 use crate::inspector::{Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
+use crate::pins::PinPanel;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::tabs::{TabId, Tabs};
 use crate::toasts::Toasts;
@@ -52,6 +53,7 @@ pub struct App {
     search: String,
     inspector: Inspector,
     stages: StagePanel,
+    pins: PinPanel,
     /// Reads of a later stage before a change of the stages, whose result of the
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
@@ -130,6 +132,7 @@ impl App {
             search: String::new(),
             inspector: Inspector::default(),
             stages: StagePanel::default(),
+            pins: PinPanel::default(),
             late_reads: None,
             document: None,
             tabs: Tabs::default(),
@@ -166,6 +169,18 @@ impl App {
                 let entered = shown.is_some_and(|p| self.tabs.enter(p, tab, &from, &block));
                 if !entered {
                     return error(format!("Unknown instance {block} in {from}"));
+                }
+                true
+            }
+            ViewCommand::ShowHardware { block } => {
+                let top = shown.map(|project| project.project().top());
+                let top = top.filter(|top| top.content().blocks.get(&block).is_some());
+                let Some(top) = top else {
+                    return error(format!("Unknown block {block}"));
+                };
+                self.tabs.open(top.path());
+                if let Some(tab) = self.tabs.active_mut() {
+                    tab.canvas().select(ItemId::Block(block.into()));
                 }
                 true
             }
@@ -220,6 +235,7 @@ impl App {
         self.tabs = Tabs::default();
         self.tabs_version = None;
         self.stages = StagePanel::default();
+        self.pins = PinPanel::default();
         self.late_reads = None;
         self.dialog = match left {
             LeftTexts::None => None,
@@ -471,6 +487,11 @@ impl App {
                 });
             }
             Request::Stage { project, act } => self.act_on_stage(project, act, now),
+            Request::Hardware(edit) => {
+                if let Err(error) = self.commit(&edit, now) {
+                    self.toasts.error(error);
+                }
+            }
             Request::NewGraph => {
                 let shown = self.document.as_ref().and_then(Document::shown);
                 if let Some(project) = shown {
@@ -623,7 +644,7 @@ impl App {
                 Ok(before) => {
                     let others = changes.iter_mut().filter_map(|c| c.edit.as_mut().ok());
                     let drawn = requests.iter_mut().filter_map(|request| match request {
-                        Request::Edit { edit, .. } => Some(edit),
+                        Request::Edit { edit, .. } | Request::Hardware(edit) => Some(edit),
                         _ => None,
                     });
                     self.follow_field(&mut change, before, others.chain(drawn));
@@ -634,6 +655,7 @@ impl App {
                     let shown = self.document.as_ref().and_then(Document::shown);
                     if let Some((before, shown)) = before.zip(shown) {
                         self.stages.applied(before, shown);
+                        self.pins.applied(before, shown);
                         for request in requests.iter_mut() {
                             if let Request::Stage { project, .. } = request
                                 && project.version() == before
@@ -912,6 +934,7 @@ impl eframe::App for App {
             search: &mut self.search,
             inspector: &mut self.inspector,
             stages: &mut self.stages,
+            pins: &mut self.pins,
             requests: &mut requests,
             answer: &mut answer,
         };

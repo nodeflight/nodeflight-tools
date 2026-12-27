@@ -56,6 +56,20 @@ pub struct Edit {
     pub slots: Vec<SlotChange>,
 }
 
+impl Edit {
+    /// Returns the edit of something beside the graphs, which leaves the selection.
+    pub fn new(label: String, commands: Vec<Command>, revisions: Revisions) -> Self {
+        Self {
+            label,
+            commands,
+            revisions,
+            select: Vec::new(),
+            unset: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
 /// Reason why an action has no commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {

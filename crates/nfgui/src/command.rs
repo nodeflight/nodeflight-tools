@@ -42,6 +42,10 @@ pub enum ViewCommand {
         from: String,
         block: String,
     },
+    /// Shows a block of the top graph and selects it.
+    ShowHardware {
+        block: String,
+    },
     /// Goes back to the graph below the first `depth` instances of a tab.
     Ascend {
         tab: TabId,
@@ -110,6 +114,8 @@ pub enum Request {
         project: Snapshot,
         act: StageAct,
     },
+    /// Edit of the hardware file.
+    Hardware(Edit),
     View(ViewCommand),
     /// Shows the question about changed files again.
     AskAgain,
@@ -169,7 +175,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Open,
         Self::Save,
         Self::Undo,
@@ -193,6 +199,7 @@ impl Action {
         Self::Panel(PanelKind::Project),
         Self::Panel(PanelKind::Catalog),
         Self::Panel(PanelKind::Stages),
+        Self::Panel(PanelKind::Pins),
         Self::Panel(PanelKind::Inspector),
         Self::Panel(PanelKind::Problems),
     ];
@@ -210,6 +217,7 @@ impl Action {
             Self::Panel(PanelKind::Project) => "Panel Project",
             Self::Panel(PanelKind::Catalog) => "Panel Catalog",
             Self::Panel(PanelKind::Stages) => "Panel Stages",
+            Self::Panel(PanelKind::Pins) => "Panel Pins",
             Self::Panel(PanelKind::Inspector) => "Panel Inspector",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
         }
@@ -240,6 +248,7 @@ impl Action {
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
             Self::Panel(PanelKind::Catalog) => icon::BOOKS,
             Self::Panel(PanelKind::Stages) => icon::STACK,
+            Self::Panel(PanelKind::Pins) => icon::CPU,
             Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
         }

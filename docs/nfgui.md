@@ -31,6 +31,7 @@ projects. The editor has one project open at a time.
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason below it: a graph cannot contain itself. The panel is a tab behind the panel Project at first |
 | Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
+| Panel Pins | [Pins](#pins) and DMA streams in use, and unused peripherals. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
 | Panel Problems | Diagnostics of the project, as in `nfutil check` |
@@ -83,6 +84,9 @@ dark there.
 | Add a graph to the project | `New graph` in the menu of the window or in the panel Project |
 | Add, move, rename, remove a stage | Buttons in the panel Stages |
 | Move blocks to another stage | `Stage` in the panel Inspector |
+| Give a hardware block other pins | Fields below its argument in the panel Inspector |
+| Find the block of a pin | Click on the pin in the panel Pins |
+| Remove an unused peripheral | Button in the panel Pins |
 | Connect | Drag from one port to another |
 | Move an end of a wire | Drag of the end to another port |
 | Disconnect | Drag of the end to an empty place |
@@ -261,6 +265,23 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
   unused peripheral can be chosen.
 - Without a hardware file, the argument has the peripherals of the board only, and the other
   fields are not available.
+
+The panel Pins has a line for each pin and DMA stream in use, in the order of their names,
+with the tag, the slot and the block:
+
+| Part | Content |
+| - | - |
+| Lines at the top | Conflicts: a pin or a DMA stream that two peripherals have, a peripheral that two blocks use, and an instance under two tags. The lines of these pins are red |
+| Unused peripherals | Nodes of the hardware file that no block uses, each with a button that removes it |
+| Pins, DMA streams | What is in use. `device` stands for a module in the files of the catalog. A click on another line opens the top graph, selects the block and brings it into view. The pins of the selected blocks are marked |
+| Without pins | Peripherals in use that need no pin, and those with an error in the hardware file |
+| Free pins | After a click on `Free pins`, the pins that nothing uses, with the instances of the chip that accept each one |
+
+The filter keeps the lines that have every word of it, in the name of the pin, the tag, the
+block or the instance: `tim3` with `Free pins` lists the free pins of this timer.
+
+After a click on a button that removes a peripheral, these buttons are dimmed until the
+pointer leaves the place of the click, since another peripheral is there now.
 
 The editor does not know every limit of the chip. Two channels of a timer share its
 frequency, and two pins with the same number on different ports share an external interrupt.

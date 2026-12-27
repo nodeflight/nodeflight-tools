@@ -512,6 +512,12 @@ impl Snapshot {
         self.peripheral_edit(command.into_iter().collect())
     }
 
+    /// Returns the batch that takes a peripheral out of the hardware file. A block that
+    /// uses it makes the command fail.
+    pub fn remove_peripheral(&self, tag: &Name) -> PeripheralEdit {
+        self.peripheral_edit(vec![Command::RemovePeripheral { name: tag.clone() }])
+    }
+
     fn peripheral_edit(&self, commands: Vec<Command>) -> PeripheralEdit {
         PeripheralEdit {
             commands,

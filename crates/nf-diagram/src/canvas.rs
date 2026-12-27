@@ -24,7 +24,7 @@ use egui_flowgraph::egui::{
     TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use egui_flowgraph::geom::{Hit, Point};
-use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, Viewport};
+use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
 use nf_app::Revisions;
 
 use crate::act::{ARRANGE, Act, Copied, Pasted, Subsystem};
@@ -62,6 +62,8 @@ pub struct Canvas {
     own: Option<Revisions>,
     /// Stage whose blocks have a frame.
     stage: Option<String>,
+    /// Item that the next frame brings into view.
+    sought: Option<ItemId>,
 }
 
 /// Paste from a menu. The text arrives as an input of a later frame.
@@ -152,6 +154,9 @@ impl Canvas {
     /// menu or field stays, and its edit names the earlier files.
     pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
         self.follow(picture);
+        if let Some(item) = self.sought.take() {
+            self.reveal(picture, &item, ui.available_size());
+        }
         let pasted = self.receive(ui, mode);
         let look = paint::Look {
             picture,
@@ -202,6 +207,31 @@ impl Canvas {
     /// Shows the whole graph.
     pub fn fit(&mut self) {
         self.state.viewport = Viewport::Fit;
+    }
+
+    /// Selects an item, and brings it into view with the next frame.
+    pub fn select(&mut self, item: ItemId) {
+        self.awaited = Vec::new();
+        self.state.selection = Selection::new([item.clone()], []);
+        self.sought = Some(item);
+    }
+
+    /// Moves the view to an item that a widget of the size `size` does not show as a whole.
+    fn reveal(&mut self, picture: &Picture, item: &ItemId, size: egui::Vec2) {
+        let Viewport::View(view) = self.state.viewport else {
+            // The whole graph is on the window.
+            return;
+        };
+        let Some(rect) = picture.block(item).map(|block| block.rect) else {
+            return;
+        };
+        let half = size / (2.0 * view.zoom());
+        let distance = rect.center() - view.center();
+        let is_shown = distance.x.abs() + rect.size().x / 2.0 <= half.x
+            && distance.y.abs() + rect.size().y / 2.0 <= half.y;
+        if !is_shown {
+            self.state.viewport = Viewport::View(View::new(rect.center(), view.zoom()));
+        }
     }
 
     /// Puts a frame around the blocks of a stage, in place of those of another one.

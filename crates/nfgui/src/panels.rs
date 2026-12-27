@@ -20,7 +20,7 @@ use eframe::egui::{self, Button, Color32, Frame, Margin, RichText, ScrollArea, U
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_core::diagnostic::Severity;
-use nf_diagram::{CanvasEvent, Picture};
+use nf_diagram::{CanvasEvent, ItemId, Picture};
 
 use crate::bars::keyed;
 use crate::catalog;
@@ -28,6 +28,7 @@ use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Question, ShownGraph};
 use crate::inspector::{Inspector, View};
+use crate::pins::{self, PinPanel};
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
 
@@ -43,6 +44,7 @@ pub struct Panels<'a> {
     pub search: &'a mut String,
     pub inspector: &'a mut Inspector,
     pub stages: &'a mut StagePanel,
+    pub pins: &'a mut PinPanel,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
@@ -109,12 +111,16 @@ impl Content for Panels<'_> {
         if kind == PanelKind::Stages {
             return stages(ui, document, self.tabs, self.stages, self.requests);
         }
+        if kind == PanelKind::Pins {
+            return pins(ui, document, self.tabs, self.pins, self.requests);
+        }
         ScrollArea::both()
             .auto_shrink(false)
             .show(ui, |ui| match kind {
                 PanelKind::Project => files(ui, document, self.tabs, self.requests),
                 PanelKind::Problems => problems(ui, document),
-                PanelKind::Catalog | PanelKind::Stages | PanelKind::Inspector => {}
+                PanelKind::Catalog | PanelKind::Stages | PanelKind::Pins | PanelKind::Inspector => {
+                }
             });
     }
 }
@@ -231,24 +237,52 @@ fn stages(
     panel: &mut StagePanel,
     requests: &mut Vec<Request>,
 ) {
-    let mut tab = tabs.active_mut();
-    let open = tab.as_ref().map(|tab| tab.graph().to_owned());
-    let open = open.and_then(|path| document.graph(&path));
-    let barrier = (!document.is_editable()).then_some("Read-only: the project has errors");
+    let selected = selected_at_top(document, tabs);
     let Some(project) = document.shown() else {
         ui.weak("The project has errors");
         return;
     };
-    let top = project.project().top().path();
-    let tab = tab.as_mut().filter(|tab| tab.graph() == top);
-    let selected = tab.zip(open);
-    let selected = selected.map(|(tab, open)| tab.canvas().selected_in(&open.picture));
     let view = stages::View {
         project,
-        barrier,
+        barrier: barrier(document),
         selected,
     };
     panel.show(ui, &view, requests);
+}
+
+/// Shows the pins of the project, and marks those of the selected blocks.
+fn pins(
+    ui: &mut Ui,
+    document: &mut Document,
+    tabs: &mut Tabs,
+    panel: &mut PinPanel,
+    requests: &mut Vec<Request>,
+) {
+    let selected = selected_at_top(document, tabs).unwrap_or_default();
+    let Some(project) = document.shown() else {
+        ui.weak("The project has errors");
+        return;
+    };
+    let view = pins::View {
+        project,
+        barrier: barrier(document),
+        selected,
+    };
+    panel.show(ui, &view, requests);
+}
+
+/// Returns the reason why the project cannot be changed, if there is one.
+fn barrier(document: &Document) -> Option<&'static str> {
+    (!document.is_editable()).then_some("Read-only: the project has errors")
+}
+
+/// Returns the selection of the active tab; `None` when it does not show the top graph.
+fn selected_at_top(document: &mut Document, tabs: &mut Tabs) -> Option<Vec<ItemId>> {
+    let tab = tabs.active_mut()?;
+    let open = document.graph(tab.graph())?;
+    let top = document.shown()?.project().top().path();
+    let is_top = tab.graph() == top;
+    is_top.then(|| tab.canvas().selected_in(&open.picture))
 }
 
 fn refusal(access: Access, graph: &str) -> String {

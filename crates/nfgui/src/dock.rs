@@ -32,6 +32,8 @@ pub enum PanelKind {
     Catalog,
     /// Stages of the netlist.
     Stages,
+    /// Pins and DMA streams in use.
+    Pins,
     /// Fields of the selection.
     Inspector,
     /// Diagnostics.
@@ -40,10 +42,11 @@ pub enum PanelKind {
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Project,
         Self::Catalog,
         Self::Stages,
+        Self::Pins,
         Self::Inspector,
         Self::Problems,
     ];
@@ -54,6 +57,7 @@ impl PanelKind {
             Self::Project => "Project",
             Self::Catalog => "Catalog",
             Self::Stages => "Stages",
+            Self::Pins => "Pins",
             Self::Inspector => "Inspector",
             Self::Problems => "Problems",
         }
@@ -61,7 +65,12 @@ impl PanelKind {
 }
 
 /// Panels of the group at the left of the window.
-const LEFT: [PanelKind; 3] = [PanelKind::Project, PanelKind::Catalog, PanelKind::Stages];
+const LEFT: [PanelKind; 4] = [
+    PanelKind::Project,
+    PanelKind::Catalog,
+    PanelKind::Stages,
+    PanelKind::Pins,
+];
 
 /// Content of the window beside its bars.
 pub trait Content {
@@ -130,8 +139,8 @@ impl Dock {
         }
     }
 
-    /// Adds a panel at its place in the default arrangement: the files, the catalog and
-    /// the stages as tabs at the left of the window, the diagnostics below the graphs, the
+    /// Adds a panel at its place in the default arrangement: the files, the catalog,
+    /// the stages and the pins as tabs at the left of the window, the diagnostics below the graphs, the
     /// inspector at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
@@ -174,11 +183,12 @@ impl Dock {
     fn place(&mut self, kind: PanelKind, group: TileId) {
         let tiles = &mut self.tree.tiles;
         match kind {
-            PanelKind::Project | PanelKind::Catalog | PanelKind::Stages => {
+            PanelKind::Project | PanelKind::Catalog | PanelKind::Stages | PanelKind::Pins => {
                 let Some(root) = self.tree.root else {
                     return;
                 };
-                let split = Linear::new_binary(LinearDir::Horizontal, [group, root], 0.2);
+                // The four tabs fit in a window that is 1200 wide.
+                let split = Linear::new_binary(LinearDir::Horizontal, [group, root], 0.24);
                 self.tree.root = Some(tiles.insert_container(split));
             }
             PanelKind::Problems => {
@@ -345,17 +355,18 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Catalog Stages Vertical(graphs Problems) Inspector)";
+    const DEFAULT: &str =
+        "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems) Inspector)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
         for order in [
-            [0, 1, 2, 3, 4],
-            [4, 3, 2, 1, 0],
-            [1, 2, 0, 3, 4],
-            [2, 0, 3, 1, 4],
-            [3, 2, 4, 0, 1],
+            [0, 1, 2, 3, 4, 5],
+            [5, 4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 4, 5],
+            [3, 0, 4, 1, 5, 2],
+            [4, 2, 5, 0, 3, 1],
         ] {
             let mut dock = Dock::default();
             for index in order {

@@ -188,3 +188,115 @@ fn a_choice_from_an_outdated_list_is_refused() {
     editor.save();
     assert!(place.read(HARDWARE).contains("pwm1 instance=tim3_ch4\n"));
 }
+
+/// Opens the panel, which is behind another tab.
+fn open_with_panel(place: &Place) -> Editor {
+    let mut editor = open(place);
+    editor.click("Pins");
+    editor.settle();
+    editor
+}
+
+#[test]
+fn a_click_on_a_pin_selects_its_block() {
+    let place = place(|_| {});
+    let mut editor = open_with_panel(&place);
+    editor.press("pin_b00, pwm2 pin, servo_2");
+    editor.settle();
+    assert_eq!(editor.value("Argument pwm_out"), "pwm2");
+    // The panel leads to the top graph from everywhere.
+    editor.double_click("gen");
+    assert!(!editor.has("servo_1"));
+    editor.press("pin_a00, pwm1 pin, servo_1");
+    editor.settle();
+    assert_eq!(editor.value("Argument pwm_out"), "pwm1");
+}
+
+#[test]
+fn pins_have_the_order_of_their_numbers_and_a_filter() {
+    let place = place(|files| {
+        projects::edit(
+            files,
+            HARDWARE,
+            "gpio_d04 pin=pin_d04",
+            "gpio_a10 pin=pin_a10",
+        );
+        projects::edit(
+            files,
+            HARDWARE,
+            "gpio_c00 pin=pin_c00",
+            "gpio_a02 pin=pin_a02",
+        );
+    });
+    let mut editor = open_with_panel(&place);
+    let top = |editor: &Editor, name: &str| editor.harness.get_by_label(name).rect().top();
+    let two = top(&editor, "pin_a02, motion_int pin, motion");
+    assert!(two < top(&editor, "pin_a10, motion_cs pin, motion"));
+    assert!(editor.has("pin_d02, sdcard_cs pin, device"));
+    editor.type_into("Filter pins", "a10");
+    assert!(editor.has("pin_a10, motion_cs pin, motion"));
+    assert!(!editor.has("pin_a02, motion_int pin, motion"));
+    editor.type_into("Filter pins", "a05");
+    assert!(!editor.has("Free pin_a05"));
+    editor.click("Free pins");
+    assert!(editor.has("Free pin_a05"));
+}
+
+#[test]
+fn a_conflict_is_in_the_panel_until_it_is_repaired() {
+    let place = place(|_| {});
+    let mut editor = open_with_panel(&place);
+    assert!(!editor.has_part("conflict"));
+    editor.apply(
+        r#"[{"op": "change_peripheral", "name": "pwm1", "instance": "tim3_ch3", "slot": {"pin": "pin_b00"}}]"#,
+    );
+    editor.settle();
+    assert!(editor.has_part("1 conflict: pin_b00"));
+    assert!(editor.has_part("tim3_ch3 is in pwm1 and pwm2"));
+    editor.press("pin_b00, pwm1 pin, servo_1");
+    editor.settle();
+    choose(&mut editor, "Instance of pwm_out", "tim3_ch4");
+    assert!(!editor.has_part("1 conflict") && !editor.has_part("is in pwm1"));
+}
+
+/// A second click at the same place does not remove what has moved there.
+#[test]
+fn a_repeated_click_removes_one_peripheral() {
+    let place = place(|files| {
+        let more = "peripheral aa instance=gpio_a03 pin=pin_a03
+peripheral ab instance=gpio_a04 pin=pin_a04
+peripheral motion_cs";
+        projects::edit(files, HARDWARE, "peripheral motion_cs", more);
+    });
+    let mut editor = open_with_panel(&place);
+    editor.reveal("Remove peripheral aa");
+    let position = editor.center("Remove peripheral aa");
+    editor.click_at(position);
+    editor.click_at(position);
+    assert!(!editor.has("Unused aa") && editor.has("Unused ab"));
+    assert!(!editor.is_enabled("Remove peripheral ab"));
+    editor.pointer(position - eframe::egui::vec2(100.0, 0.0));
+    editor.settle();
+    editor.push("Remove peripheral ab");
+    editor.save();
+    let text = place.read(HARDWARE);
+    assert!(!text.contains("aa") && !text.contains("ab ") && text.contains("motion_cs"));
+}
+
+/// A press belongs to the project that the user saw.
+#[test]
+fn a_peripheral_that_gets_a_block_during_the_press_stays() {
+    let place = place(|files| {
+        let more = "peripheral aa instance=tim3_ch4\nperipheral motion_cs";
+        projects::edit(files, HARDWARE, "peripheral motion_cs", more);
+    });
+    let mut editor = open_with_panel(&place);
+    editor.reveal("Remove peripheral aa");
+    let position = editor.center("Remove peripheral aa");
+    editor.pointer(position);
+    editor.button(position, true, Modifiers::NONE);
+    editor.apply(r#"[{"op": "change_peripheral", "name": "aa", "instance": "tim4_ch1"}]"#);
+    editor.button(position, false, Modifiers::NONE);
+    editor.settle();
+    assert!(editor.has_part("[conflict error]") && editor.has("Unused aa"));
+}
