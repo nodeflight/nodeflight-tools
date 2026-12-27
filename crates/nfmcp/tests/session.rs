@@ -168,6 +168,73 @@ fn a_client_edits_the_project() {
     assert_eq!(client.close(), (Some(0), String::new()));
 }
 
+#[test]
+fn a_client_edits_the_stages() {
+    let project = Project::new("stages", EDIT);
+    let before = project.tree();
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let add = json!([{"op": "add_stage", "name": "view", "blocks": ["filt"]}]);
+    // The names of the blocks depend on the top graph.
+    let mut partial = revision.clone();
+    let files = partial.as_object_mut().expect("revisions are a map");
+    files.remove(GRAPH).expect("top graph has a revision");
+    assert_eq!(
+        client.apply(&add, &partial),
+        Err(format!("[edit error]: Missing revision of {GRAPH}"))
+    );
+    let added = client.apply(&add, &revision).expect("stage is new");
+    assert_eq!(added["changed"], json!([NAME]));
+    let with_stage = project.tree();
+    let stages = client.ask("get_project", &json!({}))["output"]["stage"].clone();
+    let names: Vec<&str> = stages
+        .as_array()
+        .expect("stages are a list")
+        .iter()
+        .filter_map(|stage| stage["name"].as_str())
+        .collect();
+    assert_eq!(names, ["bench_lib", "view"]);
+    assert_eq!(stages[1]["include"], json!(["filt"]));
+    let compiled = project.compile();
+    assert!(compiled.files.iter().any(|file| file.name == "view.nfnet"));
+
+    let remove = |choice: Value| {
+        let mut command = json!({"op": "remove_stage", "name": "view"});
+        let fields = command.as_object_mut().expect("command is a map");
+        fields.extend(choice.as_object().expect("choice is a map").clone());
+        json!([command])
+    };
+    for (choice, expected) in [
+        (json!({}), "Missing target for blocks of stage view"),
+        (
+            json!({"delete": []}),
+            "Missing block filt in delete, in stage view",
+        ),
+    ] {
+        assert_eq!(
+            client.apply(&remove(choice), &added["revision"]),
+            Err(format!("[edit error]: {expected}"))
+        );
+        assert_eq!(project.tree(), with_stage);
+    }
+    let undo = |step: &Value| json!({"step": step["step"]});
+    let deleted = client
+        .apply(&remove(json!({"delete": ["filt"]})), &added["revision"])
+        .expect("list is complete");
+    assert!(!project.read(GRAPH).contains("block filt "));
+    client.ask("undo", &undo(&deleted));
+    assert_eq!(project.tree(), with_stage);
+    let merged = client
+        .apply(&remove(json!({"into": "bench_lib"})), &added["revision"])
+        .expect("stage exists");
+    assert!(!project.read(NAME).contains("view"));
+    assert!(project.read(GRAPH).contains("block filt "));
+    client.ask("undo", &undo(&merged));
+    client.ask("undo", &undo(&added));
+    assert_eq!(project.tree(), before);
+    assert_eq!(client.close(), (Some(0), String::new()));
+}
+
 /// The level of each file, and the consent of the user, apply on their own.
 #[test]
 fn an_edit_beyond_the_access_changes_nothing() {
