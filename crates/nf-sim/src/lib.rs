@@ -19,6 +19,8 @@
 mod clock;
 mod image;
 mod playback;
+#[cfg(unix)]
+mod process;
 mod signal;
 mod stimulus;
 mod value;
@@ -26,6 +28,8 @@ mod value;
 pub use clock::Clock;
 pub use image::{Image, ImageError};
 pub use playback::{Playback, PlaybackError};
+#[cfg(unix)]
+pub use process::{Batch, Captured, End, MAX_CAPTURED_BYTES, Report, RunError, Running};
 pub use signal::{Chirp, Signal, Swing, Window};
 pub use stimulus::Stimulus;
 pub use value::{Frequency, Level, SimulatedTime, Time, ValueError};

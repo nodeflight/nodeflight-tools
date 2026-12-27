@@ -12,6 +12,4 @@ workspace = true
 [dependencies]
 nf-core.workspace = true
 nf-record.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true

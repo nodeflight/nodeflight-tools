@@ -1,0 +1,94 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Stand-in for the native firmware. The boot file of its image has the word
+//! `act:` and what the program does.
+
+use std::io::{self, Write};
+use std::process::{Command, exit};
+use std::time::Duration;
+use std::{env, fs, thread};
+
+fn main() {
+    if env::args().nth(1).as_deref() == Some("sleep") {
+        thread::sleep(Duration::from_secs(3));
+        return;
+    }
+    let image = env::var("NODEFLIGHT_L1CONF").expect("image is named");
+    let image = fs::read(image).expect("image is readable");
+    let output = env::var("NODEFLIGHT_SIM_OUT").expect("output is named");
+    let text = String::from_utf8_lossy(&image);
+    let (_, act) = text.split_once("act:").expect("image has an act");
+    let act = act.split(|c: char| !c.is_ascii_lowercase()).next();
+    let write = |name: &str| fs::write(format!("{output}/{name}"), name).expect("file is written");
+    match act.expect("act has a name") {
+        "finish" => {
+            let mut variables: Vec<_> = env::vars().collect();
+            variables.sort();
+            for (name, value) in variables {
+                println!("{name}={value}");
+            }
+            println!("{}", env::args().count());
+            let inputs = env::var("NODEFLIGHT_SIM_IN").expect("input is named");
+            let mut inputs: Vec<_> = fs::read_dir(inputs)
+                .expect("input is a directory")
+                .map(|entry| entry.expect("entry").path())
+                .collect();
+            inputs.sort();
+            for path in inputs {
+                println!("{}", path.display());
+                let target = path.file_name().expect("file has a name");
+                fs::copy(&path, format!("{output}/{}", target.display())).expect("file is copied");
+            }
+            write("notes.txt");
+        }
+        "fail" => {
+            write("part.nfrec");
+            eprintln!("warning\n[load error]: Stop at /int/boot.nfnet:0\n");
+            exit(1);
+        }
+        "silent" => exit(7),
+        "hang" => {
+            write("part.nfrec");
+            println!("started");
+            thread::sleep(Duration::from_secs(600));
+        }
+        "crash" => std::process::abort(),
+        // More than a pipe holds on both outputs, in turn.
+        "flood" => {
+            let line = [b'x'; 1023];
+            for _ in 0..20_000 {
+                for output in [&mut io::stdout() as &mut dyn Write, &mut io::stderr()] {
+                    output.write_all(&line).expect("output is open");
+                    output.write_all(b"\n").expect("output is open");
+                }
+            }
+            println!("end of log");
+            eprintln!("[io error]: End of flood");
+            exit(1);
+        }
+        // A process that keeps the outputs open.
+        "leave" => {
+            let program = env::current_exe().expect("program has a path");
+            println!("left");
+            Command::new(program)
+                .arg("sleep")
+                .spawn()
+                .expect("program starts");
+        }
+        act => panic!("unknown act {act}"),
+    }
+}
