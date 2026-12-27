@@ -544,6 +544,41 @@ fn stripes_follow_the_theme() {
     }
 }
 
+/// The widget places the port names, in its own font and larger than in the export.
+#[test]
+fn port_names_keep_clear_of_the_texts_of_a_low_block() {
+    let nodes = r#"schedule a
+block blk module=wait {
+    at 0 0
+    arg s=a
+    input t from="blk.t" side=bottom
+}
+"#;
+    let test = Test::new(nodes);
+    let shapes = test.0.output().shapes.iter();
+    let texts = shapes.filter_map(|shape| match &shape.shape {
+        Shape::Text(text) => Some((text.galley.text(), text.visual_bounding_rect())),
+        _ => None,
+    });
+    let texts: Vec<_> = texts.collect();
+    let find = |name: &str| -> Vec<_> {
+        let texts = texts.iter().filter(|(text, _)| *text == name);
+        texts.map(|(_, place)| *place).collect()
+    };
+    let ports = find("t");
+    assert!(!ports.is_empty(), "{texts:?}");
+    for name in ["blk", "wait"] {
+        let places = find(name);
+        assert_eq!(places.len(), 1, "{texts:?}");
+        for port in &ports {
+            assert!(
+                !places[0].expand(2.0).intersects(*port),
+                "{name}: {texts:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_legend_names_the_schedules() {
     let test = Test::new(TEXT);

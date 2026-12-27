@@ -263,7 +263,17 @@ fn space(block: &BlockOf<'_, GraphDiagram<'_>>, outline: f32, least: f32) -> Opt
             continue;
         }
         let band = Rect::from_corners(a, b);
-        let Some((from, to)) = largest_gap(band, is_level, &names) else {
+        // Distance from the left or top edge.
+        let along = |point: Point| {
+            if is_level {
+                point.x - a.x
+            } else {
+                point.y - a.y
+            }
+        };
+        let taken = names.iter().filter(|name| name.overlaps(&band));
+        let taken = taken.map(|name| (along(name.min()), along(name.max())));
+        let Some((from, to)) = largest_gap(along(b), taken.collect()) else {
             continue;
         };
         let rect = part(band, is_level, from, to);
@@ -278,29 +288,16 @@ fn space(block: &BlockOf<'_, GraphDiagram<'_>>, outline: f32, least: f32) -> Opt
     best.map(|(rect, is_level, _)| (rect, is_level))
 }
 
-/// Returns the largest part of `band` that no name meets, by the distances of
-/// its ends from the left or top edge.
-fn largest_gap(band: Rect, is_level: bool, names: &[Rect]) -> Option<(f32, f32)> {
-    let along = |point: Point| {
-        if is_level {
-            point.x - band.min().x
-        } else {
-            point.y - band.min().y
-        }
-    };
-    let names = names.iter().filter(|name| name.overlaps(&band));
-    let mut taken: Vec<_> = names
-        .map(|name| (along(name.min()), along(name.max())))
-        .collect();
+/// Returns the largest part of the range from 0 to `end` that is in none of the
+/// ranges `taken`, the first one of equal parts.
+pub(crate) fn largest_gap(end: f32, mut taken: Vec<(f32, f32)>) -> Option<(f32, f32)> {
     taken.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    let end = along(band.max());
     let mut start = 0.0;
     let mut gaps = Vec::new();
     for (from, to) in taken.into_iter().chain([(end, end)]) {
-        gaps.push((start, from));
+        gaps.push((start, from.min(end)));
         start = to.max(start);
     }
     let gaps = gaps.into_iter().filter(|(from, to)| from < to);
-    // The first one of equal gaps.
     gaps.reduce(|a, b| if b.1 - b.0 > a.1 - a.0 { b } else { a })
 }

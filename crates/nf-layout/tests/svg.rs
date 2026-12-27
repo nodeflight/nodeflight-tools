@@ -228,7 +228,7 @@ fn texts_keep_clear_of_port_names_that_shrink() {
         (0..4).map(input).collect()
     };
     let (top, bottom) = (names("top"), names("bottom"));
-    let nodes = format!("block b module=gain5 {{ at 0 0; size 160 90; {top}{bottom}}}");
+    let nodes = format!("block b module=gain5 {{ at 0 0; size 200 90; {top}{bottom}}}");
     let svg = draw(&world, &graph(&nodes));
     let shrunken = svg.lines().filter(|line| line.contains("rotate(-90"));
     let shrunken = shrunken.filter(|line| !line.contains("font-size=\"9\""));

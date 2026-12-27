@@ -22,6 +22,10 @@ use egui_flowgraph_geom::{Point, Rect, TextAlign, TextDirection, TextPlace, esca
 pub(crate) const FONT: f32 = 12.0;
 /// Height of port names and of the other texts in and at a block.
 pub(crate) const SMALL_FONT: f32 = FONT * 0.75;
+/// Height of port names in the widget, which has the factor in no public item.
+pub(crate) const WIDGET_PORT_FONT: f32 = FONT * 0.85;
+/// Distance of the baseline from half the height, relative to the height.
+pub(crate) const BASELINE: f32 = 0.35;
 /// Distance of two lines, relative to the height of the text.
 const LINE: f32 = 1.2;
 
@@ -93,7 +97,7 @@ impl Text {
             r#"<text x="{}" y="{}" font-size="{}" text-anchor="{anchor}"{attributes}>{}</text>"#,
             number(self.position.x),
             // Renderers differ in their support of `dominant-baseline`.
-            number(self.position.y + self.size * 0.35),
+            number(self.position.y + self.size * BASELINE),
             number(self.size),
             escape_xml(&self.text),
         )

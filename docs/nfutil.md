@@ -695,6 +695,8 @@ graph.
 | Wire without `via` | Routed around the blocks |
 | Wires of one output | Share their first part and split at a dot |
 
+- The lines of a block keep a distance to each other and to the names of the ports.
+  In a block that is too low for this, the name and the module are in one row.
 - Lines that do not fit into a block are beside it, on the first side without
   ports of bottom, top, right and left.
 - Names of ports at the top or bottom are upright where they would overlap.

@@ -26,13 +26,21 @@ use nf_core::model::{Block, BlockKind, Named, Source};
 use crate::annotations::{Annotations, Mark, MarkKind};
 use crate::diagram::{GraphDiagram, Item, Node, note_lines};
 use crate::shape::Interface;
-use crate::stripe::{ScheduleStyle, StripePart, stripe};
-use crate::text::{FONT, Line, SMALL_FONT, Text};
+use crate::stripe::{ScheduleStyle, StripePart, largest_gap, stripe};
+use crate::text::{BASELINE, FONT, Line, SMALL_FONT, Text, WIDGET_PORT_FONT};
 
 /// Distance between a block and the texts beside it.
 pub(crate) const GAP: f32 = 4.0;
 /// Length of the arrowhead at an input, with a gap to what follows it.
 const ARROW: f32 = 10.0;
+/// Least distance across and down between a text in a block and another one. Texts of
+/// the same size read as one when they are as close as two words or two lines.
+const CLEARANCE: Vec2 = Vec2::new(4.0, 3.0);
+/// Least distance across and down between a text in a block and the edges. Less
+/// across, where blocks that face up or down have little space.
+const INSET: Vec2 = Vec2::new(1.0, 2.5);
+/// Distance between the name of a block and what it instantiates in one row.
+const ROW_GAP: f32 = 6.0;
 /// Distance between two marks of a wire.
 const MARK_GAP: f32 = 2.0;
 
@@ -270,8 +278,14 @@ fn texts<'a>(
     let rect = block.rect;
     match node.item {
         Item::Note(note) => {
-            let lines = stack(note_lines(note), rect.min(), TextAlign::Start);
-            (lines, Vec::new())
+            let mut top = rect.min().y;
+            let lines = note_lines(note).into_iter().map(|line| {
+                let height = line.height();
+                let position = Point::new(rect.min().x, top + height / 2.0);
+                top += height;
+                line.at(position, TextAlign::Start)
+            });
+            (lines.collect(), Vec::new())
         }
         Item::Inport => port_texts(rect, &block.name, Side::Left),
         Item::Outport => port_texts(rect, &block.name, Side::Right),
@@ -328,74 +342,143 @@ fn lines(block: &Block) -> Vec<Line> {
     lines
 }
 
-/// Places lines in a block: in the middle of the block, else in the middle, at
-/// the top or at the bottom of the space that the stripe leaves. `None` when
-/// each place meets an edge, a port name or the stripe.
+/// Places lines in a block: below each other, else with the first two in one row.
+/// They are around the middle of the block, else around the middle of the space
+/// that the stripe, or the stripe and the port names, leave across. `None` when
+/// every way meets an edge, a port name or the stripe.
 fn stack_inside(
     block: &BlockOf<'_, GraphDiagram<'_>>,
     stripe: &[StripePart<'_>],
     lines: &[Line],
 ) -> Option<Vec<Text>> {
-    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
-        return Some(Vec::new());
-    };
-    let height: f32 = lines.iter().map(Line::height).sum();
-    let (inner, center) = (block.rect.expanded(-1.0), block.rect.center());
-    // The export draws the port names at these places.
-    let names = svg_port_names(block, FONT);
-    let names = names.iter().map(|name| name.place.rect());
-    let taken: Vec<Rect> = names.chain(stripe.iter().map(|part| part.rect)).collect();
-    let is_free = |text: &Text| {
-        let place = text.rect();
-        // Places that touch are free, whatever their coordinates round to.
-        let place = place.expanded(-0.01);
-        inner.contains_rect(&place) && !taken.iter().any(|taken| taken.overlaps(&place))
-    };
-    let (mut start, mut end) = (inner.min().y, inner.max().y);
-    if let Some(part) = stripe.first() {
-        let (min, max) = (part.rect.min(), part.rect.max());
-        // A stripe at the left or right leaves the whole height.
-        if max.x - min.x > max.y - min.y {
-            if max.y < center.y {
-                start = max.y;
-            } else {
-                end = min.y;
-            }
-        }
-    }
-    // The space of the first line above and of the last line below its text.
-    let above = (first.height() - first.size) / 2.0;
-    let below = (last.height() - last.size) / 2.0;
-    let (start, end) = (start - above, end + below);
-    let tops = [
-        center.y - height / 2.0,
-        (start + end - height) / 2.0,
-        start,
-        end - height,
-    ];
-    let mut stacks = tops
+    let inner = Rect::from_corners(block.rect.min() + INSET, block.rect.max() + INSET * -1.0);
+    let names = port_name_areas(block);
+    let stripe: Vec<(Side, Rect)> = stripe
+        .iter()
+        .map(|part| (nearest_side(inner, part.rect), part.rect))
+        .collect();
+    let taken: Vec<(Side, Rect)> = stripe.iter().chain(&names).copied().collect();
+    let centers = [&[][..], &stripe, &taken].map(|areas| {
+        let start = areas.iter().filter(|(side, _)| *side == Side::Left);
+        let start = start.map(|(_, area)| area.max().x);
+        let end = areas.iter().filter(|(side, _)| *side == Side::Right);
+        let end = end.map(|(_, area)| area.min().x);
+        let (min, max) = (inner.min().x, inner.max().x);
+        Point::new(
+            (start.fold(min, f32::max) + end.fold(max, f32::min)) / 2.0,
+            inner.min().y,
+        )
+    });
+    let taken: Vec<Rect> = taken.into_iter().map(|(_, area)| area).collect();
+    let stacked = centers.map(|start| stack(lines.to_vec(), start, TextAlign::Middle));
+    let with_header = centers.into_iter();
+    let with_header = with_header.filter_map(|start| stack_with_header(lines, start));
+    stacked
         .into_iter()
-        .map(|top| stack(lines.to_vec(), Point::new(center.x, top), TextAlign::Middle));
-    stacks.find(|texts| texts.iter().all(is_free))
+        .chain(with_header)
+        .find_map(|mut texts| {
+            let distance = free_distance(&texts, inner, &taken)?;
+            for text in &mut texts {
+                text.position.y += distance;
+            }
+            Some(texts)
+        })
+}
+
+/// Returns the side of `rect` that the longer side of a stripe is along.
+fn nearest_side(rect: Rect, stripe: Rect) -> Side {
+    let (size, offset) = (stripe.size(), stripe.center() - rect.center());
+    match size.x > size.y {
+        true if offset.y < 0.0 => Side::Top,
+        true => Side::Bottom,
+        false if offset.x < 0.0 => Side::Left,
+        false => Side::Right,
+    }
+}
+
+/// Returns the areas that other texts keep clear of the port names of a block, with
+/// the sides of the ports, in the export and in the widget, which draws the names
+/// higher.
+fn port_name_areas(block: &BlockOf<'_, GraphDiagram<'_>>) -> Vec<(Side, Rect)> {
+    // The font of the widget is narrower than the estimate, so that its names are
+    // about as wide as those of the export.
+    let width = |text: &str| Line::new(text, SMALL_FONT).width() / WIDGET_PORT_FONT;
+    let export = svg_port_names(block, FONT);
+    let widget = block.place_port_names(WIDGET_PORT_FONT, width);
+    let names = export.iter().chain(&widget).map(|name| {
+        let area = name.place.rect();
+        let area = Rect::from_corners(area.min() + CLEARANCE * -1.0, area.max() + CLEARANCE);
+        (block.orientation.canvas_side(name.port.side), area)
+    });
+    names.collect()
+}
+
+/// Returns how far down texts at the top of `inner` move to be clear of the areas
+/// `taken`: to the middle of `inner`, else to the middle of the largest free range.
+/// `None` when they have no place.
+fn free_distance(texts: &[Text], inner: Rect, taken: &[Rect]) -> Option<f32> {
+    let texts: Vec<Rect> = texts.iter().map(Text::rect).collect();
+    let (left, right) = (inner.min().x, inner.max().x);
+    if texts.iter().any(|t| t.min().x < left || t.max().x > right) {
+        return None;
+    }
+    let bottom = texts.iter().map(|text| text.max().y);
+    let room = inner.max().y - bottom.fold(inner.min().y, f32::max);
+    if room < 0.0 {
+        return None;
+    }
+    // Every pair of a text and an area side by side excludes a range of distances.
+    let excluded = texts.iter().flat_map(|text| {
+        let areas = taken.iter();
+        let areas = areas.filter(|a| a.min().x < text.max().x && text.min().x < a.max().x);
+        areas.map(|a| (a.min().y - text.max().y, a.max().y - text.min().y))
+    });
+    let excluded: Vec<(f32, f32)> = excluded.collect();
+    let middle = room / 2.0;
+    if !excluded.iter().any(|(a, b)| *a < middle && middle < *b) {
+        return Some(middle);
+    }
+    let (from, to) = largest_gap(room, excluded)?;
+    Some((from + to) / 2.0)
 }
 
 /// Places lines below each other, from `start` down.
 fn stack(lines: Vec<Line>, start: Point, align: TextAlign) -> Vec<Text> {
     let mut top = start.y;
     let texts = lines.into_iter().map(|line| {
-        let height = line.height();
-        let position = Point::new(start.x, top + height / 2.0);
-        top += height;
+        let position = Point::new(start.x, top + line.size / 2.0);
+        top += line.size + CLEARANCE.y;
         line.at(position, align)
     });
     texts.collect()
+}
+
+/// Places the first two lines in one row and the others below it, all around the
+/// middle `start.x`. `None` for less than two lines.
+fn stack_with_header(lines: &[Line], start: Point) -> Option<Vec<Text>> {
+    let [name, kind, others @ ..] = lines else {
+        return None;
+    };
+    // The texts face each other at the gap, so it is the same for every font.
+    let end = start.x + (name.width() - ROW_GAP - kind.width()) / 2.0;
+    let center = start.y + name.size / 2.0;
+    let base = center + (name.size - kind.size) * BASELINE;
+    let mut texts = vec![
+        name.clone().at(Point::new(end, center), TextAlign::End),
+        kind.clone()
+            .at(Point::new(end + ROW_GAP, base), TextAlign::Start),
+    ];
+    let below = Point::new(start.x, start.y + name.size + CLEARANCE.y);
+    texts.extend(stack(others.to_vec(), below, TextAlign::Middle));
+    Some(texts)
 }
 
 /// Places lines at the first side of a block without ports, in the order
 /// bottom, top, right, left. With ports on every side, they are below the block.
 fn stack_beside(block: &BlockOf<'_, GraphDiagram<'_>>, lines: Vec<Line>) -> Vec<Text> {
     let (min, max, center) = (block.rect.min(), block.rect.max(), block.rect.center());
-    let height: f32 = lines.iter().map(Line::height).sum();
+    let pitches = lines.iter().map(|line| line.size + CLEARANCE.y);
+    let height = pitches.sum::<f32>() - CLEARANCE.y;
     let mut sides = [Side::Bottom, Side::Top, Side::Right, Side::Left].into_iter();
     let (start, align) = match sides.find(|side| !block.has_port_on(*side)) {
         Some(Side::Bottom) => (Point::new(center.x, max.y + GAP), TextAlign::Middle),
