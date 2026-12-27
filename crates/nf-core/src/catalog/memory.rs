@@ -21,7 +21,7 @@
 use nf_kdl::{Node, Span};
 
 use super::family::MemoryKind;
-use crate::reader::{HARDWARE, Reader, integer};
+use crate::reader::{HARDWARE, Reader, integer, property};
 
 /// First address after the address space.
 const END: u64 = 1 << 32;
@@ -91,10 +91,10 @@ fn check_regions(reader: &mut Reader<'_>, regions: &mut [Region]) {
     }
 }
 
-/// Reads a `flash` node: the region of the program and, in the last sector,
-/// the one of the files of `/int`.
+/// Reads a `flash` node: the region of the program and, in the sectors at the
+/// end, the one of the files of `/int`.
 fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<[Region; 2]> {
-    const PROPERTIES: [&str; 3] = ["origin", "size", "sectors"];
+    const PROPERTIES: [&str; 4] = ["origin", "size", "sectors", "l1conf"];
     reader.arguments::<0>(node);
     reader.properties(node, &PROPERTIES);
     reader.children(node, &[]);
@@ -104,13 +104,37 @@ fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<[Region; 2]> {
     let sectors = value
         .as_ref()
         .and_then(|value| reader.parse("sectors", value, |value| parse_sectors(&value.as_text()?)));
-    let (start, size, (total, last)) = (start?, size?, sectors?);
+    // Outer `None`: invalid value. Inner `None`: property absent.
+    let l1conf = match property(node, "l1conf") {
+        Some(value) => reader
+            .parse("size", &value, |value| parse_size(&value.as_text()?))
+            .map(|size| Some((size, value.span))),
+        None => Some(None),
+    };
+    let (start, size, sectors, l1conf) = (start?, size?, sectors?, l1conf?);
+    let total = sectors.total();
     if total != size {
         let headline = format!("Invalid sectors, {total} bytes in all, expected {size}");
         reader.error(value?.span, HARDWARE, headline);
         return None;
     }
-    let split = start + (total - last);
+    let disk = match l1conf {
+        None => sectors.last(),
+        Some((disk, span)) => {
+            let expected = match sectors.tail(disk) {
+                Tail::Sectors => None,
+                Tail::All => Some("at least one sector left for program"),
+                Tail::Partial => Some("whole sectors at end of flash"),
+            };
+            if let Some(expected) = expected {
+                let headline = format!("Invalid l1conf, {disk} bytes, expected {expected}");
+                reader.error(span, HARDWARE, headline);
+                return None;
+            }
+            disk
+        }
+    };
+    let split = start + (total - disk);
     let region = |name: &str, start, end| Region {
         name: name.to_owned(),
         start,
@@ -119,7 +143,7 @@ fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<[Region; 2]> {
     };
     Some([
         region("FLASH_APP", start, split),
-        region("FLASH_L1CONF", split, split + last),
+        region("FLASH_L1CONF", split, split + disk),
     ])
 }
 
@@ -172,28 +196,88 @@ fn parse_size(text: &str) -> Option<u64> {
         .filter(|size| (1..=END).contains(size))
 }
 
-/// Parses `<size>[*<count>] ...`, at least two sectors. Returns the size of
-/// all and the one of the last.
-fn parse_sectors(text: &str) -> Option<(u64, u64)> {
+/// Sectors of a flash in address order, as runs of one size. A count can be
+/// billions, so the runs are not expanded.
+#[derive(Debug, PartialEq, Eq)]
+struct Sectors(Vec<Run>);
+
+/// `count` sectors of `size` bytes, neither zero.
+#[derive(Debug, PartialEq, Eq)]
+struct Run {
+    size: u64,
+    count: u64,
+}
+
+impl Run {
+    /// Returns the size of all sectors of the run, at most [`END`].
+    fn bytes(&self) -> u64 {
+        self.size * self.count
+    }
+}
+
+/// Relation of a size at the end of a flash to its sectors.
+#[derive(Debug, PartialEq, Eq)]
+enum Tail {
+    /// Whole sectors, not all of them.
+    Sectors,
+    /// Every sector.
+    All,
+    /// No whole number of sectors.
+    Partial,
+}
+
+impl Sectors {
+    fn total(&self) -> u64 {
+        self.0.iter().map(Run::bytes).sum()
+    }
+
+    /// Returns the size of the last sector.
+    fn last(&self) -> u64 {
+        self.0.last().map_or(0, |run| run.size)
+    }
+
+    fn tail(&self, size: u64) -> Tail {
+        let mut rest = size;
+        for (index, run) in self.0.iter().enumerate().rev() {
+            if rest < run.bytes() {
+                return if rest.is_multiple_of(run.size) {
+                    Tail::Sectors
+                } else {
+                    Tail::Partial
+                };
+            }
+            rest -= run.bytes();
+            if rest == 0 {
+                return if index == 0 { Tail::All } else { Tail::Sectors };
+            }
+        }
+        // Larger than the flash.
+        Tail::Partial
+    }
+}
+
+/// Parses `<size>[*<count>] ...`, at least two sectors, at most [`END`] bytes
+/// in all.
+fn parse_sectors(text: &str) -> Option<Sectors> {
     let mut total: u64 = 0;
-    let mut sectors: u64 = 0;
-    let mut last = 0;
+    let mut runs = Vec::new();
     for item in text.split_ascii_whitespace() {
         let (size, count) = match item.split_once('*') {
             Some((size, count)) if !count.starts_with(['0', '+']) => (size, count.parse().ok()?),
             Some(_) => return None,
             None => (item, 1),
         };
-        last = parse_size(size)?;
-        total = total.checked_add(last.checked_mul(count)?)?;
-        sectors = sectors.checked_add(count)?;
+        let size = parse_size(size)?;
+        total = total.checked_add(size.checked_mul(count)?)?;
+        runs.push(Run { size, count });
     }
-    (sectors >= 2 && total <= END).then_some((total, last))
+    let is_single = matches!(runs[..], [] | [Run { count: 1, .. }]);
+    (!is_single && total <= END).then_some(Sectors(runs))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_sectors, parse_size};
+    use super::{Tail, parse_sectors, parse_size};
 
     #[test]
     fn sizes_have_units() {
@@ -216,8 +300,8 @@ mod tests {
 
     #[test]
     fn sectors_are_two_or_more() {
-        let expected = Some((512 * 1024, 128 * 1024));
-        assert_eq!(parse_sectors("16K*4 64K 128K*3"), expected);
+        let sectors = parse_sectors("16K*4 64K 128K*3").expect("valid sectors");
+        assert_eq!((sectors.total(), sectors.last()), (512 * 1024, 128 * 1024));
         for text in [
             "16K",
             "16K*0 1K 1K",
@@ -229,5 +313,30 @@ mod tests {
         ] {
             assert_eq!(parse_sectors(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn tails_are_whole_sectors() {
+        let sectors = parse_sectors("16K*4 64K 128K*3").expect("valid sectors");
+        for (kib, tail) in [
+            (128, Tail::Sectors),
+            (384, Tail::Sectors),
+            (448, Tail::Sectors),
+            (464, Tail::Sectors),
+            (496, Tail::Sectors),
+            (512, Tail::All),
+            (64, Tail::Partial),
+            (192, Tail::Partial),
+            (400, Tail::Partial),
+            (513, Tail::Partial),
+            (1024, Tail::Partial),
+        ] {
+            assert_eq!(sectors.tail(kib * 1024), tail, "{kib}K");
+        }
+        // A count that no list of sectors holds.
+        let sectors = parse_sectors("1*4294967296").expect("valid sectors");
+        assert_eq!(sectors.tail(1), Tail::Sectors);
+        assert_eq!(sectors.tail((1 << 32) - 1), Tail::Sectors);
+        assert_eq!(sectors.tail(1 << 32), Tail::All);
     }
 }

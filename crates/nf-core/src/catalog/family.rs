@@ -23,15 +23,15 @@ use std::sync::Arc;
 use nf_kdl::{Node, Span, Spanned, Value};
 
 use super::peripheral::{self, Declarations, PeripheralType, ResourceKind};
-use super::resource::{self, Kind, Place};
+use super::resource::{self, Class, Kind, Place};
 use crate::reader::{
     HARDWARE, NAME, REFERENCE, Reader, SCHEMA, identifier, integer, property, show,
 };
 
 /// Options of an instance: the firmware counts them in 8 bits.
 const MAX_OPTIONS: usize = 255;
-/// Largest alternate function of a pin and request channel of a DMA stream.
-const MAX_ATTRIBUTE: i64 = 15;
+/// Largest alternate function of a pin.
+const MAX_FUNCTION: i64 = 15;
 
 /// Instances and resources of every chip of a family.
 #[derive(Debug)]
@@ -376,18 +376,20 @@ impl<'n> Builder<'n> {
             reader.error(value.span, HARDWARE, headline);
             return None;
         };
-        let place = match self.kinds.get(&kind) {
-            Some(Some(kind)) => kind.find(suffix),
+        let resources = match self.kinds.get(&kind) {
+            Some(Some(resources)) => Some(resources),
             // The node of the kind has an error, so its resources are not known.
             Some(None) => return None,
             None => None,
         };
-        let Some(place) = place else {
+        let found =
+            resources.and_then(|resources| Some((resources.class, resources.find(suffix)?)));
+        let Some((class, place)) = found else {
             let headline = format!("Unknown resource {}", show(&value.value));
             reader.error(value.span, REFERENCE, headline);
             return None;
         };
-        let attribute = attribute(reader, node, kind, place)?;
+        let attribute = attribute(reader, node, class, place)?;
         let option = SlotOption {
             slot,
             kind,
@@ -428,15 +430,15 @@ enum Attribute {
 fn attribute(
     reader: &mut Reader<'_>,
     node: &Node,
-    kind: ResourceKind,
+    class: Class,
     place: Place,
 ) -> Option<Attribute> {
-    match (place, kind) {
+    match (place, class) {
         (Place::None, _) => {
             reader.properties(node, &[]);
             Some(Attribute::None)
         }
-        (Place::Member { .. }, ResourceKind::Pin) => {
+        (Place::Member { .. }, Class::Pin) => {
             reader.properties(node, &["af", "complementary"]);
             let complementary = match property(node, "complementary") {
                 Some(value) => {
@@ -447,7 +449,7 @@ fn attribute(
             };
             // A pin without alternate function has the attribute 0 as well.
             let function = match property(node, "af") {
-                Some(value) => reader.integer_within("af", &value, 0, MAX_ATTRIBUTE)?,
+                Some(value) => reader.integer_within("af", &value, 0, MAX_FUNCTION)?,
                 None => 0,
             };
             Some(Attribute::Pin {
@@ -455,10 +457,10 @@ fn attribute(
                 complementary,
             })
         }
-        (Place::Member { .. }, ResourceKind::Dma) => {
+        (Place::Member { .. }, Class::Dma { channels }) => {
             reader.properties(node, &["channel"]);
             let value = reader.required(node, "channel")?;
-            let channel = reader.integer_within("channel", &value, 0, MAX_ATTRIBUTE)?;
+            let channel = reader.integer_within("channel", &value, 0, channels - 1)?;
             Some(Attribute::Dma { channel })
         }
     }

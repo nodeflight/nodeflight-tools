@@ -106,7 +106,8 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         (Format::Peripherals, ["peripheral"], "arg") => vec![("kind", &["pin", "dma"])],
         (Format::Chip, [], "family") => vec![("memory", &["flash", "host"])],
         (Format::Chip, [], "chip") => vec![("family", &[])],
-        (Format::Chip, ["family"], "pin" | "dma") => vec![("name", &[])],
+        (Format::Chip, ["family"], "pin") => vec![("name", &[])],
+        (Format::Chip, ["family"], "dma") => vec![("name", &[]), ("channels", &[])],
         (Format::Chip, ["family", "pin" | "dma"], "units") => vec![("members", &[])],
         (Format::Chip, ["family"], _) => vec![("variant", &[])],
         (Format::Chip, ["family", _], slot) if slot.starts_with(ResourceKind::Pin.as_str()) => {
@@ -114,7 +115,12 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         }
         (Format::Chip, ["family", _], _) => vec![("channel", &[])],
         (Format::Chip, ["chip"], "flash") => {
-            vec![("origin", &[]), ("size", &[]), ("sectors", &[])]
+            vec![
+                ("origin", &[]),
+                ("size", &[]),
+                ("sectors", &[]),
+                ("l1conf", &[]),
+            ]
         }
         (Format::Chip, ["chip"], "ram") => vec![("origin", &[]), ("size", &[])],
         (Format::Board, [], "disk") => vec![("kind", &["int", "sdcard"])],

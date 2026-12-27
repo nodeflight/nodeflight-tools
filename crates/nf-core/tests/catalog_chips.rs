@@ -620,6 +620,175 @@ fn invalid_memory_maps_are_errors() {
     check("fam.nfchip", FLASH, cases);
 }
 
+/// Line of the flash of the chip `one` of [`FLASH`].
+const ONE_FLASH: &str = r#"flash origin=0x08000000 size="512K" sectors="16K*4 64K 128K*3""#;
+
+#[test]
+fn a_disk_takes_whole_sectors_at_the_end() {
+    // One sector, several, across runs of different sizes, all but the first.
+    for size in ["128K", "131072", "384K", "448K", "464K", "496K"] {
+        let flash = format!(r#"{ONE_FLASH} l1conf="{size}""#);
+        let text = replace(FLASH, ONE_FLASH, &flash);
+        assert_eq!(errors("fam.nfchip", &text), [""; 0], "{size}");
+    }
+    // A count that no list of sectors holds.
+    let flash = r#"flash origin=0x08000000 size="256M" sectors="1*268435456" l1conf="3""#;
+    let text = replace(FLASH, ONE_FLASH, flash);
+    assert_eq!(errors("fam.nfchip", &text), [""; 0]);
+}
+
+#[test]
+fn a_disk_of_the_size_moves_the_start_of_its_region() {
+    // FLASH_APP is 0x08000000 to 0x08004000, the disk follows.
+    let flash = format!(r#"{ONE_FLASH} l1conf="496K""#);
+    let text = replace(FLASH, ONE_FLASH, &flash);
+    let below = replace(
+        &text,
+        r#"ram ram origin=0x20000000 size="256K""#,
+        r#"ram ram origin=0x20000000 size="256K"
+    ram low origin=0x08003fff size="1""#,
+    );
+    assert_eq!(
+        errors("fam.nfchip", &below),
+        ["9:5: [hardware error]: Overlapping regions FLASH_APP and LOW"]
+    );
+    let above = replace(&below, "low origin=0x08003fff", "low origin=0x08004000");
+    assert_eq!(
+        errors("fam.nfchip", &above),
+        ["9:5: [hardware error]: Overlapping regions FLASH_L1CONF and LOW"]
+    );
+}
+
+#[test]
+fn invalid_disk_sizes_are_errors() {
+    let partial = |bytes: u64| {
+        format!(
+            "7:68: [hardware error]: Invalid l1conf, {bytes} bytes, \
+             expected whole sectors at end of flash"
+        )
+    };
+    let all = "7:68: [hardware error]: Invalid l1conf, 524288 bytes, \
+               expected at least one sector left for program";
+    for (value, expected) in [
+        // Not on a sector boundary.
+        (r#""64K""#, partial(64 * 1024)),
+        (r#""192K""#, partial(192 * 1024)),
+        (r#""1""#, partial(1)),
+        // Larger than the flash.
+        (r#""513K""#, partial(513 * 1024)),
+        (r#""1M""#, partial(1024 * 1024)),
+        // The whole flash.
+        (r#""512K""#, all.to_owned()),
+        (r#""0""#, "7:68: [schema error]: Invalid size 0".to_owned()),
+        (
+            r#""64Q""#,
+            "7:68: [schema error]: Invalid size 64Q".to_owned(),
+        ),
+        (
+            r#""""#,
+            r#"7:68: [schema error]: Invalid size """#.to_owned(),
+        ),
+        (
+            "131072",
+            "7:68: [schema error]: Invalid size 131072".to_owned(),
+        ),
+    ] {
+        let flash = format!("{ONE_FLASH} l1conf={value}");
+        let text = replace(FLASH, ONE_FLASH, &flash);
+        assert_eq!(errors("fam.nfchip", &text), [expected], "{value}");
+    }
+}
+
+/// [`FAMILY`] with `channels` on its `dma` node and `channel` in the option of
+/// the slot `dma_tx` of `uart2`.
+fn dma(channels: &str, channel: &str) -> String {
+    let text = replace(
+        FAMILY,
+        r#"dma name="dma_{unit}_{member}""#,
+        &format!(r#"dma name="dma_{{unit}}_{{member}}"{channels}"#),
+    );
+    replace(
+        &text,
+        "dma_tx dma_1_3 channel=4",
+        &format!("dma_tx dma_1_3 channel={channel}"),
+    )
+}
+
+#[test]
+fn channels_bound_the_channel_of_an_option() {
+    for (channels, last) in [
+        ("", 15),
+        (" channels=1", 0),
+        (" channels=16", 15),
+        (" channels=256", 255),
+    ] {
+        // Every option of the family uses channel 4.
+        let valid = dma(channels, &last.to_string()).replace("channel=4\n", "channel=0\n");
+        assert_eq!(errors("fam.nfchip", &valid), [""; 0], "{channels}");
+        let above = dma(channels, &(last + 1).to_string()).replace("channel=4\n", "channel=0\n");
+        let expected = format!(
+            "[range error]: Invalid value {} of channel, range 0 to {last}",
+            last + 1
+        );
+        let found = errors("fam.nfchip", &above);
+        assert!(
+            matches!(&found[..], [error] if error.ends_with(&expected)),
+            "{channels}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_channel_counts_are_errors() {
+    for (value, expected) in [
+        (
+            "0",
+            "[range error]: Invalid value 0 of channels, range 1 to 256",
+        ),
+        (
+            "257",
+            "[range error]: Invalid value 257 of channels, range 1 to 256",
+        ),
+        ("#true", "[schema error]: Invalid int #true"),
+        (r#""16""#, "[schema error]: Invalid int 16"),
+    ] {
+        let found = errors("fam.nfchip", &dma(&format!(" channels={value}"), "4"));
+        assert!(
+            matches!(&found[..], [error] if error.ends_with(expected)),
+            "{value}: {found:?}"
+        );
+    }
+    let pin = replace(
+        FAMILY,
+        r#"pin name="pin_{unit}{member:02}""#,
+        r#"pin name="pin_{unit}{member:02}" channels=16"#,
+    );
+    let found = errors("fam.nfchip", &pin);
+    assert!(
+        matches!(&found[..], [error] if error.ends_with("[schema error]: Unknown property channels")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_family_needs_no_dma_node() {
+    let text = r#"nodeflight-hardware version=1
+family fam memory=host {
+    pin name="pin_{unit}{member:02}" {
+        units "a" members=16
+    }
+    gpio
+    usb_vcp usb_vcp
+}
+chip one family=fam {
+    with pin a
+    with gpio a
+    with usb_vcp usb_vcp
+}
+"#;
+    assert_eq!(errors("fam.nfchip", text), [""; 0]);
+}
+
 #[test]
 fn an_instance_has_at_most_255_options() {
     let option = "        dma_tx dma_2_0 channel=4\n";

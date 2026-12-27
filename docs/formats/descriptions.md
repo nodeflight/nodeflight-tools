@@ -23,6 +23,13 @@ or `sectors`.
 - The comparison of `.nfboard` with the boot file and with the build of its
   deployment is left to the firmware build.
 
+## Optional properties of `.nfchip`
+
+| Node | Property | Value | Without it |
+| - | - | - | - |
+| `flash` | `l1conf` | Size of the region `FLASH_L1CONF` of the disk `/int`, written like `size`. The region is the whole sectors at the end of the flash with this size in all. `FLASH_APP` keeps at least one sector | The last sector |
+| `dma` | `channels` | Number of request channels of the DMA controllers, an integer from 1 to 256. The `channel` of a DMA option is 0 to `channels` - 1 | 16 |
+
 ## Free quantities
 
 An output whose quantity is one variable alone, `quantity="x"`, declares the
@@ -76,7 +83,7 @@ module sim_in {
 | `[reference error]: Unknown <item> <name>` | E | No family, peripheral type, resource kind or resource has the name |
 | `[reference error]: Unknown <item> <name> of <owner>` | E | The kind, type or instance has no such unit, instance or variant |
 | `[name error]: Duplicate <item> <name>` | E | An instance, variant, unit, pin group or memory region is given twice. An instance also has a name other than those of the pin groups |
-| `[range error]: Invalid value <n> of <property>, range <min> to <max>` | E | An `af`, `channel`, `members`, `storage` or `first` is out of range |
+| `[range error]: Invalid value <n> of <property>, range <min> to <max>` | E | An `af`, `channel`, `channels`, `members`, `storage` or `first` is out of range |
 | `[hardware error]: Invalid pin group of <type>, <reason>` | E | The type has other slots than one pin, or named instances |
 | `[hardware error]: Invalid instance of <type>, type has pin group` | E | A pin group and a named instance have the same type |
 | `[hardware error]: Invalid type <type> of <instance>, expected <type>` | E | The variants of an instance have different types |
@@ -99,6 +106,8 @@ module sim_in {
 | `[hardware error]: Invalid resources of chip <chip>, <n> claims, expected at most 65536` | E | Limit of the firmware |
 | `[hardware error]: Unexpected <node> in chip <chip> with memory=host` | E | Such a chip has no `flash` and no `ram` |
 | `[hardware error]: Invalid sectors, <n> bytes in all, expected <n>` | E | The sum of the sectors differs from `size` |
+| `[hardware error]: Invalid l1conf, <n> bytes, expected whole sectors at end of flash` | E | No run of sectors at the end of the flash has this size in all |
+| `[hardware error]: Invalid l1conf, <n> bytes, expected at least one sector left for program` | E | `l1conf` is the size of the whole flash |
 | `[hardware error]: Invalid region <region>, end <address> above 0x100000000` | E | The region leaves the address space |
 | `[hardware error]: Overlapping regions <region> and <region>` | E | Two memory regions share addresses |
 

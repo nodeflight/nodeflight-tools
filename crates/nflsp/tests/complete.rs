@@ -421,6 +421,11 @@ fn description_files_suggest_their_words() {
         &more("uart u U 1 { pin_tx |"),
         &["pin_a09", "af"],
     );
+    assert_has(&memory, path, family, &more("pin |"), &["name"]);
+    assert_has(&memory, path, family, &more("dma |"), &["name", "channels"]);
+    let flash = r#"sectors="16K*4 64K 128K*3""#;
+    let chip = "/fw/src/platform/stm32f7xx/stm32f7xx.nfchip";
+    assert_has(&memory, chip, flash, &format!("{flash} |"), &["l1conf"]);
     let path = "/fw/deployments/nucleo-f722ze/board.nfboard";
     assert_has(
         &memory,

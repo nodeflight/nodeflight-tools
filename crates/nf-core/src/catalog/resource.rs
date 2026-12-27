@@ -20,11 +20,17 @@ use nf_kdl::{Node, Spanned, Value};
 
 use super::hardware::Resource;
 use super::peripheral::ResourceKind;
-use crate::reader::{HARDWARE, NAME, REFERENCE, Reader, integer, show};
+use crate::reader::{HARDWARE, NAME, REFERENCE, Reader, integer, property, show};
 
 /// Members of a kind: the firmware numbers them with 16 bits and keeps one
 /// number for no resource.
 const MAX_MEMBERS: i64 = 65534;
+
+/// Request channels of a DMA controller without `channels`: the values of the
+/// 4-bit channel field of an STM32 stream.
+const DEFAULT_CHANNELS: i64 = 16;
+/// Limit of `channels` in the firmware build.
+const MAX_CHANNELS: i64 = 256;
 
 /// Characters between unit and member in a name. Braces, quotes and the
 /// backslash would need escapes in the tables of the firmware.
@@ -34,9 +40,28 @@ const SEPARATORS: &str = "!#$%&()*+,-./:;<=>?@[]^_`|~";
 /// port, a stream of a DMA controller.
 #[derive(Debug)]
 pub(super) struct Kind {
-    pub(super) kind: ResourceKind,
+    pub(super) class: Class,
     template: Template,
     pub(super) units: Vec<Unit>,
+}
+
+/// [`ResourceKind`] with the data that only its nodes have.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Class {
+    Pin,
+    /// With the number of request channels of the controllers.
+    Dma {
+        channels: i64,
+    },
+}
+
+impl Class {
+    fn kind(self) -> ResourceKind {
+        match self {
+            Self::Pin => ResourceKind::Pin,
+            Self::Dma { .. } => ResourceKind::Dma,
+        }
+    }
 }
 
 /// Unit of a [`Kind`].
@@ -79,7 +104,7 @@ impl Kind {
 
     /// Returns the name of a member.
     pub(super) fn name(&self, unit: usize, member: u32) -> String {
-        self.kind.as_str().to_owned() + &self.suffix(unit, member)
+        self.class.kind().as_str().to_owned() + &self.suffix(unit, member)
     }
 
     /// Returns the part of a name between the prefix and the member.
@@ -108,7 +133,7 @@ impl Kind {
     /// Returns the resource at a place.
     pub(super) fn resource(&self, place: Place) -> Resource {
         match place {
-            Place::None => Resource::None(self.kind),
+            Place::None => Resource::None(self.class.kind()),
             Place::Member { unit, member } => Resource::Claimed(self.name(unit, member)),
         }
     }
@@ -141,7 +166,7 @@ impl Kind {
             }
             last = Some(self.name(*unit, members - 1));
         }
-        let none = Resource::None(self.kind).to_string();
+        let none = Resource::None(self.class.kind()).to_string();
         last.filter(|last| *last >= none).map(|last| (last, none))
     }
 
@@ -172,7 +197,11 @@ pub(super) fn read(reader: &mut Reader<'_>, node: &Node, kind: ResourceKind) -> 
     let errors = reader.error_count();
     let prefix = kind.as_str();
     reader.arguments::<0>(node);
-    reader.properties(node, &["name"]);
+    let allowed: &[&str] = match kind {
+        ResourceKind::Pin => &["name"],
+        ResourceKind::Dma => &["name", "channels"],
+    };
+    reader.properties(node, allowed);
     reader.children(node, &["units"]);
     let name = reader.required(node, "name");
     let template = name.and_then(|value| {
@@ -180,6 +209,10 @@ pub(super) fn read(reader: &mut Reader<'_>, node: &Node, kind: ResourceKind) -> 
             Template::parse(prefix, &value.as_text()?)
         })
     });
+    let class = match kind {
+        ResourceKind::Pin => Some(Class::Pin),
+        ResourceKind::Dma => channels(reader, node).map(|channels| Class::Dma { channels }),
+    };
     if node.children().is_empty() {
         reader.missing_node(node, "units");
     }
@@ -193,7 +226,7 @@ pub(super) fn read(reader: &mut Reader<'_>, node: &Node, kind: ResourceKind) -> 
         return None;
     }
     let kind = Kind {
-        kind,
+        class: class?,
         template: template?,
         units,
     };
@@ -217,6 +250,14 @@ pub(super) fn read(reader: &mut Reader<'_>, node: &Node, kind: ResourceKind) -> 
         reader.node_error(node, HARDWARE, headline);
     }
     (reader.error_count() == errors).then_some(kind)
+}
+
+/// Reads the number of request channels of a `dma` node.
+fn channels(reader: &mut Reader<'_>, node: &Node) -> Option<i64> {
+    match property(node, "channels") {
+        Some(value) => reader.integer_within("channels", &value, 1, MAX_CHANNELS),
+        None => Some(DEFAULT_CHANNELS),
+    }
 }
 
 fn read_units(reader: &mut Reader<'_>, node: &Node, kind: &str, units: &mut Vec<Unit>) {
