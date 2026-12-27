@@ -804,3 +804,37 @@ fn an_action_names_what_the_selection_lacks() {
     );
     assert_eq!(missing(Act::Paste, &[]), None);
 }
+
+/// Only the blocks of the top graph have a stage of their own, and one stage alone tells
+/// nothing.
+#[test]
+fn blocks_of_the_top_graph_have_a_stage_when_there_are_several() {
+    let mut workspace = open(TEXT);
+    let project = workspace.snapshot().expect("project loads");
+    let top = project.project().top().path().to_owned();
+    let mut change = |json: &str| {
+        let commands = from_json(json).expect("commands are valid");
+        let origin = nf_app::Origin::User;
+        workspace
+            .apply(origin, "Test", &commands)
+            .expect("commands apply");
+        let project = workspace.snapshot().expect("project loads");
+        let stages = |path: &str| {
+            let picture = Picture::new(&project, path, &nf_layout::Annotations::default());
+            let blocks = picture.expect("graph exists").blocks;
+            let stages = blocks.into_iter().filter_map(|block| block.stage);
+            stages.collect::<Vec<String>>()
+        };
+        (stages(&top), stages(PATH))
+    };
+    let add = |name: &str| {
+        format!(
+            r#"{{"op": "add_block", "in": "{top}", "name": "{name}", "module": "gain", "at": [0, 0]}}"#
+        )
+    };
+    let (own, _) = change(&format!("[{}, {}]", add("p"), add("q")));
+    assert!(own.is_empty(), "{own:?}");
+    let (own, below) = change(r#"[{"op": "add_stage", "name": "late", "blocks": ["q"]}]"#);
+    assert!(own.contains(&"late".to_owned()) && own.len() > 1, "{own:?}");
+    assert!(below.is_empty(), "{below:?}");
+}

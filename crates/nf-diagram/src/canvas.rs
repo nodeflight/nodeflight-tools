@@ -60,6 +60,8 @@ pub struct Canvas {
     paste: Option<AwaitedPaste>,
     /// Files after an edit of the user that another part of the window has made.
     own: Option<Revisions>,
+    /// Stage whose blocks have a frame.
+    stage: Option<String>,
 }
 
 /// Paste from a menu. The text arrives as an input of a later frame.
@@ -151,8 +153,12 @@ impl Canvas {
     pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
         self.follow(picture);
         let pasted = self.receive(ui, mode);
+        let look = paint::Look {
+            picture,
+            stage: self.stage.as_deref(),
+        };
         let shown = Flowgraph::new(&**picture, &mut self.state)
-            .appearance(&**picture)
+            .appearance(&look)
             .grid(Some(GRID))
             .id_salt("graph")
             .show(ui);
@@ -198,11 +204,24 @@ impl Canvas {
         self.state.viewport = Viewport::Fit;
     }
 
+    /// Puts a frame around the blocks of a stage, in place of those of another one.
+    pub fn mark_stage(&mut self, stage: Option<String>) {
+        self.stage = stage;
+    }
+
     /// Returns the selected items, sorted.
     pub fn selected(&self) -> Vec<&ItemId> {
         let mut items: Vec<_> = self.state.selection.blocks().collect();
         items.sort_unstable();
         items
+    }
+
+    /// Returns the selected items of a picture, sorted. For a part of the window that is
+    /// drawn before the canvas, which has not seen the picture yet.
+    pub fn selected_in(&mut self, picture: &Arc<Picture>) -> Vec<ItemId> {
+        self.follow(picture);
+        let items = self.selected().into_iter();
+        items.filter(|item| picture.has(item)).cloned().collect()
     }
 
     /// Returns the selected wires, sorted.

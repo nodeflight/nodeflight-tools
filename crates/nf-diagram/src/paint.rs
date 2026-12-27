@@ -36,6 +36,12 @@ const DELAY: [(&str, Vec2, f32); 2] = [
     ("-1", Vec2::new(3.5, -2.0), 7.0),
 ];
 
+/// Height of the name of a stage above a block, and the distance of its centre.
+const TAG: f32 = 9.0;
+const TAG_DISTANCE: f32 = 12.0;
+/// Width of the frame around the blocks of a stage.
+const FRAME: f32 = 6.0;
+
 /// Sample of the legend: its size, and the size of a stripe in it.
 const SAMPLE: egui::Vec2 = vec2(36.0, 14.0);
 const STRIPE: egui::Vec2 = vec2(36.0, 4.0);
@@ -53,11 +59,21 @@ fn background(visuals: &Visuals) -> Background {
     }
 }
 
-impl Appearance<Picture> for Picture {
+/// Look of a picture in one frame.
+pub(crate) struct Look<'a> {
+    pub(crate) picture: &'a Picture,
+    /// Stage whose blocks have a frame.
+    pub(crate) stage: Option<&'a str>,
+}
+
+impl Appearance<Picture> for Look<'_> {
     fn paint_block(&self, painter: &BlockPainter<'_, Picture>) {
-        let Some(block) = self.block(&painter.block.id) else {
+        let Some(block) = self.picture.block(&painter.block.id) else {
             return painter.paint_default();
         };
+        if let Some(stage) = &block.stage {
+            membership(painter, stage, self.stage == Some(stage));
+        }
         // The block follows the pointer during a drag.
         let moved = painter.block.rect.min() - block.rect.min();
         outline(painter, block);
@@ -79,7 +95,7 @@ impl Appearance<Picture> for Picture {
     }
 
     fn decorate_wire(&self, wire: &WirePainter<'_, Picture>) {
-        let marks = self.marks(&wire.wire.id);
+        let marks = self.picture.marks(&wire.wire.id);
         if marks.is_empty() {
             return;
         }
@@ -102,6 +118,22 @@ impl Appearance<Picture> for Picture {
             );
         }
     }
+}
+
+/// Shows the stage of a block: its name above the block, and a frame around the blocks
+/// of the stage that the user looks at. Both have the colour of the texts, since the
+/// others tell the selection, errors and schedules.
+fn membership(painter: &BlockPainter<'_, Picture>, stage: &str, is_marked: bool) {
+    let rect = painter.block.rect;
+    let ink = painter.visuals.text_color();
+    let scale = painter.transform.scale();
+    if is_marked {
+        let frame = painter.rect().expand(FRAME * scale);
+        let canvas = painter.painter;
+        canvas.rect_filled(frame, FRAME * scale, ink.gamma_multiply(0.4));
+    }
+    let position = Point::new(rect.min().x, rect.min().y - TAG_DISTANCE);
+    painter.text(position, Align2::LEFT_CENTER, TAG, stage);
 }
 
 fn alignment(text: &Text) -> Align2 {

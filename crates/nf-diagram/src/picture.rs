@@ -119,6 +119,8 @@ pub(crate) struct Block {
     pub(crate) stripe: Vec<StripePart>,
     pub(crate) inside: Vec<Text>,
     pub(crate) beside: Vec<Text>,
+    /// Stage of a block of the top graph; `None` when the project has one stage only.
+    pub(crate) stage: Option<String>,
 }
 
 /// Part of a stripe that belongs to one schedule.
@@ -156,8 +158,13 @@ impl Picture {
         annotations: &Annotations,
     ) -> Self {
         let positions = positions(diagram.graph());
+        let stages = stages(project, path);
         let items = diagram.blocks().zip(diagram.bodies()).zip(positions);
         let blocks = items.map(|((block, body), position)| Block {
+            stage: match block.id {
+                NodeId::Block(name) => stages.get(name).map(|stage| (*stage).to_owned()),
+                NodeId::Note(_) | NodeId::Inport(_) | NodeId::Outport(_) => None,
+            },
             id: block.id.into(),
             name: block.name.into_owned(),
             position,
@@ -336,6 +343,21 @@ impl Picture {
                 .into_iter()
                 .all(|(a, b)| a.id == b.id && a.source == b.source && a.bends == b.bends)
     }
+}
+
+/// Returns the stages of the blocks of the graph at `path`, if it is the top graph and
+/// there is more than one stage.
+fn stages<'a>(project: &'a Snapshot, path: &str) -> HashMap<&'a str, &'a str> {
+    let stages = project.stages();
+    if path != project.project().top().path() || stages.len() == 1 {
+        return HashMap::new();
+    }
+    // The first of two stages that name a block has it, as in the compiler.
+    let blocks = stages.iter().rev().flat_map(|stage| {
+        let blocks = stage.blocks.iter();
+        blocks.map(|block| (block.as_str(), stage.name.as_str()))
+    });
+    blocks.collect()
 }
 
 /// Returns the places of the items in the order of the diagram.
