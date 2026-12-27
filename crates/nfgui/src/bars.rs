@@ -1,0 +1,280 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Button bar with the menu, and status bar.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{
+    self, Align, Button, Context, Layout, Response, RichText, ThemePreference, Ui, WidgetInfo,
+};
+use egui_phosphor::regular as icon;
+use nf_core::diagnostic::Severity;
+use nf_watch::Status;
+
+use crate::command::{Action, Request, Situation, ViewCommand};
+use crate::dock::PanelKind;
+use crate::document::{Access, Document};
+
+/// Accessible name of the menu button.
+pub const MENU: &str = "Menu";
+/// Height of an icon in the button bar.
+const ICON: f32 = 18.0;
+
+/// Gives a widget that shows an icon its accessible name.
+pub fn name(response: &Response, name: &str) {
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
+}
+
+/// Returns the texts of `items` below each other.
+fn lines(items: &[String]) -> String {
+    items.join("\n")
+}
+
+/// Shows the menu and the buttons.
+pub fn top(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
+    ui.horizontal_centered(|ui| {
+        let menu = ui.add(Button::new(RichText::new(icon::LIST).size(ICON)).frame(false));
+        name(&menu, MENU);
+        egui::Popup::menu(&menu).show(|ui| self::menu(ui, situation, recent, requests));
+        for group in [
+            &[Action::Open, Action::Save][..],
+            &[Action::Undo, Action::Redo],
+            &[Action::Up, Action::Fit],
+        ] {
+            ui.separator();
+            for action in group {
+                button(ui, *action, situation, requests);
+            }
+        }
+    });
+}
+
+fn button(ui: &mut Ui, action: Action, situation: &Situation, requests: &mut Vec<Request>) {
+    let request = action.request(situation);
+    let button = Button::new(RichText::new(action.icon()).size(ICON)).frame_when_inactive(false);
+    let response = ui.add_enabled(request.is_ok(), button);
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled() && request.is_ok(),
+            action.label(),
+        )
+    });
+    let mut text = action.description(situation);
+    if let Some(shortcut) = action.shortcuts().first() {
+        let shortcut = ui.ctx().format_shortcut(shortcut);
+        text = format!("{text} ({shortcut})");
+    }
+    match request {
+        Ok(request) => {
+            if response.on_hover_text(text).clicked() {
+                requests.push(request);
+            }
+        }
+        Err(reason) => {
+            response.on_disabled_hover_text(format!("{text}\n{reason}"));
+        }
+    }
+}
+
+/// Shows every action, the recent projects and the theme.
+fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
+    ui.set_min_width(220.0);
+    for action in Action::ALL {
+        if matches!(
+            action,
+            Action::Undo | Action::Up | Action::Panel(PanelKind::Project)
+        ) {
+            ui.separator();
+        }
+        let request = action.request(situation);
+        let mark = if action.is_on(situation) {
+            icon::CHECK
+        } else {
+            action.icon()
+        };
+        let mut button = Button::new(format!("{mark}  {}", action.label()));
+        if let Some(shortcut) = action.shortcuts().first() {
+            button = button.shortcut_text(ui.ctx().format_shortcut(shortcut));
+        }
+        let response = ui.add_enabled(request.is_ok(), button);
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, action.label()));
+        match request {
+            Ok(request) => {
+                if response.clicked() {
+                    requests.push(request);
+                }
+            }
+            Err(reason) => {
+                response.on_disabled_hover_text(reason);
+            }
+        }
+        if action == Action::Open {
+            let title = format!("{}  Recent projects", icon::CLOCK_COUNTER_CLOCKWISE);
+            ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                ui.menu_button(title, |ui| self::recent(ui, recent, requests));
+            });
+        }
+    }
+    ui.separator();
+    ui.menu_button(format!("{}  Theme", icon::CIRCLE_HALF), theme);
+}
+
+/// Shows a button per recent project.
+pub fn recent(ui: &mut Ui, recent: &[PathBuf], requests: &mut Vec<Request>) {
+    for path in recent {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = name.to_string_lossy();
+        let button = ui.button(&*name).on_hover_text(path.display().to_string());
+        if button.clicked() {
+            requests.push(Request::OpenProject(path.clone()));
+        }
+    }
+}
+
+/// Shows the choice of the theme. egui keeps it with the rest of its state.
+fn theme(ui: &mut Ui) {
+    let present = ui.options(|options| options.theme_preference);
+    for (preference, name) in [
+        (ThemePreference::System, "System"),
+        (ThemePreference::Light, "Light"),
+        (ThemePreference::Dark, "Dark"),
+    ] {
+        if ui.selectable_label(present == preference, name).clicked() {
+            ui.ctx().set_theme(preference);
+            ui.close();
+        }
+    }
+}
+
+/// Collects the actions whose shortcut the user has pressed.
+pub fn shortcuts(ctx: &Context, situation: &Situation, requests: &mut Vec<Request>) {
+    // The longest combination of an action first: Ctrl+Z is a part of
+    // Ctrl+Shift+Z.
+    for action in Action::ALL.into_iter().rev() {
+        for shortcut in action.shortcuts() {
+            if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
+                requests.extend(action.request(situation));
+            }
+        }
+    }
+}
+
+/// Shows the state of the project, with details under the pointer.
+pub fn status(
+    ui: &mut Ui,
+    document: Option<&Document>,
+    access: Option<Access>,
+    requests: &mut Vec<Request>,
+) {
+    ui.horizontal_centered(|ui| {
+        let Some(document) = document else {
+            ui.weak("No open project");
+            return;
+        };
+        let path = document.path().display().to_string();
+        ui.label(document.name()).on_hover_text(path);
+        let unsaved = document.unsaved();
+        if !unsaved.is_empty() {
+            let text = format!("{} Unsaved changes", icon::PENCIL_SIMPLE);
+            ui.label(text).on_hover_text(lines(&unsaved));
+        }
+        let reason = match access {
+            Some(Access::Library) => Some("The graph belongs to a library"),
+            Some(Access::Outdated) => Some("The project has errors"),
+            Some(Access::Edit(_)) | None => None,
+        };
+        if let Some(reason) = reason {
+            let text = format!("{} Read-only", icon::LOCK_SIMPLE);
+            ui.label(text).on_hover_text(reason);
+        }
+        if document.is_put_off() {
+            let text = format!("{} Files changed on disk", icon::WARNING);
+            let button = ui
+                .button(text)
+                .on_hover_text("Choose what happens with them");
+            if button.clicked() {
+                requests.push(Request::AskAgain);
+            }
+        }
+        let problems = match document.watch_status() {
+            Status::Watching => Vec::new(),
+            Status::Partial(problems) => problems,
+            Status::Off(problem) => vec![problem],
+        };
+        if !problems.is_empty() {
+            let mut texts: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            texts.push("Files are compared when the window gets the focus".to_owned());
+            let text = format!("{} Watch incomplete", icon::EYE_SLASH);
+            ui.label(text).on_hover_text(lines(&texts));
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let problems = document.problems();
+            let count = |severity| {
+                let found = problems
+                    .list
+                    .iter()
+                    .filter(|found| found.severity == severity);
+                found.count()
+            };
+            let (errors, warnings) = (count(Severity::Error), count(Severity::Warning));
+            let text = if !problems.is_current {
+                format!("{} Checking", icon::HOURGLASS)
+            } else if errors + warnings == 0 {
+                format!("{} No problems", icon::CHECK_CIRCLE)
+            } else {
+                let (errors, warnings) = (counted(errors, "error"), counted(warnings, "warning"));
+                format!("{} {errors}, {warnings}", icon::WARNING_CIRCLE)
+            };
+            if ui
+                .add(Button::new(text).frame_when_inactive(false))
+                .clicked()
+            {
+                let command = ViewCommand::OpenPanel(PanelKind::Problems);
+                requests.push(Request::View(command));
+            }
+        });
+    });
+}
+
+/// Returns a number with its noun.
+pub fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
+/// Returns the title of the window.
+pub fn title(document: Option<&Document>, name: &str) -> String {
+    match document {
+        None => name.to_owned(),
+        Some(document) => {
+            let mark = if document.unsaved().is_empty() {
+                ""
+            } else {
+                "*"
+            };
+            format!("{}{mark} - {name}", document.name())
+        }
+    }
+}
+
+/// Returns the directory in which a dialog for another project starts.
+pub fn start_directory(document: Option<&Document>, recent: &[PathBuf]) -> Option<PathBuf> {
+    let open = document.map(Document::path);
+    let last = open.or(recent.first().map(PathBuf::as_path));
+    last.and_then(Path::parent).map(Path::to_owned)
+}

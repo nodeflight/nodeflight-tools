@@ -16,28 +16,495 @@
 
 //! State of the window.
 
-use eframe::egui::{CentralPanel, Frame, Ui};
-use egui_tiles::Tree;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll, Wake as TaskWake, Waker};
+use std::time::Duration;
 
-use crate::dock::{self, Behavior, Pane};
+use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
+use nf_app::{Recovery, Version};
 
-/// Editor with its panes.
+use crate::bars;
+use crate::command::{Request, Situation, ViewCommand};
+use crate::dialogs::{self, ConflictAnswer, LeftAnswer, UnsavedAnswer};
+use crate::dock::{Dock, PanelKind};
+use crate::document::{Document, Question, SaveError};
+use crate::host::{FileChoice, Host, Wake};
+use crate::kept::{Kept, LeftTexts};
+use crate::panels::{OfferAnswer, Panels};
+use crate::tabs::Tabs;
+use crate::toasts::Toasts;
+
+/// Editor with one project.
 pub struct App {
-    panes: Tree<Pane>,
+    host: Box<dyn Host>,
+    wake: Wake,
+    kept: Kept,
+    recent: Vec<PathBuf>,
+    document: Option<Document>,
+    tabs: Tabs,
+    /// State of the project that the tabs follow; `None` before the first one.
+    tabs_version: Option<Version>,
+    dock: Dock,
+    toasts: Toasts,
+    /// Dialog of the system for a project file.
+    choice: Option<FileChoice>,
+    dialog: Option<Dialog>,
+    had_focus: bool,
+    /// The user has decided about unsaved changes, and the window closes.
+    is_closing: bool,
+    title: String,
 }
 
-impl Default for App {
-    fn default() -> Self {
-        Self {
-            panes: dock::layout(),
+/// Question that waits for an answer. The one about files that others have changed
+/// follows from the document.
+enum Dialog {
+    /// Unsaved changes are in the way.
+    Unsaved(Next),
+    /// An earlier run has left unsaved texts.
+    Left {
+        texts: Recovery,
+        /// Files that others have changed since.
+        changed: Vec<String>,
+    },
+}
+
+/// What happens after the open project.
+enum Next {
+    Close,
+    Open(PathBuf),
+}
+
+/// Asks for a frame when a dialog of the system has an answer.
+struct FrameWaker(Wake);
+
+impl TaskWake for FrameWaker {
+    fn wake(self: Arc<Self>) {
+        (self.0)();
+    }
+}
+
+impl App {
+    /// Builds the window, and opens `project` in it.
+    pub fn new(ctx: &Context, host: Box<dyn Host>, project: Option<&Path>) -> Self {
+        let mut fonts = FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+        ctx.set_fonts(fonts);
+        let frame = ctx.clone();
+        let kept = Kept::new(host.state_directory());
+        let mut app = Self {
+            host,
+            wake: Arc::new(move || frame.request_repaint()),
+            recent: kept.recent(),
+            kept,
+            document: None,
+            tabs: Tabs::default(),
+            tabs_version: None,
+            dock: Dock::default(),
+            toasts: Toasts::default(),
+            choice: None,
+            dialog: None,
+            had_focus: true,
+            is_closing: false,
+            title: String::new(),
+        };
+        if let Some(project) = project {
+            app.open(project);
+        }
+        app
+    }
+
+    /// Carries out a view command.
+    ///
+    /// Fails without a change when the command names something that is not there.
+    pub fn view(&mut self, command: ViewCommand) -> Result<(), String> {
+        let error = |headline: String| Err(format!("[view error]: {headline}"));
+        let shown = self.document.as_ref().and_then(Document::shown);
+        let is_done = match command {
+            ViewCommand::OpenGraph(path) => {
+                if shown.and_then(|project| project.graph(&path)).is_none() {
+                    return error(format!("Unknown graph {path}"));
+                }
+                self.tabs.open(&path);
+                true
+            }
+            ViewCommand::Enter { tab, from, block } => {
+                let entered = shown.is_some_and(|p| self.tabs.enter(p, tab, &from, &block));
+                if !entered {
+                    return error(format!("Unknown instance {block} in {from}"));
+                }
+                true
+            }
+            ViewCommand::Ascend { tab, depth } => self.tabs.ascend(tab, depth),
+            ViewCommand::SelectTab(tab) => self.tabs.select(tab),
+            ViewCommand::CloseTab(tab) => self.tabs.close(tab),
+            ViewCommand::Fit => match self.tabs.active_mut() {
+                Some(tab) => {
+                    tab.canvas().fit();
+                    true
+                }
+                None => false,
+            },
+            ViewCommand::OpenPanel(kind) => {
+                self.dock.open(kind);
+                true
+            }
+            ViewCommand::ClosePanel(kind) => {
+                self.dock.close(kind);
+                true
+            }
+        };
+        if is_done {
+            Ok(())
+        } else {
+            error("Unknown tab".to_owned())
+        }
+    }
+
+    /// Opens a project in place of the present one, whose unsaved changes the user
+    /// has decided about.
+    fn open(&mut self, path: &Path) {
+        let opened = Document::open(&*self.host, &self.kept, path, self.wake.clone());
+        let (document, left) = match opened {
+            Ok(opened) => opened,
+            Err(error) => return self.toasts.error(error),
+        };
+        self.end_document();
+        if let Err(error) = self.kept.add_recent(document.path()) {
+            self.toasts.error(error);
+        }
+        self.recent = self.kept.recent();
+        self.tabs = Tabs::default();
+        self.tabs_version = None;
+        self.dialog = match left {
+            LeftTexts::None => None,
+            LeftTexts::Found(texts) => Some(Dialog::Left {
+                changed: document.changed_since(&texts),
+                texts,
+            }),
+            LeftTexts::Damaged(path) => {
+                let path = path.display();
+                self.toasts.error(format!(
+                    "[state error]: Invalid recovery file, kept as {path}"
+                ));
+                None
+            }
+        };
+        self.document = Some(document);
+        self.follow();
+    }
+
+    /// Drops the open project and its recovery file.
+    fn end_document(&mut self) {
+        if let Some(document) = self.document.take()
+            && let Err(error) = document.discard(&self.kept)
+        {
+            self.toasts.error(error);
+        }
+    }
+
+    /// Adapts the tabs to the project.
+    fn follow(&mut self) {
+        let Some(project) = self.document.as_ref().and_then(Document::shown) else {
+            return;
+        };
+        let version = Some(project.version());
+        if self.tabs_version == version {
+            return;
+        }
+        if self.tabs_version.is_none() {
+            self.tabs.open(project.project().top().path());
+        }
+        self.tabs.follow(project);
+        self.tabs_version = version;
+    }
+
+    /// Opens the project that the user has chosen, unless it is the open one.
+    fn choose(&mut self, ctx: &Context, path: PathBuf, now: f64) {
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.is_at(&path))
+        {
+            self.toasts.result("Project is already open", now);
+        } else {
+            self.proceed(ctx, Next::Open(path));
+        }
+    }
+
+    /// Goes on when no unsaved changes are in the way, else asks about them.
+    fn proceed(&mut self, ctx: &Context, next: Next) {
+        let has_unsaved = |document: &Document| !document.unsaved().is_empty();
+        if self.document.as_ref().is_some_and(has_unsaved) {
+            self.dialog = Some(Dialog::Unsaved(next));
+        } else {
+            self.go_on(ctx, next);
+        }
+    }
+
+    fn go_on(&mut self, ctx: &Context, next: Next) {
+        match next {
+            Next::Open(path) => self.open(&path),
+            Next::Close => {
+                self.end_document();
+                self.is_closing = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Holds the window open while unsaved changes wait for a decision.
+    fn check_close(&mut self, ctx: &Context) {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.is_closing {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.proceed(ctx, Next::Close);
+        }
+    }
+
+    /// Takes what other threads and programs have done since the last frame.
+    fn poll(&mut self, ctx: &Context, now: f64) {
+        if let Some(document) = &mut self.document {
+            document.poll();
+        }
+        let has_focus = ctx.input(|input| input.focused);
+        if has_focus
+            && !self.had_focus
+            && let Some(document) = &mut self.document
+        {
+            document.compare_with_disk();
+        }
+        self.had_focus = has_focus;
+        if let Some(choice) = &mut self.choice {
+            let waker = Waker::from(Arc::new(FrameWaker(self.wake.clone())));
+            let answer = choice.as_mut().poll(&mut TaskContext::from_waker(&waker));
+            if let Poll::Ready(path) = answer {
+                self.choice = None;
+                if let Some(path) = path {
+                    self.choose(ctx, path, now);
+                }
+            }
+        }
+    }
+
+    fn situation(&self) -> Situation {
+        let document = self.document.as_ref();
+        let owned = |(step, label): (_, &str)| (step, label.to_owned());
+        let kinds = PanelKind::ALL.into_iter();
+        let tab = self.tabs.active();
+        Situation {
+            has_project: document.is_some(),
+            has_unsaved: document.is_some_and(|document| !document.unsaved().is_empty()),
+            undo: document.and_then(Document::undo_step).map(owned),
+            redo: document.and_then(Document::redo_step).map(owned),
+            tab: tab.map(|tab| (tab.id(), tab.instances().len())),
+            open_panels: kinds.filter(|kind| self.dock.is_open(*kind)).collect(),
+        }
+    }
+
+    fn perform(&mut self, ctx: &Context, request: Request, now: f64) {
+        match request {
+            Request::ChooseProject => {
+                // One dialog of the system at a time.
+                if self.choice.is_none() {
+                    let directory = bars::start_directory(self.document.as_ref(), &self.recent);
+                    self.choice = Some(self.host.choose_project(directory.as_deref()));
+                }
+            }
+            Request::OpenProject(path) => self.choose(ctx, path, now),
+            Request::Save => {
+                self.save(now);
+            }
+            Request::View(command) => {
+                if let Err(error) = self.view(command) {
+                    self.toasts.error(error);
+                }
+            }
+            Request::Report(error) => self.toasts.error(error),
+            Request::AskAgain => {
+                if let Some(document) = &mut self.document {
+                    document.ask_again();
+                }
+            }
+            Request::Undo(step) => self.change(|document| document.undo(step, now)),
+            Request::Redo(step) => self.change(|document| document.redo(step, now)),
+            Request::Edit {
+                graph,
+                revision,
+                edit,
+            } => self.change(|document| document.edit(&graph, revision, &edit, now)),
+        }
+    }
+
+    /// Changes the project, or shows why it stays as it is.
+    fn change<E: ToString>(&mut self, change: impl FnOnce(&mut Document) -> Result<(), E>) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        if let Err(error) = change(document) {
+            self.toasts.error(error);
+        }
+    }
+
+    /// Saves the project. Returns whether everything is saved.
+    fn save(&mut self, now: f64) -> bool {
+        let Some(document) = &mut self.document else {
+            return false;
+        };
+        match document.save(now) {
+            Ok(count) => {
+                let files = bars::counted(count, "file");
+                self.toasts.result(format!("Saved {files}"), now);
+                true
+            }
+            // The question appears in the next frame.
+            Err(SaveError::Conflict) => false,
+            Err(SaveError::Failed(error)) => {
+                self.toasts.error(error);
+                false
+            }
+        }
+    }
+
+    /// Shows the question that waits, and carries out the answer.
+    fn show_dialog(&mut self, ctx: &Context, now: f64) {
+        match self.dialog.take() {
+            Some(Dialog::Unsaved(next)) => self.ask_unsaved(ctx, next, now),
+            Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
+            None => self.ask_conflict(ctx, now),
+        }
+    }
+
+    fn ask_unsaved(&mut self, ctx: &Context, next: Next, now: f64) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        match dialogs::unsaved(ctx, &document.name(), &document.unsaved()) {
+            None => self.dialog = Some(Dialog::Unsaved(next)),
+            Some(UnsavedAnswer::Cancel) => {}
+            Some(UnsavedAnswer::Discard) => self.go_on(ctx, next),
+            Some(UnsavedAnswer::Save) => {
+                if self.save(now) {
+                    self.go_on(ctx, next);
+                }
+            }
+        }
+    }
+
+    fn ask_left(&mut self, ctx: &Context, texts: Recovery, changed: Vec<String>, now: f64) {
+        let paths: Vec<String> = texts.paths().map(str::to_owned).collect();
+        match dialogs::left(ctx, &paths, &changed) {
+            None => self.dialog = Some(Dialog::Left { texts, changed }),
+            Some(LeftAnswer::Restore) => self.change(|document| document.restore(&texts, now)),
+            Some(LeftAnswer::Discard) => {
+                if let Some(document) = &mut self.document {
+                    document.discard_left(now);
+                }
+            }
+        }
+    }
+
+    fn ask_conflict(&mut self, ctx: &Context, now: f64) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let changes = match document.question() {
+            Some(Question::Conflict(changes)) if !document.is_put_off() => changes.clone(),
+            _ => return,
+        };
+        match dialogs::conflict(ctx, &changes.paths()) {
+            None => {}
+            Some(ConflictAnswer::Later) => document.put_off(changes),
+            Some(ConflictAnswer::Reload) => {
+                self.change(|document| document.reload(&changes, now));
+            }
+            Some(ConflictAnswer::KeepMine) => {
+                self.change(|document| document.keep_mine(&changes, now));
+            }
+        }
+    }
+
+    fn has_dialog(&self) -> bool {
+        let document = self.document.as_ref();
+        let has_conflict = document.is_some_and(|document| {
+            matches!(document.question(), Some(Question::Conflict(_))) && !document.is_put_off()
+        });
+        self.dialog.is_some() || has_conflict
+    }
+
+    fn write_backup(&mut self, ctx: &Context, now: f64) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        if let Err(error) = document.write_backup(&self.kept, now) {
+            self.toasts.error(error);
+        }
+        if let Some(time) = document.backup_time() {
+            ctx.request_repaint_after(Duration::from_secs_f64((time - now).max(0.0)));
         }
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|input| input.time);
+        self.poll(&ctx, now);
+        self.check_close(&ctx);
+        self.follow();
+
+        // Everything that the user can click names the state from here on, and the
+        // requests are carried out after the last widget.
+        let situation = self.situation();
+        let mut requests = Vec::new();
+        let mut answer = None;
+        if !self.has_dialog() {
+            bars::shortcuts(&ctx, &situation, &mut requests);
+        }
+        Panel::top("buttons").exact_size(36.0).show(ui, |ui| {
+            bars::top(ui, &situation, &self.recent, &mut requests);
+        });
+        let shown = self.tabs.active().map(|tab| tab.graph().to_owned());
+        let access = shown.zip(self.document.as_mut());
+        let access = access.and_then(|(path, document)| Some(document.graph(&path)?.access));
+        Panel::bottom("status").exact_size(26.0).show(ui, |ui| {
+            bars::status(ui, self.document.as_ref(), access, &mut requests);
+        });
+        let mut panels = Panels {
+            document: self.document.as_mut(),
+            tabs: &mut self.tabs,
+            recent: &self.recent,
+            requests: &mut requests,
+            answer: &mut answer,
+        };
+        let background = Frame::new().fill(ui.visuals().panel_fill);
         CentralPanel::default()
-            .frame(Frame::NONE)
-            .show(ui, |ui| self.panes.ui(&mut Behavior, ui));
+            .frame(background)
+            .show(ui, |ui| self.dock.show(ui, &mut panels));
+        self.show_dialog(&ctx, now);
+
+        let has_requests = !requests.is_empty() || answer.is_some();
+        for request in requests {
+            self.perform(&ctx, request, now);
+        }
+        match answer {
+            None => {}
+            Some(OfferAnswer::Reload(seen)) => self.change(|document| document.reload(&seen, now)),
+            Some(OfferAnswer::Later(seen)) => {
+                if let Some(document) = &mut self.document {
+                    document.put_off(seen);
+                }
+            }
+        }
+        if has_requests {
+            ctx.request_repaint();
+        }
+        self.follow();
+        self.write_backup(&ctx, now);
+        self.toasts.show(&ctx, now);
+        let title = bars::title(self.document.as_ref(), crate::TITLE);
+        if self.title != title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
     }
 }

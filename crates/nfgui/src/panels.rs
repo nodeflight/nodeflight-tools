@@ -1,0 +1,318 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Contents of the panels and of the graph area.
+
+use eframe::egui::{self, Button, Color32, Frame, Margin, RichText, ScrollArea, Ui};
+use egui_phosphor::regular as icon;
+use nf_app::{GraphOwner, Revision, Snapshot, StorageChanges};
+use nf_core::diagnostic::Severity;
+use nf_diagram::CanvasEvent;
+
+use crate::command::{Request, ViewCommand};
+use crate::dock::{Content, PanelKind};
+use crate::document::{Access, Document, Question, ShownGraph};
+use crate::tabs::{Tabs, graph_name};
+
+/// Accessible name of the button that closes a tab, before the name of the tab.
+pub const CLOSE: &str = "Close";
+
+/// Parts of the window that the panels show.
+pub struct Panels<'a> {
+    pub document: Option<&'a mut Document>,
+    pub tabs: &'a mut Tabs,
+    pub recent: &'a [std::path::PathBuf],
+    pub requests: &'a mut Vec<Request>,
+    /// Answer to the offer of a reload.
+    pub answer: &'a mut Option<OfferAnswer>,
+}
+
+/// Answer to the message about changed files, with the changes that it named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfferAnswer {
+    Reload(StorageChanges),
+    Later(StorageChanges),
+}
+
+impl Content for Panels<'_> {
+    fn graphs(&mut self, ui: &mut Ui) {
+        let Some(document) = self.document.as_deref_mut() else {
+            return start(ui, self.recent, self.requests);
+        };
+        offer(ui, document, self.answer);
+        let Some(project) = document.shown() else {
+            ui.centered_and_justified(|ui| ui.weak("The project has errors"));
+            return;
+        };
+        tab_bar(ui, project, self.tabs, self.requests);
+        let Some(tab) = self.tabs.active_mut() else {
+            ui.centered_and_justified(|ui| ui.weak("Open a graph from the panel Project"));
+            return;
+        };
+        let (id, graph) = (tab.id(), tab.graph().to_owned());
+        let Some(ShownGraph { picture, access }) = document.graph(&graph) else {
+            return;
+        };
+        if access == Access::Outdated {
+            let text = "The project has errors. The graph shows the last state without them.";
+            banner(ui, |ui| {
+                ui.label(format!("{} {text}", icon::WARNING_CIRCLE));
+            });
+        }
+        // The widget keeps its state by the place in the window. Each graph has one.
+        let salt = (id, tab.instances().map(str::to_owned).collect::<Vec<_>>());
+        let events = ui.push_id(salt, |ui| {
+            tab.canvas().show(ui, &graph, &picture, access.mode())
+        });
+        let events = events.inner.into_iter();
+        let project = document.shown();
+        self.requests
+            .extend(events.filter_map(|event| match (event, access) {
+                (CanvasEvent::Edit(edit), Access::Edit(revision)) => {
+                    let graph = graph.clone();
+                    Some(edit_request(graph, revision, edit))
+                }
+                (CanvasEvent::Edit(_) | CanvasEvent::Refused, access) => {
+                    Some(Request::Report(refusal(access, &graph)))
+                }
+                (CanvasEvent::Open(block), _) => {
+                    // A module has no graph.
+                    project?.target(&graph, &block)?;
+                    let from = graph.clone();
+                    Some(Request::View(ViewCommand::Enter {
+                        tab: id,
+                        from,
+                        block,
+                    }))
+                }
+            }));
+    }
+
+    fn panel(&mut self, ui: &mut Ui, kind: PanelKind) {
+        let Some(document) = self.document.as_deref() else {
+            ui.weak("No open project");
+            return;
+        };
+        ScrollArea::both()
+            .auto_shrink(false)
+            .show(ui, |ui| match kind {
+                PanelKind::Project => files(ui, document, self.tabs, self.requests),
+                PanelKind::Problems => problems(ui, document),
+            });
+    }
+}
+
+fn edit_request(graph: String, revision: Revision, edit: nf_diagram::Edit) -> Request {
+    Request::Edit {
+        graph,
+        revision,
+        edit,
+    }
+}
+
+fn refusal(access: Access, graph: &str) -> String {
+    match access {
+        Access::Outdated => "[project error]: Cannot edit project with errors".to_owned(),
+        Access::Library | Access::Edit(_) => {
+            format!("[access error]: Cannot edit graph of library, {graph}")
+        }
+    }
+}
+
+/// Shows the window without a project.
+fn start(ui: &mut Ui, recent: &[std::path::PathBuf], requests: &mut Vec<Request>) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() / 4.0);
+        ui.heading("NodeFlight");
+        ui.add_space(12.0);
+        if ui
+            .button(format!("{}  Open project...", icon::FOLDER_OPEN))
+            .clicked()
+        {
+            requests.push(Request::ChooseProject);
+        }
+        if !recent.is_empty() {
+            ui.add_space(16.0);
+            ui.weak("Recent projects");
+            crate::bars::recent(ui, recent, requests);
+        }
+    });
+}
+
+fn banner(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let fill = ui.visuals().warn_fg_color.gamma_multiply(0.15);
+    let frame = Frame::new()
+        .fill(fill)
+        .inner_margin(Margin::symmetric(8, 4));
+    frame.show(ui, |ui| {
+        ui.horizontal_wrapped(add);
+        ui.take_available_width();
+    });
+}
+
+/// Offers to load changed files, when that loses nothing.
+fn offer(ui: &mut Ui, document: &Document, answer: &mut Option<OfferAnswer>) {
+    let Some(Question::Offer(changes)) = document.question() else {
+        return;
+    };
+    if document.is_put_off() {
+        return;
+    }
+    banner(ui, |ui| {
+        let paths = changes.paths().join(", ");
+        ui.label(format!("{} Files changed on disk: {paths}", icon::WARNING));
+        if ui.button("Reload").clicked() {
+            *answer = Some(OfferAnswer::Reload(changes.clone()));
+        }
+        if ui.button("Later").clicked() {
+            *answer = Some(OfferAnswer::Later(changes.clone()));
+        }
+    });
+}
+
+/// Shows the open graphs, and the way to the shown one.
+fn tab_bar(ui: &mut Ui, project: &Snapshot, tabs: &Tabs, requests: &mut Vec<Request>) {
+    let Some(active) = tabs.active() else {
+        return;
+    };
+    let mut view = |command| requests.push(Request::View(command));
+    let margin = Margin::symmetric(6, 3);
+    Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for tab in tabs.iter() {
+                let title = graph_name(project, tab.root());
+                let is_active = tab.id() == active.id();
+                let label = ui.selectable_label(is_active, &title);
+                if label.on_hover_text(tab.root()).clicked() {
+                    view(ViewCommand::SelectTab(tab.id()));
+                }
+                let name = format!("{CLOSE} {title}");
+                let button = ui.add(Button::new(icon::X).small().frame_when_inactive(false));
+                let button = button.on_hover_text(&name);
+                crate::bars::name(&button, &name);
+                if button.clicked() {
+                    view(ViewCommand::CloseTab(tab.id()));
+                }
+                ui.add_space(6.0);
+            }
+        });
+        let depth = active.instances().len();
+        if depth > 0 {
+            ui.horizontal_wrapped(|ui| {
+                let root = graph_name(project, active.root());
+                let names = std::iter::once(root.as_str()).chain(active.instances());
+                for (index, name) in names.enumerate() {
+                    if index > 0 {
+                        ui.weak(icon::CARET_RIGHT);
+                    }
+                    if index == depth {
+                        let graph = graph_name(project, active.graph());
+                        ui.label(RichText::new(format!("{name} ({graph})")).strong());
+                    } else if ui
+                        .link(name)
+                        .on_hover_text("Go back to this graph")
+                        .clicked()
+                    {
+                        let tab = active.id();
+                        view(ViewCommand::Ascend { tab, depth: index });
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Lists the files of the project. A click on a graph opens it.
+fn files(ui: &mut Ui, document: &Document, tabs: &Tabs, requests: &mut Vec<Request>) {
+    let Some(shown) = document.shown() else {
+        ui.weak("The project has errors");
+        return;
+    };
+    let project = shown.project();
+    let unsaved = document.unsaved();
+    let marked = |text: &str, path: &str| {
+        let is_unsaved = unsaved.iter().any(|unsaved| unsaved == path);
+        format!("{text}{}", if is_unsaved { " *" } else { "" })
+    };
+    let active = tabs.active().map(|tab| tab.graph());
+    let mut graph = |ui: &mut Ui, path: &str, name: &str| {
+        let text = marked(&format!("{}  {name}", icon::GRAPH), path);
+        let row = ui.selectable_label(active == Some(path), text);
+        crate::bars::name(&row, &format!("Graph {name}"));
+        if row.on_hover_text(path).clicked() {
+            requests.push(Request::View(ViewCommand::OpenGraph(path.to_owned())));
+        }
+    };
+    let top = project.top().path();
+    ui.weak("Graphs");
+    graph(ui, top, &graph_name(shown, top));
+    for file in shown.graphs() {
+        if let GraphOwner::Project { name } = file.owner
+            && file.path != top
+        {
+            graph(ui, file.path, name);
+        }
+    }
+    let files = [project.project().path()].into_iter();
+    let files = files.chain(project.hardware().map(|file| file.path()));
+    let files = files.chain(project.variables().iter().map(|file| file.path()));
+    ui.add_space(6.0);
+    ui.weak("Files");
+    for path in files {
+        ui.label(marked(&format!("{}  {path}", icon::FILE_TEXT), path));
+    }
+    for library in project.libraries() {
+        let library = library.entry().name.value.as_str();
+        ui.add_space(6.0);
+        ui.weak(format!("Library {library}"));
+        for file in shown.graphs() {
+            if let GraphOwner::Library { library: own, name } = file.owner
+                && own == library
+            {
+                graph(ui, file.path, &format!("{library}/{name}"));
+            }
+        }
+    }
+}
+
+fn problems(ui: &mut Ui, document: &Document) {
+    let problems = document.problems();
+    if problems.list.is_empty() {
+        ui.weak(if problems.is_current {
+            "No problems"
+        } else {
+            "Checking"
+        });
+        return;
+    }
+    for found in problems.list {
+        let (icon, colour): (_, Color32) = match found.severity {
+            Severity::Error => (icon::X_CIRCLE, ui.visuals().error_fg_color),
+            Severity::Warning => (icon::WARNING, ui.visuals().warn_fg_color),
+            Severity::Info => (icon::INFO, ui.visuals().weak_text_color()),
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icon).color(colour));
+            let text = RichText::new(found.to_string());
+            let text = if problems.is_current {
+                text
+            } else {
+                text.weak()
+            };
+            ui.add(egui::Label::new(text).extend());
+        });
+    }
+}

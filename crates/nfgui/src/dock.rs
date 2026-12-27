@@ -14,36 +14,181 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Arrangement of the panes.
+//! Arrangement of the panels around the graphs. The only module that knows
+//! `egui_tiles`.
 
-use std::sync::Arc;
+use eframe::egui::{Id, Margin, Painter, Rect, StrokeKind, Ui, UiBuilder, Visuals, WidgetText};
+use egui_tiles::{
+    Linear, LinearDir, SimplificationOptions, Tabs, Tile, TileId, Tiles, Tree, UiResponse,
+};
 
-use eframe::egui::{Id, Ui, WidgetText};
-use egui_tiles::{SimplificationOptions, TileId, Tiles, Tree, UiResponse};
-use nf_diagram::{Canvas, Mode};
-
-/// Content of a tab.
-#[derive(Debug)]
-pub enum Pane {
-    Graph(Canvas),
+/// Panel beside the graphs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PanelKind {
+    /// Files of the project.
+    Project,
+    /// Diagnostics.
+    Problems,
 }
 
-/// Returns the panes of a new window.
-pub fn layout() -> Tree<Pane> {
-    let mut tiles = Tiles::default();
-    let graph = tiles.insert_pane(Pane::Graph(Canvas::default()));
-    let root = tiles.insert_tab_tile(vec![graph]);
-    Tree::new(Id::unique("panes"), root, tiles)
+impl PanelKind {
+    /// Every panel, in the order of the menu.
+    pub const ALL: [Self; 2] = [Self::Project, Self::Problems];
+
+    /// Returns the text of the tab.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Project => "Project",
+            Self::Problems => "Problems",
+        }
+    }
 }
 
-/// Drawing of the panes and their tabs.
-pub struct Behavior;
+/// Content of the window beside its bars.
+pub trait Content {
+    /// Shows the graphs. The area is always there.
+    fn graphs(&mut self, ui: &mut Ui);
+    fn panel(&mut self, ui: &mut Ui, kind: PanelKind);
+}
 
-impl egui_tiles::Behavior<Pane> for Behavior {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pane {
+    Graphs,
+    Panel(PanelKind),
+}
+
+/// Panels and their places.
+///
+/// The user drags panels by their tabs. The graphs have no tab, and no panel can
+/// go into their area as a second tab.
+#[derive(Debug, Clone)]
+pub struct Dock {
+    tree: Tree<Pane>,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        let mut tiles = Tiles::default();
+        let graphs = tiles.insert_pane(Pane::Graphs);
+        let root = tiles.insert_tab_tile(vec![graphs]);
+        let mut dock = Self {
+            tree: Tree::new(Id::unique("panels"), root, tiles),
+        };
+        dock.open(PanelKind::Problems);
+        dock.open(PanelKind::Project);
+        dock
+    }
+}
+
+impl Dock {
+    /// Shows the panels and the graphs in the available space.
+    pub fn show(&mut self, ui: &mut Ui, content: &mut dyn Content) {
+        let before = self.tree.clone();
+        let graphs = graphs_group(&self.tree.tiles);
+        let mut behavior = Behavior {
+            content,
+            graphs,
+            graphs_rect: graphs.and_then(|group| self.tree.tiles.rect(group)),
+        };
+        self.tree.ui(&mut behavior, ui);
+        // `egui_tiles` accepts a drop everywhere.
+        if !self.has_graphs_alone() {
+            self.tree = before;
+            ui.request_repaint();
+        }
+    }
+
+    pub fn is_open(&self, kind: PanelKind) -> bool {
+        self.tree.tiles.find_pane(&Pane::Panel(kind)).is_some()
+    }
+
+    /// Takes a panel away.
+    pub fn close(&mut self, kind: PanelKind) {
+        if let Some(tile) = self.tree.tiles.find_pane(&Pane::Panel(kind)) {
+            self.tree.remove_recursively(tile);
+            self.tree.simplify(&SIMPLIFICATION);
+        }
+    }
+
+    /// Adds a panel at its place in the default arrangement: the files at the left
+    /// of the window, the diagnostics below the graphs. The tab of an open panel
+    /// comes to the front.
+    pub fn open(&mut self, kind: PanelKind) {
+        if self.is_open(kind) {
+            self.tree
+                .make_active(|_, tile| *tile == Tile::Pane(Pane::Panel(kind)));
+            return;
+        }
+        let tiles = &mut self.tree.tiles;
+        let pane = tiles.insert_pane(Pane::Panel(kind));
+        let group = tiles.insert_tab_tile(vec![pane]);
+        match kind {
+            PanelKind::Project => {
+                let Some(root) = self.tree.root else {
+                    return;
+                };
+                let split = Linear::new_binary(LinearDir::Horizontal, [group, root], 0.2);
+                self.tree.root = Some(tiles.insert_container(split));
+            }
+            PanelKind::Problems => {
+                let Some(graphs) = graphs_group(tiles) else {
+                    return;
+                };
+                let parent = tiles.parent_of(graphs);
+                let split = Linear::new_binary(LinearDir::Vertical, [graphs, group], 0.8);
+                let split = tiles.insert_container(split);
+                match parent.and_then(|parent| tiles.get_mut(parent)) {
+                    Some(Tile::Container(parent)) => {
+                        let replaced = parent.replace_child(graphs, split);
+                        debug_assert!(replaced.is_some(), "parent has the child");
+                    }
+                    _ => self.tree.root = Some(split),
+                }
+            }
+        }
+    }
+
+    /// Returns whether the graphs are there, in a group of their own.
+    fn has_graphs_alone(&self) -> bool {
+        let tiles = &self.tree.tiles;
+        let group = graphs_group(tiles).and_then(|group| tiles.get_container(group));
+        group.is_some_and(|group| group.num_children() == 1)
+    }
+}
+
+/// Returns the group of tabs that holds the graphs.
+fn graphs_group(tiles: &Tiles<Pane>) -> Option<TileId> {
+    tiles.parent_of(tiles.find_pane(&Pane::Graphs)?)
+}
+
+const SIMPLIFICATION: SimplificationOptions = SimplificationOptions {
+    prune_empty_tabs: true,
+    prune_empty_containers: true,
+    prune_single_child_tabs: true,
+    prune_single_child_containers: true,
+    // The tab is the title and the handle of a panel.
+    all_panes_must_have_tabs: true,
+    join_nested_linear_containers: true,
+    flatten_tabs_in_tabs: true,
+};
+
+struct Behavior<'a> {
+    content: &'a mut dyn Content,
+    /// Group of the graphs, and where it was in the last frame.
+    graphs: Option<TileId>,
+    graphs_rect: Option<Rect>,
+}
+
+impl egui_tiles::Behavior<Pane> for Behavior<'_> {
     fn pane_ui(&mut self, ui: &mut Ui, _tile: TileId, pane: &mut Pane) -> UiResponse {
-        match pane {
-            Pane::Graph(canvas) => {
-                canvas.show(ui, "", &Arc::default(), Mode::ReadOnly);
+        match *pane {
+            Pane::Graphs => self.content.graphs(ui),
+            Pane::Panel(kind) => {
+                let rect = ui.max_rect() - Margin::same(6);
+                // The state of the widgets follows a panel that moves.
+                let builder = UiBuilder::new().id_salt(kind.title()).max_rect(rect);
+                let mut ui = ui.new_child(builder);
+                self.content.panel(&mut ui, kind);
             }
         }
         UiResponse::None
@@ -51,15 +196,121 @@ impl egui_tiles::Behavior<Pane> for Behavior {
 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> WidgetText {
         match pane {
-            Pane::Graph(_) => "Graph".into(),
+            Pane::Graphs => "Graphs".into(),
+            Pane::Panel(kind) => kind.title().into(),
         }
     }
 
-    fn simplification_options(&self) -> SimplificationOptions {
-        SimplificationOptions {
-            // The tab is the title and the drag handle of its pane.
-            all_panes_must_have_tabs: true,
-            ..Default::default()
+    fn is_tab_bar_visible(&self, tile: TileId, _tabs: &Tabs) -> bool {
+        // The graphs have a bar of their own.
+        self.graphs != Some(tile)
+    }
+
+    fn paint_drag_preview(
+        &self,
+        visuals: &Visuals,
+        painter: &Painter,
+        parent: Option<Rect>,
+        preview: Rect,
+    ) {
+        // A drop beside the graphs as a second tab has no effect.
+        let covers = |graphs: Rect| {
+            graphs.expand(1.0).contains_rect(preview) && {
+                let size = graphs.size() - preview.size();
+                size.x < 1.0 && size.y < 1.0 + self.tab_bar_height(&Default::default())
+            }
+        };
+        if self.graphs_rect.is_some_and(covers) {
+            return;
         }
+        let stroke = self.drag_preview_stroke(visuals);
+        if let Some(parent) = parent {
+            painter.rect_stroke(parent, 1.0, stroke, StrokeKind::Inside);
+        }
+        let fill = self.drag_preview_color(visuals);
+        painter.rect(preview, 1.0, fill, stroke, StrokeKind::Inside);
+    }
+
+    fn is_tab_closable(&self, _tiles: &Tiles<Pane>, _tile: TileId) -> bool {
+        true
+    }
+
+    fn simplification_options(&self) -> SimplificationOptions {
+        SIMPLIFICATION
+    }
+
+    fn min_size(&self) -> f32 {
+        80.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_tiles::Container;
+
+    use super::*;
+
+    impl Dock {
+        /// Returns the panes from the left and the top, with the direction of
+        /// each split.
+        fn outline(&self) -> String {
+            fn walk(tiles: &Tiles<Pane>, tile: TileId) -> String {
+                match tiles.get(tile) {
+                    Some(Tile::Pane(Pane::Graphs)) => "graphs".to_owned(),
+                    Some(Tile::Pane(Pane::Panel(kind))) => kind.title().to_owned(),
+                    Some(Tile::Container(container)) => {
+                        let children = container.children().map(|child| walk(tiles, *child));
+                        let children = children.collect::<Vec<_>>().join(" ");
+                        match container {
+                            Container::Tabs(_) => children,
+                            Container::Linear(linear) => format!("{:?}({children})", linear.dir),
+                            Container::Grid(_) => format!("Grid({children})"),
+                        }
+                    }
+                    None => "none".to_owned(),
+                }
+            }
+            let root = self.tree.root.expect("dock has a root");
+            walk(&self.tree.tiles, root)
+        }
+    }
+
+    const DEFAULT: &str = "Horizontal(Project Vertical(graphs Problems))";
+
+    #[test]
+    fn a_panel_opens_at_its_default_place() {
+        assert_eq!(Dock::default().outline(), DEFAULT);
+        for order in [[0, 1], [1, 0]] {
+            let mut dock = Dock::default();
+            for index in order {
+                dock.close(PanelKind::ALL[index]);
+                assert!(!dock.is_open(PanelKind::ALL[index]));
+            }
+            assert_eq!(dock.outline(), "graphs");
+            for index in order {
+                dock.open(PanelKind::ALL[index]);
+                assert!(dock.has_graphs_alone());
+            }
+            assert_eq!(dock.outline(), DEFAULT, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn an_open_panel_does_not_open_twice() {
+        let mut dock = Dock::default();
+        dock.open(PanelKind::Project);
+        assert_eq!(dock.outline(), DEFAULT);
+    }
+
+    /// The drop that `egui_tiles` allows and the window takes back.
+    #[test]
+    fn a_panel_beside_the_graphs_as_a_tab_is_noticed() {
+        let mut dock = Dock::default();
+        let tiles = &dock.tree.tiles;
+        let group = graphs_group(tiles).expect("dock has the graphs");
+        let panel = tiles.find_pane(&Pane::Panel(PanelKind::Project));
+        let panel = panel.expect("panel is open");
+        dock.tree.move_tile_to_container(panel, group, 1, false);
+        assert!(!dock.has_graphs_alone());
     }
 }

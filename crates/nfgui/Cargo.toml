@@ -10,9 +10,19 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+directories.workspace = true
 eframe.workspace = true
+egui-phosphor.workspace = true
 egui_tiles.workspace = true
+nf-app.workspace = true
+nf-core.workspace = true
 nf-diagram.workspace = true
+nf-layout.workspace = true
+nf-watch.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
+tempfile.workspace = true

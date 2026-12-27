@@ -1,0 +1,256 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Files that the program keeps between runs, outside of any project.
+
+use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
+
+use nf_app::{Recovery, Storage as _};
+use nf_core::digest::Digest;
+use nf_core::netlist::Directory;
+use serde::{Deserialize, Serialize};
+
+/// File with the recent projects.
+const RECENT: &str = "recent.json";
+/// Directory with one file per project that has unsaved texts.
+const RECOVERY: &str = "recovery";
+/// Recent projects that the program remembers.
+const MAX_RECENT: usize = 10;
+
+/// State directory of the program. Without one, nothing is kept.
+#[derive(Debug, Clone)]
+pub struct Kept(Option<PathBuf>);
+
+/// Reason why a file is not kept. `Display` writes `[state error]:` and a
+/// headline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeepError {
+    path: PathBuf,
+    kind: io::ErrorKind,
+}
+
+impl fmt::Display for KeepError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { path, kind } = self;
+        write!(f, "[state error]: Cannot write {}, {kind}", path.display())
+    }
+}
+
+/// Unsaved texts that an earlier run has left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftTexts {
+    None,
+    Found(Recovery),
+    /// The file cannot be understood. It has another name now, given here, so that
+    /// the next one does not overwrite it.
+    Damaged(PathBuf),
+}
+
+#[derive(Serialize, Deserialize)]
+struct RecoveryFile {
+    /// For a person who looks at the file.
+    project: String,
+    texts: Recovery,
+}
+
+impl Kept {
+    pub fn new(directory: Option<PathBuf>) -> Self {
+        Self(directory)
+    }
+
+    /// Returns the recent projects, the last one first.
+    pub fn recent(&self) -> Vec<PathBuf> {
+        let Some(directory) = &self.0 else {
+            return Vec::new();
+        };
+        let text = fs::read_to_string(directory.join(RECENT)).unwrap_or_default();
+        let paths: Vec<PathBuf> = serde_json::from_str(&text).unwrap_or_default();
+        paths
+    }
+
+    /// Puts a project before the other recent ones. A path that is no Unicode text
+    /// is not kept.
+    pub fn add_recent(&self, project: &Path) -> Result<(), KeepError> {
+        if project.to_str().is_none() {
+            return Ok(());
+        }
+        let mut paths = self.recent();
+        paths.retain(|path| path != project);
+        paths.insert(0, project.to_owned());
+        paths.truncate(MAX_RECENT);
+        self.write(RECENT, &json(&paths))
+    }
+
+    /// Writes the unsaved texts of a project in place of the last ones.
+    pub fn write_texts(&self, project: &Path, texts: Recovery) -> Result<(), KeepError> {
+        let file = RecoveryFile {
+            project: project.display().to_string(),
+            texts,
+        };
+        self.write(&recovery_file(project), &json(&file))
+    }
+
+    /// Removes the unsaved texts of a project.
+    pub fn remove_texts(&self, project: &Path) -> Result<(), KeepError> {
+        let Some(directory) = &self.0 else {
+            return Ok(());
+        };
+        let path = directory.join(recovery_file(project));
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                let kind = error.kind();
+                Err(KeepError { path, kind })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Reads the unsaved texts of a project.
+    pub fn left_texts(&self, project: &Path) -> LeftTexts {
+        let Some(directory) = &self.0 else {
+            return LeftTexts::None;
+        };
+        let path = directory.join(recovery_file(project));
+        let Ok(bytes) = fs::read(&path) else {
+            return LeftTexts::None;
+        };
+        match serde_json::from_slice::<RecoveryFile>(&bytes) {
+            Ok(file) => LeftTexts::Found(file.texts),
+            Err(_) => {
+                let aside = path.with_extension("damaged");
+                match fs::rename(&path, &aside) {
+                    Ok(()) => LeftTexts::Damaged(aside),
+                    Err(_) => LeftTexts::Damaged(path),
+                }
+            }
+        }
+    }
+
+    /// Writes a file at once: a crash leaves the old or the new content.
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), KeepError> {
+        let Some(directory) = &self.0 else {
+            return Ok(());
+        };
+        let path = directory.join(name);
+        let mut storage = Directory(directory.clone());
+        let written = create_private(path.parent().unwrap_or(directory)).and_then(|()| {
+            if path.exists() {
+                storage.replace(name, bytes)
+            } else {
+                storage.create(name, bytes)
+            }
+        });
+        written.map_err(|error| KeepError {
+            path,
+            kind: error.kind(),
+        })
+    }
+}
+
+/// Creates a directory that other users cannot read, since it gets texts of
+/// projects.
+fn create_private(directory: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(directory)
+}
+
+/// Returns the name of the file for the unsaved texts of a project, the same for
+/// every path that leads to it.
+fn recovery_file(project: &Path) -> String {
+    let resolved = fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+    let digest = Digest::of(resolved.as_os_str().as_encoded_bytes());
+    format!("{RECOVERY}/{digest}.json")
+}
+
+fn json(value: &impl Serialize) -> Vec<u8> {
+    // The types have no maps with keys other than texts.
+    serde_json::to_vec_pretty(value).expect("value has a JSON form")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(text: &str) -> Recovery {
+        let json =
+            format!(r#"{{"files": {{"a": {{"base": null, "text": {{"text": "{text}"}}}}}}}}"#);
+        serde_json::from_str(&json).expect("JSON has the form")
+    }
+
+    #[test]
+    fn recent_projects_are_unique_and_limited() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().join("new")));
+        assert_eq!(kept.recent(), Vec::<PathBuf>::new());
+        for index in 0..12 {
+            let path = PathBuf::from(format!("/p/{index}.nfproj"));
+            kept.add_recent(&path).expect("directory is writable");
+        }
+        kept.add_recent(Path::new("/p/5.nfproj"))
+            .expect("directory is writable");
+        let recent = kept.recent();
+        assert_eq!(recent.len(), MAX_RECENT);
+        assert_eq!(recent[0], Path::new("/p/5.nfproj"));
+        assert_eq!(recent[1], Path::new("/p/11.nfproj"));
+        fs::write(directory.path().join("new").join(RECENT), "{").expect("file is writable");
+        assert_eq!(kept.recent(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn texts_belong_to_their_project() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().to_owned()));
+        let (a, b) = (Path::new("/none/a.nfproj"), Path::new("/none/b.nfproj"));
+        kept.write_texts(a, texts("one"))
+            .expect("directory is writable");
+        kept.write_texts(a, texts("two"))
+            .expect("directory is writable");
+        assert_eq!(kept.left_texts(a), LeftTexts::Found(texts("two")));
+        assert_eq!(kept.left_texts(b), LeftTexts::None);
+        kept.remove_texts(a).expect("file can go");
+        kept.remove_texts(a).expect("missing file is no error");
+        assert_eq!(kept.left_texts(a), LeftTexts::None);
+    }
+
+    #[test]
+    fn a_damaged_file_goes_aside() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().to_owned()));
+        let project = Path::new("/none/a.nfproj");
+        kept.write_texts(project, texts("one"))
+            .expect("directory is writable");
+        let path = directory.path().join(recovery_file(project));
+        fs::write(&path, "{\"project\": ").expect("file is writable");
+        let LeftTexts::Damaged(aside) = kept.left_texts(project) else {
+            panic!("file is damaged");
+        };
+        assert!(aside.exists() && !path.exists());
+        assert_eq!(kept.left_texts(project), LeftTexts::None);
+    }
+
+    #[test]
+    fn a_missing_directory_keeps_nothing() {
+        let kept = Kept::new(None);
+        let project = Path::new("/none/a.nfproj");
+        assert_eq!(kept.add_recent(project), Ok(()));
+        assert_eq!(kept.write_texts(project, texts("one")), Ok(()));
+        assert_eq!(kept.left_texts(project), LeftTexts::None);
+    }
+}

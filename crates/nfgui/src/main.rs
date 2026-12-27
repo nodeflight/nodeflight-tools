@@ -19,12 +19,17 @@
 // Release builds for Windows open no console window beside the editor.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use std::ffi::OsString;
+use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 Graphical editor for the projects of NodeFlight
 
-Usage: nfgui
+Usage: nfgui [OPTIONS] [project.nfproj]
+
+Arguments:
+  [project.nfproj]  Project to open
 
 Options:
   -h, --help     Print the arguments
@@ -32,23 +37,34 @@ Options:
 ";
 
 fn main() -> ExitCode {
-    if let Some(argument) = std::env::args_os().nth(1) {
-        match argument.to_str() {
-            Some("-h" | "--help") => print!("{USAGE}"),
-            Some("-V" | "--version") => println!("nfgui {}", env!("CARGO_PKG_VERSION")),
-            _ => {
-                let argument = argument.display();
-                eprintln!("[usage error]: Unknown argument `{argument}`");
-                return ExitCode::from(2);
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let project = match &arguments[..] {
+        [] => None,
+        [argument] => match argument.to_str() {
+            Some("-h" | "--help") => {
+                print!("{USAGE}");
+                return ExitCode::SUCCESS;
             }
-        }
-        return ExitCode::SUCCESS;
-    }
-    match nfgui::run() {
+            Some("-V" | "--version") => {
+                println!("nfgui {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            Some(option) if option.starts_with('-') => return unknown(argument),
+            _ => Some(Path::new(argument)),
+        },
+        [_, argument, ..] => return unknown(argument),
+    };
+    match nfgui::run(project) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("[gui error]: Cannot open window, {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn unknown(argument: &OsString) -> ExitCode {
+    let argument = argument.display();
+    eprintln!("[usage error]: Unknown argument `{argument}`");
+    ExitCode::from(2)
 }

@@ -1,0 +1,497 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Open project with everything that belongs to it.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use nf_app::{
+    Analysis, Basis, BatchError, Dependency, Error, GraphOwner, Origin, Recovery, Revision,
+    Revisions, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+};
+use nf_core::diagnostic::Diagnostic;
+use nf_core::format::FileKind;
+use nf_diagram::{Edit, Mode, Picture};
+use nf_watch::{Status, Target, Watch};
+
+use crate::analyst::Analyst;
+use crate::host::{Host, Wake};
+use crate::kept::{KeepError, Kept, LeftTexts};
+
+/// Time between a change and the recovery file that has it, in seconds.
+const BACKUP_DELAY: f64 = 3.0;
+
+/// Open project.
+pub struct Document {
+    /// Absolute path of the project file.
+    path: PathBuf,
+    directory: PathBuf,
+    workspace: Workspace<Box<dyn Storage>>,
+    /// Last state that loaded.
+    shown: Option<Snapshot>,
+    /// Last result of the compiler, which can belong to an earlier state.
+    analysis: Option<Analysis>,
+    analyst: Analyst,
+    watcher: Box<dyn Watch>,
+    disk: Disk,
+    backup: Backup,
+    pictures: HashMap<String, CachedPicture>,
+}
+
+/// What is known about changes by others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Disk {
+    Unchanged,
+    /// The user has not answered.
+    Changed(StorageChanges),
+    /// The user has put the answer off. A save or a further change asks again.
+    PutOff(StorageChanges),
+}
+
+/// State of the recovery file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Backup {
+    /// The file has the present unsaved texts, or there are none.
+    Current,
+    /// The file gets the present texts at this time of the window.
+    Due(f64),
+    /// The user has not chosen what happens with the texts of an earlier run,
+    /// which the file has.
+    Held,
+}
+
+struct CachedPicture {
+    /// States of the texts and of the values of the compiler.
+    versions: (Version, Option<Version>),
+    picture: Arc<Picture>,
+}
+
+/// Graph as the window shows it.
+#[derive(Clone)]
+pub struct ShownGraph {
+    pub picture: Arc<Picture>,
+    pub access: Access,
+}
+
+/// What the user may do with a graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// The user changes the file of this revision, which the picture shows.
+    Edit(Revision),
+    /// The graph belongs to a library.
+    Library,
+    /// The present texts do not load, and the picture shows an earlier state.
+    Outdated,
+}
+
+impl Access {
+    pub fn mode(self) -> Mode {
+        match self {
+            Self::Edit(_) => Mode::Edit,
+            Self::Library | Self::Outdated => Mode::ReadOnly,
+        }
+    }
+}
+
+/// Reason why a project does not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// The path does not name a file, or has characters that are no Unicode text.
+    Path(PathBuf),
+    Project(Error),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(path) => write!(f, "[path error]: Invalid path {}", path.display()),
+            Self::Project(error) => error.fmt(f),
+        }
+    }
+}
+
+/// Files that others have changed, and what the user is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question<'a> {
+    /// A reload loses nothing.
+    Offer(&'a StorageChanges),
+    /// The own files among the changed ones have unsaved changes beside them.
+    Conflict(&'a StorageChanges),
+}
+
+/// Findings of the compiler.
+pub struct Problems<'a> {
+    /// The list is the one of the present texts.
+    pub is_current: bool,
+    pub list: &'a [Diagnostic],
+}
+
+/// Reason why a save does not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveError {
+    /// Others have changed own files, which waits for a choice.
+    Conflict,
+    Failed(Error),
+}
+
+impl Document {
+    /// Opens a project file. The texts of an earlier run are returned beside it, and
+    /// the document writes none until [`restore`](Self::restore) or
+    /// [`discard_left`](Self::discard_left).
+    pub fn open(
+        host: &dyn Host,
+        kept: &Kept,
+        path: &Path,
+        wake: Wake,
+    ) -> Result<(Self, LeftTexts), OpenError> {
+        let error = || OpenError::Path(path.to_owned());
+        let path = std::path::absolute(path).map_err(|_| error())?;
+        let name = path.file_name().and_then(|name| name.to_str());
+        let name = name.ok_or_else(error)?;
+        let directory = path.parent().ok_or_else(error)?.to_owned();
+        let workspace = Workspace::open(host.storage(&directory), name);
+        let workspace = workspace.map_err(OpenError::Project)?;
+        let left = match kept.left_texts(&path) {
+            // The texts have reached the files.
+            LeftTexts::Found(texts) if workspace.has_texts(&texts) => LeftTexts::None,
+            left => left,
+        };
+        let backup = match left {
+            LeftTexts::Found(_) => Backup::Held,
+            LeftTexts::None | LeftTexts::Damaged(_) => Backup::Current,
+        };
+        let mut document = Self {
+            directory,
+            workspace,
+            shown: None,
+            analysis: None,
+            analyst: Analyst::new(wake.clone()),
+            watcher: host.watcher(wake),
+            disk: Disk::Unchanged,
+            backup,
+            pictures: HashMap::new(),
+            path,
+        };
+        document.follow();
+        Ok((document, left))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Returns whether `path` leads to the project file.
+    pub fn is_at(&self, path: &Path) -> bool {
+        let resolved = |path: &Path| std::fs::canonicalize(path).ok();
+        self.path == path || resolved(path).is_some_and(|own| resolved(&self.path) == Some(own))
+    }
+
+    /// Returns the name of the project file without suffix.
+    pub fn name(&self) -> String {
+        let stem = self.path.file_stem().unwrap_or_default();
+        stem.to_string_lossy().into_owned()
+    }
+
+    /// Returns the last state that loaded; `None` when none has.
+    pub fn shown(&self) -> Option<&Snapshot> {
+        self.shown.as_ref()
+    }
+
+    /// Returns the paths of the own files with unsaved changes.
+    pub fn unsaved(&self) -> Vec<String> {
+        self.workspace.unsaved().map(ToString::to_string).collect()
+    }
+
+    /// Returns the step that an undo takes back, with its label.
+    pub fn undo_step(&self) -> Option<(StepId, &str)> {
+        let step = self.workspace.undo_steps().next()?;
+        Some((step.id(), step.label()))
+    }
+
+    /// Returns the step that a redo applies again, with its label.
+    pub fn redo_step(&self) -> Option<(StepId, &str)> {
+        let step = self.workspace.redo_steps().next()?;
+        Some((step.id(), step.label()))
+    }
+
+    /// Returns the findings for the present texts, or those of an earlier state
+    /// while the compiler runs.
+    pub fn problems(&self) -> Problems<'_> {
+        let errors = self.workspace.load_errors();
+        if !errors.is_empty() {
+            return Problems {
+                is_current: true,
+                list: errors,
+            };
+        }
+        let analysis = self.analysis.as_ref();
+        Problems {
+            is_current: analysis.is_some_and(|a| a.version == self.workspace.version()),
+            list: analysis.map_or(&[], |analysis| &analysis.diagnostics),
+        }
+    }
+
+    /// Returns the graph at a project path; `None` when the project does not have
+    /// it.
+    ///
+    /// The marks and quantities are those of the last result of the compiler, so
+    /// that they do not vanish for a moment after each edit.
+    pub fn graph(&mut self, path: &str) -> Option<ShownGraph> {
+        let shown = self.shown.as_ref()?;
+        let (file, _) = shown.graph(path)?;
+        let access = if !self.workspace.load_errors().is_empty() {
+            Access::Outdated
+        } else if matches!(file.owner, GraphOwner::Library { .. }) {
+            Access::Library
+        } else {
+            Access::Edit(self.workspace.view(Origin::User).revision(path).ok()?)
+        };
+        let analysis = self.analysis.as_ref();
+        let versions = (shown.version(), analysis.map(|analysis| analysis.version));
+        if let Some(cached) = self.pictures.get(path)
+            && cached.versions == versions
+        {
+            let picture = cached.picture.clone();
+            return Some(ShownGraph { picture, access });
+        }
+        let annotations = analysis.map(|a| shown.annotations(path, &a.computed));
+        let annotations = annotations.unwrap_or_default();
+        let picture = Arc::new(Picture::new(&shown.diagram(path)?, &annotations));
+        let cached = CachedPicture {
+            versions,
+            picture: picture.clone(),
+        };
+        self.pictures.insert(path.to_owned(), cached);
+        Some(ShownGraph { picture, access })
+    }
+
+    /// Applies an edit of the graph at a project path, which the user made in the
+    /// picture of `revision`. Fails when the file has another one by now.
+    pub fn edit(
+        &mut self,
+        graph: &str,
+        revision: Revision,
+        edit: &Edit,
+        now: f64,
+    ) -> Result<(), BatchError> {
+        let revisions = Revisions::from([(graph.to_owned(), revision)]);
+        let basis = Basis::Complete(&revisions);
+        self.workspace
+            .apply_from(Origin::User, &edit.label, &edit.commands, basis)?;
+        self.changed(now);
+        Ok(())
+    }
+
+    /// Takes back a step, which must be the last one.
+    pub fn undo(&mut self, step: StepId, now: f64) -> Result<(), Error> {
+        self.workspace.undo_step(Origin::User, step)?;
+        self.changed(now);
+        Ok(())
+    }
+
+    /// Applies an undone step again, which must be the next one.
+    pub fn redo(&mut self, step: StepId, now: f64) -> Result<(), Error> {
+        self.workspace.redo_step(Origin::User, step)?;
+        self.changed(now);
+        Ok(())
+    }
+
+    /// Writes the changed files. Returns how many there were.
+    pub fn save(&mut self, now: f64) -> Result<usize, SaveError> {
+        self.compare_with_disk();
+        if let Some(Question::Conflict(changes)) = self.question() {
+            self.disk = Disk::Changed(changes.clone());
+            return Err(SaveError::Conflict);
+        }
+        let saved = self.workspace.save(Origin::User);
+        self.update_backup(now);
+        saved.map(|files| files.len()).map_err(SaveError::Failed)
+    }
+
+    /// Loads the files that others have changed, as `seen`.
+    pub fn reload(&mut self, seen: &StorageChanges, now: f64) -> Result<(), Error> {
+        let result = self.workspace.reload_from(seen);
+        self.compare_with_disk();
+        result?;
+        self.changed(now);
+        Ok(())
+    }
+
+    /// Lets the next save overwrite the files that others have changed, as `seen`.
+    pub fn keep_mine(&mut self, seen: &StorageChanges, now: f64) -> Result<(), Error> {
+        let result = self.workspace.keep_present(seen);
+        self.compare_with_disk();
+        result?;
+        self.update_backup(now);
+        Ok(())
+    }
+
+    /// Stops asking about the changes `seen`. Others are asked about.
+    pub fn put_off(&mut self, seen: StorageChanges) {
+        if self.disk == Disk::Changed(seen.clone()) {
+            self.disk = Disk::PutOff(seen);
+        }
+    }
+
+    /// Asks again about changes that were put off.
+    pub fn ask_again(&mut self) {
+        if let Disk::PutOff(changes) = &self.disk {
+            self.disk = Disk::Changed(changes.clone());
+        }
+    }
+
+    /// Returns the changes by others that wait for a choice.
+    pub fn question(&self) -> Option<Question<'_>> {
+        let changes = match &self.disk {
+            Disk::Unchanged => return None,
+            Disk::Changed(changes) | Disk::PutOff(changes) => changes,
+        };
+        let has_unsaved = self.workspace.unsaved().next().is_some();
+        Some(if has_unsaved && changes.own().len() > 0 {
+            Question::Conflict(changes)
+        } else {
+            Question::Offer(changes)
+        })
+    }
+
+    /// Returns whether the user has put the choice off.
+    pub fn is_put_off(&self) -> bool {
+        matches!(self.disk, Disk::PutOff(_))
+    }
+
+    /// Compares the files with those that the project was read from.
+    pub fn compare_with_disk(&mut self) {
+        let changes = self.workspace.storage_changes();
+        self.disk = match std::mem::replace(&mut self.disk, Disk::Unchanged) {
+            _ if changes.is_empty() => Disk::Unchanged,
+            Disk::PutOff(last) if last == changes => Disk::PutOff(last),
+            _ => Disk::Changed(changes),
+        };
+    }
+
+    /// Takes the results of the watch and of the compiler.
+    pub fn poll(&mut self) {
+        if self.watcher.poll().is_some() {
+            self.compare_with_disk();
+        }
+        if let Some(analysis) = self.analyst.poll() {
+            self.analysis = Some(analysis);
+        }
+    }
+
+    /// Returns whether changes by others are noticed.
+    pub fn watch_status(&self) -> Status {
+        self.watcher.status()
+    }
+
+    /// Returns the files of `texts` that others have changed since.
+    pub fn changed_since(&self, texts: &Recovery) -> Vec<String> {
+        let paths = self.workspace.changed_since(texts).into_iter();
+        paths.map(str::to_owned).collect()
+    }
+
+    /// Makes the texts of an earlier run the present ones.
+    pub fn restore(&mut self, texts: &Recovery, now: f64) -> Result<(), Error> {
+        self.workspace.restore(texts)?;
+        self.backup = Backup::Current;
+        self.changed(now);
+        Ok(())
+    }
+
+    /// Drops the unsaved texts of an earlier run.
+    pub fn discard_left(&mut self, now: f64) {
+        self.backup = Backup::Current;
+        self.update_backup(now);
+    }
+
+    /// Adapts everything to a new state of the texts.
+    fn changed(&mut self, now: f64) {
+        self.follow();
+        self.update_backup(now);
+    }
+
+    fn follow(&mut self) {
+        if let Some(snapshot) = self.workspace.snapshot() {
+            self.analyst.analyse(snapshot.clone());
+            let paths = snapshot.graphs().into_iter().map(|file| file.path);
+            let paths: BTreeSet<&str> = paths.collect();
+            self.pictures
+                .retain(|path, _| paths.contains(path.as_str()));
+            self.shown = Some(snapshot);
+        }
+        let targets = self.workspace.dependencies().into_iter();
+        let targets = targets.flat_map(|dependency| match dependency {
+            Dependency::File(path) => vec![Target::File(self.directory.join(path))],
+            Dependency::Directory(path) => {
+                let path = self.directory.join(path);
+                let kinds = FileKind::ALL.into_iter();
+                let targets = kinds.map(|kind| Target::Directory {
+                    path: path.clone(),
+                    extension: kind.suffix().to_owned(),
+                });
+                targets.collect()
+            }
+        });
+        self.watcher.set_targets(targets.collect());
+    }
+
+    fn update_backup(&mut self, now: f64) {
+        self.backup = match self.backup {
+            Backup::Held => Backup::Held,
+            Backup::Due(time) => Backup::Due(time),
+            Backup::Current => Backup::Due(now + BACKUP_DELAY),
+        };
+    }
+
+    /// Returns the time of the window at which [`write_backup`](Self::write_backup)
+    /// has something to do.
+    pub fn backup_time(&self) -> Option<f64> {
+        match self.backup {
+            Backup::Due(time) => Some(time),
+            Backup::Current | Backup::Held => None,
+        }
+    }
+
+    /// Writes the recovery file when it is due, or removes it when nothing is
+    /// unsaved.
+    pub fn write_backup(&mut self, kept: &Kept, now: f64) -> Result<(), KeepError> {
+        let Backup::Due(time) = self.backup else {
+            return Ok(());
+        };
+        let texts = self.workspace.recovery();
+        // Nobody needs the file of a saved project until then.
+        if texts.is_some() && now < time {
+            return Ok(());
+        }
+        self.backup = Backup::Current;
+        match texts {
+            Some(texts) => kept.write_texts(&self.path, texts),
+            None => kept.remove_texts(&self.path),
+        }
+    }
+
+    /// Ends the document without its unsaved changes.
+    pub fn discard(self, kept: &Kept) -> Result<(), KeepError> {
+        match self.backup {
+            // The user has not seen the texts of the earlier run.
+            Backup::Held => Ok(()),
+            Backup::Current | Backup::Due(_) => kept.remove_texts(&self.path),
+        }
+    }
+}

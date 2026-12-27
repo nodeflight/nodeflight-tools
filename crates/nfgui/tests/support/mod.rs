@@ -1,0 +1,303 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! The editor without a display, on a project in a temporary directory.
+
+// Every test binary compiles the module and uses a part of it.
+#![allow(dead_code)]
+
+#[path = "../../../nf-core/tests/common/mod.rs"]
+pub mod common;
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use nf_app::Storage;
+use nf_core::netlist::Directory;
+use nf_watch::{Change, ManualWatcher, Watch};
+use nfgui::{App, FileChoice, Host, Wake};
+use tempfile::TempDir;
+
+pub use common::projects::Files;
+
+/// Name of the project file.
+pub const PROJECT: &str = "bench-lib.nfproj";
+/// Path of the top graph.
+pub const TOP: &str = "system.nfgraph";
+
+/// Project and state directories that outlive an editor.
+pub struct Place {
+    pub project: TempDir,
+    pub state: TempDir,
+}
+
+struct TestHost {
+    state: PathBuf,
+    watcher: ManualWatcher,
+    /// Answer of the dialog for a project file.
+    choice: Rc<RefCell<Option<PathBuf>>>,
+}
+
+impl Host for TestHost {
+    fn storage(&self, directory: &Path) -> Box<dyn Storage> {
+        Box::new(Directory(directory.to_owned()))
+    }
+
+    fn watcher(&self, _wake: Wake) -> Box<dyn Watch> {
+        Box::new(self.watcher.clone())
+    }
+
+    fn choose_project(&self, _directory: Option<&Path>) -> FileChoice {
+        let choice = self.choice.borrow_mut().take();
+        Box::pin(async { choice })
+    }
+
+    fn state_directory(&self) -> Option<PathBuf> {
+        Some(self.state.clone())
+    }
+}
+
+impl Place {
+    /// Writes the project of the examples with two library instances.
+    pub fn new() -> Self {
+        Self::with(&common::projects::project("bench-lib"))
+    }
+
+    pub fn with(files: &Files) -> Self {
+        let directory = || tempfile::tempdir().expect("directory is new");
+        let place = Self {
+            project: directory(),
+            state: directory(),
+        };
+        for (path, bytes) in files {
+            let path = place.path(path);
+            let parent = path.parent().expect("file has a directory");
+            fs::create_dir_all(parent).expect("directory is writable");
+            fs::write(path, bytes).expect("directory is writable");
+        }
+        place
+    }
+
+    pub fn path(&self, path: &str) -> PathBuf {
+        self.project.path().join(path)
+    }
+
+    pub fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.path(path)).expect("file is readable")
+    }
+
+    /// Replaces a part of a file, as another program does.
+    pub fn edit(&self, path: &str, from: &str, to: &str) {
+        let text = self.read(path);
+        assert!(text.contains(from), "{path} has no {from}");
+        let text = text.replacen(from, to, 1);
+        fs::write(self.path(path), text).expect("file is writable");
+    }
+
+    /// Returns the recovery files.
+    pub fn recovery(&self) -> Vec<PathBuf> {
+        let entries = fs::read_dir(self.state.path().join("recovery"));
+        let entries = entries.into_iter().flatten();
+        entries
+            .map(|entry| entry.expect("entry is readable").path())
+            .collect()
+    }
+
+    /// Opens the editor with the project.
+    pub fn open(&self) -> Editor {
+        self.start(Some(&self.path(PROJECT)))
+    }
+
+    pub fn start(&self, project: Option<&Path>) -> Editor {
+        let watcher = ManualWatcher::default();
+        let choice = Rc::new(RefCell::new(None));
+        let host = TestHost {
+            state: self.state.path().to_owned(),
+            watcher: watcher.clone(),
+            choice: choice.clone(),
+        };
+        let harness = Harness::builder()
+            .with_size(vec2(1200.0, 760.0))
+            // Fast enough for a double click.
+            .with_step_dt(1.0 / 60.0)
+            .build_eframe(|cc| App::new(&cc.egui_ctx, Box::new(host), project));
+        let mut editor = Editor {
+            harness,
+            watcher,
+            choice,
+        };
+        editor.settle();
+        editor
+    }
+}
+
+pub struct Editor {
+    pub harness: Harness<'static, App>,
+    pub watcher: ManualWatcher,
+    pub choice: Rc<RefCell<Option<PathBuf>>>,
+}
+
+impl Editor {
+    /// Runs until the window rests and the compiler has a result.
+    pub fn settle(&mut self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.steps(3);
+            if !self.has_part("Checking") {
+                break;
+            }
+            assert!(Instant::now() < end, "the compiler has no result");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    pub fn steps(&mut self, count: usize) {
+        for _ in 0..count {
+            self.harness.step();
+        }
+    }
+
+    /// Lets the time of the window pass.
+    pub fn wait(&mut self, seconds: f64) {
+        self.steps((seconds * 60.0).ceil() as usize);
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.harness.query_all_by_label(name).next().is_some()
+    }
+
+    /// Returns whether the window shows a text with `part`.
+    pub fn has_part(&self, part: &str) -> bool {
+        self.harness
+            .query_all_by_label_contains(part)
+            .next()
+            .is_some()
+    }
+
+    /// Clicks the widget with a name.
+    pub fn click(&mut self, name: &str) {
+        self.harness.get_by_label(name).click();
+        self.steps(3);
+    }
+
+    /// Clicks a button, where another widget has the same name.
+    pub fn press(&mut self, name: &str) {
+        self.harness
+            .get_by_role_and_label(Role::Button, name)
+            .click();
+        self.steps(3);
+    }
+
+    pub fn is_enabled(&self, button: &str) -> bool {
+        let node = self.harness.get_by_role_and_label(Role::Button, button);
+        !node.accesskit_node().is_disabled()
+    }
+
+    pub fn key(&mut self, modifiers: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(modifiers, key);
+        self.steps(3);
+    }
+
+    pub fn save(&mut self) {
+        self.key(Modifiers::COMMAND, Key::S);
+    }
+
+    pub fn undo(&mut self) {
+        self.key(Modifiers::COMMAND, Key::Z);
+    }
+
+    pub fn redo(&mut self) {
+        self.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    }
+
+    /// Returns the centre of a block, a note or a port.
+    pub fn center(&self, name: &str) -> Pos2 {
+        self.harness.get_by_label(name).rect().center()
+    }
+
+    pub fn pointer(&mut self, position: Pos2) {
+        self.harness.event(Event::PointerMoved(position));
+        self.harness.step();
+    }
+
+    pub fn button(&mut self, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+        let event = Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        self.harness.event_modifiers(event, modifiers);
+        self.harness.step();
+    }
+
+    /// Presses the button on a block and moves the pointer in steps.
+    pub fn grab(&mut self, name: &str, offset: Vec2) -> Pos2 {
+        let start = self.center(name);
+        self.pointer(start);
+        self.button(start, true, Modifiers::NONE);
+        for part in [0.3, 0.6, 1.0] {
+            self.pointer(start + offset * part);
+        }
+        start + offset
+    }
+
+    pub fn release(&mut self, position: Pos2) {
+        self.button(position, false, Modifiers::NONE);
+        self.settle();
+    }
+
+    pub fn drag(&mut self, name: &str, offset: Vec2) {
+        let end = self.grab(name, offset);
+        self.release(end);
+    }
+
+    pub fn double_click(&mut self, name: &str) {
+        let position = self.center(name);
+        self.pointer(position);
+        for pressed in [true, false, true, false] {
+            self.button(position, pressed, Modifiers::NONE);
+        }
+        self.settle();
+    }
+
+    /// Tells the editor that files have changed.
+    pub fn signal(&mut self) {
+        self.watcher.signal(Change::All);
+        self.steps(3);
+    }
+
+    /// Asks the window to close, as the button of its frame does.
+    pub fn close(&mut self) {
+        let input = self.harness.input_mut();
+        let viewport = input.viewports.get_mut(&input.viewport_id);
+        let viewport = viewport.expect("window has a state");
+        viewport.events.push(eframe::egui::ViewportEvent::Close);
+        self.harness.step();
+        let input = self.harness.input_mut();
+        for viewport in input.viewports.values_mut() {
+            viewport.events.clear();
+        }
+        self.steps(2);
+    }
+}

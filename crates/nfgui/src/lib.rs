@@ -15,17 +15,41 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Window of the graphical editor.
+//!
+//! [`App`] is the window. It takes files, watch, dialogs and the state directory from
+//! a [`Host`]. Every change of a project is a batch of commands of `nf-app` that
+//! `nf-diagram` or a panel makes; the window writes no text of a file by itself.
+//!
+//! Widgets do not change anything while a frame is drawn. They make a [`Request`] that
+//! names the state of the project that the user saw, and the window carries it out at
+//! the end of the frame. A [`ViewCommand`] changes only what the window shows.
 
+mod analyst;
 mod app;
+mod bars;
+mod command;
+mod dialogs;
 mod dock;
+mod document;
+mod host;
+mod kept;
+mod panels;
+mod tabs;
+mod toasts;
+
+use std::path::Path;
 
 use eframe::egui::ViewportBuilder;
 
 pub use app::App;
+pub use command::{Action, Request, ViewCommand};
+pub use dock::PanelKind;
+pub use host::{FileChoice, Host, System, Wake};
+pub use tabs::TabId;
 
 /// Name in the title bar.
 const TITLE: &str = "NodeFlight";
-/// Name of the window class and of the directory with the stored window.
+/// Name of the window class and of the directory with the state of the program.
 const APP_ID: &str = "nfgui";
 
 /// OpenGL on Linux, where virtual machines and X servers without graphics card
@@ -36,8 +60,9 @@ const RENDERER: eframe::Renderer = if cfg!(any(windows, target_os = "macos")) {
     eframe::Renderer::Glow
 };
 
-/// Opens the window and returns when the user closes it.
-pub fn run() -> eframe::Result {
+/// Opens the window with `project`, and returns when the user closes it.
+pub fn run(project: Option<&Path>) -> eframe::Result {
+    let state = System.state_directory();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(TITLE)
@@ -45,7 +70,14 @@ pub fn run() -> eframe::Result {
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([720.0, 440.0]),
         renderer: RENDERER,
+        persist_window: state.is_some(),
+        persistence_path: state.map(|directory| directory.join("window.ron")),
         ..Default::default()
     };
-    eframe::run_native(APP_ID, options, Box::new(|_| Ok(Box::new(App::default()))))
+    let project = project.map(Path::to_owned);
+    let app = move |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
+        let app = App::new(&cc.egui_ctx, Box::new(System), project.as_deref());
+        Ok(Box::new(app))
+    };
+    eframe::run_native(APP_ID, options, Box::new(app))
 }

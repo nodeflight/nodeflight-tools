@@ -1,0 +1,83 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Services outside the program.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+
+use nf_app::Storage;
+use nf_core::netlist::Directory;
+use nf_watch::{DiskWatcher, Watch};
+
+/// Asks for a frame of the window, from any thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// File that the user chooses in a dialog; `None` when the user cancels it. The
+/// window polls it once per frame.
+pub type FileChoice = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
+
+/// What the editor takes from its surroundings. Tests have an implementation with
+/// temporary directories and prepared answers.
+pub trait Host {
+    /// Returns the files of a directory that holds a project file.
+    fn storage(&self, directory: &Path) -> Box<dyn Storage>;
+
+    /// Starts a watch without targets. `wake` runs when it has a change.
+    fn watcher(&self, wake: Wake) -> Box<dyn Watch>;
+
+    /// Shows a dialog for a project file that starts in `directory`.
+    fn choose_project(&self, directory: Option<&Path>) -> FileChoice;
+
+    /// Returns the directory for the files that the program keeps between runs;
+    /// `None` when the user has none.
+    fn state_directory(&self) -> Option<PathBuf>;
+}
+
+/// Disk, dialogs and directories of the operating system.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct System;
+
+impl Host for System {
+    fn storage(&self, directory: &Path) -> Box<dyn Storage> {
+        Box::new(Directory(directory.to_owned()))
+    }
+
+    fn watcher(&self, wake: Wake) -> Box<dyn Watch> {
+        Box::new(DiskWatcher::new(move || wake()))
+    }
+
+    fn choose_project(&self, directory: Option<&Path>) -> FileChoice {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title("Open project")
+            .add_filter("NodeFlight project", &["nfproj"]);
+        if let Some(directory) = directory {
+            dialog = dialog.set_directory(directory);
+        }
+        let choice = dialog.pick_file();
+        Box::pin(async move { Some(choice.await?.path().to_owned()) })
+    }
+
+    fn state_directory(&self) -> Option<PathBuf> {
+        let directories = directories::ProjectDirs::from("", "", crate::APP_ID)?;
+        let state = directories.state_dir();
+        // Windows and macOS have no directory for the state of programs.
+        let state = state.unwrap_or(directories.data_local_dir());
+        Some(state.to_owned())
+    }
+}
