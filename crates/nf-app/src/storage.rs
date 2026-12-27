@@ -23,7 +23,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use nf_core::catalog::Listing;
-use nf_core::netlist::Directory;
+use nf_core::netlist::{Directory, Files, ReadError};
 
 /// Files of the directory that holds a project file, by project path.
 ///
@@ -132,6 +132,41 @@ impl Storage for Directory {
 
     fn remove(&mut self, path: &str) -> io::Result<()> {
         fs::remove_file(self.root().join(path))
+    }
+}
+
+/// Storage that the program chooses at run time.
+impl Storage for Box<dyn Storage> {
+    fn resolve(&self, path: &str) -> io::Result<String> {
+        (**self).resolve(path)
+    }
+
+    fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        (**self).create(path, bytes)
+    }
+
+    fn replace(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        (**self).replace(path, bytes)
+    }
+
+    fn remove(&mut self, path: &str) -> io::Result<()> {
+        (**self).remove(path)
+    }
+}
+
+impl Files for Box<dyn Storage> {
+    fn name(&self, path: &str) -> String {
+        (**self).name(path)
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
+        (**self).read(path)
+    }
+}
+
+impl Listing for Box<dyn Storage> {
+    fn list(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        (**self).list(directory)
     }
 }
 

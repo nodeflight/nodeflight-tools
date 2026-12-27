@@ -25,6 +25,7 @@ pub(crate) const CONFLICT: &str = "conflict error";
 pub(crate) const ACCESS: &str = "access error";
 pub(crate) const HISTORY: &str = "history error";
 pub(crate) const SAVE: &str = "save error";
+pub(crate) const RECOVERY: &str = "recovery error";
 pub(crate) const IO: &str = "io error";
 pub(crate) const QUERY: &str = "query error";
 pub(crate) const PROJECT: &str = "project error";

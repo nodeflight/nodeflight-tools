@@ -55,6 +55,23 @@
 //! so that a command does not reach another item with the same name or place.
 //! [`Workspace::undo_step`] does the same for a step of the history.
 //!
+//! # Changes by others
+//!
+//! The files of the project can change in the storage. A client compares with
+//! [`Workspace::storage_changes`] and lets the user choose:
+//! [`Workspace::reload_from`] loads the new contents as a step of the history, and
+//! [`Workspace::keep_present`] takes them as known, so that the next save
+//! overwrites them. [`Workspace::save`] refuses until then.
+//!
+//! [`Workspace::recovery`] gives the unsaved texts for a file outside the project,
+//! which [`Workspace::restore`] applies after a crash.
+//!
+//! # Work beside the window
+//!
+//! [`Workspace::snapshot`] gives the loaded project with its [`Version`]. The
+//! compiler runs on it in another thread, and its [`Analysis`] names the version
+//! that it belongs to.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -67,17 +84,23 @@ mod change;
 pub mod command;
 mod edit;
 mod error;
+mod external;
 mod policy;
 pub mod query;
+mod recovery;
 mod revision;
+mod snapshot;
 mod storage;
 mod view;
 mod workspace;
 
 pub use error::{BatchError, Error};
+pub use external::{Dependency, StorageChanges};
 pub use nf_core::model::Access;
 pub use policy::Origin;
+pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
+pub use snapshot::{Analysis, GraphFile, GraphOwner, Snapshot, Version};
 pub use storage::Storage;
 pub use view::{Findings, View, VisibleFile};
 pub use workspace::{Applied, Step, Workspace};

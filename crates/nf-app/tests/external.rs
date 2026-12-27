@@ -1,0 +1,373 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Changes by others, recovery and snapshots.
+
+mod support;
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::io;
+use std::rc::Rc;
+
+use nf_app::{Dependency, GraphOwner, Origin, Recovery, Storage, StorageChanges, Workspace};
+use nf_core::catalog::Listing;
+use nf_core::netlist::ReadError;
+use support::{Files, commands, projects};
+
+const NAME: &str = "bench-lib.nfproj";
+const TOP: &str = "system.nfgraph";
+
+/// Files that the test changes behind the workspace.
+#[derive(Clone)]
+struct Shared(Rc<RefCell<Files>>);
+
+impl Shared {
+    fn new() -> Self {
+        Self(Rc::new(RefCell::new(projects::project("bench-lib"))))
+    }
+
+    fn open(&self) -> Workspace<Box<dyn Storage>> {
+        let storage: Box<dyn Storage> = Box::new(self.clone());
+        Workspace::open(storage, NAME).expect("project file is readable")
+    }
+
+    fn edit(&self, path: &str, from: &str, to: &str) {
+        projects::edit(&mut self.0.borrow_mut(), path, from, to);
+    }
+
+    fn text(&self, path: &str) -> String {
+        let files = self.0.borrow();
+        String::from_utf8(files[path].clone()).expect("file is UTF-8")
+    }
+}
+
+impl nf_core::netlist::Files for Shared {
+    fn name(&self, path: &str) -> String {
+        path.to_owned()
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
+        self.0.borrow().read(path)
+    }
+}
+
+impl Listing for Shared {
+    fn list(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        self.0.borrow().list(directory)
+    }
+}
+
+impl Storage for Shared {
+    fn resolve(&self, path: &str) -> io::Result<String> {
+        self.0.borrow().resolve(path)
+    }
+
+    fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.borrow_mut().create(path, bytes)
+    }
+
+    fn replace(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.borrow_mut().replace(path, bytes)
+    }
+
+    fn remove(&mut self, path: &str) -> io::Result<()> {
+        Storage::remove(&mut *self.0.borrow_mut(), path)
+    }
+}
+
+fn set_doc(workspace: &mut Workspace<Box<dyn Storage>>, doc: &str) {
+    let json = format!(r#"[{{"op": "set_graph_doc", "in": "{TOP}", "doc": "{doc}"}}]"#);
+    let applied = workspace.apply(Origin::User, "Test", &commands(&json));
+    applied.expect("graph takes a description");
+}
+
+fn present(workspace: &Workspace<Box<dyn Storage>>, path: &str) -> String {
+    let view = workspace.view(Origin::User);
+    let bytes = view.read(path).expect("file is an input");
+    String::from_utf8(bytes.to_vec()).expect("file is UTF-8")
+}
+
+/// Adds a comment to a file, which changes its content and not its meaning.
+fn comment(files: &Shared, path: &str) {
+    let text = files.text(path);
+    let bytes = format!("{text}// other\n").into_bytes();
+    files.0.borrow_mut().insert(path.to_owned(), bytes);
+}
+
+/// Returns a file of the library and one of the catalog.
+fn foreign(files: &Shared) -> [String; 2] {
+    let files = files.0.borrow();
+    let find = |directory: &str, suffix: &str| {
+        let mut paths = files.keys();
+        let path = paths.find(|path| path.starts_with(directory) && path.ends_with(suffix));
+        path.expect("project has the file").clone()
+    };
+    [find("lib/", ".nfgraph"), find("catalog/", ".nfmod")]
+}
+
+#[test]
+fn own_saves_and_unchanged_files_are_no_change() {
+    let files = Shared::new();
+    let mut w = files.open();
+    assert!(w.storage_changes().is_empty());
+    set_doc(&mut w, "Mine");
+    assert!(w.storage_changes().is_empty());
+    w.save(Origin::User).expect("project can be saved");
+    assert!(w.storage_changes().is_empty());
+    w.undo(Origin::User).expect("step can be undone");
+    assert!(w.storage_changes().is_empty());
+}
+
+#[test]
+fn changes_name_own_files_libraries_and_the_catalog() {
+    let files = Shared::new();
+    let w = files.open();
+    let [library, catalog] = foreign(&files);
+    comment(&files, TOP);
+    comment(&files, &library);
+    files.0.borrow_mut().remove(&catalog);
+    let directory = catalog.rsplit_once('/').expect("file is in a directory").0;
+    let new = format!("{directory}/zzz.nfmod");
+    let ignored = format!("{directory}/zzz.txt");
+    files.0.borrow_mut().insert(ignored, Vec::new());
+    let changes = w.storage_changes();
+    let own: Vec<&str> = changes.own().map(|path| path.as_str()).collect();
+    assert_eq!(own, [TOP]);
+    let mut expected = [TOP, &library, &catalog, directory];
+    expected.sort_unstable();
+    assert_eq!(changes.paths(), expected);
+    // Another file of a format can add modules.
+    files.0.borrow_mut().insert(new, Vec::new());
+    assert_ne!(w.storage_changes(), changes);
+    let dependencies = w.dependencies();
+    for path in expected {
+        let file = Dependency::File(path.to_owned());
+        let listed = Dependency::Directory(path.to_owned());
+        assert!(
+            dependencies.contains(&file) || dependencies.contains(&listed),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_reload_of_a_library_keeps_unsaved_texts() {
+    let files = Shared::new();
+    let mut w = files.open();
+    set_doc(&mut w, "Mine");
+    let [library, _] = foreign(&files);
+    comment(&files, &library);
+    let seen = w.storage_changes();
+    let (version, steps) = (w.version(), w.undo_steps().count());
+    w.reload_from(&seen).expect("files are as seen");
+    assert!(present(&w, &library).contains("// other"));
+    assert!(present(&w, TOP).contains("Mine"));
+    assert_eq!(w.undo_steps().count(), steps);
+    assert_ne!(w.version(), version);
+    assert!(w.storage_changes().is_empty());
+}
+
+#[test]
+fn a_reload_of_own_files_is_a_step() {
+    let files = Shared::new();
+    let mut w = files.open();
+    set_doc(&mut w, "Mine");
+    comment(&files, TOP);
+    let seen = w.storage_changes();
+    w.reload_from(&seen).expect("files are as seen");
+    assert_eq!(present(&w, TOP), files.text(TOP));
+    assert_eq!(w.unsaved().count(), 0);
+    w.undo(Origin::User).expect("reload can be undone");
+    assert!(present(&w, TOP).contains("Mine"));
+}
+
+#[test]
+fn kept_texts_overwrite_the_storage_once() {
+    let files = Shared::new();
+    let mut w = files.open();
+    set_doc(&mut w, "Mine");
+    comment(&files, TOP);
+    assert!(w.save(Origin::User).is_err());
+    let seen = w.storage_changes();
+    let version = w.version();
+    w.keep_present(&seen).expect("files are as seen");
+    assert!(w.storage_changes().is_empty());
+    assert_eq!(w.version(), version);
+    assert!(present(&w, TOP).contains("Mine"));
+
+    // Another change asks again.
+    comment(&files, TOP);
+    let error = w.save(Origin::User).expect_err("file has changed again");
+    assert_eq!(error.code(), "save error");
+    let seen = w.storage_changes();
+    assert!(!seen.is_empty());
+    w.keep_present(&seen).expect("files are as seen");
+    w.save(Origin::User).expect("nothing has changed since");
+    assert!(files.text(TOP).contains("Mine"));
+    assert!(!files.text(TOP).contains("other"));
+}
+
+/// Without an edit, the present text itself counts as unsaved afterwards.
+#[test]
+fn kept_texts_differ_from_the_storage() {
+    let files = Shared::new();
+    let mut w = files.open();
+    files.0.borrow_mut().remove(TOP);
+    let seen = w.storage_changes();
+    w.keep_present(&seen).expect("files are as seen");
+    assert_eq!(w.unsaved().map(|p| p.as_str()).collect::<Vec<_>>(), [TOP]);
+    w.save(Origin::User).expect("missing file is created");
+    assert_eq!(files.text(TOP), present(&w, TOP));
+}
+
+#[test]
+fn a_choice_for_older_contents_changes_nothing() {
+    let files = Shared::new();
+    let mut w = files.open();
+    set_doc(&mut w, "Mine");
+    comment(&files, TOP);
+    let seen = w.storage_changes();
+    comment(&files, TOP);
+    let error = "[conflict error]: Cannot apply choice, files changed again";
+    let texts = |w: &Workspace<Box<dyn Storage>>| (w.version(), present(w, TOP), w.recovery());
+    let before = texts(&w);
+    let reload = w.reload_from(&seen).expect_err("files have changed");
+    assert_eq!(reload.to_string(), error);
+    let keep = w.keep_present(&seen).expect_err("files have changed");
+    assert_eq!(keep.to_string(), error);
+    let none = StorageChanges::default();
+    assert!(w.reload_from(&none).is_err());
+    assert_eq!(texts(&w), before);
+}
+
+#[test]
+fn unsaved_texts_come_back_as_one_step() {
+    let files = Shared::new();
+    let mut w = files.open();
+    assert_eq!(w.recovery(), None);
+    set_doc(&mut w, "Mine");
+    let json = serde_json::to_string(&w.recovery().expect("a text is unsaved"));
+    let json = json.expect("texts have a JSON form");
+    let recovery: Recovery = serde_json::from_str(&json).expect("JSON is what was written");
+    assert_eq!(recovery.paths().collect::<Vec<_>>(), [TOP]);
+
+    let mut later = files.open();
+    assert!(later.changed_since(&recovery).is_empty());
+    assert!(!later.has_texts(&recovery));
+    later.restore(&recovery).expect("paths are valid");
+    assert!(later.has_texts(&recovery));
+    assert_eq!(present(&later, TOP), present(&w, TOP));
+    assert_eq!(later.recovery(), w.recovery());
+    let labels: Vec<_> = later.undo_steps().map(|step| step.label()).collect();
+    assert_eq!(labels, ["Restore"]);
+    later.undo(Origin::User).expect("step can be undone");
+    assert_eq!(present(&later, TOP), files.text(TOP));
+
+    comment(&files, TOP);
+    let later = files.open();
+    assert_eq!(later.changed_since(&recovery), [TOP]);
+}
+
+#[test]
+fn an_invalid_path_restores_nothing() {
+    let files = Shared::new();
+    let mut w = files.open();
+    let json = r#"{"files": {"/etc/a": {"base": null, "text": {"text": "x"}},
+        "system.nfgraph": {"base": null, "text": "removed"}}}"#;
+    let recovery: Recovery = serde_json::from_str(json).expect("JSON has the form");
+    let error = w.restore(&recovery).expect_err("path is absolute");
+    assert_eq!(
+        error.to_string(),
+        "[recovery error]: Invalid path /etc/a of unsaved file"
+    );
+    assert_eq!(w.recovery(), None);
+}
+
+#[test]
+fn a_project_with_errors_has_dependencies_and_no_snapshot() {
+    let files = Shared::new();
+    files.edit(
+        TOP,
+        "nodeflight-graph version=1",
+        "nodeflight-graph version=1\nblock {",
+    );
+    let mut w = files.open();
+    assert!(w.snapshot().is_none());
+    assert!(!w.load_errors().is_empty());
+    assert!(w.dependencies().contains(&Dependency::File(TOP.to_owned())));
+    files.edit(TOP, "\nblock {", "");
+    let seen = w.storage_changes();
+    w.reload_from(&seen).expect("files are as seen");
+    assert!(w.snapshot().is_some() && w.load_errors().is_empty());
+}
+
+#[test]
+fn a_snapshot_stays_as_it_was() {
+    let files = Shared::new();
+    let mut w = files.open();
+    let snapshot = w.snapshot().expect("project loads");
+    let analysis = std::thread::spawn({
+        let snapshot = snapshot.clone();
+        move || snapshot.analyse()
+    });
+    let analysis = analysis.join().expect("compiler returns");
+    assert_eq!(analysis.version, w.version());
+    assert_eq!(analysis.diagnostics, w.diagnostics());
+    let text = |doc: &Option<String>| doc.clone().unwrap_or_default();
+    let before = text(&snapshot.graph(TOP).expect("graph exists").1.doc);
+    set_doc(&mut w, "Mine");
+    assert_ne!(w.version(), analysis.version);
+    assert_eq!(
+        text(&snapshot.graph(TOP).expect("graph exists").1.doc),
+        before
+    );
+}
+
+/// The diagrams of a snapshot are those of the drawings.
+#[test]
+fn a_snapshot_draws_what_the_query_draws() {
+    for (name, files) in support::all() {
+        let w = support::open(&files, name);
+        let snapshot = w.snapshot().expect("project loads");
+        let computed = snapshot.analyse().computed;
+        let view = w.view(Origin::User);
+        let query = view.query().expect("the user may read");
+        let paths: BTreeSet<&str> = snapshot.graphs().iter().map(|file| file.path).collect();
+        assert!(!paths.is_empty());
+        for path in paths {
+            let diagram = snapshot.diagram(path).expect("graph is listed");
+            let annotations = snapshot.annotations(path, &computed);
+            let svg = nf_layout::render_svg(&diagram, &annotations);
+            assert_eq!(query.drawing(Some(path)), Ok(svg), "{path}");
+        }
+    }
+}
+
+#[test]
+fn instances_lead_to_their_graphs() {
+    let w = Shared::new().open();
+    let snapshot = w.snapshot().expect("project loads");
+    let (top, graph) = snapshot.graph(TOP).expect("top graph exists");
+    assert_eq!(top.owner, GraphOwner::Top);
+    let targets = graph.blocks.iter().filter_map(|block| {
+        let path = snapshot.target(TOP, block.name.value.as_str())?;
+        Some(snapshot.graph(path).expect("target is listed").0.owner)
+    });
+    let targets: Vec<_> = targets.collect();
+    let is_library = |owner: &GraphOwner<'_>| matches!(owner, GraphOwner::Library { .. });
+    assert!(targets.iter().any(is_library), "{targets:?}");
+}

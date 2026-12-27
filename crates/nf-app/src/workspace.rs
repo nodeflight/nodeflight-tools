@@ -16,7 +16,8 @@
 
 //! Open project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use nf_core::Shown;
 use nf_core::catalog::Listing;
@@ -28,9 +29,12 @@ use nf_core::netlist::{Files, ReadError};
 use crate::change::{Change, Direction};
 use crate::command::Command;
 use crate::edit::{self, own_files};
-use crate::error::{BatchError, Error, HISTORY, IO, PROJECT, SAVE};
+use crate::error::{BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
+use crate::external::{Content, Dependency, Reads, Recorder, StorageChanges, known_names};
 use crate::policy::{Origin, Policy};
+use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revisions, StepId};
+use crate::snapshot::{Snapshot, Version};
 use crate::storage::Storage;
 use crate::view::View;
 
@@ -52,6 +56,9 @@ pub struct Workspace<S> {
     consent: Access,
     pub(crate) files: BTreeMap<ProjectPath, OpenFile>,
     pub(crate) state: State,
+    version: Version,
+    /// Inputs that are no own files, as of the last read.
+    foreign: Reads,
     undo: Vec<Step>,
     /// Undone steps, the next one to redo last.
     redo: Vec<Step>,
@@ -68,7 +75,7 @@ pub(crate) struct OpenFile {
 /// Result of loading the present texts.
 #[derive(Debug, Clone)]
 pub(crate) enum State {
-    Loaded(Box<LoadedProject>),
+    Loaded(Arc<LoadedProject>),
     /// Errors of the texts, or of references between the files.
     Invalid(Vec<Diagnostic>),
 }
@@ -108,6 +115,7 @@ pub(crate) struct Overlay<'a, S> {
     storage: &'a S,
     files: &'a BTreeMap<ProjectPath, OpenFile>,
     foreign: BTreeMap<&'a str, &'a SourceFile>,
+    recorder: Recorder,
 }
 
 impl<'a, S> Overlay<'a, S> {
@@ -121,7 +129,13 @@ impl<'a, S> Overlay<'a, S> {
             storage,
             files,
             foreign: inputs.map(|file| (file.name.as_str(), file)).collect(),
+            recorder: Recorder::default(),
         }
+    }
+
+    /// Returns what was read from the storage.
+    fn into_reads(self) -> Reads {
+        self.recorder.finish()
     }
 }
 
@@ -138,7 +152,11 @@ impl<S: Storage> Files for Overlay<'_, S> {
         }
         match self.foreign.get(path) {
             Some(file) => Ok(file.bytes.clone()),
-            None => self.storage.read(path),
+            None => {
+                let read = self.storage.read(path);
+                self.recorder.file(path, &read);
+                read
+            }
         }
     }
 }
@@ -151,7 +169,9 @@ impl<S: Storage> Listing for Overlay<'_, S> {
         };
         let known: Vec<String> = self.foreign.keys().filter_map(|path| below(path)).collect();
         if known.is_empty() {
-            return self.storage.list(directory);
+            let listed = self.storage.list(directory);
+            self.recorder.directory(directory, &listed);
+            return listed;
         }
         Ok(known)
     }
@@ -182,6 +202,8 @@ impl<S: Storage> Workspace<S> {
             consent: Access::Off,
             files: BTreeMap::new(),
             state: State::Invalid(Vec::new()),
+            version: Version::default(),
+            foreign: Reads::default(),
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -206,6 +228,29 @@ impl<S: Storage> Workspace<S> {
         match &self.state {
             State::Loaded(project) => Some(project),
             State::Invalid(_) => None,
+        }
+    }
+
+    /// Returns the number of the loaded state.
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// Returns the loaded project with its version; `None` while a file has an
+    /// error that hinders it. For the user only.
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        match &self.state {
+            State::Loaded(project) => Some(Snapshot::new(self.version, project.clone())),
+            State::Invalid(_) => None,
+        }
+    }
+
+    /// Returns the errors that hinder the load; empty for a loaded project. The
+    /// compiler does not run.
+    pub fn load_errors(&self) -> &[Diagnostic] {
+        match &self.state {
+            State::Loaded(_) => &[],
+            State::Invalid(errors) => errors,
         }
     }
 
@@ -260,6 +305,46 @@ impl<S: Storage> Workspace<S> {
         changed.map(|(path, _)| path.clone()).collect()
     }
 
+    /// Returns the parts of the storage that the present state was read from,
+    /// also when it does not load, for a watch.
+    pub fn dependencies(&self) -> BTreeSet<Dependency> {
+        let own = self.files.keys().map(ToString::to_string);
+        let foreign = self.foreign.files.keys().cloned();
+        let files = own.chain(foreign).map(Dependency::File);
+        let directories = self.foreign.directories.keys().cloned();
+        files
+            .chain(directories.map(Dependency::Directory))
+            .collect()
+    }
+
+    /// Compares the storage with the contents that the workspace has read or
+    /// written.
+    pub fn storage_changes(&self) -> StorageChanges {
+        let own = self.files.iter().filter_map(|(path, file)| {
+            let stored = Content::of(&self.storage.read(path));
+            let known = Content::of_known(file.saved.as_deref());
+            (stored != known).then(|| (path.clone(), stored))
+        });
+        let foreign = self.foreign.files.iter().filter_map(|(path, known)| {
+            // A file that the project got since the load is an own file.
+            if self.files.keys().any(|own| own.as_str() == path) {
+                return None;
+            }
+            let stored = Content::of(&self.storage.read(path));
+            (stored != *known).then(|| (path.clone(), stored))
+        });
+        let directories = self.foreign.directories.iter();
+        let directories = directories.filter_map(|(path, known)| {
+            let stored = known_names(self.storage.list(path));
+            (stored != *known).then(|| (path.clone(), stored))
+        });
+        StorageChanges {
+            own: own.collect(),
+            foreign: foreign.collect(),
+            directories: directories.collect(),
+        }
+    }
+
     /// Applies commands, all or none, as one step of the history. `label`
     /// describes the step to the user. A batch without effect adds no step.
     pub fn apply(
@@ -289,6 +374,7 @@ impl<S: Storage> Workspace<S> {
         self.view(origin).check_revisions(basis.revisions())?;
         let present = Overlay::new(&self.storage, &self.files, Some(project));
         let result = edit::apply(project, &policy, &self.storage, &present, commands, basis)?;
+        let reads = present.into_reads();
         let texts = result
             .texts
             .into_iter()
@@ -300,7 +386,9 @@ impl<S: Storage> Workspace<S> {
         };
         if !change.is_empty() {
             self.set_present(texts);
-            self.state = State::Loaded(Box::new(result.project));
+            self.foreign.extend(reads);
+            self.version.advance();
+            self.state = State::Loaded(Arc::new(result.project));
             self.push(label, origin, change);
         }
         Ok(applied)
@@ -418,6 +506,110 @@ impl<S: Storage> Workspace<S> {
         Ok(applied)
     }
 
+    /// Loads the changed files of the storage, which are `seen`.
+    ///
+    /// With an own file among them, this is [`reload`](Self::reload). Otherwise the
+    /// own files keep their present texts, and the history has no new step.
+    pub fn reload_from(&mut self, seen: &StorageChanges) -> Result<Applied, Error> {
+        self.check_seen(seen)?;
+        if seen.own.is_empty() {
+            self.refresh(false);
+            return Ok(Applied { files: Vec::new() });
+        }
+        self.reload()
+    }
+
+    /// Takes the changed contents of the storage, which are `seen`, as known
+    /// without loading them. The present texts stay, and the next save overwrites
+    /// the own files among the changed ones. A further change in the storage is a
+    /// change again.
+    pub fn keep_present(&mut self, seen: &StorageChanges) -> Result<(), Error> {
+        self.check_seen(seen)?;
+        let mut known = Vec::new();
+        for (path, content) in &seen.own {
+            let stored = self.stored(path)?;
+            if Content::of_known(stored.as_deref()) != *content {
+                return Err(changed_again());
+            }
+            known.push((path, stored));
+        }
+        for (path, stored) in known {
+            self.files.entry(path.clone()).or_default().saved = stored;
+        }
+        self.files.retain(|_, file| *file != OpenFile::default());
+        self.foreign.extend(Reads {
+            files: seen.foreign.clone(),
+            directories: seen.directories.clone(),
+        });
+        Ok(())
+    }
+
+    fn check_seen(&self, seen: &StorageChanges) -> Result<(), Error> {
+        if self.storage_changes() == *seen {
+            Ok(())
+        } else {
+            Err(changed_again())
+        }
+    }
+
+    /// Returns the unsaved texts; `None` when there are none.
+    pub fn recovery(&self) -> Option<Recovery> {
+        let files = self.files.iter();
+        let files = files.filter(|(_, file)| file.present != file.saved);
+        let files = files.map(|(path, file)| {
+            let file = UnsavedFile {
+                base: recovery::digest(file.saved.as_deref()),
+                text: UnsavedText::of(file.present.as_deref()),
+            };
+            (path.to_string(), file)
+        });
+        let files: BTreeMap<_, _> = files.collect();
+        (!files.is_empty()).then_some(Recovery { files })
+    }
+
+    /// Returns whether the present texts are those of `recovery`.
+    pub fn has_texts(&self, recovery: &Recovery) -> bool {
+        recovery.files.iter().all(|(path, file)| {
+            let mut own = self.files.iter().filter(|(own, _)| own.as_str() == *path);
+            let present = own.next().and_then(|(_, own)| own.present.as_deref());
+            present == file.text.bytes().as_deref()
+        })
+    }
+
+    /// Returns the files of `recovery` whose last known content in the storage is
+    /// not the one that their unsaved texts started from, sorted.
+    pub fn changed_since<'r>(&self, recovery: &'r Recovery) -> Vec<&'r str> {
+        let files = recovery.files.iter().filter(|(path, file)| {
+            let mut own = self.files.iter().filter(|(own, _)| own.as_str() == *path);
+            let saved = own.next().and_then(|(_, own)| own.saved.as_deref());
+            recovery::digest(saved) != file.base
+        });
+        files.map(|(path, _)| path.as_str()).collect()
+    }
+
+    /// Makes the texts of `recovery` the present ones, as a step of the user with
+    /// the label `Restore`. Texts that are present already add no step.
+    pub fn restore(&mut self, recovery: &Recovery) -> Result<Applied, Error> {
+        let mut texts = BTreeMap::new();
+        for (path, file) in &recovery.files {
+            let Some(own) = recovery::path(path) else {
+                let headline = format!("Invalid path {} of unsaved file", Shown(path));
+                return Err(Error::new(RECOVERY, headline));
+            };
+            texts.insert(own, file.text.bytes());
+        }
+        let change = self.change_to(&texts);
+        let applied = Applied {
+            files: change.paths().cloned().collect(),
+        };
+        if !change.is_empty() {
+            self.set_present(texts);
+            self.refresh(true);
+            self.push("Restore", Origin::User, change);
+        }
+        Ok(applied)
+    }
+
     pub(crate) fn policy(&self, origin: Origin) -> Policy {
         let parsed = match &self.state {
             State::Loaded(project) => {
@@ -487,10 +679,18 @@ impl<S: Storage> Workspace<S> {
             _ => None,
         };
         let files = Overlay::new(&self.storage, &self.files, base);
-        self.state = match LoadedProject::load(self.project_file(), &files) {
-            Ok(project) => State::Loaded(Box::new(project)),
+        let state = match LoadedProject::load(self.project_file(), &files) {
+            Ok(project) => State::Loaded(Arc::new(project)),
             Err(errors) => State::Invalid(errors),
         };
+        let reads = files.into_reads();
+        if base.is_some() {
+            self.foreign.extend(reads);
+        } else {
+            self.foreign = reads;
+        }
+        self.version.advance();
+        self.state = state;
     }
 
     fn change_to(&self, texts: &BTreeMap<ProjectPath, Option<Vec<u8>>>) -> Change {
@@ -575,6 +775,12 @@ impl<S: Storage> Workspace<S> {
         self.refresh(true);
         Ok(Applied { files })
     }
+}
+
+/// Builds the error of a choice that was made for other contents.
+fn changed_again() -> Error {
+    let headline = "Cannot apply choice, files changed again";
+    Error::new(CONFLICT, headline.to_owned())
 }
 
 /// Builds the error of an edit of a project that does not load.

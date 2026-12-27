@@ -27,13 +27,12 @@ use nf_core::Shown;
 use nf_core::compile::Compiled;
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::FileKind;
-use nf_core::model::{
-    Access, BlockKind, Graph, GraphReference, LoadedProject, ProjectPath, SourceFile, check,
-};
+use nf_core::model::{Access, BlockKind, LoadedProject, ProjectPath, SourceFile, check};
 
 use crate::error::{ACCESS, CONFLICT, Error};
 use crate::policy::{Origin, Policy};
 use crate::revision::{Revision, Revisions};
+use crate::snapshot;
 use crate::storage::Storage;
 use crate::workspace::{State, Step, Workspace};
 
@@ -253,47 +252,16 @@ impl<'w, S: Storage> View<'w, S> {
 /// Returns the paths of a graph file and of the graphs that it instantiates,
 /// at any depth; `None` for a path that is no graph.
 fn referenced<'p>(project: &'p LoadedProject, path: &str) -> Option<BTreeSet<&'p str>> {
-    // Graphs with the library that their references start from.
-    let mut graphs: Vec<(Option<&'p str>, &'p str, &'p Graph)> = Vec::new();
-    let top = project.top();
-    graphs.push((None, top.path(), top.content()));
-    graphs.extend(
-        project
-            .graphs()
-            .map(|(_, file)| (None, file.path(), file.content())),
-    );
-    for library in project.libraries() {
-        let name = library.entry().name.value.as_str();
-        let files = library.graphs();
-        graphs.extend(files.map(|(_, file)| (Some(name), file.path(), file.content())));
-    }
-    let mut open = vec![*graphs.iter().find(|(_, own, _)| *own == path)?];
+    let mut open = vec![snapshot::find(project, path)?];
     let mut found = BTreeSet::new();
-    while let Some((library, path, graph)) = open.pop() {
-        if !found.insert(path) {
+    while let Some((file, graph)) = open.pop() {
+        if !found.insert(file.path) {
             continue;
         }
         for block in &graph.blocks {
-            let BlockKind::Graph { reference, .. } = &block.kind else {
-                continue;
-            };
-            let target = match &reference.value {
-                GraphReference::Own(name) => match library {
-                    None => project.graph(name).map(|file| (None, file)),
-                    Some(library) => {
-                        let entry = project.libraries().get(library);
-                        entry.and_then(|entry| Some((Some(library), entry.graph(name)?)))
-                    }
-                },
-                GraphReference::Library { library, graph } => {
-                    let entry = project.libraries().get(library);
-                    entry.and_then(|entry| {
-                        let name = entry.entry().name.value.as_str();
-                        Some((Some(name), entry.graph(graph)?))
-                    })
-                }
-            };
-            open.extend(target.map(|(library, file)| (library, file.path(), file.content())));
+            if let BlockKind::Graph { reference, .. } = &block.kind {
+                open.extend(snapshot::target(project, file.owner, &reference.value));
+            }
         }
     }
     Some(found)
