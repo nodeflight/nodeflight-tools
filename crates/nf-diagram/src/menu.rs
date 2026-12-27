@@ -20,6 +20,7 @@ use egui_flowgraph::geom::Hit;
 use egui_flowgraph::{Action as Verb, Selection};
 use nf_core::model::Side;
 
+use crate::act::Act;
 use crate::edit::{Action, shown, shown_end};
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
@@ -28,7 +29,7 @@ use crate::picture::{ItemId, Picture, PortId, WireId};
 pub(crate) struct Entry {
     pub(crate) label: String,
     /// Key that does the same without the menu.
-    pub(crate) key: Option<&'static str>,
+    pub(crate) key: Option<String>,
     pub(crate) choice: Choice,
 }
 
@@ -38,6 +39,8 @@ pub(crate) struct Entry {
 pub(crate) enum Choice {
     /// Same as an action of the widget.
     Do(Action),
+    /// Action on the items that were selected when the menu was opened.
+    Items(Act, Vec<ItemId>),
     /// Opens a field for the name or the text of an item.
     Rename(ItemId),
     /// Gives a block the size of its ports.
@@ -67,6 +70,7 @@ pub(crate) fn entries(
         None => vec![
             entry("Add block from catalog", None, Choice::Catalog),
             entry("Add note", None, Choice::Note),
+            of_items(Act::Paste, &[]),
             entry("Fit graph", Some("Home"), Choice::Fit),
         ],
         Some(Hit::Block(id) | Hit::ResizeCorner { block: id, .. }) => {
@@ -80,7 +84,7 @@ pub(crate) fn entries(
 fn entry(label: impl Into<String>, key: Option<&'static str>, choice: Choice) -> Entry {
     Entry {
         label: label.into(),
-        key,
+        key: key.map(str::to_owned),
         choice,
     }
 }
@@ -110,6 +114,11 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
         entries.extend(act("Rotate", "R", Verb::Rotate));
         entries.extend(act("Flip", "F", Verb::Flip));
     }
+    let mut items: Vec<ItemId> = selection.blocks().cloned().collect();
+    items.sort_unstable();
+    let acts = Act::ALL.into_iter().filter(|act| *act != Act::Paste);
+    let acts = acts.filter(|act| act.missing(&items).is_none());
+    entries.extend(acts.map(|act| of_items(act, &items)));
     let count = selection.blocks().len() + selection.wires().len();
     let label = match count {
         0 | 1 => format!("Delete {}", shown(std::slice::from_ref(id))),
@@ -117,6 +126,14 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
     };
     entries.extend(act(&label, "Delete", Verb::Delete));
     entries
+}
+
+fn of_items(act: Act, items: &[ItemId]) -> Entry {
+    Entry {
+        label: act.label().to_owned(),
+        key: act.key(),
+        choice: Choice::Items(act, items.to_vec()),
+    }
 }
 
 fn of_wire(picture: &Picture, wire: &WireId) -> Vec<Entry> {

@@ -16,7 +16,10 @@
 
 //! Questions that the user answers before anything else happens.
 
-use eframe::egui::{Context, Id, Modal, Ui};
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::{Context, Id, Key, Label, Modal, RichText, TextEdit, Ui};
+
+use crate::bars::counted;
 
 /// Answer to the question about unsaved changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,39 @@ pub enum ConflictAnswer {
 pub enum LeftAnswer {
     Restore,
     Discard,
+}
+
+/// Answer to the question for a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameAnswer {
+    Create,
+    Cancel,
+}
+
+/// Field of a dialog for a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameField {
+    pub text: String,
+    /// Reason why the project has not taken the name.
+    pub refusal: Option<String>,
+    /// The field gets the focus in the next frame, with the text selected.
+    is_due: bool,
+}
+
+impl NameField {
+    pub fn new(text: String) -> Self {
+        Self {
+            text,
+            refusal: None,
+            is_due: true,
+        }
+    }
+
+    /// Shows a reason and gives the field the focus back.
+    pub fn refuse(&mut self, reason: String) {
+        self.refusal = Some(reason);
+        self.is_due = true;
+    }
 }
 
 const WIDTH: f32 = 440.0;
@@ -151,4 +187,50 @@ pub fn left(ctx: &Context, texts: &[String], changed: &[String]) -> Option<LeftA
         ],
         None,
     )
+}
+
+/// Asks for the name of the graph that takes `count` blocks.
+pub fn subsystem(ctx: &Context, count: usize, field: &mut NameField) -> Option<NameAnswer> {
+    let mut entered = None;
+    let answer = ask(
+        ctx,
+        "Create subsystem",
+        |ui| {
+            let blocks = counted(count, "block");
+            ui.label(format!(
+                "A new graph takes {blocks}. One instance takes their place."
+            ));
+            ui.add_space(8.0);
+            ui.label("Name of the graph and the instance");
+            let edit = TextEdit::singleline(&mut field.text).desired_width(f32::INFINITY);
+            let shown = edit.show(ui);
+            let response = &shown.response;
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_label("Name"));
+            if response.changed() {
+                field.refusal = None;
+            }
+            if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                entered = Some(NameAnswer::Create);
+            }
+            if std::mem::take(&mut field.is_due) {
+                let end = CCursor::new(field.text.chars().count());
+                let mut state = shown.state;
+                let range = CCursorRange::two(CCursor::new(0), end);
+                state.cursor.set_char_range(Some(range));
+                state.store(ui.ctx(), response.id);
+                response.request_focus();
+            }
+            if let Some(reason) = &field.refusal {
+                let reason = RichText::new(reason).color(ui.visuals().error_fg_color);
+                ui.add(Label::new(reason).wrap());
+            }
+        },
+        &[
+            ("Create", "Enter", NameAnswer::Create),
+            ("Cancel", "Escape", NameAnswer::Cancel),
+        ],
+        Some(NameAnswer::Cancel),
+    );
+    entered.or(answer)
 }

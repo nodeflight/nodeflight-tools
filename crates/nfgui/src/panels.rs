@@ -115,7 +115,7 @@ impl Content for Panels<'_> {
 
 /// Returns what an action on the canvas of a tab asks for. A refusal appears at the
 /// place of the action.
-fn request(
+pub fn request(
     tab: &mut Tab,
     picture: &Picture,
     access: Access,
@@ -128,6 +128,25 @@ fn request(
             graph,
             at,
             edit,
+        }),
+        CanvasEvent::Copy(copied) => Some(Request::Copy(copied)),
+        CanvasEvent::Cut { edit, copied, at } => Some(Request::Cut {
+            tab: tab.id(),
+            graph,
+            at,
+            edit,
+            copied,
+        }),
+        CanvasEvent::Paste { edit, pasted, at } => Some(Request::Paste {
+            tab: tab.id(),
+            graph,
+            at,
+            edit,
+            pasted,
+        }),
+        CanvasEvent::Subsystem(subsystem) => Some(Request::Subsystem {
+            tab: tab.id(),
+            subsystem,
         }),
         CanvasEvent::Refused { at } => {
             tab.canvas().report(refusal(access, &graph), at);

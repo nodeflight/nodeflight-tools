@@ -348,6 +348,51 @@ impl Editor {
         self.click_at(self.center(name));
     }
 
+    /// Adds items to the selection.
+    pub fn select_more(&mut self, names: &[&str]) {
+        for name in names {
+            let position = self.center(name);
+            self.pointer(position);
+            self.button(position, true, Modifiers::SHIFT);
+            self.button(position, false, Modifiers::SHIFT);
+        }
+        self.settle();
+    }
+
+    /// Selects several items.
+    pub fn select_all(&mut self, names: &[&str]) {
+        self.select(names[0]);
+        self.select_more(&names[1..]);
+    }
+
+    /// Runs an action and returns the text that it puts on the clipboard.
+    pub fn clipboard(&mut self, action: impl FnOnce(&mut Harness<'static, App>)) -> Option<String> {
+        action(&mut self.harness);
+        let mut copied = None;
+        for _ in 0..5 {
+            self.harness.step();
+            let commands = &self.harness.output().platform_output.commands;
+            for command in commands {
+                if let eframe::egui::OutputCommand::CopyText(text) = command {
+                    copied = Some(text.clone());
+                }
+            }
+        }
+        self.settle();
+        copied
+    }
+
+    /// Presses the key for a copy.
+    pub fn copy(&mut self) -> Option<String> {
+        self.clipboard(|harness| harness.event(Event::Copy))
+    }
+
+    /// Presses the key for a paste while the clipboard has `text`.
+    pub fn paste(&mut self, text: &str) {
+        self.harness.event(Event::Paste(text.to_owned()));
+        self.settle();
+    }
+
     pub fn click_at(&mut self, position: Pos2) {
         self.pointer(position);
         self.button(position, true, Modifiers::NONE);

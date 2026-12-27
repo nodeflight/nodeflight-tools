@@ -19,7 +19,7 @@
 //! The functions change nothing and need no window. They read the picture that the
 //! user acted in, and its state of the project.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 use egui_flowgraph::Event;
@@ -27,10 +27,11 @@ use egui_flowgraph::geom::{
     self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
 };
 use nf_app::command::{Command, NewBlockKind, Setting};
-use nf_app::{Part, Revisions};
+use nf_app::{GraphCopy, Part, Revisions};
 use nf_core::Shown;
 use nf_core::model::{self, Name, Orientation, Side, Size, WireReference};
 
+use crate::act::{Act, Copied, Missing, Pasted, is_copied};
 use crate::canvas::GRID;
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
@@ -45,8 +46,8 @@ pub struct Edit {
     pub commands: Vec<Command>,
     /// Files that the user saw. The commands are meant for this state only.
     pub revisions: Revisions,
-    /// Item that is selected afterwards; `None` leaves the selection.
-    pub select: Option<ItemId>,
+    /// Items that are selected afterwards; an empty list leaves the selection.
+    pub select: Vec<ItemId>,
 }
 
 /// Reason why an action has no commands.
@@ -63,6 +64,16 @@ pub enum Refusal {
     OtherGraph,
     /// The project has no such part.
     Part(String),
+    /// The action needs something else to be selected.
+    Selection(Missing),
+    /// The project cannot give or take the copy.
+    Copy(nf_app::Error),
+}
+
+impl From<nf_app::Error> for Refusal {
+    fn from(error: nf_app::Error) -> Self {
+        Self::Copy(error)
+    }
 }
 
 impl fmt::Display for Refusal {
@@ -82,6 +93,10 @@ impl fmt::Display for Refusal {
                 f.write_str("[conflict error]: Cannot add block, other graph shown")
             }
             Self::Part(name) => write!(f, "[edit error]: Unknown module or graph {name}"),
+            Self::Selection(expected) => {
+                write!(f, "[edit error]: Expected {expected} in selection")
+            }
+            Self::Copy(error) => error.fmt(f),
         }
     }
 }
@@ -202,6 +217,63 @@ pub(crate) fn set_side(picture: &Picture, port: &WireId, side: Side) -> Option<E
     Writer(picture).set_side(port, side)
 }
 
+/// Aligns or distributes items.
+pub(crate) fn arrange(picture: &Picture, items: &[ItemId], act: Act) -> Option<Edit> {
+    Writer(picture).arrange(items, act)
+}
+
+/// Copies the blocks and the notes among the items.
+pub(crate) fn copy(picture: &Picture, items: &[ItemId]) -> Result<Copied, Refusal> {
+    let copy = Writer(picture).copy(items)?;
+    Ok(Copied {
+        text: copy.to_text(),
+        count: copy.count(),
+        ports: items.len() - copy.count(),
+    })
+}
+
+/// Copies the blocks and the notes among the items, and removes them with their
+/// wires. The other items stay, since the copy does not have them.
+pub(crate) fn cut(picture: &Picture, items: &[ItemId]) -> Result<(Edit, Copied), Refusal> {
+    let copied = copy(picture, items)?;
+    let items: Vec<ItemId> = items.iter().filter(|i| is_copied(i)).cloned().collect();
+    let edit = Writer(picture).delete(&items, &[])?;
+    let label = format!("Cut {}", shown(&items));
+    let edit = edit.ok_or(Refusal::Selection(Missing::Content))?;
+    Ok((Edit { label, ..edit }, copied))
+}
+
+/// Adds the items of a text around `near`.
+pub(crate) fn paste(picture: &Picture, text: &str, near: Point) -> Result<(Edit, Pasted), Refusal> {
+    Writer(picture).paste("Paste", &GraphCopy::parse(text)?, near)
+}
+
+/// Adds a copy of items beside them.
+pub(crate) fn duplicate(picture: &Picture, items: &[ItemId]) -> Result<(Edit, Pasted), Refusal> {
+    let writer = Writer(picture);
+    let copy = writer.copy(items)?;
+    let copied = items.iter().filter(|item| is_copied(item));
+    let rects = copied.filter_map(|item| Some(picture.block(item)?.rect));
+    let around = rects.reduce(|all, rect| all.union(&rect));
+    let near = around.map_or(Point::new(0.0, 0.0), |rect| rect.center());
+    writer.paste("Duplicate", &copy, near)
+}
+
+/// Moves blocks into the new graph `name`.
+pub(crate) fn subsystem(picture: &Picture, blocks: &[Name], name: &Name) -> Edit {
+    let command = Command::CreateSubsystem {
+        graph: picture.path().to_owned(),
+        blocks: blocks.to_vec(),
+        name: name.clone(),
+        new_graph: name.clone(),
+        path: None,
+        at: None,
+    };
+    let edit = picture.edit(format!("Create subsystem {name}"), vec![command]);
+    let select = vec![ItemId::Block(name.as_str().into())];
+    Edit { select, ..edit }
+}
+
 /// Module or graph that the user takes from a list to a canvas, with the files
 /// that the user saw then.
 #[derive(Debug, Clone, PartialEq)]
@@ -254,7 +326,7 @@ impl Addition {
         block.at = whole(rect.min());
         let edit = Edit {
             label: format!("Add {}", block.name),
-            select: Some(ItemId::Block(block.name.as_str().into())),
+            select: vec![ItemId::Block(block.name.as_str().into())],
             commands: vec![Command::AddBlock(block)],
             revisions: self.revisions.clone(),
         };
@@ -298,17 +370,21 @@ impl Writer<'_> {
             label,
             commands,
             revisions: self.0.revisions().clone(),
-            select: None,
+            select: Vec::new(),
         }
     }
 
     /// Adds the removal of the bends that the commands make obsolete, because they
     /// move ports of `blocks`.
-    fn with_routes(&self, mut edit: Edit, blocks: &BTreeSet<&str>) -> Edit {
-        let is_moved = |end: &WireId| match &end.block {
-            ItemId::Block(name) => blocks.contains(&**name),
-            _ => false,
-        };
+    fn with_routes(&self, edit: Edit, blocks: &BTreeSet<&str>) -> Edit {
+        self.with_routes_of(edit, |item| {
+            block_name(item).is_some_and(|name| blocks.contains(name))
+        })
+    }
+
+    /// Does the same for ports of the items that `is_changed` names.
+    fn with_routes_of(&self, mut edit: Edit, is_changed: impl Fn(&ItemId) -> bool) -> Edit {
+        let is_moved = |end: &WireId| is_changed(&end.block);
         let mut wires = self.0.wires();
         let has_bends = |id| self.0.wire(id).is_some_and(|(_, bends)| !bends.is_empty());
         if !wires.any(|(id, source)| (is_moved(id) || is_moved(source)) && has_bends(id)) {
@@ -328,6 +404,14 @@ impl Writer<'_> {
                 };
                 self.set_via(block, route.wire.port.name(), &route.bends)
             });
+            // A wire that the commands route already has moved as a whole. Its bends
+            // look new to the scene before.
+            let routed: Vec<(Name, Name)> = edit.commands.iter().filter_map(routed).collect();
+            let is_open = |route: &Command| {
+                let wire = self::routed(route);
+                wire.is_none_or(|wire| !routed.contains(&wire))
+            };
+            let routes: Vec<Command> = routes.filter(is_open).collect();
             edit.commands.extend(routes);
         }
         edit
@@ -369,14 +453,109 @@ impl Writer<'_> {
         let mut commands = Vec::with_capacity(items.len() + routes.len());
         for id in items {
             let block = self.0.block(id)?;
-            let at = model::Point {
-                x: block.position.x.saturating_add(offset.x),
-                y: block.position.y.saturating_add(offset.y),
-            };
-            commands.push(self.place(id, &block.name, at)?);
+            commands.push(self.place(id, &block.name, shifted(block.position, offset))?);
         }
         commands.extend(self.routes(routes));
         Some(self.edit(format!("Move {}", shown(items)), commands))
+    }
+
+    /// Aligns or distributes items. `None` when they have their places already.
+    fn arrange(&self, items: &[ItemId], act: Act) -> Option<Edit> {
+        let scene = Scene::new(self.0);
+        let moves = match act {
+            Act::Align(alignment) => scene.align(items, alignment),
+            Act::Distribute(axis) => scene.distribute(items, axis),
+            Act::Copy | Act::Cut | Act::Paste | Act::Duplicate | Act::Subsystem => return None,
+        };
+        let moves = moves.iter().map(|moved| {
+            let offset = Point::new(moved.offset.x, moved.offset.y);
+            (&moved.block, whole(offset))
+        });
+        let moves: BTreeMap<&ItemId, model::Point> = moves
+            .filter(|(_, offset)| *offset != model::Point { x: 0, y: 0 })
+            .collect();
+        let mut commands = Vec::with_capacity(moves.len());
+        for (id, offset) in &moves {
+            let block = self.0.block(id)?;
+            commands.push(self.place(id, &block.name, shifted(block.position, *offset))?);
+        }
+        if commands.is_empty() {
+            return None;
+        }
+        // The bends of a wire go with its two ends.
+        let carried = self.0.wires().filter_map(|(id, source)| {
+            let offset = moves.get(&id.block)?;
+            let (_, bends) = self.0.wire(id).filter(|(_, bends)| !bends.is_empty())?;
+            if moves.get(&source.block) != Some(offset) {
+                return None;
+            }
+            let (block, input) = input(id)?;
+            Some(Command::SetVia {
+                graph: self.graph(),
+                block: Name::new(block)?,
+                input: Name::new(input)?,
+                via: bends.iter().map(|b| shifted(whole(*b), *offset)).collect(),
+            })
+        });
+        commands.extend(carried);
+        let label = format!("{} of {}", act.label(), shown(items));
+        let edit = self.edit(label, commands);
+        Some(self.with_routes_of(edit, |item| moves.contains_key(item)))
+    }
+
+    /// Copies the blocks and the notes among the items.
+    fn copy(&self, items: &[ItemId]) -> Result<GraphCopy, Refusal> {
+        let blocks = items.iter().filter_map(block_name).collect();
+        let notes = items.iter().filter_map(|item| match item {
+            ItemId::Note(note) => Some(*note),
+            ItemId::Inport(_) | ItemId::Block(_) | ItemId::Outport(_) => None,
+        });
+        let copy = self
+            .0
+            .project()
+            .copy(self.0.path(), &blocks, &notes.collect());
+        Ok(copy?)
+    }
+
+    /// Adds the items of a copy around `near`, or at the nearest place where none of
+    /// them is on another item. `verb` begins the label.
+    fn paste(&self, verb: &str, copy: &GraphCopy, near: Point) -> Result<(Edit, Pasted), Refusal> {
+        let (project, path) = (self.0.project(), self.0.path());
+        let origin = model::Point { x: 0, y: 0 };
+        let first = project.paste(path, copy, origin)?;
+        let blocks = first.blocks.iter();
+        let blocks = blocks.map(|name| ItemId::Block(name.as_str().into()));
+        let items: Vec<ItemId> = first
+            .notes
+            .clone()
+            .map(ItemId::Note)
+            .chain(blocks)
+            .collect();
+        // The size of a block depends on the graph that takes it. Commands that do
+        // not apply have an error of their own.
+        let graph = project.preview(path, &first.commands);
+        let diagram = graph
+            .as_ref()
+            .and_then(|graph| project.diagram_of(path, graph));
+        let new: HashSet<&ItemId> = items.iter().collect();
+        let blocks = diagram.iter().flat_map(|diagram| diagram.blocks());
+        let rects = blocks.filter(|block| new.contains(&ItemId::from(block.id)));
+        let rects: Vec<Rect> = rects.map(|block| block.rect).collect();
+        let offset = Scene::new(self.0).free_offset(&rects, near, CLEARANCE, Some(GRID));
+        let offset = whole(Point::new(offset.x, offset.y));
+        let paste = project.paste(path, copy, offset)?;
+        let pasted = Pasted {
+            count: items.len(),
+            params: paste.params,
+            open: paste.open,
+        };
+        let edit = Edit {
+            label: format!("{verb} {}", shown(&items)),
+            commands: paste.commands,
+            revisions: paste.revisions,
+            select: items,
+        };
+        Ok((edit, pasted))
     }
 
     /// Returns the command that puts an item to `at`. A note has no name, so the
@@ -737,16 +916,12 @@ impl Writer<'_> {
             Some(rect) => {
                 let scene = Scene::new(self.0);
                 let offset = scene.free_offset(&[rect], rect.center(), CLEARANCE, Some(GRID));
-                let offset = whole(Point::new(offset.x, offset.y));
-                make(model::Point {
-                    x: start.x.saturating_add(offset.x),
-                    y: start.y.saturating_add(offset.y),
-                })
+                make(shifted(start, whole(Point::new(offset.x, offset.y))))
             }
             None => command,
         };
         let edit = self.edit(label, vec![command]);
-        let select = Some(id);
+        let select = vec![id];
         Some(Edit { select, ..edit })
     }
 
@@ -822,7 +997,7 @@ impl Writer<'_> {
                     at: None,
                 };
                 let edit = self.edit("Edit note".to_owned(), vec![change]);
-                let select = Some(item.clone());
+                let select = vec![item.clone()];
                 return Ok(Some(Edit { select, ..edit }));
             }
             ItemId::Inport(name) | ItemId::Block(name) | ItemId::Outport(name) if **name == *to => {
@@ -855,7 +1030,7 @@ impl Writer<'_> {
         };
         let label = format!("Rename {} to {to}", shown(std::slice::from_ref(item)));
         let edit = self.edit(label, vec![command]);
-        let select = Some(select);
+        let select = vec![select];
         Ok(Some(Edit { select, ..edit }))
     }
 }
@@ -882,6 +1057,14 @@ fn block_name(id: &ItemId) -> Option<&str> {
     match id {
         ItemId::Block(name) => Some(name),
         ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => None,
+    }
+}
+
+/// Returns the block and the input whose wire a command routes.
+fn routed(command: &Command) -> Option<(Name, Name)> {
+    match command {
+        Command::SetVia { block, input, .. } => Some((block.clone(), input.clone())),
+        _ => None,
     }
 }
 
@@ -927,6 +1110,13 @@ fn model_orientation(orientation: geom::Orientation) -> Orientation {
         geom::Orientation::Left => Orientation::Left,
         geom::Orientation::Up => Orientation::Up,
         geom::Orientation::Down => Orientation::Down,
+    }
+}
+
+fn shifted(point: model::Point, offset: model::Point) -> model::Point {
+    model::Point {
+        x: point.x.saturating_add(offset.x),
+        y: point.y.saturating_add(offset.y),
     }
 }
 

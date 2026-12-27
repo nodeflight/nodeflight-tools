@@ -33,14 +33,16 @@
 #[cfg(test)]
 extern crate self as nf_diagram;
 
+mod act;
 mod canvas;
 mod edit;
 mod menu;
 mod paint;
 mod picture;
 
-pub use egui_flowgraph::geom::Point;
+pub use egui_flowgraph::geom::{Alignment, Axis, Point};
 
+pub use act::{Act, Copied, Missing, Pasted, Subsystem};
 pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
 pub use edit::{Addition, Edit, Refusal, Translated, free_name};
 pub use picture::{ItemId, Picture, PortId, WireId};

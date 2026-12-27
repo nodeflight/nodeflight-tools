@@ -24,6 +24,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_core::diagnostic::Severity;
+use nf_diagram::Act;
 use nf_watch::Status;
 
 use crate::command::{Action, Request, Situation, ViewCommand};
@@ -32,6 +33,8 @@ use crate::document::{Access, Document};
 
 /// Accessible name of the menu button.
 pub const MENU: &str = "Menu";
+/// Accessible name of the part of the menu that places items.
+pub const ARRANGE: &str = "Arrange";
 /// Height of an icon in the button bar.
 const ICON: f32 = 18.0;
 
@@ -103,35 +106,24 @@ fn button(ui: &mut Ui, action: Action, situation: &Situation, requests: &mut Vec
 /// Shows every action, the recent projects and the theme.
 fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
     ui.set_min_width(220.0);
-    for action in Action::ALL {
+    let is_arrangement =
+        |action: &Action| matches!(action, Action::Act(Act::Align(_) | Act::Distribute(_)));
+    for action in Action::ALL.into_iter().filter(|a| !is_arrangement(a)) {
         if matches!(
             action,
-            Action::Undo | Action::Up | Action::Panel(PanelKind::Project)
+            Action::Undo | Action::Act(Act::Cut) | Action::Up | Action::Panel(PanelKind::Project)
         ) {
             ui.separator();
         }
-        let request = action.request(situation);
-        let mark = if action.is_on(situation) {
-            icon::CHECK
-        } else {
-            action.icon()
-        };
-        let mut button = Button::new(format!("{mark}  {}", action.label()));
-        if let Some(shortcut) = action.shortcuts().first() {
-            button = button.shortcut_text(ui.ctx().format_shortcut(shortcut));
-        }
-        let response = ui.add_enabled(request.is_ok(), button);
-        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, action.label()));
-        match request {
-            Ok(request) => {
-                if response.clicked() {
-                    requests.push(request);
+        if action == Action::Act(Act::Subsystem) {
+            ui.menu_button(format!("{}  {ARRANGE}", icon::ALIGN_LEFT), |ui| {
+                ui.set_min_width(220.0);
+                for action in Action::ALL.into_iter().filter(is_arrangement) {
+                    entry(ui, action, situation, requests);
                 }
-            }
-            Err(reason) => {
-                response.on_disabled_hover_text(reason);
-            }
+            });
         }
+        entry(ui, action, situation, requests);
         if action == Action::Open {
             let title = format!("{}  Recent projects", icon::CLOCK_COUNTER_CLOCKWISE);
             ui.add_enabled_ui(!recent.is_empty(), |ui| {
@@ -141,6 +133,32 @@ fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut V
     }
     ui.separator();
     ui.menu_button(format!("{}  Theme", icon::CIRCLE_HALF), theme);
+}
+
+/// Shows an action as a line of a menu.
+fn entry(ui: &mut Ui, action: Action, situation: &Situation, requests: &mut Vec<Request>) {
+    let request = action.request(situation);
+    let mark = if action.is_on(situation) {
+        icon::CHECK
+    } else {
+        action.icon()
+    };
+    let mut button = Button::new(format!("{mark}  {}", action.label()));
+    if let Some(shortcut) = action.shortcuts().first() {
+        button = button.shortcut_text(ui.ctx().format_shortcut(shortcut));
+    }
+    let response = ui.add_enabled(request.is_ok(), button);
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, action.label()));
+    match request {
+        Ok(request) => {
+            if response.clicked() {
+                requests.push(request);
+            }
+        }
+        Err(reason) => {
+            response.on_disabled_hover_text(reason);
+        }
+    }
 }
 
 /// Shows a button per recent project.
@@ -182,7 +200,9 @@ pub fn shortcuts(ctx: &Context, situation: &Situation, requests: &mut Vec<Reques
             Action::Undo | Action::Redo | Action::Up | Action::Fit
         )
     };
+    // The graph takes its own keys while the pointer is over it.
     let actions = Action::ALL.into_iter().rev();
+    let actions = actions.filter(|action| !matches!(action, Action::Act(_)));
     for action in actions.filter(|action| !is_typing || !is_of_text(action)) {
         for shortcut in action.shortcuts() {
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {

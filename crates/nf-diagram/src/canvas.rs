@@ -19,15 +19,16 @@
 use std::sync::Arc;
 
 use egui_flowgraph::egui::{
-    Align, Area, Button, Id, Key, Label, LayerId, Layout, Order, Popup, PopupAnchor,
+    self, Align, Area, Button, Context, Id, Key, Label, LayerId, Layout, Order, Popup, PopupAnchor,
     PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, Stroke, StrokeKind,
-    TextEdit, Ui, WidgetInfo, pos2, vec2,
+    TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use egui_flowgraph::geom::{Hit, Point};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, Viewport};
 use nf_app::Revisions;
 
-use crate::edit::{self, Action, Addition, Edit, Translated};
+use crate::act::{Act, Copied, Pasted, Subsystem};
+use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
 use crate::menu::{self, Choice, Entry};
 use crate::paint;
 use crate::picture::{ItemId, Picture, PortId, WireId};
@@ -53,11 +54,26 @@ pub struct Canvas {
     /// in progress.
     is_pressed: bool,
     overlay: Overlay,
-    /// Item of the last edit, which the next picture has when the edit applies.
-    awaited: Option<ItemId>,
+    /// Items of the last edit, which the next picture has when the edit applies.
+    awaited: Vec<ItemId>,
+    /// Paste that waits for the text of the clipboard.
+    paste: Option<AwaitedPaste>,
     /// Files after an edit of the user that another part of the window has made.
     own: Option<Revisions>,
 }
+
+/// Paste from a menu. The text arrives as an input of a later frame.
+#[derive(Debug)]
+struct AwaitedPaste {
+    at: Point,
+    /// Picture that the user pasted into.
+    picture: Arc<Picture>,
+    /// Number of the frame with the request.
+    frame: u64,
+}
+
+/// Frames in which the text of the clipboard arrives.
+const PASTE_FRAMES: u64 = 10;
 
 /// What is open over the graph.
 #[derive(Debug, Default)]
@@ -102,6 +118,22 @@ pub enum CanvasEvent {
     /// The user changed the graph. The picture does not follow by itself. When the
     /// edit does not apply, [`Canvas::report`] shows the reason at the place.
     Edit { edit: Edit, at: Point },
+    /// The user copied items. The text belongs on the clipboard.
+    Copy(Copied),
+    /// The user cut items. The text belongs on the clipboard once the edit applies.
+    Cut {
+        edit: Edit,
+        copied: Copied,
+        at: Point,
+    },
+    /// The user pasted or duplicated items.
+    Paste {
+        edit: Edit,
+        pasted: Pasted,
+        at: Point,
+    },
+    /// The user asked for a graph from the selected blocks, which needs a name.
+    Subsystem(Subsystem),
     /// The user tried to change a graph in [`Mode::ReadOnly`].
     Refused { at: Point },
     /// The user opened a block by its name.
@@ -118,6 +150,7 @@ impl Canvas {
     /// menu or field stays, and its edit names the earlier files.
     pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
         self.follow(picture);
+        let pasted = self.receive(ui, mode);
         let shown = Flowgraph::new(&**picture, &mut self.state)
             .appearance(&**picture)
             .grid(Some(GRID))
@@ -138,10 +171,11 @@ impl Canvas {
         if self.is_pressed && matches!(self.overlay, Overlay::Message { .. }) {
             self.overlay = Overlay::None;
         }
+        events.extend(pasted);
         self.show_overlay(ui, &response, &transform, mode, &mut events);
         self.accept(ui, &response, &transform, picture, mode, &mut events);
         for event in shown.events {
-            self.take(picture, mode, event, at, &mut events);
+            self.take(ui.ctx(), picture, mode, event, at, &mut events);
         }
         let is_free = response.contains_pointer() && ui.memory(|memory| memory.focused().is_none());
         if is_free && ui.input(|input| input.key_pressed(Key::F2)) {
@@ -191,7 +225,140 @@ impl Canvas {
     pub fn report(&mut self, text: impl ToString, at: Point) {
         let text = text.to_string();
         self.overlay = Overlay::Message { at, text };
-        self.awaited = None;
+        self.awaited = Vec::new();
+    }
+
+    /// Carries out an action of a menu beside the canvas on the selection. The items
+    /// of a paste go to the middle of the view.
+    pub fn act(
+        &mut self,
+        ctx: &Context,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        act: Act,
+    ) -> Option<CanvasEvent> {
+        self.follow(picture);
+        let items: Vec<ItemId> = self.selected().into_iter().cloned().collect();
+        let at = self.middle(picture);
+        self.act_on(ctx, picture, mode, act, &items, at)
+    }
+
+    fn middle(&self, picture: &Picture) -> Point {
+        match self.state.viewport {
+            Viewport::View(view) => view.center(),
+            Viewport::Fit => {
+                let all = picture.rects().reduce(|all, rect| all.union(&rect));
+                all.map_or(Point::new(0.0, 0.0), |rect| rect.center())
+            }
+        }
+    }
+
+    /// Carries out an action on items of a picture. A message appears at `at`.
+    fn act_on(
+        &mut self,
+        ctx: &Context,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        act: Act,
+        items: &[ItemId],
+        at: Point,
+    ) -> Option<CanvasEvent> {
+        if act != Act::Copy && mode == Mode::ReadOnly {
+            return Some(CanvasEvent::Refused { at });
+        }
+        if let Some(missing) = act.missing(items) {
+            self.report(Refusal::Selection(missing), at);
+            return None;
+        }
+        let event = match act {
+            Act::Copy => edit::copy(picture, items).map(CanvasEvent::Copy),
+            Act::Cut => edit::cut(picture, items).map(|(edit, copied)| CanvasEvent::Cut {
+                edit,
+                copied,
+                at,
+            }),
+            Act::Duplicate => edit::duplicate(picture, items)
+                .map(|(edit, pasted)| CanvasEvent::Paste { edit, pasted, at }),
+            Act::Subsystem => Ok(CanvasEvent::Subsystem(Subsystem::new(picture, items))),
+            Act::Align(_) | Act::Distribute(_) => {
+                return self.answer(Ok(edit::arrange(picture, items, act)), at);
+            }
+            Act::Paste => {
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                self.paste = Some(AwaitedPaste {
+                    at,
+                    picture: picture.clone(),
+                    frame: ctx.cumulative_frame_nr(),
+                });
+                return None;
+            }
+        };
+        self.conclude(event, at)
+    }
+
+    /// Takes the text of the clipboard that a menu has asked for, before the widget
+    /// and the text fields see it.
+    fn receive(&mut self, ui: &Ui, mode: Mode) -> Option<CanvasEvent> {
+        let paste = self.paste.take()?;
+        let age = ui.ctx().cumulative_frame_nr() - paste.frame;
+        // The canvas can have been hidden in between, and the text is another one then.
+        if age > PASTE_FRAMES + 1 {
+            return None;
+        }
+        let text = ui.input_mut(|input| {
+            let is_paste = |event: &egui::Event| matches!(event, egui::Event::Paste(_));
+            let index = input.events.iter().position(is_paste)?;
+            match input.events.remove(index) {
+                egui::Event::Paste(text) => Some(text),
+                _ => None,
+            }
+        });
+        match text {
+            Some(text) => self.paste_text(&paste.picture, mode, &text, paste.at),
+            None if age > PASTE_FRAMES => {
+                self.report("[copy error]: Missing text in clipboard", paste.at);
+                None
+            }
+            None => {
+                self.paste = Some(paste);
+                ui.ctx().request_repaint();
+                None
+            }
+        }
+    }
+
+    fn paste_text(
+        &mut self,
+        picture: &Picture,
+        mode: Mode,
+        text: &str,
+        at: Point,
+    ) -> Option<CanvasEvent> {
+        if mode == Mode::ReadOnly {
+            return Some(CanvasEvent::Refused { at });
+        }
+        let pasted = edit::paste(picture, text, at);
+        let event = pasted.map(|(edit, pasted)| CanvasEvent::Paste { edit, pasted, at });
+        self.conclude(event, at)
+    }
+
+    /// Returns an event, whose items become the selection, or shows why there is none.
+    fn conclude(&mut self, event: Result<CanvasEvent, Refusal>, at: Point) -> Option<CanvasEvent> {
+        match event {
+            Ok(event) => {
+                if let CanvasEvent::Paste { edit, .. } | CanvasEvent::Cut { edit, .. } = &event {
+                    self.awaited = edit.select.clone();
+                }
+                if matches!(self.overlay, Overlay::Message { .. }) {
+                    self.overlay = Overlay::None;
+                }
+                Some(event)
+            }
+            Err(refusal) => {
+                self.report(refusal, at);
+                None
+            }
+        }
     }
 
     /// Adds a block near the middle of the view, as a drop there does.
@@ -201,10 +368,7 @@ impl Canvas {
         mode: Mode,
         addition: &Addition,
     ) -> Option<CanvasEvent> {
-        let at = match self.state.viewport {
-            Viewport::View(view) => view.center(),
-            Viewport::Fit => Point::new(0.0, 0.0),
-        };
+        let at = self.middle(picture);
         self.drop(picture, mode, addition, at)
     }
 
@@ -230,7 +394,7 @@ impl Canvas {
             return;
         };
         // An addition of a panel can wait here for a frame until its result is there.
-        let awaited = self.awaited.take();
+        let awaited = std::mem::take(&mut self.awaited);
         if last.has_same_items(picture) {
             return;
         }
@@ -244,9 +408,11 @@ impl Canvas {
         let selection = &self.state.selection;
         let blocks: Vec<ItemId> = selection.blocks().filter(|id| stays(id)).cloned().collect();
         let wires: Vec<WireId> = selection.wires().cloned().collect();
-        self.state.selection = match awaited.filter(|id| picture.block(id).is_some()) {
-            Some(item) => Selection::new([item], []),
-            None => Selection::new(blocks, wires),
+        let is_there = !awaited.is_empty() && awaited.iter().all(|id| picture.has(id));
+        self.state.selection = if is_there {
+            Selection::new(awaited, [])
+        } else {
+            Selection::new(blocks, wires)
         };
         let is_own = own.is_some_and(|own| own == *picture.revisions());
         if self.is_pressed && !(is_own && last.has_same_drawing(picture)) {
@@ -279,6 +445,7 @@ impl Canvas {
     /// Carries out an action of the widget in the picture that it belongs to.
     fn take(
         &mut self,
+        ctx: &Context,
         picture: &Arc<Picture>,
         mode: Mode,
         action: Action,
@@ -292,7 +459,20 @@ impl Canvas {
             });
             return;
         }
+        let act = match &action {
+            Event::Copy { blocks, .. } => Some((Act::Copy, blocks)),
+            Event::Cut { blocks, .. } => Some((Act::Cut, blocks)),
+            Event::Duplicate { blocks, .. } => Some((Act::Duplicate, blocks)),
+            _ => None,
+        };
+        if let Some((act, blocks)) = act {
+            events.extend(self.act_on(ctx, picture, mode, act, blocks, at));
+            return;
+        }
         match action {
+            Event::Paste { text, position } => {
+                events.extend(self.paste_text(picture, mode, &text, position));
+            }
             Event::Open {
                 block: ItemId::Block(name),
             } => events.push(CanvasEvent::Open(name.to_string())),
@@ -353,7 +533,7 @@ impl Canvas {
                     .layout(Layout::top_down_justified(Align::Min))
                     .show(|ui| chosen = show_menu(ui, &entries));
                 if let Some(choice) = chosen {
-                    self.choose(&picture, mode, choice, at, events);
+                    self.choose(ui.ctx(), &picture, mode, choice, at, events);
                 } else if is_open {
                     self.overlay = Overlay::Menu {
                         at,
@@ -402,6 +582,7 @@ impl Canvas {
 
     fn choose(
         &mut self,
+        ctx: &Context,
         picture: &Arc<Picture>,
         mode: Mode,
         choice: Choice,
@@ -409,7 +590,11 @@ impl Canvas {
         events: &mut Vec<CanvasEvent>,
     ) {
         let edit = match choice {
-            Choice::Do(action) => return self.take(picture, mode, action, at, events),
+            Choice::Items(act, items) => {
+                events.extend(self.act_on(ctx, picture, mode, act, &items, at));
+                return;
+            }
+            Choice::Do(action) => return self.take(ctx, picture, mode, action, at, events),
             Choice::Rename(item) => return self.open_rename(picture, mode, item, at, events),
             Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
             Choice::Fit => return self.fit(),
@@ -492,7 +677,7 @@ fn show_menu(ui: &mut Ui, entries: &[Entry]) -> Option<Choice> {
             }
         );
         let mut button = Button::selectable(is_present, &entry.label);
-        if let Some(key) = entry.key {
+        if let Some(key) = &entry.key {
             button = button.shortcut_text(key);
         }
         let button = ui.add(button);

@@ -407,7 +407,9 @@ impl Inspector {
                 // The name of an item that is not selected any more, or that is one of
                 // a list, selects nothing.
                 let is_selected = end != End::Gone && matches!(key.subject, Subject::Item(_));
-                edit.select = edit.select.take().filter(|_| is_selected);
+                if !is_selected {
+                    edit.select.clear();
+                }
             }
             self.send(key, target.label(), Some(text), end, outcome);
         }

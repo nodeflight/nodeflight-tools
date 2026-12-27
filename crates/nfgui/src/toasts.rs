@@ -20,6 +20,9 @@ use std::time::Duration;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
+use nf_diagram::{Copied, Pasted};
+
+use crate::bars::counted;
 
 /// Seconds for which a result stays.
 const LIFETIME: f64 = 4.0;
@@ -101,6 +104,53 @@ impl Toasts {
             self.0.remove(index);
         }
     }
+}
+
+/// Names that a message lists. The inspector and the panel Problems show all.
+const NAMES: usize = 6;
+
+/// Returns the message for items on the clipboard.
+pub fn copied(verb: &str, copied: &Copied) -> String {
+    let items = counted(copied.count, "item");
+    match copied.ports {
+        0 => format!("{verb} {items}"),
+        ports => format!("{verb} {items} without {}", counted(ports, "port")),
+    }
+}
+
+/// Returns the message for what a paste changes beside adding the items; `None` when
+/// there is nothing.
+pub fn pasted(pasted: &Pasted) -> Option<String> {
+    let list = |names: &[String]| {
+        let shown = names.iter().take(NAMES).cloned().collect::<Vec<_>>();
+        let omitted = names.len().saturating_sub(NAMES);
+        let more = if omitted > 0 {
+            format!(" and {omitted} more")
+        } else {
+            String::new()
+        };
+        format!("{}{more}", shown.join(", "))
+    };
+    let (new, numbered): (Vec<_>, Vec<_>) = pasted
+        .params
+        .iter()
+        .partition(|param| param.name == param.original);
+    let new: Vec<String> = new.iter().map(|param| param.name.to_string()).collect();
+    let numbered: Vec<String> = numbered
+        .iter()
+        .map(|param| format!("{} as {}", param.original, param.name))
+        .collect();
+    let mut lines = vec![format!("Added {}", counted(pasted.count, "item"))];
+    for (title, names) in [
+        ("New params", &new),
+        ("New params, names in use", &numbered),
+        ("Inputs without source", &pasted.open),
+    ] {
+        if !names.is_empty() {
+            lines.push(format!("{title}: {}", list(names)));
+        }
+    }
+    (lines.len() > 1).then(|| lines.join("\n"))
 }
 
 /// Shows a message. Returns whether the user takes it away.

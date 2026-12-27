@@ -54,7 +54,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline 
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |
-| `nfgui` | Graphical editor | Opens projects, shows graphs, edits their wires, blocks, ports, notes, schedules, params and arguments, adds blocks from a catalog, undo, save, changes by other programs, recovery after a crash; see [nfgui](docs/nfgui.md) |
+| `nfgui` | Graphical editor | Opens projects, shows graphs, edits their wires, blocks, ports, notes, schedules, params and arguments, adds blocks from a catalog, copies and aligns items, makes subsystems, undo, save, changes by other programs, recovery after a crash; see [nfgui](docs/nfgui.md) |
 | `nfsim` | Scenario runs and reports | Planned |
 
 ## Libraries

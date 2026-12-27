@@ -20,8 +20,8 @@ use std::path::PathBuf;
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icon;
-use nf_app::StepId;
-use nf_diagram::{Edit, Point};
+use nf_app::{StepId, Version};
+use nf_diagram::{Act, Alignment, Axis, Copied, Edit, ItemId, Missing, Pasted, Point, Subsystem};
 
 use crate::dock::PanelKind;
 use crate::tabs::TabId;
@@ -71,6 +71,37 @@ pub enum Request {
         at: Point,
         edit: Edit,
     },
+    /// Action on the selection of the graph in a tab. It is refused when the project
+    /// has another version by now.
+    Act {
+        tab: TabId,
+        graph: String,
+        version: Version,
+        act: Act,
+    },
+    /// Puts items on the clipboard.
+    Copy(Copied),
+    /// Puts items on the clipboard and takes them out of the graph.
+    Cut {
+        tab: TabId,
+        graph: String,
+        at: Point,
+        edit: Edit,
+        copied: Copied,
+    },
+    /// Adds copies of items to the graph.
+    Paste {
+        tab: TabId,
+        graph: String,
+        at: Point,
+        edit: Edit,
+        pasted: Pasted,
+    },
+    /// Asks for the name of a graph that takes blocks of the graph in the tab.
+    Subsystem {
+        tab: TabId,
+        subsystem: Subsystem,
+    },
     View(ViewCommand),
     /// Shows the question about changed files again.
     AskAgain,
@@ -83,9 +114,23 @@ pub enum Action {
     Save,
     Undo,
     Redo,
+    /// The keys belong to the graph under the pointer, and to a text field with the
+    /// focus.
+    Act(Act),
     Up,
     Fit,
     Panel(PanelKind),
+}
+
+/// Graph of the active tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveGraph {
+    /// Project path.
+    pub path: String,
+    /// State of the project that the window shows.
+    pub version: Version,
+    pub selected: Vec<ItemId>,
+    pub is_editable: bool,
 }
 
 /// State of the window that decides which actions are possible.
@@ -98,16 +143,30 @@ pub struct Situation {
     pub redo: Option<(StepId, String)>,
     /// Active tab and the number of instances that lead to its graph.
     pub tab: Option<(TabId, usize)>,
+    pub graph: Option<ActiveGraph>,
     pub open_panels: Vec<PanelKind>,
 }
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 23] = [
         Self::Open,
         Self::Save,
         Self::Undo,
         Self::Redo,
+        Self::Act(Act::Cut),
+        Self::Act(Act::Copy),
+        Self::Act(Act::Paste),
+        Self::Act(Act::Duplicate),
+        Self::Act(Act::Align(Alignment::Left)),
+        Self::Act(Act::Align(Alignment::CenterX)),
+        Self::Act(Act::Align(Alignment::Right)),
+        Self::Act(Act::Align(Alignment::Top)),
+        Self::Act(Act::Align(Alignment::CenterY)),
+        Self::Act(Act::Align(Alignment::Bottom)),
+        Self::Act(Act::Distribute(Axis::X)),
+        Self::Act(Act::Distribute(Axis::Y)),
+        Self::Act(Act::Subsystem),
         Self::Up,
         Self::Fit,
         Self::Panel(PanelKind::Project),
@@ -122,6 +181,7 @@ impl Action {
             Self::Save => "Save",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
+            Self::Act(act) => act.label(),
             Self::Up => "Graph above",
             Self::Fit => "Fit graph",
             Self::Panel(PanelKind::Project) => "Panel Project",
@@ -137,6 +197,19 @@ impl Action {
             Self::Save => icon::FLOPPY_DISK,
             Self::Undo => icon::ARROW_COUNTER_CLOCKWISE,
             Self::Redo => icon::ARROW_CLOCKWISE,
+            Self::Act(Act::Copy) => icon::COPY,
+            Self::Act(Act::Cut) => icon::SCISSORS,
+            Self::Act(Act::Paste) => icon::CLIPBOARD_TEXT,
+            Self::Act(Act::Duplicate) => icon::COPY_SIMPLE,
+            Self::Act(Act::Align(Alignment::Left)) => icon::ALIGN_LEFT,
+            Self::Act(Act::Align(Alignment::CenterX)) => icon::ALIGN_CENTER_HORIZONTAL,
+            Self::Act(Act::Align(Alignment::Right)) => icon::ALIGN_RIGHT,
+            Self::Act(Act::Align(Alignment::Top)) => icon::ALIGN_TOP,
+            Self::Act(Act::Align(Alignment::CenterY)) => icon::ALIGN_CENTER_VERTICAL,
+            Self::Act(Act::Align(Alignment::Bottom)) => icon::ALIGN_BOTTOM,
+            Self::Act(Act::Distribute(Axis::X)) => icon::COLUMNS,
+            Self::Act(Act::Distribute(Axis::Y)) => icon::ROWS,
+            Self::Act(Act::Subsystem) => icon::GRAPH,
             Self::Up => icon::ARROW_UP,
             Self::Fit => icon::CORNERS_OUT,
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
@@ -155,6 +228,16 @@ impl Action {
             Self::Save => vec![command(Key::S)],
             Self::Undo => vec![command(Key::Z)],
             Self::Redo => vec![shifted(Key::Z), command(Key::Y)],
+            Self::Act(act) => {
+                let key = match act {
+                    Act::Copy => Key::C,
+                    Act::Cut => Key::X,
+                    Act::Paste => Key::V,
+                    Act::Duplicate => Key::D,
+                    Act::Align(_) | Act::Distribute(_) | Act::Subsystem => return Vec::new(),
+                };
+                vec![command(key)]
+            }
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
@@ -185,6 +268,28 @@ impl Action {
                 Some((step, _)) => Request::Redo(*step),
                 None => return Err("No step to redo"),
             },
+            Self::Act(act) => {
+                let graph = situation.tab.zip(situation.graph.as_ref());
+                let Some(((tab, _), graph)) = graph else {
+                    return Err("No open graph");
+                };
+                if act != Act::Copy && !graph.is_editable {
+                    return Err("Read-only graph");
+                }
+                match act.missing(&graph.selected) {
+                    Some(Missing::Content) => return Err("No selected block or note"),
+                    Some(Missing::Two) => return Err("Fewer than two selected items"),
+                    Some(Missing::Three) => return Err("Fewer than three selected items"),
+                    Some(Missing::Block) => return Err("No selected block"),
+                    None => {}
+                }
+                Request::Act {
+                    tab,
+                    graph: graph.path.clone(),
+                    version: graph.version,
+                    act,
+                }
+            }
             Self::Up => match situation.tab {
                 Some((tab, depth @ 1..)) => {
                     let depth = depth - 1;

@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use egui_flowgraph::egui::accesskit::Role;
 use egui_flowgraph::egui::{
-    Color32, Event, Key, Modifiers, PointerButton, Pos2, Shape, Theme, Vec2, vec2,
+    Color32, Event, Key, Modifiers, PointerButton, Pos2, Shape, Theme, Vec2, ViewportCommand, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -79,7 +79,10 @@ struct Window {
 impl Window {
     fn take(&mut self, events: Vec<CanvasEvent>) {
         for event in &events {
-            if let CanvasEvent::Edit { edit, at } = event {
+            if let CanvasEvent::Edit { edit, at }
+            | CanvasEvent::Cut { edit, at, .. }
+            | CanvasEvent::Paste { edit, at, .. } = event
+            {
                 match support::apply(&mut self.workspace, edit) {
                     Ok(_) => self.picture = draw(&self.workspace),
                     Err(error) => self.canvas.report(error, *at),
@@ -362,14 +365,24 @@ fn a_menu_offers_what_its_target_can_do() {
         let port = test.center("w: t");
         port + vec2(-40.0, 0.0) * scale + vec2(0.0, 100.0 * scale - (port.y - (a.y - 25.0 * scale)))
     };
-    let of_block = ["Rename", "Default size", "Rotate", "Flip", "Delete e"];
+    let of_block = [
+        "Rename",
+        "Default size",
+        "Rotate",
+        "Flip",
+        "Copy",
+        "Cut",
+        "Duplicate",
+        "Create subsystem",
+        "Delete e",
+    ];
     let sides = ["left", "right", "top", "bottom"].map(|side| format!("Port on side {side}"));
     let mut of_port = sides.to_vec();
     of_port.push("Disconnect w.t".to_owned());
     for (position, mut expected) in [
         (
             empty,
-            ["Add block from catalog", "Add note", "Fit graph"]
+            ["Add block from catalog", "Add note", "Paste", "Fit graph"]
                 .map(str::to_owned)
                 .to_vec(),
         ),
@@ -589,4 +602,198 @@ fn the_legend_names_the_schedules() {
         let entry = test.0.get_by_label(name).rect();
         assert!(canvas.shrink(10.0).contains_rect(entry), "{entry}");
     }
+}
+
+/// Returns the texts that the user has copied or cut.
+fn copies(test: &Test) -> Vec<String> {
+    let events = test.0.state().events.iter();
+    let copies = events.filter_map(|event| match event {
+        CanvasEvent::Copy(copied) | CanvasEvent::Cut { copied, .. } => Some(copied.text.clone()),
+        _ => None,
+    });
+    copies.collect()
+}
+
+fn block(name: &str) -> ItemId {
+    ItemId::Block(name.into())
+}
+
+#[test]
+fn the_keys_copy_and_paste_at_the_pointer() {
+    let mut test = Test::new(TEXT);
+    test.click(test.center("i"));
+    test.0.event(Event::Copy);
+    test.0.run_steps(10);
+    let [copied] = &copies(&test)[..] else {
+        panic!("one text is copied");
+    };
+    let free = test.center("j") + vec2(0.0, -90.0);
+    test.pointer(free);
+    test.0.event(Event::Paste(copied.clone()));
+    test.0.run_steps(10);
+    assert_eq!(test.selected(), [block("i_2")]);
+    let place = test.center("i_2");
+    assert!(place.distance(free) < 12.0, "{place} {free}");
+    // The second one goes beside the first one, and the copy goes with neither.
+    test.0.event(Event::Paste(copied.clone()));
+    test.0.run_steps(10);
+    assert_eq!(test.selected(), [block("i_3")]);
+    assert!(test.center("i_3").distance(place) > 20.0);
+    // A cut takes the selected block away.
+    test.0.event(Event::Cut);
+    test.0.run_steps(10);
+    assert!(!test.has("i_3") && test.has("i_2") && test.has("i"));
+    assert_eq!(copies(&test).len(), 2);
+    test.0.event(Event::Paste("Words of a letter".to_owned()));
+    test.0.run_steps(10);
+    assert!(test.has_part("[copy error]: Expected copied blocks or notes"));
+}
+
+#[test]
+fn a_duplicate_lies_beside_the_original() {
+    let mut test = Test::new(TEXT);
+    test.click(test.center("i"));
+    test.0.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    test.0.run();
+    assert_eq!(test.selected(), [block("i_2")]);
+    test.menu(test.center("One"));
+    test.choose("Duplicate");
+    assert_eq!(test.selected(), [ItemId::Note(2)]);
+    assert!(copies(&test).is_empty());
+}
+
+/// Returns whether the last frame has asked for the text of the clipboard.
+fn has_request(test: &Test) -> bool {
+    let viewports = test.0.output().viewport_output.values();
+    let mut commands = viewports.flat_map(|viewport| &viewport.commands);
+    commands.any(|command| matches!(command, ViewportCommand::RequestPaste))
+}
+
+/// Chooses `Paste` in the menu of the place, up to the frame with the request.
+fn request_paste(test: &mut Test, position: Pos2) {
+    test.menu(position);
+    test.0.get_by_role_and_label(Role::Button, "Paste").click();
+    for _ in 0..5 {
+        test.0.step();
+        if has_request(test) {
+            return;
+        }
+    }
+    panic!("no request for the clipboard");
+}
+
+#[test]
+fn a_menu_pastes_at_its_place_once() {
+    let mut test = Test::new(TEXT);
+    test.click(test.center("i"));
+    test.0.event(Event::Copy);
+    test.0.run();
+    let copied = copies(&test).remove(0);
+    let free = test.center("j") + vec2(0.0, -90.0);
+    request_paste(&mut test, free);
+    // The pointer is over the graph, where the widget would take the text as well.
+    test.pointer(test.center("One"));
+    test.0.event(Event::Paste(copied));
+    test.0.run();
+    assert_eq!(test.selected(), [block("i_2")]);
+    assert!(test.center("i_2").distance(free) < 12.0);
+    assert!(!test.has("i_3"));
+}
+
+#[test]
+fn a_paste_belongs_to_the_picture_of_its_menu() {
+    let mut test = Test::new(TEXT);
+    test.click(test.center("i"));
+    test.0.event(Event::Copy);
+    test.0.run();
+    let copied = copies(&test).remove(0);
+    let place = test.center("j") + vec2(0.0, -90.0);
+    request_paste(&mut test, place);
+    let other = TEXT.replace("at 200 0\n", "at 210 0\n");
+    test.window().set(&other);
+    test.0.event(Event::Paste(copied));
+    test.0.run();
+    assert!(test.has_part("[conflict error]"));
+    assert!(test.text().ends_with(&other));
+}
+
+#[test]
+fn an_empty_clipboard_has_a_message() {
+    let mut test = Test::new(TEXT);
+    let place = test.center("j") + vec2(0.0, -90.0);
+    request_paste(&mut test, place);
+    test.0.run_steps(20);
+    assert!(test.has_part("[copy error]: Missing text in clipboard"));
+    // A text that comes later is one of another action.
+    let before = test.text();
+    test.0.get_by_label(DISMISS).click();
+    test.0.run();
+    test.pointer(Pos2::new(-10.0, -10.0));
+    test.0.event(Event::Paste("a".to_owned()));
+    test.0.run();
+    assert!(!test.has_part("error]"));
+    assert_eq!(test.text(), before);
+}
+
+#[test]
+fn a_read_only_graph_gives_copies_and_takes_none() {
+    let mut test = Test::with_mode(TEXT, Mode::ReadOnly);
+    test.click(test.center("i"));
+    test.0.event(Event::Copy);
+    test.0.run();
+    let copied = copies(&test);
+    assert_eq!(copied.len(), 1);
+    let refused = |test: &Test| {
+        let events = test.0.state().events.iter();
+        let refused = events.filter(|event| matches!(event, CanvasEvent::Refused { .. }));
+        refused.count()
+    };
+    test.0.event(Event::Cut);
+    test.0.run();
+    test.0.event(Event::Paste(copied[0].clone()));
+    test.0.run();
+    test.0.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    test.0.run();
+    assert_eq!(refused(&test), 3);
+    for entry in ["Cut", "Duplicate", "Create subsystem"] {
+        test.menu(test.center("i"));
+        test.choose(entry);
+    }
+    test.menu(test.center("j") + vec2(0.0, -90.0));
+    test.choose("Paste");
+    assert_eq!(refused(&test), 7);
+    assert_eq!(copies(&test).len(), 1);
+    assert!(test.text().ends_with(TEXT));
+}
+
+#[test]
+fn a_menu_arranges_the_selection_and_offers_a_subsystem() {
+    let mut test = Test::new(TEXT);
+    test.click(test.center("i"));
+    let place = test.center("One");
+    test.pointer(place);
+    for pressed in [true, false] {
+        let event = Event::PointerButton {
+            pos: place,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::SHIFT,
+        };
+        test.0.event_modifiers(event, Modifiers::SHIFT);
+        test.0.step();
+    }
+    test.0.run();
+    assert_eq!(test.selected().len(), 2);
+    let entries = test.menu(test.center("i"));
+    assert!(entries.contains(&"Align left".to_owned()));
+    assert!(!entries.contains(&"Distribute across".to_owned()));
+    test.choose("Align bottom");
+    assert_eq!(test.labels(), ["Align bottom of 2 items"]);
+    test.menu(test.center("i"));
+    test.choose("Create subsystem");
+    let events = &test.0.state().events;
+    let Some(CanvasEvent::Subsystem(subsystem)) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(subsystem.blocks()[0].as_str(), "i");
 }

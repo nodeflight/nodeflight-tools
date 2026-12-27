@@ -24,19 +24,19 @@ use std::time::Duration;
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
 use nf_app::{Recovery, Snapshot, Version};
-use nf_diagram::Edit;
+use nf_diagram::{Act, Copied, Edit, Point, Subsystem};
 
 use crate::bars;
-use crate::command::{Request, Situation, ViewCommand};
-use crate::dialogs::{self, ConflictAnswer, LeftAnswer, UnsavedAnswer};
+use crate::command::{ActiveGraph, Request, Situation, ViewCommand};
+use crate::dialogs::{self, ConflictAnswer, LeftAnswer, NameAnswer, NameField, UnsavedAnswer};
 use crate::dock::{Dock, PanelKind};
-use crate::document::{Document, Question, SaveError};
+use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{FileChoice, Host, Wake};
 use crate::inspector::{Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
-use crate::panels::{OfferAnswer, Panels};
-use crate::tabs::Tabs;
-use crate::toasts::Toasts;
+use crate::panels::{self, OfferAnswer, Panels};
+use crate::tabs::{TabId, Tabs};
+use crate::toasts::{self, Toasts};
 
 /// Editor with one project.
 pub struct App {
@@ -72,6 +72,12 @@ enum Dialog {
         texts: Recovery,
         /// Files that others have changed since.
         changed: Vec<String>,
+    },
+    /// Blocks of the graph in a tab wait for the name of their new graph.
+    Subsystem {
+        tab: TabId,
+        subsystem: Subsystem,
+        name: NameField,
     },
 }
 
@@ -306,7 +312,20 @@ impl App {
         }
     }
 
-    fn situation(&self) -> Situation {
+    fn active_graph(&mut self) -> Option<ActiveGraph> {
+        let (tab, document) = (self.tabs.active_mut()?, self.document.as_mut()?);
+        let path = tab.graph().to_owned();
+        let ShownGraph { picture, access } = document.graph(&path)?;
+        Some(ActiveGraph {
+            path,
+            version: picture.project().version(),
+            selected: tab.canvas().selected().into_iter().cloned().collect(),
+            is_editable: access == Access::Edit,
+        })
+    }
+
+    fn situation(&mut self) -> Situation {
+        let graph = self.active_graph();
         let document = self.document.as_ref();
         let owned = |(step, label): (_, &str)| (step, label.to_owned());
         let kinds = PanelKind::ALL.into_iter();
@@ -319,6 +338,7 @@ impl App {
             undo: document.and_then(Document::undo_step).map(owned),
             redo: document.and_then(Document::redo_step).map(owned),
             tab: tab.map(|tab| (tab.id(), tab.instances().len())),
+            graph,
             open_panels: kinds.filter(|kind| self.dock.is_open(*kind)).collect(),
         }
     }
@@ -354,18 +374,99 @@ impl App {
                 at,
                 edit,
             } => {
-                let Some(document) = &mut self.document else {
-                    return;
-                };
-                if let Err(error) = document.edit(&edit, now) {
-                    // The place has no meaning in another graph.
-                    match self.tabs.canvas_of(tab, &graph) {
-                        Some(canvas) => canvas.report(error, at),
-                        None => self.toasts.error(error),
-                    }
+                self.edit(tab, &graph, at, &edit, now);
+            }
+            Request::Act {
+                tab,
+                graph,
+                version,
+                act,
+            } => {
+                if let Some(request) = self.act(ctx, tab, &graph, version, act) {
+                    self.perform(ctx, request, now);
                 }
             }
+            Request::Copy(copied) => self.copy(ctx, "Copied", copied, now),
+            Request::Cut {
+                tab,
+                graph,
+                at,
+                edit,
+                copied,
+            } => {
+                // A refused cut leaves the clipboard as it is.
+                if self.edit(tab, &graph, at, &edit, now) {
+                    self.copy(ctx, "Cut", copied, now);
+                }
+            }
+            Request::Paste {
+                tab,
+                graph,
+                at,
+                edit,
+                pasted,
+            } => {
+                if self.edit(tab, &graph, at, &edit, now)
+                    && let Some(text) = toasts::pasted(&pasted)
+                {
+                    self.toasts.result(text, now);
+                }
+            }
+            Request::Subsystem { tab, subsystem } => {
+                self.dialog = Some(Dialog::Subsystem {
+                    tab,
+                    name: NameField::new(subsystem.free_name()),
+                    subsystem,
+                });
+            }
         }
+    }
+
+    /// Applies an edit of the graph in a tab, or shows the reason at its place.
+    /// Returns whether it applies.
+    fn edit(&mut self, tab: TabId, graph: &str, at: Point, edit: &Edit, now: f64) -> bool {
+        let Some(document) = &mut self.document else {
+            return false;
+        };
+        let Err(error) = document.edit(edit, now) else {
+            return true;
+        };
+        // The place has no meaning in another graph.
+        match self.tabs.canvas_of(tab, graph) {
+            Some(canvas) => canvas.report(error, at),
+            None => self.toasts.error(error),
+        }
+        false
+    }
+
+    /// Begins an action of the menu on the selection of a graph. Returns what it asks
+    /// for.
+    fn act(
+        &mut self,
+        ctx: &Context,
+        tab: TabId,
+        graph: &str,
+        version: Version,
+        act: Act,
+    ) -> Option<Request> {
+        let tab = self.tabs.showing(tab, graph);
+        let shown = tab.zip(self.document.as_mut());
+        let shown = shown.and_then(|(tab, document)| Some((tab, document.graph(graph)?)));
+        let shown = shown.filter(|(_, shown)| shown.picture.project().version() == version);
+        let Some((tab, ShownGraph { picture, access })) = shown else {
+            let label = act.label();
+            self.toasts.error(format!(
+                "[conflict error]: Changed project, not applied: {label}"
+            ));
+            return None;
+        };
+        let event = tab.canvas().act(ctx, &picture, access.mode(), act)?;
+        panels::request(tab, &picture, access, event)
+    }
+
+    fn copy(&mut self, ctx: &Context, verb: &str, copied: Copied, now: f64) {
+        self.toasts.result(toasts::copied(verb, &copied), now);
+        ctx.copy_text(copied.text);
     }
 
     /// Ends the entry in a field and applies its text. Returns whether the project has
@@ -379,6 +480,10 @@ impl App {
     /// the same frame, for the state before, belongs to the state after them.
     fn apply_fields(&mut self, now: f64, requests: &mut [Request]) -> bool {
         let mut is_taken = true;
+        let version = |document: &Option<Document>| {
+            let shown = document.as_ref().and_then(Document::shown);
+            shown.map(Snapshot::version)
+        };
         let mut changes = self.inspector.take();
         changes.reverse();
         while let Some(mut change) = changes.pop() {
@@ -399,6 +504,15 @@ impl App {
                         _ => None,
                     });
                     self.follow_field(&mut change, before, others.chain(drawn));
+                    let after = version(&self.document);
+                    for request in requests.iter_mut() {
+                        if let Request::Act { version, .. } = request
+                            && Some(*version) == before
+                            && let Some(after) = after
+                        {
+                            *version = after;
+                        }
+                    }
                 }
                 Err(reason) => {
                     is_taken = false;
@@ -479,6 +593,11 @@ impl App {
         match self.dialog.take() {
             Some(Dialog::Unsaved(next)) => self.ask_unsaved(ctx, next, now),
             Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
+            Some(Dialog::Subsystem {
+                tab,
+                subsystem,
+                name,
+            }) => self.ask_subsystem(ctx, tab, subsystem, name, now),
             None => self.ask_conflict(ctx, now),
         }
     }
@@ -510,6 +629,55 @@ impl App {
                 }
             }
         }
+    }
+
+    fn ask_subsystem(
+        &mut self,
+        ctx: &Context,
+        tab: TabId,
+        subsystem: Subsystem,
+        mut name: NameField,
+        now: f64,
+    ) {
+        match dialogs::subsystem(ctx, subsystem.blocks().len(), &mut name) {
+            Some(NameAnswer::Cancel) => return,
+            Some(NameAnswer::Create) => match self.create(tab, &subsystem, &name.text, now) {
+                Ok(()) => return,
+                Err(reason) => name.refuse(reason),
+            },
+            None => {}
+        }
+        self.dialog = Some(Dialog::Subsystem {
+            tab,
+            subsystem,
+            name,
+        });
+    }
+
+    /// Moves blocks into a new graph and selects its instance.
+    fn create(
+        &mut self,
+        tab: TabId,
+        subsystem: &Subsystem,
+        name: &str,
+        now: f64,
+    ) -> Result<(), String> {
+        let Some(document) = &mut self.document else {
+            return Err("[view error]: Missing open project".to_owned());
+        };
+        let edit = subsystem
+            .edit(name)
+            .map_err(|refusal| refusal.to_string())?;
+        document
+            .edit(&edit, now)
+            .map_err(|error| error.to_string())?;
+        let graph = subsystem.graph();
+        if let Some(canvas) = self.tabs.canvas_of(tab, graph)
+            && let Some(shown) = document.graph(graph)
+        {
+            canvas.applied(&edit, &shown.picture);
+        }
+        Ok(())
     }
 
     fn ask_conflict(&mut self, ctx: &Context, now: f64) {
@@ -612,7 +780,10 @@ impl eframe::App for App {
         for request in requests {
             let needs_text = matches!(
                 request,
-                Request::Save | Request::OpenProject(_) | Request::ChooseProject
+                Request::Save
+                    | Request::OpenProject(_)
+                    | Request::ChooseProject
+                    | Request::Act { .. }
             );
             if is_taken || !needs_text {
                 self.perform(&ctx, request, now);

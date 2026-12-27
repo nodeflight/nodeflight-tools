@@ -264,7 +264,7 @@ fn a_new_port_and_a_new_note_have_a_free_place_and_name() {
         let mut workspace = open(TEXT);
         apply(&mut workspace, &edit).expect("edit applies");
         let picture = draw(&workspace);
-        let new = edit.select.expect("item is selected");
+        let new = edit.select.first().cloned().expect("item is selected");
         let rect = picture.block(&new).expect("item exists").rect;
         let others = picture.blocks_by_id.iter().filter(|(id, _)| **id != new);
         let others: Vec<Rect> = others.map(|(_, i)| picture.blocks[*i].rect).collect();
@@ -508,7 +508,7 @@ fn a_new_block_takes_a_free_place_and_a_free_name() {
         let placed = addition(&picture, name).place(&picture, center, 10.0);
         let (edit, rect) = placed.expect("graph is the same");
         assert_eq!(edit.label, format!("Add {new}"));
-        assert_eq!(edit.select, Some(block(new)));
+        assert_eq!(edit.select, [block(new)]);
         for other in ["a", "b"] {
             let other = picture.block(&block(other)).expect("block exists");
             assert!(!other.rect.expanded(CLEARANCE - 1.0).overlaps(&rect));
@@ -565,4 +565,232 @@ fn an_edit_of_an_outdated_picture_does_not_apply() {
         assert!(error.starts_with("[conflict error]"), "{error}");
         assert_eq!(support::text(&workspace), present);
     }
+}
+
+/// Three blocks and a note at uneven places, with a wire of two bends.
+const UNEVEN: &str = r#"schedule s
+block a module=gain {
+    at 0 0
+    arg s=s
+}
+block b module=gain {
+    at 103 200
+    arg s=s
+    input in from="a.out" {
+        via 90 10
+        via 90 210
+    }
+}
+block c module=gain {
+    at 301 90
+    arg s=s
+}
+note "Words" {
+    at 500 77
+}
+"#;
+
+fn arranged(items: &[ItemId], act: Act) -> Vec<String> {
+    let mut workspace = open(UNEVEN);
+    let Some(edit) = arrange(&draw(&workspace), items, act) else {
+        return Vec::new();
+    };
+    let applied = apply(&mut workspace, &edit);
+    let mut lines = vec![edit.label];
+    lines.extend(applied.unwrap_or_else(|error| panic!("{error}")));
+    // The items have their places, so there is nothing left to do.
+    assert_eq!(arrange(&draw(&workspace), items, act), None, "{act:?}");
+    lines
+}
+
+#[test]
+fn items_are_aligned_and_distributed() {
+    use egui_flowgraph::geom::{Alignment, Axis};
+    let blocks = [block("a"), block("b"), block("c")];
+    // The wire goes through b by its bend, so the bends stay.
+    assert_eq!(
+        arranged(&blocks, Act::Align(Alignment::Right)),
+        [
+            "Align right of 3 items",
+            "-at 0 0",
+            "+at 301 0",
+            "-at 103 200",
+            "+at 301 200"
+        ]
+    );
+    let lines = arranged(&blocks[1..], Act::Align(Alignment::Top));
+    assert_eq!(
+        lines[..3],
+        ["Align top of 2 items", "-at 103 200", "+at 103 90"]
+    );
+    let across = arranged(&blocks, Act::Distribute(Axis::X));
+    assert_eq!(across[1..3], ["-at 103 200", "+at 151 200"]);
+    let down = arranged(&blocks, Act::Distribute(Axis::Y));
+    assert_eq!(down[1..], ["-at 301 90", "+at 301 100"]);
+    // A note takes part.
+    let with_note = [block("c"), ItemId::Note(0)];
+    let lines = arranged(&with_note, Act::Align(Alignment::Top));
+    assert_eq!(lines[1..], ["-at 301 90", "+at 301 77"]);
+}
+
+#[test]
+fn an_alignment_moves_the_bends_between_items_and_drops_obsolete_ones() {
+    use egui_flowgraph::geom::Alignment;
+    // Both ends go left by the same distance as the note, which is far away.
+    let text =
+        format!("{UNEVEN}note \"Far\" {{\n    at -500 0\n}}\n").replace("at 103 200", "at 0 200");
+    let mut workspace = open(&text);
+    let items = [block("a"), block("b"), ItemId::Note(1)];
+    let edit = arrange(&draw(&workspace), &items, Act::Align(Alignment::Left));
+    let lines = apply(&mut workspace, &edit.expect("items move")).expect("edit applies");
+    let expected = [
+        "-at 0 0",
+        "+at -500 0",
+        "-at 0 200",
+        "+at -500 200",
+        "-via 90 10",
+        "-via 90 210",
+        "+via -410 10",
+        "+via -410 210",
+    ];
+    assert_eq!(lines, expected);
+
+    // The bends are behind the output after the move of a alone.
+    let text = UNEVEN.replace("at 103 200", "at 203 200");
+    let mut workspace = open(&text.replace("via 90", "via 160"));
+    let items = [block("a"), block("c")];
+    let edit = arrange(&draw(&workspace), &items, Act::Align(Alignment::Right));
+    let edit = edit.expect("items move");
+    let lines = apply(&mut workspace, &edit).expect("edit applies");
+    assert!(
+        lines.iter().any(|line| line.starts_with("-via 160 10")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_paste_goes_to_a_free_place_on_the_grid() {
+    let mut workspace = open(UNEVEN);
+    let items = [block("a"), block("b"), ItemId::Note(0)];
+    let copied = copy(&draw(&workspace), &items).expect("items are there");
+    assert_eq!((copied.count, copied.ports), (3, 0));
+    for round in 0..4 {
+        let picture = draw(&workspace);
+        let near = Point::new(203.0, 104.0);
+        let (edit, pasted) = paste(&picture, &copied.text, near).expect("text is a copy");
+        assert_eq!((edit.label.as_str(), pasted.count), ("Paste 3 items", 3));
+        assert_eq!(edit.select.len(), 3);
+        let old: Vec<Rect> = picture.rects().collect();
+        apply(&mut workspace, &edit).expect("edit applies");
+        let after = draw(&workspace);
+        let new = edit
+            .select
+            .iter()
+            .map(|id| after.block(id).expect("item is new"));
+        let new: Vec<_> = new.collect();
+        for block in &new {
+            let (min, max) = (block.rect.min(), block.rect.max());
+            let is_clear = |old: &Rect| {
+                let (from, to) = (old.min(), old.max());
+                let gap = (from.x - max.x).max(min.x - to.x);
+                gap.max(from.y - max.y).max(min.y - to.y) >= CLEARANCE
+            };
+            assert!(old.iter().all(is_clear), "{round}: {:?}", block.rect);
+        }
+        // The distances stay, and the left upper corner is on the grid.
+        let [note, a, b] = new.as_slice() else {
+            panic!("three items are new");
+        };
+        assert_eq!(
+            (b.position.x - a.position.x, b.position.y - a.position.y),
+            (103, 200)
+        );
+        assert_eq!(
+            (
+                note.position.x - a.position.x,
+                note.position.y - a.position.y
+            ),
+            (500, 77)
+        );
+        assert_eq!((a.position.x % 10, a.position.y % 10), (0, 0));
+    }
+    let text = support::text(&workspace);
+    assert!(text.contains("block b_5") && text.contains("from=\"a_5.out\""));
+}
+
+#[test]
+fn a_copy_and_a_cut_leave_the_ports() {
+    let mut workspace = open(TEXT);
+    let picture = draw(&workspace);
+    let items = [ItemId::Inport("u".into()), block("a"), ItemId::Note(0)];
+    let (edit, copied) = cut(&picture, &items).expect("items are there");
+    assert_eq!((copied.count, copied.ports), (2, 1));
+    assert!(copied.text.contains("input in from=\"u\""));
+    assert_eq!(edit.label, "Cut 2 items");
+    apply(&mut workspace, &edit).expect("edit applies");
+    let text = support::text(&workspace);
+    assert!(text.contains("inport u") && !text.contains("block a"));
+
+    // The way back brings the items with the wire from the port.
+    let picture = draw(&workspace);
+    let (edit, pasted) = paste(&picture, &copied.text, Point::new(150.0, 20.0)).expect("is a copy");
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert_eq!(pasted.open, Vec::<String>::new());
+    let text = support::text(&workspace);
+    assert!(text.contains("block a module=gain") && text.contains("note \"One\""));
+
+    // An outport keeps the block that it reads.
+    let (edit, _) = cut(&draw(&workspace), &[block("b")]).expect("item is there");
+    let error = apply(&mut workspace, &edit).expect_err("outport reads the block");
+    assert_eq!(
+        error,
+        "[edit error]: Cannot remove block b, read by outport y"
+    );
+    assert_eq!(support::text(&workspace), text);
+}
+
+#[test]
+fn a_subsystem_has_the_name_of_its_instance() {
+    let mut workspace = open(UNEVEN);
+    let picture = draw(&workspace);
+    let items = [block("a"), ItemId::Note(0), block("b")];
+    let subsystem = crate::act::Subsystem::new(&picture, &items);
+    assert_eq!(subsystem.blocks().len(), 2);
+    assert_eq!(subsystem.free_name(), "subsystem");
+    let error = subsystem.edit("1 x").expect_err("name is invalid");
+    assert_eq!(error.to_string(), "[edit error]: Invalid name 1 x");
+    let edit = subsystem.edit("sub").expect("name is valid");
+    assert_eq!(edit.select, [block("sub")]);
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert!(support::text(&workspace).contains("block sub graph=\"sub\""));
+}
+
+#[test]
+fn an_action_names_what_the_selection_lacks() {
+    use egui_flowgraph::geom::{Alignment, Axis};
+    let port = ItemId::Inport("u".into());
+    let missing = |act: Act, items: &[ItemId]| act.missing(items);
+    assert_eq!(missing(Act::Copy, &[]), Some(Missing::Content));
+    assert_eq!(
+        missing(Act::Cut, std::slice::from_ref(&port)),
+        Some(Missing::Content)
+    );
+    assert_eq!(missing(Act::Duplicate, &[ItemId::Note(0)]), None);
+    assert_eq!(
+        missing(Act::Align(Alignment::Left), &[block("a")]),
+        Some(Missing::Two)
+    );
+    assert_eq!(
+        missing(Act::Align(Alignment::Left), &[block("a"), port.clone()]),
+        None
+    );
+    assert_eq!(
+        missing(Act::Distribute(Axis::X), &[block("a"), port]),
+        Some(Missing::Three)
+    );
+    assert_eq!(
+        missing(Act::Subsystem, &[ItemId::Note(0)]),
+        Some(Missing::Block)
+    );
+    assert_eq!(missing(Act::Paste, &[]), None);
 }

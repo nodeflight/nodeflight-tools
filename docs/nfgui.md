@@ -2,8 +2,8 @@
 
 Graphical editor for the graphs of a NodeFlight project. It shows graphs as
 [`nfutil render`](nfutil.md) draws them, and edits their wires, blocks, ports,
-notes, schedules and params. Every change is a batch of [edit commands](commands.md), and one step of the
-undo history.
+notes, schedules and params. Every change is a batch of [edit commands](commands.md),
+and one step of the undo history.
 
 ```sh
 nfgui [project.nfproj]
@@ -60,6 +60,9 @@ dark there.
 | Rename a block or a port, edit a note | `F2`, or a double click on a port or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
 | Resize a block | Drag of a corner of the selected block |
 | Turn the selected blocks | `R` rotates, `F` flips |
+| Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` |
+| Duplicate the selection | `Ctrl+D` |
+| Align, distribute, create a subsystem | Context menu, or the menu of the window |
 | Connect | Drag from one port to another |
 | Move an end of a wire | Drag of the end to another port |
 | Disconnect | Drag of the end to an empty place |
@@ -101,6 +104,39 @@ stays editable with such a block and can be saved, and the panel Problems names 
 is missing.
 
 A deletion takes the wires of the deleted items along.
+
+### Copy and paste
+
+The clipboard has blocks and notes as a [text](copies.md). It goes to another graph,
+to another project in another window, and to any program that takes a text. A later
+change of the graph does not change the copy.
+
+- `Copy` and `Cut` take the selected blocks and notes. Ports are part of the interface
+  of the graph and stay out. A message tells their number. A cut leaves them in place.
+- `Paste` puts the items at the pointer. `Paste` of the menu of the window, and
+  `Duplicate`, put them beside other items, at a free place.
+- The new items are selected. [Copies](copies.md#paste) has the rules for their names,
+  wires and params. A message names new params and inputs without a source.
+- A paste is refused as a whole when the project does not have a module or a graph of
+  it. The message names what is missing.
+- A cut is refused when an outport reads one of the blocks. The clipboard then keeps
+  its text.
+- `Copy` works in read-only graphs too.
+
+### Alignment
+
+`Align` puts the edges or the centres of at least two blocks, notes or ports on one line,
+and `Distribute` makes the gaps between at least three of them equal. All places are on
+the grid.
+
+### Subsystems
+
+`Create subsystem` moves the selected blocks into a new graph of the project and puts
+an instance in their place, as the command
+[`create_subsystem`](commands.md#subsystems) does. A dialog asks for the name, which the graph
+and the instance get. A refused name stays in the dialog with the reason. When the graph
+has changed since the dialog opened, the action is refused. The instance is selected
+afterwards.
 
 ## Inspector
 
