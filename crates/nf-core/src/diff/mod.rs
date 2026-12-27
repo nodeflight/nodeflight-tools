@@ -39,6 +39,7 @@
 //! assert_eq!(lines, ["value a: 1.0 -> 2.0"]);
 //! ```
 
+mod file;
 mod files;
 mod graph;
 mod layout;
@@ -48,6 +49,7 @@ mod show;
 
 use std::collections::BTreeMap;
 
+pub use file::{FileDiff, file};
 pub use files::{
     GraphEntryChange, HardwareChange, LibraryChange, LibraryEntryChange, ManifestChange,
     PeripheralChange, ProjectChange, StageChange, VariableChange, hardware, library, manifest,
@@ -61,6 +63,9 @@ pub use layout::{LayoutChange, Placed};
 pub use netlist::{LineChange, netlist};
 
 use crate::model::{ArgumentValue, Literal, Named, ParamValue};
+
+/// Values of the old and the new version.
+pub type Versions<T> = [T; 2];
 
 /// Change of an item that a version may lack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

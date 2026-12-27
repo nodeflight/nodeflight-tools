@@ -18,16 +18,14 @@
 
 mod project;
 
-use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::Path;
 
-use nf_core::LineIndex;
 use nf_core::diagnostic::{self, Diagnostic};
-use nf_core::diff::{self, GraphDiff};
+use nf_core::diff::{self, FileDiff, Versions};
 use nf_core::format::{self, FileKind, Format};
-use nf_core::model::{Graph, Hardware, Library, Manifest, Project, Variables};
-use nf_core::netlist::{Content, Netlist, SourceFile};
+use nf_core::model::Project;
+use nf_core::netlist::SourceFile;
 
 use crate::check::print_text;
 use crate::cli::DiffArgs;
@@ -55,9 +53,6 @@ enum Layout {
     /// One line per change.
     Listed,
 }
-
-/// Values of the old and the new version.
-type Versions<T> = [T; 2];
 
 /// Compares two versions of a file and prints the changes.
 pub fn run(arguments: &DiffArgs) -> Result<Status, Failure> {
@@ -101,14 +96,10 @@ pub fn changes(path: &str, old: Option<Vec<u8>>, new: Option<Vec<u8>>) -> Vec<St
         bytes,
     };
     let files = [old, new].map(|bytes| bytes.map(source));
-    let report = match FileKind::of_path(path) {
-        // The files that it names have changes of their own.
-        Some(FileKind::Kdl(Format::Project)) => parse(&files, Project::parse)
-            .map(|[old, new]| Report::of(&diff::project(old.as_ref(), new.as_ref()))),
-        Some(kind) => compare(kind, [Path::new(path); 2], files, Layout::Listed),
-        None => Ok(Report::default()),
-    };
-    report.map(|report| report.lines).unwrap_or_default()
+    // The files that a project names have changes of their own.
+    let changes = FileKind::of_path(path)
+        .and_then(|kind| diff::file(kind, files.each_ref().map(Option::as_ref)).ok());
+    changes.map(FileDiff::lines).unwrap_or_default()
 }
 
 /// Returns the kind of the files, which their suffixes give; `None` when
@@ -163,54 +154,12 @@ fn compare(
     files: Versions<Option<SourceFile>>,
     layout: Layout,
 ) -> Result<Report, Vec<Diagnostic>> {
-    let format = match kind {
-        FileKind::Netlist => {
-            let [old, new] = parse(&files, netlist)?;
-            return Ok(Report::of(&diff::netlist(old.as_ref(), new.as_ref())));
-        }
-        FileKind::Kdl(format) => format,
-    };
-    Ok(match format {
-        Format::Project => {
-            let projects = parse(&files, Project::parse)?;
-            project::compare(paths, projects, layout)?
-        }
-        Format::Library => {
-            let [old, new] = parse(&files, Library::parse)?;
-            Report::of(&diff::library(old.as_ref(), new.as_ref()))
-        }
-        Format::Graph => {
-            let [old, new] = parse(&files, Graph::parse)?;
-            Report::of_graph(&diff::graph(old.as_ref(), new.as_ref()), layout)
-        }
-        Format::Hardware => {
-            let [old, new] = parse(&files, Hardware::parse)?;
-            Report::of(&diff::hardware(old.as_ref(), new.as_ref()))
-        }
-        Format::Variables => {
-            let versions = parse(&files, Variables::parse)?;
-            let [old, new] = versions.each_ref().map(Vec::from_iter);
-            Report::of(&diff::variables(&old, &new))
-        }
-        Format::Manifest => {
-            let [old, new] = parse(&files, Manifest::parse)?;
-            Report::of(&diff::manifest(old.as_ref(), new.as_ref()))
-        }
-        // `common_kind` accepts no other format.
-        _ => Report::default(),
-    })
-}
-
-/// Parses the versions that have a file. Returns the errors of both.
-fn parse<T>(
-    files: &Versions<Option<SourceFile>>,
-    parse: fn(&SourceFile) -> Result<T, Vec<Diagnostic>>,
-) -> Result<Versions<Option<T>>, Vec<Diagnostic>> {
-    join(
-        files
-            .each_ref()
-            .map(|file| file.as_ref().map(parse).transpose()),
-    )
+    if kind == FileKind::Kdl(Format::Project) {
+        let projects = files.map(|file| file.as_ref().map(Project::parse).transpose());
+        return project::compare(paths, join(projects)?, layout);
+    }
+    let files = files.each_ref().map(Option::as_ref);
+    Ok(Report::of_file(diff::file(kind, files)?, layout))
 }
 
 /// Returns both values, or the errors of both.
@@ -225,30 +174,9 @@ fn join<T>(results: Versions<Result<T, Vec<Diagnostic>>>) -> Result<Versions<T>,
     }
 }
 
-/// Parses a netlist and checks each line by itself.
-fn netlist(file: &SourceFile) -> Result<Netlist, Vec<Diagnostic>> {
-    let netlist = Netlist::parse(file.bytes.as_slice());
-    let faults = netlist.lines().iter().filter_map(|line| line.fault.clone());
-    let instructions = netlist.lines().iter().filter(|line| line.fault.is_none());
-    let instructions = instructions.filter_map(|line| match &line.content {
-        Content::Statement(statement) => statement.instruction().err(),
-        Content::Blank | Content::Comment(_) => None,
-    });
-    let index = LineIndex::new(&file.bytes);
-    let faults = faults.chain(instructions);
-    let errors: Vec<_> = faults
-        .map(|fault| fault.to_diagnostic(&file.name, &index))
-        .collect();
-    if errors.is_empty() {
-        Ok(netlist)
-    } else {
-        Err(errors)
-    }
-}
-
 impl Report {
     /// Lists changes of the meaning.
-    fn of(changes: &[impl Display]) -> Self {
+    fn of(changes: &[impl ToString]) -> Self {
         Self {
             lines: changes.iter().map(ToString::to_string).collect(),
             is_changed: !changes.is_empty(),
@@ -256,33 +184,28 @@ impl Report {
         }
     }
 
-    fn of_graph(graph: &GraphDiff<'_>, layout: Layout) -> Self {
-        let lines = graph.changes.iter().map(|change| {
-            let marker = if graph.is_interface(change) {
-                "interface "
-            } else {
-                ""
-            };
-            format!("{marker}{change}")
-        });
-        let mut report = Self {
-            lines: lines.collect(),
-            is_changed: !graph.changes.is_empty(),
-            infos: Vec::new(),
-        };
-        match layout {
-            _ if graph.layout.is_empty() => {}
-            Layout::Listed => {
-                let lines = graph.layout.iter();
-                report.lines.extend(lines.map(|c| format!("layout {c}")));
+    fn of_file(changes: FileDiff, layout: Layout) -> Self {
+        let is_changed = !changes.meaning.is_empty();
+        let lines = match layout {
+            Layout::Listed => changes.lines(),
+            Layout::Summary => {
+                let mut lines = changes.meaning;
+                if !changes.layout.is_empty() {
+                    let line = if is_changed {
+                        "layout: also changed"
+                    } else {
+                        "layout: only layout changed"
+                    };
+                    lines.push(line.to_owned());
+                }
+                lines
             }
-            Layout::Summary => report.lines.push(if report.is_changed {
-                "layout: also changed".to_owned()
-            } else {
-                "layout: only layout changed".to_owned()
-            }),
+        };
+        Self {
+            lines,
+            is_changed,
+            infos: Vec::new(),
         }
-        report
     }
 
     /// Adds the lines of a file of a project, each after the role of the file.

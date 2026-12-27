@@ -20,14 +20,14 @@ use std::path::Path;
 
 use nf_core::catalog::Listing;
 use nf_core::diagnostic::{Diagnostic, Severity, at_start};
-use nf_core::diff;
+use nf_core::diff::{self, FileDiff, Versions};
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{
     Graph, Hardware, Items, Library, Named, Project, ProjectPath, SourceFile, Variables,
 };
 use nf_core::netlist::{Directory, Files};
 
-use super::{Layout, Report, Versions, join};
+use super::{Layout, Report, join};
 
 /// Reads the files that a project names.
 struct Side {
@@ -131,7 +131,10 @@ fn graph(
     layout: Layout,
 ) -> Result<Option<Report>, Vec<Diagnostic>> {
     let files = read_both(sides, paths, Graph::parse)?;
-    Ok(files.map(|[old, new]| Report::of_graph(&diff::graph(Some(&old), Some(&new)), layout)))
+    Ok(files.map(|[old, new]| {
+        let changes = diff::graph(Some(&old), Some(&new));
+        Report::of_file(FileDiff::from(&changes), layout)
+    }))
 }
 
 /// Compares the values that apply after every variables file.
