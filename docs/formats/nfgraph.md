@@ -294,11 +294,11 @@ nothing. A block that no such block reaches is furthest.
 | `[reference error]: Unknown schedule <schedule>` | E | The graph has no such schedule |
 | `[reference error]: Unknown peripheral <tag>` | E | Neither in the hardware file nor in the defaults of the board |
 | `[reference error]: Unknown quantity <quantity>` | E | The `quantity` of a param or an inport names none of `units.nfunits` |
-| `[reference error]: Unknown argument <argument> of <module>` | E | Property of `arg`; also for an argument of `kind=link`. For an instance, `<module>` is the graph reference |
-| `[reference error]: Unknown input <input> of <module>` | E | As above, for an `input` node |
-| `[reference error]: Unknown output <output> of <module>` | E | As above, for an `output` node with another side than the default |
-| `[argument error]: Missing argument <argument> of <module>` | E | A required argument or schedule port is left out; at the `block` node. Not reported for a block with an unknown argument or input, which may be the missing one |
-| `[argument error]: Missing input <input> of <module>` | E | A required link argument or an inport has no `input` node; as above |
+| `[reference error]: Unknown argument <argument> of <block>` | E | Property of `arg`; also for an argument of `kind=link`. |
+| `[reference error]: Unknown input <input> of <block>` | E | As above, for an `input` node |
+| `[reference error]: Unknown output <output> of <block>` | E | As above, for an `output` node with another side than the default |
+| `[argument error]: Missing argument <argument> of <block>` | E | A required argument or schedule port is left out; at the `block` node. Not reported for a block with an unknown argument or input, which may be the missing one |
+| `[argument error]: Missing input <input> of <block>` | E | A required link argument or an inport has no `input` node; as above |
 | `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
 | `[type error]: Expected <type> for <name>, found <value>` | E | A value of `arg`, or a value of a param, has another type. `<type>` is `name` for a schedule or a peripheral |
 | `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ; at `from` or `param`. An inport has the type of its first reader, by the name of the block |

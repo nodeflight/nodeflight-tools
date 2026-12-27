@@ -265,7 +265,7 @@ impl<'p> Resolver<'_, 'p> {
                     vec![None; module.arguments.len()]
                 } else {
                     let has = |name: &str| module.outputs.iter().any(|o| o.name == name);
-                    self.unknown_outputs(item, &module.name, has, diagnostics);
+                    self.unknown_outputs(item, has, diagnostics);
                     self.block(item, module, types, diagnostics)
                 },
             },
@@ -336,7 +336,7 @@ impl<'p> Resolver<'_, 'p> {
             };
             match value {
                 Ok(Some(value)) => Some(value),
-                Ok(None) => match self.left_out(item, module, argument) {
+                Ok(None) => match self.left_out(item, argument) {
                     Ok(value) => Some(value),
                     Err(error) => {
                         diagnostics.extend(error.filter(|_| !has_unknown));
@@ -362,32 +362,29 @@ impl<'p> Resolver<'_, 'p> {
         types: &mut [Option<ValueType>],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<(usize, &'p Input)> {
-        let BlockKind::Graph { reference, .. } = &item.kind else {
-            return Vec::new();
-        };
-        let reference = &reference.value;
+        let block = &item.name.value;
         let count = diagnostics.len();
         for argument in &item.arguments {
             let name = argument.name.as_str();
             if content.schedules.get(name).is_none() {
-                let headline = format!("Unknown argument {name} of {reference}");
+                let headline = format!("Unknown argument {name} of {block}");
                 diagnostics.push(self.error(argument.value.span, REFERENCE, headline));
             }
         }
         for input in &item.inputs {
             let name = &input.name.value;
             if content.inports.get(name).is_none() {
-                let headline = format!("Unknown input {name} of {reference}");
+                let headline = format!("Unknown input {name} of {block}");
                 diagnostics.push(self.error(input.name.span, REFERENCE, headline));
             }
         }
         // As for modules.
         let has_unknown = diagnostics.len() > count;
         let has = |name: &str| content.outports.get(name).is_some();
-        self.unknown_outputs(item, reference, has, diagnostics);
+        self.unknown_outputs(item, has, diagnostics);
         let missing = |kind, name: &model::Name, diagnostics: &mut Vec<Diagnostic>| {
             if !has_unknown {
-                let headline = format!("Missing {kind} {name} of {reference}");
+                let headline = format!("Missing {kind} {name} of {block}");
                 diagnostics.push(self.error(item.node.span, ARGUMENT, headline));
             }
         };
@@ -708,7 +705,7 @@ impl<'p> Resolver<'_, 'p> {
             })
         };
         let mut unknown = |span, kind, name: &str| {
-            let headline = format!("Unknown {kind} {name} of {}", module.name);
+            let headline = format!("Unknown {kind} {name} of {}", item.name.value);
             diagnostics.push(self.error(span, REFERENCE, headline));
         };
         for argument in &item.arguments {
@@ -725,31 +722,24 @@ impl<'p> Resolver<'_, 'p> {
         diagnostics.len() > count
     }
 
-    /// Reports the outputs on a side of their own that the module or graph
-    /// `reference` does not have.
+    /// Reports the outputs on a side of their own that the block does not have.
     fn unknown_outputs(
         &self,
         item: &model::Block,
-        reference: &dyn std::fmt::Display,
         has: impl Fn(&str) -> bool,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         for output in &item.moved_outputs {
             let name = &output.name.value;
             if !has(name) {
-                let headline = format!("Unknown output {name} of {reference}");
+                let headline = format!("Unknown output {name} of {}", item.name.value);
                 diagnostics.push(self.error(output.name.span, REFERENCE, headline));
             }
         }
     }
 
     /// Returns the value of an argument that the block does not give.
-    fn left_out(
-        &self,
-        item: &model::Block,
-        module: &Module,
-        argument: &catalog::Argument,
-    ) -> Resolved<Value<'p>> {
+    fn left_out(&self, item: &model::Block, argument: &catalog::Argument) -> Resolved<Value<'p>> {
         let name = &argument.name;
         let default = match &argument.kind {
             ArgumentKind::Const(ConstantKind::Float {
@@ -777,7 +767,7 @@ impl<'p> Resolver<'_, 'p> {
                     ArgumentKind::Link { .. } => "input",
                     _ => "argument",
                 };
-                let headline = format!("Missing {kind} {name} of {}", module.name);
+                let headline = format!("Missing {kind} {name} of {}", item.name.value);
                 Err(Some(self.error(item.node.span, ARGUMENT, headline)))
             }
         }

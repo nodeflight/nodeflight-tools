@@ -414,8 +414,7 @@ fn outputs_of_an_instance_of_a_library_graph_are_checked() {
     files.insert(path.to_owned(), edited.into_bytes());
     let loaded = load(&files, "bench-lib.nfproj").expect("project loads");
     let errors = compile(&loaded).expect_err("output is unknown");
-    let expected =
-        "system.nfgraph:20:12: error: [reference error]: Unknown output sine of wave/sine_gen";
+    let expected = "system.nfgraph:20:12: error: [reference error]: Unknown output sine of gen";
     assert_eq!(texts(&errors), [expected]);
 }
 

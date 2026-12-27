@@ -116,19 +116,19 @@ fn outputs_on_a_side_exist() {
     errors(&[
         (
             &[(GRAPH, "input k param=level;", &with("output on side=top;"))],
-            &["top.nfgraph:6:100: error: [reference error]: Unknown output on of gain"],
+            &["top.nfgraph:6:100: error: [reference error]: Unknown output on of scaled"],
         ),
         // An input is no output. Apart from the missing input.
         (
             &[(GRAPH, "input k param=level;", "output k side=left;")],
             &[
-                "top.nfgraph:6:1: error: [argument error]: Missing input k of gain",
-                "top.nfgraph:6:79: error: [reference error]: Unknown output k of gain",
+                "top.nfgraph:6:1: error: [argument error]: Missing input k of scaled",
+                "top.nfgraph:6:79: error: [reference error]: Unknown output k of scaled",
             ],
         ),
         (
             &[(GRAPH, "arg count=3;", "arg count=3; output low side=top;")],
-            &["top.nfgraph:9:56: error: [reference error]: Unknown output low of every"],
+            &["top.nfgraph:9:56: error: [reference error]: Unknown output low of const"],
         ),
         // Nothing is known about the outputs of an unknown module.
         (
@@ -197,15 +197,15 @@ fn names_have_a_target() {
         ),
         (
             &[(GRAPH, "count=3", "count=3 counts=3")],
-            &["top.nfgraph:9:48: error: [reference error]: Unknown argument counts of every"],
+            &["top.nfgraph:9:48: error: [reference error]: Unknown argument counts of const"],
         ),
         (
             &[(GRAPH, "count=3", "count=3 on=#true")],
-            &["top.nfgraph:9:48: error: [reference error]: Unknown argument on of every"],
+            &["top.nfgraph:9:48: error: [reference error]: Unknown argument on of const"],
         ),
         (
             &[(GRAPH, "input k ", "input s ")],
-            &["top.nfgraph:6:78: error: [reference error]: Unknown input s of gain"],
+            &["top.nfgraph:6:78: error: [reference error]: Unknown input s of scaled"],
         ),
         (
             &[(GRAPH, "quantity=\"1\"", "quantity=\"weight\"")],
@@ -219,16 +219,16 @@ fn required_arguments_are_given() {
     errors(&[
         (
             &[(GRAPH, "arg count=3;", "")],
-            &["top.nfgraph:9:1: error: [argument error]: Missing argument count of every"],
+            &["top.nfgraph:9:1: error: [argument error]: Missing argument count of const"],
         ),
         (
             &[(GRAPH, " input k param=level;", "")],
-            &["top.nfgraph:6:1: error: [argument error]: Missing input k of gain"],
+            &["top.nfgraph:6:1: error: [argument error]: Missing input k of scaled"],
         ),
         // The unknown name is the missing one, misspelled.
         (
             &[(GRAPH, "count=3", "cuont=3")],
-            &["top.nfgraph:9:40: error: [reference error]: Unknown argument cuont of every"],
+            &["top.nfgraph:9:40: error: [reference error]: Unknown argument cuont of const"],
         ),
     ]);
 }
@@ -379,7 +379,7 @@ fn variable_values_match_the_declaration() {
             &[
                 "a.nfvars:2:13: error: [type error]: Expected int for level, found 1.5",
                 "b.nfvars:2:13: error: [range error]: Invalid value -2147483648 of level, range -2147483647 to 2147483647",
-                "top.nfgraph:6:1: error: [argument error]: Missing input k of gain",
+                "top.nfgraph:6:1: error: [argument error]: Missing input k of scaled",
             ],
         ),
     ]);

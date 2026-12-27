@@ -591,25 +591,25 @@ fn instances_connect_every_port() {
     for (text, expected) in [
         (
             "input in from=\"s.out\"",
-            &["top.nfgraph:6:1: error: [argument error]: Missing argument loop of offset"][..],
+            &["top.nfgraph:6:1: error: [argument error]: Missing argument loop of f"][..],
         ),
         (
             "arg loop=fast",
-            &["top.nfgraph:6:1: error: [argument error]: Missing input in of offset"],
+            &["top.nfgraph:6:1: error: [argument error]: Missing input in of f"],
         ),
         (
             "arg loop=fast lop=fast; input im from=\"s.out\"",
             &[
-                "top.nfgraph:6:46: error: [reference error]: Unknown argument lop of offset",
-                "top.nfgraph:6:62: error: [reference error]: Unknown input im of offset",
+                "top.nfgraph:6:46: error: [reference error]: Unknown argument lop of f",
+                "top.nfgraph:6:62: error: [reference error]: Unknown input im of f",
             ],
         ),
         // An unknown output says nothing about the missing input.
         (
             "arg loop=fast; output on side=top",
             &[
-                "top.nfgraph:6:1: error: [argument error]: Missing input in of offset",
-                "top.nfgraph:6:54: error: [reference error]: Unknown output on of offset",
+                "top.nfgraph:6:1: error: [argument error]: Missing input in of f",
+                "top.nfgraph:6:54: error: [reference error]: Unknown output on of f",
             ],
         ),
         (
@@ -684,7 +684,7 @@ block e module=every { at 0 0; arg count=1; }
         ),
         (
             "block x module=show { at 0 0; arg s=t; }\n",
-            "5:1: error: [argument error]: Missing input in of show",
+            "5:1: error: [argument error]: Missing input in of x",
         ),
         // `k` reads the inport as a bool.
         (

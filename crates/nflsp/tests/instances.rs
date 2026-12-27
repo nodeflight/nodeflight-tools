@@ -175,8 +175,8 @@ fn findings_of_a_graph_are_in_its_file_and_in_those_around_it() {
     let (state, _) = opened(&memory, OFFSET, "schedule loop", "schedule lap");
     let found = findings(&state);
     let expected = [
-        format!("{MIDDLE}: block: Missing argument lap of offset"),
-        format!("{MIDDLE}: loop=run: Unknown argument loop of offset"),
+        format!("{MIDDLE}: block: Missing argument lap of first"),
+        format!("{MIDDLE}: loop=run: Unknown argument loop of first"),
         format!("{OFFSET}: s=loop: Unknown schedule loop"),
     ];
     for line in &expected[1..] {

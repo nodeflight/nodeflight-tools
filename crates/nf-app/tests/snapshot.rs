@@ -149,7 +149,7 @@ fn a_new_block_lacks_what_only_the_user_knows() {
     for headline in [
         "Missing input in of gain",
         "Missing argument s of gain",
-        "Missing argument f of clock",
+        "Missing argument f of clock_2",
     ] {
         assert!(found.contains(headline), "{headline} in {found:?}");
     }
