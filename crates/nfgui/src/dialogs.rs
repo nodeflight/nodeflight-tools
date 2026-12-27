@@ -21,6 +21,7 @@ use eframe::egui::{
     Atom, Button, Context, Id, Key, Label, Modal, RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as icon;
+use nf_app::{Addition, Additions};
 
 use crate::bars::counted;
 use crate::stages::{Choice, Fate, Removal};
@@ -82,6 +83,8 @@ impl NameField {
 }
 
 const WIDTH: f32 = 440.0;
+/// Largest height of the list of blocks with a warning.
+const ADDITIONS_HEIGHT: f32 = 260.0;
 /// Text of the button that takes the name of something new.
 const CREATE: &str = "Create";
 
@@ -290,6 +293,91 @@ impl RemovalQuestion {
         });
         let closed = modal.should_close().then_some(RemovalAnswer::Cancel);
         modal.inner.or(closed)
+    }
+}
+
+/// Answer to the question about blocks of modules with a warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdditionAnswer {
+    Cancel,
+    Add,
+}
+
+/// Question whether blocks of modules with a warning are added.
+#[derive(Debug, Clone)]
+pub struct AdditionQuestion {
+    pub additions: Additions,
+    /// `Cancel` gets the focus in the next frame.
+    is_new: bool,
+}
+
+impl AdditionQuestion {
+    pub fn new(additions: Additions) -> Self {
+        Self {
+            additions,
+            is_new: true,
+        }
+    }
+
+    pub fn ask(&mut self, ctx: &Context) -> Option<AdditionAnswer> {
+        let is_new = std::mem::take(&mut self.is_new);
+        let modal = Modal::new(Id::unique("question")).show(ctx, |ui| {
+            ui.set_width(WIDTH);
+            ui.heading(format!("{}  Add blocks with a warning?", icon::WARNING));
+            ui.add_space(8.0);
+            let area = ScrollArea::vertical().max_height(ADDITIONS_HEIGHT);
+            area.show(ui, |ui| {
+                ui.take_available_width();
+                for (index, group) in by_warning(&self.additions).into_iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(10.0);
+                    }
+                    additions(ui, &group);
+                }
+            });
+            ui.add_space(12.0);
+            let mut answer = None;
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel").on_hover_text("Escape");
+                if is_new {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    answer = Some(AdditionAnswer::Cancel);
+                }
+                if ui.button("Add").on_hover_text("Apply the edit").clicked() {
+                    answer = Some(AdditionAnswer::Add);
+                }
+            });
+            answer
+        });
+        let closed = modal.should_close().then_some(AdditionAnswer::Cancel);
+        modal.inner.or(closed)
+    }
+}
+
+/// Returns the additions of each module, whose blocks share the warning.
+fn by_warning(additions: &Additions) -> Vec<Vec<&Addition>> {
+    let mut groups: Vec<Vec<&Addition>> = Vec::new();
+    for addition in additions.iter() {
+        let own = |group: &&mut Vec<&Addition>| group[0].module == addition.module;
+        match groups.iter_mut().find(own) {
+            Some(group) => group.push(addition),
+            None => groups.push(vec![addition]),
+        }
+    }
+    groups
+}
+
+/// Shows the additions of one module.
+fn additions(ui: &mut Ui, group: &[&Addition]) {
+    ui.strong(format!("Module {}", group[0].module));
+    let warning = RichText::new(&group[0].warning).color(ui.visuals().warn_fg_color);
+    ui.add(Label::new(warning).wrap());
+    for addition in group {
+        let path: Vec<&str> = addition.path.iter().map(|name| name.as_str()).collect();
+        let text = format!("- {} in {}", path.join("/"), addition.graph);
+        ui.add(Label::new(text).wrap());
     }
 }
 

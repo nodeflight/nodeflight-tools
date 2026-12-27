@@ -23,19 +23,19 @@ use std::time::Duration;
 
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
-use nf_app::{Error, Recovery, Snapshot, Version};
-use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Point, Subsystem};
+use nf_app::{BatchError, Confirmation, LeftWire, Recovery, Revisions, Snapshot, Version};
+use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
-    self, ConflictAnswer, LeftAnswer, NameAnswer, NameField, RemovalAnswer, RemovalQuestion,
-    UnsavedAnswer,
+    self, AdditionAnswer, AdditionQuestion, ConflictAnswer, LeftAnswer, NameAnswer, NameField,
+    RemovalAnswer, RemovalQuestion, UnsavedAnswer,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{FileChoice, Host, Wake};
-use crate::inspector::{Inspector, Outgoing};
+use crate::inspector::{Entry, Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
@@ -87,6 +87,53 @@ enum Dialog {
     Name { subject: Unnamed, name: NameField },
     /// A stage goes, and its blocks wait for a choice.
     Remove(RemovalQuestion),
+    /// An edit adds blocks of modules with a warning.
+    Add(Box<Proposal>),
+}
+
+/// Edit that waits for the user to confirm what it adds.
+struct Proposal {
+    question: AdditionQuestion,
+    edit: Edit,
+    sequel: Sequel,
+}
+
+/// What an edit is for, which decides what the window does once it applies, and where
+/// the reason appears when it is refused.
+enum Sequel {
+    /// The panel shows the result by itself.
+    Panel,
+    /// The user changed a drawing.
+    Drawn(Place),
+    /// The copied items go to the clipboard.
+    Cut { place: Place, copied: Copied },
+    Pasted {
+        place: Place,
+        pasted: Pasted,
+        /// Wires of the cut that do not come back.
+        left: Vec<LeftWire>,
+    },
+    /// The user changed a field of the inspector.
+    Field(Entry),
+    /// Something gets the name from a dialog.
+    Named { subject: Unnamed, name: NameField },
+    /// A stage goes.
+    Removal(RemovalQuestion),
+}
+
+/// Place of an action in the graph of a tab.
+struct Place {
+    tab: TabId,
+    graph: String,
+    at: Point,
+}
+
+/// State of an edit after it was sent to the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    Applied,
+    /// The user is asked, or knows the reason of a refusal.
+    Open,
 }
 
 /// What gets the name of a question.
@@ -99,6 +146,20 @@ enum Unnamed {
         tab: TabId,
         subsystem: Subsystem,
     },
+}
+
+impl Unnamed {
+    /// Returns the edit that gives the name.
+    fn edit(&self, name: &str) -> Result<Edit, String> {
+        match self {
+            Self::Empty(graph) => graph.edit(name).map_err(|refusal| refusal.to_string()),
+            Self::Stage(stage) => stage.edit(name),
+            Self::Renamed(renamed) => renamed.edit(name),
+            Self::Subsystem { subsystem, .. } => {
+                subsystem.edit(name).map_err(|refusal| refusal.to_string())
+            }
+        }
+    }
 }
 
 /// What happens after the open project.
@@ -319,7 +380,7 @@ impl App {
         if ctx.input(|input| input.viewport().close_requested()) && !self.is_closing {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             // The user has to see why a text is not taken before the window is gone.
-            if self.finish_entry(now, &mut []) {
+            if self.finish_entry(ctx, now, &mut []) {
                 self.proceed(ctx, Next::Close);
             }
         }
@@ -438,9 +499,8 @@ impl App {
                 at,
                 edit,
             } => {
-                if self.edit(tab, &graph, at, &edit, now) {
-                    self.toasts.edited(&edit, now);
-                }
+                let place = Place { tab, graph, at };
+                self.send(ctx, edit, Sequel::Drawn(place), now);
             }
             Request::Act {
                 tab,
@@ -460,10 +520,8 @@ impl App {
                 edit,
                 copied,
             } => {
-                // A refused cut leaves the clipboard as it is.
-                if self.edit(tab, &graph, at, &edit, now) {
-                    self.copy(ctx, "Cut", copied, now);
-                }
+                let place = Place { tab, graph, at };
+                self.send(ctx, edit, Sequel::Cut { place, copied }, now);
             }
             Request::Paste {
                 tab,
@@ -476,9 +534,12 @@ impl App {
                 let wires = cut.map(|(cut, document)| document.restore_wires(cut));
                 let wires = wires.unwrap_or_default();
                 edit.commands.extend(wires.commands);
-                if self.edit(tab, &graph, at, &edit, now) {
-                    self.toasts.pasted(&pasted, &edit, &wires.left, now);
-                }
+                let sequel = Sequel::Pasted {
+                    place: Place { tab, graph, at },
+                    pasted,
+                    left: wires.left,
+                };
+                self.send(ctx, edit, sequel, now);
             }
             Request::Subsystem { tab, subsystem } => {
                 self.dialog = Some(Dialog::Name {
@@ -486,11 +547,9 @@ impl App {
                     subject: Unnamed::Subsystem { tab, subsystem },
                 });
             }
-            Request::Stage { project, act } => self.act_on_stage(project, act, now),
+            Request::Stage { project, act } => self.act_on_stage(ctx, project, act, now),
             Request::Hardware(edit) => {
-                if let Err(error) = self.commit(&edit, now) {
-                    self.toasts.error(error);
-                }
+                self.send(ctx, edit, Sequel::Panel, now);
             }
             Request::NewGraph => {
                 let shown = self.document.as_ref().and_then(Document::shown);
@@ -505,18 +564,151 @@ impl App {
         }
     }
 
-    /// Applies an edit, and tells what it does to the stages beside its purpose.
-    fn commit(&mut self, edit: &Edit, now: f64) -> Result<(), String> {
-        let Some(document) = &mut self.document else {
-            return Err("[view error]: Missing open project".to_owned());
+    /// Applies an edit of the user, asks about what it adds, or shows why it is refused.
+    /// Every edit of a widget comes here.
+    fn send(&mut self, ctx: &Context, edit: Edit, sequel: Sequel, now: f64) -> Sent {
+        self.send_with(ctx, edit, sequel, None, now)
+    }
+
+    fn send_with(
+        &mut self,
+        ctx: &Context,
+        edit: Edit,
+        sequel: Sequel,
+        confirmation: Option<&Confirmation>,
+        now: f64,
+    ) -> Sent {
+        let Some(result) = self.commit(&edit, confirmation, now) else {
+            self.refuse(sequel, "[view error]: Missing open project".to_owned());
+            return Sent::Open;
         };
-        let before = document.shown().cloned();
+        match result {
+            Ok(before) => {
+                self.conclude(ctx, &edit, sequel, before, now);
+                return Sent::Applied;
+            }
+            // One question at a time.
+            Err(BatchError::Unconfirmed(additions)) if self.dialog.is_none() => {
+                self.dialog = Some(Dialog::Add(Box::new(Proposal {
+                    question: AdditionQuestion::new(additions),
+                    edit,
+                    sequel,
+                })));
+            }
+            // The user made one change, so the error does not name one of its commands.
+            Err(error) => self.refuse(sequel, error.into_error().to_string()),
+        }
+        Sent::Open
+    }
+
+    /// Lets the window follow an edit that has applied to the state `before`.
+    fn conclude(&mut self, ctx: &Context, edit: &Edit, sequel: Sequel, before: Version, now: f64) {
+        match sequel {
+            Sequel::Panel | Sequel::Removal(_) => {}
+            Sequel::Drawn(place) => {
+                self.show_result(place.tab, &place.graph, edit);
+                self.toasts.edited(edit, now);
+            }
+            Sequel::Cut { place, copied } => {
+                self.show_result(place.tab, &place.graph, edit);
+                self.copy(ctx, "Cut", copied, now);
+            }
+            Sequel::Pasted {
+                place,
+                pasted,
+                left,
+            } => {
+                self.show_result(place.tab, &place.graph, edit);
+                self.toasts.pasted(&pasted, edit, &left, now);
+            }
+            Sequel::Field(entry) => {
+                let (tab, graph) = (entry.key.tab, &entry.key.graph);
+                self.show_result(tab, graph, edit);
+                if let Some(document) = &mut self.document {
+                    if let Some(shown) = document.graph(graph) {
+                        self.inspector.applied(edit, before, &shown.picture);
+                    }
+                    if let Some(shown) = document.shown() {
+                        self.stages.applied(before, shown);
+                        self.pins.applied(before, shown);
+                    }
+                }
+                self.toasts.edited(edit, now);
+            }
+            Sequel::Named { subject, name } => match subject {
+                Unnamed::Stage(_) | Unnamed::Renamed(_) => {}
+                Unnamed::Empty(_) => {
+                    let shown = self.document.as_ref().and_then(Document::shown);
+                    let project = shown.map(Snapshot::project);
+                    if let Some(file) = project.and_then(|project| project.graph(&name.text)) {
+                        self.tabs.open(file.path());
+                    }
+                }
+                Unnamed::Subsystem { tab, subsystem } => {
+                    self.show_result(tab, subsystem.graph(), edit);
+                }
+            },
+        }
+    }
+
+    /// Lets the canvas that shows a graph select what an edit names.
+    fn show_result(&mut self, tab: TabId, graph: &str, edit: &Edit) {
+        if let Some(canvas) = self.tabs.canvas_of(tab, graph)
+            && let Some(document) = &mut self.document
+            && let Some(shown) = document.graph(graph)
+        {
+            canvas.applied(edit, &shown.picture);
+        }
+    }
+
+    /// Shows why an edit does not apply, where the user made it.
+    fn refuse(&mut self, sequel: Sequel, reason: String) {
+        match sequel {
+            Sequel::Panel => self.toasts.error(reason),
+            Sequel::Drawn(place) | Sequel::Cut { place, .. } | Sequel::Pasted { place, .. } => {
+                // The place has no meaning in another graph.
+                match self.tabs.canvas_of(place.tab, &place.graph) {
+                    Some(canvas) => canvas.report(reason, place.at),
+                    None => self.toasts.error(reason),
+                }
+            }
+            Sequel::Field(entry) => {
+                if let Some(refusal) = self.inspector.refuse(entry.refused(reason)) {
+                    self.toasts.error(refusal);
+                }
+            }
+            Sequel::Named { subject, mut name } => {
+                name.refuse(reason);
+                self.dialog = Some(Dialog::Name { subject, name });
+            }
+            Sequel::Removal(mut question) => {
+                question.refusal = Some(reason);
+                self.dialog = Some(Dialog::Remove(question));
+            }
+        }
+    }
+
+    fn version(&self) -> Option<Version> {
+        let shown = self.document.as_ref().and_then(Document::shown);
+        shown.map(Snapshot::version)
+    }
+
+    /// Applies an edit, and tells what it does to the stages beside its purpose. Returns
+    /// the version before it; `None` without a project.
+    fn commit(
+        &mut self,
+        edit: &Edit,
+        confirmation: Option<&Confirmation>,
+        now: f64,
+    ) -> Option<Result<Version, BatchError>> {
+        let document = self.document.as_mut()?;
+        let before = document.shown()?.clone();
         let known = stages::late_reads(document.problems().list);
-        document
-            .edit(edit, now)
-            .map_err(|error: Error| error.to_string())?;
-        if let Some((before, after)) = before.as_ref().zip(document.shown()) {
-            for stage in stages::gone(before, after, &edit.commands) {
+        if let Err(error) = document.edit(edit, confirmation, now) {
+            return Some(Err(error));
+        }
+        if let Some(after) = document.shown() {
+            for stage in stages::gone(&before, after, &edit.commands) {
                 self.toasts
                     .loss(format!("Stage {stage} removed with its last block"));
             }
@@ -524,12 +716,12 @@ impl App {
         if stages::changes_order(&edit.commands) {
             self.late_reads.get_or_insert(known);
         }
-        Ok(())
+        Some(Ok(before.version()))
     }
 
     /// Carries out an action of the panel Stages in the project that the user saw, or
     /// asks for what it needs.
-    fn act_on_stage(&mut self, project: Snapshot, act: StageAct, now: f64) {
+    fn act_on_stage(&mut self, ctx: &Context, project: Snapshot, act: StageAct, now: f64) {
         let shown = self.document.as_ref().and_then(Document::shown);
         if shown.is_none_or(|shown| shown.stage_revisions() != project.stage_revisions()) {
             let label = act.label();
@@ -564,25 +756,9 @@ impl App {
                 edit
             }
         };
-        if let Some(edit) = edit
-            && let Err(error) = self.commit(&edit, now)
-        {
-            self.toasts.error(error);
+        if let Some(edit) = edit {
+            self.send(ctx, edit, Sequel::Panel, now);
         }
-    }
-
-    /// Applies an edit of the graph in a tab, or shows the reason at its place.
-    /// Returns whether it applies.
-    fn edit(&mut self, tab: TabId, graph: &str, at: Point, edit: &Edit, now: f64) -> bool {
-        let Err(error) = self.commit(edit, now) else {
-            return true;
-        };
-        // The place has no meaning in another graph.
-        match self.tabs.canvas_of(tab, graph) {
-            Some(canvas) => canvas.report(error, at),
-            None => self.toasts.error(error),
-        }
-        false
     }
 
     /// Begins an action of the menu on the selection of a graph. Returns what it asks
@@ -617,103 +793,73 @@ impl App {
 
     /// Ends the entry in a field and applies its text. Returns whether the project has
     /// taken every change.
-    fn finish_entry(&mut self, now: f64, requests: &mut [Request]) -> bool {
+    fn finish_entry(&mut self, ctx: &Context, now: f64, requests: &mut [Request]) -> bool {
         self.inspector.flush();
-        self.apply_fields(now, requests)
+        self.apply_fields(ctx, now, requests)
     }
 
     /// Applies the changes of the inspector. An edit among `requests` that was made in
     /// the same frame, for the state before, belongs to the state after them.
-    fn apply_fields(&mut self, now: f64, requests: &mut [Request]) -> bool {
+    fn apply_fields(&mut self, ctx: &Context, now: f64, requests: &mut [Request]) -> bool {
         let mut is_taken = true;
-        let version = |document: &Option<Document>| {
-            let shown = document.as_ref().and_then(Document::shown);
-            shown.map(Snapshot::version)
-        };
         let mut changes = self.inspector.take();
         changes.reverse();
-        while let Some(mut change) = changes.pop() {
-            let applied = match &change.edit {
+        while let Some(Outgoing { entry, edit }) = changes.pop() {
+            let before = self.version();
+            let sequel = Sequel::Field(entry);
+            let sent = match edit {
                 Ok(edit) => {
-                    let before = version(&self.document);
-                    self.commit(edit, now).map(|()| before)
-                }
-                Err(reason) => Err(reason.clone()),
-            };
-            match applied {
-                Ok(before) => {
-                    let others = changes.iter_mut().filter_map(|c| c.edit.as_mut().ok());
-                    let drawn = requests.iter_mut().filter_map(|request| match request {
-                        Request::Edit { edit, .. } | Request::Hardware(edit) => Some(edit),
-                        _ => None,
-                    });
-                    self.follow_field(&mut change, before, others.chain(drawn));
-                    if let Ok(edit) = &change.edit {
-                        self.toasts.edited(edit, now);
+                    let old = edit.revisions.clone();
+                    let sent = self.send(ctx, edit, sequel, now);
+                    if sent == Sent::Applied {
+                        let others = changes.iter_mut().filter_map(|c| c.edit.as_mut().ok());
+                        self.advance(before, &old, others, requests);
                     }
-                    let after = version(&self.document);
-                    let shown = self.document.as_ref().and_then(Document::shown);
-                    if let Some((before, shown)) = before.zip(shown) {
-                        self.stages.applied(before, shown);
-                        self.pins.applied(before, shown);
-                        for request in requests.iter_mut() {
-                            if let Request::Stage { project, .. } = request
-                                && project.version() == before
-                            {
-                                *project = shown.clone();
-                            }
-                        }
-                    }
-                    for request in requests.iter_mut() {
-                        if let Request::Act { version, .. } = request
-                            && Some(*version) == before
-                            && let Some(after) = after
-                        {
-                            *version = after;
-                        }
-                    }
+                    sent
                 }
                 Err(reason) => {
-                    is_taken = false;
-                    if let Some(refusal) = self.inspector.refuse(change.refused(reason)) {
-                        self.toasts.error(refusal);
-                    }
+                    self.refuse(sequel, reason);
+                    Sent::Open
                 }
-            }
+            };
+            is_taken &= sent == Sent::Applied;
         }
         is_taken
     }
 
-    /// Lets the window follow an applied change of the inspector.
-    fn follow_field<'a>(
-        &mut self,
-        change: &mut Outgoing,
+    /// Lets what waits for the state `before`, with the files `old`, be for the present
+    /// one, which a change of the inspector has made from it.
+    fn advance<'a>(
+        &self,
         before: Option<Version>,
-        later: impl Iterator<Item = &'a mut Edit>,
+        old: &Revisions,
+        changes: impl Iterator<Item = &'a mut Edit>,
+        requests: &mut [Request],
     ) {
-        let (Ok(edit), Some(document)) = (&change.edit, &mut self.document) else {
+        let Some(shown) = self.document.as_ref().and_then(Document::shown) else {
             return;
         };
-        if let Some(project) = document.shown() {
-            for other in later {
-                for (path, revision) in &mut other.revisions {
-                    if edit.revisions.get(path) == Some(revision)
-                        && let Some(new) = project.revision(path)
-                    {
-                        *revision = new;
-                    }
+        let advance = |edit: &mut Edit| {
+            for (path, revision) in &mut edit.revisions {
+                if old.get(path) == Some(revision)
+                    && let Some(new) = shown.revision(path)
+                {
+                    *revision = new;
                 }
             }
-        }
-        let (tab, graph) = (change.key.tab, &change.key.graph);
-        let Some(shown) = document.graph(graph) else {
-            return;
         };
-        if let Some(canvas) = self.tabs.canvas_of(tab, graph) {
-            canvas.applied(edit, &shown.picture);
-        }
-        if let Some(before) = before {
-            self.inspector.applied(edit, before, &shown.picture);
+        changes.for_each(advance);
+        for request in requests {
+            match request {
+                Request::Edit { edit, .. } | Request::Hardware(edit) => advance(edit),
+                Request::Stage { project, .. } if Some(project.version()) == before => {
+                    *project = shown.clone();
+                }
+                Request::Act { version, .. } if Some(*version) == before => {
+                    *version = shown.version();
+                }
+                _ => {}
+            }
         }
     }
 
@@ -754,6 +900,7 @@ impl App {
             Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
             Some(Dialog::Name { subject, name }) => self.ask_name(ctx, subject, name, now),
             Some(Dialog::Remove(question)) => self.ask_removal(ctx, question, now),
+            Some(Dialog::Add(proposal)) => self.ask_addition(ctx, proposal, now),
             None => self.ask_conflict(ctx, now),
         }
     }
@@ -798,8 +945,11 @@ impl App {
         };
         match answer {
             Some(NameAnswer::Cancel) => return,
-            Some(NameAnswer::Create) => match self.create(&subject, &name.text, now) {
-                Ok(()) => return,
+            Some(NameAnswer::Create) => match subject.edit(&name.text) {
+                Ok(edit) => {
+                    self.send(ctx, edit, Sequel::Named { subject, name }, now);
+                    return;
+                }
                 Err(reason) => name.refuse(reason),
             },
             None => {}
@@ -816,49 +966,39 @@ impl App {
                 let Some(edit) = question.removal.edit(fate) else {
                     return;
                 };
-                match self.commit(&edit, now) {
-                    Ok(()) => return,
-                    Err(reason) => question.refusal = Some(reason),
-                }
+                question.refusal = None;
+                self.send(ctx, edit, Sequel::Removal(question), now);
+                return;
             }
             None => {}
         }
         self.dialog = Some(Dialog::Remove(question));
     }
 
-    /// Gives something its name. The window then shows a new graph, or selects its
-    /// instance.
-    fn create(&mut self, subject: &Unnamed, name: &str, now: f64) -> Result<(), String> {
-        let edit = match subject {
-            Unnamed::Empty(graph) => graph.edit(name).map_err(|refusal| refusal.to_string()),
-            Unnamed::Stage(stage) => stage.edit(name),
-            Unnamed::Renamed(renamed) => renamed.edit(name),
-            Unnamed::Subsystem { subsystem, .. } => {
-                subsystem.edit(name).map_err(|refusal| refusal.to_string())
-            }
-        }?;
-        self.commit(&edit, now)?;
-        let Some(document) = &mut self.document else {
-            return Ok(());
-        };
-        match subject {
-            Unnamed::Stage(_) | Unnamed::Renamed(_) => {}
-            Unnamed::Empty(_) => {
-                let project = document.shown().map(Snapshot::project);
-                if let Some(file) = project.and_then(|project| project.graph(name)) {
-                    self.tabs.open(file.path());
-                }
-            }
-            Unnamed::Subsystem { tab, subsystem } => {
-                let graph = subsystem.graph();
-                if let Some(canvas) = self.tabs.canvas_of(*tab, graph)
-                    && let Some(shown) = document.graph(graph)
-                {
-                    canvas.applied(&edit, &shown.picture);
-                }
+    fn ask_addition(&mut self, ctx: &Context, mut proposal: Box<Proposal>, now: f64) {
+        match proposal.question.ask(ctx) {
+            None => self.dialog = Some(Dialog::Add(proposal)),
+            Some(AdditionAnswer::Cancel) => self.withdraw(&proposal.sequel),
+            Some(AdditionAnswer::Add) => {
+                let Proposal {
+                    question,
+                    edit,
+                    sequel,
+                } = *proposal;
+                let confirmation = question.additions.confirm();
+                self.send_with(ctx, edit, sequel, Some(&confirmation), now);
             }
         }
-        Ok(())
+    }
+
+    /// Ends an edit that the user has not confirmed.
+    fn withdraw(&mut self, sequel: &Sequel) {
+        if let Sequel::Drawn(place) | Sequel::Cut { place, .. } | Sequel::Pasted { place, .. } =
+            sequel
+            && let Some(canvas) = self.tabs.canvas_of(place.tab, &place.graph)
+        {
+            canvas.withdrawn();
+        }
     }
 
     fn ask_conflict(&mut self, ctx: &Context, now: f64) {
@@ -951,9 +1091,9 @@ impl eframe::App for App {
         // The text of a field comes before what the user did next.
         let has_changes = self.inspector.has_outgoing();
         let is_taken = if has_requests {
-            self.finish_entry(now, &mut requests)
+            self.finish_entry(&ctx, now, &mut requests)
         } else {
-            self.apply_fields(now, &mut requests)
+            self.apply_fields(&ctx, now, &mut requests)
         };
         if let Some(field) = self.inspector.take_focus()
             && ctx.memory(|memory| memory.focused().is_none())

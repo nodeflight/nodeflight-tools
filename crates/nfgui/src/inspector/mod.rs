@@ -194,15 +194,21 @@ struct Held {
 /// Change that waits for the end of the frame.
 #[derive(Debug)]
 pub struct Outgoing {
+    pub entry: Entry,
+    pub edit: Result<Edit, String>,
+}
+
+/// What the user did in a widget to change something.
+#[derive(Debug)]
+pub struct Entry {
     pub key: Key,
     label: String,
     text: Option<String>,
     end: End,
-    pub edit: Result<Edit, String>,
 }
 
-impl Outgoing {
-    /// Returns the change with the reason why the project has not taken it.
+impl Entry {
+    /// Returns the entry with the reason why the project has not taken its change.
     pub fn refused(self, reason: String) -> Refusal {
         Refusal {
             key: self.key,
@@ -434,13 +440,13 @@ impl Inspector {
         if matches!(self.field, Field::Refused { .. }) {
             self.set_field(Field::None);
         }
-        self.outgoing.push(Outgoing {
+        let entry = Entry {
             key,
             label,
             text,
             end,
-            edit,
-        });
+        };
+        self.outgoing.push(Outgoing { entry, edit });
     }
 }
 

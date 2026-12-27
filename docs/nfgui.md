@@ -108,11 +108,28 @@ it changes. An open menu, an open field for a name and a drag from the catalog b
 to the graph as it was when they began.
 
 A message at the place of the action gives the reason when an edit is refused. The
-graphs of libraries are read-only and refuse every change. A block of a module with a
-[`warning`](formats/descriptions.md#class-and-warning) is refused as well; see
-[Confirmation](commands.md#confirmation).
+graphs of libraries are read-only and refuse every change.
 
 ### Blocks with a warning
+
+Some modules have a [`warning`](formats/descriptions.md#class-and-warning), such as one that
+lets motors start without an arming sequence. An edit that adds a block of such a module,
+or an instance of a graph with one at any depth, opens a question first. This covers the
+catalog, `Paste` and `Duplicate`.
+
+The question lists each module with its warning, and below it the new blocks, as
+`<instance>/<block>` for one in an instance.
+
+| Choice | Effect |
+| - | - |
+| `Add` | Applies the edit as it was asked for, as one step |
+| `Cancel` | None. `Enter` and `Escape` do the same |
+
+- An edit whose files have changed since the question opened is refused. When it adds other
+  blocks by now, the question appears again with the present ones.
+- To move, change, rename or connect a block that is there needs no confirmation, nor do
+  `Create subsystem`, an undo and a redo. [Confirmation](commands.md#confirmation) has the
+  rule.
 
 A triangle with an exclamation mark is the sign of the class `dangerous`:
 

@@ -363,19 +363,6 @@ fn a_double_click_adds_a_block_with_a_free_name() {
 }
 
 #[test]
-fn a_block_of_a_module_with_a_warning_is_refused() {
-    let place = place(BLOCKS);
-    let mut editor = open(&place);
-    show_catalog(&mut editor);
-    search(&mut editor, "arming_always");
-    let reason = "[confirmation error]: Unconfirmed arming_always in block arming_always of";
-    refused(&mut editor, reason, |editor| {
-        editor.double_click("Block arming_always, dangerous");
-    });
-    assert!(!editor.has("arming_always"));
-}
-
-#[test]
 fn a_block_is_dragged_from_the_catalog() {
     let lines = changed(BLOCKS, |editor| {
         show_catalog(editor);

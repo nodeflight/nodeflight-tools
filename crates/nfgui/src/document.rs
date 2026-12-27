@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use nf_app::command::Command;
 use nf_app::{
-    Analysis, Basis, BatchError, CutWires, Dependency, Error, GraphOwner, Origin, Recovery,
-    RestoredWires, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+    Analysis, Basis, BatchError, Confirmation, CutWires, Dependency, Error, GraphOwner, Origin,
+    Recovery, RestoredWires, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::diagnostic::Diagnostic;
@@ -296,11 +296,22 @@ impl Document {
     /// Applies an edit that the user made in a picture. Fails when one of its files
     /// has another revision by now. The user made one change, so the error does not
     /// name one of its commands.
-    pub fn edit(&mut self, edit: &Edit, now: f64) -> Result<(), Error> {
+    ///
+    /// Without `confirmation`, an edit that adds blocks of modules with a warning is
+    /// refused with the list that a confirmation has to have.
+    pub fn edit(
+        &mut self,
+        edit: &Edit,
+        confirmation: Option<&Confirmation>,
+        now: f64,
+    ) -> Result<(), BatchError> {
         let basis = Basis::Complete(&edit.revisions);
-        self.workspace
-            .apply_from(Origin::User, &edit.label, &edit.commands, basis)
-            .map_err(BatchError::into_error)?;
+        let (label, commands) = (&edit.label, &edit.commands);
+        let workspace = &mut self.workspace;
+        match confirmation {
+            None => workspace.apply_from(Origin::User, label, commands, basis),
+            Some(given) => workspace.apply_confirmed(label, commands, basis, given),
+        }?;
         self.changed(now);
         Ok(())
     }
