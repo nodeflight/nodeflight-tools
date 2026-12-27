@@ -107,6 +107,27 @@ impl Change {
         Self(changes.collect())
     }
 
+    /// Returns the change as bytes. Different changes give different ones.
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (path, change) in &self.0 {
+            let (kind, at, parts) = match change {
+                FileChange::Created(new) => (0, 0, [&[][..], new]),
+                FileChange::Removed(old) => (1, 0, [&old[..], &[]]),
+                FileChange::Spliced(splice) => {
+                    (2, splice.at, [&splice.removed[..], &splice.inserted])
+                }
+            };
+            bytes.push(kind);
+            bytes.extend(at.to_le_bytes());
+            for part in [path.as_bytes(), parts[0], parts[1]] {
+                bytes.extend(part.len().to_le_bytes());
+                bytes.extend(part);
+            }
+        }
+        bytes
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

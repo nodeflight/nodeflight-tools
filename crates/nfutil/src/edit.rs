@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use nf_app::{Origin, Workspace, command};
+use nf_app::{Basis, Origin, Workspace, command};
 use nf_core::netlist::Directory;
 
 use crate::check::print_text;
@@ -52,7 +52,9 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
         Err(error) => return Ok(workspace::refuse(&error.to_string())?),
     };
     let mut old = arguments.dry_run.then(|| contents(&workspace));
-    let files = match workspace.apply(Origin::User, "Edit", &commands) {
+    let revisions = arguments.revisions.iter().cloned().collect();
+    let basis = Basis::Partial(&revisions);
+    let files = match workspace.apply_from(Origin::User, "Edit", &commands, basis) {
         Ok(applied) => applied.files,
         Err(error) => return Ok(workspace::refuse(&error.to_string())?),
     };

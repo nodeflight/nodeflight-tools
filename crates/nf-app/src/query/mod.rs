@@ -50,8 +50,10 @@ use nf_core::diagnostic::Diagnostic;
 use serde::{Serialize, Serializer};
 
 use crate::error::{Error, QUERY};
+use crate::revision::StepId;
 use crate::storage::Storage;
 use crate::view::View;
+use crate::workspace::Step;
 use sources::Sources;
 
 /// Questions about one state of a project.
@@ -104,7 +106,41 @@ impl From<Diagnostic> for Finding {
     }
 }
 
+/// Steps of the undo history. An AI client gets its own ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Steps {
+    /// The last step first.
+    pub undo: Vec<StepAnswer>,
+    /// The next step first.
+    pub redo: Vec<StepAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepAnswer {
+    #[serde(rename = "step")]
+    pub id: StepId,
+    pub label: String,
+    /// Files that the step changes and that the viewer may read at present.
+    pub changed: Vec<String>,
+}
+
 impl<S: Storage> Query<'_, '_, S> {
+    /// Returns the steps that can be undone and redone.
+    pub fn steps(&self) -> Steps {
+        let answer = |step: &Step| {
+            let files = step.files().filter(|path| !self.view.is_hidden(path));
+            StepAnswer {
+                id: step.id(),
+                label: step.label().to_owned(),
+                changed: files.map(ToString::to_string).collect(),
+            }
+        };
+        Steps {
+            undo: self.view.undo_steps().map(answer).collect(),
+            redo: self.view.redo_steps().map(answer).collect(),
+        }
+    }
+
     /// Returns the diagnostics of the compiler.
     pub fn diagnostics(&self) -> Diagnostics {
         let findings = self.view.diagnostics();

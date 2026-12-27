@@ -21,6 +21,7 @@ use std::fmt;
 use nf_core::model::ProjectPath;
 
 pub(crate) const EDIT: &str = "edit error";
+pub(crate) const CONFLICT: &str = "conflict error";
 pub(crate) const ACCESS: &str = "access error";
 pub(crate) const HISTORY: &str = "history error";
 pub(crate) const SAVE: &str = "save error";

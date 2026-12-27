@@ -48,6 +48,13 @@
 //! that it does not touch stays. A file that is in the canonical form before a
 //! command has it afterwards; any other file keeps its layout.
 //!
+//! # Outdated views
+//!
+//! A client that is not alone names the [`Revision`] of each file that it has
+//! read. [`Workspace::apply_from`] refuses an edit when one of them has changed,
+//! so that a command does not reach another item with the same name or place.
+//! [`Workspace::undo_step`] does the same for a step of the history.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -62,6 +69,7 @@ mod edit;
 mod error;
 mod policy;
 pub mod query;
+mod revision;
 mod storage;
 mod view;
 mod workspace;
@@ -69,6 +77,7 @@ mod workspace;
 pub use error::{BatchError, Error};
 pub use nf_core::model::Access;
 pub use policy::Origin;
+pub use revision::{Basis, Revision, Revisions, StepId};
 pub use storage::Storage;
 pub use view::{Findings, View, VisibleFile};
 pub use workspace::{Applied, Step, Workspace};

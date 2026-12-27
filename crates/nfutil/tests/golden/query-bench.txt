@@ -17,6 +17,9 @@ $ project
     "bench.nfproj": "edit",
     "system.nfgraph": "edit",
     "variables.nfvars": "edit"
+  },
+  "revision": {
+    "bench.nfproj": "f561034142c1"
   }
 }
 $ graph
@@ -249,7 +252,10 @@ $ graph
         "tf_us.in_2": "1"
       }
     }
-  ]
+  ],
+  "revision": {
+    "system.nfgraph": "405f21d148cf"
+  }
 }
 $ block system.nfgraph lp
 {
@@ -296,7 +302,10 @@ $ block system.nfgraph lp
       "place": {"fast": {"lp": 6}},
       "quantity": {"lp.in": "1/time"}
     }
-  ]
+  ],
+  "revision": {
+    "system.nfgraph": "405f21d148cf"
+  }
 }
 $ params
 {
@@ -353,7 +362,11 @@ $ params
       "doc": "Seconds to microseconds, for the 0.001 resolution of print_f.",
       "value": 1000000.0
     }
-  ]
+  ],
+  "revision": {
+    "system.nfgraph": "405f21d148cf",
+    "variables.nfvars": "e0c653e95a12"
+  }
 }
 $ peripherals
 {
@@ -362,7 +375,10 @@ $ peripherals
   "peripheral": [
     {"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}
   ],
-  "board": []
+  "board": [],
+  "revision": {
+    "bench.nfhw": "9d8b4c009bf0"
+  }
 }
 $ catalog
 {

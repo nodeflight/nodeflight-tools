@@ -25,6 +25,7 @@ use super::graph::ParamKind;
 use super::sources::Sources;
 use super::{Query, shown};
 use crate::command::json::Scalar;
+use crate::revision::Revisions;
 use crate::storage::Storage;
 
 /// Blocks to follow at most, the limit of the compiler. Without one, a graph
@@ -41,6 +42,10 @@ pub struct Params {
     /// missing here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unknown: Vec<String>,
+    /// Revisions of the variables files, and of the graphs that the names of
+    /// the params lead through.
+    #[serde(skip_serializing_if = "Revisions::is_empty")]
+    pub revision: Revisions,
 }
 
 /// Param with the value that applies.
@@ -90,6 +95,8 @@ struct Walk<'a> {
     blocks: usize,
     params: BTreeMap<HierarchicalName, ParamValue>,
     unknown: Vec<String>,
+    /// Every graph so far.
+    graphs: BTreeSet<&'a ProjectPath>,
 }
 
 impl<S: Storage> Query<'_, '_, S> {
@@ -110,12 +117,16 @@ impl<S: Storage> Query<'_, '_, S> {
             blocks: 0,
             params: BTreeMap::new(),
             unknown: Vec::new(),
+            graphs: BTreeSet::new(),
         };
         walk.graph(None, path, graph, &BTreeSet::new());
         walk.unknown.sort();
+        let variables = sources.variables.iter().map(|(path, _)| path);
+        let revision = sources.revisions(walk.graphs.into_iter().chain(variables));
         Params {
             param: Some(walk.params.into_values().collect()),
             unknown: walk.unknown,
+            revision,
         }
     }
 }
@@ -150,6 +161,7 @@ impl<'a> Walk<'a> {
             self.params.insert(full, param);
         }
         self.trail.push(path);
+        self.graphs.insert(path);
         self.blocks += graph.blocks.len();
         for block in &graph.blocks {
             let BlockKind::Graph {

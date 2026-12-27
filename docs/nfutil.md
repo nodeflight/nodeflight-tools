@@ -537,6 +537,9 @@ system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz fr
 - `--dry-run` writes nothing. Below the path of each file, it prints the changes
   in the [lines](#lines) of `diff --layout`, indented by two spaces. A file whose
   meaning stays, such as a number with another spelling, has a path only.
+- `--revision <path>=<revision>` applies the batch only while the file has this
+  [revision](commands.md#revisions), as `query` gives it. The option can occur
+  several times.
 - A batch that is refused writes nothing. The error is one of those of the
   [edit commands](commands.md#errors), with the exit code 1.
 - An edit can leave a project with errors, which a later edit mends. The files

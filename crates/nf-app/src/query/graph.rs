@@ -33,6 +33,7 @@ use super::{Query, shown, unknown};
 use crate::command::json::{self, Scalar};
 use crate::command::{NewInput, NewOutput};
 use crate::error::{Error, PROJECT};
+use crate::revision::Revisions;
 use crate::storage::Storage;
 use crate::workspace::State;
 
@@ -54,6 +55,8 @@ pub struct Graph {
     /// is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computed: Option<Vec<Instance>>,
+    /// Revisions of the graph and of the graphs that its blocks instantiate.
+    pub revision: Revisions,
 }
 
 /// Interface of a graph.
@@ -240,6 +243,8 @@ pub struct BlockAnswer {
     /// The items of the graph with the values of this block.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computed: Option<Vec<Instance>>,
+    /// Revisions of the graph and of the one that the block instantiates.
+    pub revision: Revisions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -309,8 +314,10 @@ impl<S: Storage> Query<'_, '_, S> {
         let (path, graph) = self.find(reference)?;
         let mut interface = Interfaces::default();
         let mut default_size = BTreeMap::new();
+        let mut files = vec![path];
         for block in &graph.blocks {
             if let Some(described) = self.sources.interface(path, block) {
+                files.extend(described.graph_path());
                 let kind = match described {
                     Described::Module(_) => &mut interface.module,
                     Described::Graph(..) => &mut interface.graph,
@@ -323,6 +330,7 @@ impl<S: Storage> Query<'_, '_, S> {
         }
         Ok(Graph {
             head: GraphHead::new(path, graph),
+            revision: self.sources.revisions(files),
             block: graph.blocks.iter().map(Block::new).collect(),
             note: graph.notes.iter().map(Note::new).collect(),
             interface,
@@ -337,8 +345,10 @@ impl<S: Storage> Query<'_, '_, S> {
         let block = graph.blocks.get(name);
         let block = block.ok_or_else(|| unknown("block", name))?;
         let interface = self.sources.interface(path, block);
+        let target = interface.and_then(Described::graph_path);
         Ok(BlockAnswer {
             path: path.to_string(),
+            revision: self.sources.revisions([path].into_iter().chain(target)),
             block: Block::new(block),
             interface: interface.map(|described| match described {
                 Described::Module(module) => BlockInterface::Module(Module::new(module)),

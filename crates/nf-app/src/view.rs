@@ -31,8 +31,9 @@ use nf_core::model::{
     Access, BlockKind, Graph, GraphReference, LoadedProject, ProjectPath, SourceFile, check,
 };
 
-use crate::error::{ACCESS, Error};
+use crate::error::{ACCESS, CONFLICT, Error};
 use crate::policy::{Origin, Policy};
+use crate::revision::{Revision, Revisions};
 use crate::storage::Storage;
 use crate::workspace::{State, Step, Workspace};
 
@@ -123,6 +124,23 @@ impl<'w, S: Storage> View<'w, S> {
             Some((_, bytes)) => Ok(bytes),
             None => Err(Error::new(ACCESS, format!("Unknown file {}", Shown(path)))),
         }
+    }
+
+    /// Returns the revision of an input file, under the rules of
+    /// [`read`](Self::read).
+    pub fn revision(&self, path: &str) -> Result<Revision, Error> {
+        self.read(path).map(Revision::of)
+    }
+
+    /// Checks that files have the content that a client has read.
+    pub(crate) fn check_revisions(&self, revisions: &Revisions) -> Result<(), Error> {
+        for (path, revision) in revisions {
+            if self.revision(path)? != *revision {
+                let headline = format!("Changed file {path}, read it again");
+                return Err(Error::new(CONFLICT, headline));
+            }
+        }
+        Ok(())
     }
 
     /// Returns the steps that can be undone, the last one first; for an AI

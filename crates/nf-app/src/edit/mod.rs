@@ -37,6 +37,7 @@ mod subsystem;
 mod tree;
 mod values;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -53,6 +54,7 @@ use nf_kdl::Document;
 use crate::command::{Command, graph_reference};
 use crate::error::{ACCESS, BatchError, EDIT, Error, Evidence, Refusal};
 use crate::policy::{Policy, hidden};
+use crate::revision::{Basis, Revisions};
 use crate::storage::Storage;
 use source::{Content, Kind, Source};
 
@@ -74,6 +76,9 @@ pub(crate) struct Draft<'w> {
     /// their command.
     pending: Vec<(usize, ProjectPath, Pending)>,
     command: usize,
+    /// Files whose items the commands name, with the first command of each.
+    /// Hidden files are left out. In a cell, since look-ups borrow the draft.
+    addressed: RefCell<BTreeMap<String, usize>>,
 }
 
 /// Reference that a later command of a batch may resolve.
@@ -146,6 +151,7 @@ pub(crate) fn apply(
     storage: &dyn Storage,
     present: &dyn Files,
     commands: &[Command],
+    basis: Basis<'_>,
 ) -> Result<Edited, BatchError> {
     if commands.is_empty() {
         let headline = "Missing command in batch".to_owned();
@@ -168,6 +174,9 @@ pub(crate) fn apply(
             command: Some(index),
             error: draft.disclosed(refusal),
         });
+    }
+    if let Basis::Complete(revisions) = basis {
+        draft.check_basis(revisions)?;
     }
     // The checks above keep every rule of the load, so this is the last resort.
     let project = draft.load().map_err(|errors| {
@@ -217,7 +226,33 @@ impl<'w> Draft<'w> {
             sources,
             pending: Vec::new(),
             command: 0,
+            addressed: RefCell::default(),
         })
+    }
+
+    /// Records that the present command names an item of a file.
+    fn address(&self, path: &str) {
+        if !self.is_hidden(path) {
+            let mut addressed = self.addressed.borrow_mut();
+            addressed.entry(path.to_owned()).or_insert(self.command);
+        }
+    }
+
+    /// Checks that every file that a command addresses has a revision. One
+    /// that the batch adds has none.
+    fn check_basis(&self, revisions: &Revisions) -> Result<(), BatchError> {
+        let addressed = self.addressed.borrow();
+        let is_missing = |path: &str| {
+            !revisions.contains_key(path) && self.base.inputs().any(|file| file.name == path)
+        };
+        let missing = addressed.iter().filter(|(path, _)| is_missing(path));
+        match missing.min_by_key(|(_, command)| **command) {
+            Some((path, command)) => Err(BatchError {
+                command: Some(*command),
+                error: Error::new(EDIT, format!("Missing revision of {path}")),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Returns the error of a refusal, without the content of hidden files.
@@ -527,6 +562,7 @@ impl<'w> Draft<'w> {
         let own = self.graph_paths().into_iter().find(|path| path == target);
         if let Some(path) = own {
             let is_hidden = self.is_hidden(&path);
+            self.address(&path);
             return if is_hidden { Err(unknown()) } else { Ok(path) };
         }
         let mut library_files = self.base.libraries().iter().flat_map(|library| {
@@ -544,6 +580,9 @@ impl<'w> Draft<'w> {
                     let entry = self.project().graphs.get(&name);
                     let path = entry.map(|entry| entry.path.value.clone());
                     let path = path.filter(|path| !self.is_hidden(path));
+                    if let Some(path) = &path {
+                        self.address(path);
+                    }
                     return path.ok_or_else(unknown);
                 }
                 GraphReference::Library { library, graph } => {
@@ -676,6 +715,10 @@ impl<'w> Draft<'w> {
         if self.is_hidden(file) {
             return None;
         }
+        // Of a module, only an update of the catalog changes the names.
+        if !matches!(target, Target::Module(_)) {
+            self.address(file);
+        }
         let shown = match &block.kind {
             BlockKind::Module(module) => module.value.to_string(),
             BlockKind::Graph { reference, .. } => reference.value.to_string(),
@@ -720,17 +763,24 @@ impl<'w> Draft<'w> {
 
     /// Returns the first reference that the batch has added and that leads
     /// nowhere, with the index of its command.
-    fn unresolved(&self) -> Option<(usize, Refusal)> {
-        self.pending.iter().find_map(|(index, path, reference)| {
-            let graph = self.graph(path).ok()?;
-            let is_missing = match reference {
+    fn unresolved(&mut self) -> Option<(usize, Refusal)> {
+        for (index, path, reference) in std::mem::take(&mut self.pending) {
+            // The look-up addresses files on behalf of this command.
+            self.command = index;
+            let Ok(graph) = self.graph(&path) else {
+                continue;
+            };
+            let is_missing = match &reference {
                 Pending::Source(from) => names::reads(graph, from) && !self.has_source(graph, from),
                 Pending::Param(param) => {
                     names::reads_param(graph, param) && graph.params.get(param).is_none()
                 }
             };
-            is_missing.then(|| (*index, unknown_reference(reference)))
-        })
+            if is_missing {
+                return Some((index, unknown_reference(&reference)));
+            }
+        }
+        None
     }
 
     /// Returns whether a graph has the source of a wire, as far as is known.

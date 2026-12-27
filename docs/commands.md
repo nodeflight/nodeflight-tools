@@ -22,6 +22,34 @@ A batch is a JSON array of commands:
   the batch, so a wire can come before the block that it starts at.
 - A batch is one step of the undo history. A batch without effect is no step.
 
+## Revisions
+
+A command finds its item by a name or a place. When a file has changed since the
+maker of a batch read it, the name can belong to another item. A batch therefore
+goes with the revisions of the files that it was made from, as a map beside the
+array, such as `{"system.nfgraph": "3b0c4d0a51f2"}`.
+
+- A revision stands for the bytes of a file: 12 hexadecimal digits of their
+  SHA-256 digest. The answers of [queries](queries.md#common-rules) have it in
+  the field `revision`.
+- When a file has another revision, no command applies. The error names the
+  file. The revisions of all given files are checked, also of those that no
+  command addresses.
+- An AI client gives the revision of each file that its commands address:
+  - the graph that `in` names;
+  - for a block of a graph, this graph, when the command adds the block, wires
+    or binds one of its ports or params, or reads one of its outputs;
+  - each variables file for a value without `in`, else the one that `in` names,
+    and the graphs that the name of the param leads through;
+  - the hardware file for a command about a peripheral.
+- Other files that a rename or a subsystem changes need no revision, nor does a
+  file that the batch adds.
+- For [`nfutil edit`](nfutil.md#edit), each revision is optional.
+
+A step of the undo history has an identifier of the same form. An AI client names
+the step that it undoes or applies again, and gets an error when it is not the
+next one.
+
 ## Common fields
 
 | Field | Value |
@@ -363,6 +391,8 @@ A command that does not apply gives `[<code>]: <headline>, command <index>`.
 | `[json error]: <reason> at line <line> column <column>` | The JSON text is no batch |
 | `[edit error]: Missing command in batch` | The batch is empty |
 | `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `module`, `note`, `value` or `variables file` |
+| `[conflict error]: Changed file <path>, read it again` | The file has another [revision](#revisions) than the one given. No command index |
+| `[edit error]: Missing revision of <path>` | An AI client; see [Revisions](#revisions) |
 | `[edit error]: Unexpected text of note <note>` | The text is not `expect` |
 | `[edit error]: Unknown source <reference>` | The wire starts nowhere at the end of the batch |
 | `[edit error]: Unknown <kind> <name> of <target>` | The module or graph has no such `argument`, `input`, `output` or `param` |
@@ -406,8 +436,10 @@ An undo, a redo, a save or a read has no command index:
 | - | - |
 | `[history error]: Missing step to undo`, `Missing step to redo` | The history has none |
 | `[history error]: Cannot undo step of user`, `Cannot redo step of user` | An AI client |
+| `[history error]: Unknown step <step> to undo`, `Unknown step <step> to redo` | The step is not in this part of the history, or an AI client names a step of the user |
+| `[history error]: Cannot undo step <step>, other step first`, `Cannot redo step <step>, other step first` | Another step is the next one |
 | `[save error]: Cannot save <path>, changed in storage` | The file on disk differs from the one that was read. Nothing is written |
 | `[io error]: Cannot write <path>, <reason>` | The files before it are written |
 | `[io error]: Missing file <path>`, `Cannot read <path>` | The project file on open or reload, or a file before a save |
-| `[access error]: Unknown file <path>` | No input file of the project, or a hidden one |
+| `[access error]: Unknown file <path>` | No input file of the project, or a hidden one; also for a revision of a batch |
 | `[access error]: Cannot compile project, hidden file involved` | An AI client |

@@ -30,6 +30,7 @@ use crate::command::Command;
 use crate::edit::{self, own_files};
 use crate::error::{BatchError, Error, HISTORY, IO, PROJECT, SAVE};
 use crate::policy::{Origin, Policy};
+use crate::revision::{Basis, Revisions, StepId};
 use crate::storage::Storage;
 use crate::view::View;
 
@@ -75,12 +76,17 @@ pub(crate) enum State {
 /// Batch in the history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
+    id: StepId,
     label: String,
     origin: Origin,
     change: Change,
 }
 
 impl Step {
+    pub fn id(&self) -> StepId {
+        self.id
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -262,14 +268,27 @@ impl<S: Storage> Workspace<S> {
         label: &str,
         commands: &[Command],
     ) -> Result<Applied, BatchError> {
+        self.apply_from(origin, label, commands, Basis::Partial(&Revisions::new()))
+    }
+
+    /// Applies commands as [`apply`](Self::apply) does, when the files of
+    /// `basis` are those that its maker has read.
+    pub fn apply_from(
+        &mut self,
+        origin: Origin,
+        label: &str,
+        commands: &[Command],
+        basis: Basis<'_>,
+    ) -> Result<Applied, BatchError> {
         let policy = self.policy(origin);
         policy.check_open()?;
         let project = match &self.state {
             State::Loaded(project) => project,
             State::Invalid(errors) => return Err(invalid_project(errors, &policy).into()),
         };
+        self.view(origin).check_revisions(basis.revisions())?;
         let present = Overlay::new(&self.storage, &self.files, Some(project));
-        let result = edit::apply(project, &policy, &self.storage, &present, commands)?;
+        let result = edit::apply(project, &policy, &self.storage, &present, commands, basis)?;
         let texts = result
             .texts
             .into_iter()
@@ -290,7 +309,16 @@ impl<S: Storage> Workspace<S> {
     /// Takes back the last step. An AI client can take back its own steps
     /// only, while it may still change their files.
     pub fn undo(&mut self, origin: Origin) -> Result<Applied, Error> {
-        let applied = self.travel(origin, Direction::Backward)?;
+        self.step_back(origin, None)
+    }
+
+    /// Takes back the step `id`, which must be the last one.
+    pub fn undo_step(&mut self, origin: Origin, id: StepId) -> Result<Applied, Error> {
+        self.step_back(origin, Some(id))
+    }
+
+    fn step_back(&mut self, origin: Origin, id: Option<StepId>) -> Result<Applied, Error> {
+        let applied = self.travel(origin, Direction::Backward, id)?;
         self.redo.extend(self.undo.pop());
         Ok(applied)
     }
@@ -298,7 +326,16 @@ impl<S: Storage> Workspace<S> {
     /// Applies the last undone step again, under the rules of
     /// [`undo`](Self::undo).
     pub fn redo(&mut self, origin: Origin) -> Result<Applied, Error> {
-        let applied = self.travel(origin, Direction::Forward)?;
+        self.step_forward(origin, None)
+    }
+
+    /// Applies the undone step `id` again, which must be the next one.
+    pub fn redo_step(&mut self, origin: Origin, id: StepId) -> Result<Applied, Error> {
+        self.step_forward(origin, Some(id))
+    }
+
+    fn step_forward(&mut self, origin: Origin, id: Option<StepId>) -> Result<Applied, Error> {
+        let applied = self.travel(origin, Direction::Forward, id)?;
         self.undo.extend(self.redo.pop());
         Ok(applied)
     }
@@ -473,15 +510,31 @@ impl<S: Storage> Workspace<S> {
 
     fn push(&mut self, label: &str, origin: Origin, change: Change) {
         self.redo.clear();
+        // The step before it tells two equal changes apart. A step of another
+        // origin can have the content of a hidden file, which an identifier
+        // does not depend on.
+        let before = self.undo.iter().rfind(|step| step.origin == origin);
+        let before = before.map(|step| step.id.to_string());
+        let before = before.unwrap_or_default();
+        let mut identity = format!("{before} {label}\0").into_bytes();
+        identity.extend(change.to_bytes());
+        let id = StepId::of(identity);
         self.undo.push(Step {
+            id,
             label: label.to_owned(),
             origin,
             change,
         });
     }
 
-    /// Applies the next step in a direction, without moving it.
-    fn travel(&mut self, origin: Origin, direction: Direction) -> Result<Applied, Error> {
+    /// Applies the next step in a direction, without moving it. Refuses
+    /// another one than `id`.
+    fn travel(
+        &mut self,
+        origin: Origin,
+        direction: Direction,
+        id: Option<StepId>,
+    ) -> Result<Applied, Error> {
         let policy = self.policy(origin);
         policy.check_open()?;
         let (steps, word) = match direction {
@@ -489,6 +542,17 @@ impl<S: Storage> Workspace<S> {
             Direction::Forward => (&self.redo, "redo"),
         };
         let error = |headline| Err(Error::new(HISTORY, headline));
+        if let Some(id) = id {
+            let is_visible = |step: &Step| origin == Origin::User || step.origin == origin;
+            let place = steps.iter().rposition(|s| s.id == id && is_visible(s));
+            match place {
+                None => return error(format!("Unknown step {id} to {word}")),
+                Some(place) if place + 1 != steps.len() => {
+                    return error(format!("Cannot {word} step {id}, other step first"));
+                }
+                Some(_) => {}
+            }
+        }
         let Some(step) = steps.last() else {
             return error(format!("Missing step to {word}"));
         };

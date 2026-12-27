@@ -25,7 +25,7 @@ use nf_kdl::Node;
 use super::names::{Item, Symbol};
 use super::source::{Content, Kind};
 use super::tree::{self, Slot};
-use super::{Draft, Outcome, own_files};
+use super::{Draft, Outcome, Target, own_files};
 use crate::command::Constant;
 use crate::error::Refusal;
 
@@ -56,7 +56,28 @@ impl Draft<'_> {
                 return Err(Refusal::new(headline));
             }
         }
+        // The place of the value depends on all of them.
+        paths.iter().for_each(|path| self.address(path));
         Ok(paths)
+    }
+
+    /// Records the graphs that the hierarchical name of a param leads through.
+    /// A renamed block can give the name to another param.
+    fn address_param(&self, name: &HierarchicalName) {
+        let top = &self.project().top.value;
+        let mut scope = self.graph(top).ok().map(|graph| (top.as_str(), graph));
+        for segment in name.split('/') {
+            let Some((path, graph)) = scope.filter(|(path, _)| !self.is_hidden(path)) else {
+                break;
+            };
+            self.address(path);
+            let block = graph.blocks.get(segment);
+            scope = block.and_then(|block| match self.target(block)? {
+                Target::Own(path, graph) => Some((path.as_str(), graph)),
+                Target::Library(path, graph) => Some((path, graph)),
+                Target::Module(_) => None,
+            });
+        }
     }
 
     pub(super) fn set_value(
@@ -65,6 +86,7 @@ impl Draft<'_> {
         name: &HierarchicalName,
         value: &Constant,
     ) -> Outcome {
+        self.address_param(name);
         let paths = self.candidates(file)?;
         let present = paths.iter().rfind(|path| self.has_value(path, name));
         let Some(path) = present.or(paths.last()).cloned() else {
@@ -85,6 +107,7 @@ impl Draft<'_> {
     }
 
     pub(super) fn remove_value(&mut self, file: Option<&str>, name: &HierarchicalName) -> Outcome {
+        self.address_param(name);
         let paths = self.candidates(file)?;
         let present = paths.iter().rfind(|path| self.has_value(path, name));
         let Some(path) = present.cloned() else {
@@ -132,7 +155,10 @@ impl Draft<'_> {
     pub(super) fn hardware_path(&self) -> Outcome<ProjectPath> {
         let path = self.project().hardware.as_ref().map(|path| &path.value);
         match path.filter(|path| !self.is_hidden(path)) {
-            Some(path) => Ok(path.clone()),
+            Some(path) => {
+                self.address(path);
+                Ok(path.clone())
+            }
             None => Err(Refusal::new("Missing hardware file".to_owned())),
         }
     }

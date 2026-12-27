@@ -38,7 +38,20 @@ crate `nf-app` answers queries; this file defines their JSON form.
   `computed` and `diagnostic` tell the two apart: an empty one is `[]`.
 - What the compiler computes is below `computed`. The other fields that no file
   stores in this place are `interface`, `reader`, `default_size`, `found`,
-  `type` and `block` of a peripheral, and `file`.
+  `type` and `block` of a peripheral, `file` and `revision`.
+- `revision` maps the path of each file that the answer describes to its
+  [revision](commands.md#revisions), for a batch that is made from the answer. The
+  examples below leave it out. It has:
+
+  | Subject | Files |
+  | - | - |
+  | `project` | The project file |
+  | `graph` | The graph, and the graphs that its blocks instantiate |
+  | `block` | The graph, and the graph of the block |
+  | `params` | The variables files, and the graphs with the params |
+  | `peripherals` | The hardware file |
+
+  `catalog`, `module`, `chip` and `diagnostics` have none.
 - The same files give the same bytes. The keys of a map are sorted.
 
 The files are described one by one, so an error in one of them leaves the
@@ -67,7 +80,7 @@ every file is readable, and the references between files are right.
 | `output` | `dir` on the device, and each `stage` with `name` and `include`, the blocks that it names |
 | `file` | Files of the project without those of the catalog. `edit`: a command can change the file; `read`: it cannot, as for each file of a library |
 
-Without a readable project file, the answer has only `file`.
+Without a readable project file, the answer has only `file` and `revision`.
 
 ## graph
 
@@ -255,6 +268,7 @@ exist:
   it.
 - With a hidden project file, `graph` and `block` find graphs by path, and
   `project` has only `file`.
+- `revision` has no hidden file.
 
 Without access to the project, each query is an error.
 

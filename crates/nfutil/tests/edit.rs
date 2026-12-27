@@ -154,6 +154,31 @@ fn a_refused_batch_writes_nothing() {
     assert_eq!(tree(&root), old);
 }
 
+#[test]
+fn a_batch_from_an_outdated_view_writes_nothing() {
+    let root = project("edit-revision", "bench");
+    let answer = run(&["query", text(&root.join("bench.nfproj")), "params"], "").1;
+    let answer: serde_json::Value = serde_json::from_str(&answer).expect("answer is JSON");
+    let revision = answer["revision"]["variables.nfvars"].as_str();
+    let option = format!(
+        "--revision=variables.nfvars={}",
+        revision.expect("file has a revision")
+    );
+    let batch = format!("[{VALUE}]");
+    let (code, out, _) = apply(&root, &[&option], &batch);
+    assert_eq!((code, out.as_str()), (Some(0), "variables.nfvars\n"));
+    let old = tree(&root);
+    let expected = "[conflict error]: Changed file variables.nfvars, read it again\n";
+    for options in [&[option.as_str()][..], &[option.as_str(), "--dry-run"]] {
+        let expected = (Some(1), String::new(), expected.to_owned());
+        assert_eq!(apply(&root, options, &batch), expected);
+    }
+    assert_eq!(tree(&root), old);
+    let (code, _, err) = apply(&root, &["--revision=variables.nfvars=12"], &batch);
+    assert_eq!(code, Some(2));
+    assert!(err.starts_with("[usage error]: "), "{err}");
+}
+
 /// `nf-app` allows an edit that leaves errors, so that a client can go on.
 #[test]
 fn an_edit_that_leaves_errors_is_written() {

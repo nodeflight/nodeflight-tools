@@ -27,6 +27,7 @@ use serde::{Serialize, Serializer};
 use super::{Query, is_false, shown, unknown};
 use crate::command::json::{self, Scalar};
 use crate::error::{Error, PROJECT};
+use crate::revision::Revisions;
 use crate::storage::Storage;
 
 /// Peripherals of the project and of the board.
@@ -44,6 +45,9 @@ pub struct Peripherals {
     /// replaces; `None` when the catalog is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<Vec<Tag>>,
+    /// Revision of the hardware file.
+    #[serde(skip_serializing_if = "Revisions::is_empty")]
+    pub revision: Revisions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -271,6 +275,7 @@ impl<S: Storage> Query<'_, '_, S> {
             doc: hardware.and_then(|hardware| hardware.doc.clone()),
             peripheral: peripherals,
             board,
+            revision: sources.revisions(path.map(|path| &path.value)),
         }
     }
 

@@ -28,6 +28,7 @@ use nf_core::model::{
 use nf_core::netlist::{Files, ReadError};
 
 use crate::command::json::graph_reference;
+use crate::revision::{Revision, Revisions};
 use crate::storage::Storage;
 use crate::view::View;
 use crate::workspace::{Overlay, State};
@@ -53,6 +54,8 @@ pub(super) struct Sources {
     /// of one that is hidden or has errors.
     pub(super) variables: Vec<(ProjectPath, Option<Variables>)>,
     pub(super) catalog: Option<Export>,
+    /// Revisions of the own files and the graphs.
+    revisions: Revisions,
 }
 
 /// What lists a graph file. It decides which graph a reference finds.
@@ -164,6 +167,7 @@ impl Sources {
             hardware: None,
             variables: Vec::new(),
             catalog: None,
+            revisions: Revisions::new(),
         };
         let is_graph = |path: &str| FileKind::of_path(path) == Some(FileKind::Kdl(Format::Graph));
         let mut paths: Vec<ProjectPath> = view
@@ -217,6 +221,14 @@ impl Sources {
                 _ => None,
             };
         }
+        let own = view.workspace.files.keys();
+        for path in own.chain(&paths) {
+            if let Ok(bytes) = files.read(path) {
+                sources
+                    .revisions
+                    .insert(path.to_string(), Revision::of(bytes));
+            }
+        }
         for path in paths {
             if let Some(graph) = read(&files, &path, Graph::parse) {
                 sources.graphs.insert(path, graph);
@@ -236,6 +248,18 @@ impl Sources {
 
     pub(super) fn top(&self) -> Option<&ProjectPath> {
         Some(&self.project.as_ref()?.top.value)
+    }
+
+    /// Returns the revisions of files, without those that are not known.
+    pub(super) fn revisions<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a ProjectPath>,
+    ) -> Revisions {
+        let known = paths.into_iter().filter_map(|path| {
+            let (path, revision) = self.revisions.get_key_value(path.as_str())?;
+            Some((path.clone(), *revision))
+        });
+        known.collect()
     }
 
     /// Finds a graph as the field `in` of a command names it, or by its name in
@@ -316,6 +340,16 @@ impl Sources {
 pub(super) enum Described<'a> {
     Module(&'a nf_core::catalog::Module),
     Graph(&'a ProjectPath, &'a Graph),
+}
+
+impl<'a> Described<'a> {
+    /// Returns the path of a graph; `None` for a module.
+    pub(super) fn graph_path(self) -> Option<&'a ProjectPath> {
+        match self {
+            Self::Module(_) => None,
+            Self::Graph(path, _) => Some(path),
+        }
+    }
 }
 
 impl<'a> From<Described<'a>> for nf_layout::Interface<'a> {

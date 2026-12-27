@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use super::{Query, shown};
 use crate::command::json;
+use crate::revision::Revisions;
 use crate::storage::Storage;
 
 /// Project file with the access to its files.
@@ -34,6 +35,9 @@ pub struct Project {
     /// What commands can do with each file, `read` or `edit`, without the files
     /// of the catalog.
     pub file: BTreeMap<String, Access>,
+    /// Revision of the project file.
+    #[serde(skip_serializing_if = "Revisions::is_empty")]
+    pub revision: Revisions,
 }
 
 /// What commands can do with a file.
@@ -148,6 +152,7 @@ impl<S: Storage> Query<'_, '_, S> {
         Project {
             declaration: project.map(|project| self.declaration(project)),
             file: self.accesses(),
+            revision: self.sources.revisions([&self.view.workspace.project]),
         }
     }
 

@@ -23,6 +23,7 @@ use std::process::ExitCode;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
+use nf_app::Revision;
 use nf_core::netlist::DeviceDirectory;
 
 /// Tools for NodeFlight netlists and project files.
@@ -147,6 +148,18 @@ pub struct EditArgs {
     /// Prints the changes of each file, and writes nothing.
     #[arg(long)]
     pub dry_run: bool,
+    /// Applies the commands only while the file at the project path has this
+    /// revision, as `query` gives it.
+    #[arg(long = "revision", value_name = "PATH=REVISION", value_parser = parse_revision)]
+    pub revisions: Vec<(String, Revision)>,
+}
+
+fn parse_revision(text: &str) -> Result<(String, Revision), &'static str> {
+    let revision = text.rsplit_once('=').and_then(|(path, revision)| {
+        let revision = Revision::parse(revision)?;
+        (!path.is_empty()).then(|| (path.to_owned(), revision))
+    });
+    revision.ok_or("expected <path>=<revision> with 12 hexadecimal digits")
 }
 
 #[derive(Debug, Args)]
