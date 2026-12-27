@@ -19,7 +19,9 @@
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
 
+use std::env;
 use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -27,9 +29,16 @@ use std::sync::OnceLock;
 use nf_core::compile::bench::build;
 use nf_core::compile::scenario::resolve;
 use nf_core::model::LoadedScenario;
-use nf_record::{BuildId, Channel, Channels, Digest, Header, Name, Sample, Type, Value, Writer};
+use nf_record::{
+    BuildId, Channel, Channels, Digest, Header, Name, Reader, Sample, Type, Value, Writer,
+};
 use nf_sim::{Clock, Configuration, SimulatedTime};
 use tempfile::TempDir;
+
+/// Names the native firmware.
+pub const FIRMWARE: &str = "NF_SIM_FIRMWARE";
+/// Makes a missing variable an error, whatever its value.
+const REQUIRED: &str = "NF_SIM_REQUIRE_PROGRAMS";
 
 /// Exit code, stdout and stderr of a program.
 pub type Ended = (Option<i32>, String, String);
@@ -42,6 +51,50 @@ pub struct Bench {
 
 pub fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
+}
+
+/// Returns the path in an environment variable. Without it, the test `test` is to
+/// be skipped.
+pub fn named(variable: &str, test: &str) -> Option<PathBuf> {
+    let path = env::var_os(variable).map(PathBuf::from);
+    if path.is_none() {
+        assert!(env::var_os(REQUIRED).is_none(), "missing {variable}");
+        let _ = writeln!(io::stderr(), "skipped {test}: missing {variable}");
+    }
+    path
+}
+
+/// Copies the examples `bench` and `loop-sim`, with the library and a catalog of
+/// the native firmware in their places.
+pub fn examples(catalog: &Path) -> TempDir {
+    let scratch = TempDir::new().expect("scratch directory");
+    let root = scratch.path();
+    let examples = fixtures().join("examples");
+    for (from, to) in [
+        (examples.join("bench"), "examples/bench"),
+        (examples.join("loop-sim"), "examples/loop-sim"),
+        (examples.join("nf-wave"), "examples/loop-sim/lib/nf-wave"),
+        (catalog.to_owned(), "examples/loop-sim/catalog"),
+        (catalog.to_owned(), "sim/catalog"),
+    ] {
+        copy_directory(&from, &root.join(to));
+    }
+    scratch
+}
+
+/// Returns the values of a channel of a record.
+pub fn values(record: &Path, channel: &str) -> Vec<f32> {
+    let reader = Reader::new(File::open(record).expect("record is there")).expect("header");
+    let mut channels = reader.header().channels.iter();
+    let index = channels.position(|found| found.name.as_str() == channel);
+    let index = index.expect("record has the channel");
+    let values = reader.map(
+        |sample| match sample.expect("sample is valid").values[index] {
+            Value::Float(value) => value,
+            value => panic!("{value:?} is no float"),
+        },
+    );
+    values.collect()
 }
 
 /// Compiles the stand-in once per run of the tests, and returns its path.

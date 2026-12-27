@@ -38,11 +38,14 @@ window depend on no GUI crate. The tests need neither a display nor a GPU.
 
 The tests of `nf-sim` and `nfsim` with the native firmware run when
 `NF_SIM_FIRMWARE` names the program, and the comparison of disk images when
-`mtools` is installed. Without them, the tests print `skipped` with the reason and pass. With
-`NF_SIM_REQUIRE_PROGRAMS` set, a missing program is an error:
+`mtools` is installed. The acceptance test of `nfsim` also needs `NF_SIM_CATALOG`,
+the directory of the catalog that the build of the program exported. Without them,
+the tests print `skipped` with the reason and pass. With `NF_SIM_REQUIRE_PROGRAMS`
+set, a missing program or catalog is an error:
 
 ```sh
-NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline -p nf-sim -p nfsim
+NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> NF_SIM_CATALOG=<its catalog> \
+    cargo test --offline -p nf-sim -p nfsim
 ```
 
 ## Binaries

@@ -1,0 +1,159 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Acceptance of `nfsim run` with the native firmware and the catalog that its
+//! build exported. The environment variables `NF_SIM_FIRMWARE` and
+//! `NF_SIM_CATALOG` name them; the tests are skipped without one of them.
+//!
+//! No test changes the catalog, so the identity of every record is checked
+//! against the build that the user has.
+
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::{Ended, FIRMWARE, examples, named, nfsim, values};
+use tempfile::TempDir;
+
+/// Names the directory of the catalog.
+const CATALOG: &str = "NF_SIM_CATALOG";
+
+/// Examples with the catalog of the program.
+struct Acceptance {
+    program: PathBuf,
+    scratch: TempDir,
+}
+
+impl Acceptance {
+    /// Returns `None` when the test `test` is to be skipped.
+    fn new(test: &str) -> Option<Self> {
+        let (program, catalog) = (named(FIRMWARE, test)?, named(CATALOG, test)?);
+        let index = catalog.join("catalog.nfcat");
+        assert!(index.is_file(), "{CATALOG} names no catalog: {catalog:?}");
+        Some(Self {
+            program,
+            scratch: examples(&catalog),
+        })
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.scratch.path().join(name)
+    }
+
+    /// Runs scenarios into the directory `out`.
+    fn run(&self, scenarios: &[&str], out: &str) -> Ended {
+        let shown = |path: &Path| path.display().to_string();
+        let scenarios: Vec<_> = scenarios
+            .iter()
+            .map(|name| shown(&self.path(name)))
+            .collect();
+        let (program, out) = (shown(&self.program), shown(&self.path(out)));
+        let mut arguments = vec!["run", "--firmware", &program, "--out", &out];
+        arguments.extend(scenarios.iter().map(String::as_str));
+        nfsim(&arguments)
+    }
+}
+
+const LOOP: &str = "examples/loop-sim/scenarios/loop.nfscen";
+
+#[test]
+fn a_closed_loop_passes_and_misses_a_tighter_limit() {
+    let Some(acceptance) = Acceptance::new("a_closed_loop_passes_and_misses_a_tighter_limit")
+    else {
+        return;
+    };
+    let (code, out, err) = acceptance.run(&[LOOP], "loop");
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.starts_with("loop.nfscen: passed\n"), "{out}");
+
+    // The loop is of first order with 20/s: 0.86 at 0.1 s after the step.
+    let text = fs::read_to_string(acceptance.path(LOOP)).expect("scenario is readable");
+    let settle = "settle to=1.0 tolerance=0.02 after=";
+    let tight = text.replace(&format!("{settle}0.6"), &format!("{settle}0.2"));
+    assert_ne!(tight, text);
+    let variant = "examples/loop-sim/scenarios/tight.nfscen";
+    fs::write(acceptance.path(variant), tight).expect("scenario is written");
+    let (code, out, err) = acceptance.run(&[variant], "tight");
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        out.contains(&format!("y: failed, {settle}0.2\n    first 0.8")),
+        "{out}"
+    );
+
+    let (code, out, err) = acceptance.run(&[variant, LOOP], "both");
+    assert_eq!(code, Some(1), "{out}{err}");
+    let end = "summary: 1 passed, 1 failed, 0 error\n  1-tight: failed\n  2-loop: passed\n";
+    assert!(out.ends_with(end), "{out}");
+}
+
+#[test]
+fn a_graph_runs_alone() {
+    let Some(acceptance) = Acceptance::new("a_graph_runs_alone") else {
+        return;
+    };
+    let scenario = "examples/loop-sim/pi.nfscen";
+    let text = "nodeflight-scenario version=1
+project \"loop-sim.nfproj\"
+catalog \"catalog\"
+test pi
+duration 0.5
+schedule loop frequency=1000 priority=1
+param kp 3.0
+param ki 4.0
+stimulus e { step at=0.1 to=1.0; }
+check u { range min=-0.001 max=4.61; }
+";
+    fs::write(acceptance.path(scenario), text).expect("scenario is written");
+    let (code, out, err) = acceptance.run(&[scenario], "pi");
+    assert_eq!(code, Some(0), "{out}{err}");
+    let output = values(&acceptance.path("pi/loop.nfrec"), "u");
+    assert_eq!((output.len(), output[99]), (500, 0.0));
+    for index in [100, 300, 499] {
+        let expected = 3.0 + 4.0 * (index - 100) as f32 / 1000.0;
+        let found = output[index];
+        assert!(
+            (found - expected).abs() < 0.01,
+            "{index}: {found} {expected}"
+        );
+    }
+}
+
+#[test]
+fn two_runs_give_the_same_bytes() {
+    let Some(acceptance) = Acceptance::new("two_runs_give_the_same_bytes") else {
+        return;
+    };
+    let scenarios = [LOOP, "examples/bench/scenarios/lowpass.nfscen"];
+    let first = acceptance.run(&scenarios, "first");
+    assert_eq!(first.0, Some(0), "{}{}", first.1, first.2);
+    assert_eq!(acceptance.run(&scenarios, "second"), first);
+    for name in [
+        "summary.txt",
+        "summary.json",
+        "1-loop/report.txt",
+        "1-loop/report.json",
+        "1-loop/loop.nfrec",
+        "2-lowpass/report.txt",
+        "2-lowpass/report.json",
+        "2-lowpass/fast.nfrec",
+    ] {
+        let read = |out| fs::read(acceptance.path(out).join(name)).expect("file is written");
+        assert!(read("first") == read("second"), "{name}");
+    }
+}

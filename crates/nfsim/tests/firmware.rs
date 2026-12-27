@@ -21,32 +21,17 @@
 
 mod common;
 
-use std::env;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{Bench, copy_directory, fixtures, nfsim};
-use nf_record::{Reader, Value};
-use tempfile::TempDir;
+use common::{Bench, FIRMWARE, examples, fixtures, named, nfsim, values};
 
-/// Names the native firmware.
-const FIRMWARE: &str = "NF_SIM_FIRMWARE";
-/// Makes a missing program an error, whatever its value.
-const REQUIRED: &str = "NF_SIM_REQUIRE_PROGRAMS";
-
-/// Returns the program that `FIRMWARE` names. Without the variable, the test
+/// Returns the program that [`FIRMWARE`] names. Without the variable, the test
 /// `test` is to be skipped.
 fn firmware(test: &str) -> Option<PathBuf> {
-    let program = env::var_os(FIRMWARE).map(PathBuf::from);
-    match &program {
-        Some(program) => assert!(program.is_file(), "{FIRMWARE} names no file: {program:?}"),
-        None => {
-            assert!(env::var_os(REQUIRED).is_none(), "missing {FIRMWARE}");
-            let _ = writeln!(io::stderr(), "skipped {test}: missing {FIRMWARE}");
-        }
-    }
-    program
+    let program = named(FIRMWARE, test)?;
+    assert!(program.is_file(), "{FIRMWARE} names no file: {program:?}");
+    Some(program)
 }
 
 /// Gives a catalog the build ID in the note of the program, which can be of
@@ -66,21 +51,6 @@ fn adapt_catalog(catalog: &Path, program: &Path) {
         .expect("index has a build ID");
     let (_, after) = rest.split_once('"').expect("build ID has an end");
     fs::write(&index, format!("{before}build-id=\"{digits}\"{after}")).expect("index is written");
-}
-
-/// Returns the values of a channel of a record.
-fn values(record: &Path, channel: &str) -> Vec<f32> {
-    let reader = Reader::new(File::open(record).expect("record is there")).expect("header");
-    let mut channels = reader.header().channels.iter();
-    let index = channels.position(|found| found.name.as_str() == channel);
-    let index = index.expect("record has the channel");
-    let values = reader.map(
-        |sample| match sample.expect("sample is valid").values[index] {
-            Value::Float(value) => value,
-            value => panic!("{value:?} is no float"),
-        },
-    );
-    values.collect()
 }
 
 #[test]
@@ -144,28 +114,6 @@ fn another_build_is_an_error() {
     assert!(!bench.path("out").exists());
 }
 
-/// Copies the examples, with library and catalogs in their places.
-fn examples(program: &Path) -> TempDir {
-    let scratch = TempDir::new().expect("scratch directory");
-    let root = scratch.path();
-    for name in ["bench", "loop-sim"] {
-        copy_directory(
-            &fixtures().join("examples").join(name),
-            &root.join("examples").join(name),
-        );
-    }
-    let project = root.join("examples/loop-sim");
-    copy_directory(
-        &fixtures().join("examples/nf-wave"),
-        &project.join("lib/nf-wave"),
-    );
-    for catalog in [project.join("catalog"), root.join("sim/catalog")] {
-        copy_directory(&fixtures().join("sim/catalog"), &catalog);
-        adapt_catalog(&catalog, program);
-    }
-    scratch
-}
-
 /// Runs a scenario of the examples into a new directory, and returns the report.
 fn run(program: &Path, scenario: &Path, out: &Path) -> String {
     let paths = [scenario, program, out].map(|path| path.display().to_string());
@@ -180,8 +128,11 @@ fn the_scenarios_of_the_examples_pass() {
     let Some(program) = firmware("the_scenarios_of_the_examples_pass") else {
         return;
     };
-    let scratch = examples(&program);
+    let scratch = examples(&fixtures().join("sim/catalog"));
     let root = scratch.path();
+    for catalog in ["examples/loop-sim/catalog", "sim/catalog"] {
+        adapt_catalog(&root.join(catalog), &program);
+    }
     let scenario = root.join("examples/loop-sim/scenarios/loop.nfscen");
     run(&program, &scenario, &root.join("loop"));
     // The zero of the controller cancels the pole of the plant, so the loop is of
