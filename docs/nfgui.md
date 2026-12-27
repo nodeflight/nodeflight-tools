@@ -300,6 +300,10 @@ frequency, and two pins with the same number on different ports share an externa
 | Wire | Source, target and quantity, the delay of a feedback, and the change of the rate |
 | Several items | Their number, the arguments that have the same value in all blocks, and the stage of the blocks |
 
+The row of a schedule, a param or a port has its name first. A summary of the type or the
+source takes the rest of the row, and is cut where it is too long. The whole text is then
+under the pointer.
+
 A field shows the type, the unit and the range of its value, and the description under
 the pointer. The choice for a schedule has the schedules of the graph. The choice for a
 peripheral is part of its [pins](#pins). A marked field misses a value that the compiler

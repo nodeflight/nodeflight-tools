@@ -18,7 +18,10 @@
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{Align, Button, Layout, RichText, Role, Ui, WidgetInfo};
+use eframe::egui::{
+    Align, AtomExt as _, Button, Layout, Response, RichText, Role, TextStyle, TextWrapMode, Ui,
+    WidgetInfo, WidgetText,
+};
 use egui_phosphor::regular as icon;
 use nf_app::GraphOwner;
 use nf_app::command::{Command, Constant, NewParam, Setting};
@@ -144,6 +147,8 @@ fn list(form: &mut Form<'_>, ui: &mut Ui, kind: Section, title: &str, names: &[&
         ];
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // The buttons have a margin of their own.
+                ui.spacing_mut().item_spacing.x = 0.0;
                 form.button(
                     ui,
                     icon::TRASH,
@@ -164,13 +169,9 @@ fn list(form: &mut Form<'_>, ui: &mut Ui, kind: Section, title: &str, names: &[&
                     } else {
                         icon::CARET_RIGHT
                     };
-                    let summary = RichText::new(summary(form.picture, kind, name))
-                        .weak()
-                        .small();
-                    let row = Button::new((format!("{caret} {name}"), summary));
+                    let summary = summary(form.picture, kind, name);
                     let label = format!("{} {name}", capitalized(word));
-                    let row = row.frame_when_inactive(false).truncate();
-                    let row = keyed(ui, &label, |ui| ui.add(row));
+                    let row = keyed(ui, &label, |ui| header(ui, caret, name, &summary));
                     row.widget_info(|| WidgetInfo::selected(Role::Button, true, is_open, &label));
                     if row.clicked() {
                         is_open = !is_open;
@@ -189,6 +190,35 @@ fn list(form: &mut Form<'_>, ui: &mut Ui, kind: Section, title: &str, names: &[&
         if is_open {
             ui.indent((word, name), |ui| fields(form, ui, kind, name));
         }
+    }
+}
+
+/// Shows the name of an item, and its summary in the width that is left. The name is cut
+/// only when the row has no room for it alone. A cut row has its whole text under the
+/// pointer.
+fn header(ui: &mut Ui, caret: &str, name: &str, summary: &str) -> Response {
+    /// Least width of a summary, for the mark of a cut one.
+    const LEAST: f32 = 10.0;
+    let title = format!("{caret} {name}");
+    let whole = WidgetText::from(title.as_str());
+    let mode = Some(TextWrapMode::Extend);
+    let whole = whole.into_galley(ui, mode, f32::INFINITY, TextStyle::Button);
+    let spacing = ui.spacing();
+    let rest = ui.available_width() - 2.0 * spacing.button_padding.x - whole.size().x;
+    let has_summary = !summary.is_empty() && rest >= spacing.icon_spacing + LEAST;
+    let button = if has_summary {
+        let summary = RichText::new(summary).weak().small();
+        Button::new((title, summary.atom_shrink(true)))
+    } else {
+        Button::new(title)
+    };
+    let row = ui.add(button.frame_when_inactive(false).truncate());
+    let needed = row.intrinsic_size().map_or(0.0, |size| size.x);
+    let is_whole = has_summary != summary.is_empty() && needed <= row.rect.width() + 0.5;
+    if is_whole {
+        row
+    } else {
+        row.on_hover_text(format!("{name}\n{summary}").trim_end())
     }
 }
 

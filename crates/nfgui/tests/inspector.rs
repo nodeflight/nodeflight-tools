@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
+use egui_phosphor::regular as icon;
 use nf_core::model::SourceFile;
 use support::common::projects::model_text;
 use support::common::{arming, flat};
@@ -534,6 +535,52 @@ fn items_are_added_moved_and_removed() {
     refused(&mut editor, reason, |editor| {
         editor.push("Remove param level")
     });
+}
+
+#[test]
+fn the_name_of_an_item_comes_before_its_summary() {
+    let long = "a_param_with_a_name_that_is_longer_than_the_row";
+    let place = Place::with(&support::common::projects::project("bench"));
+    place.edit(support::TOP, "param gen_offset", &format!("param {long}"));
+    place.edit(support::TOP, "param=gen_offset", &format!("param={long}"));
+    let mut editor = place.start(Some(&place.path("bench.nfproj")));
+    editor.harness.set_size(vec2(1400.0, 760.0));
+    editor.settle();
+    let title = |name: &str| format!("{} {name}", icon::CARET_RIGHT);
+    let buttons = |editor: &Editor, name: &str| {
+        let button = format!("Move up param {name}");
+        editor.harness.get_by_label(&button).rect().left()
+    };
+
+    let summary = "float, angle/time, -1000.0 to 1000.0, default 6.2831855";
+    assert!(!editor.painted(&title("gen_omega")).is_cut);
+    let text = editor.painted(summary);
+    assert!(text.is_cut && text.place.right() <= buttons(&editor, "gen_omega"));
+    let row = editor.center("Param gen_omega");
+    editor.pointer(row);
+    editor.wait(1.0);
+    assert!(editor.has(&format!("gen_omega\n{summary}")));
+
+    let text = editor.painted(&title(long));
+    assert!(text.is_cut && text.place.right() <= buttons(&editor, long));
+    let row = editor.center(&format!("Param {long}"));
+    editor.pointer(row);
+    editor.wait(1.0);
+    assert!(editor.has_part(&format!("{long}\nfloat, -100.0 to 100.0")));
+
+    // A narrow panel has room for a short name.
+    editor.harness.set_size(vec2(760.0, 760.0));
+    editor.settle();
+    editor.reveal("Schedule fast");
+    assert!(!editor.painted(&title("fast")).is_cut);
+    editor.harness.set_size(vec2(1400.0, 760.0));
+    editor.settle();
+
+    // A row that is whole needs no help.
+    let row = editor.center("Schedule fast");
+    editor.pointer(row);
+    editor.wait(1.0);
+    assert!(!editor.has_part("priority 4"));
 }
 
 #[test]
