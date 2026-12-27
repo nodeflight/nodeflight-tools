@@ -80,6 +80,9 @@ pub(crate) struct Draft<'w> {
     /// Files whose items the commands name, with the first command of each.
     /// Hidden files are left out. In a cell, since look-ups borrow the draft.
     addressed: RefCell<BTreeMap<String, usize>>,
+    /// Project of the present sources, when a check of a command has loaded it. The
+    /// end of the batch needs it again, and the load is half of its time.
+    loaded: RefCell<Option<LoadedProject>>,
 }
 
 /// When the text of a changed tree is read again.
@@ -146,11 +149,15 @@ fn check_paths(draft: &Draft<'_>) -> Outcome {
     Ok(())
 }
 
-/// Returns the number of commands at the start of a batch that set nothing but
-/// places in one graph. None of them reads what another one writes.
+/// Returns the number of commands at the start of a batch that set nothing but the
+/// drawing of one graph. None of them reads what another one writes.
 fn placements(commands: &[Command]) -> usize {
     let target = |command: &Command| match command {
-        Command::MoveBlock { graph, .. } | Command::SetVia { graph, .. } => Some(graph.clone()),
+        Command::MoveBlock { graph, .. }
+        | Command::OrientBlock { graph, .. }
+        | Command::ResizeBlock { graph, .. }
+        | Command::SetInputSide { graph, .. }
+        | Command::SetVia { graph, .. } => Some(graph.clone()),
         Command::ChangeNote {
             graph, text: None, ..
         } => Some(graph.clone()),
@@ -218,7 +225,8 @@ pub(crate) fn apply(
         draft.check_basis(revisions)?;
     }
     // The checks above keep every rule of the load, so this is the last resort.
-    let project = draft.load().map_err(|errors| {
+    let loaded = draft.loaded.take();
+    let project = loaded.map_or_else(|| draft.load(), Ok).map_err(|errors| {
         let reason = errors.first().map_or("", |error| &error.headline);
         draft.disclosed(Refusal::from_project(format!("Invalid batch, {reason}")))
     })?;
@@ -278,6 +286,7 @@ impl<'w> Draft<'w> {
             command: 0,
             reading: Reading::EachCommand,
             addressed: RefCell::default(),
+            loaded: RefCell::default(),
         })
     }
 
@@ -744,7 +753,7 @@ impl<'w> Draft<'w> {
             let headline = format!("Cannot change ai node of {path}");
             return Err(Error::new(ACCESS, headline).into());
         }
-        self.sources.insert(path.clone(), changed);
+        self.set_source(path, changed);
         Ok(())
     }
 
@@ -764,8 +773,13 @@ impl<'w> Draft<'w> {
         let source = nf_core::model::canonical(&file, kind.format())
             .and_then(|text| Source::parse(path, text.into_bytes(), kind));
         let source = source.map_err(|errors| invalid_result(path, &errors))?;
-        self.sources.insert(path.clone(), source);
+        self.set_source(path, source);
         Ok(())
+    }
+
+    fn set_source(&mut self, path: &ProjectPath, source: Arc<Source>) {
+        self.sources.insert(path.clone(), source);
+        self.loaded = RefCell::default();
     }
 
     /// Returns what a block instantiates; `None` when the project does not

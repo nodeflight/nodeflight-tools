@@ -53,7 +53,16 @@ type Former<'a> = &'a dyn Fn(Part, &str) -> String;
 impl Draft<'_> {
     /// Compiles the project. An error is the headline of the first diagnostic.
     pub fn function(&self, former: Former<'_>) -> Result<Function, String> {
-        let compiled = self.load().and_then(|project| compile(&project));
+        // The base is loaded already.
+        let compiled = if self.is_unchanged() {
+            compile(self.base)
+        } else {
+            self.load().and_then(|project| {
+                let compiled = compile(&project);
+                self.loaded.replace(Some(project));
+                compiled
+            })
+        };
         let compiled = compiled.map_err(|errors| {
             let mut errors = errors.into_iter();
             let error = errors.find(|d| d.severity == nf_core::diagnostic::Severity::Error);
@@ -79,6 +88,14 @@ impl Draft<'_> {
             }
         }
         Ok(Function(lines))
+    }
+
+    /// Returns whether no command has changed a file so far.
+    fn is_unchanged(&self) -> bool {
+        self.sources.iter().all(|(path, source)| {
+            let mut inputs = self.base.inputs();
+            inputs.any(|file| file.name == **path && file.bytes == source.file.bytes)
+        })
     }
 
     fn former_line(&self, words: &[&str], former: Former<'_>) -> Vec<String> {

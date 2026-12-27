@@ -20,7 +20,7 @@ mod support;
 
 use nf_app::Origin;
 use nf_app::command::{Command, Setting};
-use nf_core::model::{Graph, Point, Source};
+use nf_core::model::{Graph, Orientation, Point, Side, Size, Source};
 use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
 
 /// Applies a command and returns the changed lines per file: `-` removed, `+`
@@ -1243,7 +1243,8 @@ fn names_keep_their_meaning_in_the_text() {
 }
 
 /// Returns commands that set the place of every item of a graph and the bends
-/// of every wire. Some wires lose their bends, and some items move twice.
+/// of every wire, and turn and resize blocks. Some wires lose their bends, and some
+/// items move twice.
 fn placements(path: &str, graph: &Graph) -> Vec<Command> {
     let at = |index: usize| Point {
         x: index as i32 * 37 - 50,
@@ -1257,8 +1258,32 @@ fn placements(path: &str, graph: &Graph) -> Vec<Command> {
             at,
         };
         commands.push(place(at(index)));
+        let (graph, name) = (path.to_owned(), block.name.value.clone());
+        commands.push(match index % 3 {
+            0 => Command::OrientBlock {
+                graph,
+                name,
+                orient: [Orientation::Down, Orientation::Left][index % 2],
+            },
+            1 => Command::ResizeBlock {
+                graph,
+                name,
+                size: Size::new(80, 40 + index as i32),
+            },
+            _ => Command::ResizeBlock {
+                graph,
+                name,
+                size: None,
+            },
+        });
         for (turn, input) in block.inputs.iter().enumerate() {
             if let Source::Wire { .. } = &input.source {
+                commands.push(Command::SetInputSide {
+                    graph: path.to_owned(),
+                    block: block.name.value.clone(),
+                    input: input.name.value.clone(),
+                    side: Side::ALL[(index + turn) % 4],
+                });
                 commands.push(Command::SetVia {
                     graph: path.to_owned(),
                     block: block.name.value.clone(),
@@ -1321,6 +1346,23 @@ fn places_set_in_one_batch_equal_places_set_one_by_one() {
         assert_ne!(texts(&together), texts(&open(&files, name)), "{name}");
     }
     assert!(count > 50, "{count} commands");
+}
+
+/// A rename loads the project for its check, before the last command.
+#[test]
+fn the_project_has_the_changes_after_a_rename() {
+    let mut w = open(&support::levels(), flat::NAME);
+    let batch = r#"[
+        {"op": "rename_block", "in": "outer", "name": "i", "to": "first"},
+        {"op": "move_block", "in": "outer", "name": "first", "at": [7, 9]}
+    ]"#;
+    w.apply(Origin::User, "Edit", &commands(batch))
+        .expect("batch applies");
+    let project = w.loaded().expect("project loads");
+    let mut graphs = project.graphs().map(|(_, graph)| graph.content());
+    let block = graphs.find_map(|graph| graph.blocks.get("first"));
+    let position = block.expect("block has the new name").position;
+    assert_eq!(position, Point { x: 7, y: 9 });
 }
 
 #[test]

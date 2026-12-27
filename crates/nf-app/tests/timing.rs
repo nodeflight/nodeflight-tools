@@ -102,6 +102,32 @@ fn large_graph() {
     measure("reload", 20, |_| {
         drop(w.reload().expect("files are readable"))
     });
+    // Batches that an action in a window gives.
+    let graph = r#""in":"system.nfgraph""#;
+    let edits = [
+        (
+            "rotate",
+            r#"{"op":"move_block",G,"name":"sum5_3","at":[830,280]},
+               {"op":"orient_block",G,"name":"sum5_3","orient":"down"},
+               {"op":"set_via",G,"block":"sum5_3","input":"in_2","via":[]}"#,
+        ),
+        (
+            "rename",
+            r#"{"op":"rename_block",G,"name":"sum5_3","to":"other"}"#,
+        ),
+        ("remove", r#"{"op":"remove_block",G,"name":"sum5_3"}"#),
+        (
+            "connect",
+            r#"{"op":"connect",G,"block":"sum5_3","input":"in_1","from":"gen3.out"}"#,
+        ),
+    ];
+    for (name, batch) in edits {
+        let batch = commands(&format!("[{}]", batch.replace('G', graph)));
+        measure(&format!("apply, {name}"), 20, |_| {
+            w.apply(Origin::User, name, &batch).expect("batch applies");
+            w.undo(Origin::User).expect("step exists");
+        });
+    }
     // No input that has a wire takes the integral of the value that it carries.
     let integral = r#"[{"op":"add_block","in":"system.nfgraph","name":"integral","module":"int_f","at":[0,2000],
         "arg":{"schedule":"fast"},"input":{"in":{"from":"gen0.out"}}}]"#;
