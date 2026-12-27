@@ -105,7 +105,8 @@ A `range` has `min`, `max` or both.
 - A signal that is not finite at any time fails every `check` on it. A check
   without a sample in its time is an error of the run. A scenario without `check`
   runs, records and passes.
-- `nfbuild` does not read scenarios, and a project does not list them.
+- [`nfsim`](../nfsim.md) runs a scenario. `nfbuild` does not read scenarios, and a
+  project does not list them.
 
 ### Files
 

@@ -16,6 +16,7 @@ members = [
     "crates/nfgui",
     "crates/nflsp",
     "crates/nfmcp",
+    "crates/nfsim",
     "crates/nfutil",
 ]
 # Workspaces of their own, as git submodules.
@@ -53,6 +54,7 @@ nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }
 nf-mcp = { path = "crates/nf-mcp" }
 nf-record = { path = "crates/nf-record" }
+nf-sim = { path = "crates/nf-sim" }
 nf-watch = { path = "crates/nf-watch" }
 nfcp = { path = "crates/nfcp" }
 notify = "9.0.1"

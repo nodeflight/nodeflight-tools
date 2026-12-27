@@ -2541,6 +2541,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nfsim"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "nf-core",
+ "nf-record",
+ "nf-sim",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nfutil"
 version = "0.1.0"
 dependencies = [

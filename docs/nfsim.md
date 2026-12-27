@@ -1,0 +1,188 @@
+# nfsim
+
+Runs a [scenario](formats/nfscen.md) with the native firmware in simulated time,
+records its signals and checks them against its limits.
+
+```sh
+nfsim run <scenario.nfscen> --firmware <program> --out <directory> [--time-limit <seconds>]
+```
+
+| Option | Effect |
+| - | - |
+| `--firmware <program>` | Native firmware of `nodeflight-fw`, required. It is the program of the build that exported the catalog of the scenario |
+| `--out <directory>` | Directory of the [output](#output), required |
+| `--time-limit <seconds>` | Wall-clock time after which the firmware is ended, 60 by default. The report does not depend on it |
+| `-h`, `--help` | Prints the help |
+| `-V`, `--version` | Prints the version |
+
+The firmware runs on Linux. On other platforms the program checks the scenario
+and ends with an error.
+
+```console
+$ nfsim run scenarios/loop.nfscen --firmware nodeflight --out result
+loop.nfscen: passed
+duration 1 s
+
+firmware and configuration
+  build ID eb3ca79cb5c156744000be673fc2e15e53fa725f
+  config digest 150cbd0f8faf477db428bf76dba9961cb75c798f328c6bd7640c4a34976dc9b6
+  parameter digest 62599676d98ba8e83dee69e52e75d71b22d0271786e675f64f6a3afa5ad93d21
+
+schedules
+  loop: 1000 Hz, priority 4
+
+inputs
+  setpoint: schedule loop
+
+records
+  y: loop.nfrec
+  ctrl.u: loop.nfrec
+
+checks
+  y: passed, settle to=1.0 tolerance=0.02 after=0.6
+    worst 0.9998705 at 0.6 s, bounds 0.98 to 1.02
+  y: passed, overshoot from=0.0 to=1.0 max=0.1 after=0.1
+    worst 0.9999591 at 0.999 s, bound 1.1 above
+  ctrl.u: passed, range min=-12.0 max=12.0 after=0
+    worst 10.02 at 0.1 s, bounds -12.0 to 12.0
+```
+
+## Test bench
+
+The program builds a project in memory from the graph of the scenario, and
+compiles it as [`nfbuild`](nfbuild.md) does. No file of the project changes.
+
+| Item of the scenario | Block of the test bench |
+| - | - |
+| Inport | `sim_in` on the schedule that reads it. Of several schedules, the fastest one, then the one with the highest priority |
+| Output of a block in `cut` | `sim_in` in the place of the block, on its schedule |
+| `sim_in` of the graph | The block itself, by its `name` |
+| Recorded or checked signal | `sim_out` on the schedule that computes it |
+| `frequency` of a `schedule` | `sch_sim`; with `override=#true` in place of the source of the project |
+
+A signal of an instance, such as `ctrl/i.out`, needs no outport in its graph.
+
+The blocks that run keep the execution order of the graph with all of its
+blocks, and the inputs with a feedback delay are the same. A `sim_in` for an
+output of a `cut` block has the turn of that block: a reader before it gets the
+value of the run before, as on the device.
+
+Added blocks have names of their own. A signal gives its record channel its name.
+The report shows the name of the channel where it differs: the graph has a
+`sim_out` of the name, or the signal has more than 64 bytes.
+
+Warnings and infos of the compiler go to stderr. They point to the files of the
+project, for an added block to the inport, block or schedule that it belongs to.
+
+### Rates
+
+A schedule follows the simulated time through a `sch_sim`, or a `sch_decim` after
+one. Another source, such as `sch_timer`, is an error; name it in `cut` and give
+the schedule a `frequency`.
+
+A `sch_decim` keeps its `decimation_factor` when the scenario replaces the rate of
+its source, so its schedule runs at another rate than its `out_frequency` says.
+The firmware takes the nominal period of the schedule from `out_frequency`.
+
+## Evaluation
+
+The firmware records each signal at every run of its schedule, after the last
+block. Run n of a schedule at the rate `f` is due at n / `f`; behind a `sch_decim`
+with the factor `d`, at ((n + 1) × `d` − 1) / `f`. These times count for
+`after` and `until`, and the report shows them rounded down to a microsecond.
+
+A record counts only as a whole: its build ID, config digest and parameter digest
+are those of the catalog, the test bench and its params, and it has one sample
+for each run of its schedule at the expected time. Any difference is an error.
+
+[Limits](formats/nfscen.md#limits) defines when a check passes. The report has for
+each limit:
+
+| Result | Values |
+| - | - |
+| `passed` | `worst`: the sample nearest to a bound |
+| `failed` | `first`: the first sample beyond a bound; `worst`: the one farthest beyond |
+| `failed`, not finite | `first`: the first sample that is not finite, at any time |
+
+Of equal samples, the first one is shown.
+
+## Output
+
+| File | Content |
+| - | - |
+| `report.txt` | The report, also printed on stdout |
+| `report.json` | The report as [JSON](#json) |
+| `<schedule>.nfrec` | [Record](formats/README.md) of a schedule with recorded signals, as the firmware wrote it. `nfutil record to-csv` converts it |
+
+The directory of `--out` is missing or empty, and its parent exists. The program
+creates the directory when it is missing. A directory with files is an error, and
+nothing in it changes. A run that ends with exit code 2 writes no file; when
+writing fails, the program removes the files that it wrote.
+
+The files depend on the contents of the scenario, its project, catalog and records
+to play back, and on the firmware. They have no date and no path. The same input
+gives the same bytes; the samples of `sine` and `chirp` can differ in their last
+bit between platforms.
+
+### JSON
+
+| Key | Value |
+| - | - |
+| `version` | `1` |
+| `scenario` | File name of the scenario |
+| `result` | `passed` or `failed` |
+| `duration` | Simulated time in seconds |
+| `build_id`, `config_digest`, `parameter_digest` | Hexadecimal digits |
+| `schedules` | List with `name`, `frequency` in Hz and `priority` |
+| `overrides` | List of replaced values: `schedule`, `item` (`frequency` or `priority`), and the values of `scenario` and `project`. The frequency of the project is `null` when its source does not tell one |
+| `inputs` | List with `signal`, `schedule` and `channel` |
+| `records` | List with `signal`, `file` and `channel` |
+| `checks` | List with one entry per limit: `signal`, `limit` as in the scenario, the bounds `min` and `max` as far as there are any, `result` (`passed`, `failed` or `not_finite`), `first` and `worst` with `time` in seconds and `value` |
+
+A `value` that is not finite is the text `NaN`, `inf` or `-inf`.
+
+## Exit codes
+
+| Exit code | Meaning |
+| - | - |
+| 0 | Every check passed, or the scenario has none |
+| 1 | A check failed |
+| 2 | An error: no statement about the checks |
+
+## Errors
+
+Errors go to stderr. Those of the scenario and the project have the
+[common form](formats/common.md#diagnostics), with paths relative to the
+directory of the scenario.
+
+| Error | Condition |
+| - | - |
+| `[usage error]: <headline>` | Wrong arguments |
+| `[output error]: Expected empty directory, found files in <path>` | The directory of `--out` is not empty |
+| `[scenario error]: Missing module <module> in <catalog>` | The catalog is not one of the native firmware |
+| `[scenario error]: Missing schedule in <graph>` | The graph that runs has no schedule |
+| `[scenario error]: Invalid source <block> of schedule <name>, expected sch_sim or sch_decim` | The schedule does not follow the simulated time |
+| `[scenario error]: Invalid override of schedule <name>, expected <block> in cut` | The source drives another schedule too, or has outputs |
+| `[value error]: Invalid frequency <value> Hz, expected below half of schedule rate <rate> Hz` | The samples of a `sine` or `chirp` show another frequency |
+| `[playback error]: <headline>` | A record to play back lacks the channel, or has a value that is no finite `float` |
+| `[check error]: Missing samples in time of limit: <limit>` | No run of the schedule is within the time |
+| `[run error]: Firmware not finished within <limit> s` | The process was ended after `--time-limit` |
+| `[run error]: <headline>` | The firmware ended with an error; its log precedes the message |
+| `[identity error]: Expected <value> <expected>, found <found> in <path>` | The record is of another firmware, configuration or set of params |
+| `[record error]: <headline>` | A record is missing or incomplete |
+| `[platform error]: Unsupported platform, expected Linux` | The platform cannot run the firmware |
+| `[io error]: <headline>` | A file or the program cannot be used |
+
+## Limits
+
+- A scenario records at least one signal, or its graph has a `sim_out`: a run
+  without a record is an error.
+- The quantity of an inport of the graph that runs is not checked against what
+  reads it.
+- The catalog of the scenario may lack the module of a `cut` block. The program
+  then derives the inputs of the module from the wires, in the order of their
+  names. Where a loop has several places for its feedback delay at the same
+  distance, the order in the description of the module decides on the device.
+- A record is held in memory.
+- `variables` files apply by name, also when `test` names another graph than the
+  top graph.

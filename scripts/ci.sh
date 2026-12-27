@@ -52,7 +52,7 @@ fi
 
 # These programs run on machines without a display. Every GUI crate of the
 # workspace depends on one of the listed crates.
-for program in nfbuild nfdevice nflsp nfmcp nfutil; do
+for program in nfbuild nfdevice nflsp nfmcp nfsim nfutil; do
     dependencies=$(cargo tree "${net[@]}" --locked -p "$program" -e normal,build --target all --prefix none --format '{p}')
     if found=$(cut -d ' ' -f 1 <<< "$dependencies" | LC_ALL=C sort -u | grep -xE 'eframe|egui|wgpu|winit'); then
         echo "[dependency error]: Unexpected GUI crates in $program: ${found//$'\n'/, }" >&2

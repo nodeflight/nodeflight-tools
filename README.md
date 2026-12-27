@@ -1,9 +1,9 @@
 # nodeflight-tools
 
 Host tooling of NodeFlight, a platform for embedded control systems: netlist
-tools, project compiler, language server, MCP server, device client and
-graphical editor, later simulation and analysis. The firmware lives in the
-`nodeflight-fw` repository.
+tools, project compiler, language server, MCP server, device client, graphical
+editor and simulation, later analysis. The firmware lives in the `nodeflight-fw`
+repository.
 
 ## Build
 
@@ -36,13 +36,13 @@ runs the tests, compares the crates that `nfbuild` depends on with
 `scripts/nfbuild-dependencies.txt`, and checks that the programs without a
 window depend on no GUI crate. The tests need neither a display nor a GPU.
 
-The tests of `nf-sim` with the native firmware run when `NF_SIM_FIRMWARE` names
-the program, and the comparison of disk images when `mtools` is installed.
-Without them, the tests print `skipped` with the reason and pass. With
+The tests of `nf-sim` and `nfsim` with the native firmware run when
+`NF_SIM_FIRMWARE` names the program, and the comparison of disk images when
+`mtools` is installed. Without them, the tests print `skipped` with the reason and pass. With
 `NF_SIM_REQUIRE_PROGRAMS` set, a missing program is an error:
 
 ```sh
-NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline -p nf-sim
+NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline -p nf-sim -p nfsim
 ```
 
 ## Binaries
@@ -55,7 +55,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline 
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |
 | `nfgui` | Graphical editor | Opens projects, shows graphs, edits their wires, blocks, ports, notes, schedules, params and arguments, adds blocks from a catalog, copies and aligns items, makes subsystems, undo, save, changes by other programs, recovery after a crash; see [nfgui](docs/nfgui.md) |
-| `nfsim` | Scenario runs and reports | Planned |
+| `nfsim` | Runs scenarios with the native firmware, and checks the recorded signals | `run` of one [scenario](docs/formats/nfscen.md) with a report as text and JSON; Linux only; see [nfsim](docs/nfsim.md) |
 
 ## Libraries
 
@@ -77,6 +77,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline 
 - [nfmcp](docs/nfmcp.md)
 - [nfgui](docs/nfgui.md)
 - [nfdevice](docs/nfdevice.md)
+- [nfsim](docs/nfsim.md)
 - [nfcp](docs/nfcp.md)
 - [Edit commands](docs/commands.md)
 - [Copies of graph items](docs/copies.md)

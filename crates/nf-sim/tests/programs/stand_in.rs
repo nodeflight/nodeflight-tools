@@ -15,12 +15,24 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Stand-in for the native firmware. The boot file of its image has the word
-//! `act:` and what the program does.
+//! `act:` and what the program does. A directory `records` beside the program
+//! takes the place of the word: its files are the output of the run, which
+//! does not end with a file `hang` among them.
 
 use std::io::{self, Write};
 use std::process::{Command, exit};
 use std::time::Duration;
+use std::path::Path;
 use std::{env, fs, thread};
+
+/// Copies the files of a directory to another one that exists.
+fn copy_files(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).expect("directory is readable") {
+        let path = entry.expect("entry").path();
+        let name = path.file_name().expect("file has a name");
+        fs::copy(&path, to.join(name)).expect("file is copied");
+    }
+}
 
 fn main() {
     if env::args().nth(1).as_deref() == Some("sleep") {
@@ -30,6 +42,17 @@ fn main() {
     let image = env::var("NODEFLIGHT_L1CONF").expect("image is named");
     let image = fs::read(image).expect("image is readable");
     let output = env::var("NODEFLIGHT_SIM_OUT").expect("output is named");
+    let program = env::current_exe().expect("program has a path");
+    let directory = program.parent().expect("program is in a directory");
+    if directory.join("records").is_dir() {
+        let inputs = env::var("NODEFLIGHT_SIM_IN").expect("input is named");
+        copy_files(Path::new(&inputs), &directory.join("received"));
+        copy_files(&directory.join("records"), Path::new(&output));
+        if directory.join("records/hang").exists() {
+            thread::sleep(Duration::from_secs(600));
+        }
+        return;
+    }
     let text = String::from_utf8_lossy(&image);
     let (_, act) = text.split_once("act:").expect("image has an act");
     let act = act.split(|c: char| !c.is_ascii_lowercase()).next();
