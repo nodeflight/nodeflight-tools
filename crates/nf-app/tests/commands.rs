@@ -326,6 +326,45 @@ fn interface_changes_in_place() {
     assert!(!text(&w, "outer.nfgraph").contains("output w"));
 }
 
+/// `expect` is the text at the place of the command in the batch.
+#[test]
+fn a_note_is_named_by_its_index_and_its_present_text() {
+    let mut w = three();
+    let before = support::texts(&w);
+    let batch = |last: &str| {
+        support::commands(&format!(
+            r#"[{{"op": "add_note", "in": "inner", "text": "First", "at": [0, 0], "index": 0}},
+                {{"op": "change_note", "in": "inner", "note": 0, "expect": "First", "text": "Changed"}},
+                {{"op": "remove_note", "in": "inner", {last}}}]"#
+        ))
+    };
+    for (last, expected) in [
+        // The text and the index from before the batch.
+        (
+            r#""note": 0, "expect": "Inner""#,
+            "Unexpected text of note 0",
+        ),
+        (
+            r#""note": 0, "expect": "First""#,
+            "Unexpected text of note 0",
+        ),
+        (r#""note": 2, "expect": "Inner""#, "Unknown note 2"),
+    ] {
+        let error = w.apply(Origin::User, "Test", &batch(last));
+        let error = error.expect_err(last).to_string();
+        assert_eq!(error, format!("[edit error]: {expected}, command 2"));
+        assert_eq!(support::texts(&w), before);
+    }
+    let last = r#""note": 1, "expect": "Inner""#;
+    w.apply(Origin::User, "Test", &batch(last))
+        .expect("note is the one expected");
+    let text = support::text(&w, "sub/inner.nfgraph");
+    assert!(
+        text.contains("note \"Changed\"") && !text.contains("\"Inner\""),
+        "{text}"
+    );
+}
+
 #[test]
 fn notes_and_values_change_in_place() {
     let mut w = three();
@@ -341,7 +380,7 @@ fn notes_and_values_change_in_place() {
     );
     assert_lines(
         &mut w,
-        r#"{"op": "change_note", "in": "inner", "note": 1, "text": "Old"}"#,
+        r#"{"op": "change_note", "in": "inner", "note": 1, "expect": "Inner", "text": "Old"}"#,
         &[
             "sub/inner.nfgraph",
             "-note \"Inner\" { at 0 100; }",
@@ -350,7 +389,7 @@ fn notes_and_values_change_in_place() {
     );
     assert_lines(
         &mut w,
-        r#"{"op": "remove_note", "in": "inner", "note": 0}"#,
+        r#"{"op": "remove_note", "in": "inner", "note": 0, "expect": "New \"one\""}"#,
         &[
             "sub/inner.nfgraph",
             "-note \"New \\\"one\\\"\" {",
@@ -494,7 +533,7 @@ fn schedules_inports_and_notes_have_exact_steps() {
                 ],
             ),
             (
-                r#"{"op": "change_note", "in": "inner", "note": 0, "text": "Two\nlines", "at": [3, 4]}"#,
+                r#"{"op": "change_note", "in": "inner", "note": 0, "expect": "Inner", "text": "Two\nlines", "at": [3, 4]}"#,
                 &[
                     "sub/inner.nfgraph",
                     "-note \"Inner\" { at 0 100; }",
@@ -958,8 +997,16 @@ fn errors_name_the_cause() {
             "Cannot remove outport two, used by block sum in top.nfgraph",
         ),
         (
-            r#""op": "remove_note", "in": "inner", "note": 1"#,
+            r#""op": "remove_note", "in": "inner", "note": 1, "expect": "Inner""#,
             "Unknown note 1",
+        ),
+        (
+            r#""op": "remove_note", "in": "inner", "note": 0, "expect": "inner""#,
+            "Unexpected text of note 0",
+        ),
+        (
+            r#""op": "change_note", "in": "inner", "note": 0, "expect": "", "text": "Inner""#,
+            "Unexpected text of note 0",
         ),
         (
             r#""op": "set_value", "in": "c.nfvars", "name": "a", "value": 1"#,

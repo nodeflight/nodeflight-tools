@@ -83,6 +83,13 @@ impl Generator<'_> {
         self.pick(&numbers).unwrap_or_default().to_owned()
     }
 
+    /// Returns the fields that name a note, sometimes with another text.
+    fn note(&mut self, graph: &Graph, index: usize) -> String {
+        let text = graph.notes.get(index).map_or("", |note| &note.text);
+        let text = if self.is(10) { "Other" } else { text };
+        format!("\"note\": {index}, \"expect\": {}", Self::quoted(text))
+    }
+
     fn side(&mut self) -> String {
         let sides = ["left", "right", "top", "bottom"];
         Self::quoted(self.pick(&sides).unwrap_or_default())
@@ -296,7 +303,10 @@ impl Generator<'_> {
             35 => format!(
                 "\"op\": \"add_note\", {into}, \"text\": \"Note\\nof two lines\", \"at\": {at}"
             ),
-            36 => format!("\"op\": \"remove_note\", {into}, \"note\": {index}"),
+            36 => {
+                let note = self.note(graph, index);
+                format!("\"op\": \"remove_note\", {into}, {note}")
+            }
             37 => {
                 let values: Vec<_> = project
                     .variables()
@@ -336,9 +346,12 @@ impl Generator<'_> {
                     "\"op\": \"change_inport\", {into}, \"name\": {port}, \"at\": {at}, \"quantity\": null"
                 )
             }
-            47 => format!(
-                "\"op\": \"change_note\", {into}, \"note\": {index}, \"text\": \"Changed\", \"at\": {at}"
-            ),
+            47 => {
+                let note = self.note(graph, index);
+                format!(
+                    "\"op\": \"change_note\", {into}, {note}, \"text\": \"Changed\", \"at\": {at}"
+                )
+            }
             48 => format!(
                 "\"op\": \"add_peripheral\", \"name\": {to}, \"instance\": \"uart3\", \"slot\": {{\"pin_tx\": \"pin_d08\"}}"
             ),

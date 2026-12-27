@@ -233,7 +233,9 @@ param and the side of an outport on an instance go with it.
 
 ## Notes and description
 
-`note` is the place of a note among the notes of the graph, counted from 0.
+`note` is the place of a note among the notes of the graph, counted from 0, and
+`expect` is its present text. With another text there, the command does not
+apply. Both are those after the commands before it in the batch.
 `doc` of `set_graph_doc` is `null` to remove the description.
 
 ```json
@@ -241,11 +243,11 @@ param and the side of an outport on an instance go with it.
 ```
 
 ```json
-{"op": "change_note", "in": "system.nfgraph", "note": 0, "text": "Low-pass of the sine", "at": [720, 280]}
+{"op": "change_note", "in": "system.nfgraph", "note": 0, "expect": "Low-pass", "text": "Low-pass of the sine", "at": [720, 280]}
 ```
 
 ```json
-{"op": "remove_note", "in": "system.nfgraph", "note": 0}
+{"op": "remove_note", "in": "system.nfgraph", "note": 0, "expect": "Low-pass"}
 ```
 
 ```json
@@ -361,6 +363,7 @@ A command that does not apply gives `[<code>]: <headline>, command <index>`.
 | `[json error]: <reason> at line <line> column <column>` | The JSON text is no batch |
 | `[edit error]: Missing command in batch` | The batch is empty |
 | `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `module`, `note`, `value` or `variables file` |
+| `[edit error]: Unexpected text of note <note>` | The text is not `expect` |
 | `[edit error]: Unknown source <reference>` | The wire starts nowhere at the end of the batch |
 | `[edit error]: Unknown <kind> <name> of <target>` | The module or graph has no such `argument`, `input`, `output` or `param` |
 | `[edit error]: Unknown argument <name> in block <block>` | `clear_arg` of an argument that the block does not set |

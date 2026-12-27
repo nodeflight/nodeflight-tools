@@ -426,12 +426,17 @@ impl<'w> Draft<'w> {
             C::ChangeNote {
                 graph,
                 note,
+                expect,
                 text,
                 at,
-            } => self.edit_note(graph, *note, |nodes, place| {
+            } => self.edit_note(graph, *note, expect, |nodes, place| {
                 interface::change_note(&mut nodes[place], text.as_deref(), *at)
             }),
-            C::RemoveNote { graph, note } => self.edit_note(graph, *note, |nodes, place| {
+            C::RemoveNote {
+                graph,
+                note,
+                expect,
+            } => self.edit_note(graph, *note, expect, |nodes, place| {
                 nodes.remove(place);
                 Ok(())
             }),

@@ -479,6 +479,8 @@ pub enum Command {
         graph: String,
         /// Place of the note among the notes of the graph, counted from 0.
         note: usize,
+        /// Present text of the note. The command does not apply to another one.
+        expect: String,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -496,6 +498,8 @@ pub enum Command {
         #[serde(rename = "in")]
         graph: String,
         note: usize,
+        /// Present text of the note.
+        expect: String,
     },
     /// Sets or removes the description of a graph.
     SetGraphDoc {

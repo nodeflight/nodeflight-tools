@@ -282,23 +282,31 @@ impl Draft<'_> {
         })
     }
 
-    /// Changes the note `index`. `change` gets the nodes of the graph and the
-    /// place of the note among them.
+    /// Changes the note `index`, which has the text `expected`: the index alone
+    /// can name another note than the client has seen. `change` gets the nodes
+    /// of the graph and the place of the note among them.
     pub(super) fn edit_note(
         &mut self,
         graph: &str,
         index: usize,
+        expected: &str,
         change: impl FnOnce(&mut Vec<Node>, usize) -> Outcome,
     ) -> Outcome {
         let path = self.graph_path(graph)?;
+        let Some(note) = self.graph(&path)?.notes.get(index) else {
+            return Err(Refusal::new(format!("Unknown note {index}")));
+        };
+        if note.text != expected {
+            return Err(Refusal::new(format!("Unexpected text of note {index}")));
+        }
         self.edit(&path, |document| {
             let nodes = document.nodes_mut();
             let notes = nodes.iter().enumerate();
             let mut notes = notes.filter(|(_, node)| tree::kind(node) == "note");
-            let Some((place, _)) = notes.nth(index) else {
-                return Err(Refusal::new(format!("Unknown note {index}")));
-            };
-            change(nodes, place)
+            match notes.nth(index) {
+                Some((place, _)) => change(nodes, place),
+                None => Err(Refusal::new(format!("Unknown note {index}"))),
+            }
         })
     }
 }
