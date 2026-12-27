@@ -1,0 +1,193 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! What an editor asks a snapshot for before it changes a graph.
+
+mod support;
+
+use std::collections::BTreeSet;
+
+use nf_app::command::{Command, NewBlockKind};
+use nf_app::{Basis, GraphOwner, Origin, Revisions, Snapshot};
+use nf_core::model::{ArgumentValue, Name, Point};
+use nf_layout::{Interface, Shape};
+use support::{Memory, commands, flat, levels, nested, projects};
+
+const AT: Point = Point { x: 40, y: 900 };
+
+fn snapshot(workspace: &Memory) -> Snapshot {
+    workspace.snapshot().expect("project loads")
+}
+
+/// Returns the paths of the graphs that the user can change.
+fn own_graphs(project: &Snapshot) -> Vec<String> {
+    let graphs = project.graphs().into_iter();
+    let own = graphs.filter(|file| !matches!(file.owner, GraphOwner::Library { .. }));
+    own.map(|file| file.path.to_owned()).collect()
+}
+
+/// Every module and graph gives a block that the project loads and saves with,
+/// at the size that the diagram then has.
+#[test]
+fn a_new_block_of_every_part_is_valid() {
+    for (name, files) in support::all() {
+        let mut workspace = support::open(&files, name);
+        let texts = |w: &Memory| {
+            let paths = w.view(Origin::User).files().into_iter();
+            let read = |path: String| w.view(Origin::User).read(&path).map(<[u8]>::to_vec);
+            paths.map(|file| read(file.path)).collect::<Vec<_>>()
+        };
+        let before = texts(&workspace);
+        let project = snapshot(&workspace);
+        for path in own_graphs(&project) {
+            for part in project.parts() {
+                let new = project.new_block(&path, part.kind.clone(), AT);
+                let (block, size) = new.expect("part is known");
+                let label = format!("{name} {path} {}", part.name);
+                let mut revisions = project.revisions(&path);
+                revisions.extend(project.part_revision(&path, &part.kind));
+                let added = block.name.clone();
+                let batch = [Command::AddBlock(block)];
+                let basis = Basis::Complete(&revisions);
+                let applied = workspace.apply_from(Origin::User, "Add", &batch, basis);
+                applied.unwrap_or_else(|error| panic!("{label}: {error}"));
+                let changed = snapshot(&workspace);
+                let (_, graph) = changed.graph(&path).expect("graph exists");
+                let block = graph.blocks.get(&added).expect("block exists");
+                let shape = match changed.target(&path, &added) {
+                    Some(target) => {
+                        let (_, target) = changed.graph(target).expect("graph exists");
+                        Shape::of_block(block, Interface::Graph(target))
+                    }
+                    None => {
+                        let modules = &changed.project().catalog().modules;
+                        let module = modules.get(part.name).expect("module exists");
+                        Shape::of_block(block, Interface::Module(module))
+                    }
+                };
+                assert_eq!(shape.rectangle.size, size, "{label}");
+                workspace.undo(Origin::User).expect("step exists");
+            }
+        }
+        assert_eq!(texts(&workspace), before, "{name}");
+    }
+}
+
+fn id(text: &str) -> Name {
+    Name::new(text).expect("name is valid")
+}
+
+fn module(name: &str) -> NewBlockKind {
+    NewBlockKind::Module(id(name))
+}
+
+#[test]
+fn a_new_block_has_a_free_name() {
+    let mut files = levels();
+    // A name that a stage lists without a block.
+    projects::edit(
+        &mut files,
+        flat::NAME,
+        "include view",
+        "include gain_2 view",
+    );
+    let mut workspace = support::open(&files, flat::NAME);
+    let mut names = Vec::new();
+    for _ in 0..3 {
+        let new = snapshot(&workspace).new_block("top.nfgraph", module("gain"), AT);
+        let (block, _) = new.expect("module is known");
+        names.push(block.name.to_string());
+        let batch = [Command::AddBlock(block)];
+        workspace
+            .apply(Origin::User, "Add", &batch)
+            .expect("batch applies");
+    }
+    assert_eq!(names, ["gain", "gain_3", "gain_4"]);
+    // The stage counts in the top graph only.
+    let project = snapshot(&workspace);
+    let new = project.new_block("outer.nfgraph", module("gain"), AT);
+    assert_eq!(new.expect("module is known").0.name, id("gain"));
+}
+
+/// The graph stays a valid file, and the compiler names what is missing.
+#[test]
+fn a_new_block_lacks_what_only_the_user_knows() {
+    let loop_graph = "schedule run\nblock a module=show { at 0 0; arg s=run; }\n";
+    let mut workspace = support::open(&nested::project("", &[("loop", loop_graph)]), flat::NAME);
+    let add = |workspace: &mut Memory, path: &str, name: &str| {
+        let new = snapshot(workspace).new_block(path, module(name), AT);
+        let (block, _) = new.expect("module is known");
+        let arguments = block.arguments.clone();
+        let batch = [Command::AddBlock(block)];
+        workspace
+            .apply(Origin::User, "Add", &batch)
+            .expect("batch applies");
+        arguments
+    };
+    // One schedule, so no other one is possible.
+    let given = add(&mut workspace, "loop.nfgraph", "gain");
+    let schedule = ArgumentValue::Text("run".to_owned());
+    assert_eq!(given.into_iter().collect::<Vec<_>>(), [(id("s"), schedule)]);
+    // The top graph has two, and the module that is the source of one names none.
+    assert!(add(&mut workspace, "top.nfgraph", "gain").is_empty());
+    assert!(add(&mut workspace, "top.nfgraph", "clock").is_empty());
+    let found = workspace.diagnostics().into_iter();
+    let found: BTreeSet<String> = found.map(|found| found.headline).collect();
+    for headline in [
+        "Missing input in of gain",
+        "Missing argument s of gain",
+        "Missing argument f of clock",
+    ] {
+        assert!(found.contains(headline), "{headline} in {found:?}");
+    }
+    workspace.save(Origin::User).expect("project is saved");
+}
+
+#[test]
+fn a_preview_is_the_result_of_the_commands() {
+    let batch = commands(
+        r#"[{"op": "orient_block", "in": "sub/inner.nfgraph", "name": "s", "orient": "down"},
+            {"op": "disconnect", "in": "sub/inner.nfgraph", "block": "s", "input": "b"},
+            {"op": "remove_note", "in": "sub/inner.nfgraph", "note": 0, "expect": "Inner"}]"#,
+    );
+    let path = "sub/inner.nfgraph";
+    let mut workspace = support::open(&levels(), flat::NAME);
+    let project = snapshot(&workspace);
+    let preview = project.preview(path, &batch).expect("commands apply");
+    workspace
+        .apply(Origin::User, "Change", &batch)
+        .expect("batch applies");
+    let changed = snapshot(&workspace);
+    assert_eq!(changed.graph(path).map(|(_, graph)| graph), Some(&preview));
+    assert_eq!(changed.preview(path, &batch), None);
+    let library = commands(r#"[{"op": "move_block", "in": "none", "name": "s", "at": [0, 0]}]"#);
+    assert_eq!(changed.preview(path, &library), None);
+}
+
+#[test]
+fn the_revisions_are_those_of_the_graph_and_its_instances() {
+    let workspace = support::open(&levels(), flat::NAME);
+    let project = snapshot(&workspace);
+    let paths = |path: &str| project.revisions(path).into_keys().collect::<Vec<_>>();
+    assert_eq!(
+        paths("outer.nfgraph"),
+        ["outer.nfgraph", "sub/inner.nfgraph"]
+    );
+    assert_eq!(paths("none"), [""; 0]);
+    let expected: Revisions = project.revisions("sub/inner.nfgraph");
+    let read = workspace.view(Origin::User).revision("sub/inner.nfgraph");
+    assert_eq!(expected.values().next().copied(), read.ok());
+}

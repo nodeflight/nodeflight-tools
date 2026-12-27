@@ -16,12 +16,21 @@
 
 //! State of a project that a program keeps or hands to another thread.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use nf_core::catalog::{ArgumentKind, Direction};
 use nf_core::compile::{Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
-use nf_core::model::{BlockKind, Graph, GraphReference, LoadedProject};
+use nf_core::model::{
+    ArgumentValue, BlockKind, Graph, GraphReference, LoadedProject, Name, Named, Orientation,
+    Point, Size,
+};
 use nf_layout::{Annotations, Connections, GraphDiagram, Interface};
+
+use crate::command::{Command, NewBlock, NewBlockKind};
+use crate::edit;
+use crate::revision::{Revision, Revisions};
 
 /// Number of a state of a [`Workspace`](crate::Workspace). Each change of the
 /// loaded texts gives a new one, an undo as well.
@@ -60,6 +69,15 @@ pub enum GraphOwner<'a> {
     Project { name: &'a str },
     /// A library, under a name. Such a graph does not change through the project.
     Library { library: &'a str, name: &'a str },
+}
+
+/// Module or graph that a block can instantiate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part<'a> {
+    pub kind: NewBlockKind,
+    /// Name without the library.
+    pub name: &'a str,
+    pub doc: &'a str,
 }
 
 /// What the compiler finds out about a [`Snapshot`].
@@ -127,7 +145,13 @@ impl Snapshot {
     /// Returns the diagram of the graph at `path`. A block whose module or graph
     /// is not known has the ports that the graph shows.
     pub fn diagram(&self, path: &str) -> Option<GraphDiagram<'_>> {
-        let (file, graph) = self.graph(path)?;
+        let (_, graph) = self.graph(path)?;
+        self.diagram_of(path, graph)
+    }
+
+    /// Returns the diagram of `graph` as if the file at `path` had this content.
+    pub fn diagram_of<'a>(&'a self, path: &str, graph: &'a Graph) -> Option<GraphDiagram<'a>> {
+        let (file, _) = self.graph(path)?;
         let modules = &self.project.catalog().modules;
         Some(GraphDiagram::new(graph, |block| match &block.kind {
             BlockKind::Module(module) => {
@@ -141,6 +165,152 @@ impl Snapshot {
                 })
             }
         }))
+    }
+
+    /// Returns the content that the graph at `path` has after commands; `None`
+    /// when they do not apply. The state stays.
+    ///
+    /// Only the checks of the single commands run, so the commands can still be
+    /// refused.
+    pub fn preview(&self, path: &str, commands: &[Command]) -> Option<Graph> {
+        edit::preview(&self.project, path, commands)
+    }
+
+    /// Returns the revisions of the files that an edit of the graph at `path`
+    /// depends on: the graph itself, and the graphs that its blocks instantiate,
+    /// which give the names of their ports.
+    pub fn revisions(&self, path: &str) -> Revisions {
+        let blocks = self.graph(path).into_iter();
+        let blocks = blocks.flat_map(|(_, graph)| &graph.blocks);
+        let targets = blocks.filter_map(|block| self.target(path, block.name()));
+        let mut paths: BTreeSet<&str> = targets.collect();
+        paths.insert(path);
+        let revision = |path: &str| Some((path.to_owned(), self.revision(path)?));
+        paths.into_iter().filter_map(revision).collect()
+    }
+
+    /// Returns the revision of an input file.
+    fn revision(&self, path: &str) -> Option<Revision> {
+        let mut inputs = self.project.inputs();
+        let input = inputs.find(|file| file.name == path)?;
+        Some(Revision::of(&input.bytes))
+    }
+
+    /// Lists what a block can instantiate: the modules of the catalog, the graphs
+    /// of the project, then those of each library, all sorted by name.
+    pub fn parts(&self) -> Vec<Part<'_>> {
+        let modules = self.project.catalog().modules.iter();
+        let modules = modules.filter_map(|module| {
+            Some(Part {
+                kind: NewBlockKind::Module(Name::new(&module.name)?),
+                name: &module.name,
+                doc: &module.doc,
+            })
+        });
+        let graphs = list(&self.project).into_iter();
+        let graphs = graphs.filter_map(|(file, graph)| {
+            let (reference, name) = match file.owner {
+                GraphOwner::Top => return None,
+                GraphOwner::Project { name } => (GraphReference::Own(Name::new(name)?), name),
+                GraphOwner::Library { library, name } => {
+                    let (library, graph) = (Name::new(library)?, Name::new(name)?);
+                    (GraphReference::Library { library, graph }, name)
+                }
+            };
+            let params = BTreeMap::new();
+            Some(Part {
+                kind: NewBlockKind::Graph { reference, params },
+                name,
+                doc: graph.doc.as_deref().unwrap_or_default(),
+            })
+        });
+        modules.chain(graphs).collect()
+    }
+
+    /// Returns the revision of the file that a new block of the graph at `path`
+    /// takes its ports from; `None` for a module.
+    pub fn part_revision(&self, path: &str, kind: &NewBlockKind) -> Option<(String, Revision)> {
+        let NewBlockKind::Graph { reference, .. } = kind else {
+            return None;
+        };
+        let (holder, _) = self.graph(path)?;
+        let (file, _) = target(&self.project, holder.owner, reference)?;
+        Some((file.path.to_owned(), self.revision(file.path)?))
+    }
+
+    /// Returns a block of `kind` for the graph at `path`, with a name that is
+    /// free, and its size in the diagram. `None` when the graph or the kind is
+    /// not known.
+    ///
+    /// A block runs on the schedule of the graph when there is only one. Every
+    /// other argument without a default is left out: the graph stays a valid
+    /// file, and the compiler reports what is missing.
+    pub fn new_block(&self, path: &str, kind: NewBlockKind, at: Point) -> Option<(NewBlock, Size)> {
+        let (holder, graph) = self.graph(path)?;
+        let (interface, base, runs_on): (_, _, Vec<&str>) = match &kind {
+            NewBlockKind::Module(name) => {
+                let module = self.project.catalog().modules.get(name)?;
+                let arguments = module.arguments.iter().filter(|argument| {
+                    let direction = Direction::In;
+                    matches!(argument.kind, ArgumentKind::Schedule { direction: own, optional: false } if own == direction)
+                });
+                let names = arguments.map(|argument| argument.name.as_str());
+                (Interface::Module(module), name, names.collect())
+            }
+            NewBlockKind::Graph { reference, .. } => {
+                let (_, content) = target(&self.project, holder.owner, reference)?;
+                let (GraphReference::Own(name) | GraphReference::Library { graph: name, .. }) =
+                    reference;
+                let names = content.schedules.iter().map(|port| port.name());
+                (Interface::Graph(content), name, names.collect())
+            }
+        };
+        let schedule = match graph.schedules.as_slice() {
+            [schedule] => Some(schedule.name()),
+            _ => None,
+        };
+        let arguments = runs_on.into_iter().filter_map(|argument| {
+            let schedule = ArgumentValue::Text(schedule?.to_owned());
+            Some((Name::new(argument)?, schedule))
+        });
+        let block = NewBlock {
+            graph: path.to_owned(),
+            name: self.free_name(path, graph, base)?,
+            at,
+            orient: Orientation::default(),
+            size: None,
+            doc: None,
+            arguments: arguments.collect(),
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+            kind,
+        };
+        Some((block, interface.default_size()))
+    }
+
+    /// Returns `base` or a numbered form of it that no block of a graph has. A
+    /// name that a stage lists is taken as well: the new block does not belong
+    /// to it.
+    fn free_name(&self, path: &str, graph: &Graph, base: &Name) -> Option<Name> {
+        let is_top = path == self.project.top().path();
+        let stages = self.project.project().content().output.stages.iter();
+        let stages = stages.filter(|_| is_top).filter_map(|s| s.include.as_ref());
+        let included: BTreeSet<&str> = stages
+            .flat_map(|include| &include.blocks)
+            .map(|block| block.value.as_str())
+            .collect();
+        let is_free =
+            |name: &Name| graph.blocks.get(name).is_none() && !included.contains(name.as_str());
+        // One name more than there are taken ones is free.
+        let count = graph.blocks.len() + included.len() + 1;
+        let numbered = |base: &str| {
+            let base = base.to_owned();
+            (2..count + 2).map(move |number| format!("{base}_{number}"))
+        };
+        // The number can exceed the length of a name.
+        let names = std::iter::once(base.to_string()).chain(numbered(base));
+        let names = names.chain(numbered("block"));
+        names.filter_map(|name| Name::new(&name)).find(is_free)
     }
 
     /// Returns the check of new wires of the graph at `path`.

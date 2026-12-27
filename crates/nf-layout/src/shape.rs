@@ -116,6 +116,29 @@ impl<'a> Interface<'a> {
         }
     }
 
+    /// Returns the size of a new block, which has every input and no wire.
+    pub fn default_size(self) -> Size {
+        let (inputs, outputs): (Vec<&str>, Vec<&str>) = match self {
+            Self::Module(module) => {
+                let links = module.arguments.iter();
+                let links = links.filter(|a| matches!(a.kind, ArgumentKind::Link { .. }));
+                let outputs = module.outputs.iter().map(|o| o.name.as_str());
+                (links.map(|a| a.name.as_str()).collect(), outputs.collect())
+            }
+            Self::Graph(graph) => {
+                let inports = graph.inports.iter().map(Named::name);
+                let outports = graph.outports.iter().map(Named::name);
+                (inports.collect(), outports.collect())
+            }
+            Self::Unknown(_) => (Vec::new(), Vec::new()),
+        };
+        let on = |names: Vec<&'a str>, side| -> Vec<_> {
+            names.into_iter().map(|name| (name, side)).collect()
+        };
+        let (width, height) = default_size(&on(inputs, Side::INPUT), &on(outputs, Side::OUTPUT));
+        size(width, height)
+    }
+
     /// Returns the schedules that the outputs of `block` belong to, sorted by
     /// name: of a module the one that runs it, else the one that it is the source
     /// of, and of an instance those at its schedule ports.
@@ -158,6 +181,25 @@ impl<'a> Interface<'a> {
         });
         names.collect()
     }
+}
+
+/// Returns the default width and height of a block with these ports while it
+/// faces right.
+fn default_size(inputs: &[(&str, Side)], outputs: &[(&str, Side)]) -> (i32, i32) {
+    let count = |side| {
+        let ports = inputs.iter().chain(outputs);
+        ports.filter(|(_, own)| *own == side).count()
+    };
+    // Length of two opposite sides.
+    let length = |a, b, min: i32| {
+        let count = i32::try_from(count(a).max(count(b))).unwrap_or(i32::MAX);
+        let length = count.saturating_add(1).saturating_mul(PORT_PITCH);
+        length.max(min)
+    };
+    (
+        length(Side::Top, Side::Bottom, MIN_BLOCK.0),
+        length(Side::Left, Side::Right, MIN_BLOCK.1),
+    )
 }
 
 /// Returns the source of every wire of a graph.
@@ -221,18 +263,7 @@ impl Shape {
         let inputs = interface.inputs(block);
         let outputs = interface.outputs(block);
         let size = block.size.unwrap_or_else(|| {
-            let count = |side| {
-                let ports = inputs.iter().chain(&outputs);
-                ports.filter(|(_, own)| *own == side).count()
-            };
-            // Length of two opposite sides.
-            let length = |a, b, min: i32| {
-                let count = i32::try_from(count(a).max(count(b))).unwrap_or(i32::MAX);
-                let length = count.saturating_add(1).saturating_mul(PORT_PITCH);
-                length.max(min)
-            };
-            let width = length(Side::Top, Side::Bottom, MIN_BLOCK.0);
-            let height = length(Side::Left, Side::Right, MIN_BLOCK.1);
+            let (width, height) = default_size(&inputs, &outputs);
             match block.orientation {
                 Orientation::Right | Orientation::Left => size(width, height),
                 Orientation::Up | Orientation::Down => size(height, width),

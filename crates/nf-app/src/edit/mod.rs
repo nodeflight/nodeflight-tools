@@ -202,21 +202,11 @@ pub(crate) fn apply(
     let mut draft = Draft::new(base, policy, storage, present)?;
     let start = draft.sources.clone();
     check_paths(&draft).map_err(|refusal| draft.disclosed(refusal))?;
-    let mut index = 0;
-    while let Some(command) = commands.get(index) {
-        let run = placements(&commands[index..]);
-        if run > 1 && draft.run_placements(index, &commands[index..index + run]) {
-            index += run;
-            continue;
-        }
-        draft.command = index;
-        if let Err(refusal) = draft.run(command) {
-            return Err(BatchError {
-                command: Some(index),
-                error: draft.disclosed(refusal),
-            });
-        }
-        index += 1;
+    if let Err(refusal) = draft.run_all(commands) {
+        return Err(BatchError {
+            command: Some(draft.command),
+            error: draft.disclosed(refusal),
+        });
     }
     if let Some((index, refusal)) = draft.unresolved() {
         return Err(BatchError {
@@ -242,6 +232,17 @@ pub(crate) fn apply(
         texts: texts.collect(),
         project,
     })
+}
+
+/// Returns the content of the graph at `path` after commands; `None` when one of
+/// them is refused.
+pub(crate) fn preview(base: &LoadedProject, path: &str, commands: &[Command]) -> Option<Graph> {
+    // A command that changes a graph of the project reads no other file.
+    let files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut draft = Draft::new(base, &Policy::Unrestricted, &files, &files).ok()?;
+    draft.run_all(commands).ok()?;
+    let path = ProjectPath::new(path)?;
+    draft.graph(&path).ok().cloned()
 }
 
 impl<'w> Draft<'w> {
@@ -318,6 +319,23 @@ impl<'w> Draft<'w> {
 
     fn is_hidden(&self, path: &str) -> bool {
         self.policy.is_hidden(path, self.storage)
+    }
+
+    /// Runs the commands of a batch in their order. After a refusal, the present
+    /// command is the refused one.
+    fn run_all(&mut self, commands: &[Command]) -> Outcome {
+        let mut index = 0;
+        while let Some(command) = commands.get(index) {
+            let run = placements(&commands[index..]);
+            if run > 1 && self.run_placements(index, &commands[index..index + run]) {
+                index += run;
+                continue;
+            }
+            self.command = index;
+            self.run(command)?;
+            index += 1;
+        }
+        Ok(())
     }
 
     /// Runs the commands that [`placements`] counts and reads the text of their

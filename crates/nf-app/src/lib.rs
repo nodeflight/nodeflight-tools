@@ -100,7 +100,7 @@ pub use nf_core::model::Access;
 pub use policy::Origin;
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
-pub use snapshot::{Analysis, GraphFile, GraphOwner, Snapshot, Version};
+pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use storage::Storage;
 pub use view::{Findings, View, VisibleFile};
 pub use workspace::{Applied, Step, Workspace};
