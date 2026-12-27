@@ -3,12 +3,14 @@ resolver = "3"
 members = [
     "crates/nf-app",
     "crates/nf-core",
+    "crates/nf-diagram",
     "crates/nf-kdl",
     "crates/nf-layout",
     "crates/nf-mcp",
     "crates/nfbuild",
     "crates/nfcp",
     "crates/nfdevice",
+    "crates/nfgui",
     "crates/nflsp",
     "crates/nfmcp",
     "crates/nfutil",
@@ -33,14 +35,22 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 clap = { version = "4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 crc32fast = "1.5.0"
+directories = "6.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "wayland", "wgpu", "x11"] }
+egui-phosphor = { version = "0.15.0", default-features = false, features = ["regular"] }
+egui_flowgraph = { path = "vendor/egui_flowgraph/crates/egui_flowgraph" }
 egui_flowgraph_geom = { path = "vendor/egui_flowgraph/crates/egui_flowgraph_geom" }
+egui_kittest = { version = "0.38.0", features = ["eframe", "snapshot", "wgpu"] }
+egui_tiles = { version = "0.19.0", features = ["serde"] }
 fastrand = "2.5.0"
 nf-app = { path = "crates/nf-app" }
 nf-core = { path = "crates/nf-core" }
+nf-diagram = { path = "crates/nf-diagram" }
 nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }
 nf-mcp = { path = "crates/nf-mcp" }
 nfcp = { path = "crates/nfcp" }
+rfd = "0.18.0"
 rmcp = { version = "3.13.0", default-features = false, features = ["macros", "server"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"

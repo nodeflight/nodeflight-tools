@@ -32,8 +32,9 @@ scripts/ci.sh
 ```
 
 `scripts/ci.sh` checks the formatting, runs clippy with warnings as errors,
-runs the tests, and compares the crates that `nfbuild` depends on with
-`scripts/nfbuild-dependencies.txt`.
+runs the tests, compares the crates that `nfbuild` depends on with
+`scripts/nfbuild-dependencies.txt`, and checks that the programs without a
+window depend on no GUI crate. The tests need neither a display nor a GPU.
 
 ## Binaries
 
@@ -44,7 +45,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |
-| `nfgui` | Graphical editor | Planned |
+| `nfgui` | Graphical editor | Opens a window with an empty graph |
 | `nfsim` | Scenario runs and reports | Planned |
 
 ## Libraries
@@ -54,6 +55,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients | Without background tasks and file watching |
 | `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |
+| `nf-diagram` | Diagrams of graphs in the window of the GUI | Empty canvas, stripes of the schedules |
 
 ## Documentation
 
