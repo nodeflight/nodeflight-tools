@@ -16,6 +16,16 @@
 
 //! Host of the simulation with the native firmware.
 
+mod clock;
 mod image;
+mod playback;
+mod signal;
+mod stimulus;
+mod value;
 
+pub use clock::Clock;
 pub use image::{Image, ImageError};
+pub use playback::{Playback, PlaybackError};
+pub use signal::{Chirp, Signal, Swing, Window};
+pub use stimulus::Stimulus;
+pub use value::{Frequency, Level, SimulatedTime, Time, ValueError};

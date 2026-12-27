@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Programs and disk images for the tests.
+//! Values, programs and disk images for the tests.
 
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
@@ -23,6 +23,10 @@ pub mod disk;
 
 use std::env;
 use std::io::{self, Write};
+use std::num::NonZeroU64;
+
+use nf_record::{Name, Reader, Sample, Value};
+use nf_sim::{Clock, Level, Signal, SimulatedTime, Stimulus, Time};
 
 /// Makes a missing program an error, whatever its value.
 const REQUIRED: &str = "NF_SIM_REQUIRE_PROGRAMS";
@@ -42,4 +46,49 @@ pub fn has_program(test: &str, program: &str) -> bool {
 fn skip(test: &str, missing: &str) {
     assert!(env::var_os(REQUIRED).is_none(), "missing {missing}");
     let _ = writeln!(io::stderr(), "skipped {test}: missing {missing}");
+}
+
+pub fn name(text: &str) -> Name {
+    Name::new(text).expect("name is valid")
+}
+
+pub fn time(seconds: f64) -> Time {
+    Time::from_seconds(seconds).expect("time is valid")
+}
+
+pub fn level(value: f64) -> Level {
+    Level::new(value).expect("level is valid")
+}
+
+pub fn microseconds(count: u64) -> SimulatedTime {
+    SimulatedTime::from_microseconds(NonZeroU64::new(count).expect("time is not 0"))
+}
+
+pub fn clock(rate: u32) -> Clock {
+    Clock::new(rate).expect("rate is valid")
+}
+
+pub fn stimulus(input: &str, clock: Clock, signal: Signal) -> Stimulus {
+    Stimulus::new(name(input), clock, signal).expect("stimulus is valid")
+}
+
+/// Returns the samples of a record with float channels: time since the start
+/// and values.
+pub fn samples(record: &[u8]) -> Vec<(u64, Vec<f32>)> {
+    let mut time_us = 0;
+    let reader = Reader::new(record).expect("header is valid");
+    let samples = reader.map(|sample| {
+        let Sample {
+            time_us: step,
+            values,
+            ..
+        } = sample.expect("sample is valid");
+        time_us += u64::from(step);
+        let values = values.into_iter().map(|value| match value {
+            Value::Float(value) => value,
+            other => panic!("{other:?} is no float"),
+        });
+        (time_us, values.collect())
+    });
+    samples.collect()
 }
