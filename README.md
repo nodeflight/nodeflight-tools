@@ -54,6 +54,7 @@ window depend on no GUI crate. The tests need neither a display nor a GPU.
 | - | - | - |
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients | Without background tasks; a program connects a file watcher by itself |
+| `nf-record` | Reader and writer of [records](docs/formats/README.md), `.nfrec`, and of their CSV tables | Format version 1 |
 | `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |
 | `nf-diagram` | Diagrams of graphs in the window of the GUI | Draws graphs as `nfutil render` does; turns moves into edit commands |
 | `nf-watch` | Signals when files of an open project may have changed on disk, for the GUI | Tested on Linux |

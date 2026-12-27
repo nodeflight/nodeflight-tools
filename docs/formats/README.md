@@ -24,6 +24,7 @@ The repository `nodeflight-fw` defines the other formats:
 | `.nfchip` | `nodeflight-hardware` | Chip family | `docs/hardware_descriptions.md` |
 | `.nfboard` | `nodeflight-board` | Board metadata | `docs/board_metadata.md` |
 | `.nfnet` | none, not KDL | Netlist | `docs/configuration.md` |
+| `.nfrec` | none, not KDL | Record: samples of a schedule, binary | `docs/record_format.md` |
 
 The errors that the tools report in the KDL files of this table are in
 [Descriptions](descriptions.md).
