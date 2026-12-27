@@ -214,8 +214,9 @@ fn slots(form: &mut Form<'_>, ui: &mut Ui, site: Site<'_>, named: NamedPeriphera
         .filter(|(slot, _)| slot.kind == ResourceKind::Pin);
     let has_pin = |slot: &Slot| given.iter().any(|(own, _)| *own == slot.name);
     if pins.clone().next().is_some() && !pins.any(|(slot, _)| has_pin(slot)) {
-        // The compiler takes it where each slot can be empty.
-        note(ui, "No pin assigned", Tone::Warning);
+        // The catalog does not say whether the module needs a pin: a servo does, and the timer
+        // of a schedule does not.
+        note(ui, "No pin assigned", Tone::Weak);
     }
     for (slot, accepted) in &known {
         let present = given.iter().find(|(own, _)| *own == slot.name);

@@ -220,6 +220,16 @@ fn a_filtered_list_stays_at_its_button() {
     }
 }
 
+/// The catalog does not say whether the module needs a pin.
+#[test]
+fn a_timer_without_a_pin_has_no_warning() {
+    let place = Place::with(&projects::project("bench"));
+    let mut editor = place.start(Some(&place.path("bench.nfproj")));
+    editor.select("fast_src");
+    let details = editor.painted("peripheral, pwm").color;
+    assert_eq!(editor.painted("No pin assigned").color, details);
+}
+
 #[test]
 fn a_conflict_is_shown_and_repaired() {
     let place = place(|files| {

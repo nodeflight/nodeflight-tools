@@ -262,6 +262,9 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
 - An instance has one user. One that another peripheral in use has is an error at the later
   of the two, and its pins are not reported beside it. The edit that leads there is not
   refused: the error is in Problems, and below the field `instance`.
+- `No pin assigned` tells that no slot for a pin has one. It is no warning, since the catalog
+  does not say whether the module needs a pin: a servo does, and the timer of a schedule
+  does not.
 - A peripheral that a block no longer names stays in the hardware file. A resource of an
   unused peripheral can be chosen.
 - Without a hardware file, the argument has the peripherals of the board only, and the other

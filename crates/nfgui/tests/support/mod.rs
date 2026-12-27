@@ -29,7 +29,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_app::Storage;
@@ -169,6 +169,13 @@ impl Place {
     }
 }
 
+/// Text as the window shows it.
+pub struct Painted {
+    pub place: Rect,
+    pub is_cut: bool,
+    pub color: Color32,
+}
+
 pub struct Editor {
     pub harness: Harness<'static, App>,
     pub watcher: ManualWatcher,
@@ -210,6 +217,21 @@ impl Editor {
             .query_all_by_label_contains(part)
             .next()
             .is_some()
+    }
+
+    /// Returns the first text of the last frame that starts with `start`.
+    #[track_caller]
+    pub fn painted(&self, start: &str) -> Painted {
+        let shapes = &self.harness.output().shapes;
+        let mut texts = shapes.iter().filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text().starts_with(start) => Some(Painted {
+                place: text.visual_bounding_rect(),
+                is_cut: text.galley.elided,
+                color: text.galley.job.sections[0].format.color,
+            }),
+            _ => None,
+        });
+        texts.next().expect("text is on the window")
     }
 
     /// Clicks the widget with a name.
