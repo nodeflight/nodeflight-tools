@@ -94,6 +94,11 @@ impl<T> File<T> {
         &self.content
     }
 
+    /// Returns the typed content for a change that the source does not have.
+    pub(super) fn content_mut(&mut self) -> &mut T {
+        &mut self.content
+    }
+
     /// Returns the place of the format node, where missing top-level items
     /// are reported.
     pub fn header(&self) -> Place {

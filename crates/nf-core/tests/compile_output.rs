@@ -20,8 +20,8 @@ mod common;
 
 use common::flat::{NAME, edited, files, output, report, stage, with_graph};
 use common::projects::{Files, load};
-use nf_core::compile::compile;
-use nf_core::model::{Digest, Manifest, SourceFile};
+use nf_core::compile::{OutputFile, compile};
+use nf_core::model::{DevicePath, Digest, Manifest, SourceFile};
 use nf_core::netlist::Netlist;
 
 fn put(files: &mut Files, path: &str, text: &str) {
@@ -221,4 +221,69 @@ fn further_netlists_of_int_follow_the_load() {
     assert_ne!(without.config_digest, found.config_digest);
     assert_ne!(without.param_digest, found.param_digest);
     assert_eq!(without.sources.len(), found.sources.len());
+}
+
+#[test]
+fn a_relocated_project_loads_from_its_new_place_alone() {
+    let project = load(&common::projects::project("bench"), "bench.nfproj").expect("example loads");
+    let [original, relocated] = [
+        project.clone(),
+        project.clone().relocated(directory("/int/nf")),
+    ]
+    .map(|project| compile(&project).expect("example compiles").files);
+    let text = |files: &[OutputFile], name: &str| {
+        let file = files.iter().find(|file| file.name == name);
+        String::from_utf8(file.expect("file is in the output").bytes.clone()).expect("ASCII")
+    };
+    let manifest = |files: &[OutputFile]| {
+        let bytes = text(files, "main.nfman").into_bytes();
+        let name = "main.nfman".to_owned();
+        Manifest::parse(&SourceFile { name, bytes }).expect("manifest is valid")
+    };
+    assert_eq!(
+        text(&relocated, "main.nfnet"),
+        text(&original, "main.nfnet").replace("/ext/nf/", "/int/nf/")
+    );
+    for name in ["vars.nfnet", "bench.nfnet"] {
+        assert_eq!(text(&relocated, name), text(&original, name));
+    }
+
+    let (original, relocated) = (manifest(&original), manifest(&relocated));
+    let lines = [
+        "inc /int/nf/main.nfnet\n",
+        "inc /int/defaults.nfnet\ninc /int/nf/vars.nfnet\ninc /int/nf/bench.nfnet\n",
+    ];
+    let defaults = project.catalog().defaults.as_ref().expect("board");
+    let output = compile(&project).expect("example compiles").files;
+    let netlists = [
+        String::from_utf8(defaults.bytes.clone()).expect("ASCII"),
+        text(&output, "vars.nfnet"),
+        text(&output, "bench.nfnet"),
+    ];
+    let texts = lines.into_iter().chain(netlists.iter().map(String::as_str));
+    let stream: String = texts
+        .map(|text| Netlist::parse(text.as_bytes()).canonical_stream())
+        .collect();
+    assert_eq!(relocated.config_digest, Digest::of(stream));
+    assert_ne!(relocated.config_digest, original.config_digest);
+    // The boot file of the board has params of its own.
+    assert_ne!(relocated.param_digest, original.param_digest);
+    assert_eq!(relocated.sources, original.sources);
+}
+
+#[test]
+fn a_directory_beyond_the_line_limit_is_an_error() {
+    let project = load(&common::projects::project("bench"), "bench.nfproj").expect("example loads");
+    let project = project.relocated(directory(&format!("/int/{}", "n".repeat(600))));
+    let errors = compile(&project).expect_err("path does not fit in a line");
+    let has_error = errors.iter().any(|error| {
+        error
+            .headline
+            .ends_with("expected at most 509 bytes and 32 words")
+    });
+    assert!(has_error, "{errors:?}");
+}
+
+fn directory(path: &str) -> DevicePath {
+    DevicePath::new(path).expect("path is valid")
 }

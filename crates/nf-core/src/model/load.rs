@@ -25,13 +25,13 @@ use nf_kdl::Shown;
 
 use super::file::Failure;
 use super::{
-    At, Digest, File, FileDigest, Graph, GraphEntry, Hardware, Items, Library, LibraryEntry, Name,
-    Named, Project, ProjectPath, SourceFile, Variables, rules,
+    At, DevicePath, Digest, File, FileDigest, Graph, GraphEntry, Hardware, Items, Library,
+    LibraryEntry, Name, Named, Project, ProjectPath, SourceFile, Variables, rules,
 };
 use crate::catalog::{Export, Listing, Origin, Sources};
 use crate::diagnostic::{self, Diagnostic, at_start};
 use crate::format::{FileKind, Format};
-use crate::netlist::{Directory, Files, ReadError};
+use crate::netlist::{Directory, Files, Keyword, ReadError, WriteError, Writer};
 use crate::reader::{self, IO, LIBRARY, Location, PATH};
 use crate::schema::Model;
 
@@ -157,6 +157,27 @@ impl LoadedProject {
             }),
             _ => Err(loader.into_errors()),
         }
+    }
+
+    /// Replaces the output directory by `directory`, and the boot file of the
+    /// catalog by one that includes the output and nothing else.
+    ///
+    /// A device without the disk of the project, such as the simulation, loads
+    /// the compiled project from there. The config digest covers the `inc`
+    /// lines, so it differs from the one of the unchanged project. The param
+    /// digest leaves out the `var` lines of the replaced boot file. The input
+    /// files keep their bytes, so locks and source digests are those of the
+    /// project on disk.
+    #[must_use]
+    pub fn relocated(mut self, directory: DevicePath) -> Self {
+        let mut boot = Writer::default();
+        // The path of another netlist of the output exceeds the limit of a line
+        // as well, which the compiler reports.
+        let main = format!("{directory}/main.nfnet");
+        let _: Result<(), WriteError> = boot.instruction(Keyword::Inc, &[main]);
+        self.catalog.boot.bytes = boot.finish().into_bytes();
+        self.project.content_mut().output.directory.value = directory;
+        self
     }
 
     /// Returns the `.nfproj` file.
