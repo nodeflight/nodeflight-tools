@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 use common::{World, graph};
 use egui_flowgraph_geom::{Diagram, Point, Rect, Vec2, svg_port_names};
 use nf_core::model::Graph;
-use nf_layout::{GraphDiagram, Interface, ScheduleStyle, StripePart, StripePattern};
+use nf_layout::{Background, GraphDiagram, Interface, ScheduleStyle, StripePart, StripePattern};
 
 /// Font size of block names in the SVG drawing.
 const FONT: f32 = 12.0;
@@ -139,13 +139,15 @@ fn an_instance_has_one_part_per_schedule() {
 #[test]
 fn schedules_have_different_looks() {
     let graph = graph(&schedules(33));
-    let looks = (0..33).map(|i| {
-        let style = ScheduleStyle::of(&graph, &format!("s{i}")).expect("schedule exists");
-        (style.colour(), format!("{:?}", style.pattern()))
-    });
-    let looks: Vec<_> = looks.collect();
-    assert_eq!(looks[..32].iter().collect::<BTreeSet<_>>().len(), 32);
-    assert_eq!(looks[32], looks[0]);
+    for background in [Background::Light, Background::Dark] {
+        let looks = (0..33).map(|i| {
+            let style = ScheduleStyle::of(&graph, &format!("s{i}")).expect("schedule exists");
+            (style.colour(background), format!("{:?}", style.pattern()))
+        });
+        let looks: Vec<_> = looks.collect();
+        assert_eq!(looks[..32].iter().collect::<BTreeSet<_>>().len(), 32);
+        assert_eq!(looks[32], looks[0]);
+    }
     assert_eq!(ScheduleStyle::of(&graph, "none"), None);
 }
 

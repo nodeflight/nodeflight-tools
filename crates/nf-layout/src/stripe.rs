@@ -19,6 +19,7 @@
 use egui_flowgraph_geom::{BlockOf, Point, Rect, Side, Vec2, svg_port_names};
 use nf_core::model::{Graph, Named};
 
+use crate::body::Outline;
 use crate::diagram::{GraphDiagram, Item, Node};
 use crate::text::FONT;
 
@@ -46,6 +47,18 @@ const COLOURS: [[u8; 3]; 8] = [
     [0xa3, 0x93, 0x00],
     [0x6b, 0x3a, 0x1c],
 ];
+/// The same colours for a dark background, with a contrast of 4 to 1 or more to
+/// the grey of a block.
+const DARK_COLOURS: [[u8; 3]; 8] = [
+    [0x6c, 0xb0, 0xf5],
+    [0xff, 0x9f, 0x45],
+    [0x4f, 0xc9, 0x9a],
+    [0xc7, 0x92, 0xea],
+    [0xff, 0x7a, 0x80],
+    [0x4c, 0xc4, 0xd8],
+    [0xd6, 0xc6, 0x4a],
+    [0xc9, 0x9a, 0x72],
+];
 const PATTERNS: [StripePattern; 4] = [
     StripePattern::Solid,
     StripePattern::Dashed,
@@ -63,6 +76,13 @@ const PATTERNS: [StripePattern; 4] = [
 pub struct ScheduleStyle {
     /// Index of the schedule in its graph.
     index: usize,
+}
+
+/// Background of a drawing, which decides the set of colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Background {
+    Light,
+    Dark,
 }
 
 /// Division of a stripe along its length.
@@ -91,9 +111,13 @@ impl ScheduleStyle {
         Some(Self { index })
     }
 
-    /// Returns red, green and blue, for a light background.
-    pub fn colour(self) -> [u8; 3] {
-        COLOURS[self.index % COLOURS.len()]
+    /// Returns red, green and blue.
+    pub fn colour(self, background: Background) -> [u8; 3] {
+        let colours = match background {
+            Background::Light => COLOURS,
+            Background::Dark => DARK_COLOURS,
+        };
+        colours[self.index % colours.len()]
     }
 
     pub fn pattern(self) -> StripePattern {
@@ -182,7 +206,7 @@ pub(crate) fn stripe<'a>(
 
     let count = styles.len() as f32;
     let least = count * (MIN_LENGTH + PART_GAP) - PART_GAP;
-    let Some((rect, is_level)) = space(block, interface.outline_width() / 2.0, least) else {
+    let Some((rect, is_level)) = space(block, Outline::of(interface).width() / 2.0, least) else {
         return Vec::new();
     };
     let length = if is_level {

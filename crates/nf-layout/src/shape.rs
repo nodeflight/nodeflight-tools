@@ -116,15 +116,6 @@ impl<'a> Interface<'a> {
         }
     }
 
-    /// Returns the width of the outline of a block, which is centred on the edges
-    /// of its rectangle.
-    pub fn outline_width(self) -> f32 {
-        match self {
-            Self::Module(_) | Self::Unknown(_) => 1.5,
-            Self::Graph(_) => 3.0,
-        }
-    }
-
     /// Returns the schedules that the outputs of `block` belong to, sorted by
     /// name: of a module the one that runs it, else the one that it is the source
     /// of, and of an instance those at its schedule ports.

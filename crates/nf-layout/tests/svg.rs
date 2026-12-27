@@ -21,9 +21,10 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{World, graph};
+use nf_core::catalog::Quantity;
 use nf_core::compile::{Computed, Instance, Transfer};
 use nf_core::model::{Graph, HierarchicalName, Name};
-use nf_layout::{Annotations, GraphDiagram, render_svg};
+use nf_layout::{Annotations, GraphDiagram, NodeId, PortId, WireId, render_svg};
 
 fn draw(world: &World, graph: &Graph) -> String {
     let diagram = GraphDiagram::new(graph, |block| world.interface(graph, block));
@@ -285,6 +286,39 @@ fn marks_belong_to_the_graph_of_the_wire() {
     let below = titles(&Annotations::of_instances(&computed, "a.nfgraph"));
     assert_eq!(below, ["x: from slow at unknown rate to fast at 50 Hz"]);
     assert!(titles(&Annotations::of_instances(&computed, "b.nfgraph")).is_empty());
+}
+
+/// Instances can give the same wire different quantities.
+#[test]
+fn a_wire_has_the_quantity_that_all_instances_agree_on() {
+    let block = |text: &str| HierarchicalName::new(text).expect("name is valid");
+    let quantity = |text: &str| Quantity::parse(text).expect("expression is valid");
+    let of =
+        |name: &str, input: &str, text: &str| ((block(name), input.to_owned()), quantity(text));
+    let instance = |name: &str| Instance {
+        name: block(name),
+        schedules: BTreeMap::new(),
+        params: BTreeMap::new(),
+    };
+    let computed = Computed {
+        quantities: BTreeMap::from([
+            of("b", "p", "length"),
+            of("x/b", "p", "length/time"),
+            of("y/b", "p", "length/time"),
+            of("x/b", "q", "length"),
+            of("y/b", "q", "time"),
+            of("other/b", "p", "1"),
+        ]),
+        instances: BTreeMap::from([("a.nfgraph".to_owned(), vec![instance("x"), instance("y")])]),
+        ..Computed::default()
+    };
+    let top = Annotations::of_top(&computed);
+    let below = Annotations::of_instances(&computed, "a.nfgraph");
+    let wire = |port| WireId::new(NodeId::Block("b"), PortId::Input(port));
+    assert_eq!(top.quantity_of(&wire("p")), Some("length"));
+    assert_eq!(top.quantity_of(&wire("q")), None);
+    assert_eq!(below.quantity_of(&wire("p")), Some("length/time"));
+    assert_eq!(below.quantity_of(&wire("q")), None);
 }
 
 /// Xorshift generator, so that every run draws the same graphs.

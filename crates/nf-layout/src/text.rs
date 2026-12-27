@@ -46,31 +46,54 @@ impl Line {
         self.size * LINE
     }
 
-    /// Returns the rectangle of the line that is vertically centred on
-    /// `position`.
-    pub(crate) fn place(&self, position: Point, align: TextAlign) -> Rect {
-        let place = TextPlace {
+    /// Returns the line with its place. `position` is at half the height.
+    pub(crate) fn at(self, position: Point, align: TextAlign) -> Text {
+        let Self { text, size } = self;
+        Text {
+            text,
+            size,
             position,
             align,
+        }
+    }
+}
+
+/// Line of text with its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    pub text: String,
+    /// Height of the font.
+    pub size: f32,
+    /// Point of the text that `align` names, at half the height.
+    pub position: Point,
+    pub align: TextAlign,
+}
+
+impl Text {
+    /// Returns the area of the text, by an estimate of its width.
+    pub fn rect(&self) -> Rect {
+        let place = TextPlace {
+            position: self.position,
+            align: self.align,
             direction: TextDirection::Level,
             size: self.size,
-            width: self.width(),
+            width: width(&self.text, self.size),
         };
         place.rect()
     }
 
-    /// Returns the element that draws the line at the same place.
-    pub(crate) fn element(&self, position: Point, align: TextAlign, attributes: &str) -> String {
-        let anchor = match align {
+    /// Returns the SVG element that draws the text.
+    pub(crate) fn element(&self, attributes: &str) -> String {
+        let anchor = match self.align {
             TextAlign::Start => "start",
             TextAlign::Middle => "middle",
             TextAlign::End => "end",
         };
         format!(
             r#"<text x="{}" y="{}" font-size="{}" text-anchor="{anchor}"{attributes}>{}</text>"#,
-            number(position.x),
+            number(self.position.x),
             // Renderers differ in their support of `dominant-baseline`.
-            number(position.y + self.size * 0.35),
+            number(self.position.y + self.size * 0.35),
             number(self.size),
             escape_xml(&self.text),
         )
