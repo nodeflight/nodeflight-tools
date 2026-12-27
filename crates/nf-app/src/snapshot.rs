@@ -19,17 +19,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use nf_core::catalog::{ArgumentKind, Direction};
+use nf_core::catalog::{ArgumentKind, Direction, PeripheralFilter};
 use nf_core::compile::{Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
-    ArgumentValue, BlockKind, Graph, GraphReference, LoadedProject, Name, Named, Orientation,
-    Point, Size,
+    ArgumentValue, BlockKind, Graph, GraphReference, HierarchicalName, LoadedProject, Name, Named,
+    Orientation, ParamValue, Point, Size,
 };
 use nf_layout::{Annotations, Connections, GraphDiagram, Interface};
 
 use crate::command::{Command, NewBlock, NewBlockKind};
 use crate::edit;
+use crate::query::hardware::board_tags;
 use crate::revision::{Revision, Revisions};
 
 /// Number of a state of a [`Workspace`](crate::Workspace). Each change of the
@@ -189,8 +190,78 @@ impl Snapshot {
         paths.into_iter().filter_map(revision).collect()
     }
 
+    /// Returns the param of the project that `param` of an instance stands for. A
+    /// bound one stands for the param that it is bound to. `instance` has the names
+    /// of the blocks from the top graph down, joined by `/`, and is empty for the
+    /// top graph. `None` when a block is no instance.
+    pub fn project_param(&self, instance: &str, param: &str) -> Option<HierarchicalName> {
+        let mut path = self.project.top().path();
+        let mut blocks = Vec::new();
+        for name in instance.split('/').filter(|name| !name.is_empty()) {
+            let (_, graph) = self.graph(path)?;
+            blocks.push(graph.blocks.get(name)?);
+            path = self.target(path, name)?;
+        }
+        let mut param = param;
+        while let Some(BlockKind::Graph { bindings, .. }) = blocks.last().map(|block| &block.kind)
+            && let Some(binding) = bindings.get(param)
+        {
+            param = &binding.from.value;
+            blocks.pop();
+        }
+        let names = blocks.iter().map(|block| block.name()).chain([param]);
+        HierarchicalName::new(&names.collect::<Vec<_>>().join("/"))
+    }
+
+    /// Returns the value that the variables files give a param of the project, with
+    /// the path of the file. The last file with a value applies.
+    pub fn value(&self, param: &str) -> Option<(&str, &ParamValue)> {
+        self.project.variables().iter().rev().find_map(|file| {
+            let value = file.content().values.get(param)?;
+            Some((file.path(), &value.value.value))
+        })
+    }
+
+    /// Returns the revisions of the files that a change of the value of a param of
+    /// the project depends on: the variables files, and the graphs that its name
+    /// leads through.
+    pub fn value_revisions(&self, param: &str) -> Revisions {
+        let files = self.project.variables().iter().map(|file| file.path());
+        let mut paths: BTreeSet<&str> = files.collect();
+        let mut path = Some(self.project.top().path());
+        for name in param.split('/') {
+            let Some(present) = path else { break };
+            paths.insert(present);
+            path = self.target(present, name);
+        }
+        let revision = |path: &str| Some((path.to_owned(), self.revision(path)?));
+        paths.into_iter().filter_map(revision).collect()
+    }
+
+    /// Returns the tags of the peripherals of an accepted type, sorted: those of
+    /// the hardware file, and those that the board defines. `None` without a
+    /// hardware file.
+    pub fn peripherals(&self, accepts: PeripheralFilter) -> Option<Vec<String>> {
+        let own = &self.project.hardware()?.content().peripherals;
+        let catalog = self.project.catalog();
+        let own = own.iter().map(|peripheral| {
+            let instance = peripheral.instance.value.to_string();
+            (peripheral.name().to_owned(), instance)
+        });
+        // The hardware file replaces a peripheral of the board.
+        let mut instances = board_tags(catalog);
+        instances.extend(own);
+        let is_accepted = |instance: &str| {
+            let instance = catalog.hardware.instance(instance);
+            instance.is_some_and(|i| accepts.accepts(i.peripheral_type().interface))
+        };
+        let tags = instances.into_iter();
+        let tags = tags.filter(|(_, instance)| is_accepted(instance));
+        Some(tags.map(|(tag, _)| tag).collect())
+    }
+
     /// Returns the revision of an input file.
-    fn revision(&self, path: &str) -> Option<Revision> {
+    pub fn revision(&self, path: &str) -> Option<Revision> {
         let mut inputs = self.project.inputs();
         let input = inputs.find(|file| file.name == path)?;
         Some(Revision::of(&input.bytes))

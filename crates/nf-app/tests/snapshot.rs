@@ -22,7 +22,8 @@ use std::collections::BTreeSet;
 
 use nf_app::command::{Command, NewBlockKind};
 use nf_app::{Basis, GraphOwner, Origin, Revisions, Snapshot};
-use nf_core::model::{ArgumentValue, Name, Point};
+use nf_core::catalog::{InterfaceType, PeripheralFilter};
+use nf_core::model::{ArgumentValue, Name, ParamValue, Point};
 use nf_layout::{Interface, Shape};
 use support::{Memory, commands, flat, levels, nested, projects};
 
@@ -190,4 +191,58 @@ fn the_revisions_are_those_of_the_graph_and_its_instances() {
     let expected: Revisions = project.revisions("sub/inner.nfgraph");
     let read = workspace.view(Origin::User).revision("sub/inner.nfgraph");
     assert_eq!(expected.values().next().copied(), read.ok());
+}
+
+#[test]
+fn a_param_of_an_instance_has_a_value_with_its_file() {
+    let files = projects::project("bench-lib");
+    let workspace = support::open(&files, "bench-lib.nfproj");
+    let project = snapshot(&workspace);
+    let gain = project.project_param("lp", "gain").expect("block exists");
+    assert_eq!(gain.as_str(), "lp/gain");
+    let (file, value) = project.value(&gain).expect("file has a value");
+    assert_eq!(file, "variables.nfvars");
+    assert!(matches!(value, ParamValue::Number(number) if number.get() == 10.0));
+    assert!(project.value("lp/none").is_none());
+    assert_eq!(project.project_param("none", "gain"), None);
+    let revisions = project.value_revisions(&gain);
+    let paths: Vec<&str> = revisions.keys().map(String::as_str).collect();
+    let library = "lib/nf-wave/lowpass1.nfgraph";
+    assert_eq!(paths, [library, "system.nfgraph", "variables.nfvars"]);
+    // The revisions suffice for the command.
+    let set = r#"[{"op": "set_value", "in": "variables.nfvars", "name": "lp/gain", "value": 2.5}]"#;
+    let mut workspace = workspace;
+    let basis = Basis::Complete(&revisions);
+    let applied = workspace.apply_from(Origin::User, "Set", &commands(set), basis);
+    applied.unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// The bindings lead from the inner instance to the param of the outermost graph.
+#[test]
+fn a_bound_param_stands_for_the_one_above() {
+    let workspace = support::open(&levels(), flat::NAME);
+    let project = snapshot(&workspace);
+    let computed = project.analyse().computed;
+    let mut count = 0;
+    for instance in computed.instances.values().flatten() {
+        for (param, expected) in &instance.params {
+            let found = project.project_param(&instance.name, param);
+            assert_eq!(found.as_ref(), Some(expected), "{}/{param}", instance.name);
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+}
+
+#[test]
+fn an_argument_is_offered_the_peripherals_of_its_type() {
+    let files = projects::project("servo-wave");
+    let workspace = support::open(&files, "servo-wave.nfproj");
+    let project = snapshot(&workspace);
+    let tags = |filter| project.peripherals(filter).expect("hardware is known");
+    let pwm = tags(PeripheralFilter::Only(InterfaceType::Pwm));
+    assert!(pwm.contains(&"pwm1".to_owned()) && pwm.contains(&"pwm2".to_owned()));
+    assert!(!pwm.contains(&"motion_spi".to_owned()), "{pwm:?}");
+    let any = tags(PeripheralFilter::Any);
+    assert!(any.contains(&"motion_spi".to_owned()) && any.len() > pwm.len());
 }

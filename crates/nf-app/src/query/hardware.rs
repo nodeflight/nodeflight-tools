@@ -372,7 +372,7 @@ impl<S: Storage> Query<'_, '_, S> {
 
 /// Returns the instances of the `per` lines of the board by tag. A later line
 /// replaces an earlier one.
-fn board_tags(catalog: &Export) -> BTreeMap<String, String> {
+pub(crate) fn board_tags(catalog: &Export) -> BTreeMap<String, String> {
     let mut tags = BTreeMap::new();
     if let Some(file) = &catalog.defaults {
         for statement in Netlist::parse(file.bytes.as_slice()).statements() {
