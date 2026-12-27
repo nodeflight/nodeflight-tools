@@ -20,9 +20,13 @@ use egui_flowgraph::egui::{
     self, Align, Align2, Color32, CornerRadius, Label, Layout, Painter, RichText, Sense, Shape,
     Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
 };
+use egui_flowgraph::geom::WireOf;
 use egui_flowgraph::geom::{Point, Rect, TextAlign, Vec2};
-use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter};
-use nf_layout::{Background, LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks};
+use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter, WireStyle};
+use nf_layout::{
+    ArmingWire, Background, DANGER, DANGER_INK, DangerSign, LegendEntry, MarkKind, Outline,
+    ScheduleStyle, Text, place_marks,
+};
 
 use crate::picture::{Block, Picture};
 
@@ -49,6 +53,9 @@ const STRIPE: egui::Vec2 = vec2(36.0, 4.0);
 /// its edge.
 const LEGEND_MARGIN: f32 = 10.0;
 const LEGEND_PADDING: f32 = 6.0;
+
+/// Least height of the sign of a dangerous block on the screen, in points.
+const MIN_SIGN: f32 = 11.0;
 
 /// Returns the background that the colours of the schedules are for.
 fn background(visuals: &Visuals) -> Background {
@@ -92,6 +99,22 @@ impl Appearance<Picture> for Look<'_> {
             let position = text.position + moved;
             painter.text(position, alignment(text), text.size, &text.text);
         }
+        if let Some(sign) = &block.sign {
+            let sign = shown_sign(sign, painter.transform.scale(), moved);
+            // Labels keep clear of texts only, so the sign covers one.
+            let (center, height) = (sign.rect().center(), sign.rect().size().y);
+            let position = center + Vec2::new(0.0, height * 0.2);
+            painter.text(position, Align2::CENTER_CENTER, height * 0.45, "m");
+            danger(painter.painter, &painter.transform, &sign);
+        }
+    }
+
+    fn wire_style(&self, wire: &WireOf<'_, Picture>, visuals: &Visuals) -> WireStyle {
+        if self.picture.is_arming(&wire.id) {
+            arming(visuals)
+        } else {
+            WireStyle::new(visuals)
+        }
     }
 
     fn decorate_wire(&self, wire: &WirePainter<'_, Picture>) {
@@ -117,6 +140,35 @@ impl Appearance<Picture> for Look<'_> {
                 wire.visuals,
             );
         }
+    }
+}
+
+/// Returns the look of a wire that carries a permit.
+fn arming(visuals: &Visuals) -> WireStyle {
+    let [red, green, blue] = ArmingWire::colour(background(visuals));
+    WireStyle {
+        color: Color32::from_rgb(red, green, blue),
+        width: ArmingWire::WIDTH,
+        dash: ArmingWire::DASH.to_vec(),
+    }
+}
+
+/// Returns the sign as the canvas has it at a scale: at a small zoom it is larger than in
+/// the drawing.
+pub(crate) fn shown_sign(sign: &DangerSign, scale: f32, moved: Vec2) -> DangerSign {
+    let height = sign.rect().size().y * scale;
+    sign.scaled((MIN_SIGN / height).max(1.0), moved)
+}
+
+/// Paints the sign of a dangerous block.
+fn danger(painter: &Painter, transform: &Transform, sign: &DangerSign) {
+    let [fill, ink] = [DANGER, DANGER_INK].map(|[r, g, b]| Color32::from_rgb(r, g, b));
+    let corners = sign.triangle().map(|corner| transform.to_screen(corner));
+    let height = transform.rect_to_screen(sign.rect()).height();
+    let stroke = Stroke::new(height * 0.08, ink);
+    painter.add(Shape::convex_polygon(corners.to_vec(), fill, stroke));
+    for part in sign.exclamation() {
+        painter.rect_filled(transform.rect_to_screen(part), CornerRadius::ZERO, ink);
     }
 }
 
@@ -285,5 +337,14 @@ fn sample(ui: &Ui, rect: egui::Rect, entry: &LegendEntry) {
         LegendEntry::Mark(kind) => {
             symbol(ui.painter(), &transform, *kind, center, ui.visuals());
         }
+        LegendEntry::Arming => {
+            let style = arming(ui.visuals());
+            let line = [rect.left_center(), rect.right_center()];
+            let stroke = Stroke::new(style.width, style.color);
+            let [dash, gap] = ArmingWire::DASH;
+            ui.painter()
+                .extend(Shape::dashed_line(&line, stroke, dash, gap));
+        }
+        LegendEntry::Danger => danger(ui.painter(), &transform, &DangerSign::at(center)),
     }
 }

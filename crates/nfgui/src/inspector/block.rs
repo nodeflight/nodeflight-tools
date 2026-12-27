@@ -16,7 +16,8 @@
 
 //! Fields of a block.
 
-use eframe::egui::Ui;
+use eframe::egui::{Label, RichText, Ui};
+use egui_phosphor::regular as icon;
 use nf_app::command::Command;
 use nf_core::catalog::{self, ArgumentKind, Constant};
 use nf_core::compile::Transfer;
@@ -24,6 +25,7 @@ use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, HierarchicalName, Name, Named, Param, Source,
 };
 use nf_diagram::{ItemId, Picture, PortId, WireId};
+use nf_layout::Caution;
 
 use super::entry::{self, Outcome, Target};
 use super::form::{Form, Hints, Shape, description, fact, section};
@@ -63,6 +65,17 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, name: &str) {
             target.map_or(Interface::Unknown, |(_, graph)| Interface::Graph(graph))
         }
     };
+    let caution = match &interface {
+        Interface::Module(module) => Caution::of_module(module),
+        Interface::Graph(_) => {
+            let target = project.target(picture.path(), name);
+            target.and_then(|path| project.caution(path)).cloned()
+        }
+        Interface::Unknown => None,
+    };
+    if let Some(caution) = caution {
+        warning(ui, &caution);
+    }
     match &interface {
         Interface::Module(module) => description(ui, &module.doc),
         Interface::Graph(graph) => description(ui, graph.doc.as_deref().unwrap_or_default()),
@@ -93,6 +106,18 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, name: &str) {
         params(form, ui, block, graph);
     }
     computed(form, ui, block);
+}
+
+/// Shows what the user has to know about a block, with a sign for a dangerous one.
+fn warning(ui: &mut Ui, caution: &Caution) {
+    let color = ui.visuals().warn_fg_color;
+    let text = if caution.is_dangerous {
+        format!("{}  {}", icon::WARNING, caution.text)
+    } else {
+        caution.text.clone()
+    };
+    ui.add(Label::new(RichText::new(text).color(color)).wrap());
+    ui.add_space(4.0);
 }
 
 fn arguments(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface<'_>) {

@@ -19,8 +19,9 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use nf_core::catalog::Module;
-use nf_core::model::{BlockKind, Name};
+use nf_core::model::{Graph, Name};
 
+use crate::contents::{Content, Contents};
 use crate::snapshot::Snapshot;
 
 /// Block of a module with a warning or a class.
@@ -44,42 +45,46 @@ impl Snapshot {
     /// and its length is limited by the blocks in the files. It is sorted by the number of
     /// instances around the block, then by the order of the files.
     pub fn flagged_blocks(&self, path: &str) -> Vec<FlaggedBlock<'_>> {
-        let modules = &self.project().catalog().modules;
-        let mut found = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut open = VecDeque::new();
-        if let Some((file, _)) = self.graph(path) {
-            seen.insert(file.path);
-            open.push_back((file.path, Vec::new()));
-        }
-        while let Some((path, above)) = open.pop_front() {
-            let blocks = self.graph(path).into_iter();
-            for block in blocks.flat_map(|(_, graph)| &graph.blocks) {
-                let own = || {
-                    let mut names = above.clone();
-                    names.push(&block.name.value);
-                    names
-                };
-                match &block.kind {
-                    BlockKind::Module(name) => {
-                        let module = modules.get(&name.value);
-                        let is_flagged = |m: &&Module| m.class.is_some() || m.warning.is_some();
-                        found.extend(module.filter(is_flagged).map(|module| FlaggedBlock {
-                            graph: path,
-                            module,
-                            path: own(),
-                        }));
-                    }
-                    BlockKind::Graph { .. } => {
-                        if let Some(target) = self.target(path, &block.name.value)
-                            && seen.insert(target)
-                        {
-                            open.push_back((target, own()));
-                        }
-                    }
+        let graph = self.graph(path);
+        graph.map_or(Vec::new(), |(file, graph)| find(self, file.path, graph))
+    }
+}
+
+/// Returns the list of [`Snapshot::flagged_blocks`] for the graph at `path`, which is
+/// `graph`.
+pub(crate) fn find<'a>(
+    contents: &'a dyn Contents,
+    path: &'a str,
+    graph: &'a Graph,
+) -> Vec<FlaggedBlock<'a>> {
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::from([path]);
+    let mut open = VecDeque::from([(path, graph, Vec::new())]);
+    while let Some((path, graph, above)) = open.pop_front() {
+        for block in &graph.blocks {
+            let own = || {
+                let mut names = above.clone();
+                names.push(&block.name.value);
+                names
+            };
+            let Some(content) = contents.content(path, block) else {
+                continue;
+            };
+            match content {
+                Content::Module(module) => {
+                    let is_flagged = module.class.is_some() || module.warning.is_some();
+                    found.extend(is_flagged.then(|| FlaggedBlock {
+                        graph: path,
+                        module,
+                        path: own(),
+                    }));
+                }
+                Content::Graph(target, graph) => {
+                    let is_new = seen.insert(target);
+                    open.extend(is_new.then(|| (target, graph, own())));
                 }
             }
         }
-        found
     }
+    found
 }

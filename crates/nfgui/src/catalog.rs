@@ -20,6 +20,7 @@ use eframe::egui::{
     AtomExt as _, Button, DragAndDrop, Label, RichText, ScrollArea, Sense, TextEdit, TextWrapMode,
     Ui,
 };
+use egui_phosphor::regular as icon;
 use nf_app::Part;
 use nf_app::command::NewBlockKind;
 use nf_core::model::GraphReference;
@@ -106,15 +107,40 @@ fn reference(part: &Part<'_>) -> String {
 
 /// Shows a part that the graph cannot have.
 fn unavailable(ui: &mut Ui, part: &Part<'_>, reason: &str) {
-    let button = Button::new(part.name)
+    let button = Button::new((part.name, sign(ui, part)))
         .frame_when_inactive(false)
         .wrap_mode(TextWrapMode::Truncate);
     let row = ui.add_enabled(false, button);
-    let name = format!("Block {}", reference(part));
+    let name = accessible_name(part);
     crate::bars::name(&row, &format!("{name}, {reason}"));
     ui.indent(name, |ui| {
         ui.add(Label::new(RichText::new(reason).small()).wrap());
     });
+}
+
+/// Returns the sign of a dangerous module, or of a graph that contains one; an empty text
+/// for the others.
+fn sign(ui: &Ui, part: &Part<'_>) -> RichText {
+    let is_dangerous = part.caution.as_ref().is_some_and(|own| own.is_dangerous);
+    let sign = if is_dangerous { icon::WARNING } else { "" };
+    RichText::new(sign).color(ui.visuals().warn_fg_color)
+}
+
+fn accessible_name(part: &Part<'_>) -> String {
+    let danger = match &part.caution {
+        Some(caution) if caution.is_dangerous => ", dangerous",
+        _ => "",
+    };
+    format!("Block {}{danger}", reference(part))
+}
+
+/// Returns the text about a part beside the pointer: first what the user has to know.
+fn hover_text(part: &Part<'_>) -> String {
+    let help = "Drag to the graph or double-click to add";
+    let warning = part.caution.as_ref().map(|own| own.text.as_str());
+    let texts = [warning.unwrap_or_default(), part.doc.trim(), help].into_iter();
+    let texts = texts.filter(|text| !text.is_empty());
+    texts.collect::<Vec<_>>().join("\n\n")
 }
 
 /// Shows a part. Returns whether the user adds it by a double click.
@@ -122,6 +148,7 @@ fn row(ui: &mut Ui, picture: &Picture, part: &Part<'_>) -> bool {
     let first = part.doc.lines().next().unwrap_or_default();
     let texts = (
         part.name,
+        sign(ui, part),
         RichText::new(first).weak().small().atom_shrink(true),
     );
     let button = Button::new(texts)
@@ -129,14 +156,13 @@ fn row(ui: &mut Ui, picture: &Picture, part: &Part<'_>) -> bool {
         .wrap_mode(TextWrapMode::Truncate)
         .sense(Sense::click_and_drag());
     let row = ui.add(button);
-    crate::bars::name(&row, &format!("Block {}", reference(part)));
+    crate::bars::name(&row, &accessible_name(part));
     // The addition keeps the files of this moment, so it is made once per drag.
     if row.drag_started() {
         DragAndDrop::set_payload(ui.ctx(), Addition::new(picture, part));
     }
     let is_added = row.double_clicked();
-    let help = "Drag to the graph or double-click to add";
-    row.on_hover_text(format!("{}\n\n{help}", part.doc).trim().to_owned());
+    row.on_hover_text(hover_text(part));
     is_added
 }
 
@@ -152,6 +178,7 @@ mod tests {
             kind: NewBlockKind::Module(Name::new("sub_f").expect("name is valid")),
             name: "sub_f",
             doc: "Difference of two values.",
+            caution: None,
         };
         let finds = |search: &str| {
             let words: Vec<_> = search.split_whitespace().map(str::to_owned).collect();

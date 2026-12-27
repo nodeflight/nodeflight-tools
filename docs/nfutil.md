@@ -741,6 +741,11 @@ graph.
   them apart without colours: solid, dashed, dotted, dash-dotted, and again from
   the fifth. The ninth schedule is blue again, but dashed. The 33rd has the look
   of the first.
+- A triangle with an exclamation mark at a corner of a block is the sign of a module of the
+  [class](formats/descriptions.md#class-and-warning) `dangerous`, or of an instance that
+  contains one at any depth. The title of the block begins with the warning, also for a
+  module without the class.
+- A wire of the type `arming` is magenta, wider than the others and dashed.
 - A wire whose source or input does not exist is left out.
 - A wire without `via` can have a simple shape, which can cross blocks, when it
   shares its output with wires of about 1000 bends or more.
@@ -759,7 +764,8 @@ title of a mark, which browsers show under the pointer, has the details.
 - Below the top graph, a wire has the marks of all instances of the graph. The
   title begins with the name of the instance.
 - The legend below the diagram lists the schedules of the blocks with their
-  stripes, for the top graph also with their rates, and the marks in use.
+  stripes, for the top graph also with their rates, and the marks in use, those of
+  dangerous blocks and wires of the type `arming` included.
 - Without a resolution of every block of the project, or for a graph without
   instances, no wire has a mark.
 

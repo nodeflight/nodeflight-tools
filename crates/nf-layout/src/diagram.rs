@@ -16,6 +16,8 @@
 
 //! Graph as the diagram that the router and the widget read.
 
+use std::collections::BTreeSet;
+
 use egui_flowgraph_geom as geom;
 use egui_flowgraph_geom::{BlockOf, Diagram, Endpoint, PortNames, PortRefOf, Rect, Route, WireOf};
 use nf_core::model::{
@@ -23,6 +25,7 @@ use nf_core::model::{
     WireReference,
 };
 
+use crate::caution::Caution;
 use crate::shape::{Interface, Rectangle, Shape};
 use crate::text::{FONT, Line};
 
@@ -36,6 +39,8 @@ pub struct GraphDiagram<'a> {
     graph: &'a Graph,
     /// In drawing order.
     nodes: Vec<Node<'a>>,
+    /// Sources of permits.
+    arming: BTreeSet<&'a WireReference>,
 }
 
 /// Item of a graph that has a place.
@@ -73,6 +78,7 @@ pub(crate) struct Node<'a> {
     rect: Rect,
     orientation: Orientation,
     ports: Vec<Port<'a>>,
+    pub(crate) caution: Option<Caution>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -105,7 +111,36 @@ impl<'a> GraphDiagram<'a> {
         Self {
             graph,
             nodes: notes.chain(inports).chain(blocks).chain(outports).collect(),
+            arming: BTreeSet::new(),
         }
+    }
+
+    /// Adds what a graph does not have by itself: `caution` returns what the user has to
+    /// know about a block, and `is_arming` whether a source gives a permit.
+    pub fn marked(
+        mut self,
+        caution: impl Fn(&'a Block) -> Option<Caution>,
+        is_arming: impl Fn(&'a WireReference) -> bool,
+    ) -> Self {
+        for node in &mut self.nodes {
+            if let Item::Block(block, _) = node.item {
+                node.caution = caution(block);
+            }
+        }
+        let inputs = self.graph.blocks.iter().flat_map(|block| &block.inputs);
+        let of_inputs = inputs.filter_map(|input| match &input.source {
+            Source::Wire { from, .. } => Some(&from.value),
+            Source::Param(_) => None,
+        });
+        let of_outports = self.graph.outports.iter().map(|port| &port.from.value);
+        let sources: BTreeSet<_> = of_inputs.chain(of_outports).collect();
+        self.arming = sources.into_iter().filter(|own| is_arming(own)).collect();
+        self
+    }
+
+    /// Returns whether a wire carries a permit.
+    pub fn is_arming(&self, wire: &WireOf<'_, Self>) -> bool {
+        self.arming.iter().any(|own| source(own) == wire.source)
     }
 
     pub fn graph(&self) -> &'a Graph {
@@ -129,6 +164,7 @@ impl<'a> Node<'a> {
             rect: Rect::from_min_size(point(note.position), geom::Vec2::new(width, height)),
             orientation: Orientation::Right,
             ports: Vec::new(),
+            caution: None,
         }
     }
 
@@ -187,6 +223,7 @@ impl<'a> Node<'a> {
             rect: Rect::from_corners(point(position), point(end)),
             orientation,
             ports: ports.collect(),
+            caution: None,
         }
     }
 

@@ -112,11 +112,28 @@ graphs of libraries are read-only and refuse every change. A block of a module w
 [`warning`](formats/descriptions.md#class-and-warning) is refused as well; see
 [Confirmation](commands.md#confirmation).
 
+### Blocks with a warning
+
+A triangle with an exclamation mark is the sign of the class `dangerous`:
+
+| Place | Sign |
+| - | - |
+| Panel Catalog | Beside the name of a dangerous module, and of a graph that contains one at any depth |
+| Graph area | At a corner of the block or the instance, with a least size at a small zoom |
+| Panel Inspector | Before the warning at the top |
+
+The text under the pointer begins with the warning, for an instance with the names of the
+blocks inside. The panel Inspector has the same text. A module with a warning and without
+the class has the text and no sign.
+
 ### Wires
 
 During the drag of a wire, the ports are marked that it can go to: those whose types
 and quantities fit all present wires, by the rules of the compiler. A drop on
 another port changes nothing. An input has one wire, and a new one replaces it.
+
+A wire of the type `arming`, a permit for motors, is magenta, wider than the others and
+dashed. A bool is no permit: the module `arming_gate` makes one from switches.
 
 An outport always has a source, so its wire moves to another source and is not taken
 away. Its route is always automatic.
@@ -297,7 +314,7 @@ frequency, and two pins with the same number on different ports share an externa
 | Selection | Content |
 | - | - |
 | Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note |
-| Block | Module or graph with its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
+| Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Port, note | Its fields |
 | Wire | Source, target and quantity, the delay of a feedback, and the change of the rate |
 | Several items | Their number, the arguments that have the same value in all blocks, and the stage of the blocks |

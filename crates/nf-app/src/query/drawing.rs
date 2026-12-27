@@ -17,10 +17,11 @@
 //! Drawing of a graph as SVG.
 
 use nf_core::diagnostic::Diagnostic;
-use nf_layout::{Annotations, GraphDiagram, Interface, render_svg};
+use nf_layout::{Annotations, render_svg};
 
 use super::Query;
 use super::sources::Found;
+use crate::contents::{self, caution};
 use crate::error::Error;
 use crate::storage::Storage;
 
@@ -36,10 +37,9 @@ impl<S: Storage> Query<'_, '_, S> {
             Some((top, computed)) if **path == *top => Annotations::of_top(&computed),
             Some((_, computed)) => Annotations::of_instances(&computed, path),
         };
-        let diagram = GraphDiagram::new(graph, |block| {
-            let interface = self.sources.interface(path, block);
-            interface.map_or(Interface::Unknown(graph), Into::into)
-        });
+        let sources = &self.sources;
+        let caution = |path: &str, graph: &_| caution(sources, path, graph);
+        let diagram = contents::diagram(sources, path, graph, caution);
         Ok(render_svg(&diagram, &annotations))
     }
 

@@ -17,8 +17,9 @@
 //! Structural types of the ports of blocks.
 
 use nf_core::catalog::{ArgumentKind, LinkType};
-use nf_core::model::{BlockKind, Source, WireReference};
+use nf_core::model::{Block, Graph, Source, WireReference};
 
+use crate::contents::{Content, Contents};
 use crate::snapshot::Snapshot;
 
 /// Graphs to follow at most to the module at the end of a wire. A graph that contains
@@ -29,82 +30,106 @@ impl Snapshot {
     /// Returns the type of an output of a block of the graph at `path`, or of an outport of
     /// its graph; `None` when no known module gives it.
     pub fn output_type(&self, path: &str, block: &str, output: &str) -> Option<LinkType> {
-        self.type_of_output(path, block, output, MAX_DEPTH)
+        let (_, graph) = self.graph(path)?;
+        of_output(self, path, graph, block, output, MAX_DEPTH)
     }
 
     /// Returns the type of an input of a block of the graph at `path`, or of an inport of
     /// its graph, under the same condition.
     pub fn input_type(&self, path: &str, block: &str, input: &str) -> Option<LinkType> {
-        self.type_of_input(path, block, input, MAX_DEPTH)
+        let (_, graph) = self.graph(path)?;
+        of_input(self, path, graph.blocks.get(block)?, input, MAX_DEPTH)
     }
 
     /// Returns the type of an inport of the graph at `path`, which a block that reads it
     /// gives. All have the same type in a valid project.
     pub fn inport_type(&self, path: &str, inport: &str) -> Option<LinkType> {
-        self.type_of_inport(path, inport, MAX_DEPTH)
-    }
-
-    fn type_of_output(
-        &self,
-        path: &str,
-        block: &str,
-        output: &str,
-        depth: usize,
-    ) -> Option<LinkType> {
-        let depth = depth.checked_sub(1)?;
         let (_, graph) = self.graph(path)?;
-        match &graph.blocks.get(block)?.kind {
-            BlockKind::Module(module) => {
-                let module = self.project().catalog().modules.get(&module.value)?;
-                let output = module.outputs.iter().find(|own| own.name == output)?;
-                Some(output.signal.link_type())
-            }
-            BlockKind::Graph { .. } => {
-                let path = self.target(path, block)?;
-                let (_, graph) = self.graph(path)?;
-                match &graph.outports.get(output)?.from.value {
-                    WireReference::Output { block, output } => {
-                        self.type_of_output(path, block, output, depth)
-                    }
-                    WireReference::Inport(name) => self.type_of_inport(path, name, depth),
-                }
-            }
+        of_inport(self, path, graph, inport, MAX_DEPTH)
+    }
+}
+
+/// Returns the type of what a wire of the graph at `path`, which is `graph`, starts at.
+pub(crate) fn of_source(
+    contents: &dyn Contents,
+    path: &str,
+    graph: &Graph,
+    source: &WireReference,
+) -> Option<LinkType> {
+    of_reference(contents, path, graph, source, MAX_DEPTH)
+}
+
+fn of_reference(
+    contents: &dyn Contents,
+    path: &str,
+    graph: &Graph,
+    source: &WireReference,
+    depth: usize,
+) -> Option<LinkType> {
+    match source {
+        WireReference::Output { block, output } => {
+            of_output(contents, path, graph, block, output, depth)
+        }
+        WireReference::Inport(name) => of_inport(contents, path, graph, name, depth),
+    }
+}
+
+fn of_output(
+    contents: &dyn Contents,
+    path: &str,
+    graph: &Graph,
+    block: &str,
+    output: &str,
+    depth: usize,
+) -> Option<LinkType> {
+    let depth = depth.checked_sub(1)?;
+    match contents.content(path, graph.blocks.get(block)?)? {
+        Content::Module(module) => {
+            let output = module.outputs.iter().find(|own| own.name == output)?;
+            Some(output.signal.link_type())
+        }
+        Content::Graph(path, graph) => {
+            let source = &graph.outports.get(output)?.from.value;
+            of_reference(contents, path, graph, source, depth)
         }
     }
+}
 
-    fn type_of_input(
-        &self,
-        path: &str,
-        block: &str,
-        input: &str,
-        depth: usize,
-    ) -> Option<LinkType> {
-        let depth = depth.checked_sub(1)?;
-        let (_, graph) = self.graph(path)?;
-        match &graph.blocks.get(block)?.kind {
-            BlockKind::Module(module) => {
-                let module = self.project().catalog().modules.get(&module.value)?;
-                let argument = module.arguments.iter().find(|own| own.name == input)?;
-                match &argument.kind {
-                    ArgumentKind::Link { signal, .. } => Some(signal.link_type()),
-                    _ => None,
-                }
+fn of_input(
+    contents: &dyn Contents,
+    path: &str,
+    block: &Block,
+    input: &str,
+    depth: usize,
+) -> Option<LinkType> {
+    let depth = depth.checked_sub(1)?;
+    match contents.content(path, block)? {
+        Content::Module(module) => {
+            let argument = module.arguments.iter().find(|own| own.name == input)?;
+            match &argument.kind {
+                ArgumentKind::Link { signal, .. } => Some(signal.link_type()),
+                _ => None,
             }
-            BlockKind::Graph { .. } => self.type_of_inport(self.target(path, block)?, input, depth),
         }
+        Content::Graph(path, graph) => of_inport(contents, path, graph, input, depth),
     }
+}
 
-    fn type_of_inport(&self, path: &str, inport: &str, depth: usize) -> Option<LinkType> {
-        let (_, graph) = self.graph(path)?;
-        let is_read = |source: &Source| match source {
-            Source::Wire { from, .. } => {
-                matches!(&from.value, WireReference::Inport(name) if name.as_str() == inport)
-            }
-            Source::Param(_) => false,
-        };
-        graph.blocks.iter().find_map(|block| {
-            let input = block.inputs.iter().find(|own| is_read(&own.source))?;
-            self.type_of_input(path, &block.name.value, &input.name.value, depth)
-        })
-    }
+fn of_inport(
+    contents: &dyn Contents,
+    path: &str,
+    graph: &Graph,
+    inport: &str,
+    depth: usize,
+) -> Option<LinkType> {
+    let is_read = |source: &Source| match source {
+        Source::Wire { from, .. } => {
+            matches!(&from.value, WireReference::Inport(name) if name.as_str() == inport)
+        }
+        Source::Param(_) => false,
+    };
+    graph.blocks.iter().find_map(|block| {
+        let input = block.inputs.iter().find(|own| is_read(&own.source))?;
+        of_input(contents, path, block, &input.name.value, depth)
+    })
 }

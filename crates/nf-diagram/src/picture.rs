@@ -26,8 +26,8 @@ use egui_flowgraph::geom::{
 use nf_app::{Revisions, Snapshot};
 use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
-    Annotations, Connections, GraphDiagram, LegendEntry, Mark, NodeId, Outline, PlacedMark,
-    ScheduleStyle, Text, place_marks,
+    Annotations, Connections, DangerSign, GraphDiagram, LegendEntry, Mark, NodeId, Outline,
+    PlacedMark, ScheduleStyle, Text, place_marks,
 };
 
 use crate::edit::reference;
@@ -119,6 +119,8 @@ pub(crate) struct Block {
     pub(crate) stripe: Vec<StripePart>,
     pub(crate) inside: Vec<Text>,
     pub(crate) beside: Vec<Text>,
+    /// Sign of a dangerous block.
+    pub(crate) sign: Option<DangerSign>,
     /// Stage of a block of the top graph; `None` when the project has one stage only.
     pub(crate) stage: Option<String>,
 }
@@ -142,6 +144,8 @@ struct Wire {
     /// Symbols at the input, while its block is in its place.
     placed: Vec<PlacedMark>,
     quantity: WireQuantity,
+    /// The wire carries a permit.
+    is_arming: bool,
 }
 
 impl Picture {
@@ -185,6 +189,7 @@ impl Picture {
                 .collect(),
             inside: body.inside,
             beside: body.beside,
+            sign: body.sign,
         });
         let blocks: Vec<Block> = blocks.collect();
         let scene = Scene::new(diagram);
@@ -197,6 +202,7 @@ impl Picture {
             }
         }
         let wires = diagram.wires().map(|wire| {
+            let is_arming = diagram.is_arming(&wire);
             let marks: Vec<Mark> = annotations.marks_of(&wire.id).cloned().collect();
             let placed = match scene.anchor(&wire.target) {
                 Ok(anchor) => place_marks(anchor, &marks),
@@ -218,6 +224,7 @@ impl Picture {
                 marks,
                 placed,
                 quantity,
+                is_arming,
             }
         });
         let wires: Vec<Wire> = wires.collect();
@@ -275,6 +282,12 @@ impl Picture {
     /// Returns what the compiler has found about the quantity of a wire.
     pub fn quantity(&self, wire: &WireId) -> Option<&WireQuantity> {
         Some(&self.wires[*self.wires_by_id.get(wire)?].quantity)
+    }
+
+    /// Returns whether a wire carries a permit.
+    pub fn is_arming(&self, wire: &WireId) -> bool {
+        let index = self.wires_by_id.get(wire);
+        index.is_some_and(|index| self.wires[*index].is_arming)
     }
 
     /// Returns what a wire of the graph can start at, in the order of the items.

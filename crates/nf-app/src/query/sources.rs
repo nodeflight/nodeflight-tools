@@ -28,6 +28,7 @@ use nf_core::model::{
 use nf_core::netlist::{Files, ReadError};
 
 use crate::command::json::graph_reference;
+use crate::contents::{Content, Contents};
 use crate::revision::{Revision, Revisions};
 use crate::storage::Storage;
 use crate::view::View;
@@ -354,10 +355,23 @@ impl<'a> Described<'a> {
 
 impl<'a> From<Described<'a>> for nf_layout::Interface<'a> {
     fn from(described: Described<'a>) -> Self {
+        Content::from(described).into()
+    }
+}
+
+impl<'a> From<Described<'a>> for Content<'a> {
+    fn from(described: Described<'a>) -> Self {
         match described {
             Described::Module(module) => Self::Module(module),
-            Described::Graph(_, graph) => Self::Graph(graph),
+            Described::Graph(path, graph) => Self::Graph(path, graph),
         }
+    }
+}
+
+impl Contents for Sources {
+    fn content(&self, path: &str, block: &Block) -> Option<Content<'_>> {
+        let (path, _) = self.graphs.get_key_value(path)?;
+        self.interface(path, block).map(Into::into)
     }
 }
 

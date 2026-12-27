@@ -24,6 +24,7 @@ use egui_flowgraph_geom::{
 use nf_core::model::{Block, BlockKind, Named, Source};
 
 use crate::annotations::{Annotations, Mark, MarkKind};
+use crate::caution::DangerSign;
 use crate::diagram::{GraphDiagram, Item, Node, note_lines};
 use crate::shape::Interface;
 use crate::stripe::{ScheduleStyle, StripePart, largest_gap, stripe};
@@ -48,8 +49,8 @@ const MARK_GAP: f32 = 2.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body<'a> {
     pub outline: Outline,
-    /// Description of a block: what it instantiates, and its schedules. Empty
-    /// for the other nodes.
+    /// Description of a block: what the user has to know before using it, what it
+    /// instantiates, and its schedules. Empty for the other nodes.
     pub title: String,
     /// Empty for a node without a schedule, as [`GraphDiagram::stripe`] returns
     /// it.
@@ -58,6 +59,8 @@ pub struct Body<'a> {
     pub inside: Vec<Text>,
     /// Texts that have no room inside. Wires can cross them.
     pub beside: Vec<Text>,
+    /// Sign of a dangerous block.
+    pub sign: Option<DangerSign>,
 }
 
 /// Kind of the outline of a node.
@@ -109,6 +112,10 @@ pub enum LegendEntry {
     /// Schedule with its name, and its rate when it is known.
     Schedule(ScheduleStyle, String),
     Mark(MarkKind),
+    /// Wire that carries a permit.
+    Arming,
+    /// Sign of a dangerous block.
+    Danger,
 }
 
 impl LegendEntry {
@@ -118,6 +125,8 @@ impl LegendEntry {
             Self::Schedule(_, text) => text,
             Self::Mark(MarkKind::Delay) => "value of the previous run",
             Self::Mark(MarkKind::Rate) => "rate transition",
+            Self::Arming => "permit to arm",
+            Self::Danger => "dangerous block",
         }
     }
 }
@@ -197,17 +206,24 @@ impl<'a> GraphDiagram<'a> {
             Item::Inport | Item::Outport => (Outline::Interface, String::new()),
             Item::Block(item, interface) => (Outline::of(interface), title(item, interface)),
         };
+        let title = match &node.caution {
+            Some(caution) => format!("{}\n{title}", caution.text),
+            None => title,
+        };
         let (inside, beside) = texts(block, node, &stripe);
+        let is_dangerous = node.caution.as_ref().is_some_and(|own| own.is_dangerous);
+        let sign = is_dangerous.then(|| DangerSign::place(block.rect, &beside));
         Body {
             outline,
             title,
             stripe,
             inside,
             beside,
+            sign,
         }
     }
 
-    /// Lists the schedules of the blocks, then the kinds of marks on the wires.
+    /// Lists the schedules of the blocks, then the marks of the wires and the blocks.
     pub fn legend(&self, annotations: &Annotations) -> Vec<LegendEntry> {
         self.legend_of(&Scene::new(self), annotations)
     }
@@ -237,10 +253,17 @@ impl<'a> GraphDiagram<'a> {
             let mut ends = [&wire.source, &wire.target].into_iter();
             ends.all(|end| scene.anchor(end).is_ok())
         });
-        let marks = wires.flat_map(|wire| annotations.marks_of(&wire.id));
+        let wires: Vec<_> = wires.collect();
+        let marks = wires.iter();
+        let marks = marks.flat_map(|wire| annotations.marks_of(&wire.id));
         let kinds: BTreeSet<MarkKind> = marks.map(|mark| mark.kind).collect();
         let marks = kinds.into_iter().map(LegendEntry::Mark);
-        schedules.chain(marks).collect()
+        let has_permit = wires.iter().any(|wire| self.is_arming(wire));
+        let cautions = self.nodes().iter().filter_map(|node| node.caution.as_ref());
+        let has_danger = cautions.into_iter().any(|own| own.is_dangerous);
+        let arming = has_permit.then_some(LegendEntry::Arming);
+        let danger = has_danger.then_some(LegendEntry::Danger);
+        schedules.chain(marks).chain(arming).chain(danger).collect()
     }
 }
 

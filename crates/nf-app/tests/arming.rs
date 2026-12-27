@@ -204,3 +204,94 @@ fn a_view_has_the_warning_and_no_error() {
         assert_eq!(warnings.count(), 2, "{origin:?} {found:?}");
     }
 }
+
+#[test]
+fn a_part_and_a_graph_have_a_caution() {
+    let project = snapshot(&files());
+    let parts = project.parts();
+    let found = parts.iter().filter_map(|part| {
+        let caution = part.caution.as_ref()?;
+        let first: String = caution.text.chars().take(24).collect();
+        Some(format!("{} {} {first}", part.name, caution.is_dangerous))
+    });
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        [
+            "arming_always true Permit without an arming",
+            "arming_from_bool true Permit in one step, with",
+            "experiment true Dangerous module",
+            "notice false Needs a \"cooled\" board.",
+            "outer true odd (experiment): Danger",
+            "part true always (arming_always): ",
+        ]
+    );
+    // The dangerous ones come first, at any depth.
+    let caution = project
+        .caution(TOP)
+        .expect("graph has blocks to know about");
+    let lines: Vec<_> = caution
+        .text
+        .lines()
+        .map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            Some("o/odd (experiment)"),
+            Some("p/always (arming_always)"),
+            Some("note (notice)")
+        ]
+    );
+    assert!(caution.is_dangerous);
+    assert_eq!(project.caution("none.nfgraph"), None);
+
+    let blocks: String = (0..7)
+        .map(|n| format!("block n{n} module=notice {{ at 0 0; }}\n"))
+        .collect();
+    let project = snapshot(&support::common::arming::project(&blocks, &[]));
+    let caution = project
+        .caution(TOP)
+        .expect("graph has blocks to know about");
+    assert!(!caution.is_dangerous);
+    assert_eq!(caution.text.lines().count(), 5);
+    assert!(caution.text.ends_with("\nand 3 more"));
+}
+
+/// The drawing has the signs of the blocks and the look of the wires, also from an
+/// instance and for an inport.
+#[test]
+fn a_drawing_has_signs_and_permits() {
+    let workspace = open(&files(), flat::NAME);
+    let view = workspace.view(Origin::User);
+    let query = view.query().expect("files are readable");
+    let count = |graph: Option<&str>, part: &str| {
+        let svg = query.drawing(graph).expect("graph is drawn");
+        svg.matches(part).count()
+    };
+    let (sign, permit) = ("fill=\"#ffc107\"", "stroke=\"#c80a9a\"");
+    // Two instances with a dangerous block, and the entry of the legend.
+    assert_eq!(count(None, sign), 3);
+    assert!(count(None, permit) >= 2);
+    assert_eq!(count(Some("part"), sign), 2);
+    assert!(count(Some("part"), permit) >= 4);
+    assert!(count(Some("outer"), permit) >= 3);
+    let harmless = open(&support::common::arming::project("", &[]), flat::NAME);
+    let view = harmless.view(Origin::User);
+    let query = view.query().expect("files are readable");
+    let svg = query.drawing(None).expect("graph is drawn");
+    assert!(!svg.contains("ffc107") && !svg.contains("c80a9a"));
+}
+
+/// A graph with a dangerous block in a hidden graph looks like one without.
+#[test]
+fn a_drawing_for_an_ai_client_has_nothing_of_hidden_graphs() {
+    let ai = "ai default=edit { level \"part.nfgraph\" off; }";
+    let workspace = open_for_ai(&files(), flat::NAME, ai);
+    let view = workspace.view(Origin::Ai);
+    let query = view.query().expect("files are readable");
+    let svg = query.drawing(Some("top.nfgraph")).expect("graph is drawn");
+    assert!(!svg.contains("arming_always"));
+    assert!(svg.contains("o: graph outer"));
+    // One of its own.
+    assert!(svg.contains("odd (experiment): Dangerous module"));
+}

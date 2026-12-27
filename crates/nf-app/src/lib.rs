@@ -109,6 +109,7 @@
 mod additions;
 mod change;
 pub mod command;
+mod contents;
 mod copy;
 mod edit;
 mod error;

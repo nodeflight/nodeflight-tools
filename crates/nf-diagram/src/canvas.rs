@@ -23,7 +23,7 @@ use egui_flowgraph::egui::{
     PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, Stroke, StrokeKind,
     TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
-use egui_flowgraph::geom::{Hit, Point};
+use egui_flowgraph::geom::{Hit, Point, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
 use nf_app::Revisions;
 
@@ -31,7 +31,7 @@ use crate::act::{ARRANGE, Act, Copied, Pasted, Subsystem};
 use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
 use crate::menu::{self, Choice, Entry, Line};
 use crate::paint;
-use crate::picture::{ItemId, Picture, PortId, WireId};
+use crate::picture::{Block, ItemId, Picture, PortId, WireId};
 
 /// Distance of the grid. Positions that `nf-layout` computes are multiples of it.
 pub(crate) const GRID: f32 = 10.0;
@@ -199,7 +199,8 @@ impl Canvas {
             && !self.is_pressed
             && matches!(self.overlay, Overlay::None)
         {
-            describe(response, picture, shown.hovered.as_ref(), point);
+            let scale = transform.scale();
+            describe(response, picture, shown.hovered.as_ref(), point, scale);
         }
         events
     }
@@ -261,13 +262,18 @@ impl Canvas {
         wires
     }
 
-    /// Takes note of an edit that the user has made beside the canvas, whose result
-    /// `picture` shows. Its item becomes the selection. A press on the canvas can end
+    /// Takes note of an edit of the user that has applied, whose result `picture`
+    /// shows. Its item becomes the selection. A press on the canvas can end
     /// the entry of a text there, and the drag that begins with it goes on when the
     /// drawing stays.
     pub fn applied(&mut self, edit: &Edit, picture: &Picture) {
         self.awaited = edit.select.clone();
         self.own = Some(picture.revisions().clone());
+    }
+
+    /// Forgets the items of an edit that the user has taken back before it applied.
+    pub fn withdrawn(&mut self) {
+        self.awaited = Vec::new();
     }
 
     /// Shows why an action had no effect, at a place of the graph.
@@ -812,7 +818,18 @@ fn describe(
     picture: &Picture,
     hovered: Option<&Hit<ItemId, PortId, WireId>>,
     point: Point,
+    scale: f32,
 ) {
+    // The sign is beside its block.
+    let is_sign = |block: &&Block| {
+        let sign = block.sign.as_ref();
+        let sign = sign.map(|sign| paint::shown_sign(sign, scale, Vec2::default()));
+        sign.is_some_and(|sign| sign.rect().contains(point))
+    };
+    if let Some(block) = picture.blocks.iter().rev().find(is_sign) {
+        response.on_hover_text_at_pointer(&block.title);
+        return;
+    }
     let mut marks = picture.placed_marks();
     if let Some(mark) = marks.find(|mark| mark.rect().contains(point)) {
         response.on_hover_text_at_pointer(&mark.text);

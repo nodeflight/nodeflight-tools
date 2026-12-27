@@ -21,11 +21,12 @@ use std::collections::BTreeMap;
 
 use egui_flowgraph_geom::{
     self as geom, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Scene, SvgElements, SvgStyle,
-    TextAlign, Vec2, WireOf, escape_xml,
+    TextAlign, Vec2, WireOf, WireStyle, escape_xml,
 };
 
 use crate::annotations::{Annotations, MarkKind};
 use crate::body::{Body, GAP, LegendEntry, Outline, place_marks};
+use crate::caution::{ArmingWire, DANGER, DANGER_INK, DangerSign};
 use crate::diagram::{GraphDiagram, Node, NodeId};
 use crate::stripe::{Background, ScheduleStyle};
 use crate::text::{FONT, Line, SMALL_FONT, Text, number};
@@ -98,6 +99,20 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
         BlockBody::Custom(elements.join("\n"))
     }
 
+    fn occupied(&self, block: &BlockOf<'_, GraphDiagram<'a>>) -> Vec<Rect> {
+        let node = self.nodes.get(&block.id);
+        let sign = node.and_then(|node| self.diagram.body(node, block).sign);
+        sign.iter().map(DangerSign::rect).collect()
+    }
+
+    fn wire(&self, wire: &WireOf<'_, GraphDiagram<'a>>) -> WireStyle {
+        if self.diagram.is_arming(wire) {
+            arming()
+        } else {
+            WireStyle::default()
+        }
+    }
+
     fn font_size(&self) -> f32 {
         FONT
     }
@@ -117,8 +132,12 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
     fn overlay(&self, scene: &Scene<'_, GraphDiagram<'a>>, content: Rect) -> Option<SvgElements> {
         let mut drawing = Drawing::default();
         for (block, node) in scene.blocks().iter().zip(self.diagram.nodes()) {
-            for text in self.diagram.body(node, block).beside {
+            let body = self.diagram.body(node, block);
+            for text in body.beside {
                 drawing.text(&text, HALO);
+            }
+            if let Some(sign) = body.sign {
+                drawing.sign(sign, &body.title);
             }
         }
         let bounds = drawing
@@ -132,6 +151,18 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
     fn background(&self) -> Option<Cow<'static, str>> {
         Some("#ffffff".into())
     }
+}
+
+fn arming() -> WireStyle {
+    WireStyle {
+        color: hex(ArmingWire::colour(Background::Light)).into(),
+        width: ArmingWire::WIDTH,
+        dash: ArmingWire::DASH.to_vec(),
+    }
+}
+
+fn hex([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
 /// Returns the elements of the outline of a node, none for a note.
@@ -176,8 +207,8 @@ fn stripe_element(style: ScheduleStyle, rect: Rect, title: &str) -> String {
         format!("M{x} {y}h{width}v{height}h-{width}z")
     });
     let marks: String = marks.collect();
-    let [red, green, blue] = style.colour(Background::Light);
-    let start = format!(r##"<path d="{marks}" fill="#{red:02x}{green:02x}{blue:02x}""##);
+    let colour = hex(style.colour(Background::Light));
+    let start = format!(r#"<path d="{marks}" fill="{colour}""#);
     if title.is_empty() {
         format!("{start}/>")
     } else {
@@ -239,6 +270,27 @@ impl Drawing {
         self.elements.push(format!("<g>{title}{shape}</g>"));
     }
 
+    fn sign(&mut self, sign: DangerSign, title: &str) {
+        self.include(sign.rect());
+        let corners = sign.triangle();
+        let corners = corners.map(|p| format!("{} {}", number(p.x), number(p.y)));
+        let marks = sign.exclamation().map(|part| {
+            let (min, size) = (part.min(), part.size());
+            let [x, y, width, height] = [min.x, min.y, size.x, size.y].map(number);
+            format!("M{x} {y}h{width}v{height}h-{width}z")
+        });
+        let title = match title {
+            "" => String::new(),
+            title => format!("<title>{}</title>", escape_xml(title)),
+        };
+        let (fill, ink) = (hex(DANGER), hex(DANGER_INK));
+        self.elements.push(format!(
+            r#"<g>{title}<path d="M{}Z" fill="{fill}" stroke="{ink}" stroke-linejoin="round"/><path d="{}" fill="{ink}"/></g>"#,
+            corners.join("L"),
+            marks.concat(),
+        ));
+    }
+
     /// Draws the entries below each other, from `start` down.
     fn legend(&mut self, entries: &[LegendEntry], start: Point) {
         for (index, entry) in entries.iter().enumerate() {
@@ -252,6 +304,21 @@ impl Drawing {
                     self.include(rect);
                 }
                 LegendEntry::Mark(kind) => self.symbol(*kind, rect.center(), ""),
+                LegendEntry::Arming => {
+                    let style = arming();
+                    let (start, dash) = (rect.min(), style.dash.iter().copied().map(number));
+                    self.elements.push(format!(
+                        r#"<path d="M{} {}h{}" stroke="{}" stroke-width="{}" stroke-dasharray="{}"/>"#,
+                        number(start.x),
+                        number(rect.center().y),
+                        number(rect.size().x),
+                        style.color,
+                        number(style.width),
+                        dash.collect::<Vec<_>>().join(" "),
+                    ));
+                    self.include(rect);
+                }
+                LegendEntry::Danger => self.sign(DangerSign::at(rect.center()), ""),
             }
             let position = Point::new(rect.max().x + GAP, rect.center().y);
             let text = Line::new(entry.text(), SMALL_FONT).at(position, TextAlign::Start);

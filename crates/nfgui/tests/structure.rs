@@ -370,7 +370,7 @@ fn a_block_of_a_module_with_a_warning_is_refused() {
     search(&mut editor, "arming_always");
     let reason = "[confirmation error]: Unconfirmed arming_always in block arming_always of";
     refused(&mut editor, reason, |editor| {
-        editor.double_click("Block arming_always");
+        editor.double_click("Block arming_always, dangerous");
     });
     assert!(!editor.has("arming_always"));
 }

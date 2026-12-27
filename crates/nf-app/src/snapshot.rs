@@ -16,6 +16,7 @@
 
 //! State of a project that a program keeps or hands to another thread.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -23,12 +24,13 @@ use nf_core::catalog::{ArgumentKind, Direction};
 use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
-    ArgumentValue, BlockKind, Graph, GraphReference, HierarchicalName, LoadedProject, Name, Named,
-    Orientation, ParamValue, Point, Size,
+    ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, LoadedProject, Name,
+    Named, Orientation, ParamValue, Point, Size,
 };
-use nf_layout::{Annotations, Connections, GraphDiagram, Interface};
+use nf_layout::{Annotations, Caution, Connections, GraphDiagram, Interface};
 
 use crate::command::{Command, NewBlock, NewBlockKind};
+use crate::contents::{self, Content, Contents};
 use crate::copy::free_name;
 use crate::edit;
 use crate::revision::{Revision, Revisions};
@@ -53,12 +55,30 @@ pub struct Snapshot {
     project: Arc<LoadedProject>,
     /// Follows from the project. The window asks for it in each frame.
     allocation: Arc<OnceLock<Allocation>>,
+    /// By the path of the graph, for the same reason.
+    cautions: Arc<OnceLock<BTreeMap<String, Caution>>>,
 }
 
 /// Tells whether both are the same state of the same workspace.
 impl PartialEq for Snapshot {
     fn eq(&self, other: &Self) -> bool {
         self.version == other.version && Arc::ptr_eq(&self.project, &other.project)
+    }
+}
+
+impl Contents for Snapshot {
+    fn content(&self, path: &str, block: &Block) -> Option<Content<'_>> {
+        Some(match &block.kind {
+            BlockKind::Module(module) => {
+                let modules = &self.project.catalog().modules;
+                Content::Module(modules.get(&module.value)?)
+            }
+            BlockKind::Graph { reference, .. } => {
+                let (holder, _) = self.graph(path)?;
+                let (file, graph) = target(&self.project, holder.owner, &reference.value)?;
+                Content::Graph(file.path, graph)
+            }
+        })
     }
 }
 
@@ -88,6 +108,8 @@ pub struct Part<'a> {
     /// Name without the library.
     pub name: &'a str,
     pub doc: &'a str,
+    /// What a user has to know before adding it.
+    pub caution: Option<Cow<'a, Caution>>,
 }
 
 /// What the compiler finds out about a [`Snapshot`].
@@ -113,6 +135,7 @@ impl Snapshot {
             version,
             project,
             allocation: Arc::default(),
+            cautions: Arc::default(),
         }
     }
 
@@ -178,20 +201,19 @@ impl Snapshot {
 
     /// Returns the diagram of `graph` as if the file at `path` had this content.
     pub fn diagram_of<'a>(&'a self, path: &str, graph: &'a Graph) -> Option<GraphDiagram<'a>> {
-        let (file, _) = self.graph(path)?;
-        let modules = &self.project.catalog().modules;
-        Some(GraphDiagram::new(graph, |block| match &block.kind {
-            BlockKind::Module(module) => {
-                let module = modules.get(&module.value);
-                module.map_or(Interface::Unknown(graph), Interface::Module)
-            }
-            BlockKind::Graph { reference, .. } => {
-                let target = target(&self.project, file.owner, &reference.value);
-                target.map_or(Interface::Unknown(graph), |(_, graph)| {
-                    Interface::Graph(graph)
-                })
-            }
-        }))
+        self.graph(path)?;
+        let caution = |path: &str, _: &_| self.caution(path).cloned();
+        Some(contents::diagram(self, path, graph, caution))
+    }
+
+    /// Returns what a user has to know about the blocks in the graph at `path`, those in
+    /// its instances included.
+    pub fn caution(&self, path: &str) -> Option<&Caution> {
+        let cautions = self.cautions.get_or_init(|| {
+            let graphs = list(&self.project).into_iter();
+            contents::cautions(self, graphs.map(|(file, graph)| (file.path, graph)))
+        });
+        cautions.get(path)
     }
 
     /// Returns the content that the graph at `path` has after commands; `None`
@@ -290,6 +312,7 @@ impl Snapshot {
                 kind: NewBlockKind::Module(Name::new(&module.name)?),
                 name: &module.name,
                 doc: &module.doc,
+                caution: Caution::of_module(module).map(Cow::Owned),
             })
         });
         let graphs = list(&self.project).into_iter();
@@ -307,6 +330,7 @@ impl Snapshot {
                 kind: NewBlockKind::Graph { reference, params },
                 name,
                 doc: graph.doc.as_deref().unwrap_or_default(),
+                caution: self.caution(file.path).map(Cow::Borrowed),
             })
         });
         modules.chain(graphs).collect()
