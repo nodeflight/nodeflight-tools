@@ -467,27 +467,15 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
 fn bind(picture: &Picture, block: &str, param: &str, from: Option<Name>) -> Outcome {
     let names = Name::new(block).zip(Name::new(param));
     let (name, inner) = names.ok_or("[edit error]: Invalid name")?;
-    let graph = picture.path().to_owned();
-    let (label, command) = match from {
-        Some(from) => {
-            let label = format!("Bind {block}/{param} to {from}");
-            let command = Command::BindParam {
-                graph,
-                block: name,
-                param: inner,
-                from,
-            };
-            (label, command)
-        }
-        None => {
-            let label = format!("Unbind {block}/{param}");
-            let command = Command::UnbindParam {
-                graph,
-                block: name,
-                param: inner,
-            };
-            (label, command)
-        }
+    let Some(from) = from else {
+        return Ok(Some(picture.unbind(&name, &inner)));
+    };
+    let label = format!("Bind {block}/{param} to {from}");
+    let command = Command::BindParam {
+        graph: picture.path().to_owned(),
+        block: name,
+        param: inner,
+        from,
     };
     Ok(Some(picture.edit(label, vec![command])))
 }

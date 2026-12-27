@@ -299,9 +299,34 @@ fn the_params_of_an_instance_are_bound() {
     editor.pick("Param gain", "param level");
     // The value is that of the param that it follows.
     assert_eq!(editor.value("Value of part/gain"), "of level");
+    // The value stays without the binding, in one step.
+    let values = place.read(VALUES);
     editor.pick("Param gain", "own value");
+    assert_eq!(editor.value("Value of part/gain"), "2.0");
+    assert!(!editor.has_part("Values not set"));
     editor.save();
     assert_eq!(place.read(TOP).into_bytes(), canonical(TOP, GRAPH));
+    let lines = changes(&values, &place.read(VALUES));
+    assert!(
+        lines.contains(&"+value \"part/gain\" 2.0".to_owned()),
+        "{lines:?}"
+    );
+    editor.push("Undo");
+    assert_eq!(editor.value("Value of part/gain"), "of level");
+}
+
+#[test]
+fn a_value_that_is_lost_with_a_binding_is_named() {
+    let place = place();
+    place.edit(flat::NAME, "variables \"a.nfvars\"\n", "");
+    place.edit(flat::NAME, "variables \"b.nfvars\"\n", "");
+    let mut editor = open(&place);
+    editor.select("part");
+    editor.pick("Param gain", "param level");
+    editor.pick("Param gain", "own value");
+    editor.wait(30.0);
+    let message = "Unbind part/gain\nValues not set: part/gain 2.0 (no variables file)";
+    assert!(editor.has(message));
 }
 
 #[test]

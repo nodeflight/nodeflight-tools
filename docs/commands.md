@@ -169,7 +169,7 @@ next one.
 | `set_arg` | Sets an argument that is no wire: a string, a number, `true` or `false`. A name of a schedule or a peripheral is a string |
 | `clear_arg` | Removes an argument |
 | `bind_param` | Binds the param `param` of an instance to the param `from` of the graph |
-| `unbind_param` | Removes a binding |
+| `unbind_param` | Removes a binding. The effective value of the param can change, see below |
 
 ```json
 {"op": "set_arg", "in": "system.nfgraph", "block": "filt", "arg": "every", "value": 20}
@@ -185,6 +185,19 @@ next one.
 
 ```json
 {"op": "unbind_param", "in": "system.nfgraph", "block": "gen_2", "param": "amp"}
+```
+
+A bound param has the value of the param that it follows. `unbind_param` does not copy
+this value: the param `gen_2/amp` then has the value that a variables file gives to this
+name, else its own default. No message tells the difference. To keep the value, read it
+before with the query [`params`](queries.md#params) under the name of the param that the
+binding leads to, and set it in the same batch, for each instance of the graph:
+
+```json
+[
+    {"op": "unbind_param", "in": "system.nfgraph", "block": "gen_2", "param": "amp"},
+    {"op": "set_value", "name": "gen_2/amp", "value": 0.8}
+]
 ```
 
 ## Interface of a graph

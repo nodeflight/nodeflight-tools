@@ -20,8 +20,9 @@ use std::time::Duration;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
+use nf_app::UnsetValue;
 use nf_core::model::HierarchicalName;
-use nf_diagram::{Copied, Pasted};
+use nf_diagram::{Copied, Edit, Pasted};
 
 use crate::bars::counted;
 
@@ -82,11 +83,11 @@ impl Toasts {
         self.push(lines.join("\n"), end);
     }
 
-    /// Tells what a paste changes beside adding the items, if anything. The message
-    /// stays when it names values that the project does not have.
-    pub fn pasted(&mut self, pasted: &Pasted, now: f64) {
+    /// Tells what the edit of a paste changes beside adding the items, if anything. The
+    /// message stays when it names values that the project does not have.
+    pub fn pasted(&mut self, pasted: &Pasted, edit: &Edit, now: f64) {
         let changes = changes(pasted);
-        let values = values(pasted);
+        let values = values(pasted, &edit.unset);
         let end = match (changes.is_empty(), values.is_empty()) {
             (true, true) => return,
             (false, true) => End::At(now + LIFETIME),
@@ -95,6 +96,13 @@ impl Toasts {
         let first = format!("Added {}", counted(pasted.count, "item"));
         let lines = [first].into_iter().chain(changes).chain(values);
         self.push(lines.collect::<Vec<_>>().join("\n"), end);
+    }
+
+    /// Names the values that params lose with an edit, if any.
+    pub fn edited(&mut self, edit: &Edit) {
+        if let Some(values) = unset(&edit.unset) {
+            self.push(format!("{}\n{values}", edit.label), End::Dismissed);
+        }
     }
 
     fn push(&mut self, text: String, end: End) {
@@ -154,18 +162,21 @@ fn omitted(names: &[HierarchicalName]) -> Option<String> {
     })
 }
 
+/// Returns the line about values that an edit does not set, with every name.
+fn unset(values: &[UnsetValue]) -> Option<String> {
+    let texts = values.iter();
+    let texts = texts.map(|v| format!("{} {} ({})", v.name, v.value, v.reason));
+    let texts: Vec<String> = texts.collect();
+    (!texts.is_empty()).then(|| format!("Values not set: {}", texts.join(", ")))
+}
+
 /// Returns the lines about values that a paste does not set, with every name.
-fn values(pasted: &Pasted) -> Vec<String> {
-    let unset = pasted.unset.iter();
-    let unset = unset.map(|v| format!("{} {} ({})", v.name, v.value, v.reason));
-    let unset: Vec<String> = unset.collect();
+fn values(pasted: &Pasted, unset: &[UnsetValue]) -> Vec<String> {
     let kept = pasted.kept.iter();
     let kept = kept.map(|v| format!("{} {}, not {}", v.name, v.present, v.copied));
     let kept: Vec<String> = kept.collect();
-    let mut lines: Vec<String> = omitted(&pasted.omitted).into_iter().collect();
-    if !unset.is_empty() {
-        lines.push(format!("Values not set: {}", unset.join(", ")));
-    }
+    let lines = omitted(&pasted.omitted).into_iter();
+    let mut lines: Vec<String> = lines.chain(self::unset(unset)).collect();
     if !kept.is_empty() {
         lines.push(format!(
             "Params keep the value of the graph: {}",

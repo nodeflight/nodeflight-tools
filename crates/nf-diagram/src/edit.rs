@@ -27,7 +27,7 @@ use egui_flowgraph::geom::{
     self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
 };
 use nf_app::command::{Command, NewBlockKind, Setting};
-use nf_app::{Copying, GraphCopy, Part, Revisions, Snapshot};
+use nf_app::{Copying, GraphCopy, Part, Revisions, Snapshot, UnsetValue};
 use nf_core::Shown;
 use nf_core::model::{self, HierarchicalName, Name, Orientation, Side, Size, WireReference};
 
@@ -48,6 +48,8 @@ pub struct Edit {
     pub revisions: Revisions,
     /// Items that are selected afterwards; an empty list leaves the selection.
     pub select: Vec<ItemId>,
+    /// Values that params lose with the edit or do not get, for a message.
+    pub unset: Vec<UnsetValue>,
 }
 
 /// Reason why an action has no commands.
@@ -182,6 +184,16 @@ impl Picture {
         Writer(self).bind_input(block, input, param)
     }
 
+    /// Removes the binding of a param of an instance. The param keeps its value.
+    pub fn unbind(&self, block: &Name, param: &Name) -> Edit {
+        let unbinding = self.project().unbind(self.path(), block, param);
+        let label = format!("Unbind {block}/{param}");
+        let mut edit = Writer(self).edit(label, unbinding.commands);
+        edit.revisions.extend(unbinding.revisions);
+        edit.unset = unbinding.unset;
+        edit
+    }
+
     /// Adds an inport at a free place, with a free name.
     pub fn add_inport(&self) -> Option<Edit> {
         Writer(self).add_inport()
@@ -294,6 +306,7 @@ pub(crate) fn new_graph(project: &Snapshot, name: Name) -> Edit {
         commands: vec![Command::AddGraph { name, path: None }],
         revisions: project.own_revisions(),
         select: Vec::new(),
+        unset: Vec::new(),
     }
 }
 
@@ -352,6 +365,7 @@ impl Addition {
             select: vec![ItemId::Block(block.name.as_str().into())],
             commands: vec![Command::AddBlock(block)],
             revisions: self.revisions.clone(),
+            unset: Vec::new(),
         };
         Ok((edit, rect))
     }
@@ -394,6 +408,7 @@ impl Writer<'_> {
             commands,
             revisions: self.0.revisions().clone(),
             select: Vec::new(),
+            unset: Vec::new(),
         }
     }
 
@@ -575,7 +590,6 @@ impl Writer<'_> {
             params: paste.params,
             open: paste.open,
             omitted: Vec::new(),
-            unset: paste.unset,
             kept: paste.kept,
         };
         let edit = Edit {
@@ -583,6 +597,7 @@ impl Writer<'_> {
             commands: paste.commands,
             revisions: paste.revisions,
             select: items,
+            unset: paste.unset,
         };
         Ok((edit, pasted))
     }

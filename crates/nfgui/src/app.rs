@@ -384,7 +384,9 @@ impl App {
                 at,
                 edit,
             } => {
-                self.edit(tab, &graph, at, &edit, now);
+                if self.edit(tab, &graph, at, &edit, now) {
+                    self.toasts.edited(&edit);
+                }
             }
             Request::Act {
                 tab,
@@ -417,7 +419,7 @@ impl App {
                 pasted,
             } => {
                 if self.edit(tab, &graph, at, &edit, now) {
-                    self.toasts.pasted(&pasted, now);
+                    self.toasts.pasted(&pasted, &edit, now);
                 }
             }
             Request::Subsystem { tab, subsystem } => {
@@ -521,6 +523,9 @@ impl App {
                         _ => None,
                     });
                     self.follow_field(&mut change, before, others.chain(drawn));
+                    if let Ok(edit) = &change.edit {
+                        self.toasts.edited(edit);
+                    }
                     let after = version(&self.document);
                     for request in requests.iter_mut() {
                         if let Request::Act { version, .. } = request

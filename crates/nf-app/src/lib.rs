@@ -99,6 +99,7 @@ mod recovery;
 mod revision;
 mod snapshot;
 mod storage;
+mod unbind;
 mod view;
 mod workspace;
 
@@ -111,5 +112,6 @@ pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
 pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use storage::Storage;
+pub use unbind::Unbinding;
 pub use view::{Findings, View, VisibleFile};
 pub use workspace::{Applied, Step, Workspace};

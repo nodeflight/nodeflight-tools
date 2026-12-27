@@ -178,6 +178,11 @@ variables file; `Use default` removes it. In a graph with several instances, the
 belongs to one of them. The panel shows all values of an instance that was opened from
 the top graph, and those of the first 8 instances otherwise.
 
+A param of an instance has an `own value` or follows a param of the graph. When it stops
+following, it keeps the value that it had: the same step writes this value to the
+variables file, for each instance of the graph. A message names each value that cannot be
+kept, with the [reason](copies.md#values-1), and stays until it is dismissed.
+
 A param cannot take the name of a value that exists without a param. `Add param of
 value` adds the param for such a value.
 

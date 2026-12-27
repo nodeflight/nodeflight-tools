@@ -21,7 +21,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use egui_flowgraph::geom::{Alignment, Axis};
-use nf_app::{GraphOwner, KeptValue, PastedParam, Snapshot, UnsetValue};
+use nf_app::{GraphOwner, KeptValue, PastedParam, Snapshot};
 use nf_core::model::{HierarchicalName, Name};
 
 use crate::edit::{self, Edit, Refusal};
@@ -182,8 +182,6 @@ pub struct Pasted {
     /// Params in the original of a duplicate whose values differ between the instances of
     /// the graph. The new blocks have the defaults.
     pub omitted: Vec<HierarchicalName>,
-    /// Values that no param gets.
-    pub unset: Vec<UnsetValue>,
     /// Params of the graph with another value than in the text.
     pub kept: Vec<KeptValue>,
 }

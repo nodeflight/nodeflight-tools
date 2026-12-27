@@ -66,10 +66,11 @@ enum Kind {
     Bool,
 }
 
-/// Value that a [`super::Paste`] leaves out. The param has its default.
+/// Value that a [`super::Paste`] or an [`Unbinding`](crate::Unbinding) leaves out. The
+/// param has its default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsetValue {
-    /// Name from the graph on that takes the copy.
+    /// Name of the param, from the graph on that takes a copy.
     pub name: String,
     pub value: String,
     pub reason: UnsetReason,
@@ -255,14 +256,14 @@ fn node(value: &ParamValue) -> String {
 }
 
 /// Returns a value for a message.
-fn shown(value: &ParamValue) -> String {
+pub(crate) fn shown(value: &ParamValue) -> String {
     match value {
         ParamValue::Number(number) => number.to_string(),
         ParamValue::Bool(value) => value.to_string(),
     }
 }
 
-fn default(kind: &ParamKind) -> ParamValue {
+pub(crate) fn default(kind: &ParamKind) -> ParamValue {
     match kind {
         ParamKind::Float(param) => ParamValue::Number(param.default.value.clone()),
         ParamKind::Int(param) => ParamValue::Number(param.default.value.into()),
@@ -271,7 +272,7 @@ fn default(kind: &ParamKind) -> ParamValue {
 }
 
 /// Compares two values as the firmware gets them, whatever their spelling.
-fn is_equal(a: &ParamValue, b: &ParamValue) -> bool {
+pub(crate) fn is_equal(a: &ParamValue, b: &ParamValue) -> bool {
     match (a, b) {
         (ParamValue::Number(a), ParamValue::Number(b)) => {
             match (a.literal().to_i32(), b.literal().to_i32()) {
@@ -286,7 +287,7 @@ fn is_equal(a: &ParamValue, b: &ParamValue) -> bool {
 }
 
 /// Returns why a param does not take a value; `None` when it does.
-fn misfit(kind: &ParamKind, value: &ParamValue) -> Option<UnsetReason> {
+pub(crate) fn misfit(kind: &ParamKind, value: &ParamValue) -> Option<UnsetReason> {
     let is_within = match (kind, value) {
         (ParamKind::Float(param), ParamValue::Number(value)) => {
             param.bounds().contains(value.get())
@@ -321,10 +322,9 @@ impl Snapshot {
             let name = param.name();
             let found = instances.iter().map(|instance| {
                 let source = self.project_param(instance.trim_end_matches('/'), name)?;
-                let value = self.value(&source).map(|(_, value)| value.clone());
-                let is_given = value.is_some();
+                let is_given = self.value(&source).is_some();
                 Some((
-                    value.or_else(|| self.default_of(&source))?,
+                    self.effective(&source)?,
                     is_given || !is_own(instance, &source, name),
                 ))
             });
@@ -384,7 +384,7 @@ impl Snapshot {
 
     /// Returns the revisions of the files that give the graph at `path` its values: the
     /// variables files, and the graphs that decide on its instances.
-    pub(super) fn value_sources(&self, path: &str) -> Revisions {
+    pub(crate) fn value_sources(&self, path: &str) -> Revisions {
         let files = self.project().variables().iter().map(|file| file.path());
         let mut paths: BTreeSet<&str> = files.collect();
         if path != self.project().top().path() {
@@ -419,6 +419,28 @@ impl Snapshot {
             })
         });
         names.collect()
+    }
+
+    /// Returns the value of a param of the project that applies.
+    pub(crate) fn effective(&self, name: &str) -> Option<ParamValue> {
+        let value = self.value(name).map(|(_, value)| value.clone());
+        value.or_else(|| self.default_of(name))
+    }
+
+    /// Returns the command that sets a param of the project.
+    pub(crate) fn set(&self, name: &str, value: &ParamValue) -> Result<Command, UnsetReason> {
+        // No command adds a variables file.
+        if self.project().variables().is_empty() {
+            return Err(UnsetReason::NoFile);
+        }
+        Ok(Command::SetValue {
+            file: None,
+            name: HierarchicalName::new(name).ok_or(UnsetReason::Name)?,
+            value: match value {
+                ParamValue::Number(number) => Constant::Number(number.literal().clone()),
+                ParamValue::Bool(value) => Constant::Bool(*value),
+            },
+        })
     }
 
     /// Returns the default of a param of the project.
@@ -483,7 +505,7 @@ impl Snapshot {
 
     /// Returns the instances of the graph at `path`, as the start of the names in them:
     /// empty for the top graph, else with a `/` at the end.
-    fn instances(&self, path: &str) -> Vec<String> {
+    pub(crate) fn instances(&self, path: &str) -> Vec<String> {
         let top = self.project().top();
         if path == top.path() {
             return vec![String::new()];
@@ -597,25 +619,14 @@ impl Pasting<'_> {
         name: &str,
         value: &ParamValue,
     ) -> Result<Vec<Command>, UnsetReason> {
-        // No command adds a variables file.
         if self.project.project().variables().is_empty() {
             return Err(UnsetReason::NoFile);
         }
         if instances.is_empty() {
             return Err(UnsetReason::NoInstance);
         }
-        let commands = instances.iter().map(|instance| {
-            let name = HierarchicalName::new(&format!("{instance}{name}"));
-            Ok(Command::SetValue {
-                file: None,
-                name: name.ok_or(UnsetReason::Name)?,
-                value: match value {
-                    ParamValue::Number(number) => Constant::Number(number.literal().clone()),
-                    ParamValue::Bool(value) => Constant::Bool(*value),
-                },
-            })
-        });
-        commands.collect()
+        let set = |instance| self.project.set(&format!("{instance}{name}"), value);
+        instances.iter().map(set).collect()
     }
 
     /// Compares the value of a param that the graph has with the one in the copy.
@@ -641,8 +652,7 @@ impl Pasting<'_> {
             let Some(source) = self.project.project_param(instance, name) else {
                 continue;
             };
-            let present = self.project.value(&source).map(|(_, value)| value.clone());
-            let present = present.or_else(|| self.project.default_of(&source));
+            let present = self.project.effective(&source);
             let Some(present) = present.filter(|present| !is_equal(present, copied)) else {
                 continue;
             };

@@ -17,7 +17,7 @@
 //! Items of a graph as a text, for the clipboard of an editor and for other
 //! programs. `docs/copies.md` has the form of the text.
 
-mod values;
+pub(crate) mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
