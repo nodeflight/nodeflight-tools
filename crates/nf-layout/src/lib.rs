@@ -21,10 +21,12 @@
 //! their positions. [`GraphDiagram`] lists a graph for the router and the
 //! widget of `egui_flowgraph`, and [`render_svg`] draws it.
 //! [`GraphDiagram::bodies`], [`place_marks`] and [`GraphDiagram::legend`] give the
-//! places and texts of that drawing to any other one.
+//! places and texts of that drawing to any other one. [`Connections`] tells which
+//! wires a graph could have.
 
 mod annotations;
 mod body;
+mod connections;
 mod diagram;
 mod layers;
 mod place;
@@ -35,6 +37,7 @@ mod text;
 
 pub use annotations::{Annotations, Mark, MarkKind};
 pub use body::{Body, LegendEntry, Outline, PlacedMark, place_marks};
+pub use connections::Connections;
 pub use diagram::{GraphDiagram, NodeId, PortId, WireId};
 pub use place::place;
 pub use shape::{Interface, Port, Rectangle, Shape};

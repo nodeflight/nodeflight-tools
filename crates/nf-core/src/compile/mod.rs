@@ -50,6 +50,7 @@ mod stages;
 mod timing;
 mod value;
 mod variables;
+mod wiring;
 mod write;
 
 use crate::catalog::Catalog;
@@ -66,6 +67,7 @@ use graphs::Graphs;
 use hardware::Peripherals;
 use resolve::Unit;
 use stages::Stages;
+pub use wiring::{WireTarget, Wiring};
 
 /// Name of the compiler in its output.
 pub const TOOL: &str = "nfbuild";

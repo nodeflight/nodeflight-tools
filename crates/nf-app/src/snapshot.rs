@@ -18,10 +18,10 @@
 
 use std::sync::Arc;
 
-use nf_core::compile::{Computed, compile, computed};
+use nf_core::compile::{Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{BlockKind, Graph, GraphReference, LoadedProject};
-use nf_layout::{Annotations, GraphDiagram, Interface};
+use nf_layout::{Annotations, Connections, GraphDiagram, Interface};
 
 /// Number of a state of a [`Workspace`](crate::Workspace). Each change of the
 /// loaded texts gives a new one, an undo as well.
@@ -141,6 +141,11 @@ impl Snapshot {
                 })
             }
         }))
+    }
+
+    /// Returns the check of new wires of the graph at `path`.
+    pub fn connections(&self, path: &str) -> Option<Connections> {
+        Wiring::of(&self.project, path).map(Connections::new)
     }
 
     /// Selects the computed values of the graph at `path`.

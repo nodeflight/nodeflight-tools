@@ -1,0 +1,531 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Wires that a graph could have.
+//!
+//! A wire is possible when the project with it has no error that the project
+//! without it lacks. Four rules of the compiler depend on the two ends of a
+//! wire: the structural types, the quantities, the order of the stages, and
+//! that a module drives the wire.
+//!
+//! Types and quantities are equations of one [`Assignment`]. A structural type
+//! is a factor of its own there, so two types agree exactly when their quotient
+//! is 1, and the type of an inport is a variable like its quantity.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::Resolution;
+use super::design::BlockId;
+use super::flatten::{self, End, Flat, InstanceId, WireNode};
+use super::graphs::{GraphId, Graphs};
+use super::quantity::{self, Assignment, Product, Variable};
+use super::resolve::MemberKind;
+use super::stages::{StageId, Stages};
+use crate::catalog::{Argument, ArgumentKind, Units, ValueType};
+use crate::model::{LoadedProject, Name, ParamKind, Source, WireReference};
+
+/// End of a wire in a graph that reads a value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WireTarget {
+    /// Input of a module, or inport of an instance.
+    Input { block: Name, input: Name },
+    /// Outport of the graph.
+    Outport(Name),
+}
+
+/// Ends of the wires of one graph, with the rules that a new wire has to meet
+/// in every instance of the graph.
+#[derive(Debug)]
+pub struct Wiring {
+    /// Starts of wires that the graph offers.
+    sources: BTreeSet<WireReference>,
+    targets: BTreeSet<WireTarget>,
+    /// One per flat netlist that has instances of the graph.
+    netlists: Vec<Netlist>,
+}
+
+/// Flat netlist as the equations of its wires.
+#[derive(Debug)]
+struct Netlist {
+    wires: Vec<Wire>,
+    copies: Vec<Copy>,
+    /// Stage of each block; empty for a project with one stage.
+    stages: BTreeMap<BlockId, StageId>,
+}
+
+#[derive(Debug)]
+struct Wire {
+    reader: Port,
+    source: Place,
+    equations: Vec<Product>,
+}
+
+/// Instance of the graph.
+#[derive(Debug, Default)]
+struct Copy {
+    /// An end that an error hides is not there.
+    sources: BTreeMap<WireReference, Port>,
+    inputs: BTreeMap<WireTarget, Port>,
+    /// Wires by the target of the graph whose change moves their source: the
+    /// wire of an input, or the wires that leave the instance by an outport.
+    wires: BTreeMap<WireTarget, Vec<usize>>,
+}
+
+/// End of a wire with what it asks of the other one.
+#[derive(Debug, Clone)]
+struct Port {
+    place: Place,
+    value_type: Option<Product>,
+    quantity: Option<Product>,
+}
+
+/// Place of an end in the netlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// Input of a block of a module.
+    Block(BlockId),
+    Output(BlockId),
+    Param,
+    /// Inport of an instance by index.
+    Inport(InstanceId, usize),
+}
+
+/// Wire that a check adds to a [`Netlist`].
+struct Added<'a> {
+    reader: &'a Port,
+    source: &'a Port,
+}
+
+impl Wiring {
+    /// Reads the graph file at a project path; `None` for a path that is no
+    /// graph of the project or of its libraries.
+    pub fn of(project: &LoadedProject, path: &str) -> Option<Self> {
+        let resolution = Resolution::read(project, &mut Vec::new());
+        let graphs = &resolution.graphs;
+        let mut ids = (0..graphs.len()).map(GraphId);
+        let graph = ids.find(|id| graphs.source(*id).path() == path)?;
+        let content = graphs.source(graph).content();
+
+        let inports = content.inports.iter();
+        let inports = inports.map(|port| WireReference::Inport(port.name.value.clone()));
+        let outports = content.outports.iter();
+        let outports = outports.map(|port| WireTarget::Outport(port.name.value.clone()));
+        let mut sources: BTreeSet<_> = inports.collect();
+        let mut targets: BTreeSet<_> = outports.collect();
+        for (block, outputs, inputs) in ports(&resolution, graph) {
+            let output = |output| WireReference::Output {
+                block: block.clone(),
+                output,
+            };
+            let input = |input| WireTarget::Input {
+                block: block.clone(),
+                input,
+            };
+            sources.extend(outputs.into_iter().map(output));
+            targets.extend(inputs.into_iter().map(input));
+        }
+
+        let units = &project.catalog().units;
+        let stages = Stages::read(project);
+        // The compiler checks a graph without instances by itself.
+        let roots = std::iter::once(Graphs::TOP).chain(graphs.unused());
+        let roots = roots.filter(|root| !graphs.is_oversized(*root));
+        let netlists = roots.filter_map(|root| {
+            let flat = flatten::flatten(graphs, &resolution.units, root, &mut Vec::new());
+            flat.instances_of(graph).next()?;
+            let stages = (root == Graphs::TOP).then_some(&stages);
+            Some(Netlist::new(
+                &flat, graph, units, stages, &sources, &targets,
+            ))
+        });
+        let netlists = netlists.collect();
+        Some(Self {
+            netlists,
+            sources,
+            targets,
+        })
+    }
+
+    /// Returns the starts of wires that the graph has, as far as its modules and
+    /// graphs are known.
+    pub fn all_sources(&self) -> &BTreeSet<WireReference> {
+        &self.sources
+    }
+
+    /// Returns the ends that take a wire, under the same condition.
+    pub fn all_targets(&self) -> &BTreeSet<WireTarget> {
+        &self.targets
+    }
+
+    /// Returns the targets that a wire from `source` can have. The wire
+    /// replaces the one that its target has now, and the one of `replaced`.
+    pub fn targets(
+        &self,
+        source: &WireReference,
+        replaced: Option<&WireTarget>,
+    ) -> BTreeSet<WireTarget> {
+        let mut allowed = self.targets.clone();
+        for netlist in &self.netlists {
+            netlist.retain_targets(&mut allowed, source, replaced);
+        }
+        allowed
+    }
+
+    /// Returns the sources that a wire to `target` can have, under the rules of
+    /// [`targets`](Self::targets).
+    pub fn sources(
+        &self,
+        target: &WireTarget,
+        replaced: Option<&WireTarget>,
+    ) -> BTreeSet<WireReference> {
+        let mut allowed = self.sources.clone();
+        for netlist in &self.netlists {
+            let left_out = [Some(target), replaced];
+            let left_out: Vec<_> = left_out.into_iter().flatten().collect();
+            let mut assignment = netlist.assignment(&left_out);
+            allowed.retain(|source| {
+                let added = netlist.added(source, target);
+                netlist.is_driven_in_order(&added) && agrees(&mut assignment, &added)
+            });
+        }
+        allowed
+    }
+}
+
+/// Returns the names of the outputs and the inputs of each block of a graph
+/// whose module or graph is known.
+fn ports<'a>(
+    resolution: &'a Resolution<'_>,
+    graph: GraphId,
+) -> impl Iterator<Item = (&'a Name, Vec<Name>, Vec<Name>)> {
+    let members = resolution.units[graph.0].members.iter();
+    members.filter_map(|member| {
+        let (outputs, inputs) = match &member.kind {
+            MemberKind::Module { module, .. } => {
+                let outputs = module.outputs.iter();
+                let is_link = |a: &&Argument| matches!(a.kind, ArgumentKind::Link { .. });
+                let inputs = module.arguments.iter().filter(is_link);
+                (
+                    outputs.filter_map(|o| Name::new(&o.name)).collect(),
+                    inputs.filter_map(|a| Name::new(&a.name)).collect(),
+                )
+            }
+            MemberKind::Instance(connections) => {
+                let content = resolution.graphs.source(connections.graph).content();
+                let outputs = content.outports.iter();
+                let inputs = content.inports.iter();
+                (
+                    outputs.map(|port| port.name.value.clone()).collect(),
+                    inputs.map(|port| port.name.value.clone()).collect(),
+                )
+            }
+            MemberKind::Unknown => return None,
+        };
+        Some((&member.item.name.value, outputs, inputs))
+    })
+}
+
+impl Netlist {
+    fn new(
+        flat: &Flat<'_, '_>,
+        graph: GraphId,
+        units: &Units,
+        stages: Option<&Stages<'_>>,
+        sources: &BTreeSet<WireReference>,
+        targets: &BTreeSet<WireTarget>,
+    ) -> Self {
+        let port = |end| Port::new(flat, units, end);
+        let wires = flat.wires.iter().map(|wire| {
+            let (reader, source) = (port(wire.reader), port(wire.source));
+            Wire {
+                equations: equations(&reader, &source),
+                source: source.place,
+                reader,
+            }
+        });
+        let instances: Vec<_> = flat.instances_of(graph).collect();
+        let copies = instances.iter().map(|instance| {
+            let sources = sources.iter().filter_map(|source| {
+                let end = flat.source_end(*instance, source, |_, _| {})?;
+                Some((source.clone(), port(end)))
+            });
+            let inputs = targets.iter().filter_map(|target| {
+                let WireTarget::Input { block, input } = target else {
+                    return None;
+                };
+                let end = flat.input_end(*instance, block, input)?;
+                Some((target.clone(), port(end)))
+            });
+            Copy {
+                sources: sources.collect(),
+                inputs: inputs.collect(),
+                wires: BTreeMap::new(),
+            }
+        });
+        let mut copies: Vec<_> = copies.collect();
+        for (index, wire) in flat.wires.iter().enumerate() {
+            let WireNode::Input(input) = wire.node else {
+                continue;
+            };
+            let mut add = |instance: InstanceId, target| {
+                if let Some(copy) = instances.iter().position(|other| *other == instance) {
+                    copies[copy].wires.entry(target).or_default().push(index);
+                }
+            };
+            if let Some(block) = flat.item_name(wire) {
+                let input = input.name.value.clone();
+                let block = block.clone();
+                add(wire.instance, WireTarget::Input { block, input });
+            }
+            if let Source::Wire { from, .. } = &input.source {
+                flat.source_end(wire.instance, &from.value, |instance, outport| {
+                    add(instance, WireTarget::Outport(outport.clone()));
+                });
+            }
+        }
+        let stages = stages.filter(|stages| stages.iter().count() > 1);
+        let stages = stages.into_iter().flat_map(|stages| {
+            let blocks = flat.draft.blocks();
+            blocks.map(|(id, block)| (id, stages.of(&block.name)))
+        });
+        Self {
+            wires: wires.collect(),
+            copies,
+            stages: stages.collect(),
+        }
+    }
+
+    /// Returns the wires that a wire to `target` replaces.
+    fn replaced(&self, target: &WireTarget) -> impl Iterator<Item = usize> {
+        let wires = self.copies.iter().filter_map(|copy| copy.wires.get(target));
+        wires.flatten().copied()
+    }
+
+    /// Returns the wires that the netlist gets by a new wire of the graph. An
+    /// end that is not known gives none.
+    fn added(&self, source: &WireReference, target: &WireTarget) -> Vec<Added<'_>> {
+        let mut added = Vec::new();
+        for copy in &self.copies {
+            let Some(source) = copy.sources.get(source) else {
+                continue;
+            };
+            let readers: Vec<_> = match target {
+                WireTarget::Input { .. } => copy.inputs.get(target).into_iter().collect(),
+                WireTarget::Outport(_) => {
+                    let wires = copy.wires.get(target).into_iter().flatten();
+                    wires.map(|wire| &self.wires[*wire].reader).collect()
+                }
+            };
+            added.extend(readers.into_iter().map(|reader| Added { reader, source }));
+        }
+        added
+    }
+
+    /// Solves the equations of the wires, without those of `left_out`. A wire
+    /// that contradicts the ones before it does not count.
+    fn assignment(&self, left_out: &[&WireTarget]) -> Assignment {
+        let replaced = left_out.iter().flat_map(|target| self.replaced(target));
+        let replaced: BTreeSet<_> = replaced.collect();
+        let wires = (0..self.wires.len()).filter(|wire| !replaced.contains(wire));
+        let mut assignment = Assignment::default();
+        self.add(&mut assignment, wires);
+        assignment
+    }
+
+    fn add(&self, assignment: &mut Assignment, wires: impl IntoIterator<Item = usize>) {
+        for wire in wires {
+            for equation in &self.wires[wire].equations {
+                assignment.try_unify(equation.clone());
+            }
+        }
+    }
+
+    /// Removes the targets that a wire from `source` cannot have.
+    fn retain_targets(
+        &self,
+        allowed: &mut BTreeSet<WireTarget>,
+        source: &WireReference,
+        replaced: Option<&WireTarget>,
+    ) {
+        let replaced: Vec<_> = replaced.into_iter().collect();
+        let mut assignment = self.assignment(&replaced);
+        let mut open = Vec::new();
+        allowed.retain(|target| {
+            let added = self.added(source, target);
+            if !self.is_driven_in_order(&added) {
+                return false;
+            }
+            if !agrees(&mut assignment, &added) {
+                // The wire that the target has now can be the obstacle.
+                let has_wire = self.replaced(target).next().is_some();
+                if !has_wire || replaced.contains(&target) {
+                    return false;
+                }
+                open.push(target.clone());
+            }
+            true
+        });
+        if open.is_empty() {
+            return;
+        }
+        let mut left_out: Vec<_> = open.iter().collect();
+        left_out.extend(&replaced);
+        let mut assignment = self.assignment(&left_out);
+        self.retain_open(allowed, source, &open, &mut assignment);
+    }
+
+    /// Checks each target of `open` without the wire that it has now.
+    /// `assignment` has the wires of all other targets. Halving the list needs
+    /// each wire once per level instead of once per target.
+    fn retain_open(
+        &self,
+        allowed: &mut BTreeSet<WireTarget>,
+        source: &WireReference,
+        open: &[WireTarget],
+        assignment: &mut Assignment,
+    ) {
+        if let [target] = open {
+            if !agrees(assignment, &self.added(source, target)) {
+                allowed.remove(target);
+            }
+            return;
+        }
+        let (left, right) = open.split_at(open.len() / 2);
+        for (checked, others) in [(left, right), (right, left)] {
+            let mark = assignment.mark();
+            let wires = others.iter().flat_map(|target| self.replaced(target));
+            self.add(assignment, wires);
+            self.retain_open(allowed, source, checked, assignment);
+            assignment.reset(mark);
+        }
+    }
+
+    /// Returns whether a module, a param or a port of the root drives the new
+    /// wires, and no block reads a value of a later stage by them.
+    fn is_driven_in_order(&self, added: &[Added<'_>]) -> bool {
+        // Only an inport of an instance passes a value on.
+        let is_passed = |added: &Added<'_>| matches!(added.source.place, Place::Inport(..));
+        if self.stages.is_empty() && !added.iter().any(is_passed) {
+            return true;
+        }
+        let mut sources = BTreeMap::new();
+        let mut readers: BTreeMap<Place, Vec<Place>> = BTreeMap::new();
+        for wire in &self.wires {
+            if let Place::Inport(..) = wire.reader.place {
+                sources.insert(wire.reader.place, wire.source);
+            }
+            readers
+                .entry(wire.source)
+                .or_default()
+                .push(wire.reader.place);
+        }
+        for wire in added {
+            if let Place::Inport(..) = wire.reader.place {
+                sources.insert(wire.reader.place, wire.source.place);
+            }
+        }
+        added.iter().all(|wire| {
+            let mut driver = wire.source.place;
+            let mut seen = BTreeSet::new();
+            while let Some(source) = sources.get(&driver) {
+                if !seen.insert(driver) {
+                    return false;
+                }
+                driver = *source;
+            }
+            let Place::Output(driver) = driver else {
+                return true;
+            };
+            let Some(stage) = self.stages.get(&driver) else {
+                return true;
+            };
+            let mut open = vec![wire.reader.place];
+            let mut seen = BTreeSet::new();
+            while let Some(reader) = open.pop() {
+                match reader {
+                    Place::Block(block) if self.stages.get(&block) < Some(stage) => return false,
+                    Place::Inport(..) if seen.insert(reader) => {
+                        open.extend(readers.get(&reader).into_iter().flatten());
+                    }
+                    _ => {}
+                }
+            }
+            true
+        })
+    }
+}
+
+/// Returns whether wires can join those of an assignment, all at once.
+fn agrees(assignment: &mut Assignment, added: &[Added<'_>]) -> bool {
+    let mark = assignment.mark();
+    let mut equations = added
+        .iter()
+        .flat_map(|wire| equations(wire.reader, wire.source));
+    let is_solved = equations.all(|equation| assignment.try_unify(equation));
+    assignment.reset(mark);
+    is_solved
+}
+
+/// Returns the products that are 1 when a wire has one type and one quantity.
+fn equations(reader: &Port, source: &Port) -> Vec<Product> {
+    let pairs = [
+        (&reader.value_type, &source.value_type),
+        (&reader.quantity, &source.quantity),
+    ];
+    let equations = pairs.into_iter().filter_map(|pair| match pair {
+        (Some(reader), Some(source)) => reader.clone().ratio(source),
+        _ => None,
+    });
+    equations.collect()
+}
+
+impl Port {
+    fn new(flat: &Flat<'_, '_>, units: &Units, end: End<'_>) -> Self {
+        let named = |value_type: ValueType| Product::named(&value_type.to_string());
+        let (place, value_type) = match end {
+            End::Argument { block, argument } => {
+                let value_type = match &argument.kind {
+                    ArgumentKind::Link { signal, .. } => Some(named(signal.value_type())),
+                    _ => None,
+                };
+                (Place::Block(block), value_type)
+            }
+            End::Output { block, output } => {
+                let signal = &flat.draft.block(block).module.outputs[output].signal;
+                (Place::Output(block), Some(named(signal.value_type())))
+            }
+            End::Param { item, .. } => {
+                let value_type = match item.kind {
+                    ParamKind::Float(_) => ValueType::Float,
+                    ParamKind::Int(_) => ValueType::Int,
+                    ParamKind::Bool { .. } => ValueType::Bool,
+                };
+                (Place::Param, Some(named(value_type)))
+            }
+            End::Inport {
+                instance, index, ..
+            } => {
+                let value_type = Product::of(Variable::Type(instance, index));
+                (Place::Inport(instance, index), Some(value_type))
+            }
+        };
+        Self {
+            place,
+            value_type,
+            quantity: quantity::of_end(flat, units, end),
+        }
+    }
+}

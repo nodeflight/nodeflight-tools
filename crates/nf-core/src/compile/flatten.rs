@@ -97,6 +97,8 @@ enum Child {
 
 /// Wire or binding as its graph has it, in one instance of the graph.
 pub(super) struct Wire<'p> {
+    /// Instance whose graph has the node.
+    pub(super) instance: InstanceId,
     pub(super) graph: GraphSource<'p>,
     pub(super) node: WireNode<'p>,
     pub(super) reader: End<'p>,
@@ -190,6 +192,63 @@ impl<'p> Flat<'_, 'p> {
                 .strip_prefix(block.as_str())
                 .is_some_and(|rest| rest.starts_with('/')),
         })
+    }
+
+    /// Returns the instances of a graph, the root included.
+    pub(super) fn instances_of(&self, graph: GraphId) -> impl Iterator<Item = InstanceId> {
+        let instances = self.tree.instances.iter().enumerate();
+        let instances = instances.filter(move |(_, instance)| instance.graph == graph);
+        instances.map(|(index, _)| InstanceId(index))
+    }
+
+    /// Returns the end that an input of a block of `instance` has; `None` when
+    /// the block or its input is not known.
+    pub(super) fn input_end(
+        &self,
+        instance: InstanceId,
+        block: &str,
+        input: &str,
+    ) -> Option<End<'p>> {
+        let unit = self.tree.unit(instance);
+        let member = unit.member(block)?;
+        let child = self.tree.instances[instance.0].children[member];
+        match (&unit.members[member].kind, child) {
+            (MemberKind::Module { module, .. }, Child::Module(block)) => {
+                let mut arguments = module.arguments.iter();
+                let argument = arguments.find(|argument| argument.name == input)?;
+                Some(End::Argument { block, argument })
+            }
+            (MemberKind::Instance(_), Child::Instance(child)) => {
+                let mut ports = self.tree.unit(child).source.content().inports.iter();
+                let index = ports.position(|port| *port.name.value == *input)?;
+                Some(self.tree.inport(child, index))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the end from which a wire of the graph of `instance` starts,
+    /// and calls `pass` with each instance on the way and its outport.
+    pub(super) fn source_end(
+        &self,
+        instance: InstanceId,
+        reference: &WireReference,
+        pass: impl FnMut(InstanceId, &Name),
+    ) -> Option<End<'p>> {
+        self.tree.wire_end(instance, reference, pass)
+    }
+
+    /// Returns the name in its graph of the block or the instance that a wire
+    /// enters; `None` for a wire that does not enter one.
+    pub(super) fn item_name(&self, wire: &Wire<'p>) -> Option<&'p Name> {
+        match wire.reader {
+            End::Argument { block, .. } => Some(&self.draft.block(block).item.name.value),
+            End::Inport { instance, .. } => match &self.tree.instances[instance.0].place {
+                Place::Root => None,
+                Place::Block { item, .. } => Some(&item.name.value),
+            },
+            End::Output { .. } | End::Param { .. } => None,
+        }
     }
 
     /// Returns the name of the block or the instance that a wire enters;
@@ -343,7 +402,7 @@ impl<'a, 'p> Tree<'a, 'p> {
                         at = instance;
                         reference = from;
                     }
-                    Some(Driver::Inport(inport)) => break inport,
+                    Some(Driver::Inport(_, inport)) => break inport,
                     None => return Trace { link: None, top },
                 }
             };
@@ -366,13 +425,13 @@ impl<'a, 'p> Tree<'a, 'p> {
 
     /// Finds what a wire of the graph of `instance` reads; `None` when an error
     /// hides it.
-    fn driver(&self, instance: InstanceId, reference: &'p WireReference) -> Option<Driver<'p>> {
+    fn driver(&self, instance: InstanceId, reference: &WireReference) -> Option<Driver<'p>> {
         let unit = self.unit(instance);
         let (block, output) = match reference {
             WireReference::Inport(name) => {
                 let mut ports = unit.source.content().inports.iter();
                 let index = ports.position(|port| port.name.value == *name)?;
-                return Some(Driver::Inport(index));
+                return Some(Driver::Inport(instance, index));
             }
             WireReference::Output { block, output } => (block, output),
         };
@@ -417,23 +476,36 @@ impl<'a, 'p> Tree<'a, 'p> {
     /// an output, an inport or a param. An inport may be the one of another
     /// instance, which passes it on.
     fn source_end(&self, instance: InstanceId, source: &'p Source) -> Option<End<'p>> {
-        let reference = match source {
-            Source::Param(name) => return self.param(instance, &name.value),
-            Source::Wire { from, .. } => &from.value,
-        };
-        let mut at = instance;
+        match source {
+            Source::Param(name) => self.param(instance, &name.value),
+            Source::Wire { from, .. } => self.wire_end(instance, &from.value, |_, _| {}),
+        }
+    }
+
+    /// Returns the end from which a wire with this reference starts. Calls
+    /// `pass` with each instance on the way and the name of its outport.
+    fn wire_end(
+        &self,
+        instance: InstanceId,
+        reference: &WireReference,
+        mut pass: impl FnMut(InstanceId, &Name),
+    ) -> Option<End<'p>> {
+        let mut driver = self.driver(instance, reference)?;
         let mut reference = reference;
         loop {
-            match self.driver(at, reference)? {
+            match driver {
                 Driver::Output(Link::Output { block, output }) => {
                     return Some(End::Output { block, output });
                 }
                 Driver::Output(Link::Param(_)) => return None,
                 Driver::Outport(child, from) => {
-                    at = child;
+                    if let WireReference::Output { output, .. } = reference {
+                        pass(child, output);
+                    }
+                    driver = self.driver(child, from)?;
                     reference = from;
                 }
-                Driver::Inport(index) => return Some(self.inport(at, index)),
+                Driver::Inport(at, index) => return Some(self.inport(at, index)),
             }
         }
     }
@@ -466,6 +538,7 @@ impl<'a, 'p> Tree<'a, 'p> {
         let mut add = |node, reader, source| {
             if let (Some(reader), Some(source)) = (reader, source) {
                 wires.push(Wire {
+                    instance,
                     graph: unit.source,
                     node,
                     reader,
@@ -509,7 +582,7 @@ enum Driver<'p> {
     /// Source of the outport of an instance, a reference in its graph.
     Outport(InstanceId, &'p WireReference),
     /// Inport of the graph itself, by index.
-    Inport(usize),
+    Inport(InstanceId, usize),
 }
 
 /// Instantiates the graph `root` with its instances. Reports the names that

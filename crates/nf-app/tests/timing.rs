@@ -27,6 +27,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use nf_app::{Origin, Workspace};
+use nf_core::compile::Wiring;
+use nf_core::model::{Name, WireReference};
 use nf_core::netlist::Directory;
 use support::commands;
 use support::common::large;
@@ -99,6 +101,35 @@ fn large_graph() {
     });
     measure("reload", 20, |_| {
         drop(w.reload().expect("files are readable"))
+    });
+    // No input that has a wire takes the integral of the value that it carries.
+    let integral = r#"[{"op":"add_block","in":"system.nfgraph","name":"integral","module":"int_f","at":[0,2000],
+        "arg":{"schedule":"fast"},"input":{"in":{"from":"gen0.out"}}}]"#;
+    let added = w.apply(Origin::User, "Add", &commands(integral));
+    added.expect("batch applies");
+    let project = w.loaded().expect("project loads");
+    let wiring = || Wiring::of(project, "system.nfgraph").expect("graph exists");
+    measure("ends of the wires", 20, |_| drop(black_box(wiring())));
+    let wiring = wiring();
+    let sources: Vec<_> = wiring.all_sources().iter().collect();
+    let targets: Vec<_> = wiring.all_targets().iter().collect();
+    measure("targets of a source", sources.len(), |index| {
+        drop(black_box(wiring.targets(sources[index], None)))
+    });
+    measure("targets of a moved wire", targets.len(), |index| {
+        let source = sources[index % sources.len()];
+        drop(black_box(wiring.targets(source, Some(targets[index]))))
+    });
+    measure("sources of a target", targets.len(), |index| {
+        drop(black_box(wiring.sources(targets[index], None)))
+    });
+    let integral = WireReference::Output {
+        block: Name::new("integral").expect("name is valid"),
+        output: Name::new("out").expect("name is valid"),
+    };
+    assert!(wiring.targets(&integral, None).len() < targets.len() / 2);
+    measure("targets of the integral", 20, |_| {
+        drop(black_box(wiring.targets(&integral, None)))
     });
     measure("changed_in_storage", 20, |_| drop(w.changed_in_storage()));
 }

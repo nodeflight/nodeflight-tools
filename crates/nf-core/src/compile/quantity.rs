@@ -39,7 +39,7 @@ use crate::reader::QUANTITY;
 
 /// Variable of the project.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Variable {
+pub(super) enum Variable {
     /// Of the arguments and outputs of a block.
     Block(BlockId, char),
     /// Of the interface and the params of an instance of a graph.
@@ -48,28 +48,38 @@ enum Variable {
     Inport(InstanceId, usize),
     /// Quantity of a param, for [`infer`].
     Param(ParamId),
+    /// Structural type of an inport, by index in its graph, for
+    /// [`wiring`](super::wiring).
+    Type(InstanceId, usize),
     /// Helper of the solver, by number.
     Helper(usize),
 }
 
 /// Base of a power. Variables sort before quantities.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Base {
+pub(super) enum Base {
     Variable(Variable),
     Named(String),
 }
 
 /// Product of powers, without exponents of 0. The empty product is 1.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Product(BTreeMap<Base, i64>);
+pub(super) struct Product(BTreeMap<Base, i64>);
 
 /// Assignment of values to variables.
 #[derive(Debug, Clone, Default)]
-struct Assignment {
-    /// Values hold no solved variable.
+pub(super) struct Assignment {
+    /// A value holds only variables that were not solved before its own, so a
+    /// replacement ends and the last values can be taken back.
     solved: BTreeMap<Variable, Product>,
+    /// Solved variables in their order.
+    order: Vec<Variable>,
     helpers: usize,
 }
+
+/// State of an [`Assignment`], to go back to.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Mark(usize);
 
 /// Exponent that `i64` does not hold.
 struct Overflow;
@@ -84,6 +94,23 @@ impl Product {
             (base, i64::from(power))
         });
         Self(powers.collect())
+    }
+
+    /// Returns a variable as a product.
+    pub(super) fn of(variable: Variable) -> Self {
+        Self(BTreeMap::from([(Base::Variable(variable), 1)]))
+    }
+
+    /// Returns the word as the only factor.
+    pub(super) fn named(name: &str) -> Self {
+        Self(BTreeMap::from([(Base::Named(name.to_owned()), 1)]))
+    }
+
+    /// Returns the product that is 1 when both have one value; `None` when an
+    /// exponent exceeds its type.
+    pub(super) fn ratio(mut self, other: &Self) -> Option<Self> {
+        let result = self.multiply(other, -1);
+        result.ok().map(|()| self)
     }
 
     /// Multiplies by `other` to the power `exponent`.
@@ -121,7 +148,10 @@ impl Product {
                 Base::Variable(variable) => {
                     let own = match variable {
                         Variable::Block(_, letter) | Variable::Instance(_, letter) => Some(*letter),
-                        Variable::Inport(..) | Variable::Param(_) | Variable::Helper(_) => None,
+                        Variable::Inport(..)
+                        | Variable::Param(_)
+                        | Variable::Type(..)
+                        | Variable::Helper(_) => None,
                     };
                     let mut choice = own.into_iter().chain("xyz".chars()).chain('a'..='w');
                     let letter = choice.find(|letter| !letters.contains(letter));
@@ -193,40 +223,51 @@ impl Assignment {
                 self.helpers += 1;
                 value.0.insert(Base::Variable(helper), 1);
             }
-            for solved in self.solved.values_mut() {
-                solved.substitute(&variable, &value)?;
-            }
             product.substitute(&variable, &value)?;
+            self.order.push(variable.clone());
             self.solved.insert(variable, value);
         }
     }
 
     /// Extends the assignment as [`unify`](Self::unify) does, or leaves it
     /// unchanged when that is not possible.
-    fn try_unify(&mut self, product: Product) -> bool {
-        let before = self.clone();
+    pub(super) fn try_unify(&mut self, product: Product) -> bool {
+        let mark = self.mark();
         let is_solved = matches!(self.unify(product), Ok(true));
         if !is_solved {
-            *self = before;
+            self.reset(mark);
         }
         is_solved
     }
 
+    /// Returns the present state for [`reset`](Self::reset).
+    pub(super) fn mark(&self) -> Mark {
+        Mark(self.order.len())
+    }
+
+    /// Takes back every equation since `mark`.
+    pub(super) fn reset(&mut self, Mark(length): Mark) {
+        for variable in self.order.drain(length..) {
+            self.solved.remove(&variable);
+        }
+    }
+
     /// Replaces the solved variables of a product.
     fn solve(&self, mut product: Product) -> Result<Product, Overflow> {
-        let variables: Vec<_> = product.variables().map(|(v, _)| v.clone()).collect();
-        for variable in variables {
-            if let Some(value) = self.solved.get(&variable) {
-                product.substitute(&variable, value)?;
-            }
+        loop {
+            let solved = |(variable, _)| self.solved.get_key_value(variable);
+            let next = product.variables().find_map(solved);
+            let Some((variable, value)) = next else {
+                return Ok(product);
+            };
+            product.substitute(variable, value)?;
         }
-        Ok(product)
     }
 
     /// Returns the value of a variable.
     fn value(&self, variable: &Variable) -> Product {
-        let own = || Product(BTreeMap::from([(Base::Variable(variable.clone()), 1)]));
-        self.solved.get(variable).cloned().unwrap_or_else(own)
+        let own = || Product::of(variable.clone());
+        self.solve(own()).unwrap_or_else(|Overflow| own())
     }
 }
 
@@ -259,16 +300,15 @@ fn declared(flat: &Flat<'_, '_>, end: End<'_>) -> Option<Quantity> {
 /// Returns the quantity of an end with the variables of the project; `None`
 /// when it has none or names an unknown one.
 fn product(flat: &Flat<'_, '_>, units: &Units, end: End<'_>, params: Params) -> Option<Product> {
-    let own = |variable| Assignment::default().value(&variable);
     if let (End::Param { id, item, .. }, Params::Inferred) = (end, params) {
         let is_number = !matches!(item.kind, ParamKind::Bool { .. });
-        return is_number.then(|| own(Variable::Param(id)));
+        return is_number.then(|| Product::of(Variable::Param(id)));
     }
     let Some(quantity) = declared(flat, end) else {
         return match end {
             End::Inport {
                 instance, index, ..
-            } => Some(own(Variable::Inport(instance, index))),
+            } => Some(Product::of(Variable::Inport(instance, index))),
             _ => None,
         };
     };
@@ -285,6 +325,12 @@ fn product(flat: &Flat<'_, '_>, units: &Units, end: End<'_>, params: Params) -> 
             Variable::Instance(instance, letter)
         }
     }))
+}
+
+/// Returns the declared quantity of an end with the variables of the project;
+/// `None` when it has none or names an unknown one.
+pub(super) fn of_end(flat: &Flat<'_, '_>, units: &Units, end: End<'_>) -> Option<Product> {
+    product(flat, units, end, Params::Declared)
 }
 
 /// Returns the product that is 1 when both ends of a wire have one quantity;
