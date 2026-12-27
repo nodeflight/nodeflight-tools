@@ -89,7 +89,7 @@ fn blocks_list_name_kind_ports_and_params() {
     let nodes = "schedule s priority=1
 schedule unused priority=2
 param gain type=float quantity=\"1\" default=1
-block b module=mul_f { at 0 0; arg schedule=s; input in_1 from=\"b.out\"; input in_2 param=gain; }
+block b module=mul_f { at 0 0; arg schedule=s; input a from=\"b.out\"; input b param=gain; }
 block i graph=\"wave/lowpass1\" { at 0 100; arg loop=s; param gain from=gain; input in from=\"b.out\"; }
 block u module=none { at 0 200; input a from=\"b.out\"; input b from=\"u.x\"; }";
     let svg = draw(&world, &graph(nodes));
@@ -98,8 +98,8 @@ block u module=none { at 0 200; input a from=\"b.out\"; input b from=\"u.x\"; }"
     let mut expected = [
         "b",
         "mul_f",
-        "in_2 = gain",
-        "in_1",
+        "b = gain",
+        "a",
         "out", // Block of a module.
         "i",
         "wave/lowpass1",
@@ -256,7 +256,7 @@ fn marks_belong_to_the_graph_of_the_wire() {
         producer: name("slow"),
         consumer: name("fast"),
     };
-    let input = "in_1".to_owned();
+    let input = "pos".to_owned();
     let instance = Instance {
         name: block("x"),
         schedules: BTreeMap::new(),
@@ -272,7 +272,7 @@ fn marks_belong_to_the_graph_of_the_wire() {
         instances: BTreeMap::from([("a.nfgraph".to_owned(), vec![instance])]),
         ..Computed::default()
     };
-    let graph = graph("block b module=sub_f { at 0 0; input in_1 from=\"b.out\"; }");
+    let graph = graph("block b module=sub_f { at 0 0; input pos from=\"b.out\"; }");
     let titles = |annotations: &Annotations| {
         let diagram = GraphDiagram::new(&graph, |block| world.interface(&graph, block));
         let svg = render_svg(&diagram, annotations);
@@ -384,7 +384,7 @@ fn random_graphs_are_drawn_the_same_each_time() {
                 nodes += &format!("size {width} {height}; ");
             }
             nodes += &format!("arg schedule={}; ", random.pick(&["s", "none"]));
-            for input in ["in_1", "in_2", "in", "x"] {
+            for input in ["a", "b", "in", "x"] {
                 if random.next(3) == 0 {
                     nodes += &format!("input {input} param=p; ");
                 } else if random.next(4) > 0 {

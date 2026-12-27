@@ -171,11 +171,7 @@ fn random_graph(random: &mut Random, count: usize, has_loops: bool) -> Graph {
                 SIDES[random.next(4)]
             )
         };
-        let inputs = format!(
-            "{} {} output out side={side};",
-            source("in_1"),
-            source("in_2")
-        );
+        let inputs = format!("{} {} output out side={side};", source("a"), source("b"));
         nodes += &match random.next(12) {
             0 => format!("block b{block} module=time_diff_f {{ at 0 0; }}\n"),
             1 => format!("block b{block} module=add_f {{ {at}; size 75 35; {inputs} }}\n"),

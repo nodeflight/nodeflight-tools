@@ -105,8 +105,8 @@ param gen_offset type=float quantity="1" default=0.0 min=-100.0 max=100.0 {
 block gen module=add_f {
     at 520 60
     arg schedule=slow
-    input in_1 from="gen_amp_m.out"
-    input in_2 param=gen_offset
+    input a from="gen_amp_m.out"
+    input b param=gen_offset
 }
 "#;
     assert_eq!(copy.to_text(), expected);
@@ -315,9 +315,9 @@ fn wires_from_outside_stay_in_the_graph_of_the_copy() {
     let items = copy(&snapshot(&workspace), "system.nfgraph", &blocks, &[]);
 
     let pasted = paste(&mut workspace, "system.nfgraph", &items);
-    assert_eq!(wire(source(&pasted, "lp_err_2", "in_1")), "gen.out 0");
-    assert_eq!(wire(source(&pasted, "lp_err_2", "in_2")), "lp_2.out 4");
-    assert_eq!(wire(source(&pasted, "lp_rate_2", "in_2")), "param lp_gain");
+    assert_eq!(wire(source(&pasted, "lp_err_2", "pos")), "gen.out 0");
+    assert_eq!(wire(source(&pasted, "lp_err_2", "neg")), "lp_2.out 4");
+    assert_eq!(wire(source(&pasted, "lp_rate_2", "b")), "param lp_gain");
     assert_eq!(pasted.open, Vec::<String>::new());
 
     // The source has another name by now, which is not the one that was copied.
@@ -331,8 +331,8 @@ fn wires_from_outside_stay_in_the_graph_of_the_copy() {
         )
         .expect("block exists");
     let pasted = paste(&mut workspace, "system.nfgraph", &items);
-    assert_eq!(wire(source(&pasted, "lp_err_3", "in_1")), "open");
-    assert_eq!(pasted.open, ["lp_err_3.in_1"]);
+    assert_eq!(wire(source(&pasted, "lp_err_3", "pos")), "open");
+    assert_eq!(pasted.open, ["lp_err_3.pos"]);
 
     // A project with another name has other blocks, whatever their names.
     let mut other = projects::project("bench");
@@ -341,8 +341,8 @@ fn wires_from_outside_stay_in_the_graph_of_the_copy() {
     *file = text.replace("name bench", "name other").into_bytes();
     let mut other = open(&other, "bench.nfproj");
     let pasted = paste(&mut other, "system.nfgraph", &items);
-    assert_eq!(pasted.open, ["lp_err_2.in_1"]);
-    assert_eq!(wire(source(&pasted, "lp_err_2", "in_2")), "lp_2.out 4");
+    assert_eq!(pasted.open, ["lp_err_2.pos"]);
+    assert_eq!(wire(source(&pasted, "lp_err_2", "neg")), "lp_2.out 4");
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn a_param_with_another_declaration_stays_and_the_copy_gets_its_own() {
         let new = pasted.params.first().map(|param| param.name.as_str());
         assert_eq!(new, name, "{other}");
         let expected = format!("param {}", name.unwrap_or("lp_gain"));
-        assert_eq!(wire(source(&pasted, "lp_rate_2", "in_2")), expected);
+        assert_eq!(wire(source(&pasted, "lp_rate_2", "b")), expected);
         let text = text(&workspace, "system.nfgraph");
         assert!(text.contains(other), "present declaration stays: {other}");
         assert_eq!(
@@ -448,17 +448,17 @@ fn a_param_with_another_declaration_stays_and_the_copy_gets_its_own() {
 fn a_param_without_a_declaration_is_one_of_the_graph() {
     let mut workspace = open(&projects::project("bench"), "bench.nfproj");
     let text = |param: &str| {
-        let block = format!("block a module=mul_f {{ at 0 0; input in_2 param={param}; }}");
+        let block = format!("block a module=mul_f {{ at 0 0; input b param={param}; }}");
         format!(
             "nodeflight-copy version=1 project=p graph=\"g\"\nnodeflight-graph version=1\n{block}\n"
         )
     };
     let known = parse(&text("lp_gain")).expect("text is a copy");
     let pasted = paste(&mut workspace, "system.nfgraph", &known);
-    assert_eq!(wire(source(&pasted, "a", "in_2")), "param lp_gain");
+    assert_eq!(wire(source(&pasted, "a", "b")), "param lp_gain");
     let unknown = parse(&text("other")).expect("text is a copy");
     let pasted = paste(&mut workspace, "system.nfgraph", &unknown);
-    assert_eq!(pasted.open, ["a_2.in_2"]);
+    assert_eq!(pasted.open, ["a_2.b"]);
     assert_eq!(pasted.params, []);
 }
 

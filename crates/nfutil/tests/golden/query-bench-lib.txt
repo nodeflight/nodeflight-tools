@@ -123,8 +123,8 @@ $ graph
     }
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "2e25b830abdb",
-    "lib/nf-wave/sine_gen.nfgraph": "61e39a51b0e7",
+    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352",
+    "lib/nf-wave/sine_gen.nfgraph": "098c3e12fab5",
     "system.nfgraph": "5fdcab4602e6"
   }
 }
@@ -165,12 +165,12 @@ $ graph wave/lowpass1
       "at": [100, 50],
       "arg": {"schedule": "loop"},
       "input": {
-        "in_1": {"from": "in"},
-        "in_2": {
+        "neg": {
           "from": "int.out",
           "side": "bottom",
           "via": [[580, 70], [580, 130], [160, 130]]
-        }
+        },
+        "pos": {"from": "in"}
       }
     },
     {
@@ -185,14 +185,14 @@ $ graph wave/lowpass1
       "module": "mul_f",
       "at": [260, 50],
       "arg": {"schedule": "loop"},
-      "input": {"in_1": {"from": "err.out"}, "in_2": {"param": "gain"}}
+      "input": {"a": {"from": "err.out"}, "b": {"param": "gain"}}
     }
   ],
   "interface": {
     "module": {
       "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
-      "mul_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
-      "sub_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]}
+      "mul_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
+      "sub_f": {"arg": ["schedule"], "input": ["pos", "neg"], "output": ["out"]}
     }
   },
   "default_size": {"err": [120, 40], "int": [120, 40], "rate": [120, 40]},
@@ -203,19 +203,19 @@ $ graph wave/lowpass1
       "param": {"gain": "lp/gain"},
       "rate": {"fast": 1000},
       "place": {"fast": {"err": 1, "int": 3, "rate": 2}},
-      "delay": ["err.in_2"],
-      "transition": {"err.in_1": {"from": "slow", "to": "fast"}},
+      "delay": ["err.neg"],
+      "transition": {"err.pos": {"from": "slow", "to": "fast"}},
       "quantity": {
-        "err.in_1": "1",
-        "err.in_2": "1",
+        "err.neg": "1",
+        "err.pos": "1",
         "int.in": "1/time",
-        "rate.in_1": "1",
-        "rate.in_2": "1/time"
+        "rate.a": "1",
+        "rate.b": "1/time"
       }
     }
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "2e25b830abdb"
+    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352"
   }
 }
 $ block system.nfgraph lp
@@ -264,7 +264,7 @@ $ block system.nfgraph lp
     {"rate": {"fast": 1000, "slow": 100}, "place": {}, "quantity": {"lp.in": "1"}}
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "2e25b830abdb",
+    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352",
     "system.nfgraph": "5fdcab4602e6"
   }
 }
@@ -316,8 +316,8 @@ $ params
     }
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "2e25b830abdb",
-    "lib/nf-wave/sine_gen.nfgraph": "61e39a51b0e7",
+    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352",
+    "lib/nf-wave/sine_gen.nfgraph": "098c3e12fab5",
     "system.nfgraph": "5fdcab4602e6",
     "variables.nfvars": "70aff2be1ed1"
   }
@@ -350,7 +350,7 @@ $ diagnostics
       "column": 5,
       "severity": "info",
       "code": "rate info",
-      "headline": "lp/err.in_1 reads gen/add.out at 1000 Hz from 100 Hz"
+      "headline": "lp/err.pos reads gen/add.out at 1000 Hz from 100 Hz"
     },
     {
       "path": "lib/nf-wave/lowpass1.nfgraph",
@@ -358,7 +358,7 @@ $ diagnostics
       "column": 5,
       "severity": "info",
       "code": "feedback info",
-      "headline": "lp/err.in_2 reads lp/int.out of the previous run"
+      "headline": "lp/err.neg reads lp/int.out of the previous run"
     },
     {
       "path": "system.nfgraph",

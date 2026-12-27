@@ -101,12 +101,12 @@ period.nfgraph
   interface param tf_scale: added float, quantity 1, default 1000000.0
   interface outport tf_us: added tf_us.out
   block tf: added time_diff_f(schedule=fast)
-  block tf_us: added mul_f(schedule=fast, in_1=tf.out, in_2=@tf_scale)
+  block tf_us: added mul_f(schedule=fast, a=tf.out, b=@tf_scale)
 system.nfgraph
   dt.in: tf_us.out -> period.tf_us
   block period: added graph period(fast=fast, param tf_scale=@tf_scale)
   block tf: removed time_diff_f(schedule=fast)
-  block tf_us: removed mul_f(schedule=fast, in_1=tf.out, in_2=@tf_scale)
+  block tf_us: removed mul_f(schedule=fast, a=tf.out, b=@tf_scale)
 variables.nfvars
   value gen_amp: 1.0 -> 2
 "

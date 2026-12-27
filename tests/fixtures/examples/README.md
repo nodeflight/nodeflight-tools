@@ -29,7 +29,7 @@ format of `nodeflight-fw` defines.
 
 - `bench/system.nfgraph` against `bench/build/bench.nfnet`: arguments by name
   become positional words; `input ... param=` becomes `@name`; the compiler
-  orders each schedule, places the feedback delay on `lp_err.in_2` and
+  orders each schedule, places the feedback delay on `lp_err.neg` and
   annotates the rate transitions (`#@ feedback`, `#@ rate`, comments outside
   the digest).
 - `bench/build/vars.nfnet`: values of `variables.nfvars` merged with the
@@ -49,15 +49,15 @@ format of `nodeflight-fw` defines.
 
 ```
 system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass
-system.nfgraph:69:5: info: [rate info]: lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz
-system.nfgraph:70:5: info: [feedback info]: lp_err.in_2 reads lp.out of the previous run
+system.nfgraph:69:5: info: [rate info]: lp_err.pos reads gen.out at 1000 Hz from 100 Hz
+system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previous run
 ```
 
 `nfutil check bench-lib/bench-lib.nfproj`:
 
 ```
-lib/nf-wave/lowpass1.nfgraph:23:5: info: [rate info]: lp/err.in_1 reads gen/add.out at 1000 Hz from 100 Hz
-lib/nf-wave/lowpass1.nfgraph:25:5: info: [feedback info]: lp/err.in_2 reads lp/int.out of the previous run
+lib/nf-wave/lowpass1.nfgraph:23:5: info: [rate info]: lp/err.pos reads gen/add.out at 1000 Hz from 100 Hz
+lib/nf-wave/lowpass1.nfgraph:25:5: info: [feedback info]: lp/err.neg reads lp/int.out of the previous run
 system.nfgraph:15:5: warning: [rate warning]: filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass
 ```
 

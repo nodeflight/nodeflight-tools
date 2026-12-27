@@ -98,14 +98,14 @@ $ graph
       "module": "add_f",
       "at": [520, 60],
       "arg": {"schedule": "slow"},
-      "input": {"in_1": {"from": "gen_amp_m.out"}, "in_2": {"param": "gen_offset"}}
+      "input": {"a": {"from": "gen_amp_m.out"}, "b": {"param": "gen_offset"}}
     },
     {
       "name": "gen_amp_m",
       "module": "mul_f",
       "at": [360, 60],
       "arg": {"schedule": "slow"},
-      "input": {"in_1": {"from": "gen_sin.out"}, "in_2": {"param": "gen_amp"}}
+      "input": {"a": {"from": "gen_sin.out"}, "b": {"param": "gen_amp"}}
     },
     {
       "name": "gen_ph",
@@ -134,11 +134,11 @@ $ graph
       "at": [720, 60],
       "arg": {"schedule": "fast"},
       "input": {
-        "in_1": {"from": "gen.out"},
-        "in_2": {
+        "neg": {
           "from": "lp.out",
           "via": [[1200, 90], [1200, 150], [680, 150], [680, 100]]
-        }
+        },
+        "pos": {"from": "gen.out"}
       }
     },
     {
@@ -146,7 +146,7 @@ $ graph
       "module": "mul_f",
       "at": [880, 70],
       "arg": {"schedule": "fast"},
-      "input": {"in_1": {"from": "lp_err.out"}, "in_2": {"param": "lp_gain"}}
+      "input": {"a": {"from": "lp_err.out"}, "b": {"param": "lp_gain"}}
     },
     {
       "name": "sine",
@@ -172,7 +172,7 @@ $ graph
       "module": "mul_f",
       "at": [200, 280],
       "arg": {"schedule": "fast"},
-      "input": {"in_1": {"from": "tf.out"}, "in_2": {"param": "tf_scale"}}
+      "input": {"a": {"from": "tf.out"}, "b": {"param": "tf_scale"}}
     }
   ],
   "note": [
@@ -183,17 +183,17 @@ $ graph
   ],
   "interface": {
     "module": {
-      "add_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "add_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
       "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
       "int_wrap_f": {"arg": ["schedule", "min", "max"], "input": ["in"], "output": ["out"]},
-      "mul_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "mul_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
       "print_f": {"arg": ["schedule", "every"], "input": ["in"]},
       "sch_decim": {
         "arg": ["schedule_in", "schedule_out", "decimation_factor", "out_frequency"]
       },
       "sch_timer": {"arg": ["timer", "schedule", "frequency"]},
       "sin_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
-      "sub_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
+      "sub_f": {"arg": ["schedule"], "input": ["pos", "neg"], "output": ["out"]},
       "time_diff_f": {"arg": ["schedule"], "output": ["out"]}
     }
   },
@@ -228,33 +228,33 @@ $ graph
         },
         "slow": {"filt": 5, "gen": 4, "gen_amp_m": 3, "gen_ph": 1, "gen_sin": 2, "sine": 6}
       },
-      "delay": ["lp_err.in_2"],
+      "delay": ["lp_err.neg"],
       "transition": {
         "filt.in": {"from": "fast", "to": "slow"},
-        "lp_err.in_1": {"from": "slow", "to": "fast"}
+        "lp_err.pos": {"from": "slow", "to": "fast"}
       },
       "quantity": {
         "dt.in": "time",
         "filt.in": "1",
-        "gen.in_1": "1",
-        "gen.in_2": "1",
-        "gen_amp_m.in_1": "1",
-        "gen_amp_m.in_2": "1",
+        "gen.a": "1",
+        "gen.b": "1",
+        "gen_amp_m.a": "1",
+        "gen_amp_m.b": "1",
         "gen_ph.in": "angle/time",
         "gen_sin.in": "angle",
         "lp.in": "1/time",
-        "lp_err.in_1": "1",
-        "lp_err.in_2": "1",
-        "lp_rate.in_1": "1",
-        "lp_rate.in_2": "1/time",
+        "lp_err.neg": "1",
+        "lp_err.pos": "1",
+        "lp_rate.a": "1",
+        "lp_rate.b": "1/time",
         "sine.in": "1",
-        "tf_us.in_1": "time",
-        "tf_us.in_2": "1"
+        "tf_us.a": "time",
+        "tf_us.b": "1"
       }
     }
   ],
   "revision": {
-    "system.nfgraph": "405f21d148cf"
+    "system.nfgraph": "8b4e651877db"
   }
 }
 $ block system.nfgraph lp
@@ -294,7 +294,7 @@ $ block system.nfgraph lp
       }
     ]
   },
-  "reader": {"out": ["filt.in", "lp_err.in_2"]},
+  "reader": {"out": ["filt.in", "lp_err.neg"]},
   "default_size": [120, 40],
   "computed": [
     {
@@ -304,7 +304,7 @@ $ block system.nfgraph lp
     }
   ],
   "revision": {
-    "system.nfgraph": "405f21d148cf"
+    "system.nfgraph": "8b4e651877db"
   }
 }
 $ params
@@ -364,7 +364,7 @@ $ params
     }
   ],
   "revision": {
-    "system.nfgraph": "405f21d148cf",
+    "system.nfgraph": "8b4e651877db",
     "variables.nfvars": "e0c653e95a12"
   }
 }
@@ -785,7 +785,7 @@ $ diagnostics
       "column": 5,
       "severity": "info",
       "code": "rate info",
-      "headline": "lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz"
+      "headline": "lp_err.pos reads gen.out at 1000 Hz from 100 Hz"
     },
     {
       "path": "system.nfgraph",
@@ -793,7 +793,7 @@ $ diagnostics
       "column": 5,
       "severity": "info",
       "code": "feedback info",
-      "headline": "lp_err.in_2 reads lp.out of the previous run"
+      "headline": "lp_err.neg reads lp.out of the previous run"
     }
   ],
   "complete": true

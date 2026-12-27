@@ -135,7 +135,7 @@ fn frames_with_150_blocks() {
 fn drag_of_a_wire(editor: &mut Editor) {
     // The other end feeds most of the graph, so that many ports are no targets.
     let start = editor.center("gen0: out");
-    let targets = ["sum6_4: in_1", "sum12_9: in_2", "lp17: in", "lp3: in"];
+    let targets = ["sum6_4: a", "sum12_9: b", "lp17: in", "lp3: in"];
     let targets = targets.map(|name| editor.center(name));
     editor.pointer(start);
     editor.button(start, true, Default::default());

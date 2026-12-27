@@ -65,9 +65,9 @@ fn changes_of_a_graph() {
     let changes = [
         "interface param gain default: 10.0 -> 12.5",
         "outport out: int.out -> rate.out",
-        "block err: removed sub_f(schedule=loop, in_1=in, in_2=int.out)",
-        "rate.in_1: err.out -> sum.out",
-        "block sum: added sub_f(schedule=loop, in_1=in, in_2=rate.out)",
+        "block err: removed sub_f(schedule=loop, neg=int.out, pos=in)",
+        "rate.a: err.out -> sum.out",
+        "block sum: added sub_f(schedule=loop, neg=rate.out, pos=in)",
     ];
     let summary = [&changes[..], &["layout: also changed"]].concat();
     assert_diff(&[LOWPASS, &new], 1, &summary);
@@ -93,19 +93,19 @@ fn layout_alone_is_no_difference() {
     assert_diff(&[SYSTEM, &new], 0, &["layout: only layout changed"]);
     let listed = [
         "layout block gen at: 520 60 -> 520 70",
-        "layout lp_err.in_2 via: 1200 90, 1200 150, 680 150, 680 100 -> 1200 90, 1200 150, 670 150, 680 100",
+        "layout lp_err.neg via: 1200 90, 1200 150, 680 150, 680 100 -> 1200 90, 1200 150, 670 150, 680 100",
     ];
     assert_diff(&[SYSTEM, &new, "--layout"], 0, &listed);
 
     // The side of a port.
     let new = fixture(LOWPASS).replace(" side=bottom", "").replace(
-        "input in_2 param=gain\n",
-        "input in_2 param=gain\n    output out side=top\n",
+        "input b param=gain\n",
+        "input b param=gain\n    output out side=top\n",
     );
     let new = write(&root, "sides.nfgraph", &new);
     assert_diff(&[LOWPASS, &new], 0, &["layout: only layout changed"]);
     let listed = [
-        "layout err.in_2 side: bottom -> left",
+        "layout err.neg side: bottom -> left",
         "layout block rate output out side: right -> top",
     ];
     assert_diff(&["--layout", LOWPASS, &new], 0, &listed);
@@ -146,19 +146,19 @@ fn bench_against_its_version_from_the_library() {
         "block gen: add_f -> graph wave/sine_gen",
         "block gen arg loop: added slow",
         "block gen arg schedule: removed slow",
-        "gen.in_1: removed gen_amp_m.out",
-        "gen.in_2: removed @gen_offset",
-        "block gen_amp_m: removed mul_f(schedule=slow, in_1=gen_sin.out, in_2=@gen_amp)",
+        "gen.a: removed gen_amp_m.out",
+        "gen.b: removed @gen_offset",
+        "block gen_amp_m: removed mul_f(schedule=slow, a=gen_sin.out, b=@gen_amp)",
         "block gen_ph: removed int_wrap_f(max=3.1415927, min=-3.1415927, schedule=slow, in=@gen_omega)",
         "block gen_sin: removed sin_f(schedule=slow, in=gen_ph.out)",
         "block lp: int_f -> graph wave/lowpass1",
         "block lp arg loop: added fast",
         "block lp arg schedule: removed fast",
         "lp.in: lp_rate.out -> gen.out",
-        "block lp_err: removed sub_f(schedule=fast, in_1=gen.out, in_2=lp.out)",
-        "block lp_rate: removed mul_f(schedule=fast, in_1=lp_err.out, in_2=@lp_gain)",
+        "block lp_err: removed sub_f(schedule=fast, neg=lp.out, pos=gen.out)",
+        "block lp_rate: removed mul_f(schedule=fast, a=lp_err.out, b=@lp_gain)",
         "block tf: removed time_diff_f(schedule=fast)",
-        "block tf_us: removed mul_f(schedule=fast, in_1=tf.out, in_2=@tf_scale)",
+        "block tf_us: removed mul_f(schedule=fast, a=tf.out, b=@tf_scale)",
         "layout: also changed",
     ];
     let new = "examples/bench-lib/system.nfgraph";
@@ -201,9 +201,9 @@ fn dev_null_is_a_version_without_a_file() {
             ),
             format!("interface inport in: {change} quantity x"),
             format!("interface outport out: {change} int.out"),
-            format!("block err: {change} sub_f(schedule=loop, in_1=in, in_2=int.out)"),
+            format!("block err: {change} sub_f(schedule=loop, neg=int.out, pos=in)"),
             format!("block int: {change} int_f(schedule=loop, in=rate.out)"),
-            format!("block rate: {change} mul_f(schedule=loop, in_1=err.out, in_2=@gain)"),
+            format!("block rate: {change} mul_f(schedule=loop, a=err.out, b=@gain)"),
         ]
     };
     let added = lines("added");
@@ -405,7 +405,7 @@ fn rules_across_nodes_do_not_matter() {
     let new = write(&root, "new.nfgraph", &new);
     let (code, _, _) = run(&["check", &new], "");
     assert_eq!(code, Some(1));
-    assert_diff(&[SYSTEM, &new], 1, &["lp_rate.in_2: @lp_gain -> @gain"]);
+    assert_diff(&[SYSTEM, &new], 1, &["lp_rate.b: @lp_gain -> @gain"]);
 }
 
 /// Returns a command of git that no configuration of the user affects.
@@ -485,7 +485,7 @@ fn git_difftool_runs_the_command() {
         # sub/new.nfvars\n\
         value a: added 1\n\
         # system.nfgraph\n\
-        lp_err.in_1: gen.out -> ref.out\n\
+        lp_err.pos: gen.out -> ref.out\n\
         sine.in: gen.out -> ref.out\n";
     // Between two commits, and between a commit and the working tree.
     for commits in [&["HEAD~1", "HEAD"][..], &["HEAD~1"]] {

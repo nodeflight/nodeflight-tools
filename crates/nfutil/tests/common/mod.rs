@@ -102,6 +102,15 @@ pub fn export_board(root: &Path, deployment: &str, target: &str) {
     fs::write(index, text.replace("stm32f746xg", target)).expect("index is written");
 }
 
+/// Replaces the arithmetic modules of a catalog directory with those of the
+/// catalog of `bench`, whose input names the examples use.
+pub fn arithmetic_of_bench(catalog: &Path) {
+    for name in ["arithmetic.nfmod", "arithmetic.nfsym"] {
+        let from = format!("examples/bench/catalog/modules/{name}");
+        copy(&fixtures().join(from), &catalog.join("modules"));
+    }
+}
+
 /// Files of a directory by their path below it.
 pub type Tree = BTreeMap<String, Vec<u8>>;
 
@@ -172,6 +181,7 @@ pub fn project(test: &str, example: &str) -> PathBuf {
         _ => ("nucleo-f746zg", "stm32f746xg"),
     };
     export_board(&root.join("catalog"), deployment, target);
+    arithmetic_of_bench(&root.join("catalog"));
     root
 }
 

@@ -99,7 +99,7 @@ fn a_client_edits_the_project() {
     revision["variables.nfvars"] = params["revision"]["variables.nfvars"].clone();
     let batch = json!([
         {"op": "add_block", "in": GRAPH, "name": "half", "module": "mul_f", "at": [440, 200],
-         "arg": {"schedule": "slow"}, "input": {"in_1": {"from": "lp.out"}, "in_2": {"param": "factor"}}},
+         "arg": {"schedule": "slow"}, "input": {"a": {"from": "lp.out"}, "b": {"param": "factor"}}},
         {"op": "add_param", "in": GRAPH, "name": "factor", "type": "float", "quantity": "1", "default": 0.5},
         {"op": "connect", "in": GRAPH, "block": "filt", "input": "in", "from": "half.out"},
         {"op": "set_value", "name": "lp/gain", "value": 12.5},

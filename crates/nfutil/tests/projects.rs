@@ -23,7 +23,7 @@ mod core;
 use std::fs;
 use std::path::Path;
 
-use common::{export_to, fixtures, run, scratch};
+use common::{arithmetic_of_bench, export_to, fixtures, run, scratch};
 
 const VARIABLES: &str = "nodeflight-vars version=1;value b 1e1;value a 2\n";
 const CANONICAL: &str = "nodeflight-vars version=1\n\nvalue a 2\nvalue b 10.0\n";
@@ -308,14 +308,15 @@ fn check_compiles_a_project() {
     );
 
     export_to(&root.join("catalog"));
+    arithmetic_of_bench(&root.join("catalog"));
     let (code, out, err) = run(&["check", &project], "");
     // A warning gives the exit code of a finding.
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(
         err,
         "system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass\n\
-         system.nfgraph:69:5: info: [rate info]: lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz\n\
-         system.nfgraph:70:5: info: [feedback info]: lp_err.in_2 reads lp.out of the previous run\n"
+         system.nfgraph:69:5: info: [rate info]: lp_err.pos reads gen.out at 1000 Hz from 100 Hz\n\
+         system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previous run\n"
     );
     // The check writes nothing.
     assert_eq!(fs::read_dir(&root).expect("directory").count(), 5);
@@ -328,7 +329,7 @@ fn check_compiles_a_project() {
     assert_eq!(code, Some(1));
     assert_eq!(
         err,
-        "system.nfgraph:81:16: error: [reference error]: Unknown parameter gain\n"
+        "system.nfgraph:81:13: error: [reference error]: Unknown parameter gain\n"
     );
 
     // A lock is compared, and has its error beside the others.

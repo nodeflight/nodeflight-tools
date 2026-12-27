@@ -48,8 +48,8 @@ outport out from="int.out" {
 block err module=sub_f {
     at 100 50
     arg schedule=loop
-    input in_1 from="in"
-    input in_2 from="int.out" side=bottom {
+    input pos from="in"
+    input neg from="int.out" side=bottom {
         via 580 70
         via 580 130
         via 160 130
@@ -63,7 +63,7 @@ block int module=int_f {
 block rate module=mul_f {
     at 260 50
     arg schedule=loop
-    input in_1 from="err.out"
+    input a from="err.out"
 }
 block test module=nfcp {
     at 420 200
@@ -128,10 +128,10 @@ fn a_wire_is_connected_and_moved_and_taken_away() {
     let port = |editor: &Editor, name: &str| editor.center(name);
     // An input can feed on an output that has a wire.
     let connect = changed(BLOCKS, |editor| {
-        let ends = (port(editor, "err: out"), port(editor, "rate: in_2"));
+        let ends = (port(editor, "err: out"), port(editor, "rate: b"));
         editor.drag_at(ends.0, ends.1);
     });
-    assert_eq!(connect, ["+input in_2 from=\"err.out\""]);
+    assert_eq!(connect, ["+input b from=\"err.out\""]);
     // The other end of the wire at an outport.
     let outport = changed(BLOCKS, |editor| {
         let ends = (port(editor, "rate: out"), port(editor, "out: out"));
@@ -145,21 +145,18 @@ fn a_wire_is_connected_and_moved_and_taken_away() {
         ]
     );
     let reconnect = changed(BLOCKS, |editor| {
-        let ends = (port(editor, "rate: in_1"), port(editor, "rate: in_2"));
+        let ends = (port(editor, "rate: a"), port(editor, "rate: b"));
         editor.drag_at(ends.0, ends.1);
     });
     assert_eq!(
         reconnect,
-        [
-            "-input in_1 from=\"err.out\"",
-            "+input in_2 from=\"err.out\"",
-        ]
+        ["-input a from=\"err.out\"", "+input b from=\"err.out\"",]
     );
     let away = changed(BLOCKS, |editor| {
-        let start = port(editor, "rate: in_1");
+        let start = port(editor, "rate: a");
         editor.drag_at(start, start + vec2(0.0, 200.0));
     });
-    assert_eq!(away, ["-input in_1 from=\"err.out\""]);
+    assert_eq!(away, ["-input a from=\"err.out\""]);
 }
 
 #[test]
@@ -167,10 +164,7 @@ fn a_wire_goes_only_to_a_port_that_fits() {
     let place = place(BLOCKS);
     let mut editor = open(&place);
     // A truth value takes no number, and an input is no source.
-    for (from, to) in [
-        ("err: out", "test: prohibit_write"),
-        ("rate: in_2", "int: in"),
-    ] {
+    for (from, to) in [("err: out", "test: prohibit_write"), ("rate: b", "int: in")] {
         let ends = (editor.center(from), editor.center(to));
         editor.drag_at(ends.0, ends.1);
         assert!(!editor.is_enabled("Undo"), "{from} {to}");
@@ -204,10 +198,10 @@ fn a_route_is_drawn_and_moved_and_cleared() {
         editor.choose(wire, "Route automatically");
     });
     assert_eq!(cleared.len(), 5 + 1, "{cleared:?}");
-    assert!(cleared.contains(&"+input in_2 from=\"int.out\" side=bottom".to_owned()));
+    assert!(cleared.contains(&"+input neg from=\"int.out\" side=bottom".to_owned()));
     let disconnected = changed(BLOCKS, |editor| {
         let wire = at(editor, 370.0, 130.0);
-        editor.choose(wire, "Disconnect err.in_2");
+        editor.choose(wire, "Disconnect err.neg");
     });
     assert_eq!(disconnected.len(), 5, "{disconnected:?}");
 }
@@ -215,14 +209,14 @@ fn a_route_is_drawn_and_moved_and_cleared() {
 #[test]
 fn a_port_changes_its_side() {
     let input = changed(BLOCKS, |editor| {
-        let port = editor.center("rate: in_1");
+        let port = editor.center("rate: a");
         editor.choose(port, "Port on side top");
     });
     assert_eq!(
         input,
         [
-            "-input in_1 from=\"err.out\"",
-            "+input in_1 from=\"err.out\" side=top",
+            "-input a from=\"err.out\"",
+            "+input a from=\"err.out\" side=top",
         ]
     );
     let output = changed(BLOCKS, |editor| {
@@ -238,7 +232,7 @@ fn a_deletion_is_one_step() {
         editor.choose(editor.center("err"), "Delete err");
     });
     assert_eq!(block.iter().filter(|line| line.contains("via")).count(), 3);
-    assert!(block.contains(&"-input in_1 from=\"err.out\"".to_owned()));
+    assert!(block.contains(&"-input a from=\"err.out\"".to_owned()));
     let note = changed(BLOCKS, |editor| {
         editor.click_at(editor.center("Feedback"));
         editor.key(Modifiers::NONE, Key::Delete);
@@ -248,7 +242,7 @@ fn a_deletion_is_one_step() {
         editor.choose(editor.center("in"), "Delete in");
     });
     assert!(port.contains(&"-inport in quantity=\"x\" {".to_owned()));
-    assert!(port.contains(&"-input in_1 from=\"in\"".to_owned()));
+    assert!(port.contains(&"-input pos from=\"in\"".to_owned()));
 }
 
 #[test]
@@ -502,8 +496,8 @@ fn an_action_in_an_outdated_view_changes_nothing() {
     assert!(addition.has_part(conflict));
     // The drag of a wire ends with the change.
     let wire = interrupted(
-        &|editor| editor.grab_at(editor.center("err: out"), editor.center("rate: in_2")),
-        &|editor| editor.release(editor.center("rate: in_2")),
+        &|editor| editor.grab_at(editor.center("err: out"), editor.center("rate: b")),
+        &|editor| editor.release(editor.center("rate: b")),
     );
     assert!(!wire.has_part("[conflict error]"));
 }
@@ -525,7 +519,7 @@ fn a_read_only_graph_refuses_every_change_with_one_message() {
     check(&|editor| editor.choose(editor.center("err"), "Delete err"));
     check(&|editor| editor.choose(editor.center("err"), "Rename"));
     check(&|editor| editor.choose(editor.center("err"), "Rotate"));
-    check(&|editor| editor.choose(editor.center("rate: in_1"), "Port on side top"));
+    check(&|editor| editor.choose(editor.center("rate: a"), "Port on side top"));
     check(&|editor| {
         let wire = at(editor, 370.0, 130.0);
         editor.choose(wire, "Route automatically");
@@ -535,7 +529,7 @@ fn a_read_only_graph_refuses_every_change_with_one_message() {
         editor.key(Modifiers::NONE, Key::Delete);
     });
     check(&|editor| {
-        let start = editor.center("rate: in_1");
+        let start = editor.center("rate: a");
         editor.drag_at(start, start + vec2(0.0, 150.0));
     });
     check(&|editor| {
@@ -573,15 +567,15 @@ fn lowpass1_is_built_with_the_pointer() {
         editor.drag(name, offset);
     }
     for (from, to) in [
-        ("in: in", "err: in_1"),
-        ("err: out", "rate: in_1"),
+        ("in: in", "err: pos"),
+        ("err: out", "rate: a"),
         ("rate: out", "int: in"),
         ("int: out", "out: out"),
-        ("int: out", "err: in_2"),
+        ("int: out", "err: neg"),
     ] {
         editor.drag_at(editor.center(from), editor.center(to));
     }
-    editor.choose(editor.center("err: in_2"), "Port on side bottom");
+    editor.choose(editor.center("err: neg"), "Port on side bottom");
     // The feedback runs from (556, 70) over (556, 126) and (160, 126) by itself.
     let ends = (at(&editor, 556.0, 100.0), at(&editor, 580.0, 100.0));
     editor.drag_at(ends.0, ends.1);

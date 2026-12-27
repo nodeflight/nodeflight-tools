@@ -23,7 +23,7 @@ use std::fs;
 
 use common::Random;
 use common::function::{Function, stream};
-use common::projects::{Files, load, project, servo_wave, texts};
+use common::projects::{Files, inputs, load, project, servo_wave, texts};
 use nf_core::compile::{Compiled, Transfer, compile, computed, execution_order, param_quantities};
 use nf_core::model::{
     Digest, Graph, Items, Manifest, MovedOutput, Side, Source, SourceFile, WireReference,
@@ -227,8 +227,7 @@ fn manifests_have_the_digests_of_the_files() {
         assert_eq!(found, expected.collect::<Vec<_>>());
         let found = manifest.sources.iter();
         let found: Vec<_> = found.map(|f| (f.path.to_string(), f.sha256)).collect();
-        let expected = files.iter();
-        let expected = expected.map(|(path, bytes)| (path.clone(), Digest::of(bytes)));
+        let expected = inputs(files).map(|(path, bytes)| (path.clone(), Digest::of(bytes)));
         assert_eq!(found, expected.collect::<Vec<_>>());
 
         let internal = |name: &str| {
@@ -277,7 +276,7 @@ fn computed_values_cover_instances() {
         .collect();
     // Of an input inside an instance, and of the instance itself.
     assert_eq!(quantities["gen/ph.in"], "angle/time");
-    assert_eq!(quantities["lp/rate.in_2"], "1/time");
+    assert_eq!(quantities["lp/rate.b"], "1/time");
     assert_eq!(quantities["lp.in"], "1");
     assert_eq!(quantities["filt.in"], "1");
 

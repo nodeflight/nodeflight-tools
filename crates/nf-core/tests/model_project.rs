@@ -18,7 +18,7 @@
 
 mod common;
 
-use common::projects::{Files, edit, load, project, texts};
+use common::projects::{Files, edit, inputs, load, project, texts};
 use nf_core::model::Digest;
 
 const BENCH: &str = "bench.nfproj";
@@ -50,11 +50,11 @@ fn a_complete_bench_loads() {
     assert!(loaded.hardware().is_some());
     assert!(loaded.catalog().modules.get("int_wrap_f").is_some());
 
-    // Every file of the directory is an input, and no other.
-    let inputs: Vec<_> = loaded.inputs().map(|file| file.name.as_str()).collect();
-    let expected: Vec<_> = files.keys().map(String::as_str).collect();
-    assert_eq!(inputs, expected);
-    for (digest, (path, bytes)) in loaded.input_digests().iter().zip(&files) {
+    // Every file of the directory but the symbols is an input, and no other.
+    let found: Vec<_> = loaded.inputs().map(|file| file.name.as_str()).collect();
+    let expected: Vec<_> = inputs(&files).map(|(path, _)| path.as_str()).collect();
+    assert_eq!(found, expected);
+    for (digest, (path, bytes)) in loaded.input_digests().iter().zip(inputs(&files)) {
         assert_eq!(digest.path, path.as_str());
         assert_eq!(digest.sha256, Digest::of(bytes));
     }
@@ -250,7 +250,7 @@ fn rules_cover_every_graph() {
         found,
         [
             "lib/nf-wave/lowpass1.nfgraph:8:41: error: [range error]: Invalid value 1000.0 of gain, range 0 to 500",
-            "pi.nfgraph:30:16: error: [reference error]: Unknown parameter kd",
+            "pi.nfgraph:30:13: error: [reference error]: Unknown parameter kd",
             "system.nfgraph:28:14: error: [reference error]: Unknown source control.u",
         ]
     );

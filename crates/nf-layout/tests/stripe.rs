@@ -65,8 +65,8 @@ fn a_stripe_is_at_a_side_without_ports() {
         ("left", "", "top"),
         ("up", "", "left"),
         ("down", "", "left"),
-        ("right", "input in_1 from=\"b.out\" side=top;", "bottom"),
-        ("right", "input in_1 from=\"b.out\" side=bottom;", "top"),
+        ("right", "input a from=\"b.out\" side=top;", "bottom"),
+        ("right", "input a from=\"b.out\" side=bottom;", "top"),
     ] {
         let nodes = format!(
             "schedule s priority=1
@@ -98,7 +98,7 @@ fn a_stripe_keeps_clear_of_ports_on_all_sides() {
                 let nodes = format!(
                     "schedule s priority=1
 block b module=mul_f {{ at 7 9 orient={orientation}; size {width} {height}; arg schedule=s; \
-input in_1 from=\"b.out\" side={}; input in_2 from=\"b.out\" side={}; output out side={}; }}",
+input a from=\"b.out\" side={}; input b from=\"b.out\" side={}; output out side={}; }}",
                     side(0),
                     side(2),
                     side(4)

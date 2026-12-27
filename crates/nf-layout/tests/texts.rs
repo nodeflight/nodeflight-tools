@@ -90,16 +90,16 @@ fn texts_of_blocks_with_the_default_size_have_gaps() {
                     format!("input {name} from=\"b.out\" side={};", side(shift))
                 };
                 for (name, kind, inputs) in [
-                    ("err", "module=sub_f", wire("in_1", 2) + &wire("in_2", 4)),
+                    ("err", "module=sub_f", wire("pos", 2) + &wire("neg", 4)),
                     (
                         "rate",
                         "module=mul_f",
-                        wire("in_1", 2) + " input in_2 param=gain;",
+                        wire("a", 2) + " input b param=gain;",
                     ),
                     (
                         "a_long_name_of_a_block",
                         "module=mul_f",
-                        wire("in_1", 2) + " input in_2 param=gain;",
+                        wire("a", 2) + " input b param=gain;",
                     ),
                     (
                         "lp",
@@ -134,12 +134,12 @@ fn texts_of_a_low_block_share_a_row() {
         format!(
             "schedule s priority=1
 param gain type=float quantity=\"1\" default=1
-block b module=sub_f {{ at 0 0; arg schedule=s; input in_1 from=\"b.out\"; {inputs} }}"
+block b module=sub_f {{ at 0 0; arg schedule=s; input pos from=\"b.out\"; {inputs} }}"
         )
     };
-    let port = nodes("input in_2 from=\"b.out\" side=bottom;");
+    let port = nodes("input neg from=\"b.out\" side=bottom;");
     assert_eq!(check(&world, &port), (2, 0));
-    assert_eq!(check(&world, &nodes("input in_2 param=gain;")), (3, 0));
+    assert_eq!(check(&world, &nodes("input neg param=gain;")), (3, 0));
 }
 
 /// A stored size can leave no room, and the texts are then outside.

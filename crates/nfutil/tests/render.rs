@@ -51,7 +51,7 @@ fn a_project_draws_its_top_graph_with_computed_marks() {
         assert_eq!(count(&svg, title), expected, "{title}\n{svg}");
     }
     assert!(svg.contains(">fast, 1000 Hz</text>") && svg.contains(">slow, 100 Hz</text>"));
-    assert!(svg.contains(">in_2 = lp_gain</text>"));
+    assert!(svg.contains(">b = lp_gain</text>"));
     assert!(svg.contains(">Low-pass: lp = int(lp_gain * (gen - lp))."));
     assert!(
         svg.contains("points=\"1200,90 1200,150 680,150 680,100 "),

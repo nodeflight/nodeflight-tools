@@ -13,7 +13,7 @@ A batch is a JSON array of commands:
 ```json
 [
     {"op": "add_block", "in": "system.nfgraph", "name": "half", "module": "mul_f", "at": [880, 200], "arg": {"schedule": "fast"}},
-    {"op": "connect", "in": "system.nfgraph", "block": "half", "input": "in_1", "from": "lp.out"}
+    {"op": "connect", "in": "system.nfgraph", "block": "half", "input": "a", "from": "lp.out"}
 ]
 ```
 
@@ -89,7 +89,7 @@ next one.
 {"op": "add_block", "in": "system.nfgraph", "name": "half", "module": "mul_f", "at": [880, 200],
  "orient": "left", "size": [120, 60], "doc": "Half of the filtered value.",
  "arg": {"schedule": "fast"},
- "input": {"in_1": {"from": "lp.out", "side": "right", "via": [[1100, 90], [1100, 230]]}, "in_2": {"param": "half"}},
+ "input": {"a": {"from": "lp.out", "side": "right", "via": [[1100, 90], [1100, 230]]}, "b": {"param": "half"}},
  "output": {"out": {"side": "bottom"}}}
 ```
 
@@ -145,7 +145,7 @@ next one.
 ```
 
 ```json
-{"op": "bind_input", "in": "system.nfgraph", "block": "gen", "input": "in_2", "param": "gen_offset"}
+{"op": "bind_input", "in": "system.nfgraph", "block": "gen", "input": "b", "param": "gen_offset"}
 ```
 
 ```json
@@ -153,11 +153,11 @@ next one.
 ```
 
 ```json
-{"op": "set_via", "in": "system.nfgraph", "block": "lp_err", "input": "in_2", "via": [[1200, 90], [1200, 150]]}
+{"op": "set_via", "in": "system.nfgraph", "block": "lp_err", "input": "neg", "via": [[1200, 90], [1200, 150]]}
 ```
 
 ```json
-{"op": "set_input_side", "in": "system.nfgraph", "block": "lp_err", "input": "in_2", "side": "bottom"}
+{"op": "set_input_side", "in": "system.nfgraph", "block": "lp_err", "input": "neg", "side": "bottom"}
 ```
 
 ```json

@@ -96,22 +96,22 @@ Without a readable project file, the answer has only `file` and `revision`.
  "outport": [{"name": "out", "from": "int.out", "at": [620, 60]}],
  "block": [
    {"name": "err", "module": "sub_f", "at": [100, 50], "arg": {"schedule": "loop"},
-    "input": {"in_1": {"from": "in"}, "in_2": {"from": "int.out", "side": "bottom", "via": [[580, 70], [580, 130], [160, 130]]}}},
+    "input": {"neg": {"from": "int.out", "side": "bottom", "via": [[580, 70], [580, 130], [160, 130]]}, "pos": {"from": "in"}}},
    {"name": "int", "module": "int_f", "at": [420, 50], "arg": {"schedule": "loop"}, "input": {"in": {"from": "rate.out"}}},
    {"name": "rate", "module": "mul_f", "at": [260, 50], "arg": {"schedule": "loop"},
-    "input": {"in_1": {"from": "err.out"}, "in_2": {"param": "gain"}}}],
+    "input": {"a": {"from": "err.out"}, "b": {"param": "gain"}}}],
  "interface": {"module": {
    "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
-   "mul_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]},
-   "sub_f": {"arg": ["schedule"], "input": ["in_1", "in_2"], "output": ["out"]}}},
+   "mul_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
+   "sub_f": {"arg": ["schedule"], "input": ["pos", "neg"], "output": ["out"]}}},
  "default_size": {"err": [120, 40], "int": [120, 40], "rate": [120, 40]},
  "computed": [
    {"name": "lp", "schedule": {"loop": "fast"}, "param": {"gain": "lp/gain"},
     "rate": {"fast": 1000},
     "place": {"fast": {"err": 1, "int": 3, "rate": 2}},
-    "delay": ["err.in_2"],
-    "transition": {"err.in_1": {"from": "slow", "to": "fast"}},
-    "quantity": {"err.in_1": "1", "err.in_2": "1", "int.in": "1/time", "rate.in_1": "1", "rate.in_2": "1/time"}}]}
+    "delay": ["err.neg"],
+    "transition": {"err.pos": {"from": "slow", "to": "fast"}},
+    "quantity": {"err.neg": "1", "err.pos": "1", "int.in": "1/time", "rate.a": "1", "rate.b": "1/time"}}]}
 ```
 
 - `block` has the fields of [`add_block`](commands.md#blocks): `orient`, `size`,
@@ -150,7 +150,7 @@ Without `place`, a block of the project cannot be resolved: `delay` and
    "arg": [{"name": "schedule", "kind": "scheduler", "dir": "in", "doc": "Schedule that runs the integration."},
            {"name": "in", "kind": "link", "type": "float", "quantity": "x", "doc": "Value to integrate."}],
    "output": [{"name": "out", "type": "float", "quantity": "x*time", "doc": "Sum of in * period over all runs."}]},
- "reader": {"out": ["filt.in", "lp_err.in_2"]},
+ "reader": {"out": ["filt.in", "lp_err.neg"]},
  "default_size": [120, 40],
  "computed": [{"rate": {"fast": 1000, "slow": 100}, "place": {"fast": {"lp": 6}}, "quantity": {"lp.in": "1/time"}}]}
 ```
@@ -263,7 +263,7 @@ accepts. `pin_none` and `dma_none` stand for a slot that is left out.
 ```json
 {"diagnostic": [
   {"path": "system.nfgraph", "line": 70, "column": 5, "severity": "info", "code": "feedback info",
-   "headline": "lp_err.in_2 reads lp.out of the previous run"}],
+   "headline": "lp_err.neg reads lp.out of the previous run"}],
  "complete": true}
 ```
 

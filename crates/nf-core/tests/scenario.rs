@@ -1162,9 +1162,9 @@ fn names_of_a_cut_project_are_checked() {
             ),
             (
                 "../system.nfgraph",
-                "input in_1 from=\"gen.out\"",
-                "input in_1 from=\"gen.no\"",
-                &["../system.nfgraph:69:16: [reference error]: Unknown source gen.no"],
+                "input pos from=\"gen.out\"",
+                "input pos from=\"gen.no\"",
+                &["../system.nfgraph:69:15: [reference error]: Unknown source gen.no"],
             ),
             // The catalog lacks the module, which matters only while it runs.
             (

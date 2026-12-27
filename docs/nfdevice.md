@@ -39,8 +39,8 @@ Prints what the device runs.
 ```console
 $ nfdevice --port <port> info build
 target: nodeflight-stm32f746xg
-build: 54e562753e189578e76d000f71823c4755770dd7
-commit: c3493234befde3ffb7aef224dfa505f94e8d2321
+build: b1aadf124c835d0e778935d305683970e9231c63
+commit: cc089da8fc613d42230b33336b4f3133f6cc0536
 load: complete
 config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
@@ -352,7 +352,7 @@ Device paths are absolute, such as `/ext/nf/main.nfnet`. `ls /` lists the volume
 
 ```console
 $ nfdevice --port <port> ls /ext/nf
-file  rw  1449  bench.nfnet
+file  rw  1447  bench.nfnet
 file  rw  5470  main.nfman
 file  rw  130   main.nfnet
 file  rw  509   vars.nfnet

@@ -23,8 +23,8 @@ param gen_offset type=float quantity="1" default=0.0 min=-100.0 max=100.0 {
 block gen module=add_f {
     at 520 60
     arg schedule=slow
-    input in_1 from="gen_amp_m.out"
-    input in_2 param=gen_offset
+    input a from="gen_amp_m.out"
+    input b param=gen_offset
 }
 ```
 

@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use common::function::{Function, stream};
-use common::projects::{Files, load, project, texts};
+use common::projects::{Files, inputs, load, project, texts};
 use nf_core::compile::{Compiled, compile};
 use nf_core::model::{Digest, Manifest, SourceFile};
 
@@ -73,10 +73,8 @@ fn manifest_has_the_digests_of_the_files() {
     let found: Vec<_> = found.map(|f| (f.path.to_string(), f.sha256)).collect();
     assert_eq!(found, expected);
 
-    // The project has every file of the directory as an input.
-    let expected = files
-        .iter()
-        .map(|(path, bytes)| (path.clone(), Digest::of(bytes)));
+    // The project has every file of the directory but the symbols as an input.
+    let expected = inputs(&files).map(|(path, bytes)| (path.clone(), Digest::of(bytes)));
     let found = manifest.sources.iter();
     let found: Vec<_> = found.map(|f| (f.path.to_string(), f.sha256)).collect();
     assert_eq!(found, expected.collect::<Vec<_>>());

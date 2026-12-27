@@ -360,9 +360,9 @@ outport out from="int.out" {
 block err module=sub_f {
     at 100 50
     arg schedule=loop
-    input in_1 from="in"
+    input pos from="in"
     // Feedback: err reads int.out of the run before (the compiler places the delay here)
-    input in_2 from="int.out" side=bottom {
+    input neg from="int.out" side=bottom {
         via 580 70
         via 580 130
         via 160 130
@@ -376,8 +376,8 @@ block int module=int_f {
 block rate module=mul_f {
     at 260 50
     arg schedule=loop
-    input in_1 from="err.out"
-    input in_2 param=gain
+    input a from="err.out"
+    input b param=gain
 }
 ```
 
@@ -386,8 +386,8 @@ graph on `slow`, it gives:
 
 ```
 #@ origin nf-wave/lowpass1.nfgraph block=err instance=lp
-#@ feedback in_2 lp/int.out
-#@ rate in_1 gen/add.out slow 100 fast 1000
+#@ feedback neg lp/int.out
+#@ rate pos gen/add.out slow 100 fast 1000
 mod lp/err sub_f fast gen/add.out lp/int.out
 #@ origin nf-wave/lowpass1.nfgraph block=rate instance=lp
 mod lp/rate mul_f fast lp/err.out @lp/gain

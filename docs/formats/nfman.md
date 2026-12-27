@@ -93,7 +93,7 @@ Only the errors of every format, see [Common rules](common.md#diagnostics).
 nodeflight-manifest version=1
 project bench
 tool nfbuild version="0.1.0"
-catalog deployment=nucleo-f746zg firmware-commit="c3493234befde3ffb7aef224dfa505f94e8d2321" build-id="54e562753e189578e76d000f71823c4755770dd7"
+catalog deployment=nucleo-f746zg firmware-commit="cc089da8fc613d42230b33336b4f3133f6cc0536" build-id="b1aadf124c835d0e778935d305683970e9231c63"
 
 // Over /int/boot.nfnet, /int/defaults.nfnet and the files below, as the firmware computes it
 config-digest "sha256:038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5"
@@ -101,7 +101,7 @@ param-digest "sha256:a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5d
 
 file "/ext/nf/main.nfnet" sha256="6605c1b7f0bd546425862ac5a298270c9f6eb0f560ddd64166bc08e2dc6c0001"
 file "/ext/nf/vars.nfnet" sha256="1d49e88dcc10b9d5af1b2e9d012440f9024f8cc3ca22b3e2f1265a933ee33a87"
-file "/ext/nf/bench.nfnet" sha256="159072cad2cd8c2e39b0b7ad25e72962dee1ff2017096cac892e6a0e0f289456"
+file "/ext/nf/bench.nfnet" sha256="6f53ee9e54cf9b6a7bbef0bc22dbf0fd91f4451e09ad588c4ed4e637931c0ad3"
 
 // Every input file, relative to bench.nfproj, sorted by path; no commit, no time stamp.
 source "bench.nfhw" sha256="9d8b4c009bf0e9bc0ac065af00d418203346ac625cf85c6396f8a14f48f081d2"

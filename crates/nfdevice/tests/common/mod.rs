@@ -227,6 +227,10 @@ impl Device {
         for (directory, target) in [("int", ""), ("modules", "modules/")] {
             for entry in fs::read_dir(catalog.join(directory)).unwrap() {
                 let entry = entry.unwrap();
+                // The device has no symbol files.
+                if entry.path().extension().is_some_and(|e| e == "nfsym") {
+                    continue;
+                }
                 let name = format!("{target}{}", entry.file_name().to_str().unwrap());
                 internal = internal.with_file(&name, &fs::read(entry.path()).unwrap());
             }

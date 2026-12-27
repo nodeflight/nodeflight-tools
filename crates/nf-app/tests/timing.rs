@@ -60,7 +60,7 @@ fn moves(blocks: usize, index: usize) -> String {
         let (x, y) = (column * 160, row * 100 + y);
         let at = format!(r#"{{"op":"move_block","in":"system.nfgraph","name":"{name}","at":[{x},{y}]}}"#);
         let via = format!(
-            r#"{{"op":"set_via","in":"system.nfgraph","block":"{name}","input":"in_2","via":[[{0},{1}],[{0},{2}]]}}"#,
+            r#"{{"op":"set_via","in":"system.nfgraph","block":"{name}","input":"b","via":[[{0},{1}],[{0},{2}]]}}"#,
             x - 30,
             y + 110,
             y + 40
@@ -158,7 +158,7 @@ fn large_graph() {
             "rotate",
             r#"{"op":"move_block",G,"name":"sum5_3","at":[830,280]},
                {"op":"orient_block",G,"name":"sum5_3","orient":"down"},
-               {"op":"set_via",G,"block":"sum5_3","input":"in_2","via":[]}"#,
+               {"op":"set_via",G,"block":"sum5_3","input":"b","via":[]}"#,
         ),
         (
             "rename",
@@ -167,7 +167,7 @@ fn large_graph() {
         ("remove", r#"{"op":"remove_block",G,"name":"sum5_3"}"#),
         (
             "connect",
-            r#"{"op":"connect",G,"block":"sum5_3","input":"in_1","from":"gen3.out"}"#,
+            r#"{"op":"connect",G,"block":"sum5_3","input":"a","from":"gen3.out"}"#,
         ),
     ];
     for (name, batch) in edits {

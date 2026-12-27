@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{export_board, export_to, fixtures, run, scratch, text, tree};
+use common::{arithmetic_of_bench, export_board, export_to, fixtures, run, scratch, text, tree};
 use nf_core::compile::{Compiled, compile};
 use nf_core::diagnostic::Severity;
 use nf_core::model::LoadedProject;
@@ -238,6 +238,7 @@ fn compiled_output_gives_an_equivalent_project() {
         fs::copy(source.join(name), example.join(name)).expect("fixture is copied");
     }
     export_to(&example.join("catalog"));
+    arithmetic_of_bench(&example.join("catalog"));
     let compiled = build(&example.join("bench.nfproj"));
     for file in &compiled.files {
         let content = String::from_utf8(file.bytes.clone()).expect("output is UTF-8");

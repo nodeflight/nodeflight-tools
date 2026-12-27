@@ -95,6 +95,12 @@ fn insert(files: &mut Files, directory: &str, path: &Path) {
     files.insert(format!("{directory}{name}"), bytes);
 }
 
+/// Returns the files that a project reads: all but the symbols of the modules,
+/// which no netlist depends on.
+pub fn inputs(files: &Files) -> impl Iterator<Item = (&String, &Vec<u8>)> {
+    files.iter().filter(|(path, _)| !path.ends_with(".nfsym"))
+}
+
 /// Returns the project `name` of the examples, with the library in its place
 /// and the catalog of `bench`.
 pub fn project(name: &str) -> Files {
@@ -120,7 +126,9 @@ pub fn project(name: &str) -> Files {
 }
 
 /// Returns the project `servo-wave` of the examples with a catalog of the
-/// NUCLEO-F722ZE, assembled from the copies of the firmware sources.
+/// NUCLEO-F722ZE, assembled from the copies of the firmware sources. The
+/// arithmetic modules are those of the catalog of `bench`, whose input names the
+/// library `wave` uses.
 pub fn servo_wave() -> Files {
     let mut files = project("servo-wave");
     files.retain(|path, _| !path.starts_with("catalog/"));
@@ -144,6 +152,10 @@ pub fn servo_wave() -> Files {
         &root.join("firmware/src/module/units.nfunits"),
     );
     for path in super::descriptions("nfmod") {
+        insert(&mut files, "catalog/modules/", &path);
+    }
+    for name in ["arithmetic.nfmod", "arithmetic.nfsym"] {
+        let path = root.join(format!("examples/bench/catalog/modules/{name}"));
         insert(&mut files, "catalog/modules/", &path);
     }
     let is_native = |path: &Path| path.components().any(|part| part.as_os_str() == "native");

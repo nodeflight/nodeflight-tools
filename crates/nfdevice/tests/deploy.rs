@@ -188,7 +188,7 @@ fn accepts_another_firmware_with_the_same_modules() {
     assert!(output.out.starts_with(&first), "{}", output.out);
     // The firmware still differs from the one of the build.
     let output = device.run(&["info", &project.out()]).expect(1);
-    assert!(output.out.contains("firmware of build: differs, 54e56275"));
+    assert!(output.out.contains("firmware of build: differs, b1aadf12"));
     assert!(
         output
             .out
@@ -253,12 +253,12 @@ fn refuses_incompatible_modules() {
         (
             "quantity=\"x\" {\n        doc \"Subtrahend.",
             "quantity=\"x/time\" {\n        doc \"Subtrahend.",
-            "Expected quantity x of argument in_2 of sub_f, found x/time",
+            "Expected quantity x of argument neg of sub_f, found x/time",
         ),
         (
-            "arg in_2 kind=link type=float quantity=\"x\" {\n        doc \"Subtrahend.",
-            "arg in_2 kind=link type=int quantity=\"x\" {\n        doc \"Subtrahend.",
-            "Expected in_2 link float as argument 3 of sub_f, found in_2 link int",
+            "arg neg kind=link type=float quantity=\"x\" {\n        doc \"Subtrahend.",
+            "arg neg kind=link type=int quantity=\"x\" {\n        doc \"Subtrahend.",
+            "Expected neg link float as argument 3 of sub_f, found neg link int",
         ),
     ]
     .into_iter()

@@ -75,8 +75,8 @@ fn graph() -> String {
                 String::new()
             };
             let inputs = [
-                format!("input in_1 from=\"{}\"", output(column - 1, row)),
-                format!("input in_2 from=\"{from}\"{via}"),
+                format!("input a from=\"{}\"", output(column - 1, row)),
+                format!("input b from=\"{from}\"{via}"),
             ];
             block(
                 &format!("sum{column}_{row}"),

@@ -178,8 +178,8 @@ fn wires_have_the_bends_of_the_file() {
     let nodes = "inport a { at 0 0; }
 outport o from=\"b.out\" { at 400 0; }
 param p type=float quantity=\"1\" default=1
-block b module=sub_f { at 100 0; input in_1 from=\"a\" { via 60 10; via 60 20; }; input in_2 param=p; }
-block c module=sub_f { at 100 100; input in_1 from=\"b.none\"; input none from=\"a\"; }
+block b module=sub_f { at 100 0; input pos from=\"a\" { via 60 10; via 60 20; }; input neg param=p; }
+block c module=sub_f { at 100 100; input pos from=\"b.none\"; input none from=\"a\"; }
 note \"text\" { at 0 200; }";
     let graph = graph(nodes);
     let diagram = diagram(&world, &graph);
@@ -188,7 +188,7 @@ note \"text\" { at 0 200; }";
     assert_eq!(wires.len(), 4);
     let input = |block, name| Endpoint::new(NodeId::Block(block), PortId::Input(name));
     let wire = |id| scene.wire(&id).expect("wire is listed");
-    let bent = wire(input("b", "in_1"));
+    let bent = wire(input("b", "pos"));
     assert_eq!(
         bent.source,
         Endpoint::new(NodeId::Inport("a"), PortId::Output("a"))
@@ -201,10 +201,10 @@ note \"text\" { at 0 200; }";
     let outport = Endpoint::new(NodeId::Outport("o"), PortId::Input("o"));
     assert_eq!(wire(outport).route, Route::Automatic);
     // Ports that the module lacks do not exist.
-    assert!(scene.anchor(&wire(input("c", "in_1")).source).is_err());
+    assert!(scene.anchor(&wire(input("c", "pos")).source).is_err());
     assert!(scene.anchor(&input("c", "none")).is_err());
     // An input that reads a param has no port.
-    assert!(scene.anchor(&input("b", "in_2")).is_err());
+    assert!(scene.anchor(&input("b", "neg")).is_err());
     assert_eq!(
         scene.block(&NodeId::Block("b")).map(|b| b.port_names),
         Some(PortNames::All)

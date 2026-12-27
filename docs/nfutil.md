@@ -87,8 +87,8 @@ are relative to the directory of the project file.
 ```console
 $ nfutil check bench/bench.nfproj
 system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass
-system.nfgraph:69:5: info: [rate info]: lp_err.in_1 reads gen.out at 1000 Hz from 100 Hz
-system.nfgraph:70:5: info: [feedback info]: lp_err.in_2 reads lp.out of the previous run
+system.nfgraph:69:5: info: [rate info]: lp_err.pos reads gen.out at 1000 Hz from 100 Hz
+system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previous run
 ```
 
 The checks are the errors, warnings and infos of the
@@ -259,7 +259,7 @@ documentation and layout.
 | Block | `block gen module: add_f -> sub_f`, `block gen: add_f -> graph wave/sine_gen` |
 | Argument of a block | `block filt arg every: 10 -> 20` |
 | Param of an instance | `block lp param gain: added @lp_gain` |
-| Input of a block | `lp_err.in_1: gen.out -> ref.out`, `lp_rate.in_2: @lp_gain -> lim.out` |
+| Input of a block | `lp_err.pos: gen.out -> ref.out`, `lp_rate.b: @lp_gain -> lim.out` |
 | Variable | `value lp/gain: 10.0 -> 12.5` |
 | Peripheral | `peripheral uart instance: uart3 -> uart4`, `peripheral uart slot pin_tx: pin_d08 -> pin_c10` |
 | Library file | `version: 0.1.0 -> 0.2.0`, `library math version: 1.0 -> 1.1`, `graph pi path: pi.nfgraph -> sub/pi.nfgraph` |
@@ -297,8 +297,8 @@ documentation and layout.
   ```
   layout block gen at: 340 60 -> 340 70
   layout block gen output out side: right -> top
-  layout lp_err.in_2 side: left -> bottom
-  layout lp_err.in_2 via: 740 90, 740 150 -> 740 90
+  layout lp_err.neg side: left -> bottom
+  layout lp_err.neg via: 740 90, 740 150 -> 740 90
   layout note "Low-pass": added 460 260
   ```
 

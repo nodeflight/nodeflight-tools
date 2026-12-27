@@ -124,7 +124,7 @@ fn two_directories_give_the_same_bytes() {
 fn an_error_writes_nothing() {
     let root = scratch("build-error");
     write_project(&root, "param=lp_gain", "param=gain");
-    let error = "system.nfgraph:81:16: error: [reference error]: Unknown parameter gain\n";
+    let error = "system.nfgraph:81:13: error: [reference error]: Unknown parameter gain\n";
     let expected = (Some(1), String::new(), error.to_owned());
     let missing = ["bench.nfproj", "--out", "build"];
     assert_eq!(run(&root, &missing), expected);

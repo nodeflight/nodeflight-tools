@@ -53,7 +53,7 @@ fn collect(directory: &Path, suffix: &str, paths: &mut Vec<PathBuf>) {
     }
 }
 
-/// Modules of the firmware and graphs of the examples.
+/// Modules of the catalog of the native firmware and graphs of the examples.
 pub struct World {
     catalog: Catalog,
     /// Graphs by the name of their file without suffix.
@@ -63,7 +63,7 @@ pub struct World {
 impl World {
     pub fn new() -> Self {
         let descriptions =
-            Descriptions::read(&files("firmware", "nfmod")).expect("modules are valid");
+            Descriptions::read(&files("sim/catalog/modules", "nfmod")).expect("modules are valid");
         let read = |file: SourceFile| {
             let graph = Graph::parse(&file).expect("graph is valid");
             (file.name, graph)

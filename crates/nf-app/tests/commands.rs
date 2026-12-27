@@ -124,7 +124,7 @@ fn blocks_change_at_their_place() {
         &format!(
             r#"{{"op": "add_block", {g}, "name": "half", "module": "mul_f", "at": [880, 200], "orient": "left",
                 "size": [120, 60], "doc": "Half.", "arg": {{"schedule": "fast"}},
-                "input": {{"in_2": {{"param": "gen_amp"}}, "in_1": {{"from": "lp.out", "side": "right", "via": [[1100, 90]]}}}},
+                "input": {{"b": {{"param": "gen_amp"}}, "a": {{"from": "lp.out", "side": "right", "via": [[1100, 90]]}}}},
                 "output": {{"out": {{"side": "bottom"}}}}}}"#
         ),
         &[
@@ -134,10 +134,10 @@ fn blocks_change_at_their_place() {
             "+    size 120 60",
             "+    doc \"Half.\"",
             "+    arg schedule=fast",
-            "+    input in_1 from=\"lp.out\" side=right {",
+            "+    input a from=\"lp.out\" side=right {",
             "+        via 1100 90",
             "+    }",
-            "+    input in_2 param=gen_amp",
+            "+    input b param=gen_amp",
             "+    output out side=bottom",
             "+}",
         ],
@@ -156,33 +156,31 @@ fn wires_and_arguments_change_at_their_place() {
     assert_lines(
         &mut w,
         &format!(
-            r#"{{"op": "set_input_side", {g}, "block": "lp_err", "input": "in_2", "side": "bottom"}}"#
+            r#"{{"op": "set_input_side", {g}, "block": "lp_err", "input": "neg", "side": "bottom"}}"#
         ),
         &[
             system,
-            "-    input in_2 from=\"lp.out\" {",
-            "+    input in_2 from=\"lp.out\" side=bottom {",
+            "-    input neg from=\"lp.out\" {",
+            "+    input neg from=\"lp.out\" side=bottom {",
         ],
     );
     let found = lines(
         &mut w,
         &format!(
-            r#"{{"op": "connect", {g}, "block": "lp_err", "input": "in_2", "from": "tf.out"}}"#
+            r#"{{"op": "connect", {g}, "block": "lp_err", "input": "neg", "from": "tf.out"}}"#
         ),
     );
     assert_eq!(
         found.last().map(String::as_str),
-        Some("+    input in_2 from=\"tf.out\" side=bottom")
+        Some("+    input neg from=\"tf.out\" side=bottom")
     );
     assert_lines(
         &mut w,
-        &format!(
-            r#"{{"op": "set_via", {g}, "block": "lp_err", "input": "in_2", "via": [[1, 2]]}}"#
-        ),
+        &format!(r#"{{"op": "set_via", {g}, "block": "lp_err", "input": "neg", "via": [[1, 2]]}}"#),
         &[
             system,
-            "-    input in_2 from=\"tf.out\" side=bottom",
-            "+    input in_2 from=\"tf.out\" side=bottom {",
+            "-    input neg from=\"tf.out\" side=bottom",
+            "+    input neg from=\"tf.out\" side=bottom {",
             "+        via 1 2",
             "+    }",
         ],
@@ -190,32 +188,32 @@ fn wires_and_arguments_change_at_their_place() {
     assert_lines(
         &mut w,
         &format!(
-            r#"{{"op": "bind_input", {g}, "block": "lp_err", "input": "in_2", "param": "gen_amp"}}"#
+            r#"{{"op": "bind_input", {g}, "block": "lp_err", "input": "neg", "param": "gen_amp"}}"#
         ),
         &[
             system,
-            "-    input in_2 from=\"tf.out\" side=bottom {",
+            "-    input neg from=\"tf.out\" side=bottom {",
             "-        via 1 2",
             "-    }",
-            "+    input in_2 param=gen_amp",
+            "+    input neg param=gen_amp",
         ],
     );
     assert_lines(
         &mut w,
-        &format!(r#"{{"op": "disconnect", {g}, "block": "lp_err", "input": "in_1"}}"#),
-        &[system, "-    input in_1 from=\"gen.out\""],
+        &format!(r#"{{"op": "disconnect", {g}, "block": "lp_err", "input": "pos"}}"#),
+        &[system, "-    input pos from=\"gen.out\""],
     );
     // A new input goes to its place in the order of the module.
     assert_lines(
         &mut w,
         &format!(
-            r#"{{"op": "connect", {g}, "block": "lp_err", "input": "in_1", "from": "gen.out"}}"#
+            r#"{{"op": "connect", {g}, "block": "lp_err", "input": "pos", "from": "gen.out"}}"#
         ),
-        &[system, "+    input in_1 from=\"gen.out\""],
+        &[system, "+    input pos from=\"gen.out\""],
     );
     let new = text(&w, system);
     assert!(
-        new.contains("    input in_1 from=\"gen.out\"\n    input in_2 param=gen_amp\n"),
+        new.contains("    input pos from=\"gen.out\"\n    input neg param=gen_amp\n"),
         "{new}"
     );
     assert_lines(
@@ -756,8 +754,8 @@ block lp module=int_f {
 block lp_err module=sub_f {
     at 720 60
     arg schedule=fast
-    input in_1 from="gen"
-    input in_2 from="lp.out" {
+    input pos from="gen"
+    input neg from="lp.out" {
         via 1200 90
         via 1200 150
         via 680 150
@@ -767,8 +765,8 @@ block lp_err module=sub_f {
 block lp_rate module=mul_f {
     at 880 70
     arg schedule=fast
-    input in_1 from="lp_err.out"
-    input in_2 param=lp_gain
+    input a from="lp_err.out"
+    input b param=lp_gain
 }
 "#;
 

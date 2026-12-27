@@ -20,9 +20,9 @@ outport out from="int.out" {
 block err module=sub_f {
     at 100 50
     arg schedule=loop
-    input in_1 from="in"
+    input pos from="in"
     // Feedback: err reads int.out of the run before (the compiler places the delay here)
-    input in_2 from="int.out" side=bottom {
+    input neg from="int.out" side=bottom {
         via 580 70
         via 580 130
         via 160 130
@@ -36,6 +36,6 @@ block int module=int_f {
 block rate module=mul_f {
     at 260 50
     arg schedule=loop
-    input in_1 from="err.out"
-    input in_2 param=gain
+    input a from="err.out"
+    input b param=gain
 }

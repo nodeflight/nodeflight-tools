@@ -54,17 +54,17 @@ fn size_follows_the_number_of_ports() {
         // An input has a port without a wire as well, but not with a param.
         ("module=add_f { at 0 0; }", (120, 60)),
         (
-            "module=add_f { at 0 0; input in_1 from=\"a.out\"; }",
+            "module=add_f { at 0 0; input a from=\"a.out\"; }",
             (120, 60),
         ),
-        ("module=add_f { at 0 0; input in_1 param=p; }", (120, 40)),
+        ("module=add_f { at 0 0; input a param=p; }", (120, 40)),
         // Each direction has the larger number of ports of two sides.
         (
-            "module=add_f { at 0 0; input in_1 from=\"a.out\" side=top; }",
+            "module=add_f { at 0 0; input a from=\"a.out\" side=top; }",
             (120, 40),
         ),
         (
-            "module=add_f { at 0 0; input in_1 from=\"a.out\" side=right; }",
+            "module=add_f { at 0 0; input a from=\"a.out\" side=right; }",
             (120, 60),
         ),
         ("module=motion_mpu6500 { at 0 0; }", (120, 160)),
@@ -107,7 +107,7 @@ fn ports_are_spaced_evenly_in_the_order_of_the_description() {
     let world = World::new();
     let block = |at: &str| {
         let nodes = format!(
-            "block b module=sub_f {{ {at}; input in_2 from=\"a.out\"; input in_1 from=\"c.out\"; }}"
+            "block b module=sub_f {{ {at}; input neg from=\"a.out\"; input pos from=\"c.out\"; }}"
         );
         let shape = shape(&world, &graph(&nodes));
         let (inputs, outputs) = (ports(&shape.inputs), ports(&shape.outputs));
@@ -115,7 +115,7 @@ fn ports_are_spaced_evenly_in_the_order_of_the_description() {
         ([input(0), input(1)], (outputs[0].1, outputs[0].2))
     };
     let expected = |a: (i32, i32), b: (i32, i32), out| {
-        let inputs = [("in_1".to_owned(), a.0, a.1), ("in_2".to_owned(), b.0, b.1)];
+        let inputs = [("pos".to_owned(), a.0, a.1), ("neg".to_owned(), b.0, b.1)];
         (inputs, out)
     };
     assert_eq!(
@@ -168,11 +168,11 @@ fn an_orientation_turns_every_side() {
     for (orientation, side, drawn, [input, output]) in cases {
         let nodes = format!(
             "block b module=sub_f {{ at 100 50 orient={orientation}; output out side={side}; \
-             input in_2 param=p; input in_1 from=\"a.out\" side={side}; }}"
+             input neg param=p; input pos from=\"a.out\" side={side}; }}"
         );
         let shape = shape(&world, &graph(&nodes));
         let case = format!("{side} of {orientation}");
-        assert_eq!(ports(&shape.inputs), [("in_1", input.0, input.1)], "{case}");
+        assert_eq!(ports(&shape.inputs), [("pos", input.0, input.1)], "{case}");
         assert_eq!(
             ports(&shape.outputs),
             [("out", output.0, output.1)],
@@ -229,7 +229,7 @@ fn inports_and_outports_have_a_fixed_size() {
 fn extreme_positions_and_sizes_have_a_shape() {
     let world = World::new();
     let nodes = "block b module=sub_f { at 2147483647 -2147483647; size 2147483647 2147483647; \
-                 input in_1 from=\"b.out\"; }";
+                 input pos from=\"b.out\"; }";
     let shape = shape(&world, &graph(nodes));
     assert_eq!(shape.rectangle.right(), i32::MAX);
     assert_eq!(
@@ -277,5 +277,5 @@ fn hand_made_wires_meet_the_ports_and_avoid_the_blocks() {
         }
     }
     names.sort();
-    assert_eq!(names, ["err.in_2", "err.in_2", "lp_err.in_2", "sensor.in"]);
+    assert_eq!(names, ["err.neg", "err.neg", "lp_err.neg", "sensor.in"]);
 }

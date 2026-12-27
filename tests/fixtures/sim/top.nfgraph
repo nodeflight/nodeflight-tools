@@ -41,8 +41,8 @@ block out_w module=sim_out {
 block scaled module=mul_f {
     at 300 100
     arg schedule=fast
-    input in_1 from="u.out"
-    input in_2 param=gain
+    input a from="u.out"
+    input b param=gain
 }
 block u module=sim_in {
     at 200 0

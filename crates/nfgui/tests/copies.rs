@@ -114,12 +114,12 @@ fn blocks_become_a_subsystem_that_is_copied() {
     editor.paste(&blocks);
     assert!(editor.has("lp") && editor.has("lp_rate") && editor.has("gen_ph"));
     assert!(editor.has_part("New params: lp_gain"));
-    assert!(editor.has_part("Inputs without source: lp_err.in_1"));
+    assert!(editor.has_part("Inputs without source: lp_err.pos"));
     assert!(editor.has("3 items selected"));
     editor.save();
     let wave = place.read("wave.nfgraph");
     assert!(wave.contains("param lp_gain type=float quantity=\"1/time\" default=10.0"));
-    assert!(wave.contains("input in_2 from=\"lp.out\" {"));
+    assert!(wave.contains("input neg from=\"lp.out\" {"));
     let top = place.read(TOP);
     assert!(top.contains("block wave_2 graph=\"wave\""));
 
@@ -133,7 +133,7 @@ fn blocks_become_a_subsystem_that_is_copied() {
     assert!(second.has("lp_2") && second.has("lp_err") && second.has("lp_rate"));
     second.save();
     let text = other.read(TOP);
-    assert!(text.contains("input in_2 from=\"lp_2.out\" {"));
+    assert!(text.contains("input neg from=\"lp_2.out\" {"));
     assert!(text.contains("param lp_gain"));
     // The project has no graph of this name.
     second.paste(&instance);
@@ -416,7 +416,7 @@ fn a_param_with_another_declaration_is_reported() {
     let after = place.read(TOP);
     assert!(after.contains("param lp_gain type=float quantity=\"1/time\" default=10.0"));
     assert!(after.contains("param lp_gain_2 type=float quantity=\"1/time\" default=20.0"));
-    assert!(after.contains("input in_2 param=lp_gain_2"));
+    assert!(after.contains("input b param=lp_gain_2"));
 }
 
 /// Only the paste of a cut leads the wires back, once.
