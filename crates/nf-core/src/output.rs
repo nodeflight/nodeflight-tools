@@ -14,16 +14,18 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Directory of the output.
+//! Directory that a program fills with its output.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use nf_core::Shown;
-use nf_core::compile::OutputFile;
+use nf_kdl::Shown;
+
+use crate::compile::OutputFile;
 
 /// Directory that was missing or empty when it was checked.
+#[derive(Debug)]
 pub struct OutputDirectory {
     path: PathBuf,
     exists: bool,
@@ -59,7 +61,7 @@ impl OutputDirectory {
         })
     }
 
-    /// Writes the files, the manifest last. After a failure, removes what it
+    /// Writes the files in their order. After a failure, removes what it
     /// has written. The error is the text to print.
     pub fn write(&self, files: &[OutputFile]) -> Result<(), String> {
         let failure = |path: &Path, error: io::Error| {
@@ -108,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_failed_write_leaves_nothing() {
-        let name = format!("nfbuild-failed-write-{}", std::process::id());
+        let name = format!("nf-core-failed-write-{}", std::process::id());
         let root = std::env::temp_dir().join(name);
         fs::create_dir_all(&root).expect("directory is writable");
         let file = |name: &str| OutputFile {

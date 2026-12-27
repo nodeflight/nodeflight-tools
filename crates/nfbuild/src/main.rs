@@ -21,7 +21,6 @@
 //! program reads the arguments and the project, and writes the output.
 
 mod arguments;
-mod output;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -32,9 +31,9 @@ use nf_core::compile::{Compiled, TOOL, VERSION, compile};
 use nf_core::diagnostic::{Diagnostic, at_start};
 use nf_core::format::{FileKind, Format, unknown_suffix, unsupported_suffix};
 use nf_core::model::LoadedProject;
+use nf_core::output::OutputDirectory;
 
 use arguments::{Command, USAGE};
-use output::OutputDirectory;
 
 /// Reason why no output is written.
 enum Failure {
@@ -75,6 +74,7 @@ fn build(project: &Path, out: &Path) -> Result<(), Failure> {
     let directory = OutputDirectory::check(out).map_err(Failure::Run)?;
     let compiled = compile_file(project).map_err(Failure::Input)?;
     print_diagnostics(&compiled.diagnostics);
+    // The manifest is the last file.
     directory.write(&compiled.files).map_err(Failure::Run)
 }
 

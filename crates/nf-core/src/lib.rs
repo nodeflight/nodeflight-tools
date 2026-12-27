@@ -24,6 +24,7 @@ pub mod digest;
 pub mod format;
 pub mod model;
 pub mod netlist;
+pub mod output;
 mod reader;
 mod schema;
 
