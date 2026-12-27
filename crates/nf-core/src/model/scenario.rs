@@ -16,6 +16,8 @@
 
 //! Scenario, `.nfscen`.
 
+use std::fmt;
+
 use nf_kdl::Node;
 
 use super::items::named;
@@ -217,6 +219,50 @@ impl LimitBounds {
         match self {
             Self::Max(max) | Self::Both { max, .. } => Some(max),
             Self::Min(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for Limit {
+    /// Writes the node as a file has it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Range {
+                bounds,
+                after,
+                until,
+            } => {
+                f.write_str("range")?;
+                for (key, value) in [("min", bounds.min()), ("max", bounds.max())] {
+                    if let Some(value) = value {
+                        write!(f, " {key}={}", value.value)?;
+                    }
+                }
+                write!(f, " after={}", after.value)?;
+                match until {
+                    Some(until) => write!(f, " until={}", until.value),
+                    None => Ok(()),
+                }
+            }
+            Self::Settle {
+                to,
+                tolerance,
+                after,
+            } => write!(
+                f,
+                "settle to={} tolerance={} after={}",
+                to.value, tolerance.value, after.value
+            ),
+            Self::Overshoot {
+                from,
+                to,
+                max,
+                after,
+            } => write!(
+                f,
+                "overshoot from={} to={} max={} after={}",
+                from.value, to.value, max.value, after.value
+            ),
         }
     }
 }

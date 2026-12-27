@@ -18,6 +18,7 @@
 
 use std::num::{NonZeroU32, NonZeroU64};
 
+use nf_core::compile::bench::ScheduleClock;
 use nf_core::model::simulation::MAX_SCHEDULE_RATE;
 
 use crate::value::{SimulatedTime, ValueError};
@@ -38,13 +39,13 @@ pub struct Clock {
 
 /// Run of a schedule.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Run {
+pub struct Run {
     /// Due time in microseconds, rounded down as the clock of the firmware
     /// shows it.
-    pub(crate) time_us: u64,
+    pub time_us: u64,
     /// Due time in seconds, the `f64` nearest to the exact one. It equals a
     /// time that is given with the decimals of the exact one.
-    pub(crate) seconds: f64,
+    pub seconds: f64,
 }
 
 impl Clock {
@@ -72,6 +73,14 @@ impl Clock {
         Ok(clock)
     }
 
+    /// Returns the clock of a schedule of a test bench.
+    pub fn of_schedule(schedule: &ScheduleClock) -> Result<Self, ValueError> {
+        let mut factors = schedule.factors.iter();
+        factors.try_fold(Self::new(schedule.rate)?, |clock, factor| {
+            clock.decimated(*factor)
+        })
+    }
+
     /// Returns the rate of the schedule in Hz.
     pub fn hertz(self) -> f64 {
         f64::from(self.rate.get()) / self.decimation.get() as f64
@@ -92,7 +101,7 @@ impl Clock {
     /// Run n of a `sch_sim` is due at n / rate. A `sch_decim` counts the runs of
     /// its source and triggers on the last one of each group, so run n of its
     /// schedule is due with run (n + 1) × factor − 1 of the source.
-    pub(crate) fn runs(self, duration: SimulatedTime) -> impl Iterator<Item = Run> {
+    pub fn runs(self, duration: SimulatedTime) -> impl Iterator<Item = Run> {
         let decimation = u128::from(self.decimation.get());
         let sources = (1_u128..).map(move |count| count * decimation - 1);
         let runs = sources.map(move |source| Run {

@@ -99,9 +99,12 @@ A `range` has `min`, `max` or both.
   the sizes of `amplitude` and `offset` is a finite `float`.
 - A signal has one `stimulus` and one `check`, and is recorded once. A checked
   signal is recorded without a `record`, and may have one.
-- A signal that is not finite fails every `check` on it. A check without a sample
-  in its time is an error of the run. A scenario without `check` runs, records
-  and passes.
+- The bounds of a limit, `to` ± `tolerance` among them, are computed from the
+  numbers of the file and rounded to `float` once, so a signal that is set to
+  `0.1` is within `max=0.1`. Both ends of a time belong to it.
+- A signal that is not finite at any time fails every `check` on it. A check
+  without a sample in its time is an error of the run. A scenario without `check`
+  runs, records and passes.
 - `nfbuild` does not read scenarios, and a project does not list them.
 
 ### Files

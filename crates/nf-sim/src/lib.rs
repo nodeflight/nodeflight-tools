@@ -22,6 +22,11 @@
 //! 3. [`Batch`] runs the program and returns the records of the outputs.
 //! 4. [`Identity`] checks that the records are of the expected firmware,
 //!    configuration and params.
+//! 5. [`Recording`] reads the values of a record, one per run of its schedule.
+//! 6. [`evaluate`] checks the values of a signal against a limit.
+//!
+//! [`signal`], [`Clock::of_schedule`] and [`evaluate`] take the items of a
+//! scenario and its test bench from `nf-core`.
 //!
 //! The process needs Unix, and is tested on Linux.
 
@@ -29,20 +34,26 @@ mod clock;
 mod configuration;
 mod identity;
 mod image;
+mod limit;
 mod playback;
 #[cfg(unix)]
 mod process;
+mod recording;
 mod signal;
 mod stimulus;
 mod value;
+mod waveform;
 
-pub use clock::Clock;
+pub use clock::{Clock, Run};
 pub use configuration::{Configuration, ConfigurationError};
 pub use identity::{Identity, IdentityValue, Mismatch, RecordError};
 pub use image::{Image, ImageError};
+pub use limit::{Bounds, EmptyWindow, Outcome, Point, bounds, evaluate};
 pub use playback::{Playback, PlaybackError};
 #[cfg(unix)]
 pub use process::{Batch, Captured, End, MAX_CAPTURED_BYTES, Report, RunError, Running};
+pub use recording::{Recording, RecordingError};
 pub use signal::{Chirp, Signal, Swing, Window};
 pub use stimulus::Stimulus;
 pub use value::{Frequency, Level, SimulatedTime, Time, ValueError};
+pub use waveform::{WaveformError, signal};

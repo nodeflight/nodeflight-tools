@@ -139,7 +139,8 @@ impl<T> File<T> {
         self.diagnostic(span, Severity::Error, code, headline)
     }
 
-    pub(crate) fn location(&self, span: Option<Span>) -> Location {
+    /// Returns the place of an item; without `span`, the start of the file.
+    pub fn location(&self, span: Option<Span>) -> Location {
         let lines = LineIndex::new(&self.source.bytes);
         Location {
             path: Arc::from(self.path()),
