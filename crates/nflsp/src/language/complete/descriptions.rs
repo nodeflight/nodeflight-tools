@@ -114,6 +114,11 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
             vec![("af", &[]), ("complementary", BOOL)]
         }
         (Format::Chip, ["family", _], _) => vec![("channel", &[])],
+        // Only a node with units takes `members`.
+        (Format::Chip, ["chip"], "with") => match &node.arguments[..] {
+            [kind, _, ..] if matches!(kind.as_str(), "pin" | "dma") => vec![("members", &[])],
+            _ => Vec::new(),
+        },
         (Format::Chip, ["chip"], "flash") => {
             vec![
                 ("origin", &[]),

@@ -64,9 +64,17 @@ pub(super) struct FamilyInstance {
 #[derive(Debug)]
 pub(super) enum Options {
     /// The same on every chip.
-    Plain(Vec<SlotOption>),
+    Plain(Declared),
     /// By variant, of which a chip picks one.
-    Variants(BTreeMap<String, Vec<SlotOption>>),
+    Variants(BTreeMap<String, Declared>),
+}
+
+/// Options of one declaration of an instance.
+#[derive(Debug)]
+pub(super) struct Declared {
+    pub(super) options: Vec<SlotOption>,
+    /// Of the name of the node.
+    pub(super) span: Option<Span>,
 }
 
 /// Resource that a slot accepts.
@@ -253,6 +261,10 @@ impl<'n> Builder<'n> {
         variant: Option<String>,
         options: Vec<SlotOption>,
     ) {
+        let options = Declared {
+            options,
+            span: node.name().span,
+        };
         let Some((known, _)) = self.instances.get_mut(name) else {
             let options = match variant {
                 None => Options::Plain(options),

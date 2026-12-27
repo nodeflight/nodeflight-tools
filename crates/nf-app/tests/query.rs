@@ -430,6 +430,25 @@ fn unknown_names_are_errors() {
     }
 }
 
+/// The family has the pins, the chip does not.
+#[test]
+fn a_chip_offers_its_own_members() {
+    let mut files = levels();
+    let chips = "catalog/hw/fam.nfchip";
+    let pins = "with pin a members=2\n    with pin b c";
+    projects::edit(&mut files, chips, "with pin a b c", pins);
+    let workspace = open(&files, flat::NAME);
+    let uart = user(&workspace, &["chip", "uart2"]);
+    assert_eq!(uart["slot"][0]["resource"], json!(["pin_none"]));
+    assert!(ask(&workspace, Origin::User, &["chip", "gpio_a01"]).is_ok());
+    assert_eq!(
+        ask(&workspace, Origin::User, &["chip", "gpio_a02"]),
+        Err("[query error]: Unknown instance gpio_a02".to_owned())
+    );
+    let catalog = user(&workspace, &["catalog"]);
+    assert!(!catalog.to_string().contains("gpio_a02"));
+}
+
 /// A file with an error leaves the others as they are.
 #[test]
 fn a_project_that_does_not_load_is_answered() {

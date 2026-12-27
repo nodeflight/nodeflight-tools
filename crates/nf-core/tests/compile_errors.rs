@@ -25,6 +25,7 @@ const GRAPH: &str = "top.nfgraph";
 const HARDWARE: &str = "flat.nfhw";
 const BOOT: &str = "catalog/int/boot.nfnet";
 const DEFAULTS: &str = "catalog/int/defaults.nfnet";
+const CHIPS: &str = "catalog/hw/fam.nfchip";
 
 /// Checks the errors of the project after each list of edits.
 fn errors(cases: &[(&[Edit<'_>], &[&str])]) {
@@ -416,6 +417,17 @@ fn peripherals_match_the_target() {
             &[(HARDWARE, "pin_a02", "pin_a03")],
             &[
                 "flat.nfhw:2:31: error: [hardware error]: Invalid resource pin_a03 in slot pin_tx of uart2",
+            ],
+        ),
+        // The family has the pin, the chip does not.
+        (
+            &[(
+                CHIPS,
+                "with pin a b c",
+                "with pin a members=2\n    with pin b c",
+            )],
+            &[
+                "flat.nfhw:2:31: error: [hardware error]: Invalid resource pin_a02 in slot pin_tx of uart2",
             ],
         ),
         (

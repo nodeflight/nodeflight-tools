@@ -20,11 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nf_kdl::{Node, Span, Spanned, Value};
 
-use super::family::{self, Family, Options, SlotOption, resource_kind};
+use super::family::{self, Declared, Family, Options, resource_kind};
 use super::hardware::{Hardware, Instance, Resource};
 use super::memory;
 use super::peripheral::{Declarations, ResourceKind};
-use super::resource::{Kind, Place};
+use super::resource::{self, Members, Place};
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
 use crate::reader::{HARDWARE, Location, NAME, ParsedFile, REFERENCE, Reader, show};
@@ -46,12 +46,22 @@ pub(super) struct ChipFile {
 /// What a chip has of its family.
 #[derive(Debug, Default)]
 struct Chip {
-    /// Units per kind, sorted.
-    units: BTreeMap<ResourceKind, Vec<usize>>,
+    /// Members per unit of a kind, by the index of the unit in the family.
+    units: BTreeMap<ResourceKind, BTreeMap<usize, Members>>,
     /// Units of `pin` per type with a pin group.
     groups: BTreeMap<String, Vec<(usize, Option<Span>)>>,
     /// Names of the other instances, each with its variant.
     instances: BTreeMap<String, Option<String>>,
+}
+
+/// Relation of a resource of the family to a chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    Present,
+    /// The chip has the unit with fewer members.
+    Beyond,
+    /// The chip lacks the unit, or for `None` the kind.
+    Missing(Option<usize>),
 }
 
 /// Reads a chip description. The peripheral types are those of the catalog.
@@ -122,9 +132,12 @@ impl ChipFile {
         for (name, variant) in &chip.instances {
             let declared = &self.family.instances[name];
             let mut accepted = vec![Vec::new(); declared.peripheral.slots.len()];
-            for option in declared.options.pick(variant.as_deref())? {
-                let resource = self.family.kinds[&option.kind].resource(option.place);
-                accepted[option.slot].push(resource);
+            for option in &declared.options.pick(variant.as_deref())?.options {
+                let presence = chip.presence(&self.family, option.kind, option.place);
+                if presence == Presence::Present {
+                    let resource = self.family.kinds[&option.kind].resource(option.place);
+                    accepted[option.slot].push(resource);
+                }
             }
             let instance = Instance::new(declared.peripheral.clone(), accepted);
             instances.insert(name.clone(), instance);
@@ -133,7 +146,8 @@ impl ChipFile {
             let peripheral = &self.family.groups[name];
             let pins = &self.family.kinds[&ResourceKind::Pin];
             for (unit, _) in units {
-                for member in 0..pins.units[*unit].members {
+                let members = chip.units.get(&ResourceKind::Pin)?.get(unit)?;
+                for member in 0..members.count(&pins.units[*unit]) {
                     let pin = Resource::Claimed(pins.name(*unit, member));
                     let instance = Instance::new(peripheral.clone(), vec![vec![pin]]);
                     instances.insert(name.clone() + &pins.suffix(*unit, member), instance);
@@ -149,10 +163,10 @@ impl ChipFile {
 
 impl Options {
     /// Returns the declaration of a variant, or the only one for `None`.
-    fn pick(&self, variant: Option<&str>) -> Option<&[SlotOption]> {
+    fn pick(&self, variant: Option<&str>) -> Option<&Declared> {
         match (self, variant) {
             (Self::Plain(options), None) => Some(options),
-            (Self::Variants(variants), Some(variant)) => variants.get(variant).map(Vec::as_slice),
+            (Self::Variants(variants), Some(variant)) => variants.get(variant),
             _ => None,
         }
     }
@@ -173,9 +187,6 @@ fn chip(
         if child.name().value.as_str() == "with" {
             chip.with(reader, child, family, types);
         }
-    }
-    for units in chip.units.values_mut() {
-        units.sort_unstable();
     }
     // A unit or an instance that is missing by an error has no further ones.
     if reader.error_count() == errors {
@@ -204,16 +215,25 @@ impl Chip {
             return;
         };
         if let Some(kind) = resource_kind(&word) {
-            reader.properties(node, &[]);
-            let Some(units) = family.kinds.get(&kind) else {
+            reader.properties(node, &["members"]);
+            let Some(resources) = family.kinds.get(&kind) else {
                 let headline = format!("Unknown resource kind {word}");
                 reader.error(what.span, REFERENCE, headline);
                 return;
             };
+            let units = values.iter();
+            let units: Vec<Option<usize>> = units
+                .map(|value| resources.unit(reader, value, &word))
+                .collect();
+            let members = resource::read_members(reader, node, resources, &units);
+            // Without a valid count the chip has an error, so the number is
+            // not used.
+            let members = members.unwrap_or(Members::All);
             let selected = self.units.entry(kind).or_default();
-            for value in values {
-                if let Some(unit) = select(reader, units, value, |u| selected.contains(&u), &word) {
-                    selected.push(unit);
+            for (value, unit) in values.iter().zip(units) {
+                let Some(unit) = unit else { continue };
+                if selected.insert(unit, members).is_some() {
+                    duplicate_unit(reader, value, &word);
                 }
             }
         } else if !types.contains_key(&*word) {
@@ -224,8 +244,12 @@ impl Chip {
             let pins = &family.kinds[&ResourceKind::Pin];
             let selected = self.groups.entry(word.into_owned()).or_default();
             for value in values {
-                let is_selected = |unit| selected.iter().any(|(u, _)| *u == unit);
-                if let Some(unit) = select(reader, pins, value, is_selected, &shown) {
+                let Some(unit) = pins.unit(reader, value, &shown) else {
+                    continue;
+                };
+                if selected.iter().any(|(known, _)| *known == unit) {
+                    duplicate_unit(reader, value, &shown);
+                } else {
                     selected.push((unit, value.span));
                 }
             }
@@ -291,16 +315,30 @@ impl Chip {
         self.instances.insert(name.to_owned(), picked);
     }
 
-    /// Checks that the chip has every resource of its instances, and the
-    /// limits of the firmware.
-    fn check(&self, reader: &mut Reader<'_>, node: &Node, name: &str, family: &Family) {
-        let has = |kind, unit| {
-            let units: Option<&Vec<usize>> = self.units.get(&kind);
-            units.is_some_and(|units| units.contains(&unit))
+    /// Returns whether the chip has the resource of `kind` at `place`.
+    fn presence(&self, family: &Family, kind: ResourceKind, place: Place) -> Presence {
+        let Some(units) = self.units.get(&kind) else {
+            return Presence::Missing(None);
         };
+        let Place::Member { unit, member } = place else {
+            return Presence::Present;
+        };
+        match units.get(&unit) {
+            None => Presence::Missing(Some(unit)),
+            Some(members) if member < members.count(&family.kinds[&kind].units[unit]) => {
+                Presence::Present
+            }
+            Some(_) => Presence::Beyond,
+        }
+    }
+
+    /// Checks that the chip has the units of its instances and a resource for
+    /// each of their slots, and the limits of the firmware.
+    fn check(&self, reader: &mut Reader<'_>, node: &Node, name: &str, family: &Family) {
+        let pins = self.units.get(&ResourceKind::Pin);
         for (group, units) in &self.groups {
             for (unit, span) in units {
-                if !has(ResourceKind::Pin, *unit) {
+                if !pins.is_some_and(|pins| pins.contains_key(unit)) {
                     let unit = &family.kinds[&ResourceKind::Pin].units[*unit].name;
                     let shown = if unit.is_empty() { "\"\"" } else { unit };
                     let headline = format!("Unknown unit {shown} of {group} on chip {name}");
@@ -311,21 +349,34 @@ impl Chip {
         // One error per unit, or for a kind of which the chip has nothing.
         let mut reported = BTreeSet::new();
         for (instance, variant) in &self.instances {
-            let options = family.instances[instance].options.pick(variant.as_deref());
-            for option in options.unwrap_or_default() {
-                let missing = match option.place {
-                    _ if !self.units.contains_key(&option.kind) => (option.kind, None),
-                    Place::Member { unit, .. } if !has(option.kind, unit) => {
-                        (option.kind, Some(unit))
-                    }
-                    Place::None | Place::Member { .. } => continue,
+            let of_family = &family.instances[instance];
+            let Some(declared) = of_family.options.pick(variant.as_deref()) else {
+                continue;
+            };
+            // Every slot has an option in the family, so one that stays set has
+            // only options beyond the members.
+            let mut beyond = vec![true; of_family.peripheral.slots.len()];
+            for option in &declared.options {
+                let presence = self.presence(family, option.kind, option.place);
+                beyond[option.slot] &= presence == Presence::Beyond;
+                let Presence::Missing(unit) = presence else {
+                    continue;
                 };
                 let resource = family.kinds[&option.kind].resource(option.place);
-                if reported.insert(missing) {
+                if reported.insert((option.kind, unit)) {
                     let headline =
                         format!("Unknown resource {resource} of {instance} on chip {name}");
                     reader.error(option.span, HARDWARE, headline);
                 }
+            }
+            let slots = of_family.peripheral.slots.iter().zip(beyond);
+            for (slot, _) in slots.filter(|(_, is_beyond)| *is_beyond) {
+                let headline = format!(
+                    "Missing option of arg {} in {instance} on chip {name}: every {} beyond members",
+                    slot.name,
+                    slot.kind.as_str()
+                );
+                reader.error(declared.span, HARDWARE, headline);
             }
         }
         self.check_limits(reader, node, name, family);
@@ -335,6 +386,7 @@ impl Chip {
         let mut claims = 0;
         for (kind, units) in &self.units {
             let kind = &family.kinds[kind];
+            // The firmware keeps the bits of the members beyond a limit.
             claims += kind.members();
             if let Some((first, second)) = kind.disorder(units) {
                 let headline =
@@ -343,7 +395,7 @@ impl Chip {
             }
             let last = units
                 .iter()
-                .map(|u| kind.name(*u, kind.units[*u].members - 1));
+                .map(|(unit, members)| kind.name(*unit, members.count(&kind.units[*unit]) - 1));
             for resource in last.filter(|name| name.len() > MAX_RESOURCE_NAME) {
                 let headline = format!(
                     "Invalid resource name {resource}, expected at most {MAX_RESOURCE_NAME} bytes"
@@ -360,19 +412,8 @@ impl Chip {
     }
 }
 
-/// Finds the unit that a `with` node names, and reports a repeated one.
-fn select(
-    reader: &mut Reader<'_>,
-    kind: &Kind,
-    value: &Spanned<Value>,
-    is_selected: impl Fn(usize) -> bool,
-    owner: &str,
-) -> Option<usize> {
-    let unit = kind.unit(reader, value, owner)?;
-    if is_selected(unit) {
-        let headline = format!("Duplicate unit {} of {owner}", show(&value.value));
-        reader.error(value.span, NAME, headline);
-        return None;
-    }
-    Some(unit)
+/// Reports a unit that `with` nodes name twice.
+fn duplicate_unit(reader: &mut Reader<'_>, value: &Spanned<Value>, owner: &str) {
+    let headline = format!("Duplicate unit {} of {owner}", show(&value.value));
+    reader.error(value.span, NAME, headline);
 }

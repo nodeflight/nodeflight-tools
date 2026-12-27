@@ -29,6 +29,33 @@ or `sectors`.
 | - | - | - | - |
 | `flash` | `l1conf` | Size of the region `FLASH_L1CONF` of the disk `/int`, written like `size`. The region is the whole sectors at the end of the flash with this size in all. `FLASH_APP` keeps at least one sector | The last sector |
 | `dma` | `channels` | Number of request channels of the DMA controllers, an integer from 1 to 256. The `channel` of a DMA option is 0 to `channels` - 1 | 16 |
+| `with pin`, `with dma` | `members` | Number of members that the chip has of each unit that the node names, see [Limited units](#limited-units) | Every member of the family |
+
+## Limited units
+
+A chip in a package with fewer pins has only the first members of a unit:
+
+```kdl
+chip small family=fam {
+    with pin a members=8        // pin_a00 to pin_a07
+    with pin b                  // pin_b00 to pin_b15
+    with gpio a b               // gpio_a00 to gpio_a07, gpio_b00 to gpio_b15
+    with uart uart1
+}
+```
+
+- `members=<n>` gives the chip the members 0 to n - 1. n is an integer from 1
+  to `members` of the unit in the family, for several units the smallest of
+  them. The node names at least one unit.
+- `with` nodes of one kind can give different limits to different units.
+- A pin group has an instance per pin of the chip. `with <type>` takes no
+  `members`.
+- An option on a member beyond the limit is left out, and the order of the
+  others is kept. An option on a unit that the chip lacks is an error.
+- Every slot of an instance keeps at least one option. `pin_none` and
+  `dma_none` count where the slot lists them.
+- The limit of claims counts the members of the family, since the firmware
+  keeps their numbers and claim bits.
 
 ## Free quantities
 
@@ -84,6 +111,8 @@ module sim_in {
 | `[reference error]: Unknown <item> <name> of <owner>` | E | The kind, type or instance has no such unit, instance or variant |
 | `[name error]: Duplicate <item> <name>` | E | An instance, variant, unit, pin group or memory region is given twice. An instance also has a name other than those of the pin groups |
 | `[range error]: Invalid value <n> of <property>, range <min> to <max>` | E | An `af`, `channel`, `channels`, `members`, `storage` or `first` is out of range |
+| `[range error]: Invalid members <n>, expected 1 to <max>` | E | `members` of a `with` node is out of range. The code is `[schema error]` for a value that is no integer |
+| `[schema error]: Missing unit names after with <kind>` | E | A `with` node has `members` and names no unit |
 | `[hardware error]: Invalid pin group of <type>, <reason>` | E | The type has other slots than one pin, or named instances |
 | `[hardware error]: Invalid instance of <type>, type has pin group` | E | A pin group and a named instance have the same type |
 | `[hardware error]: Invalid type <type> of <instance>, expected <type>` | E | The variants of an instance have different types |
@@ -100,6 +129,7 @@ module sim_in {
 | `[hardware error]: Missing variant of <instance> in one of its declarations` | E | Of several declarations each needs `variant` |
 | `[hardware error]: Unexpected variant <variant> of <instance>` | E | The instance has no variants |
 | `[hardware error]: Unknown resource <resource> of <instance> on chip <chip>` | E | The chip lacks the unit of an option; at the option, once per unit |
+| `[hardware error]: Missing option of arg <slot> in <instance> on chip <chip>: every <kind> beyond members` | E | `members` leaves out every option of the slot; at the declaration of the instance |
 | `[hardware error]: Unknown unit <unit> of <type> on chip <chip>` | E | A pin group uses a unit that the chip lacks |
 | `[hardware error]: Invalid resource order of chip <chip>, <resource> before <resource>` | E | The numbers of the resources are not in the order of their names |
 | `[hardware error]: Invalid resource name <resource>, expected at most 15 bytes` | E | Limit of the firmware |

@@ -20,7 +20,8 @@
 
 mod common;
 
-use common::descriptions::{Case, FAMILY, FLASH, check, errors, replace};
+use common::descriptions::{Case, FAMILY, FLASH, TYPES, check, errors, file, replace};
+use nf_core::catalog::{Descriptions, Hardware};
 
 #[test]
 fn invalid_families_are_errors() {
@@ -767,6 +768,269 @@ fn invalid_channel_counts_are_errors() {
     assert!(
         matches!(&found[..], [error] if error.ends_with("[schema error]: Unknown property channels")),
         "{found:?}"
+    );
+}
+
+/// Selection of the pins of the chip `big` of [`FAMILY`].
+const BIG_PINS: &str = "with pin a b c";
+
+/// Returns the peripherals of the chip `target` of a description.
+fn hardware(text: &str, target: &str) -> Hardware {
+    let files = [file("types.nfperiph", TYPES), file("fam.nfchip", text)];
+    let descriptions = Descriptions::read(&files).expect("description is valid");
+    let catalog = descriptions.into_catalog(Some(target));
+    let catalog = catalog.expect("description has the chip");
+    catalog.hardware().expect("target has hardware").clone()
+}
+
+/// Returns the resources that an instance accepts, slot by slot.
+fn accepted(hardware: &Hardware, instance: &str) -> Vec<Vec<String>> {
+    let instance = hardware.instance(instance).expect("chip has the instance");
+    let slots = instance.slots();
+    slots
+        .map(|(_, resources)| resources.iter().map(ToString::to_string).collect())
+        .collect()
+}
+
+/// Returns the names `<head><member>` of the first members of a port.
+fn port(head: &str, members: u32) -> impl Iterator<Item = String> {
+    (0..members).map(move |member| format!("{head}{member:02}"))
+}
+
+#[test]
+fn a_limit_takes_the_last_pins_of_a_group() {
+    let pins = "with pin a members=10\n    with pin b members=3\n    with pin c";
+    let limited = hardware(&replace(FAMILY, BIG_PINS, pins), "big");
+    let names = limited.instances().map(|(name, _)| name);
+    let names: Vec<&str> = names.filter(|name| name.starts_with("gpio_")).collect();
+    let expected: Vec<String> = port("gpio_a", 10).chain(port("gpio_b", 3)).collect();
+    assert_eq!(names, expected);
+    assert_eq!(accepted(&limited, "gpio_a09"), [["pin_a09"]]);
+}
+
+#[test]
+fn a_limit_holds_for_every_unit_of_its_node() {
+    let text = replace(FAMILY, "with gpio a b", "with gpio a b c");
+    let pins = "with pin c a members=10\n    with pin b";
+    let limited = hardware(&replace(&text, BIG_PINS, pins), "big");
+    let names = limited.instances().map(|(name, _)| name);
+    let names: Vec<&str> = names.filter(|name| name.starts_with("gpio_")).collect();
+    let expected = port("gpio_a", 10)
+        .chain(port("gpio_b", 16))
+        .chain(port("gpio_c", 10));
+    assert_eq!(names, expected.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_limit_of_all_members_changes_nothing() {
+    let all = replace(FAMILY, BIG_PINS, "with pin a b c members=16");
+    let all = replace(&all, "with dma 1 2", "with dma 1 2 members=4");
+    assert_eq!(hardware(&all, "big"), hardware(FAMILY, "big"));
+}
+
+#[test]
+fn a_limit_is_that_of_one_chip() {
+    let limited = replace(FAMILY, BIG_PINS, "with pin a b c members=10");
+    assert_eq!(hardware(&limited, "small"), hardware(FAMILY, "small"));
+    assert_ne!(hardware(&limited, "big"), hardware(FAMILY, "big"));
+}
+
+#[test]
+fn options_beyond_a_limit_are_left_out() {
+    let text = replace(
+        FAMILY,
+        "        pin_tx pin_c01 af=8 complementary=#true\n",
+        "        pin_tx pin_a10 af=7\n        pin_tx pin_c01 af=8\n        pin_tx pin_a03 af=7\n",
+    );
+    let text = replace(&text, BIG_PINS, "with pin a members=10\n    with pin b c");
+    assert_eq!(
+        accepted(&hardware(&text, "big"), "uart1"),
+        [vec!["pin_a09", "pin_c01", "pin_a03"], vec!["dma_2_0"]]
+    );
+    // The option for no resource counts where the slot lists it.
+    let text = replace(FAMILY, BIG_PINS, "with pin a members=2\n    with pin b c");
+    let text = replace(
+        &text,
+        "with dma 1 2",
+        "with dma 1 members=3\n    with dma 2",
+    );
+    assert_eq!(
+        accepted(&hardware(&text, "big"), "uart2"),
+        [["pin_none"], ["dma_none"]]
+    );
+}
+
+#[test]
+fn a_limit_shortens_the_order_of_names() {
+    // The names of members without leading zeros are in order up to 9.
+    let text = replace(
+        FAMILY,
+        r#"units "1" "2" members=4"#,
+        r#"units "1" "2" members=12"#,
+    );
+    let text = replace(&text, "with dma 1 2", "with dma 1 2 members=10");
+    let text = replace(&text, "with dma 1\n", "with dma 1 members=10\n");
+    assert_eq!(errors("fam.nfchip", &text), [""; 0]);
+    let above = replace(&text, "with dma 1 2 members=10", "with dma 1 2 members=11");
+    assert_eq!(
+        errors("fam.nfchip", &above),
+        ["37:1: [hardware error]: Invalid resource order of chip big, dma_1_9 before dma_1_10"]
+    );
+}
+
+#[test]
+fn a_limit_keeps_the_claims_of_the_family() {
+    let text = r#"nodeflight-hardware version=1
+family fam memory=host {
+    pin name="pin_{unit}{member:05}" {
+        units "a" "b" members=32767
+    }
+    dma name="dma_{unit}_{member}" {
+        units "1" members=8
+    }
+}
+chip big family=fam {
+    with pin a b members=8
+    with dma 1 members=1
+}
+"#;
+    assert_eq!(
+        errors("fam.nfchip", text),
+        [
+            "10:1: [hardware error]: Invalid resources of chip big, 65542 claims, expected at most 65536"
+        ]
+    );
+}
+
+#[test]
+fn invalid_limits_are_errors() {
+    for (value, code) in [
+        ("0", "range"),
+        ("-1", "range"),
+        ("17", "range"),
+        ("4294967297", "range"),
+        ("99999999999999999999", "range"),
+        ("1.5", "schema"),
+        (r#""8""#, "schema"),
+        ("#true", "schema"),
+    ] {
+        let text = replace(FAMILY, BIG_PINS, &format!("{BIG_PINS} members={value}"));
+        let shown = value.trim_matches('"');
+        let expected = format!("38:20: [{code} error]: Invalid members {shown}, expected 1 to 16");
+        assert_eq!(errors("fam.nfchip", &text), [expected], "{value}");
+    }
+    let cases: &[Case<'_>] = &[
+        (
+            "with dma 1 2",
+            "with dma 1 2 members=5",
+            &["39:18: [range error]: Invalid members 5, expected 1 to 4"],
+        ),
+        (
+            BIG_PINS,
+            "with pin a b c\n    with pin members=4",
+            &["39:14: [schema error]: Missing unit names after with pin"],
+        ),
+        (
+            BIG_PINS,
+            "with pin a b c pins=4",
+            &["38:20: [schema error]: Unknown property pins"],
+        ),
+        (
+            BIG_PINS,
+            "with pin a b c\n    with pin a members=4",
+            &["39:14: [name error]: Duplicate unit a of pin"],
+        ),
+        (
+            BIG_PINS,
+            "with pin a b c a members=17",
+            &[
+                "38:20: [name error]: Duplicate unit a of pin",
+                "38:22: [range error]: Invalid members 17, expected 1 to 16",
+            ],
+        ),
+        // The bound is not known.
+        (
+            BIG_PINS,
+            "with pin a b d members=17",
+            &["38:18: [reference error]: Unknown unit d of pin"],
+        ),
+        (
+            "with gpio a b",
+            "with gpio a b members=4",
+            &["40:19: [schema error]: Unknown property members"],
+        ),
+        (
+            "with uart uart1 uart2 uart4=x",
+            "with uart uart1 uart2 uart4=x members=4",
+            &["41:35: [reference error]: Unknown instance members of uart"],
+        ),
+        // Every chip is checked.
+        (
+            "with pin a b\n",
+            "with pin a b members=17\n",
+            &["32:18: [range error]: Invalid members 17, expected 1 to 16"],
+        ),
+    ];
+    check("fam.nfchip", FAMILY, cases);
+    // The smallest unit of the node bounds the limit.
+    let units = "units \"a\" \"b\" members=16\n        units \"c\" members=8";
+    let text = replace(FAMILY, r#"units "a" "b" "c" members=16"#, units);
+    let cases: &[Case<'_>] = &[
+        (BIG_PINS, "with pin a b c members=8", &[]),
+        (
+            BIG_PINS,
+            "with pin a b c members=9",
+            &["39:20: [range error]: Invalid members 9, expected 1 to 8"],
+        ),
+    ];
+    check("fam.nfchip", &text, cases);
+}
+
+#[test]
+fn a_limit_leaves_an_option_for_every_slot() {
+    let cases: &[Case<'_>] = &[
+        // A unit that the chip lacks is no limit.
+        (
+            BIG_PINS,
+            "with pin a b members=10",
+            &["18:16: [hardware error]: Unknown resource pin_c01 of uart1 on chip big"],
+        ),
+        (
+            BIG_PINS,
+            "with pin a b members=1",
+            &["18:16: [hardware error]: Unknown resource pin_c01 of uart1 on chip big"],
+        ),
+        (
+            BIG_PINS,
+            "with pin a b c members=1",
+            &[
+                "16:5: [hardware error]: Missing option of arg pin_tx in uart1 on chip big: every pin beyond members",
+            ],
+        ),
+        (
+            "with dma 1 2",
+            "with dma 1 members=2\n    with dma 2",
+            &[
+                "21:5: [hardware error]: Missing option of arg dma_tx in uart4 on chip big: every dma beyond members",
+            ],
+        ),
+        // The variant of the chip counts.
+        (
+            "with pin a b\n",
+            "with pin a\n    with pin b members=1\n",
+            &[
+                "25:5: [hardware error]: Missing option of arg pin_tx in uart4 on chip small: every pin beyond members",
+            ],
+        ),
+    ];
+    check("fam.nfchip", FAMILY, cases);
+    let outside = replace(FAMILY, "pin_tx pin_a02", "pin_tx pin_a16");
+    assert_eq!(
+        errors(
+            "fam.nfchip",
+            &replace(&outside, BIG_PINS, "with pin a b c members=10")
+        ),
+        ["13:16: [reference error]: Unknown resource pin_a16"]
     );
 }
 

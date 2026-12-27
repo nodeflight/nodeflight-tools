@@ -16,11 +16,13 @@
 
 //! Resources of a chip family: the `pin` and `dma` nodes of `.nfchip` files.
 
+use std::collections::BTreeMap;
+
 use nf_kdl::{Node, Spanned, Value};
 
 use super::hardware::Resource;
 use super::peripheral::ResourceKind;
-use crate::reader::{HARDWARE, NAME, REFERENCE, Reader, integer, property, show};
+use crate::reader::{HARDWARE, NAME, RANGE, REFERENCE, Reader, SCHEMA, integer, property, show};
 
 /// Members of a kind: the firmware numbers them with 16 bits and keeps one
 /// number for no resource.
@@ -71,6 +73,26 @@ pub(super) struct Unit {
     /// have none.
     pub(super) name: String,
     pub(super) members: u32,
+}
+
+/// Members that a chip has of a [`Unit`]. They keep the numbers and the claim
+/// bits of the family.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Members {
+    /// Those of the family.
+    All,
+    /// The members below a number.
+    Below(u32),
+}
+
+impl Members {
+    /// Returns the number of members that the chip has of `unit`.
+    pub(super) fn count(self, unit: &Unit) -> u32 {
+        match self {
+            Self::All => unit.members,
+            Self::Below(count) => count,
+        }
+    }
 }
 
 /// Form of the resource names: `pin_{unit}{member:02}`.
@@ -143,19 +165,19 @@ impl Kind {
         self.units.iter().map(|unit| u64::from(unit.members)).sum()
     }
 
-    /// Returns the first two neighbours among the resources of `units`, which
-    /// are sorted, whose names are not in ascending order.
+    /// Returns the first two neighbours among the resources of a chip whose
+    /// names are not in ascending order. `units` has the units of the chip.
     ///
     /// The firmware numbers the resources unit by unit, and hosts take the
     /// numbers for the order of the names.
-    pub(super) fn disorder(&self, units: &[usize]) -> Option<(String, String)> {
+    pub(super) fn disorder(&self, units: &BTreeMap<usize, Members>) -> Option<(String, String)> {
         let mut last: Option<String> = None;
-        for unit in units {
+        for (unit, members) in units {
             let first = self.name(*unit, 0);
             if let Some(last) = last.filter(|last| *last >= first) {
                 return Some((last, first));
             }
-            let members = self.units[*unit].members;
+            let members = members.count(&self.units[*unit]);
             // Names of one length are in order; a longer one is not after
             // the last of the shorter ones.
             let limit = u32::try_from(self.template.digits).map_or(u32::MAX, |digits| {
@@ -250,6 +272,40 @@ pub(super) fn read(reader: &mut Reader<'_>, node: &Node, kind: ResourceKind) -> 
         reader.node_error(node, HARDWARE, headline);
     }
     (reader.error_count() == errors).then_some(kind)
+}
+
+/// Reads the property `members` of a `with` node that names `units` of `kind`.
+/// A unit is `None` when the family does not have it.
+pub(super) fn read_members(
+    reader: &mut Reader<'_>,
+    node: &Node,
+    kind: &Kind,
+    units: &[Option<usize>],
+) -> Option<Members> {
+    let Some(value) = property(node, "members") else {
+        return Some(Members::All);
+    };
+    if units.is_empty() {
+        let kind = kind.class.kind().as_str();
+        let headline = format!("Missing unit names after with {kind}");
+        reader.error(value.span, SCHEMA, headline);
+        return None;
+    }
+    // The bound depends on every unit.
+    let units: Vec<usize> = units.iter().copied().collect::<Option<_>>()?;
+    let limit = units.iter().map(|unit| kind.units[*unit].members).min()?;
+    let count = integer(&value.value).and_then(|count| u32::try_from(count).ok());
+    let count = count.filter(|count| (1..=limit).contains(count));
+    if count.is_none() {
+        let code = match value.value {
+            Value::Integer(_) => RANGE,
+            _ => SCHEMA,
+        };
+        let shown = show(&value.value);
+        let headline = format!("Invalid members {shown}, expected 1 to {limit}");
+        reader.error(value.span, code, headline);
+    }
+    count.map(Members::Below)
 }
 
 /// Reads the number of request channels of a `dma` node.

@@ -18,7 +18,7 @@
 
 mod common;
 
-use common::{example, firmware, flat, opened, text};
+use common::{edit, example, firmware, flat, opened, text};
 use nflsp::language::complete::{Completion, complete};
 use nflsp::language::diagnostics::check;
 use nflsp::language::edit::apply;
@@ -237,6 +237,19 @@ fn project_files_suggest_names_of_the_project() {
         "peripheral ser instance=|",
         &["uart1", "gpio_a00"],
     );
+    // The members of the family that the chip lacks are not offered.
+    let mut limited = flat();
+    edit(
+        &mut limited,
+        "/w/catalog/hw/fam.nfchip",
+        "with pin a b c",
+        "with pin a members=2\n    with pin b c",
+    );
+    let slot = "peripheral ser instance=uart2 pin_tx=|";
+    assert_labels(&limited, path, hardware, slot, &["pin_none"]);
+    let instances = items(&limited, path, hardware, "peripheral ser instance=|");
+    let instances = labels(&instances);
+    assert!(instances.contains(&"gpio_a01") && !instances.contains(&"gpio_a02"));
     let end = "variables \"b.nfvars\"\n";
     let path = "/w/flat.nfproj";
     let more = |text: &str| format!("{end}{text}");
@@ -426,6 +439,17 @@ fn description_files_suggest_their_words() {
     let flash = r#"sectors="16K*4 64K 128K*3""#;
     let chip = "/fw/src/platform/stm32f7xx/stm32f7xx.nfchip";
     assert_has(&memory, chip, flash, &format!("{flash} |"), &["l1conf"]);
+    let more = |text: &str| format!("{flash}\n    {text}");
+    assert_labels(&memory, chip, flash, &more("with pin a |"), &["members"]);
+    assert_labels(&memory, chip, flash, &more("with dma 1 2 |"), &["members"]);
+    for text in [
+        "with pin |",
+        "with gpio a |",
+        "with pin a members=4 |",
+        "with pin a members=|",
+    ] {
+        assert_labels(&memory, chip, flash, &more(text), &[]);
+    }
     let path = "/fw/deployments/nucleo-f722ze/board.nfboard";
     assert_has(
         &memory,
