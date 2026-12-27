@@ -68,3 +68,12 @@ tempfile = "3.27.0"
 tokio = { version = "1.54.2", default-features = false, features = ["io-std", "rt", "sync", "time"] }
 tower-lsp = "0.20.0"
 tower-service = "0.3.3"
+
+# With full debug information, a test program of nfgui has more than 600 MB. Line
+# tables keep the file and the line of a panic. For a debugger, build with
+# `--config profile.dev.debug=true`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
