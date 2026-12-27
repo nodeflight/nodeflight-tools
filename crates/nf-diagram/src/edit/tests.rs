@@ -522,6 +522,16 @@ fn a_new_block_takes_a_free_place_and_a_free_name() {
 }
 
 #[test]
+fn a_part_that_contains_the_graph_is_refused() {
+    let workspace = open(TEXT);
+    let picture = draw(&workspace);
+    let placed = addition(&picture, "g").place(&picture, Point::new(0.0, 0.0), 10.0);
+    let refusal = placed.expect_err("graph contains itself").to_string();
+    let expected = "[edit error]: Cannot add block, recursive graph g";
+    assert_eq!(refusal, expected);
+}
+
+#[test]
 fn a_part_belongs_to_the_graph_that_it_was_taken_for() {
     let workspace = open(TEXT);
     let picture = draw(&workspace);

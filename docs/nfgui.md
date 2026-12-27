@@ -29,7 +29,7 @@ projects. The editor has one project open at a time.
 | - | - |
 | Button bar | Menu with every action, and buttons for the frequent ones. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
-| Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. The panel is a tab behind the panel Project at first |
+| Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason below it: a graph cannot contain itself. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
 | Panel Problems | Diagnostics of the project, as in `nfutil check` |

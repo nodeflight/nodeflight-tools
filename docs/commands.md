@@ -122,6 +122,8 @@ next one.
 {"op": "rename_block", "in": "system.nfgraph", "name": "lp", "to": "filter"}
 ```
 
+- `add_block` accepts a graph that contains the graph of the block. The compiler then
+  reports `[graph error]: Recursive graph <reference>`.
 - `add_block` has exactly one of `module` and `graph`. `param` is valid with
   `graph` only.
 - An `input` has exactly one of `from` and `param`. `side` and `via` are valid

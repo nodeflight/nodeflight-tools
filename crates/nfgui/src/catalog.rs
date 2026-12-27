@@ -17,18 +17,22 @@
 //! List of the modules and graphs that a block can instantiate.
 
 use eframe::egui::{
-    AtomExt as _, Button, DragAndDrop, RichText, ScrollArea, Sense, TextEdit, TextWrapMode, Ui,
+    AtomExt as _, Button, DragAndDrop, Label, RichText, ScrollArea, Sense, TextEdit, TextWrapMode,
+    Ui,
 };
 use nf_app::Part;
 use nf_app::command::NewBlockKind;
 use nf_core::model::GraphReference;
 use nf_diagram::{Addition, Picture};
 
+use crate::tabs::graph_name;
+
 /// Accessible name of the search field.
 pub const SEARCH: &str = "Search catalog";
 
 /// Shows the parts whose name or description has every word of `search`. The user
-/// drags one to the graph of `picture`; one with a double click is returned.
+/// drags one to the graph of `picture`; one with a double click is returned. A graph
+/// that would make the graph contain itself is dimmed and has the reason below it.
 pub fn show(ui: &mut Ui, picture: &Picture, search: &mut String) -> Option<Addition> {
     let field = TextEdit::singleline(search).hint_text("Search");
     let field = ui.add(field.desired_width(f32::INFINITY));
@@ -40,7 +44,10 @@ pub fn show(ui: &mut Ui, picture: &Picture, search: &mut String) -> Option<Addit
     let mut chosen = None;
     let area = ScrollArea::vertical().auto_shrink(false);
     area.show(ui, |ui| {
-        let parts = picture.project().parts();
+        let project = picture.project();
+        let parts = project.parts();
+        let containers = project.containers(picture.path());
+        let shown = graph_name(project, picture.path());
         let mut found = parts
             .iter()
             .filter(|part| is_match(part, &words))
@@ -58,7 +65,15 @@ pub fn show(ui: &mut Ui, picture: &Picture, search: &mut String) -> Option<Addit
                 ui.weak(&own);
                 group = Some(own);
             }
-            if row(ui, picture, part) {
+            let path = project.part_path(picture.path(), &part.kind);
+            if let Some(path) = path.filter(|path| containers.contains(path)) {
+                let reason = if path == picture.path() {
+                    "Not available: is the open graph".to_owned()
+                } else {
+                    format!("Not available: contains the open graph {shown}")
+                };
+                unavailable(ui, part, &reason);
+            } else if row(ui, picture, part) {
                 chosen = Some(Addition::new(picture, part));
             }
         }
@@ -87,6 +102,19 @@ fn reference(part: &Part<'_>) -> String {
         NewBlockKind::Module(name) => name.to_string(),
         NewBlockKind::Graph { reference, .. } => reference.to_string(),
     }
+}
+
+/// Shows a part that the graph cannot have.
+fn unavailable(ui: &mut Ui, part: &Part<'_>, reason: &str) {
+    let button = Button::new(part.name)
+        .frame_when_inactive(false)
+        .wrap_mode(TextWrapMode::Truncate);
+    let row = ui.add_enabled(false, button);
+    let name = format!("Block {}", reference(part));
+    crate::bars::name(&row, &format!("{name}, {reason}"));
+    ui.indent(name, |ui| {
+        ui.add(Label::new(RichText::new(reason).small()).wrap());
+    });
 }
 
 /// Shows a part. Returns whether the user adds it by a double click.

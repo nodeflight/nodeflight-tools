@@ -300,7 +300,8 @@ impl Snapshot {
     ///
     /// Names that the graph has are numbered. A param that the graph declares in the
     /// same way is shared, every other one is added. Fails when the project does not
-    /// have a module or a graph that a block instantiates.
+    /// have a module or a graph that a block instantiates, and when such a graph
+    /// contains the one at `path`.
     pub fn paste(&self, path: &str, copy: &GraphCopy, offset: Point) -> Result<Paste, Error> {
         let error = |headline: String| Error::new(EDIT, headline);
         let (_, graph) = self
@@ -310,6 +311,11 @@ impl Snapshot {
         if !unknown.is_empty() {
             let unknown = unknown.join(", ");
             return Err(error(format!("Cannot paste blocks, unknown {unknown}")));
+        }
+        let recursive = self.recursive_graphs(path, &copy.content);
+        if !recursive.is_empty() {
+            let headline = format!("Cannot paste blocks, recursive graph {recursive}");
+            return Err(error(headline));
         }
         let origin = Origin {
             project: self.project_name().to_owned(),
@@ -391,6 +397,22 @@ impl Snapshot {
             }
         });
         unknown.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Lists the graphs of the blocks of `content` that contain the graph at `path`.
+    fn recursive_graphs(&self, path: &str, content: &Graph) -> String {
+        let containers = self.containers(path);
+        let references = content.blocks.iter().filter_map(|block| {
+            let BlockKind::Graph { reference, .. } = &block.kind else {
+                return None;
+            };
+            let (holder, _) = self.graph(path)?;
+            let (file, _) = target(self.project(), holder.owner, &reference.value)?;
+            let is_recursive = containers.contains(file.path);
+            is_recursive.then(|| reference.value.to_string())
+        });
+        let references: Vec<String> = references.collect::<BTreeSet<_>>().into_iter().collect();
+        references.join(", ")
     }
 
     fn module(&self, name: &str) -> Option<&Module> {

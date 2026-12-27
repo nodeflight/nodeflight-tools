@@ -382,6 +382,62 @@ fn a_block_is_dragged_from_the_catalog() {
     assert_eq!(lines[0], "+block lowpass1 graph=\"wave/lowpass1\" {");
 }
 
+/// A graph that would make the open graph contain itself has the reason beside it.
+#[test]
+fn the_catalog_dims_the_graphs_that_contain_the_open_one() {
+    let place = place(EMPTY);
+    let listed = format!("graph mine \"{PATH}\"");
+    let more = format!(
+        "{listed}\ngraph far \"far.nfgraph\"\ngraph near \"near.nfgraph\"\ngraph other \"other.nfgraph\""
+    );
+    place.edit(support::PROJECT, &listed, &more);
+    let instance = |name: &str, block: &str| {
+        let text = format!("nodeflight-graph version=1\nschedule loop\n{block}\n");
+        std::fs::write(place.path(&format!("{name}.nfgraph")), text).expect("file is writable");
+    };
+    instance("near", "block m graph=mine { at 0 0; }");
+    instance("far", "block n graph=near { at 0 0; }");
+    instance("other", "");
+    let mut editor = open(&place);
+    show_catalog(&mut editor);
+    for (search_text, entry, reason) in [
+        ("mine", "mine", "Not available: is the open graph"),
+        (
+            "near",
+            "near",
+            "Not available: contains the open graph mine",
+        ),
+        ("far", "far", "Not available: contains the open graph mine"),
+    ] {
+        search(&mut editor, search_text);
+        let name = format!("Block {entry}, {reason}");
+        assert!(editor.has(reason), "text of {entry} is visible");
+        assert!(!editor.is_enabled(&name) && !editor.has(&format!("Block {entry}")));
+        editor.double_click(&name);
+        let end = at(&editor, 150.0, 220.0);
+        let start = editor.center(&name);
+        editor.drag_at(start, end);
+        // Neither the keyboard nor a screen reader gets further.
+        let node = editor.harness.get_by_label(&name);
+        node.focus();
+        node.click_accesskit();
+        editor.key(Modifiers::NONE, Key::Enter);
+        assert!(!editor.is_enabled("Undo"), "{entry}");
+    }
+    search(&mut editor, "other");
+    assert!(!editor.has_part("Not available"));
+    editor.double_click("Block other");
+    assert!(editor.is_enabled("Undo"));
+    // `far` can have further instances of `near`.
+    editor.click("Project");
+    editor.click("Graph far");
+    editor.settle();
+    editor.click("Catalog");
+    editor.click("Search catalog");
+    editor.write("near");
+    assert!(editor.has("Block near"));
+}
+
 /// The problems name what the block misses, and the graph can be saved and opened.
 #[test]
 fn an_unfinished_block_can_be_saved() {

@@ -66,6 +66,8 @@ pub enum Refusal {
     OtherGraph,
     /// The project has no such part.
     Part(String),
+    /// The graph of the part contains the graph that would take it.
+    Recursive(String),
     /// The action needs something else to be selected.
     Selection(Missing),
     /// The project cannot give or take the copy.
@@ -95,6 +97,9 @@ impl fmt::Display for Refusal {
                 f.write_str("[conflict error]: Cannot add block, other graph shown")
             }
             Self::Part(name) => write!(f, "[edit error]: Unknown module or graph {name}"),
+            Self::Recursive(name) => {
+                write!(f, "[edit error]: Cannot add block, recursive graph {name}")
+            }
             Self::Selection(expected) => {
                 write!(f, "[edit error]: Expected {expected} in selection")
             }
@@ -348,6 +353,10 @@ impl Addition {
         }
         let origin = model::Point { x: 0, y: 0 };
         let project = picture.project();
+        let part = project.part_path(&self.graph, &self.kind);
+        if part.is_some_and(|part| project.containers(&self.graph).contains(part)) {
+            return Err(Refusal::Recursive(self.name.clone()));
+        }
         let new = project.new_block(&self.graph, self.kind.clone(), origin);
         let (mut block, size) = new.ok_or_else(|| Refusal::Part(self.name.clone()))?;
         let size = Vec2::new(size.width() as f32, size.height() as f32);

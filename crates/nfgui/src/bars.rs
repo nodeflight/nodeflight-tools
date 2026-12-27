@@ -38,7 +38,7 @@ const ICON: f32 = 18.0;
 
 /// Gives a widget that shows an icon its accessible name.
 pub fn name(response: &Response, name: &str) {
-    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, response.enabled(), name));
 }
 
 /// Shows widgets whose identity depends on `key` alone. egui counts the widgets of a

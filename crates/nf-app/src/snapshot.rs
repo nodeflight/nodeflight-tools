@@ -316,15 +316,46 @@ impl Snapshot {
         modules.chain(graphs).collect()
     }
 
-    /// Returns the revision of the file that a new block of the graph at `path`
-    /// takes its ports from; `None` for a module.
-    pub fn part_revision(&self, path: &str, kind: &NewBlockKind) -> Option<(String, Revision)> {
+    /// Returns the project paths of the graphs that contain an instance of the graph at
+    /// `path`, at any depth, and this path. A block of the graph that instantiates one of
+    /// them would make the graph contain itself, which the compiler refuses.
+    pub fn containers<'a>(&'a self, path: &'a str) -> BTreeSet<&'a str> {
+        let mut holders: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (file, graph) in list(&self.project) {
+            for block in &graph.blocks {
+                if let BlockKind::Graph { reference, .. } = &block.kind
+                    && let Some((inner, _)) = target(&self.project, file.owner, &reference.value)
+                {
+                    holders.entry(inner.path).or_default().push(file.path);
+                }
+            }
+        }
+        let mut found = BTreeSet::new();
+        let mut open = vec![path];
+        while let Some(path) = open.pop() {
+            if found.insert(path) {
+                open.extend(holders.get(path).into_iter().flatten());
+            }
+        }
+        found
+    }
+
+    /// Returns the project path of the graph that a block of `kind` in the graph at
+    /// `path` instantiates; `None` for a module and for an unknown graph.
+    pub fn part_path(&self, path: &str, kind: &NewBlockKind) -> Option<&str> {
         let NewBlockKind::Graph { reference, .. } = kind else {
             return None;
         };
         let (holder, _) = self.graph(path)?;
         let (file, _) = target(&self.project, holder.owner, reference)?;
-        Some((file.path.to_owned(), self.revision(file.path)?))
+        Some(file.path)
+    }
+
+    /// Returns the revision of the file that a new block of the graph at `path`
+    /// takes its ports from; `None` for a module.
+    pub fn part_revision(&self, path: &str, kind: &NewBlockKind) -> Option<(String, Revision)> {
+        let file = self.part_path(path, kind)?;
+        Some((file.to_owned(), self.revision(file)?))
     }
 
     /// Returns a block of `kind` for the graph at `path`, with a name that is

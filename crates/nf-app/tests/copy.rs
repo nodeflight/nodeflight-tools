@@ -549,6 +549,45 @@ fn unknown_modules_and_graphs_refuse_the_paste() {
 }
 
 #[test]
+fn a_graph_does_not_get_a_copy_that_contains_it() {
+    let project = snapshot(&open(&levels(), flat::NAME));
+    let containers = |path| project.containers(path).into_iter().collect::<Vec<_>>();
+    let all = ["outer.nfgraph", "sub/inner.nfgraph", "top.nfgraph"];
+    assert_eq!(containers("sub/inner.nfgraph"), all);
+    assert_eq!(
+        containers("outer.nfgraph"),
+        ["outer.nfgraph", "top.nfgraph"]
+    );
+    assert_eq!(containers("top.nfgraph"), ["top.nfgraph"]);
+
+    let items = copy(&project, "top.nfgraph", &["one", "solo", "sum"], &[]);
+    for (path, expected) in [
+        ("top.nfgraph", None),
+        ("outer.nfgraph", Some("outer")),
+        // `outer` has instances of `inner`.
+        ("sub/inner.nfgraph", Some("inner, outer")),
+    ] {
+        let error = project.paste(path, &items, OFFSET).map(|_| ()).err();
+        let error = error.map(|error| error.to_string());
+        let expected = expected
+            .map(|names| format!("[edit error]: Cannot paste blocks, recursive graph {names}"));
+        assert_eq!(error, expected, "{path}");
+    }
+}
+
+/// A client gets the block, and the compiler reports the loop.
+#[test]
+fn the_command_adds_a_recursive_instance_with_an_error() {
+    let mut workspace = open(&levels(), flat::NAME);
+    let command = r#"{"op":"add_block","in":"inner","name":"r","graph":"outer","at":[0,900]}"#;
+    support::apply(&mut workspace, Origin::User, command).expect("command applies");
+    let errors = workspace.compile().expect_err("graph contains itself");
+    let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    let is_named = |error: &String| error.contains("[graph error]: Recursive graph");
+    assert!(errors.iter().any(is_named), "{errors:?}");
+}
+
+#[test]
 fn a_paste_from_an_outdated_state_is_refused() {
     let mut workspace = open(&levels(), flat::NAME);
     let project = snapshot(&workspace);
