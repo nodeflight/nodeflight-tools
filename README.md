@@ -79,6 +79,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline 
 - [nfdevice](docs/nfdevice.md)
 - [nfcp](docs/nfcp.md)
 - [Edit commands](docs/commands.md)
+- [Copies of graph items](docs/copies.md)
 - [Queries](docs/queries.md)
 - [File formats](docs/formats/README.md)
 - [Terminology](docs/terminology.md)

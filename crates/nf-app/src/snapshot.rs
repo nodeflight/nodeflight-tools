@@ -29,6 +29,7 @@ use nf_core::model::{
 use nf_layout::{Annotations, Connections, GraphDiagram, Interface};
 
 use crate::command::{Command, NewBlock, NewBlockKind};
+use crate::copy::free_name;
 use crate::edit;
 use crate::query::hardware::board_tags;
 use crate::revision::{Revision, Revisions};
@@ -89,6 +90,13 @@ pub struct Analysis {
     /// Sorted as the compiler reports them.
     pub diagnostics: Vec<Diagnostic>,
     pub computed: Computed,
+}
+
+/// Names in a graph that values of the variables files have.
+#[derive(Debug, Default)]
+pub(crate) struct ValuedNames {
+    pub(crate) blocks: BTreeSet<String>,
+    pub(crate) params: BTreeSet<String>,
 }
 
 impl Snapshot {
@@ -344,9 +352,10 @@ impl Snapshot {
             let schedule = ArgumentValue::Text(schedule?.to_owned());
             Some((Name::new(argument)?, schedule))
         });
+        let taken = self.taken_names(path, graph);
         let block = NewBlock {
             graph: path.to_owned(),
-            name: self.free_name(path, graph, base)?,
+            name: free_name(base, "block", |name| !taken.contains(name))?,
             at,
             orient: Orientation::default(),
             size: None,
@@ -359,29 +368,43 @@ impl Snapshot {
         Some((block, interface.default_size()))
     }
 
-    /// Returns `base` or a numbered form of it that no block of a graph has. A
-    /// name that a stage lists is taken as well: the new block does not belong
-    /// to it.
-    fn free_name(&self, path: &str, graph: &Graph, base: &Name) -> Option<Name> {
+    /// Returns the names that a new block of the graph at `path` cannot have. A name
+    /// that a stage lists or that a value leads through is one of them: neither was
+    /// meant for the new block.
+    pub(crate) fn taken_names(&self, path: &str, graph: &Graph) -> BTreeSet<String> {
         let is_top = path == self.project.top().path();
         let stages = self.project.project().content().output.stages.iter();
         let stages = stages.filter(|_| is_top).filter_map(|s| s.include.as_ref());
-        let included: BTreeSet<&str> = stages
-            .flat_map(|include| &include.blocks)
-            .map(|block| block.value.as_str())
-            .collect();
-        let is_free =
-            |name: &Name| graph.blocks.get(name).is_none() && !included.contains(name.as_str());
-        // One name more than there are taken ones is free.
-        let count = graph.blocks.len() + included.len() + 1;
-        let numbered = |base: &str| {
-            let base = base.to_owned();
-            (2..count + 2).map(move |number| format!("{base}_{number}"))
-        };
-        // The number can exceed the length of a name.
-        let names = std::iter::once(base.to_string()).chain(numbered(base));
-        let names = names.chain(numbered("block"));
-        names.filter_map(|name| Name::new(&name)).find(is_free)
+        let included = stages.flat_map(|include| &include.blocks);
+        let included = included.map(|block| block.value.to_string());
+        let present = graph.blocks.iter().map(|block| block.name().to_owned());
+        let names = present.chain(included).collect::<BTreeSet<_>>();
+        &names | &self.valued_names(path).blocks
+    }
+
+    /// Returns the names of blocks and params that the values of the variables files
+    /// lead through in the graph at `path`, whether it has them or not.
+    pub(crate) fn valued_names(&self, path: &str) -> ValuedNames {
+        let files = self.project.variables().iter();
+        let values = files.flat_map(|file| &file.content().values);
+        let mut names = ValuedNames::default();
+        for value in values {
+            let mut present = Some(self.project.top().path());
+            let mut segments = value.name().split('/').peekable();
+            while let (Some(graph), Some(name)) = (present, segments.next()) {
+                let is_block = segments.peek().is_some();
+                if graph == path {
+                    let kind = if is_block {
+                        &mut names.blocks
+                    } else {
+                        &mut names.params
+                    };
+                    kind.insert(name.to_owned());
+                }
+                present = self.target(graph, name);
+            }
+        }
+        names
     }
 
     /// Returns the check of new wires of the graph at `path`.

@@ -1,0 +1,625 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Items of a graph as a text, for the clipboard of an editor and for other
+//! programs. `docs/copies.md` has the form of the text.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use nf_core::Shown;
+use nf_core::catalog::Module;
+use nf_core::model::{
+    Block, BlockKind, Graph, GraphReference, Items, Name, Named, Param, ParamKind, Point, Source,
+    SourceFile, WireReference,
+};
+use nf_kdl::Node;
+
+use crate::command::{Command, NewBinding, NewBlock, NewBlockKind, NewInput, NewOutput, NewParam};
+use crate::error::{COPY, EDIT, Error};
+use crate::revision::Revisions;
+use crate::snapshot::{GraphOwner, Snapshot, target};
+
+/// First node of the text.
+const NODE: &str = "nodeflight-copy";
+const VERSION: &str = "1";
+
+/// Blocks and notes of a graph with the params that the blocks read.
+///
+/// It holds content and no reference to a state, so it stays the same when the
+/// graph changes. Schedules and ports are left out: they are the interface of the
+/// graph, and its instances depend on them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphCopy {
+    origin: Origin,
+    /// Graph without description, schedules and ports. A reference to a graph is
+    /// the one of a project, also in the copy of a library graph.
+    content: Graph,
+}
+
+/// Graph that the items come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Origin {
+    /// Name of the project.
+    project: String,
+    /// Project path of the graph.
+    graph: String,
+}
+
+/// Commands that add the items of a [`GraphCopy`] to a graph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paste {
+    pub commands: Vec<Command>,
+    /// Revisions of the files that the commands depend on.
+    pub revisions: Revisions,
+    /// Names of the new blocks, in the order of the copy.
+    pub blocks: Vec<Name>,
+    /// Places of the new notes among the notes of the graph.
+    pub notes: Range<usize>,
+    pub params: Vec<PastedParam>,
+    /// Inputs and params of the new blocks that have lost their source, as
+    /// `<block>.<input>`.
+    pub open: Vec<String>,
+}
+
+/// Param that a [`Paste`] adds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastedParam {
+    /// Name in the copy.
+    pub original: Name,
+    /// Name in the graph: another one when the graph has a param of the original
+    /// name with another declaration.
+    pub name: Name,
+}
+
+impl GraphCopy {
+    /// Returns the items as a graph.
+    pub fn content(&self) -> &Graph {
+        &self.content
+    }
+
+    /// Returns the number of blocks and notes.
+    pub fn count(&self) -> usize {
+        self.content.blocks.len() + self.content.notes.len()
+    }
+
+    /// Returns the text, which [`GraphCopy::parse`] reads.
+    pub fn to_text(&self) -> String {
+        let Origin { project, graph } = &self.origin;
+        let content = self.content.to_text();
+        format!("{NODE} version={VERSION} project=\"{project}\" graph=\"{graph}\"\n{content}")
+    }
+
+    /// Reads a text of any origin.
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let error = |headline: String| Error::new(COPY, headline);
+        let invalid = |reason: &str| error(format!("Invalid copy, {reason}"));
+        // Without a look at the rest, which can be a long text of another program.
+        if !text.trim_start().starts_with(NODE) {
+            return Err(error("Expected copied blocks or notes".to_owned()));
+        }
+        let mut document = nf_kdl::parse(text).into_result().map_err(|errors| {
+            let text = errors.first().map(ToString::to_string).unwrap_or_default();
+            // An error of the parser displays as `[<code>]: <headline>`.
+            invalid(text.split_once("]: ").map_or("", |(_, headline)| headline))
+        })?;
+        if document.nodes().is_empty() {
+            return Err(invalid("Missing node"));
+        }
+        let header = document.nodes_mut().remove(0);
+        let origin = Origin::read(&header).map_err(|reason| invalid(&reason))?;
+        let file = SourceFile {
+            name: origin.graph.clone(),
+            bytes: document.to_source().into_bytes(),
+        };
+        let content = Graph::parse(&file)
+            .map_err(|errors| invalid(errors.first().map_or("", |error| &error.headline)))?;
+        let unexpected = [
+            ("doc", content.doc.is_some()),
+            ("schedule", !content.schedules.is_empty()),
+            ("inport", !content.inports.is_empty()),
+            ("outport", !content.outports.is_empty()),
+        ];
+        if let Some((node, _)) = unexpected.iter().find(|(_, is_there)| *is_there) {
+            return Err(invalid(&format!("Unexpected node {node}")));
+        }
+        if content.blocks.is_empty() && content.notes.is_empty() {
+            return Err(invalid("Missing blocks and notes"));
+        }
+        Ok(Self { origin, content })
+    }
+}
+
+impl Origin {
+    /// Reads the first node of a text. The error is a headline.
+    fn read(node: &Node) -> Result<Self, String> {
+        // The start of the text can also be the one of a longer word.
+        let name = node.name().value.to_string();
+        if name != NODE {
+            return Err(format!("Expected node {NODE}, found {}", Shown(&name)));
+        }
+        let version = node.prop("version").map(|value| value.value.to_string());
+        match version {
+            Some(version) if version == VERSION => {}
+            Some(version) => {
+                let version = Shown(&version).to_string();
+                return Err(format!("Unknown version {version}, expected {VERSION}"));
+            }
+            None => return Err("Missing property version".to_owned()),
+        }
+        let known = ["version", "project", "graph"];
+        let mut keys = node.props().map(|(key, _)| key.value.to_string());
+        if let Some(key) = keys.find(|key| !known.contains(&key.as_str())) {
+            return Err(format!("Unknown property {}", Shown(&key)));
+        }
+        if node.args().next().is_some() || !node.children().is_empty() {
+            return Err(format!("Unexpected content of node {NODE}"));
+        }
+        let text = |key: &str| match node.prop(key).map(|value| &value.value) {
+            Some(value) => value
+                .as_text()
+                .map(|text| text.into_owned())
+                .ok_or_else(|| format!("Expected text for property {key}")),
+            None => Err(format!("Missing property {key}")),
+        };
+        let (project, graph) = (text("project")?, text("graph")?);
+        // The text of a copy has them without escapes.
+        if Name::new(&project).is_none() {
+            return Err(format!("Invalid project {}", Shown(&project)));
+        }
+        if nf_core::model::ProjectPath::new(&graph).is_none() {
+            return Err(format!("Invalid graph {}", Shown(&graph)));
+        }
+        Ok(Self { project, graph })
+    }
+}
+
+impl Snapshot {
+    /// Copies blocks and notes of the graph at `path`, with the wires of the blocks
+    /// and the params that they read. A note is named by its place.
+    pub fn copy(
+        &self,
+        path: &str,
+        blocks: &BTreeSet<&str>,
+        notes: &BTreeSet<usize>,
+    ) -> Result<GraphCopy, Error> {
+        let error = |headline: String| Error::new(COPY, headline);
+        let (file, graph) = self
+            .graph(path)
+            .ok_or_else(|| error(format!("Unknown graph {}", Shown(path))))?;
+        if let Some(name) = blocks.iter().find(|name| graph.blocks.get(name).is_none()) {
+            return Err(error(format!("Unknown block {}", Shown(name))));
+        }
+        if let Some(note) = notes.iter().find(|note| **note >= graph.notes.len()) {
+            return Err(error(format!("Unknown note {note}")));
+        }
+        if blocks.is_empty() && notes.is_empty() {
+            return Err(error("Missing blocks and notes".to_owned()));
+        }
+        let library = match file.owner {
+            GraphOwner::Top | GraphOwner::Project { .. } => None,
+            GraphOwner::Library { library, .. } => Name::new(library),
+        };
+        let copied = graph.blocks.iter().filter(|b| blocks.contains(b.name()));
+        let copied = copied.cloned().map(|mut block| {
+            if let (BlockKind::Graph { reference, .. }, Some(library)) = (&mut block.kind, &library)
+                && let GraphReference::Own(graph) = &reference.value
+            {
+                let (library, graph) = (library.clone(), graph.clone());
+                reference.value = GraphReference::Library { library, graph };
+            }
+            block
+        });
+        let copied: Vec<Block> = copied.collect();
+        let read: BTreeSet<&str> = copied.iter().flat_map(read_params).collect();
+        let params = graph.params.iter().filter(|p| read.contains(p.name()));
+        let params: Vec<Param> = params.cloned().collect();
+        let notes = notes.iter().filter_map(|note| graph.notes.get(*note));
+        Ok(GraphCopy {
+            origin: Origin {
+                project: self.project_name().to_owned(),
+                graph: path.to_owned(),
+            },
+            content: Graph {
+                // Parts of lists with unique names.
+                params: Items::new(params).unwrap_or_default(),
+                notes: notes.cloned().collect(),
+                blocks: Items::new(copied).unwrap_or_default(),
+                doc: None,
+                schedules: Items::default(),
+                inports: Items::default(),
+                outports: Items::default(),
+            },
+        })
+    }
+
+    /// Returns the commands that add the items of a copy to the graph at `path`,
+    /// shifted by `offset`.
+    ///
+    /// Names that the graph has are numbered. A param that the graph declares in the
+    /// same way is shared, every other one is added. Fails when the project does not
+    /// have a module or a graph that a block instantiates.
+    pub fn paste(&self, path: &str, copy: &GraphCopy, offset: Point) -> Result<Paste, Error> {
+        let error = |headline: String| Error::new(EDIT, headline);
+        let (_, graph) = self
+            .graph(path)
+            .ok_or_else(|| error(format!("Unknown graph {}", Shown(path))))?;
+        let unknown = self.unknown_parts(path, &copy.content);
+        if !unknown.is_empty() {
+            let unknown = unknown.join(", ");
+            return Err(error(format!("Cannot paste blocks, unknown {unknown}")));
+        }
+        let origin = Origin {
+            project: self.project_name().to_owned(),
+            graph: path.to_owned(),
+        };
+        let blocks = self.names_of(path, graph, &copy.content);
+        let (params, added) = params_of(graph, &copy.content, self.valued_names(path).params);
+        let pasting = Pasting {
+            project: self,
+            path,
+            graph,
+            copy: &copy.content,
+            is_same: copy.origin == origin,
+            blocks,
+            params,
+            offset,
+        };
+        let mut revisions = self.revisions(path);
+        let mut open = Vec::new();
+        let mut commands: Vec<Command> = added
+            .iter()
+            .filter_map(|added| {
+                let param = copy.content.params.get(&added.original)?;
+                Some(Command::AddParam(NewParam {
+                    graph: path.to_owned(),
+                    name: added.name.clone(),
+                    kind: param.kind.clone(),
+                    doc: param.doc.clone(),
+                    index: None,
+                }))
+            })
+            .collect();
+        for block in &copy.content.blocks {
+            let block = pasting.block(block, &mut open);
+            revisions.extend(self.part_revision(path, &block.kind));
+            commands.push(Command::AddBlock(block));
+        }
+        commands.extend(copy.content.notes.iter().map(|note| Command::AddNote {
+            graph: path.to_owned(),
+            text: note.text.clone(),
+            at: shifted(note.position, offset),
+            index: None,
+        }));
+        let first = graph.notes.len();
+        let names = copy.content.blocks.iter();
+        let names = names.filter_map(|block| pasting.blocks.get(block.name()).cloned());
+        Ok(Paste {
+            commands,
+            revisions,
+            blocks: names.collect(),
+            notes: first..first + copy.content.notes.len(),
+            params: added,
+            open,
+        })
+    }
+
+    fn project_name(&self) -> &str {
+        &self.project().project().content().name.value
+    }
+
+    /// Lists the modules and the graphs of the blocks of `content` that a block of
+    /// the graph at `path` cannot instantiate.
+    fn unknown_parts(&self, path: &str, content: &Graph) -> Vec<String> {
+        let kinds = content.blocks.iter().map(|block| &block.kind);
+        let unknown = kinds.filter_map(|kind| match kind {
+            BlockKind::Module(module) => {
+                let is_known = self.module(&module.value).is_some();
+                (!is_known).then(|| format!("module {}", module.value))
+            }
+            BlockKind::Graph { reference, .. } => {
+                let is_known = self.referenced(path, &reference.value).is_some();
+                (!is_known).then(|| format!("graph {}", reference.value))
+            }
+        });
+        unknown.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    fn module(&self, name: &str) -> Option<&Module> {
+        self.project().catalog().modules.get(name)
+    }
+
+    fn referenced(&self, path: &str, reference: &GraphReference) -> Option<&Graph> {
+        let (holder, _) = self.graph(path)?;
+        Some(target(self.project(), holder.owner, reference)?.1)
+    }
+
+    /// Returns the names of the blocks of `content` in the graph at `path`, by their
+    /// names in the copy.
+    fn names_of<'c>(
+        &self,
+        path: &str,
+        graph: &Graph,
+        content: &'c Graph,
+    ) -> BTreeMap<&'c str, Name> {
+        let mut taken = self.taken_names(path, graph);
+        // A wire without a source must not get one by chance.
+        let read = graph.blocks.iter().flat_map(|block| &block.inputs);
+        let read = read.filter_map(|input| match &input.source {
+            Source::Wire { from, .. } => Some(&from.value),
+            Source::Param(_) => None,
+        });
+        let read = read.chain(graph.outports.iter().map(|port| &port.from.value));
+        taken.extend(read.filter_map(|from| match from {
+            WireReference::Output { block, .. } => Some(block.to_string()),
+            WireReference::Inport(_) => None,
+        }));
+        let names = content.blocks.iter().map(|block| &block.name.value);
+        distinct(names, taken, "block")
+    }
+
+    /// Returns whether a block of the graph at `path` has an output, as far as is
+    /// known.
+    fn has_output(&self, path: &str, block: &Block, output: &str) -> bool {
+        match &block.kind {
+            BlockKind::Module(module) => self.module(&module.value).is_none_or(|module| {
+                let mut outputs = module.outputs.iter();
+                outputs.any(|own| own.name == output)
+            }),
+            BlockKind::Graph { reference, .. } => self
+                .referenced(path, &reference.value)
+                .is_none_or(|graph| graph.outports.get(output).is_some()),
+        }
+    }
+}
+
+/// Copy on its way into a graph.
+struct Pasting<'a> {
+    project: &'a Snapshot,
+    /// Graph that takes the items.
+    path: &'a str,
+    graph: &'a Graph,
+    copy: &'a Graph,
+    /// Whether the items come from this graph.
+    is_same: bool,
+    /// New names of the blocks.
+    blocks: BTreeMap<&'a str, Name>,
+    /// Names in the graph of the params that it has or gets.
+    params: BTreeMap<&'a str, Name>,
+    offset: Point,
+}
+
+impl Pasting<'_> {
+    /// Returns the command for a block. Inputs and params without a source go to
+    /// `open`.
+    fn block(&self, block: &Block, open: &mut Vec<String>) -> NewBlock {
+        let name = self.blocks.get(block.name());
+        let name = name.unwrap_or(&block.name.value).clone();
+        let mut inputs = BTreeMap::new();
+        for input in &block.inputs {
+            let source = match &input.source {
+                Source::Wire { from, side, via } => {
+                    self.source(&from.value).map(|(from, is_moved)| {
+                        let via = via.iter().filter(|_| is_moved);
+                        NewInput::Wire {
+                            from,
+                            side: *side,
+                            via: via.map(|point| shifted(*point, self.offset)).collect(),
+                        }
+                    })
+                }
+                Source::Param(param) => self.param(&param.value).map(NewInput::Param),
+            };
+            match source {
+                Some(source) => drop(inputs.insert(input.name.value.clone(), source)),
+                None => open.push(format!("{name}.{}", input.name())),
+            }
+        }
+        let kind = match &block.kind {
+            BlockKind::Module(module) => NewBlockKind::Module(module.value.clone()),
+            BlockKind::Graph {
+                reference,
+                bindings,
+            } => {
+                let mut params = BTreeMap::new();
+                for binding in bindings {
+                    match self.param(&binding.from.value) {
+                        Some(from) => {
+                            params.insert(binding.name.value.clone(), NewBinding { from });
+                        }
+                        None => open.push(format!("{name}.{}", binding.name())),
+                    }
+                }
+                let reference = reference.value.clone();
+                NewBlockKind::Graph { reference, params }
+            }
+        };
+        let arguments = block.arguments.iter().filter_map(|argument| {
+            let name = Name::new(argument.name())?;
+            Some((name, argument.value.value.clone()))
+        });
+        let outputs = block.moved_outputs.iter().map(|output| {
+            let side = output.side();
+            (output.name.value.clone(), NewOutput { side })
+        });
+        NewBlock {
+            graph: self.path.to_owned(),
+            kind,
+            at: shifted(block.position, self.offset),
+            orient: block.orientation,
+            size: block.size,
+            doc: block.doc.clone(),
+            arguments: arguments.collect(),
+            inputs,
+            outputs: outputs.collect(),
+            name,
+        }
+    }
+
+    /// Returns the source of a wire in the graph, and whether it moves with the
+    /// copy.
+    fn source(&self, from: &WireReference) -> Option<(WireReference, bool)> {
+        let has_output = |block, output| self.project.has_output(self.path, block, output);
+        match from {
+            WireReference::Output { block, output } => {
+                if let Some(copied) = self.copy.blocks.get(block) {
+                    let name = self.blocks.get(block.as_str())?.clone();
+                    let output = output.clone();
+                    let is_there = has_output(copied, &output);
+                    let from = WireReference::Output {
+                        block: name,
+                        output,
+                    };
+                    return is_there.then_some((from, true));
+                }
+                let block = self.graph.blocks.get(block).filter(|_| self.is_same)?;
+                has_output(block, output).then(|| (from.clone(), false))
+            }
+            WireReference::Inport(inport) => {
+                let is_there = self.is_same && self.graph.inports.get(inport).is_some();
+                is_there.then(|| (from.clone(), false))
+            }
+        }
+    }
+
+    fn param(&self, name: &Name) -> Option<Name> {
+        self.params.get(name.as_str()).cloned()
+    }
+}
+
+/// Returns the names of the params that a block reads.
+fn read_params(block: &Block) -> Vec<&str> {
+    let mut read: Vec<&str> = Vec::new();
+    for input in &block.inputs {
+        if let Source::Param(param) = &input.source {
+            read.push(&param.value);
+        }
+    }
+    if let BlockKind::Graph { bindings, .. } = &block.kind {
+        read.extend(bindings.iter().map(|binding| binding.from.value.as_str()));
+    }
+    read
+}
+
+/// Returns the names in `graph` of the params that the blocks of `content` read, by
+/// their names in the copy, and those among them that the graph does not have yet.
+/// These take none of the names in `valued`, whose values belong to other params.
+fn params_of<'c>(
+    graph: &Graph,
+    content: &'c Graph,
+    valued: BTreeSet<String>,
+) -> (BTreeMap<&'c str, Name>, Vec<PastedParam>) {
+    let read: BTreeSet<&str> = content.blocks.iter().flat_map(read_params).collect();
+    let is_shared = |param: &Param| {
+        let present = graph.params.get(param.name());
+        present.is_some_and(|present| is_same_kind(&present.kind, &param.kind))
+    };
+    let mut names = BTreeMap::new();
+    // A param without a declaration in the text is one that the graph has to have.
+    for name in &read {
+        let declared = content.params.get(name);
+        if let Some(present) = graph.params.get(name)
+            && declared.is_none_or(is_shared)
+        {
+            names.insert(*name, present.name.value.clone());
+        }
+    }
+    let missing = content.params.iter();
+    let missing = missing.filter(|p| read.contains(p.name()) && !names.contains_key(p.name()));
+    let missing: Vec<&Name> = missing.map(|param| &param.name.value).collect();
+    let mut taken = valued;
+    taken.extend(graph.params.iter().map(|param| param.name().to_owned()));
+    // A block that reads a missing param must not get one by chance.
+    taken.extend(graph.blocks.iter().flat_map(read_params).map(str::to_owned));
+    let added = distinct(missing.iter().copied(), taken, "param");
+    let pasted = missing.iter().filter_map(|original| {
+        Some(PastedParam {
+            original: (*original).clone(),
+            name: added.get(original.as_str())?.clone(),
+        })
+    });
+    let pasted = pasted.collect();
+    names.extend(added);
+    (names, pasted)
+}
+
+/// Compares two declarations by their values, whatever the spelling of the
+/// numbers. The description does not count.
+fn is_same_kind(a: &ParamKind, b: &ParamKind) -> bool {
+    match (a, b) {
+        (ParamKind::Float(a), ParamKind::Float(b)) => {
+            a.quantity == b.quantity
+                && a.default.value.get() == b.default.value.get()
+                && a.bounds() == b.bounds()
+        }
+        (ParamKind::Int(a), ParamKind::Int(b)) => {
+            a.quantity == b.quantity && a.default == b.default && a.bounds() == b.bounds()
+        }
+        (ParamKind::Bool { default: a }, ParamKind::Bool { default: b }) => a == b,
+        _ => false,
+    }
+}
+
+/// Gives each of `names` a name that is neither in `taken` nor given to another
+/// one: its own one, else a numbered one.
+fn distinct<'n>(
+    names: impl Iterator<Item = &'n Name>,
+    mut taken: BTreeSet<String>,
+    fallback: &str,
+) -> BTreeMap<&'n str, Name> {
+    let mut given = BTreeMap::new();
+    for name in names {
+        if let Some(free) = free_name(name, fallback, |name| !taken.contains(name)) {
+            taken.insert(free.to_string());
+            given.insert(name.as_str(), free);
+        }
+    }
+    given
+}
+
+/// Returns `name`, else the next free number of its form `<base>_<number>`. The
+/// number can exceed the length of a name, which then starts with `fallback`.
+pub(crate) fn free_name(
+    name: &str,
+    fallback: &str,
+    is_free: impl Fn(&str) -> bool,
+) -> Option<Name> {
+    let numbered = |base: &str, first: u32| {
+        let base = base.to_owned();
+        (first..=u32::MAX).map_while(move |number| Name::new(&format!("{base}_{number}")))
+    };
+    let is_number = |digits: &str| !digits.is_empty() && !digits.starts_with('0');
+    let suffix = name
+        .rsplit_once('_')
+        .filter(|(_, digits)| is_number(digits));
+    let suffix = suffix.and_then(|(base, digits)| {
+        let next = digits.parse::<u32>().ok()?.checked_add(1)?;
+        Some((base, next))
+    });
+    let (base, first) = suffix.unwrap_or((name, 2));
+    let names = Name::new(name).into_iter();
+    let names = names.chain(numbered(base, first));
+    let mut names = names.chain(numbered(fallback, 2));
+    names.find(|name| is_free(name))
+}
+
+/// Moves a point within the range of the coordinates.
+fn shifted(point: Point, offset: Point) -> Point {
+    Point {
+        x: point.x.saturating_add(offset.x),
+        y: point.y.saturating_add(offset.y),
+    }
+}

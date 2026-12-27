@@ -149,18 +149,35 @@ fn check_paths(draft: &Draft<'_>) -> Outcome {
     Ok(())
 }
 
-/// Returns the number of commands at the start of a batch that set nothing but the
-/// drawing of one graph. None of them reads what another one writes.
+/// Returns the number of commands at the start of a batch that change one graph and
+/// do not read what another one of them writes.
+fn independent(commands: &[Command]) -> usize {
+    placements(commands).max(additions(commands))
+}
+
+/// Counts the first commands that add blocks, params and notes to one graph. The
+/// ends of the wires are checked after the batch, and the names when the result
+/// is read.
+fn additions(commands: &[Command]) -> usize {
+    run_of(commands, |command| match command {
+        Command::AddBlock(block) => Some(&block.graph),
+        Command::AddParam(param) => Some(&param.graph),
+        Command::AddNote { graph, .. } => Some(graph),
+        _ => None,
+    })
+}
+
+/// Counts the first commands that set nothing but the drawing of one graph.
 fn placements(commands: &[Command]) -> usize {
-    let target = |command: &Command| match command {
+    run_of(commands, |command| match command {
         Command::MoveBlock { graph, .. }
         | Command::OrientBlock { graph, .. }
         | Command::ResizeBlock { graph, .. }
         | Command::SetInputSide { graph, .. }
-        | Command::SetVia { graph, .. } => Some(graph.clone()),
+        | Command::SetVia { graph, .. } => Some(graph),
         Command::ChangeNote {
             graph, text: None, ..
-        } => Some(graph.clone()),
+        } => Some(graph),
         Command::ChangeInport {
             graph,
             quantity: Setting::Keep,
@@ -174,16 +191,18 @@ fn placements(commands: &[Command]) -> usize {
             doc: Setting::Keep,
             index: None,
             ..
-        } => Some(graph.clone()),
+        } => Some(graph),
         _ => None,
-    };
-    let Some(first) = commands.first().and_then(target) else {
+    })
+}
+
+/// Counts the first commands that have the same `target`.
+fn run_of(commands: &[Command], target: impl Fn(&Command) -> Option<&String>) -> usize {
+    let Some(first) = commands.first().and_then(&target) else {
         return 0;
     };
-    let same = commands
-        .iter()
-        .take_while(|command| target(command).as_ref() == Some(&first));
-    same.count()
+    let same = commands.iter().map(target);
+    same.take_while(|graph| *graph == Some(first)).count()
 }
 
 /// Result of a batch.
@@ -335,8 +354,8 @@ impl<'w> Draft<'w> {
     fn run_all(&mut self, commands: &[Command]) -> Outcome {
         let mut index = 0;
         while let Some(command) = commands.get(index) {
-            let run = placements(&commands[index..]);
-            if run > 1 && self.run_placements(index, &commands[index..index + run]) {
+            let run = independent(&commands[index..]);
+            if run > 1 && self.run_together(index, &commands[index..index + run]) {
                 index += run;
                 continue;
             }
@@ -347,18 +366,19 @@ impl<'w> Draft<'w> {
         Ok(())
     }
 
-    /// Runs the commands that [`placements`] counts and reads the text of their
+    /// Runs the commands that [`independent`] counts and reads the text of their
     /// graph once, since a move of many blocks has two commands or more for
     /// each. `first` is the index of the first one. Returns `false` and changes
     /// nothing when one is refused; run one by one, they give the error.
-    fn run_placements(&mut self, first: usize, commands: &[Command]) -> bool {
+    fn run_together(&mut self, first: usize, commands: &[Command]) -> bool {
+        let pending = self.pending.len();
         self.reading = Reading::AfterRun(None);
         let is_accepted = commands.iter().enumerate().all(|(index, command)| {
             self.command = first + index;
             self.run(command).is_ok()
         });
         let reading = std::mem::replace(&mut self.reading, Reading::EachCommand);
-        match reading {
+        let is_accepted = match reading {
             Reading::AfterRun(Some((path, document))) if is_accepted => self
                 .edit(&path, |present| {
                     *present = document;
@@ -366,7 +386,11 @@ impl<'w> Draft<'w> {
                 })
                 .is_ok(),
             _ => is_accepted,
+        };
+        if !is_accepted {
+            self.pending.truncate(pending);
         }
+        is_accepted
     }
 
     fn run(&mut self, command: &Command) -> Outcome {

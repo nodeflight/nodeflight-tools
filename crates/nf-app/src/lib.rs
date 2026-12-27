@@ -72,6 +72,12 @@
 //! compiler runs on it in another thread, and its [`Analysis`] names the version
 //! that it belongs to.
 //!
+//! # Copies
+//!
+//! [`Snapshot::copy`] gives blocks and notes of a graph as a [`GraphCopy`], whose text
+//! other programs can read and write. [`Snapshot::paste`] gives the batch that adds
+//! them to a graph of the same or another project.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -82,6 +88,7 @@
 
 mod change;
 pub mod command;
+mod copy;
 mod edit;
 mod error;
 mod external;
@@ -94,6 +101,7 @@ mod storage;
 mod view;
 mod workspace;
 
+pub use copy::{GraphCopy, Paste, PastedParam};
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
 pub use nf_core::model::Access;

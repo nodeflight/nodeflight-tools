@@ -23,12 +23,13 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use nf_app::{Origin, Workspace};
+use nf_app::{Basis, GraphCopy, Origin, Workspace};
 use nf_core::compile::Wiring;
-use nf_core::model::{Name, WireReference};
+use nf_core::model::{Name, Point, WireReference};
 use nf_core::netlist::Directory;
 use support::commands;
 use support::common::large;
@@ -128,6 +129,40 @@ fn large_graph() {
             w.undo(Origin::User).expect("step exists");
         });
     }
+    let copied: Vec<String> = (0..20)
+        .map(|block| format!("sum{}_{}", block / 10 + 1, block % 10))
+        .collect();
+    let blocks = copied.iter().map(String::as_str).collect();
+    let project = w.snapshot().expect("project loads");
+    let copy = || project.copy("system.nfgraph", &blocks, &BTreeSet::new());
+    let copy = || copy().expect("blocks exist");
+    measure("copy, 20 blocks", 20, |_| drop(black_box(copy().to_text())));
+    let text = copy().to_text();
+    let paste = || {
+        let copy = GraphCopy::parse(&text).expect("text is a copy");
+        let paste = project.paste("system.nfgraph", &copy, Point { x: 0, y: 2000 });
+        paste.expect("parts are known")
+    };
+    measure("commands of a paste, 20 blocks", 20, |_| {
+        drop(black_box(paste()))
+    });
+    let paste = paste();
+    measure("apply, paste of 20 blocks", 20, |_| {
+        let basis = Basis::Complete(&paste.revisions);
+        let applied = w.apply_from(Origin::User, "Paste", &paste.commands, basis);
+        applied.expect("batch applies");
+        w.undo(Origin::User).expect("step exists");
+    });
+    let removals: Vec<_> = copied
+        .iter()
+        .map(|name| format!(r#"{{"op":"remove_block",{graph},"name":"{name}"}}"#))
+        .collect();
+    let removals = commands(&format!("[{}]", removals.join(",")));
+    measure("apply, cut of 20 blocks", 20, |_| {
+        w.apply(Origin::User, "Cut", &removals)
+            .expect("batch applies");
+        w.undo(Origin::User).expect("step exists");
+    });
     // No input that has a wire takes the integral of the value that it carries.
     let integral = r#"[{"op":"add_block","in":"system.nfgraph","name":"integral","module":"int_f","at":[0,2000],
         "arg":{"schedule":"fast"},"input":{"in":{"from":"gen0.out"}}}]"#;
