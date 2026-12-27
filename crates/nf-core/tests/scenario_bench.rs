@@ -615,6 +615,85 @@ fn an_override_takes_the_place_of_the_source() {
 }
 
 #[test]
+fn a_rate_of_the_scenario_that_makes_out_frequency_wrong_is_a_warning() {
+    let check = |top: &str, scenario: &str, expected: &[&str]| {
+        let files = files(top, "", &format!("{scenario}\nrecord b.out"));
+        let found = with_bench(&files, "s.nfscen", |bench| {
+            compiled(bench);
+            texts(&bench.warnings)
+        });
+        assert_eq!(found, expected, "{scenario}");
+    };
+    let half = "schedule fast frequency=500 override=#true";
+    check(
+        DRIVEN,
+        half,
+        &[
+            "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz",
+        ],
+    );
+    for scenario in [
+        "",
+        "schedule fast frequency=1000 override=#true",
+        "schedule fast priority=1 override=#true",
+        // The scenario replaces `divide`.
+        "schedule slow frequency=70 override=#true",
+        "schedule fast frequency=500 override=#true\nschedule slow frequency=50 override=#true",
+        "cut divide\nschedule fast frequency=500 override=#true\nschedule slow frequency=50",
+        "cut clock\nschedule fast frequency=1000",
+    ] {
+        check(DRIVEN, scenario, &[]);
+    }
+    // The project has the wrong rate itself.
+    let wrong = DRIVEN.replace("out_frequency=100", "out_frequency=200");
+    check(&wrong, half, &[]);
+    check(&wrong, "cut clock\nschedule fast frequency=500", &[]);
+    // 1000 / 3, as near as an integer can be.
+    let third = DRIVEN.replace("factor=10 out_frequency=100", "factor=3 out_frequency=333");
+    check(&third, "schedule fast frequency=1001 override=#true", &[]);
+    check(
+        &third,
+        "schedule fast frequency=2000 override=#true",
+        &[
+            "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 666.6666666666666 Hz, out_frequency is 333 Hz",
+        ],
+    );
+    // A source that is left out has its rate in the project; one that does not
+    // tell it, or a missing one, is no reason to be silent.
+    let expected = [
+        "s.nfscen:6:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz",
+    ];
+    check(DRIVEN, "cut clock\nschedule fast frequency=500", &expected);
+    let missing = DRIVEN.replace("module=sch_sim", "module=trigger");
+    let missing = missing.replace("schedule=fast frequency=1000", "p=ser s=fast");
+    check(
+        &missing,
+        "cut clock\nschedule fast frequency=500",
+        &expected,
+    );
+
+    // Each `sch_decim` behind the rate has a warning.
+    let chain = format!(
+        "schedule last priority=0\n{DRIVEN}block again module=sch_decim {{ at 0 0; arg schedule_in=slow schedule_out=last decimation_factor=2 out_frequency=50; }}\nblock c module=sum {{ at 0 0; arg s=last; }}\n"
+    );
+    check(
+        &chain,
+        half,
+        &[
+            "s.nfscen:5:15: warning: [rate warning]: again drives last at 25 Hz, out_frequency is 50 Hz",
+            "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz",
+        ],
+    );
+    check(
+        &chain,
+        "schedule slow frequency=10 override=#true",
+        &[
+            "s.nfscen:5:15: warning: [rate warning]: again drives last at 5 Hz, out_frequency is 50 Hz",
+        ],
+    );
+}
+
+#[test]
 fn errors_are_at_the_items_of_the_user() {
     let check = |top: &str, scenario: &str, expected: &[&str]| {
         let found = findings(&files(top, "", scenario), "s.nfscen");

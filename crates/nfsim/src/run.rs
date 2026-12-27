@@ -55,6 +55,7 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
         ConfigurationError::Project(diagnostics) => Failure::Files(diagnostics),
         ConfigurationError::Image(error) => Failure::Run(error.to_string()),
     })?;
+    print_diagnostics(&bench.warnings)?;
     print_diagnostics(&configuration.diagnostics)?;
 
     let scenario = loaded.scenario().content();

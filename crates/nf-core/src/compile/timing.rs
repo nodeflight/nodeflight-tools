@@ -23,6 +23,9 @@ use super::value::Constant;
 use crate::catalog::{ArgumentKind, Constant as ConstantKind, Direction, Quantity};
 use crate::diagnostic::{Diagnostic, Severity};
 
+/// Code of the warnings about rates.
+pub(super) const RATE_WARNING: &str = "rate warning";
+
 /// What the order and the rates mean for the inputs of a design.
 pub(super) struct Timing<'a, 'p> {
     design: &'a Design<'p, Argument<'p>>,
@@ -113,7 +116,7 @@ impl<'a, 'p> Timing<'a, 'p> {
                         format!("{reads} at {} from {}", shown(consumer), shown(producer));
                     if is_lower(consumer, producer) {
                         let headline = format!("{headline} without low-pass");
-                        push(Severity::Warning, "rate warning", headline);
+                        push(Severity::Warning, RATE_WARNING, headline);
                     } else {
                         push(Severity::Info, "rate info", headline);
                     }

@@ -53,10 +53,11 @@ use super::scenario::{
     ScheduleFrequency, SchedulePriority,
 };
 use super::stages::Stages;
+use super::timing::RATE_WARNING;
 use super::value::Constant;
 use super::{Resolution, order, timing};
 use crate::catalog::{ArgumentKind, Direction, Module};
-use crate::diagnostic::{self, Diagnostic};
+use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::{
     ArgumentValue, At, BlockKind, BlockOrder, Check, File, Graph, GraphReference, HierarchicalName,
     Items, Literal, LoadedProject, LoadedScenario, MAX_NAME_BYTES, Name, Named, ScheduleRole,
@@ -75,6 +76,8 @@ const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
 /// Module that drives a schedule by the runs of another one, with the argument
 /// for their number.
 const DIVIDER_MODULE: (&str, &str) = ("sch_decim", "decimation_factor");
+/// Argument of [`DIVIDER_MODULE`] with the rate of the schedule that it drives.
+const DIVIDED_RATE: &str = "out_frequency";
 /// Argument of the three modules of the simulation with their schedule.
 const SCHEDULE: &str = "schedule";
 
@@ -91,6 +94,8 @@ pub struct Bench<'s> {
     pub outputs: Vec<BenchOutput<'s>>,
     /// In the order of the graph that runs.
     pub schedules: Vec<BenchSchedule>,
+    /// Effects of the scenario that the compiler does not see, sorted.
+    pub warnings: Vec<Diagnostic>,
 }
 
 /// `sim_in` of a test bench.
@@ -203,6 +208,37 @@ fn missing_modules(loaded: &LoadedScenario) -> Vec<Diagnostic> {
         .collect()
 }
 
+/// Returns an argument of a block with a constant integer.
+fn integer(block: &FlatBlock<'_, Option<Argument<'_>>>, argument: &str) -> Option<u32> {
+    let mut given = block.given();
+    let (_, value) = given.find(|(other, _)| other.name == argument)?;
+    match value {
+        Argument::Constant(Constant::Int(value)) => u32::try_from(value).ok(),
+        _ => None,
+    }
+}
+
+/// Returns the rate in Hz that a schedule has in the project, from the blocks
+/// that are left out too; `None` when its source does not tell one.
+fn project_rate(draft: &Draft<'_>, schedule: &str) -> Option<f64> {
+    let mut divisor = 1.0;
+    let mut seen = BTreeSet::new();
+    let mut schedule = schedule;
+    while seen.insert(schedule) {
+        let mut blocks = draft.blocks.iter();
+        let source = blocks.find(|block| {
+            let mut driven = block.schedules(Direction::Out);
+            driven.any(|(_, id)| *draft.schedule(id).name.value == *schedule)
+        })?;
+        if source.module.name != DIVIDER_MODULE.0 {
+            return Some(timing::rate(source)?.number()? / divisor);
+        }
+        divisor *= f64::from(integer(source, DIVIDER_MODULE.1)?);
+        schedule = &draft.schedule(source.run_by()?).name.value;
+    }
+    None
+}
+
 /// Input of the bench, before its schedule is known.
 #[derive(Clone)]
 struct StandIn<'s> {
@@ -260,6 +296,7 @@ struct Builder<'a, 's> {
     channels: BTreeMap<&'s str, String>,
     /// One per schedule of the graph, in its order.
     schedules: Vec<BenchSchedule>,
+    warnings: Vec<Diagnostic>,
     errors: Vec<Diagnostic>,
 }
 
@@ -281,6 +318,7 @@ impl<'a, 's> Builder<'a, 's> {
             names: Names::new(own.chain(device_blocks(project))),
             channels: input_channels(&resolved.inputs),
             schedules: Vec::new(),
+            warnings: Vec::new(),
             errors: Vec::new(),
         }
     }
@@ -291,6 +329,7 @@ impl<'a, 's> Builder<'a, 's> {
         let own = read(&project, |flat| {
             self.schedules = self.clocks(&flat.draft);
             self.check_overrides(&flat.draft);
+            self.check_divided_rates(&flat.draft);
             own_inputs(&flat.draft)
         });
         self.follow_readers(&mut project, &inputs);
@@ -350,6 +389,7 @@ impl<'a, 's> Builder<'a, 's> {
                 })
                 .collect(),
             schedules: self.schedules.clone(),
+            warnings: std::mem::take(&mut self.warnings),
             project,
         }
     }
@@ -525,17 +565,9 @@ impl<'a, 's> Builder<'a, 's> {
             let Some(source) = self.sources(draft, &schedule).next() else {
                 return unknown;
             };
-            let number = |argument: &str| {
-                let mut given = source.given();
-                let (_, value) = given.find(|(other, _)| other.name == argument)?;
-                match value {
-                    Argument::Constant(Constant::Int(value)) => u32::try_from(value).ok(),
-                    _ => None,
-                }
-            };
             let is_loop = !seen.insert(schedule.clone());
             if source.module.name == SOURCE_MODULE.0 {
-                return match number(SOURCE_MODULE.1) {
+                return match integer(source, SOURCE_MODULE.1) {
                     Some(rate) => ScheduleClock { rate, factors },
                     None => unknown,
                 };
@@ -550,7 +582,7 @@ impl<'a, 's> Builder<'a, 's> {
                 self.errors.push(error);
                 return unknown;
             }
-            match (number(DIVIDER_MODULE.1), source.run_by()) {
+            match (integer(source, DIVIDER_MODULE.1), source.run_by()) {
                 (Some(factor), Some(id)) => {
                     factors.push(factor);
                     schedule = draft.schedule(id).name.value.to_string();
@@ -581,6 +613,64 @@ impl<'a, 's> Builder<'a, 's> {
                 }
             }
         }
+    }
+
+    /// Warns of each `sch_decim` whose `out_frequency` is wrong by a rate of the
+    /// scenario. The firmware takes the nominal period of the schedule from it.
+    fn check_divided_rates(&mut self, draft: &Draft<'_>) {
+        let file = self.loaded.scenario();
+        for divided in &self.resolved.schedules {
+            // Without a source of the project, the scenario drives it.
+            if divided.frequency != ScheduleFrequency::Project {
+                continue;
+            }
+            let Some(block) = self.sources(draft, divided.name).next() else {
+                continue;
+            };
+            let Some(nominal) = integer(block, DIVIDED_RATE).map(f64::from) else {
+                continue;
+            };
+            if block.module.name != DIVIDER_MODULE.0 {
+                continue;
+            }
+            let Some(span) = self.given_rate(draft, divided.name) else {
+                continue;
+            };
+            let mut schedules = self.schedules.iter();
+            let schedule = schedules.find(|schedule| *schedule.name == *divided.name);
+            let rate = schedule.map(|schedule| schedule.clock.hertz());
+            // The argument is an integer, which a rate need not be.
+            let is_nominal = |rate: f64| (rate - nominal).abs() < 1.0;
+            let project = project_rate(draft, divided.name);
+            if let Some(rate) = rate.filter(|rate| !is_nominal(*rate))
+                && project.is_none_or(is_nominal)
+            {
+                let headline = format!(
+                    "{} drives {} at {rate} Hz, {DIVIDED_RATE} is {nominal} Hz",
+                    block.name, divided.name
+                );
+                let warning = file.diagnostic(span, Severity::Warning, RATE_WARNING, headline);
+                self.warnings.push(warning);
+            }
+        }
+        diagnostic::sort(&mut self.warnings);
+    }
+
+    /// Returns the place in the scenario of the rate that a schedule follows
+    /// through any number of `sch_decim`; `None` when the project has that rate.
+    fn given_rate(&self, draft: &Draft<'_>, schedule: &str) -> Option<Option<Span>> {
+        let schedules = &self.loaded.scenario().content().schedules;
+        let mut seen = BTreeSet::new();
+        let mut schedule = schedule;
+        while seen.insert(schedule) {
+            let given = schedules.get(schedule);
+            if let Some(rate) = given.and_then(|given| given.rates.frequency()) {
+                return Some(rate.span);
+            }
+            let source = self.sources(draft, schedule).next()?;
+            schedule = &draft.schedule(source.run_by()?).name.value;
+        }
+        None
     }
 
     /// Moves each added input to the schedule of its readers: the fastest one, of
