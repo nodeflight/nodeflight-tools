@@ -51,7 +51,7 @@ use nf_core::model::{
 use nf_core::netlist::{Files, ReadError};
 use nf_kdl::Document;
 
-use crate::command::{Command, graph_reference};
+use crate::command::{Command, Setting, graph_reference};
 use crate::error::{ACCESS, BatchError, EDIT, Error, Evidence, Refusal};
 use crate::policy::{Policy, hidden};
 use crate::revision::{Basis, Revisions};
@@ -76,9 +76,18 @@ pub(crate) struct Draft<'w> {
     /// their command.
     pending: Vec<(usize, ProjectPath, Pending)>,
     command: usize,
+    reading: Reading,
     /// Files whose items the commands name, with the first command of each.
     /// Hidden files are left out. In a cell, since look-ups borrow the draft.
     addressed: RefCell<BTreeMap<String, usize>>,
+}
+
+/// When the text of a changed tree is read again.
+enum Reading {
+    EachCommand,
+    /// After several commands that change one file and do not depend on each
+    /// other, with the tree of this file once a command has changed it.
+    AfterRun(Option<(ProjectPath, Document)>),
 }
 
 /// Reference that a later command of a batch may resolve.
@@ -137,6 +146,39 @@ fn check_paths(draft: &Draft<'_>) -> Outcome {
     Ok(())
 }
 
+/// Returns the number of commands at the start of a batch that set nothing but
+/// places in one graph. None of them reads what another one writes.
+fn placements(commands: &[Command]) -> usize {
+    let target = |command: &Command| match command {
+        Command::MoveBlock { graph, .. } | Command::SetVia { graph, .. } => Some(graph.clone()),
+        Command::ChangeNote {
+            graph, text: None, ..
+        } => Some(graph.clone()),
+        Command::ChangeInport {
+            graph,
+            quantity: Setting::Keep,
+            doc: Setting::Keep,
+            index: None,
+            ..
+        }
+        | Command::ChangeOutport {
+            graph,
+            from: None,
+            doc: Setting::Keep,
+            index: None,
+            ..
+        } => Some(graph.clone()),
+        _ => None,
+    };
+    let Some(first) = commands.first().and_then(target) else {
+        return 0;
+    };
+    let same = commands
+        .iter()
+        .take_while(|command| target(command).as_ref() == Some(&first));
+    same.count()
+}
+
 /// Result of a batch.
 pub(crate) struct Edited {
     /// Files whose text differs.
@@ -160,7 +202,13 @@ pub(crate) fn apply(
     let mut draft = Draft::new(base, policy, storage, present)?;
     let start = draft.sources.clone();
     check_paths(&draft).map_err(|refusal| draft.disclosed(refusal))?;
-    for (index, command) in commands.iter().enumerate() {
+    let mut index = 0;
+    while let Some(command) = commands.get(index) {
+        let run = placements(&commands[index..]);
+        if run > 1 && draft.run_placements(index, &commands[index..index + run]) {
+            index += run;
+            continue;
+        }
         draft.command = index;
         if let Err(refusal) = draft.run(command) {
             return Err(BatchError {
@@ -168,6 +216,7 @@ pub(crate) fn apply(
                 error: draft.disclosed(refusal),
             });
         }
+        index += 1;
     }
     if let Some((index, refusal)) = draft.unresolved() {
         return Err(BatchError {
@@ -226,6 +275,7 @@ impl<'w> Draft<'w> {
             sources,
             pending: Vec::new(),
             command: 0,
+            reading: Reading::EachCommand,
             addressed: RefCell::default(),
         })
     }
@@ -268,6 +318,28 @@ impl<'w> Draft<'w> {
 
     fn is_hidden(&self, path: &str) -> bool {
         self.policy.is_hidden(path, self.storage)
+    }
+
+    /// Runs the commands that [`placements`] counts and reads the text of their
+    /// graph once, since a move of many blocks has two commands or more for
+    /// each. `first` is the index of the first one. Returns `false` and changes
+    /// nothing when one is refused; run one by one, they give the error.
+    fn run_placements(&mut self, first: usize, commands: &[Command]) -> bool {
+        self.reading = Reading::AfterRun(None);
+        let is_accepted = commands.iter().enumerate().all(|(index, command)| {
+            self.command = first + index;
+            self.run(command).is_ok()
+        });
+        let reading = std::mem::replace(&mut self.reading, Reading::EachCommand);
+        match reading {
+            Reading::AfterRun(Some((path, document))) if is_accepted => self
+                .edit(&path, |present| {
+                    *present = document;
+                    Ok(())
+                })
+                .is_ok(),
+            _ => is_accepted,
+        }
     }
 
     fn run(&mut self, command: &Command) -> Outcome {
@@ -633,6 +705,11 @@ impl<'w> Draft<'w> {
         let Some(source) = self.sources.get(path) else {
             return Err(Refusal::new(format!("Unknown file {path}")));
         };
+        if let Reading::AfterRun(changed) = &mut self.reading {
+            let (_, document) =
+                changed.get_or_insert_with(|| (path.clone(), source.document.clone()));
+            return change(document);
+        }
         self.policy.check_edit(path, self.storage)?;
         self.check_library(path)?;
         let mut document = source.document.clone();

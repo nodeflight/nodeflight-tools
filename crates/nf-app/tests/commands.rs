@@ -19,6 +19,8 @@
 mod support;
 
 use nf_app::Origin;
+use nf_app::command::{Command, Setting};
+use nf_core::model::{Graph, Point, Source};
 use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
 
 /// Applies a command and returns the changed lines per file: `-` removed, `+`
@@ -1238,4 +1240,103 @@ fn names_keep_their_meaning_in_the_text() {
             }
         }
     }
+}
+
+/// Returns commands that set the place of every item of a graph and the bends
+/// of every wire. Some wires lose their bends, and some items move twice.
+fn placements(path: &str, graph: &Graph) -> Vec<Command> {
+    let at = |index: usize| Point {
+        x: index as i32 * 37 - 50,
+        y: index as i32 * -11,
+    };
+    let mut commands = Vec::new();
+    for (index, block) in graph.blocks.iter().enumerate() {
+        let place = |at| Command::MoveBlock {
+            graph: path.to_owned(),
+            name: block.name.value.clone(),
+            at,
+        };
+        commands.push(place(at(index)));
+        for (turn, input) in block.inputs.iter().enumerate() {
+            if let Source::Wire { .. } = &input.source {
+                commands.push(Command::SetVia {
+                    graph: path.to_owned(),
+                    block: block.name.value.clone(),
+                    input: input.name.value.clone(),
+                    via: (0..(index + turn) % 3).map(at).collect(),
+                });
+            }
+        }
+        if index % 4 == 1 {
+            commands.push(place(at(index + 100)));
+        }
+    }
+    commands.extend(graph.inports.iter().map(|port| Command::ChangeInport {
+        graph: path.to_owned(),
+        name: port.name.value.clone(),
+        quantity: Setting::Keep,
+        at: Some(at(7)),
+        doc: Setting::Keep,
+        index: None,
+    }));
+    commands.extend(graph.outports.iter().map(|port| Command::ChangeOutport {
+        graph: path.to_owned(),
+        name: port.name.value.clone(),
+        from: None,
+        at: Some(at(8)),
+        doc: Setting::Keep,
+        index: None,
+    }));
+    let notes = graph.notes.iter().enumerate();
+    commands.extend(notes.map(|(note, content)| Command::ChangeNote {
+        graph: path.to_owned(),
+        note,
+        expect: content.text.clone(),
+        text: None,
+        at: Some(at(9)),
+    }));
+    commands
+}
+
+/// The commands of a batch that set places share one reading of the text.
+#[test]
+fn places_set_in_one_batch_equal_places_set_one_by_one() {
+    let mut count = 0;
+    for (name, files) in support::all() {
+        let mut together = open(&files, name);
+        let mut single = open(&files, name);
+        let project = together.loaded().expect("project loads").clone();
+        let graphs = [project.top()].into_iter();
+        for graph in graphs.chain(project.graphs().map(|(_, file)| file)) {
+            let commands = placements(graph.path(), graph.content());
+            count += commands.len();
+            let applied = together.apply(Origin::User, "Move", &commands);
+            applied.unwrap_or_else(|error| panic!("{name}: {error}"));
+            for command in commands {
+                let applied = single.apply(Origin::User, "Move", &[command]);
+                applied.unwrap_or_else(|error| panic!("{name}: {error}"));
+            }
+        }
+        assert_eq!(texts(&together), texts(&single), "{name}");
+        assert_ne!(texts(&together), texts(&open(&files, name)), "{name}");
+    }
+    assert!(count > 50, "{count} commands");
+}
+
+#[test]
+fn a_refused_place_names_its_command_and_changes_nothing() {
+    let mut w = open(&support::levels(), flat::NAME);
+    let before = texts(&w);
+    let batch = commands(
+        r#"[
+        {"op": "move_block", "in": "outer", "name": "i", "at": [1, 1]},
+        {"op": "move_block", "in": "outer", "name": "j", "at": [2, 2]},
+        {"op": "move_block", "in": "outer", "name": "none", "at": [3, 3]},
+        {"op": "move_block", "in": "outer", "name": "end", "at": [4, 4]}
+    ]"#,
+    );
+    let error = w.apply(Origin::User, "Move", &batch).expect_err("no block");
+    let expected = "[edit error]: Unknown block none, command 2";
+    assert_eq!(error.to_string(), expected);
+    assert_eq!(texts(&w), before);
 }

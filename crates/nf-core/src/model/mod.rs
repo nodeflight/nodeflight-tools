@@ -48,7 +48,7 @@ mod project;
 mod rules;
 mod variables;
 
-pub use file::{File, canonical, check, format_of};
+pub use file::{File, canonical, canonical_text, check, format_of};
 pub use graph::{
     Argument, Binding, Block, BlockKind, Graph, Inport, Input, Limits, MovedOutput, Note,
     NumericParam, Outport, Param, ParamKind, Point, Schedule, ScheduleRole, Size, Source,

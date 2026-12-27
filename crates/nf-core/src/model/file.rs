@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use nf_kdl::{LineIndex, Shown, Span};
+use nf_kdl::{Document, LineIndex, Shown, Span};
 
 use super::{Graph, Hardware, Library, Manifest, Place, Project, SourceFile, Variables, rules};
 use crate::catalog::Index;
@@ -202,10 +202,15 @@ pub fn format_of(file: &SourceFile) -> Result<Format, Vec<Diagnostic>> {
 /// `nodeflight-fw` take the layout-only form.
 pub fn canonical(file: &SourceFile, format: Format) -> Result<String, Vec<Diagnostic>> {
     let parsed = validated(file, format)?;
-    Ok(match Schema::of(format) {
-        Some(schema) => parsed.document().to_canonical(schema),
-        None => parsed.document().to_layout(),
-    })
+    Ok(canonical_text(parsed.document(), format))
+}
+
+/// Returns the text of [`canonical`] for the tree of a file without errors.
+pub fn canonical_text(document: &Document, format: Format) -> String {
+    match Schema::of(format) {
+        Some(schema) => document.to_canonical(schema),
+        None => document.to_layout(),
+    }
 }
 
 fn validated(file: &SourceFile, format: Format) -> Result<ParsedFile<'_>, Vec<Diagnostic>> {

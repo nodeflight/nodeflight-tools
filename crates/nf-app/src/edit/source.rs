@@ -20,7 +20,9 @@ use std::sync::Arc;
 
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::Format;
-use nf_core::model::{Graph, Hardware, Project, ProjectPath, SourceFile, Variables, canonical};
+use nf_core::model::{
+    Graph, Hardware, Project, ProjectPath, SourceFile, Variables, canonical, canonical_text,
+};
 use nf_kdl::Document;
 
 /// File with its tree and its typed content.
@@ -106,8 +108,7 @@ impl Source {
             name: path.to_string(),
             bytes: document.to_source().into_bytes(),
         };
-        let is_canonical = |text: String| text.as_bytes() == self.file.bytes;
-        if canonical(&self.file, kind.format()).is_ok_and(is_canonical) {
+        if canonical_text(&self.document, kind.format()).as_bytes() == self.file.bytes {
             file.bytes = canonical(&file, kind.format())?.into_bytes();
         }
         Self::parse(path, file.bytes, kind)
