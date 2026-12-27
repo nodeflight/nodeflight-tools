@@ -24,7 +24,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_core::diagnostic::Severity;
-use nf_diagram::Act;
+use nf_diagram::{ARRANGE, Act};
 use nf_watch::Status;
 
 use crate::command::{Action, Request, Situation, ViewCommand};
@@ -33,8 +33,6 @@ use crate::document::{Access, Document};
 
 /// Accessible name of the menu button.
 pub const MENU: &str = "Menu";
-/// Accessible name of the part of the menu that places items.
-pub const ARRANGE: &str = "Arrange";
 /// Height of an icon in the button bar.
 const ICON: f32 = 18.0;
 
@@ -107,7 +105,7 @@ fn button(ui: &mut Ui, action: Action, situation: &Situation, requests: &mut Vec
 fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
     ui.set_min_width(220.0);
     let is_arrangement =
-        |action: &Action| matches!(action, Action::Act(Act::Align(_) | Act::Distribute(_)));
+        |action: &Action| matches!(action, Action::Act(act) if act.is_arrangement());
     for action in Action::ALL.into_iter().filter(|a| !is_arrangement(a)) {
         if matches!(
             action,

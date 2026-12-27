@@ -27,6 +27,9 @@ use nf_core::model::{HierarchicalName, Name};
 use crate::edit::{self, Edit, Refusal};
 use crate::picture::{ItemId, Picture};
 
+/// Line of a menu that has the actions on the places of items.
+pub const ARRANGE: &str = "Arrange";
+
 /// Action on the selected items. [`Act::Paste`] is about those of the clipboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -74,6 +77,12 @@ impl Act {
             Self::Distribute(Axis::Y) => "Distribute down",
             Self::Subsystem => "Create subsystem",
         }
+    }
+
+    /// Returns whether the action only moves items. Menus have these behind one line,
+    /// [`ARRANGE`].
+    pub fn is_arrangement(self) -> bool {
+        matches!(self, Self::Align(_) | Self::Distribute(_))
     }
 
     /// Returns the letter of the key, which goes with the command key.

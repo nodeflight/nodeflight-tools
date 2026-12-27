@@ -27,9 +27,9 @@ use egui_flowgraph::geom::{Hit, Point};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, Viewport};
 use nf_app::Revisions;
 
-use crate::act::{Act, Copied, Pasted, Subsystem};
+use crate::act::{ARRANGE, Act, Copied, Pasted, Subsystem};
 use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
-use crate::menu::{self, Choice, Entry};
+use crate::menu::{self, Choice, Entry, Line};
 use crate::paint;
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
@@ -82,9 +82,9 @@ enum Overlay {
     None,
     Menu {
         at: Point,
-        /// Picture that the menu was opened in. Its entries belong to it.
+        /// Picture that the menu was opened in. Its lines belong to it.
         picture: Arc<Picture>,
-        entries: Vec<Entry>,
+        lines: Vec<Line>,
     },
     Rename(Rename),
     /// Reason why an action had no effect.
@@ -481,7 +481,7 @@ impl Canvas {
                 self.overlay = Overlay::Menu {
                     at: position,
                     picture: picture.clone(),
-                    entries: menu::entries(picture, target.as_ref(), &self.state.selection),
+                    lines: menu::lines(picture, target.as_ref(), &self.state.selection),
                 };
             }
             _ => {}
@@ -520,26 +520,18 @@ impl Canvas {
     ) {
         match std::mem::take(&mut self.overlay) {
             Overlay::None => {}
-            Overlay::Menu {
-                at,
-                picture,
-                entries,
-            } => {
+            Overlay::Menu { at, picture, lines } => {
                 let mut is_open = true;
                 let mut chosen = None;
                 popup(ui, canvas, "menu", transform.to_screen(at))
                     .kind(PopupKind::Menu)
                     .open_bool(&mut is_open)
                     .layout(Layout::top_down_justified(Align::Min))
-                    .show(|ui| chosen = show_menu(ui, &entries));
+                    .show(|ui| chosen = show_menu(ui, &lines));
                 if let Some(choice) = chosen {
                     self.choose(ui.ctx(), &picture, mode, choice, at, events);
                 } else if is_open {
-                    self.overlay = Overlay::Menu {
-                        at,
-                        picture,
-                        entries,
-                    };
+                    self.overlay = Overlay::Menu { at, picture, lines };
                 }
             }
             Overlay::Rename(mut rename) => {
@@ -665,28 +657,45 @@ fn popup<'a>(ui: &Ui, canvas: &Response, name: &str, at: Pos2) -> Popup<'a> {
     )
 }
 
-fn show_menu(ui: &mut Ui, entries: &[Entry]) -> Option<Choice> {
-    let mut chosen = None;
+fn show_menu(ui: &mut Ui, lines: &[Line]) -> Option<Choice> {
     ui.set_width(200.0);
-    for entry in entries {
-        let is_present = matches!(
-            entry.choice,
-            Choice::Side {
-                is_present: true,
-                ..
+    let mut chosen = None;
+    for line in lines {
+        let of_line = match line {
+            Line::Entry(entry) => show_entry(ui, entry),
+            Line::Arrange(entries) => {
+                let shown = ui.menu_button(ARRANGE, |ui| {
+                    ui.set_width(200.0);
+                    let mut chosen = None;
+                    for entry in entries {
+                        chosen = chosen.or(show_entry(ui, entry));
+                    }
+                    chosen
+                });
+                shown.inner.flatten()
             }
-        );
-        let mut button = Button::selectable(is_present, &entry.label);
-        if let Some(key) = &entry.key {
-            button = button.shortcut_text(key);
-        }
-        let button = ui.add(button);
-        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &entry.label));
-        if button.clicked() {
-            chosen = Some(entry.choice.clone());
-        }
+        };
+        chosen = chosen.or(of_line);
     }
     chosen
+}
+
+/// Shows the button of an entry. Returns the choice when it is clicked.
+fn show_entry(ui: &mut Ui, entry: &Entry) -> Option<Choice> {
+    let is_present = matches!(
+        entry.choice,
+        Choice::Side {
+            is_present: true,
+            ..
+        }
+    );
+    let mut button = Button::selectable(is_present, &entry.label);
+    if let Some(key) = &entry.key {
+        button = button.shortcut_text(key);
+    }
+    let button = ui.add(button);
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &entry.label));
+    button.clicked().then(|| entry.choice.clone())
 }
 
 /// Shows the text of a message. Returns whether the user takes it away.

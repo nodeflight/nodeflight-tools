@@ -62,7 +62,8 @@ dark there.
 | Turn the selected blocks | `R` rotates, `F` flips |
 | Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` |
 | Duplicate the selection | `Ctrl+D` |
-| Align, distribute, create a subsystem | Context menu, or the menu of the window |
+| Create a subsystem | Context menu, or the menu of the window |
+| Align, distribute | `Arrange` in the context menu, or in the menu of the window |
 | Connect | Drag from one port to another |
 | Move an end of a wire | Drag of the end to another port |
 | Disconnect | Drag of the end to an empty place |

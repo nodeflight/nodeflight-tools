@@ -24,7 +24,15 @@ use crate::act::Act;
 use crate::edit::{Action, shown, shown_end};
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
-/// Line of a context menu.
+/// Part of a context menu.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Line {
+    Entry(Entry),
+    /// Alignment and distribution, behind one line.
+    Arrange(Vec<Entry>),
+}
+
+/// Line of a context menu that does something.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Entry {
     pub(crate) label: String,
@@ -61,12 +69,12 @@ pub(crate) enum Choice {
 }
 
 /// Returns the entries for what is under the pointer. The widget has selected it.
-pub(crate) fn entries(
+pub(crate) fn lines(
     picture: &Picture,
     target: Option<&Hit<ItemId, PortId, WireId>>,
     selection: &Selection<ItemId, WireId>,
-) -> Vec<Entry> {
-    match target {
+) -> Vec<Line> {
+    let entries = match target {
         None => vec![
             entry("Add block from catalog", None, Choice::Catalog),
             entry("Add note", None, Choice::Note),
@@ -74,11 +82,12 @@ pub(crate) fn entries(
             entry("Fit graph", Some("Home"), Choice::Fit),
         ],
         Some(Hit::Block(id) | Hit::ResizeCorner { block: id, .. }) => {
-            of_item(picture, id, selection)
+            return of_item(picture, id, selection);
         }
         Some(Hit::Wire { wire, .. }) => of_wire(picture, wire),
         Some(Hit::Port(port)) => of_port(picture, port),
-    }
+    };
+    entries.into_iter().map(Line::Entry).collect()
 }
 
 fn entry(label: impl Into<String>, key: Option<&'static str>, choice: Choice) -> Entry {
@@ -89,7 +98,7 @@ fn entry(label: impl Into<String>, key: Option<&'static str>, choice: Choice) ->
     }
 }
 
-fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>) -> Vec<Entry> {
+fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>) -> Vec<Line> {
     let act = |label: &str, key, verb: Verb| {
         let action = verb.event(picture, selection)?;
         Some(entry(label, Some(key), Choice::Do(action)))
@@ -118,14 +127,20 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
     items.sort_unstable();
     let acts = Act::ALL.into_iter().filter(|act| *act != Act::Paste);
     let acts = acts.filter(|act| act.missing(&items).is_none());
-    entries.extend(acts.map(|act| of_items(act, &items)));
+    let (arrange, acts): (Vec<Act>, Vec<Act>) = acts.partition(|act| act.is_arrangement());
+    entries.extend(acts.into_iter().map(|act| of_items(act, &items)));
+    let mut lines: Vec<Line> = entries.into_iter().map(Line::Entry).collect();
+    if !arrange.is_empty() {
+        let arrange = arrange.into_iter().map(|act| of_items(act, &items));
+        lines.push(Line::Arrange(arrange.collect()));
+    }
     let count = selection.blocks().len() + selection.wires().len();
     let label = match count {
         0 | 1 => format!("Delete {}", shown(std::slice::from_ref(id))),
         count => format!("Delete {count} items"),
     };
-    entries.extend(act(&label, "Delete", Verb::Delete));
-    entries
+    lines.extend(act(&label, "Delete", Verb::Delete).map(Line::Entry));
+    lines
 }
 
 fn of_items(act: Act, items: &[ItemId]) -> Entry {

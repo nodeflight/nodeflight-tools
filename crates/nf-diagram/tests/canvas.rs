@@ -26,7 +26,7 @@ use egui_flowgraph::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use nf_diagram::{Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture};
+use nf_diagram::{ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture};
 use support::{Memory, draw, open, text};
 
 const TEXT: &str = r#"schedule a priority=1
@@ -790,9 +790,13 @@ fn a_menu_arranges_the_selection_and_offers_a_subsystem() {
     test.0.run();
     assert_eq!(test.selected().len(), 2);
     let entries = test.menu(test.center("i"));
-    assert!(entries.contains(&"Align left".to_owned()));
-    assert!(!entries.contains(&"Distribute across".to_owned()));
+    assert!(!entries.contains(&"Align left".to_owned()));
+    test.0.get_by_label_contains(ARRANGE).click();
+    test.0.run();
+    assert!(test.0.query_by_label("Align left").is_some());
+    assert!(test.0.query_by_label("Distribute across").is_none());
     test.choose("Align bottom");
+    assert!(test.0.query_by_label_contains(ARRANGE).is_none());
     assert_eq!(test.labels(), ["Align bottom of 2 items"]);
     test.menu(test.center("i"));
     test.choose("Create subsystem");
