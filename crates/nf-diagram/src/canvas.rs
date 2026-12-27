@@ -25,6 +25,7 @@ use egui_flowgraph::egui::{
 };
 use egui_flowgraph::geom::{Hit, Point};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, Viewport};
+use nf_app::Revisions;
 
 use crate::edit::{self, Action, Addition, Edit, Translated};
 use crate::menu::{self, Choice, Entry};
@@ -32,7 +33,7 @@ use crate::paint;
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
 /// Distance of the grid. Positions that `nf-layout` computes are multiples of it.
-const GRID: f32 = 10.0;
+pub(crate) const GRID: f32 = 10.0;
 
 /// Accessible name of the button that takes a message away.
 pub const DISMISS: &str = "Dismiss";
@@ -54,6 +55,8 @@ pub struct Canvas {
     overlay: Overlay,
     /// Item of the last edit, which the next picture has when the edit applies.
     awaited: Option<ItemId>,
+    /// Files after an edit of the user that another part of the window has made.
+    own: Option<Revisions>,
 }
 
 /// What is open over the graph.
@@ -168,6 +171,22 @@ impl Canvas {
         items
     }
 
+    /// Returns the selected wires, sorted.
+    pub fn selected_wires(&self) -> Vec<&WireId> {
+        let mut wires: Vec<_> = self.state.selection.wires().collect();
+        wires.sort_unstable_by_key(|wire| (&wire.block, &wire.port));
+        wires
+    }
+
+    /// Takes note of an edit that the user has made beside the canvas, whose result
+    /// `picture` shows. Its item becomes the selection. A press on the canvas can end
+    /// the entry of a text there, and the drag that begins with it goes on when the
+    /// drawing stays.
+    pub fn applied(&mut self, edit: &Edit, picture: &Picture) {
+        self.awaited = edit.select.clone();
+        self.own = Some(picture.revisions().clone());
+    }
+
     /// Shows why an action had no effect, at a place of the graph.
     pub fn report(&mut self, text: impl ToString, at: Point) {
         let text = text.to_string();
@@ -205,11 +224,13 @@ impl Canvas {
 
     /// Adapts the state to a picture.
     fn follow(&mut self, picture: &Arc<Picture>) {
-        let awaited = self.awaited.take();
+        let own = self.own.take();
         let last = self.shown.replace(picture.clone());
         let Some(last) = last.filter(|last| !Arc::ptr_eq(last, picture)) else {
             return;
         };
+        // An addition of a panel can wait here for a frame until its result is there.
+        let awaited = self.awaited.take();
         if last.has_same_items(picture) {
             return;
         }
@@ -227,7 +248,8 @@ impl Canvas {
             Some(item) => Selection::new([item], []),
             None => Selection::new(blocks, wires),
         };
-        if self.is_pressed {
+        let is_own = own.is_some_and(|own| own == *picture.revisions());
+        if self.is_pressed && !(is_own && last.has_same_drawing(picture)) {
             // The drag is private to the state, so a new state is the way to end it.
             let mut state = State::default();
             state.viewport = self.state.viewport;
@@ -356,7 +378,7 @@ impl Canvas {
                             ..
                         } = &rename;
                         let at = transform.to_canvas(rect.left_bottom());
-                        let edit = edit::rename(picture, item, text);
+                        let edit = picture.rename(item, text);
                         events.extend(self.answer(edit, at));
                     }
                 }
@@ -391,6 +413,10 @@ impl Canvas {
             Choice::Rename(item) => return self.open_rename(picture, mode, item, at, events),
             Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
             Choice::Fit => return self.fit(),
+            Choice::Note if mode == Mode::ReadOnly => {
+                return events.push(CanvasEvent::Refused { at });
+            }
+            Choice::Note => picture.add_note(Some(at)),
             Choice::Catalog => return events.push(CanvasEvent::OpenCatalog),
             Choice::DefaultSize(_) | Choice::Side { .. } if mode == Mode::ReadOnly => {
                 return events.push(CanvasEvent::Refused { at });

@@ -23,12 +23,15 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use egui_flowgraph::Event;
-use egui_flowgraph::geom::{self, DEFAULT_STUB, Point, Rect, RouteChange, Scene, Vec2};
+use egui_flowgraph::geom::{
+    self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
+};
 use nf_app::command::{Command, NewBlockKind, Setting};
 use nf_app::{Part, Revisions};
 use nf_core::Shown;
 use nf_core::model::{self, Name, Orientation, Side, Size, WireReference};
 
+use crate::canvas::GRID;
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
 /// Action of the user on the widget.
@@ -48,7 +51,7 @@ pub struct Edit {
 
 /// Reason why an action has no commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     /// The file has no outport without a source.
     OutportSource(String),
     /// The file has no bends for the wire of an outport.
@@ -84,7 +87,7 @@ impl fmt::Display for Refusal {
 }
 
 /// Result of a translation; `None` for an action that changes nothing.
-pub(crate) type Translated = Result<Option<Edit>, Refusal>;
+pub type Translated = Result<Option<Edit>, Refusal>;
 
 /// Returns whether an action changes the graph.
 pub(crate) fn is_change(action: &Action) -> bool {
@@ -145,9 +148,48 @@ pub(crate) fn translate(picture: &Picture, action: &Action) -> Translated {
     }
 }
 
-/// Gives an item another name, or a note another text.
-pub(crate) fn rename(picture: &Picture, item: &ItemId, to: &str) -> Translated {
-    Writer(picture).rename(item, to)
+/// Edits that a form beside the canvas makes.
+impl Picture {
+    /// Returns commands for the graph as an edit of what the picture shows. For
+    /// commands that leave the ports of the blocks where they are.
+    pub fn edit(&self, label: impl Into<String>, commands: Vec<Command>) -> Edit {
+        Writer(self).edit(label.into(), commands)
+    }
+
+    /// Gives an item another name, or a note another text.
+    pub fn rename(&self, item: &ItemId, to: &str) -> Translated {
+        Writer(self).rename(item, to)
+    }
+
+    /// Lets an input read a param of the graph in place of its present source, or
+    /// takes the source away.
+    pub fn bind_input(&self, block: &str, input: &str, param: Option<&str>) -> Option<Edit> {
+        Writer(self).bind_input(block, input, param)
+    }
+
+    /// Adds an inport at a free place, with a free name.
+    pub fn add_inport(&self) -> Option<Edit> {
+        Writer(self).add_inport()
+    }
+
+    /// Adds an outport with the source `from` at a free place, with a free name.
+    pub fn add_outport(&self, from: WireReference) -> Option<Edit> {
+        Writer(self).add_outport(from)
+    }
+
+    /// Adds a note at the nearest free place to `near`, or below the graph.
+    pub fn add_note(&self, near: Option<Point>) -> Option<Edit> {
+        Writer(self).add_note(near)
+    }
+}
+
+/// Returns `base` or a numbered form of it that is not in use.
+pub fn free_name(base: &str, is_used: impl Fn(&str) -> bool) -> Option<Name> {
+    let numbered = (2..).map(|number| format!("{base}_{number}"));
+    let mut names = std::iter::once(base.to_owned()).chain(numbered);
+    names
+        .find(|name| !is_used(name))
+        .and_then(|name| Name::new(&name))
 }
 
 /// Gives a block the size of its ports.
@@ -222,6 +264,17 @@ impl Addition {
 
 /// Distance of a new block from the others, for the wires between them.
 const CLEARANCE: f32 = 20.0;
+/// Distance of a new port or note from the items beside it.
+const BESIDE: f32 = 100.0;
+/// Text of a new note.
+const NEW_NOTE: &str = "Note";
+
+/// Returns the place for a port after the last one of its kind.
+fn below(last: model::Point) -> Point {
+    // Positions in diagrams are far below the limit of exact integers.
+    #[allow(clippy::cast_precision_loss)]
+    Point::new(last.x as f32, last.y as f32 + 60.0)
+}
 
 /// Step of the orientation of a block.
 #[derive(Clone, Copy)]
@@ -623,6 +676,132 @@ impl Writer<'_> {
         Some(self.with_routes(edit, &BTreeSet::from([name])))
     }
 
+    fn bind_input(&self, name: &str, port: &str, param: Option<&str>) -> Option<Edit> {
+        let (graph, block, input) = (self.graph(), Name::new(name)?, Name::new(port)?);
+        let (label, command) = match param {
+            Some(param) => {
+                let param = Name::new(param)?;
+                let label = format!("Bind {name}.{port} to {param}");
+                let command = Command::BindInput {
+                    graph,
+                    block,
+                    input,
+                    param,
+                };
+                (label, command)
+            }
+            None => {
+                let command = Command::Disconnect {
+                    graph,
+                    block,
+                    input,
+                };
+                (format!("Disconnect {name}.{port}"), command)
+            }
+        };
+        // A bound input has no port, so the others move.
+        let edit = self.edit(label, vec![command]);
+        Some(self.with_routes(edit, &BTreeSet::from([name])))
+    }
+
+    /// Returns the smallest rectangle with every item; `None` for an empty graph.
+    fn extent(&self) -> Option<Rect> {
+        let rects = self.0.rects();
+        rects.reduce(|all, rect| all.union(&rect))
+    }
+
+    /// Returns the edit that `make` gives for a free place near `near`. The item
+    /// `id` has the same size at every place.
+    fn placed(
+        &self,
+        label: String,
+        id: ItemId,
+        near: Point,
+        make: impl Fn(model::Point) -> Command,
+    ) -> Option<Edit> {
+        let snapped = |place: f32| (place / GRID).round() * GRID;
+        let start = whole(Point::new(snapped(near.x), snapped(near.y)));
+        let (project, path) = (self.0.project(), self.0.path());
+        let command = make(start);
+        // Commands that do not apply have an error of their own.
+        let graph = project.preview(path, std::slice::from_ref(&command));
+        let diagram = graph
+            .as_ref()
+            .and_then(|graph| project.diagram_of(path, graph));
+        let rect = diagram.and_then(|diagram| {
+            let mut blocks = diagram.blocks();
+            let block = blocks.find(|block| ItemId::from(block.id) == id)?;
+            Some(block.rect)
+        });
+        let command = match rect {
+            Some(rect) => {
+                let scene = Scene::new(self.0);
+                let offset = scene.free_offset(&[rect], rect.center(), CLEARANCE, Some(GRID));
+                let offset = whole(Point::new(offset.x, offset.y));
+                make(model::Point {
+                    x: start.x.saturating_add(offset.x),
+                    y: start.y.saturating_add(offset.y),
+                })
+            }
+            None => command,
+        };
+        let edit = self.edit(label, vec![command]);
+        let select = Some(id);
+        Some(Edit { select, ..edit })
+    }
+
+    fn add_inport(&self) -> Option<Edit> {
+        let inports = &self.0.graph()?.inports;
+        let name = free_name("in", |name| inports.get(name).is_some())?;
+        let near = match (inports.as_slice().last(), self.extent()) {
+            (Some(last), _) => below(last.position),
+            (None, Some(extent)) => Point::new(extent.min().x - BESIDE, extent.min().y),
+            (None, None) => Point::new(0.0, 0.0),
+        };
+        let id = ItemId::Inport(name.as_str().into());
+        self.placed(format!("Add {name}"), id, near, |at| Command::AddInport {
+            graph: self.graph(),
+            name: name.clone(),
+            quantity: None,
+            at,
+            doc: None,
+            index: None,
+        })
+    }
+
+    fn add_outport(&self, from: WireReference) -> Option<Edit> {
+        let outports = &self.0.graph()?.outports;
+        let name = free_name("out", |name| outports.get(name).is_some())?;
+        let near = match (outports.as_slice().last(), self.extent()) {
+            (Some(last), _) => below(last.position),
+            (None, Some(extent)) => Point::new(extent.max().x + BESIDE, extent.min().y),
+            (None, None) => Point::new(0.0, 0.0),
+        };
+        let id = ItemId::Outport(name.as_str().into());
+        self.placed(format!("Add {name}"), id, near, |at| Command::AddOutport {
+            graph: self.graph(),
+            name: name.clone(),
+            from: from.clone(),
+            at,
+            doc: None,
+            index: None,
+        })
+    }
+
+    fn add_note(&self, near: Option<Point>) -> Option<Edit> {
+        let id = ItemId::Note(self.0.graph()?.notes.len());
+        let near = near.unwrap_or_else(|| match self.extent() {
+            Some(extent) => Point::new(extent.min().x, extent.max().y + BESIDE),
+            None => Point::new(0.0, 0.0),
+        });
+        self.placed("Add note".to_owned(), id, near, |at| Command::AddNote {
+            graph: self.graph(),
+            text: NEW_NOTE.to_owned(),
+            at,
+            index: None,
+        })
+    }
+
     fn rename(&self, item: &ItemId, to: &str) -> Translated {
         let graph = self.graph();
         let new = || Name::new(to).ok_or_else(|| Refusal::Name(to.to_owned()));
@@ -722,7 +901,7 @@ fn outport(wire: &WireId) -> Option<&str> {
 }
 
 /// Returns the start of a wire as the file names it.
-fn reference(source: &WireId) -> Option<WireReference> {
+pub(crate) fn reference(source: &WireId) -> Option<WireReference> {
     match (&source.block, &source.port) {
         (ItemId::Inport(name), _) => Some(WireReference::Inport(Name::new(name)?)),
         (ItemId::Block(block), PortId::Output(output)) => Some(WireReference::Output {

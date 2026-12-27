@@ -240,6 +240,59 @@ block b module=wait {
     assert_eq!(edit.commands.len(), 2, "{:?}", edit.commands);
 }
 
+/// The ports of the other inputs move when a bound input gives its port up, and
+/// their obsolete bends go in the same step.
+#[test]
+fn an_input_is_bound_to_a_param_and_released() {
+    let text = format!("param p type=float quantity=\"1\" default=1.0\n{TEXT}");
+    let mut workspace = open(&text);
+    let picture = draw(&workspace);
+    let bind = picture.bind_input("b", "k", Some("p")).expect("names fit");
+    assert_eq!(bind.label, "Bind b.k to p");
+    let lines = apply(&mut workspace, &bind).expect("edit applies");
+    assert!(lines.contains(&"-input k from=\"u\" side=bottom".to_owned()));
+    assert!(lines.contains(&"+input k param=p".to_owned()), "{lines:?}");
+    let picture = draw(&workspace);
+    let release = picture.bind_input("b", "k", None).expect("names fit");
+    let lines = apply(&mut workspace, &release).expect("edit applies");
+    assert_eq!(lines, ["-input k param=p"]);
+}
+
+#[test]
+fn a_new_port_and_a_new_note_have_a_free_place_and_name() {
+    let overlaps = |edit: Edit| {
+        let mut workspace = open(TEXT);
+        apply(&mut workspace, &edit).expect("edit applies");
+        let picture = draw(&workspace);
+        let new = edit.select.expect("item is selected");
+        let rect = picture.block(&new).expect("item exists").rect;
+        let others = picture.blocks_by_id.iter().filter(|(id, _)| **id != new);
+        let others: Vec<Rect> = others.map(|(_, i)| picture.blocks[*i].rect).collect();
+        let is_over = |other: &Rect| {
+            let (min, max) = (rect.min(), rect.max());
+            min.x < other.max().x
+                && other.min().x < max.x
+                && min.y < other.max().y
+                && other.min().y < max.y
+        };
+        (new, others.iter().any(is_over))
+    };
+    let picture = draw(&open(TEXT));
+    let edit = picture.add_inport().expect("place exists");
+    assert_eq!(overlaps(edit), (ItemId::Inport("in".into()), false));
+    let source = reference(&output("a", "out")).expect("output has a name");
+    let edit = picture.add_outport(source).expect("place exists");
+    assert_eq!(overlaps(edit), (ItemId::Outport("out".into()), false));
+    let edit = picture.add_note(None).expect("place exists");
+    assert_eq!(overlaps(edit), (ItemId::Note(2), false));
+    // The place of the pointer is that of a block.
+    let edit = picture.add_note(Some(Point::new(320.0, 0.0)));
+    let edit = edit.expect("place exists");
+    assert_eq!(overlaps(edit), (ItemId::Note(2), false));
+    let starts: Vec<String> = picture.starts().map(|start| start.to_string()).collect();
+    assert_eq!(starts, ["u", "a.out", "b.out"]);
+}
+
 #[test]
 fn a_deleted_item_takes_its_wires_along() {
     let delete = |blocks: &[ItemId], wires: &[WireId]| Event::Delete {
@@ -399,7 +452,7 @@ fn a_block_gets_its_default_size() {
 
 #[test]
 fn a_rename_follows_every_reference() {
-    let rename_to = |item: ItemId, to: &str| edited(|picture| rename(picture, &item, to));
+    let rename_to = |item: ItemId, to: &str| edited(|picture| picture.rename(&item, to));
     check(
         rename_to(block("a"), "first"),
         "Rename a to first",
@@ -421,9 +474,11 @@ fn a_rename_follows_every_reference() {
     );
     let picture = draw(&open(TEXT));
     for (item, name) in [(block("a"), "a"), (ItemId::Note(0), "One")] {
-        assert_eq!(rename(&picture, &item, name), Ok(None));
+        assert_eq!(picture.rename(&item, name), Ok(None));
     }
-    let refusal = rename(&picture, &block("a"), "1 x").expect_err("name is invalid");
+    let refusal = picture
+        .rename(&block("a"), "1 x")
+        .expect_err("name is invalid");
     assert!(
         refusal
             .to_string()
@@ -431,7 +486,9 @@ fn a_rename_follows_every_reference() {
     );
     // The project knows which names are taken.
     let mut workspace = open(TEXT);
-    let edit = rename(&draw(&workspace), &block("a"), "b").expect("name is valid");
+    let edit = draw(&workspace)
+        .rename(&block("a"), "b")
+        .expect("name is valid");
     apply(&mut workspace, &edit.expect("name differs")).expect_err("name is taken");
 }
 
@@ -491,12 +548,12 @@ fn an_edit_of_an_outdated_picture_does_not_apply() {
                 wires,
             },
         ),
-        rename(&picture, &ItemId::Note(1), "Other"),
+        picture.rename(&ItemId::Note(1), "Other"),
         Ok(set_side(&picture, &input("b", "in"), Side::Top)),
         Ok(default_size(&picture, "b")),
         part.map(|(edit, _)| Some(edit)),
     ];
-    let change = rename(&picture, &ItemId::Note(0), "First");
+    let change = picture.rename(&ItemId::Note(0), "First");
     let change = change.expect("text is valid").expect("text differs");
     apply(&mut workspace, &change).expect("edit applies");
     let present = support::text(&workspace);

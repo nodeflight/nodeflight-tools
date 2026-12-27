@@ -24,11 +24,13 @@ use egui_flowgraph::geom::{
     Vec2, WireOf,
 };
 use nf_app::{Revisions, Snapshot};
-use nf_core::model::{self, Graph};
+use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
     Annotations, Connections, GraphDiagram, LegendEntry, Mark, NodeId, Outline, PlacedMark,
     ScheduleStyle, Text, place_marks,
 };
+
+use crate::edit::reference;
 
 /// Item of a graph that has a place.
 ///
@@ -92,10 +94,10 @@ pub struct Picture {
     /// Check of new wires, computed for the first drag of a wire.
     connections: OnceLock<Option<Connections>>,
     /// In drawing order.
-    blocks: Vec<Block>,
+    pub(crate) blocks: Vec<Block>,
     wires: Vec<Wire>,
     legend: Vec<LegendEntry>,
-    blocks_by_id: HashMap<ItemId, usize>,
+    pub(crate) blocks_by_id: HashMap<ItemId, usize>,
     wires_by_id: HashMap<WireId, usize>,
 }
 
@@ -228,7 +230,7 @@ impl Picture {
     }
 
     /// Returns the content of the graph.
-    pub(crate) fn graph(&self) -> Option<&Graph> {
+    pub fn graph(&self) -> Option<&Graph> {
         self.project.graph(&self.path).map(|(_, graph)| graph)
     }
 
@@ -243,6 +245,34 @@ impl Picture {
         self.wires.iter().map(|wire| (&wire.id, &wire.source))
     }
 
+    /// Returns the start of the wire that feeds a port.
+    pub fn source(&self, target: &WireId) -> Option<&WireId> {
+        self.wire(target).map(|(source, _)| source)
+    }
+
+    /// Returns the quantity of a wire, as the graph format writes it.
+    pub fn quantity(&self, wire: &WireId) -> Option<&str> {
+        let wire = &self.wires[*self.wires_by_id.get(wire)?];
+        wire.quantity.as_deref()
+    }
+
+    /// Returns what a wire of the graph can start at, in the order of the items.
+    pub fn starts(&self) -> impl Iterator<Item = WireReference> {
+        self.blocks.iter().flat_map(|block| {
+            let ports = block.ports.iter();
+            ports.filter_map(|port| reference(&Endpoint::new(block.id.clone(), port.id.clone())))
+        })
+    }
+
+    /// Returns whether the graph has an item.
+    pub fn has(&self, id: &ItemId) -> bool {
+        self.blocks_by_id.contains_key(id)
+    }
+
+    pub(crate) fn rects(&self) -> impl Iterator<Item = Rect> {
+        self.blocks.iter().map(|block| block.rect)
+    }
+
     pub(crate) fn block(&self, id: &ItemId) -> Option<&Block> {
         self.blocks.get(*self.blocks_by_id.get(id)?)
     }
@@ -251,7 +281,8 @@ impl Picture {
         &self.legend
     }
 
-    pub(crate) fn marks(&self, wire: &WireId) -> &[Mark] {
+    /// Returns the marks of a wire, sorted by kind.
+    pub fn marks(&self, wire: &WireId) -> &[Mark] {
         let wire = self.wires_by_id.get(wire).map(|index| &self.wires[*index]);
         wire.map_or(&[], |wire| &wire.marks)
     }
@@ -264,7 +295,13 @@ impl Picture {
     /// Returns whether both pictures show the same files with the same items at the
     /// same places. The values of the compiler can differ.
     pub(crate) fn has_same_items(&self, other: &Self) -> bool {
-        if self.path != other.path || self.revisions != other.revisions {
+        self.revisions == other.revisions && self.has_same_drawing(other)
+    }
+
+    /// Returns whether both pictures have the same items at the same places. The
+    /// files can differ in what the drawing does not show.
+    pub(crate) fn has_same_drawing(&self, other: &Self) -> bool {
+        if self.path != other.path {
             return false;
         }
         // A catalog has no revision here, and gives the ports of the modules.

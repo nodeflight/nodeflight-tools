@@ -369,7 +369,9 @@ fn a_menu_offers_what_its_target_can_do() {
     for (position, mut expected) in [
         (
             empty,
-            vec!["Add block from catalog".to_owned(), "Fit graph".to_owned()],
+            ["Add block from catalog", "Add note", "Fit graph"]
+                .map(str::to_owned)
+                .to_vec(),
         ),
         (test.center("e"), of_block.map(str::to_owned).to_vec()),
         (test.center("w: t"), of_port),

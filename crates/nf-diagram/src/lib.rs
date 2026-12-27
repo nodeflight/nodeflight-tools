@@ -42,5 +42,5 @@ mod picture;
 pub use egui_flowgraph::geom::Point;
 
 pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
-pub use edit::{Addition, Edit};
+pub use edit::{Addition, Edit, Refusal, Translated, free_name};
 pub use picture::{ItemId, Picture, PortId, WireId};

@@ -51,6 +51,8 @@ pub(crate) enum Choice {
     /// Shows the graph of an instance.
     Open(String),
     Fit,
+    /// Adds a note at the place of the menu.
+    Note,
     /// Shows the list of modules and graphs.
     Catalog,
 }
@@ -64,6 +66,7 @@ pub(crate) fn entries(
     match target {
         None => vec![
             entry("Add block from catalog", None, Choice::Catalog),
+            entry("Add note", None, Choice::Note),
             entry("Fit graph", Some("Home"), Choice::Fit),
         ],
         Some(Hit::Block(id) | Hit::ResizeCorner { block: id, .. }) => {
