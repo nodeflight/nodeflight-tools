@@ -1,0 +1,571 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//! Sessions with the real `nfmcp`.
+
+mod client;
+
+use std::fs;
+use std::process::{Command, Stdio};
+
+use client::{Client, GRAPH, NAME, Project};
+use nf_core::digest::Digest;
+use serde_json::{Value, json};
+
+const EDIT: &str = "ai default=edit";
+
+/// Tools with a call that has an answer on `bench-lib`, without those that
+/// change the project.
+fn readers() -> Vec<(&'static str, Value)> {
+    vec![
+        ("get_project", json!({})),
+        ("get_graph", json!({"graph": "wave/lowpass1"})),
+        ("get_block", json!({"graph": GRAPH, "block": "lp"})),
+        ("get_params", json!({})),
+        ("get_peripherals", json!({})),
+        ("get_catalog", json!({})),
+        ("get_module", json!({"module": "sub_f"})),
+        ("get_chip", json!({"instance": "spi1"})),
+        ("get_diagnostics", json!({})),
+        ("get_steps", json!({})),
+        ("read_file", json!({"path": GRAPH})),
+        ("render_graph", json!({})),
+        ("check_build", json!({})),
+        ("get_command_schema", json!({"op": ["connect"]})),
+        ("preview_commands", json!({"commands": [], "revision": {}})),
+    ]
+}
+
+fn move_lp(x: i32) -> Value {
+    json!([{"op": "move_block", "in": GRAPH, "name": "lp", "at": [x, 50]}])
+}
+
+#[test]
+fn the_tools_are_listed_with_schemas_and_annotations() {
+    let project = Project::new("list", EDIT);
+    let mut client = Client::new(&project, "read");
+    let tools = client.tools();
+    let mut names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    names.sort_unstable();
+    let mut expected: Vec<&str> = readers().iter().map(|(name, _)| *name).collect();
+    expected.extend(["apply_commands", "undo", "redo"]);
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    for tool in &tools {
+        let name = tool["name"].as_str().expect("tool has a name");
+        assert!(tool["description"].is_string(), "{name}");
+        assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{name}");
+        // Clients refuse a choice at the top of a schema.
+        for keyword in ["oneOf", "anyOf", "allOf"] {
+            assert_eq!(tool["inputSchema"].get(keyword), None, "{name}");
+        }
+        let is_reader = readers().iter().any(|(reader, _)| *reader == name);
+        assert_eq!(tool["annotations"]["readOnlyHint"], is_reader, "{name}");
+        if !is_reader {
+            assert_eq!(tool["annotations"]["destructiveHint"], true, "{name}");
+        }
+        assert_eq!(tool["annotations"]["openWorldHint"], false, "{name}");
+    }
+    // The list is in the context of each session.
+    let size = Value::from(tools).to_string().len();
+    assert!(size < 12_000, "{size} bytes");
+}
+
+#[test]
+fn a_client_edits_the_project() {
+    let project = Project::new(
+        "edit",
+        "ai default=read { level \"system.nfgraph\" edit; level \"variables.nfvars\" edit; }",
+    );
+    let before = project.tree();
+    let mut client = Client::new(&project, "edit");
+    let graph = client.ask("get_graph", &json!({}));
+    let params = client.ask("get_params", &json!({"below": "lp"}));
+    assert_eq!(params["param"].as_array().map(Vec::len), Some(1));
+    let mut revision = graph["revision"].clone();
+    revision["variables.nfvars"] = params["revision"]["variables.nfvars"].clone();
+    let batch = json!([
+        {"op": "add_block", "in": GRAPH, "name": "half", "module": "mul_f", "at": [440, 200],
+         "arg": {"schedule": "slow"}, "input": {"in_1": {"from": "lp.out"}, "in_2": {"param": "factor"}}},
+        {"op": "add_param", "in": GRAPH, "name": "factor", "type": "float", "quantity": "1", "default": 0.5},
+        {"op": "connect", "in": GRAPH, "block": "filt", "input": "in", "from": "half.out"},
+        {"op": "set_value", "name": "lp/gain", "value": 12.5},
+    ]);
+    let arguments = json!({"commands": batch, "revision": revision});
+    let preview = client.ask("preview_commands", &arguments);
+    let changes = &preview["file"][1];
+    assert_eq!(
+        *changes,
+        json!({"path": "variables.nfvars", "change": ["value lp/gain: 10.0 -> 12.5"]})
+    );
+    assert_eq!(project.tree(), before);
+
+    let first = client.apply(&batch, &revision).expect("files may change");
+    assert_eq!(first["changed"], json!([GRAPH, "variables.nfvars"]));
+    assert_eq!(first["diagnostic"], preview["diagnostic"]);
+    // The client knows the content of the files that it has read.
+    let paths = |revisions: &Value| {
+        let revisions = revisions.as_object().expect("revisions are a map");
+        revisions.keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&first["revision"]), paths(&revision));
+    // The files on the disk are those of the answers.
+    assert!(
+        project
+            .read("variables.nfvars")
+            .contains("value \"lp/gain\" 12.5")
+    );
+    let compiled = project.compile();
+    let build = client.ask("check_build", &json!({}));
+    let output = build["output"].as_array().expect("project compiles");
+    assert_eq!(output.len(), compiled.files.len());
+    for (listed, file) in output.iter().zip(&compiled.files) {
+        assert_eq!(listed["name"], file.name.as_str());
+        assert_eq!(listed["sha256"], Digest::of(&file.bytes).to_string());
+    }
+    let place = client.call("read_file", &json!({"path": GRAPH, "line": 2, "count": 1}));
+    let place = place.expect("file is visible");
+    assert_eq!(place[1], "nodeflight-graph version=1\n");
+    let place: Value = serde_json::from_str(&place[0]).expect("block is JSON");
+    assert_eq!(place["revision"], first["revision"][GRAPH]);
+
+    // The next edit needs no further read.
+    let after = project.tree();
+    let second = client.apply(&move_lp(250), &first["revision"]);
+    let second = second.expect("revisions are present");
+    let none = client
+        .apply(&move_lp(250), &second["revision"])
+        .expect("edit has no effect");
+    assert_eq!((none.get("step"), none.get("changed")), (None, None));
+    let steps = client.ask("get_steps", &json!({}));
+    assert_eq!(steps["undo"].as_array().map(Vec::len), Some(2));
+
+    let undo = |step: &Value| json!({"step": step["step"]});
+    let error = client
+        .call("undo", &undo(&first))
+        .expect_err("another step is the last");
+    assert!(error.ends_with(", other step first"), "{error}");
+    client.ask("undo", &undo(&second));
+    assert_eq!(project.tree(), after);
+    client.ask("undo", &undo(&first));
+    assert_eq!(project.tree(), before);
+    let redone = client.ask("redo", &undo(&first));
+    assert_eq!(redone["changed"], first["changed"]);
+    assert_eq!(project.tree(), after);
+    assert_eq!(client.close(), (Some(0), String::new()));
+}
+
+/// The level of each file, and the consent of the user, apply on their own.
+#[test]
+fn an_edit_beyond_the_access_changes_nothing() {
+    let digest = Digest::of(&client::common::projects::project("bench-lib")[GRAPH]);
+    let lock = format!(
+        "ai default=edit {{ level \"{GRAPH}\" read; lock \"{GRAPH}\" sha256=\"{digest}\"; }}"
+    );
+    let value = json!([{"op": "set_value", "name": "lp/gain", "value": 1}]);
+    let library =
+        json!([{"op": "set_graph_doc", "in": "lib/nf-wave/lowpass1.nfgraph", "doc": "x"}]);
+    let rename = json!([{"op": "rename_block", "in": GRAPH, "name": "lp", "to": "low"}]);
+    let outside = |path: &str| json!([{"op": "create_subsystem", "in": GRAPH, "blocks": ["lp"], "name": "part", "graph": "part", "path": path}]);
+    let off = "[access error]: Cannot access project, access off";
+    for (index, (access, ai, batch, expected)) in [
+        (
+            "read",
+            EDIT,
+            move_lp(1),
+            "[access error]: Cannot change system.nfgraph, level read",
+        ),
+        (
+            "edit",
+            "ai default=read",
+            move_lp(1),
+            "[access error]: Cannot change system.nfgraph, level read",
+        ),
+        (
+            "edit",
+            "ai default=edit { level \"variables.nfvars\" read; }",
+            value,
+            "[access error]: Cannot change variables.nfvars, level read",
+        ),
+        // The rename changes the name of the value.
+        (
+            "edit",
+            "ai default=edit { level \"variables.nfvars\" read; }",
+            rename,
+            "[access error]: Cannot change variables.nfvars, level read",
+        ),
+        (
+            "edit",
+            &lock,
+            move_lp(1),
+            "[access error]: Cannot change system.nfgraph, locked",
+        ),
+        (
+            "edit",
+            EDIT,
+            library,
+            "[edit error]: Cannot change lib/nf-wave/lowpass1.nfgraph, file of library wave",
+        ),
+        (
+            "edit",
+            EDIT,
+            outside("../part.nfgraph"),
+            "[json error]: Invalid path ../part.nfgraph",
+        ),
+        ("edit", "ai", move_lp(1), off),
+        ("edit", "", move_lp(1), off),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let project = Project::new(&format!("access-{index}"), ai);
+        let before = project.tree();
+        let mut client = Client::new(&project, access);
+        let is_open = expected != off;
+        let revision = if is_open {
+            client.revisions()
+        } else {
+            json!({})
+        };
+        for tool in ["preview_commands", "apply_commands"] {
+            let mut arguments = json!({"commands": batch, "revision": revision});
+            if tool == "apply_commands" {
+                arguments["label"] = json!("Test");
+            }
+            let error = client.call(tool, &arguments).expect_err("edit is refused");
+            let error = error.strip_suffix(", command 0").unwrap_or(&error);
+            assert_eq!(error, expected, "{ai} {batch}");
+        }
+        assert_eq!(project.tree(), before);
+        for (tool, arguments) in readers() {
+            let answer = client.call(tool, &arguments);
+            match tool {
+                // The commands are not those of the project.
+                "get_command_schema" => assert!(answer.is_ok()),
+                _ if !is_open => assert_eq!(answer, Err(off.to_owned()), "{tool}"),
+                "preview_commands" => assert_eq!(
+                    answer,
+                    Err("[edit error]: Missing command in batch".to_owned())
+                ),
+                _ => assert!(answer.is_ok(), "{tool} {answer:?}"),
+            }
+        }
+        let step = json!({"step": "000000000000"});
+        let error = client.call("undo", &step).expect_err("there is no step");
+        let unknown = "[history error]: Unknown step 000000000000 to undo";
+        assert_eq!(error, if is_open { unknown } else { off });
+    }
+}
+
+/// Takes the consent back while the server runs.
+#[test]
+fn a_change_of_the_ai_node_applies_to_the_next_call() {
+    let project = Project::new("consent", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let step = client.apply(&move_lp(1), &revision).expect("level is edit");
+    project.edit(NAME, EDIT, "ai default=read");
+    let revision = client.revisions();
+    let read = "[access error]: Cannot change system.nfgraph, level read";
+    let error = client
+        .apply(&move_lp(2), &revision)
+        .expect_err("level is read");
+    assert!(error.starts_with(read), "{error}");
+    let error = client.call("undo", &json!({"step": step["step"]}));
+    assert!(error.is_err());
+    // A step does not name a file that is hidden by now.
+    let hidden = format!("ai default=read {{ level \"{GRAPH}\" off; }}");
+    project.edit(NAME, "ai default=read", &hidden);
+    let steps = client.ask("get_steps", &json!({}));
+    assert_eq!(steps["undo"][0]["step"], step["step"]);
+    assert_eq!(steps["undo"][0]["changed"], json!([]));
+    project.edit(NAME, &hidden, "");
+    let off = Err("[access error]: Cannot access project, access off".to_owned());
+    assert_eq!(client.call("get_graph", &json!({})), off);
+}
+
+#[test]
+fn an_edit_from_an_outdated_view_changes_nothing() {
+    let project = Project::new("outdated", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let lowpass = "lib/nf-wave/lowpass1.nfgraph";
+    let wire = json!([{"op": "connect", "in": GRAPH, "block": "lp", "input": "in", "from": "gen.out", "side": "top"}]);
+    let value = json!([{"op": "set_value", "name": "lp/gain", "value": 1}]);
+    let peripheral = json!([{"op": "rename_peripheral", "name": "bench_tim", "to": "tim"}]);
+    for (path, batch) in [
+        (GRAPH, move_lp(1)),
+        (GRAPH, value.clone()),
+        (lowpass, wire),
+        (lowpass, value.clone()),
+        ("variables.nfvars", value),
+        ("bench.nfhw", peripheral),
+        // No command is about the file, but the client has read it.
+        (NAME, move_lp(1)),
+    ] {
+        let mut revision = client.revisions();
+        let text = project.read(path);
+        fs::write(project.path(path), format!("{text}// Changed\n")).expect("file is writable");
+        let before = project.tree();
+        let error = format!("[conflict error]: Changed file {path}, read it again");
+        assert_eq!(client.apply(&batch, &revision), Err(error.clone()));
+        let arguments = json!({"commands": batch, "revision": revision});
+        assert_eq!(client.call("preview_commands", &arguments), Err(error));
+        // Leaving out the revision is no way around it.
+        revision
+            .as_object_mut()
+            .expect("revisions are a map")
+            .remove(path);
+        if path != NAME {
+            let error = format!("[edit error]: Missing revision of {path}, command 0");
+            assert_eq!(client.apply(&batch, &revision), Err(error));
+        }
+        assert_eq!(project.tree(), before);
+        let present = client.revisions();
+        client
+            .apply(&batch, &present)
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+}
+
+/// The user or another client gives the name to another block.
+#[test]
+fn a_name_that_moved_is_not_edited() {
+    let project = Project::new("renamed", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let mut other = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let swap = json!([
+        {"op": "rename_block", "in": GRAPH, "name": "sine", "to": "old"},
+        {"op": "rename_block", "in": GRAPH, "name": "filt", "to": "sine"},
+    ]);
+    other
+        .apply(&swap, &revision)
+        .expect("other client is first");
+    let before = project.tree();
+    let remove = json!([{"op": "remove_block", "in": GRAPH, "name": "sine"}]);
+    let error = "[conflict error]: Changed file system.nfgraph, read it again".to_owned();
+    assert_eq!(client.apply(&remove, &revision), Err(error));
+    assert_eq!(project.tree(), before);
+}
+
+#[test]
+fn an_undo_does_not_take_back_changes_of_others() {
+    let project = Project::new("undo", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let step = client.apply(&move_lp(1), &revision).expect("level is edit");
+    project.edit(
+        "variables.nfvars",
+        "value \"lp/gain\" 10.0",
+        "value \"lp/gain\" 11.0",
+    );
+    let before = project.tree();
+    let id = step["step"].as_str().expect("edit is a step");
+    let error = format!("[history error]: Cannot undo step {id}, other step first");
+    assert_eq!(client.call("undo", &json!({"step": id})), Err(error));
+    assert_eq!(project.tree(), before);
+    // The steps of a server end with it.
+    let mut other = Client::new(&project, "edit");
+    let error = format!("[history error]: Unknown step {id} to undo");
+    assert_eq!(other.call("undo", &json!({"step": id})), Err(error));
+}
+
+#[test]
+fn a_project_file_that_is_gone_can_come_back() {
+    let project = Project::new("gone", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let text = project.read(NAME);
+    let gone = "[project error]: Cannot read project";
+    fs::remove_file(project.path(NAME)).expect("file exists");
+    for (tool, arguments) in readers() {
+        if !matches!(tool, "get_command_schema") {
+            assert_eq!(
+                client.call(tool, &arguments),
+                Err(gone.to_owned()),
+                "{tool}"
+            );
+        }
+    }
+    assert_eq!(client.apply(&move_lp(1), &revision), Err(gone.to_owned()));
+    fs::write(project.path(NAME), &text).expect("file is writable");
+    client
+        .apply(&move_lp(1), &revision)
+        .expect("project is back");
+    // A project with errors has answers.
+    project.edit(GRAPH, "schedule fast", "schedul fast");
+    let found = client.ask("get_diagnostics", &json!({"severity": "error"}));
+    assert_eq!(found["diagnostic"][0]["path"], GRAPH);
+    let build = client.ask("check_build", &json!({}));
+    assert_eq!(build.get("output"), None);
+    let (code, stderr) = client.close();
+    assert_eq!(code, Some(0));
+    assert!(
+        stderr
+            .lines()
+            .all(|line| line == "[io error]: Missing file bench-lib.nfproj"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn wrong_requests_have_errors() {
+    let project = Project::new("requests", EDIT);
+    let mut client = Client::new(&project, "edit");
+    for (tool, arguments, expected) in [
+        (
+            "get_graph",
+            json!({"name": "x"}),
+            "[argument error]: Unknown field `name`, expected `graph` or `fields`",
+        ),
+        (
+            "get_graph",
+            json!({"graph": "none"}),
+            "[query error]: Unknown graph none",
+        ),
+        (
+            "get_project",
+            json!({"path": "x"}),
+            "[argument error]: Unknown field `path`, there are no fields",
+        ),
+        (
+            "get_block",
+            json!({"graph": GRAPH}),
+            "[argument error]: Missing field `block`",
+        ),
+        (
+            "get_diagnostics",
+            json!({"path": "none"}),
+            "[access error]: Unknown file none",
+        ),
+        (
+            "read_file",
+            json!({"path": "/etc/passwd"}),
+            "[access error]: Unknown file /etc/passwd",
+        ),
+        (
+            "read_file",
+            json!({"path": "../project/system.nfgraph"}),
+            "[access error]: Unknown file ../project/system.nfgraph",
+        ),
+        (
+            "read_file",
+            json!({"path": GRAPH, "line": 1000}),
+            "[argument error]: Invalid line 1000, range 1 to 34",
+        ),
+        (
+            "read_file",
+            json!({"path": GRAPH, "line": 0}),
+            "[argument error]: Invalid line 0, range 1 to 34",
+        ),
+        (
+            "get_command_schema",
+            json!({"op": ["none"]}),
+            "[argument error]: Unknown command none",
+        ),
+        (
+            "undo",
+            json!({"step": "x"}),
+            "[argument error]: Invalid step x",
+        ),
+        ("undo", json!({}), "[argument error]: Missing field `step`"),
+        (
+            "apply_commands",
+            json!({"label": "x", "commands": move_lp(1)}),
+            "[argument error]: Missing field `revision`",
+        ),
+        (
+            "apply_commands",
+            json!({"label": "x", "commands": move_lp(1), "revision": {}}),
+            "[edit error]: Missing revision of system.nfgraph, command 0",
+        ),
+        (
+            "apply_commands",
+            json!({"label": "x", "commands": move_lp(1), "revision": {GRAPH: "1"}}),
+            "[argument error]: Invalid revision 1",
+        ),
+        (
+            "apply_commands",
+            json!({"label": "x", "commands": [{"op": "move_block"}], "revision": {}}),
+            "[json error]: Missing field `in`, command 0",
+        ),
+        (
+            "apply_commands",
+            json!({"label": " ", "commands": [], "revision": {}}),
+            "[argument error]: Invalid label, expected one line of 1 to 100 characters",
+        ),
+        (
+            "apply_commands",
+            json!({"label": "a\nb", "commands": [], "revision": {}}),
+            "[argument error]: Invalid label, expected one line of 1 to 100 characters",
+        ),
+        (
+            "apply_commands",
+            json!({"label": "a".repeat(101), "commands": [], "revision": {}}),
+            "[argument error]: Invalid label, expected one line of 1 to 100 characters",
+        ),
+    ] {
+        assert_eq!(
+            client.call(tool, &arguments),
+            Err(expected.to_owned()),
+            "{tool} {arguments}"
+        );
+    }
+    // Only a request without a tool is an error of the protocol.
+    let answer = client.request("tools/call", &json!({"name": "none", "arguments": {}}));
+    assert_eq!(answer["error"]["code"], -32602);
+    client.ask("get_steps", &json!({}));
+}
+
+#[test]
+fn a_server_that_cannot_start_says_why() {
+    let project = Project::new("start", EDIT);
+    let run = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nfmcp"));
+        let command = command.args(arguments).current_dir(project.path(""));
+        let output = command.stdin(Stdio::null()).output().expect("nfmcp starts");
+        let text = |bytes| String::from_utf8(bytes).expect("output is UTF-8");
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let usage = "Usage: nfmcp --access <read|edit> <project.nfproj>\n";
+    let none = String::new;
+    let missing = format!("[usage error]: Missing argument `--access <read|edit>`\n{usage}");
+    assert_eq!(run(&[NAME]), (Some(2), none(), missing));
+    let error = "[io error]: Missing file none.nfproj\n".to_owned();
+    assert_eq!(
+        run(&["--access", "read", "none.nfproj"]),
+        (Some(1), none(), error)
+    );
+    let error = "system.nfgraph:1:1: error: [format error]: Unsupported suffix .nfgraph\n";
+    assert_eq!(
+        run(&["--access=read", GRAPH]),
+        (Some(1), none(), error.to_owned())
+    );
+    // A client that leaves before the session.
+    let (code, stdout, stderr) = run(&["--access=read", NAME]);
+    assert_eq!((code, stdout), (Some(2), none()));
+    assert!(
+        stderr.starts_with("[protocol error]: Cannot continue session, "),
+        "{stderr}"
+    );
+    let (code, stdout, stderr) = run(&["--help"]);
+    assert_eq!((code, stderr), (Some(0), none()));
+    assert!(stdout.starts_with(usage), "{stdout}");
+}

@@ -5,10 +5,12 @@ members = [
     "crates/nf-core",
     "crates/nf-kdl",
     "crates/nf-layout",
+    "crates/nf-mcp",
     "crates/nfbuild",
     "crates/nfcp",
     "crates/nfdevice",
     "crates/nflsp",
+    "crates/nfmcp",
     "crates/nfutil",
 ]
 # Workspaces of their own, as git submodules.
@@ -37,7 +39,9 @@ nf-app = { path = "crates/nf-app" }
 nf-core = { path = "crates/nf-core" }
 nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }
+nf-mcp = { path = "crates/nf-mcp" }
 nfcp = { path = "crates/nfcp" }
+rmcp = { version = "3.13.0", default-features = false, features = ["macros", "server"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"
 serialport = { version = "4.10.1", default-features = false }

@@ -42,7 +42,7 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | `nfbuild` | Compiles a project to netlists and a manifest | Every node of the project files; see [nfbuild](docs/nfbuild.md) |
 | `nfutil` | Formats, checks, converts and inspects netlists and project files | `check` and `digest` for netlists; `check` for project files, with the rules of `nfbuild`; `fmt`; `diff` of two versions of a file; `import` of a netlist as a project; `catalog import`; `render` of a graph as SVG; `edit` with a batch of [edit commands](docs/commands.md); `query` of a project [as JSON](docs/queries.md); see [nfutil](docs/nfutil.md) |
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
-| `nfmcp` | MCP server on stdio | Planned |
+| `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |
 | `nfgui` | Graphical editor | Planned |
 | `nfsim` | Scenario runs and reports | Planned |
@@ -53,12 +53,14 @@ runs the tests, and compares the crates that `nfbuild` depends on with
 | - | - | - |
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients | Without background tasks and file watching |
+| `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |
 
 ## Documentation
 
 - [nfbuild](docs/nfbuild.md)
 - [nfutil](docs/nfutil.md)
 - [nflsp](docs/nflsp.md)
+- [nfmcp](docs/nfmcp.md)
 - [nfdevice](docs/nfdevice.md)
 - [nfcp](docs/nfcp.md)
 - [Edit commands](docs/commands.md)

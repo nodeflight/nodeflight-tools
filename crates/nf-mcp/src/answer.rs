@@ -1,0 +1,309 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//! Answers and errors of the tools.
+
+use std::fmt;
+
+use nf_app::query::{Diagnostics, Finding, Query, StepAnswer};
+use nf_app::{BatchError, Revision, Revisions, Storage, View};
+use nf_core::diff;
+use nf_core::digest::Digest;
+use nf_core::format::FileKind;
+use nf_core::model::SourceFile;
+use rmcp::model::{CallToolResult, ContentBlock};
+use serde::Serialize;
+
+use crate::host::Unavailable;
+
+/// Largest text of an answer in bytes, some 20000 tokens.
+pub(crate) const LIMIT: usize = 60_000;
+
+/// Diagnostics beside an answer at most. `get_diagnostics` has all.
+const DIAGNOSTICS: usize = 50;
+
+/// Reason why a call has no answer. The text is for the client, so it has
+/// nothing that a [`View`] does not give.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// Headline about the arguments.
+    Argument(String),
+    Unavailable,
+    Project(nf_app::Error),
+    Refused(BatchError),
+    /// The edit did not reach the storage.
+    NotSaved(nf_app::Error),
+    /// The answer has no JSON form.
+    Internal,
+    /// The answer is beyond the limit.
+    Large {
+        size: usize,
+        hint: &'static str,
+    },
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Argument(headline) => write!(f, "[argument error]: {headline}"),
+            Self::Unavailable => f.write_str("[project error]: Cannot read project"),
+            Self::Project(error) => error.fmt(f),
+            Self::Refused(error) => error.fmt(f),
+            Self::NotSaved(error) => write!(f, "{error}, edit dropped, read the files again"),
+            Self::Internal => f.write_str("[internal error]: Cannot write answer"),
+            Self::Large { size, hint } => {
+                write!(
+                    f,
+                    "[size error]: Answer of {size} bytes, limit {LIMIT}: {hint}"
+                )
+            }
+        }
+    }
+}
+
+impl From<nf_app::Error> for Failure {
+    fn from(error: nf_app::Error) -> Self {
+        Self::Project(error)
+    }
+}
+
+impl From<BatchError> for Failure {
+    fn from(error: BatchError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<Unavailable> for Failure {
+    fn from(_: Unavailable) -> Self {
+        Self::Unavailable
+    }
+}
+
+/// Answer of a tool, as the texts of its content blocks.
+pub(crate) struct Answer(Vec<String>);
+
+impl Answer {
+    pub(crate) fn text(text: String) -> Self {
+        Self(vec![text])
+    }
+
+    pub(crate) fn json(value: &impl Serialize) -> Result<Self, Failure> {
+        let text = serde_json::to_string(value);
+        text.map(Self::text).map_err(|_| Failure::Internal)
+    }
+
+    /// Adds a text after the present ones.
+    pub(crate) fn and(mut self, text: &str) -> Self {
+        self.0.push(text.to_owned());
+        self
+    }
+
+    /// Refuses an answer that would fill the context of the client. `hint` says
+    /// how to ask for less.
+    pub(crate) fn limited(self, hint: &'static str) -> Result<Self, Failure> {
+        let size = self.0.iter().map(String::len).sum();
+        if size > LIMIT {
+            return Err(Failure::Large { size, hint });
+        }
+        Ok(self)
+    }
+}
+
+/// Builds the result of a call. An error is a result as well, so that the
+/// client reads its text.
+pub(crate) fn result(answer: Result<Answer, Failure>) -> CallToolResult {
+    match answer {
+        Ok(Answer(texts)) => {
+            CallToolResult::success(texts.into_iter().map(ContentBlock::text).collect())
+        }
+        Err(failure) => CallToolResult::error(vec![ContentBlock::text(failure.to_string())]),
+    }
+}
+
+/// Diagnostics of the project beside another answer, errors first.
+#[derive(Serialize)]
+struct Report {
+    diagnostic: Vec<Finding>,
+    /// Number of diagnostics that are left out.
+    #[serde(skip_serializing_if = "is_zero")]
+    omitted: usize,
+    complete: bool,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+impl From<Diagnostics> for Report {
+    fn from(found: Diagnostics) -> Self {
+        let mut diagnostic = found.diagnostic;
+        diagnostic.sort_by_key(|finding| match finding.severity {
+            "error" => 0,
+            "warning" => 1,
+            _ => 2,
+        });
+        let omitted = diagnostic.len().saturating_sub(DIAGNOSTICS);
+        diagnostic.truncate(DIAGNOSTICS);
+        Self {
+            diagnostic,
+            omitted,
+            complete: found.complete,
+        }
+    }
+}
+
+/// Answer to an edit, an undo or a redo.
+#[derive(Serialize)]
+pub(crate) struct EditAnswer {
+    /// `None` for an edit without effect.
+    #[serde(flatten)]
+    step: Option<StepAnswer>,
+    #[serde(skip_serializing_if = "Revisions::is_empty")]
+    revision: Revisions,
+    #[serde(flatten)]
+    report: Report,
+}
+
+impl EditAnswer {
+    pub(crate) fn new<S: Storage>(
+        step: Option<StepAnswer>,
+        revision: Revisions,
+        query: &Query<'_, '_, S>,
+    ) -> Self {
+        Self {
+            step,
+            revision,
+            report: query.diagnostics().into(),
+        }
+    }
+}
+
+/// Changes that a batch would make.
+#[derive(Serialize)]
+pub(crate) struct PreviewAnswer {
+    file: Vec<FileChange>,
+    #[serde(flatten)]
+    report: Report,
+}
+
+#[derive(Serialize)]
+struct FileChange {
+    path: String,
+    /// Lines as `nfutil edit --dry-run` prints them. None for a change of the
+    /// spelling only.
+    change: Vec<String>,
+}
+
+impl PreviewAnswer {
+    pub(crate) fn new<S: Storage>(old: &View<'_, S>, new: &View<'_, S>) -> Result<Self, Failure> {
+        // No command removes a file.
+        let files = new.files().into_iter().filter_map(|file| {
+            let read = |view: &View<'_, S>| {
+                view.read(&file.path).ok().map(|bytes| SourceFile {
+                    name: file.path.clone(),
+                    bytes: bytes.to_vec(),
+                })
+            };
+            let versions = [read(old), read(new)];
+            if versions[0] == versions[1] {
+                return None;
+            }
+            let kind = FileKind::of_path(&file.path)?;
+            let changes = diff::file(kind, versions.each_ref().map(Option::as_ref));
+            Some(FileChange {
+                // Both versions are of a project that loads.
+                change: changes.unwrap_or_default().lines(),
+                path: file.path,
+            })
+        });
+        Ok(Self {
+            file: files.collect(),
+            report: new.query()?.diagnostics().into(),
+        })
+    }
+}
+
+/// Output of the compiler, without the content.
+#[derive(Serialize)]
+struct OutputFile {
+    name: String,
+    size: usize,
+    sha256: String,
+}
+
+/// Result of a build that writes nothing.
+#[derive(Serialize)]
+pub(crate) struct BuildAnswer {
+    /// `None` for a project with errors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<Vec<OutputFile>>,
+    #[serde(flatten)]
+    report: Report,
+}
+
+impl BuildAnswer {
+    pub(crate) fn new<S: Storage>(view: &View<'_, S>) -> Result<Self, Failure> {
+        let output = view.compile()?.ok().map(|compiled| {
+            let files = compiled.files.into_iter().map(|file| OutputFile {
+                size: file.bytes.len(),
+                sha256: Digest::of(&file.bytes).to_string(),
+                name: file.name,
+            });
+            files.collect()
+        });
+        Ok(Self {
+            output,
+            report: view.query()?.diagnostics().into(),
+        })
+    }
+}
+
+/// Place of a part of a file. The text is the next content block.
+#[derive(Serialize)]
+pub(crate) struct FilePart<'a> {
+    path: &'a str,
+    revision: Revision,
+    /// First line of the part, counted from 1.
+    line: usize,
+    /// Number of lines of the file.
+    lines: usize,
+}
+
+impl<'a> FilePart<'a> {
+    /// Cuts lines out of a file. The end of a part beyond the file is that of
+    /// the file.
+    pub(crate) fn cut<S: Storage>(
+        view: &View<'_, S>,
+        path: &'a str,
+        line: usize,
+        count: Option<usize>,
+    ) -> Result<(Self, String), Failure> {
+        let text = String::from_utf8_lossy(view.read(path)?);
+        let lines = text.split_inclusive('\n').count();
+        if line == 0 || line > lines.max(1) {
+            let headline = format!("Invalid line {line}, range 1 to {}", lines.max(1));
+            return Err(Failure::Argument(headline));
+        }
+        let part = text.split_inclusive('\n').skip(line - 1);
+        let part = part.take(count.unwrap_or(usize::MAX)).collect();
+        let place = Self {
+            path,
+            revision: view.revision(path)?,
+            line,
+            lines,
+        };
+        Ok((place, part))
+    }
+}

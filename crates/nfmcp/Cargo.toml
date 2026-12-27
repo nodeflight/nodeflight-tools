@@ -1,0 +1,20 @@
+[package]
+name = "nfmcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nf-app.workspace = true
+nf-core.workspace = true
+nf-mcp.workspace = true
+rmcp = { workspace = true, features = ["transport-io"] }
+tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

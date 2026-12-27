@@ -2,7 +2,8 @@
 
 A query describes an open project, or a part of it, as one JSON object. The
 crate `nf-app` answers queries; this file defines their JSON form.
-[`nfutil query`](nfutil.md#query) prints an answer.
+[`nfutil query`](nfutil.md#query) prints an answer, and [`nfmcp`](nfmcp.md) gives
+them to AI clients.
 
 | Subject | Answer |
 | - | - |

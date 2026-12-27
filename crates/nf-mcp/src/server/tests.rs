@@ -1,0 +1,253 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//! Tools on a project that a user edits at the same time.
+
+#[path = "../../../nf-core/tests/common/mod.rs"]
+mod common;
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use common::projects::{self, Files};
+use nf_app::command::from_json;
+use nf_app::{Access, Origin, Workspace};
+use rmcp::model::CallToolResult;
+use serde_json::{Value, json};
+
+use super::{GraphField, Server};
+use crate::answer::LIMIT;
+use crate::arguments::Parameters;
+use crate::host::{EditError, Host, Unavailable};
+
+const GRAPH: &str = "system.nfgraph";
+
+/// Host like a window: the user sees each edit and saves it.
+#[derive(Clone)]
+struct Window(Arc<Mutex<Workspace<Files>>>);
+
+impl Window {
+    fn new(files: &Files) -> Self {
+        let workspace = Workspace::open(files.clone(), "bench-lib.nfproj");
+        let mut workspace = workspace.expect("project opens");
+        workspace.set_ai_consent(Access::Edit);
+        Self(Arc::new(Mutex::new(workspace)))
+    }
+
+    fn workspace(&self) -> MutexGuard<'_, Workspace<Files>> {
+        self.0.lock().expect("no test panics with the lock")
+    }
+
+    /// Edits the project as the user.
+    fn edit(&self, batch: &str) {
+        let batch = from_json(batch).expect("batch is valid");
+        let applied = self.workspace().apply(Origin::User, "User", &batch);
+        applied.expect("batch applies");
+    }
+}
+
+impl Host for Window {
+    type Storage = Files;
+
+    fn read<T>(&mut self, visit: impl FnOnce(&Workspace<Files>) -> T) -> Result<T, Unavailable> {
+        Ok(visit(&self.workspace()))
+    }
+
+    fn edit<T, E>(
+        &mut self,
+        edit: impl FnOnce(&mut Workspace<Files>) -> Result<T, E>,
+    ) -> Result<T, EditError<E>> {
+        edit(&mut self.workspace()).map_err(EditError::Refused)
+    }
+}
+
+fn files() -> Files {
+    let mut files = projects::project("bench-lib");
+    projects::edit(
+        &mut files,
+        "bench-lib.nfproj",
+        "default=read",
+        "default=edit",
+    );
+    files
+}
+
+/// Returns the text of an answer, or of an error.
+fn text(result: CallToolResult) -> Result<String, String> {
+    let blocks = result.content.iter().filter_map(|block| block.as_text());
+    let text = blocks.map(|block| block.text.clone()).collect();
+    if result.is_error == Some(true) {
+        Err(text)
+    } else {
+        Ok(text)
+    }
+}
+
+fn json(result: CallToolResult) -> Value {
+    let text = text(result).expect("call has an answer");
+    serde_json::from_str(&text).expect("answer is JSON")
+}
+
+#[test]
+fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
+    let window = Window::new(&files());
+    let server = Server::new(window.clone());
+    let graph = json(server.get_graph(Parameters::new(json!({}))));
+    let edit = json!({
+        "label": "Move low-pass",
+        "commands": [{"op": "move_block", "in": GRAPH, "name": "lp", "at": [1, 1]}],
+        "revision": graph["revision"],
+    });
+    let answer = json(server.apply_commands(Parameters::new(edit.clone())));
+    {
+        let workspace = window.workspace();
+        assert_eq!(workspace.unsaved().count(), 1);
+        let step = workspace.undo_steps().next().expect("edit is a step");
+        assert_eq!((step.label(), step.origin()), ("Move low-pass", Origin::Ai));
+    }
+    // An unsaved change of the user counts as well.
+    window.edit(r#"[{"op": "move_block", "in": "system.nfgraph", "name": "lp", "at": [2, 2]}]"#);
+    let mut next = edit;
+    next["revision"] = answer["revision"].clone();
+    let error = "[conflict error]: Changed file system.nfgraph, read it again".to_owned();
+    let result = server.apply_commands(Parameters::new(next));
+    assert_eq!(text(result), Err(error));
+    let step = answer["step"].as_str().expect("edit is a step");
+    let undo = || text(server.undo(Parameters::new(json!({"step": step}))));
+    let error = format!("[history error]: Cannot undo step {step}, other step first");
+    assert_eq!(undo(), Err(error));
+    window
+        .workspace()
+        .undo(Origin::User)
+        .expect("step can be undone");
+    assert!(undo().is_ok());
+    assert_eq!(window.workspace().unsaved().count(), 0);
+}
+
+/// The identifier of a step of the user is not known to a client, and does not
+/// help one that has it.
+#[test]
+fn a_step_of_the_user_is_unknown() {
+    let window = Window::new(&files());
+    let server = Server::new(window.clone());
+    window.edit(r#"[{"op": "move_block", "in": "system.nfgraph", "name": "lp", "at": [2, 2]}]"#);
+    let step = window.workspace().undo_steps().next().map(|step| step.id());
+    let step = step.expect("edit is a step");
+    let arguments = json!({"step": step});
+    let error = format!("[history error]: Unknown step {step} to undo");
+    let result = server.undo(Parameters::new(arguments.clone()));
+    assert_eq!(text(result), Err(error));
+    let undone = window.workspace().undo(Origin::User);
+    undone.expect("step can be undone");
+    let error = format!("[history error]: Unknown step {step} to redo");
+    let result = server.redo(Parameters::new(arguments));
+    assert_eq!(text(result), Err(error));
+    let steps = json(server.get_steps(Parameters::new(json!({}))));
+    assert_eq!(steps, json!({"undo": [], "redo": []}));
+}
+
+#[test]
+fn a_preview_leaves_the_project_as_it_is() {
+    let window = Window::new(&files());
+    let server = Server::new(window.clone());
+    let graph = json(server.get_graph(Parameters::new(json!({}))));
+    let preview = json!({
+        "commands": [
+            {"op": "create_subsystem", "in": GRAPH, "blocks": ["filt"], "name": "part", "graph": "part"},
+        ],
+        "revision": graph["revision"],
+    });
+    let answer = json(server.preview_commands(Parameters::new(preview)));
+    let changes = answer["file"].as_array().expect("answer has files").iter();
+    let paths: Vec<_> = changes.map(|change| change["path"].clone()).collect();
+    assert_eq!(paths, ["bench-lib.nfproj", "part.nfgraph", GRAPH]);
+    let workspace = window.workspace();
+    assert_eq!(workspace.unsaved().count(), 0);
+    assert_eq!(workspace.undo_steps().count(), 0);
+}
+
+/// Each field is one of the answer, and all of them are the whole answer.
+#[test]
+fn fields_choose_parts_of_a_graph() {
+    let mut files = files();
+    projects::edit(
+        &mut files,
+        "lib/nf-wave/lowpass1.nfgraph",
+        "block err",
+        "note \"Note\" { at 0 0; }\nblock err",
+    );
+    let server = Server::new(Window::new(&files));
+    let ask = |fields: Value| {
+        let arguments = json!({"graph": "wave/lowpass1", "fields": fields});
+        json(server.get_graph(Parameters::new(arguments)))
+    };
+    let whole = ask(Value::Null);
+    let names = GraphField::ALL.map(GraphField::as_str);
+    assert_eq!(ask(json!(names)), whole);
+    let head = ask(json!([]));
+    let keys: Vec<_> = head.as_object().expect("answer is a map").keys().collect();
+    assert_eq!(keys, ["doc", "in", "revision"]);
+    for name in names {
+        let part = ask(json!([name]));
+        assert_eq!(
+            part.as_object().map(serde_json::Map::len),
+            Some(4),
+            "{name}"
+        );
+        assert_eq!(part[name], whole[name]);
+    }
+}
+
+#[test]
+fn a_large_answer_is_an_error_with_a_hint() {
+    let mut files = files();
+    let line = "// A comment that fills the file with text\n";
+    let graph = files.get_mut(GRAPH).expect("graph exists");
+    let lines = LIMIT / line.len() + 1;
+    graph.extend(line.repeat(lines).as_bytes());
+    let blocks = |index: usize| format!("block b{index} module=missing {{ at 0 {index}; }}\n");
+    graph.extend((0..200).map(blocks).collect::<String>().as_bytes());
+    let server = Server::new(Window::new(&files));
+    let read = |arguments: Value| text(server.read_file(Parameters::new(arguments)));
+    let error = read(json!({"path": GRAPH})).expect_err("file is large");
+    assert!(error.starts_with("[size error]: Answer of "), "{error}");
+    assert!(
+        error.ends_with(", limit 60000: use line and count"),
+        "{error}"
+    );
+    let part = read(json!({"path": GRAPH, "line": 40, "count": 2}));
+    assert!(part.expect("part is small").ends_with(&line.repeat(2)));
+
+    // The answer to an edit has a part of the diagnostics, errors first.
+    let graph = json(server.get_graph(Parameters::new(json!({"fields": []}))));
+    let edit = json!({
+        "label": "Move",
+        "commands": [{"op": "move_block", "in": GRAPH, "name": "gen", "at": [1, 1]}],
+        "revision": graph["revision"],
+    });
+    let answer = json(server.apply_commands(Parameters::new(edit)));
+    assert_eq!(answer["diagnostic"].as_array().map(Vec::len), Some(50));
+    assert!(answer["omitted"].as_u64() >= Some(150), "{answer}");
+    let all = json(server.get_diagnostics(Parameters::new(json!({"severity": "error"}))));
+    assert_eq!(all["diagnostic"].as_array().map(Vec::len), Some(200));
+}
+
+/// A schema of the whole batch is an answer too.
+#[test]
+fn the_schema_of_all_commands_is_within_the_limit() {
+    let server = Server::new(Window::new(&files()));
+    let whole = text(server.get_command_schema(Parameters::new(json!({}))));
+    let size = whole.expect("schema is an answer").len();
+    assert!(size < LIMIT / 2, "{size} bytes");
+}

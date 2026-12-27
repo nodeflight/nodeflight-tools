@@ -2,7 +2,8 @@
 
 An edit command changes the files of an open project. The crate `nf-app`
 applies the commands; this file defines their JSON form.
-[`nfutil edit`](nfutil.md#edit) applies a batch from a file or from stdin.
+[`nfutil edit`](nfutil.md#edit) applies a batch from a file or from stdin,
+[`nfmcp`](nfmcp.md) one from an AI client.
 [Queries](queries.md) describe a project with the same names.
 
 ## Batches
