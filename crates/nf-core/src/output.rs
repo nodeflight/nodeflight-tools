@@ -61,22 +61,38 @@ impl OutputDirectory {
         })
     }
 
+    /// Creates the directory if it is missing, for subdirectories in it. The
+    /// error is the text to print.
+    pub fn create(self) -> Result<Self, String> {
+        if !self.exists {
+            fs::create_dir(&self.path).map_err(|error| cannot_write(&self.path, &error))?;
+        }
+        Ok(Self {
+            path: self.path,
+            exists: true,
+        })
+    }
+
+    /// Returns a new directory `name` in a directory that exists.
+    pub fn subdirectory(&self, name: &str) -> Self {
+        Self {
+            path: self.path.join(name),
+            exists: false,
+        }
+    }
+
     /// Writes the files in their order. After a failure, removes what it
     /// has written. The error is the text to print.
     pub fn write(&self, files: &[OutputFile]) -> Result<(), String> {
-        let failure = |path: &Path, error: io::Error| {
-            let path = path.display().to_string();
-            format!("[io error]: Cannot write {}: {error}", Shown(&path))
-        };
         if !self.exists {
-            fs::create_dir(&self.path).map_err(|error| failure(&self.path, error))?;
+            fs::create_dir(&self.path).map_err(|error| cannot_write(&self.path, &error))?;
         }
         let mut created = Vec::new();
         for file in files {
             let path = self.path.join(&file.name);
             if let Err(error) = write_new(&path, &file.bytes, &mut created) {
                 self.remove(&created);
-                return Err(failure(&path, error));
+                return Err(cannot_write(&path, &error));
             }
         }
         Ok(())
@@ -92,6 +108,11 @@ impl OutputDirectory {
             let _ = fs::remove_dir(&self.path);
         }
     }
+}
+
+fn cannot_write(path: &Path, error: &io::Error) -> String {
+    let path = path.display().to_string();
+    format!("[io error]: Cannot write {}: {error}", Shown(&path))
 }
 
 /// Writes a file that does not exist, and adds it to `created` as soon as it
@@ -138,6 +159,22 @@ mod tests {
         assert_eq!(fs::read(empty.join("b")).expect("file exists"), b"a");
         assert!(OutputDirectory::check(&empty).is_err());
         assert!(OutputDirectory::check(&empty.join("b")).is_err());
+
+        let directory = OutputDirectory::check(&missing).expect("directory is missing");
+        let directory = directory.create().expect("directory is created");
+        let inner = directory.subdirectory("inner");
+        assert!(inner.write(&files).is_err());
+        assert!(missing.exists() && !missing.join("inner").exists());
+        inner.write(&files[..2]).expect("files are written");
+        directory.write(&files[..1]).expect("file is written");
+        assert_eq!(
+            fs::read(missing.join("inner/b")).expect("file exists"),
+            b"a"
+        );
+        // A directory of another program is not taken over.
+        fs::create_dir(missing.join("other")).expect("directory is writable");
+        assert!(directory.subdirectory("other").write(&files[..1]).is_err());
+        assert!(missing.join("other").exists());
         fs::remove_dir_all(&root).expect("directory is writable");
     }
 }

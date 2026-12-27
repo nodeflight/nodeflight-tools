@@ -17,8 +17,10 @@
 //! Command line, and its errors in the form of the other messages.
 
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::thread;
 use std::time::Duration;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -34,26 +36,43 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Runs a scenario in simulated time, and checks its signals against its
+    /// Runs scenarios in simulated time, and checks their signals against their
     /// limits.
     Run(RunArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// Scenario to run, `.nfscen`.
-    #[arg(value_name = "SCENARIO")]
-    pub scenario: PathBuf,
+    /// Scenarios to run, `.nfscen`.
+    #[arg(value_name = "SCENARIO", required = true)]
+    pub scenarios: Vec<PathBuf>,
     /// Native firmware, the program of the build that exported the catalog of
-    /// the scenario.
+    /// the scenarios.
     #[arg(long, value_name = "PROGRAM")]
     pub firmware: PathBuf,
-    /// Directory for the reports and records, missing or empty.
+    /// Directory for the reports and records, missing or empty. Several
+    /// scenarios have a directory each in it.
     #[arg(long, value_name = "DIR")]
     pub out: PathBuf,
-    /// Wall-clock time after which the firmware is ended.
+    /// Scenarios that run at the same time; without it, the number of available
+    /// processors.
+    #[arg(long, value_name = "NUMBER", value_parser = parse_jobs)]
+    jobs: Option<NonZeroUsize>,
+    /// Wall-clock time after which the firmware is ended, for each scenario.
     #[arg(long, value_name = "SECONDS", default_value = "60", value_parser = parse_limit)]
     pub time_limit: Duration,
+}
+
+impl RunArgs {
+    /// Returns the number of scenarios that run at the same time.
+    pub fn jobs(&self) -> usize {
+        let jobs = self.jobs.or_else(|| thread::available_parallelism().ok());
+        jobs.map_or(1, NonZeroUsize::get)
+    }
+}
+
+fn parse_jobs(text: &str) -> Result<NonZeroUsize, &'static str> {
+    text.parse().map_err(|_| "expected integer above 0")
 }
 
 fn parse_limit(text: &str) -> Result<Duration, &'static str> {

@@ -20,6 +20,8 @@ mod cli;
 mod firmware;
 mod report;
 mod run;
+mod several;
+mod summary;
 
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::io::{self, Write};
@@ -30,12 +32,14 @@ use nf_core::diagnostic::Diagnostic;
 
 use cli::{Cli, Command};
 
-/// Result of a run whose report is written.
+/// Result of the command whose output is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
     Success,
     /// A signal is beyond a limit.
     Failed,
+    /// One of several scenarios has an error, which is printed.
+    Error,
 }
 
 /// Reason why a scenario has no report.
@@ -71,11 +75,15 @@ fn main() -> ExitCode {
         Err(error) => return cli::report(&error),
     };
     let result = match &command {
-        Command::Run(arguments) => run::run(arguments),
+        Command::Run(arguments) => match arguments.scenarios.as_slice() {
+            [scenario] => run::run(arguments, scenario),
+            _ => several::run(arguments),
+        },
     };
     match result {
         Ok(Status::Success) => ExitCode::SUCCESS,
         Ok(Status::Failed) => ExitCode::from(1),
+        Ok(Status::Error) => ExitCode::from(2),
         Err(failure) => {
             // Without a working stderr, the exit code is all that is left.
             let _ = writeln!(io::stderr(), "{failure}");

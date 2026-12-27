@@ -49,12 +49,8 @@ pub struct CheckedLimit<'s> {
 }
 
 impl Report<'_, '_> {
-    pub fn is_passed(&self) -> bool {
-        self.checks.iter().all(|check| check.outcome.is_passed())
-    }
-
-    fn verdict(&self) -> Verdict {
-        Verdict::of(self.is_passed())
+    pub fn verdict(&self) -> Verdict {
+        Verdict::of(self.checks.iter().all(|check| check.outcome.is_passed()))
     }
 
     /// Returns the replaced values of the schedules.
@@ -278,9 +274,10 @@ fn bounds_text(Bounds { min, max }: Bounds) -> String {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+/// Result of a limit or a scenario; the last one counts most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Verdict {
+pub enum Verdict {
     Passed,
     Failed,
 }
@@ -294,7 +291,7 @@ impl Verdict {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Passed => "passed",
             Self::Failed => "failed",

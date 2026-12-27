@@ -493,7 +493,7 @@ fn a_firmware_that_does_not_end_is_ended() {
 
 #[test]
 fn arguments_have_errors_of_their_own() {
-    let usage = "Usage: nfsim run --firmware <PROGRAM> --out <DIR> <SCENARIO>\n";
+    let usage = "Usage: nfsim run --firmware <PROGRAM> --out <DIR> <SCENARIO>...\n";
     let (code, out, err) = nfsim(&["run", "s.nfscen", "--firmware", "f"]);
     assert_eq!((code, out.as_str()), (Some(2), ""));
     assert_eq!(
@@ -505,6 +505,12 @@ fn arguments_have_errors_of_their_own() {
         let (code, _, err) = nfsim(&["run", "s", "--firmware", "f", "--out", "o", &limit]);
         assert_eq!(code, Some(2));
         assert!(err.ends_with(", expected finite number above 0\n"), "{err}");
+    }
+    for jobs in ["0", "-1", "1.5", "x"] {
+        let jobs = format!("--jobs={jobs}");
+        let (code, _, err) = nfsim(&["run", "s", "--firmware", "f", "--out", "o", &jobs]);
+        assert_eq!(code, Some(2));
+        assert!(err.ends_with(", expected integer above 0\n"), "{err}");
     }
     let none = ["--firmware", "f", "--out", "none"];
     for (name, expected) in [

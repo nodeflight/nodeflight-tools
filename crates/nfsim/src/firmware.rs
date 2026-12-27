@@ -16,6 +16,7 @@
 
 //! Run of the native firmware, on Linux.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ use nf_sim::{Image, SimulatedTime, Stimulus};
 use crate::Failure;
 
 /// Runs a simulation. Returns the paths of the records, which are in the empty
-/// directory `output`.
+/// directory `output`. Without them, the log of the firmware goes to `log`.
 #[cfg(target_os = "linux")]
 pub fn run(
     program: &Path,
@@ -33,9 +34,8 @@ pub fn run(
     inputs: &[Stimulus],
     output: &Path,
     limit: Duration,
+    log: &mut dyn Write,
 ) -> Result<Vec<PathBuf>, Failure> {
-    use std::io::{self, Write};
-
     use nf_sim::{Batch, End};
 
     let batch = Batch {
@@ -55,7 +55,7 @@ pub fn run(
     }
     // The log tells how far the firmware came. Without a working stderr, the exit
     // code is all that is left.
-    let _ = io::stderr().write_all(report.log.text.as_bytes());
+    let _ = log.write_all(report.log.text.as_bytes());
     Err(Failure::Run(report.end.to_string()))
 }
 
@@ -68,6 +68,7 @@ pub fn run(
     _inputs: &[Stimulus],
     _output: &Path,
     _limit: Duration,
+    _log: &mut dyn Write,
 ) -> Result<Vec<PathBuf>, Failure> {
     let error = "[platform error]: Unsupported platform, expected Linux";
     Err(Failure::Run(error.to_owned()))

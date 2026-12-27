@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! `nfsim run`.
+//! Run of a scenario.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -38,16 +38,40 @@ use nf_sim::{
 
 use crate::cli::RunArgs;
 use crate::firmware;
-use crate::report::{CheckedLimit, Report};
+use crate::report::{CheckedLimit, Report, Verdict};
 use crate::{Failure, Status};
 
 const TEXT_REPORT: &str = "report.txt";
 const JSON_REPORT: &str = "report.json";
 
-/// Runs a scenario, and writes its reports and records.
-pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
+/// Result of a run whose output is written.
+pub struct Checked {
+    pub verdict: Verdict,
+    /// Text form of the report.
+    pub text: String,
+}
+
+/// Runs the only scenario of the command line.
+pub fn run(arguments: &RunArgs, scenario: &Path) -> Result<Status, Failure> {
     let output = OutputDirectory::check(&arguments.out).map_err(Failure::Run)?;
-    let loaded = load(&arguments.scenario)?;
+    let checked = simulate(arguments, scenario, &output, &mut io::stderr())?;
+    let written = io::stdout().write_all(checked.text.as_bytes());
+    written.map_err(Failure::output)?;
+    Ok(match checked.verdict {
+        Verdict::Passed => Status::Success,
+        Verdict::Failed => Status::Failed,
+    })
+}
+
+/// Runs the scenario at `path`, and writes its reports and records. The warnings
+/// and the log of a firmware that fails go to `log`.
+pub fn simulate(
+    arguments: &RunArgs,
+    path: &Path,
+    output: &OutputDirectory,
+    log: &mut dyn Write,
+) -> Result<Checked, Failure> {
+    let loaded = load(path)?;
     let resolved = resolve(&loaded).map_err(Failure::Files)?;
     let bench = build(&loaded, &resolved).map_err(Failure::Files)?;
     let configuration = Configuration::compile(bench.project.clone());
@@ -55,8 +79,8 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
         ConfigurationError::Project(diagnostics) => Failure::Files(diagnostics),
         ConfigurationError::Image(error) => Failure::Run(error.to_string()),
     })?;
-    print_diagnostics(&bench.warnings)?;
-    print_diagnostics(&configuration.diagnostics)?;
+    print_diagnostics(&bench.warnings, log)?;
+    print_diagnostics(&configuration.diagnostics, log)?;
 
     let scenario = loaded.scenario().content();
     let duration = SimulatedTime::from_seconds(scenario.duration.value.exact());
@@ -65,7 +89,7 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
         failure_at(&place, error)
     })?;
     let clocks = clocks(&bench)?;
-    let directory = arguments.scenario.parent().unwrap_or(Path::new(""));
+    let directory = path.parent().unwrap_or(Path::new(""));
     let inputs = stimuli(&loaded, &bench, &clocks, duration, directory)?;
 
     let scratch = tempfile::Builder::new().prefix("nfsim-").tempdir();
@@ -81,6 +105,7 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
         &inputs,
         scratch.path(),
         arguments.time_limit,
+        log,
     )?;
     let checked = configuration.identity.check(&records);
     checked.map_err(|mut error| {
@@ -93,9 +118,8 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
     let recordings = read_records(&bench, &clocks, duration, &records)?;
     let checks = evaluate_checks(&loaded, &bench, &clocks, duration, &recordings)?;
 
-    let name = arguments.scenario.file_name().unwrap_or_default();
     let report = Report {
-        scenario: name.to_string_lossy().into_owned(),
+        scenario: file_name(path),
         duration,
         identity: &configuration.identity,
         bench: &bench,
@@ -111,13 +135,9 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
         files.push(file(&file_name(path), bytes));
     }
     output.write(&files).map_err(Failure::Run)?;
-    io::stdout()
-        .write_all(text.as_bytes())
-        .map_err(Failure::output)?;
-    Ok(if report.is_passed() {
-        Status::Success
-    } else {
-        Status::Failed
+    Ok(Checked {
+        verdict: report.verdict(),
+        text,
     })
 }
 
@@ -128,7 +148,8 @@ fn file(name: &str, bytes: Vec<u8>) -> OutputFile {
     }
 }
 
-fn file_name(path: &Path) -> String {
+/// Returns the last part of a path.
+pub fn file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
@@ -144,10 +165,10 @@ fn load(path: &Path) -> Result<LoadedScenario, Failure> {
     }
 }
 
-/// Prints diagnostics on stderr, one per line.
-fn print_diagnostics(diagnostics: &[Diagnostic]) -> Result<(), Failure> {
+/// Prints diagnostics, one per line.
+fn print_diagnostics(diagnostics: &[Diagnostic], log: &mut dyn Write) -> Result<(), Failure> {
     let text: String = diagnostics.iter().map(|d| format!("{d}\n")).collect();
-    let written = io::stderr().write_all(text.as_bytes());
+    let written = log.write_all(text.as_bytes());
     written.map_err(Failure::output)
 }
 

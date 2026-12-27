@@ -16,8 +16,12 @@
 
 //! Stand-in for the native firmware. The boot file of its image has the word
 //! `act:` and what the program does. A directory `records` beside the program
-//! takes the place of the word: its files are the output of the run, which
-//! does not end with a file `hang` among them.
+//! takes the place of the word: its files are the output of the run. A run does
+//! not end with a file `hang` among them that is empty or has its duration in
+//! microseconds.
+//!
+//! With `records`, a directory `together` lets a run end only while another one
+//! is there, and a directory `alone` makes that an error.
 
 use std::io::{self, Write};
 use std::process::{Command, exit};
@@ -31,6 +35,30 @@ fn copy_files(from: &Path, to: &Path) {
         let path = entry.expect("entry").path();
         let name = path.file_name().expect("file has a name");
         fs::copy(&path, to.join(name)).expect("file is copied");
+    }
+}
+
+/// Waits up to a minute for the run of another process that comes here.
+fn meet(directory: &Path) {
+    if !directory.is_dir() {
+        return;
+    }
+    fs::write(directory.join(std::process::id().to_string()), "").expect("file is written");
+    for _ in 0..6000 {
+        if fs::read_dir(directory).expect("directory is readable").count() > 1 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("no other run");
+}
+
+/// Fails when another process is here at the same time.
+fn exclude(directory: &Path) {
+    if directory.is_dir() {
+        fs::create_dir(directory.join("run")).expect("no other run");
+        thread::sleep(Duration::from_millis(50));
+        fs::remove_dir(directory.join("run")).expect("directory is there");
     }
 }
 
@@ -60,9 +88,13 @@ fn main() {
         let inputs = env::var("NODEFLIGHT_SIM_IN").expect("input is named");
         copy_files(Path::new(&inputs), &directory.join("received"));
         copy_files(&directory.join("records"), Path::new(&output));
-        if directory.join("records/hang").exists() {
+        let duration = env::var("NODEFLIGHT_SIM_DURATION_US").expect("duration is given");
+        let hang = fs::read_to_string(directory.join("records/hang")).ok();
+        if hang.is_some_and(|text| text.is_empty() || text == duration) {
             thread::sleep(Duration::from_secs(600));
         }
+        meet(&directory.join("together"));
+        exclude(&directory.join("alone"));
         return;
     }
     let text = String::from_utf8_lossy(&image);
