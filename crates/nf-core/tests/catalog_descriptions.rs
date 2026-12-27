@@ -175,8 +175,8 @@ fn invalid_modules_are_errors() {
         ),
         (
             "version=1",
-            "version=2",
-            &["1:20: [format error]: Unknown version 2, expected 1"],
+            "version=3",
+            &["1:20: [format error]: Unknown version 3, expected 1 or 2"],
         ),
         (
             "nodeflight-modules",

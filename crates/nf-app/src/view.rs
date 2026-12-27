@@ -62,12 +62,13 @@ pub struct Findings {
 
 /// Codes of the diagnostics of a graph file that depend on nothing but the
 /// graph, what it refers to, and the project file.
-const LOCAL_CODES: [&str; 5] = [
+const LOCAL_CODES: [&str; 6] = [
     "reference error",
     "argument error",
     "type error",
     "range error",
     "graph error",
+    "module warning",
 ];
 
 impl<'w, S: Storage> View<'w, S> {

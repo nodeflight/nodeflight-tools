@@ -80,7 +80,8 @@ Execution order per instance:
 - `right`: runs as number 1 of `slow`
 ```
 
-The hover of an `input` shows its computed quantity.
+The hover of an `input` shows its computed quantity. The hover of a module starts with its
+`warning`, and so does its description in a completion.
 
 Completion offers the values of `.nfvars` by hierarchical name. It leaves out
 params that a graph binds, graphs that would contain themselves, and, in a

@@ -53,9 +53,7 @@ pub(crate) const TYPE: &str = "type error";
 pub(crate) const QUANTITY: &str = "quantity error";
 pub(crate) const OUTPUT: &str = "output error";
 pub(crate) const INTERNAL: &str = "internal error";
-
-/// Version of every format that the readers know.
-pub(crate) const VERSION: i32 = 1;
+pub(crate) const MODULE_WARNING: &str = "module warning";
 
 /// Parsed file of a KDL format.
 #[derive(Debug)]
@@ -134,7 +132,7 @@ impl<'s> ParsedFile<'s> {
         let expected = format.node();
         let result = match self.document.nodes().split_first() {
             Some((header, nodes)) if header.name().value.as_str() == expected => {
-                let known = reader.version(header);
+                let known = reader.version(header, format);
                 // Another version may have other nodes.
                 known.then(|| read(&mut reader, header, nodes)).flatten()
             }
@@ -195,7 +193,7 @@ impl Reader<'_> {
     }
 
     /// Checks a format node. Returns whether its version is known.
-    fn version(&mut self, header: &Node) -> bool {
+    fn version(&mut self, header: &Node, format: Format) -> bool {
         self.arguments::<0>(header);
         self.properties(header, &["version"]);
         self.children(header, &[]);
@@ -205,9 +203,11 @@ impl Reader<'_> {
         let Some(version) = self.integer(&value) else {
             return false;
         };
-        let is_known = version == i64::from(VERSION);
+        let known = 1..=format.newest_version();
+        let is_known = known.clone().any(|known| i64::from(known) == version);
         if !is_known {
-            let headline = format!("Unknown version {version}, expected {VERSION}");
+            let known: Vec<_> = known.map(|version| version.to_string()).collect();
+            let headline = format!("Unknown version {version}, expected {}", known.join(" or "));
             self.error(value.span, FORMAT, headline);
         }
         is_known
@@ -313,12 +313,18 @@ impl Reader<'_> {
 
     /// Returns the only child of the name, which the node needs.
     pub(crate) fn single<'n>(&mut self, node: &'n Node, name: &str) -> Option<&'n Node> {
-        let children = node.children();
-        let mut found = children.iter().filter(|c| c.name().value.as_str() == name);
-        let first = found.next();
+        let first = self.at_most_one(node, name);
         if first.is_none() {
             self.missing_node(node, name);
         }
+        first
+    }
+
+    /// Returns the only child of the name, which the node can have.
+    pub(crate) fn at_most_one<'n>(&mut self, node: &'n Node, name: &str) -> Option<&'n Node> {
+        let children = node.children();
+        let mut found = children.iter().filter(|c| c.name().value.as_str() == name);
+        let first = found.next();
         for child in found {
             self.duplicate_node(child);
         }
@@ -328,10 +334,15 @@ impl Reader<'_> {
     /// Returns the text of the `doc` node that `node` needs.
     pub(crate) fn doc(&mut self, node: &Node) -> Option<String> {
         let doc = self.single(node, "doc")?;
-        self.properties(doc, &[]);
-        self.children(doc, &[]);
-        let [value] = self.arguments(doc)?;
+        let value = self.lone_argument(doc)?;
         self.filled_text(value, "doc")
+    }
+
+    /// Returns the content of a node that has one argument and nothing else.
+    pub(crate) fn lone_argument<'n>(&mut self, node: &'n Node) -> Option<&'n Spanned<Value>> {
+        self.properties(node, &[]);
+        self.children(node, &[]);
+        self.arguments(node).map(|[value]| value)
     }
 
     /// Reads the string that is the content of `item`, not only spaces.

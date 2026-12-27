@@ -21,8 +21,9 @@ mod support;
 use egui_flowgraph::geom::Diagram;
 use nf_app::Workspace;
 use nf_diagram::{ItemId, Picture, PortId, WireId};
-use support::common::flat;
 use support::common::nested::project;
+use support::common::projects::Files;
+use support::common::{arming, flat};
 
 const TOP: &str = r#"block time module=elapsed { at 0 0; arg s=fast; }
 block pulse module=every { at 0 100; arg count=3; }
@@ -53,7 +54,10 @@ block same module=sum { at 400 300; arg s=s; input a from="one.out"; }
 
 /// Returns the wires of a graph with their label and the description of their quantity.
 fn wires(top: &str, path: &str) -> Vec<String> {
-    let files = project(top, &[("part", PART)]);
+    wires_of(project(top, &[("part", PART)]), path)
+}
+
+fn wires_of(files: Files, path: &str) -> Vec<String> {
     let workspace = Workspace::open(files, flat::NAME).expect("project opens");
     assert_eq!(workspace.load_errors(), []);
     let snapshot = workspace.snapshot().expect("project loads");
@@ -125,4 +129,28 @@ fn a_wire_without_a_result_is_unknown() {
         "view.in: - | unknown",
     ];
     assert_eq!(wires("", "part.nfgraph"), expected);
+}
+
+#[test]
+fn a_permit_has_no_quantity() {
+    let part = r#"schedule run
+inport permit { at 0 0; }
+outport same from="permit" { at 0 0; }
+block m module=motor { at 0 0; arg schedule=run; input armed from="permit"; }
+"#;
+    let top = r#"block p graph=part { at 0 0; arg run=fast; input permit from="gate.out"; }
+block m module=motor { at 0 0; arg schedule=fast; input armed from="p.same"; }
+"#;
+    let files = arming::project(&format!("{}{top}", arming::GATE), &[("part", part)]);
+    assert_eq!(
+        wires_of(files.clone(), "top.nfgraph")[3..],
+        ["m.armed: - | none, arming", "p.permit: - | none, arming"]
+    );
+    assert_eq!(
+        wires_of(files, "part.nfgraph"),
+        [
+            "m.armed: - | none, arming",
+            "outport same: - | none, arming"
+        ]
+    );
 }

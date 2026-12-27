@@ -19,6 +19,7 @@
 use super::device::{BOOT, Device, Internal};
 use super::{TOOL, VERSION};
 use crate::catalog::Catalog;
+use crate::diagnostic::Severity;
 use crate::model::{
     DevicePath, Digest, FileDigest, Firmware, LoadedProject, Manifest, ManifestComments, Release,
     Tool, Word,
@@ -47,6 +48,7 @@ pub(super) fn write(
             findings.extend(device.check(main, catalog));
         }
     }
+    findings.retain(|finding| finding.severity == Severity::Error);
     if !findings.is_empty() {
         return Err(findings.iter().map(ToString::to_string).collect());
     }

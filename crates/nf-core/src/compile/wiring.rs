@@ -34,8 +34,8 @@ use super::graphs::{GraphId, Graphs};
 use super::quantity::{self, Assignment, Product, Variable};
 use super::resolve::MemberKind;
 use super::stages::{StageId, Stages};
-use crate::catalog::{Argument, ArgumentKind, Units, ValueType};
-use crate::model::{LoadedProject, Name, ParamKind, Source, WireReference};
+use crate::catalog::{Argument, ArgumentKind, LinkType, Units};
+use crate::model::{LoadedProject, Name, Source, WireReference};
 
 /// End of a wire in a graph that reads a value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,7 +88,7 @@ struct Copy {
 #[derive(Debug, Clone)]
 struct Port {
     place: Place,
-    value_type: Option<Product>,
+    link_type: Option<Product>,
     quantity: Option<Product>,
 }
 
@@ -482,7 +482,7 @@ fn agrees(assignment: &mut Assignment, added: &[Added<'_>]) -> bool {
 /// Returns the products that are 1 when a wire has one type and one quantity.
 fn equations(reader: &Port, source: &Port) -> Vec<Product> {
     let pairs = [
-        (&reader.value_type, &source.value_type),
+        (&reader.link_type, &source.link_type),
         (&reader.quantity, &source.quantity),
     ];
     let equations = pairs.into_iter().filter_map(|pair| match pair {
@@ -494,37 +494,33 @@ fn equations(reader: &Port, source: &Port) -> Vec<Product> {
 
 impl Port {
     fn new(flat: &Flat<'_, '_>, units: &Units, end: End<'_>) -> Self {
-        let named = |value_type: ValueType| Product::named(&value_type.to_string());
-        let (place, value_type) = match end {
+        let named = |link_type: LinkType| Product::named(link_type.as_str());
+        let (place, link_type) = match end {
             End::Argument { block, argument } => {
-                let value_type = match &argument.kind {
-                    ArgumentKind::Link { signal, .. } => Some(named(signal.value_type())),
+                let link_type = match &argument.kind {
+                    ArgumentKind::Link { signal, .. } => Some(named(signal.link_type())),
                     _ => None,
                 };
-                (Place::Block(block), value_type)
+                (Place::Block(block), link_type)
             }
             End::Output { block, output } => {
                 let signal = &flat.draft.block(block).module.outputs[output].signal;
-                (Place::Output(block), Some(named(signal.value_type())))
+                (Place::Output(block), Some(named(signal.link_type())))
             }
             End::Param { item, .. } => {
-                let value_type = match item.kind {
-                    ParamKind::Float(_) => ValueType::Float,
-                    ParamKind::Int(_) => ValueType::Int,
-                    ParamKind::Bool { .. } => ValueType::Bool,
-                };
-                (Place::Param, Some(named(value_type)))
+                let value_type = item.kind.value_type();
+                (Place::Param, Some(named(value_type.into())))
             }
             End::Inport {
                 instance, index, ..
             } => {
-                let value_type = Product::of(Variable::Type(instance, index));
-                (Place::Inport(instance, index), Some(value_type))
+                let link_type = Product::of(Variable::Type(instance, index));
+                (Place::Inport(instance, index), Some(link_type))
             }
         };
         Self {
             place,
-            value_type,
+            link_type,
             quantity: quantity::of_end(flat, units, end),
         }
     }

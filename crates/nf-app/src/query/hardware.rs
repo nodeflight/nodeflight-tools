@@ -95,6 +95,8 @@ pub struct Catalog {
 pub struct Entry {
     pub name: String,
     pub doc: String,
+    #[serde(flatten)]
+    pub flags: Flags,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -114,11 +116,22 @@ pub struct PeripheralType {
     pub instance: Vec<String>,
 }
 
+/// What a user has to know before using a module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Flags {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
 /// Module type.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Module {
     pub name: String,
     pub doc: String,
+    #[serde(flatten)]
+    pub flags: Flags,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arg: Vec<Argument>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -157,7 +170,7 @@ pub enum ArgumentKind {
     },
     Const {
         #[serde(flatten)]
-        signal: Signal,
+        value: ValueType,
         #[serde(flatten)]
         omission: Omission,
     },
@@ -167,10 +180,20 @@ pub enum ArgumentKind {
     },
 }
 
-/// Type of a value with its quantity and range.
+/// Type of a link or an output with its quantity and range.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Signal {
+    Float(Numeric<f32>),
+    Int(Numeric<i32>),
+    Bool,
+    Arming,
+}
+
+/// Type of a constant with its quantity and range.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ValueType {
     Float(Numeric<f32>),
     Int(Numeric<i32>),
     Bool,
@@ -314,6 +337,7 @@ impl<S: Storage> Query<'_, '_, S> {
         let modules = catalog.modules.iter().map(|module| Entry {
             name: module.name.clone(),
             doc: module.doc.clone(),
+            flags: Flags::new(module),
         });
         let quantities = catalog.units.iter().map(|(name, unit)| Quantity {
             name: name.to_owned(),
@@ -387,6 +411,15 @@ pub(crate) fn board_tags(catalog: &Export) -> BTreeMap<String, String> {
     tags
 }
 
+impl Flags {
+    fn new(module: &catalog::Module) -> Self {
+        Self {
+            class: module.class.map(catalog::Class::as_str),
+            warning: module.warning.clone(),
+        }
+    }
+}
+
 impl Module {
     pub(super) fn new(module: &catalog::Module) -> Self {
         let arguments = module.arguments.iter().map(|argument| Argument {
@@ -402,6 +435,7 @@ impl Module {
         Self {
             name: module.name.clone(),
             doc: module.doc.clone(),
+            flags: Flags::new(module),
             arg: arguments.collect(),
             output: outputs.collect(),
         }
@@ -427,20 +461,20 @@ impl ArgumentKind {
                 optional: *optional,
             },
             catalog::ArgumentKind::Const(constant) => {
-                let (signal, omission) = match constant {
+                let (value, omission) = match constant {
                     Constant::Float { numeric, omission } => (
-                        Signal::Float(Numeric::new(numeric)),
+                        ValueType::Float(Numeric::new(numeric)),
                         Omission::new(omission, Scalar::Float),
                     ),
                     Constant::Int { numeric, omission } => (
-                        Signal::Int(Numeric::new(numeric)),
+                        ValueType::Int(Numeric::new(numeric)),
                         Omission::new(omission, |value| Scalar::Integer(value.into())),
                     ),
                     Constant::Bool { omission } => {
-                        (Signal::Bool, Omission::new(omission, Scalar::Bool))
+                        (ValueType::Bool, Omission::new(omission, Scalar::Bool))
                     }
                 };
-                Self::Const { signal, omission }
+                Self::Const { value, omission }
             }
             catalog::ArgumentKind::Text { optional } => Self::String {
                 optional: *optional,
@@ -465,6 +499,7 @@ impl Signal {
             catalog::Signal::Float(numeric) => Self::Float(Numeric::new(numeric)),
             catalog::Signal::Int(numeric) => Self::Int(Numeric::new(numeric)),
             catalog::Signal::Bool => Self::Bool,
+            catalog::Signal::Arming => Self::Arming,
         }
     }
 }

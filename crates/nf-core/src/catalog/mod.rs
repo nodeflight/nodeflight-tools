@@ -69,8 +69,8 @@ pub use hardware::{Hardware, Instance, Resource};
 pub use index::Index;
 pub use loose::Descriptions;
 pub use module::{
-    Argument, ArgumentKind, Constant, Direction, Module, Modules, Numeric, Omission, Output,
-    PeripheralFilter, Signal, ValueType,
+    Argument, ArgumentKind, Class, Constant, Direction, LinkType, Module, Modules, Numeric,
+    Omission, Output, PeripheralFilter, Signal, ValueType,
 };
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};

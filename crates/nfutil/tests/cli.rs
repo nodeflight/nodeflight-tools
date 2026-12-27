@@ -191,14 +191,14 @@ fn check_uses_a_catalog_directory() {
 #[test]
 fn errors_of_the_catalog_leave_the_other_checks() {
     let root = scratch("invalid-catalog");
-    fs::write(root.join("a.nfmod"), "nodeflight-modules version=2\n").expect("file is written");
+    fs::write(root.join("a.nfmod"), "nodeflight-modules version=3\n").expect("file is written");
     let root = root.to_str().expect("path is UTF-8");
     let (code, _, err) = run(&["check", "-", "--catalog", root], "end\nmod - x\n");
     assert_eq!(code, Some(1));
     let expected = format!(
         "-:1:1: error: [config error]: Not in stage\n\
          -:2:1: error: [config error]: Not in stage\n\
-         {root}/a.nfmod:1:20: error: [format error]: Unknown version 2, expected 1\n"
+         {root}/a.nfmod:1:20: error: [format error]: Unknown version 3, expected 1 or 2\n"
     );
     assert_eq!(err, expected);
 }

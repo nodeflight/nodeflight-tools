@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_app::command::Command;
 use nf_app::{Basis, GraphCopy, GraphOwner, Origin, Snapshot, Workspace};
 use nf_core::model::{Block, Graph, Name, Named, Point, Source, WireReference};
-use support::common::{Random, nested};
+use support::common::{Random, arming, nested};
 use support::{Files, Memory, all, apply, flat, open, text, texts};
 
 const TOP: &str = "top.nfgraph";
@@ -523,4 +523,31 @@ fn a_text_from_another_state_restores_nothing() {
     // `gen_2` reads its own output, and no other block reads it.
     let mine = self::text(&other, "mine.nfgraph");
     assert_eq!(mine.matches("from=\"gen_2.out\"").count(), 1);
+}
+
+#[test]
+fn the_wires_of_a_permit_come_back() {
+    let part = "schedule run\ninport permit { at 0 0; }\nblock m module=motor { at 0 0; arg schedule=run; input armed from=\"permit\"; }\n";
+    let nodes = r#"block m module=motor { at 0 0; arg schedule=fast; input armed from="gate.out"; }
+block s module=arming_to_bool { at 0 0; arg schedule=fast; input in from="gate.out"; }
+block p graph=part { at 0 0; arg run=fast; input permit from="gate.out"; }
+"#;
+    let files = arming::project(&format!("{}{nodes}", arming::GATE), &[("part", part)]);
+    for blocks in [&["gate"][..], &["m"], &["switch"], &["m", "s", "p"]] {
+        let mut workspace = open(&files, flat::NAME);
+        let before = graph(&workspace, TOP);
+        let text = cut(&mut workspace, TOP, blocks).expect("no outport");
+        if blocks == ["gate"] {
+            let wire = "wire from=\"gate.out\" to=\"m.armed\" type=arming";
+            assert!(text.contains(wire), "{text}");
+        }
+        assert_eq!(paste(&mut workspace, &text), [""; 0], "{blocks:?}");
+        let after = graph(&workspace, TOP);
+        let same = |graph| contents(graph, |_, _| false);
+        assert_eq!(same(&after), same(&before), "{blocks:?}");
+        let expected = "gate.out left 0";
+        for (block, input) in [("m", "armed"), ("s", "in"), ("p", "permit")] {
+            assert_eq!(source(&workspace, block, input), expected, "{blocks:?}");
+        }
+    }
 }

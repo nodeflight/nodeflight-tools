@@ -73,7 +73,7 @@ impl<'c> Checker<'c> {
     }
 
     /// Checks the next file of the load. Appends its errors to `faults`, at
-    /// most one per line, and passes the path of every valid `inc` line to
+    /// most one per line, and its warnings. Passes the path of every valid `inc` line to
     /// `include`, which returns whether the file can be queued.
     pub(super) fn file(
         &mut self,
@@ -118,6 +118,9 @@ impl<'c> Checker<'c> {
                 None => Ok(None),
             }
         });
+        if let Some(semantics) = &self.semantics {
+            faults.extend(semantics.warning(statement));
+        }
         let is_in_stage = !matches!(self.stage, Stage::Outside);
         match checked {
             Ok(fault) => faults.extend(fault),

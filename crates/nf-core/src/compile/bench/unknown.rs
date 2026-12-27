@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use super::Builder;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, Direction, Module, Numeric, Quantity, Signal, ValueType,
+    self, ArgumentKind, Bounds, Direction, LinkType, Module, Numeric, Quantity, Signal, ValueType,
 };
 use crate::compile::scenario::ScheduleFrequency;
 use crate::model::{ArgumentValue, Block, BlockKind, Graph, Name, Named, Source, WireReference};
@@ -48,6 +48,8 @@ impl Builder<'_, '_> {
                 let module = found.entry(name.value.as_str()).or_insert_with(|| Module {
                     name: name.value.to_string(),
                     doc: String::new(),
+                    class: None,
+                    warning: None,
                     arguments: Vec::new(),
                     outputs: Vec::new(),
                     location: location.clone(),
@@ -87,12 +89,12 @@ impl Builder<'_, '_> {
                     let optional = true;
                     argument(input.name(), ArgumentKind::Link { signal, optional });
                 }
-                for (output, value_type) in types.outputs(block.name()) {
+                for (output, link_type) in types.outputs(block.name()) {
                     if !module.outputs.iter().any(|other| other.name == **output) {
                         module.outputs.push(catalog::Output {
                             name: output.to_string(),
                             doc: String::new(),
-                            signal: signal(value_type),
+                            signal: signal(link_type),
                             location: location.clone(),
                         });
                     }
@@ -129,6 +131,9 @@ impl Builder<'_, '_> {
     }
 }
 
+/// Type of a wire that no known module tells.
+const DEFAULT: LinkType = LinkType::Value(ValueType::Float);
+
 /// Types of the wires of a graph with blocks of unknown modules, as far as the
 /// known module at the other end tells them.
 struct Types<'a> {
@@ -144,7 +149,7 @@ impl<'a> Types<'a> {
         }
     }
 
-    fn of_source(&self, source: &Source) -> ValueType {
+    fn of_source(&self, source: &Source) -> LinkType {
         let found = match source {
             Source::Wire { from, .. } => match &from.value {
                 WireReference::Output { block, output } => self.module(block).and_then(|module| {
@@ -155,11 +160,11 @@ impl<'a> Types<'a> {
             },
             Source::Param(_) => None,
         };
-        found.map_or(ValueType::Float, |output| output.signal.value_type())
+        found.map_or(DEFAULT, |output| output.signal.link_type())
     }
 
     /// Returns the outputs of a block that the graph reads, with a type each.
-    fn outputs(&self, block: &str) -> BTreeMap<&'a Name, ValueType> {
+    fn outputs(&self, block: &str) -> BTreeMap<&'a Name, LinkType> {
         let of_block = |wire: &'a WireReference| match wire {
             WireReference::Output {
                 block: other,
@@ -170,7 +175,7 @@ impl<'a> Types<'a> {
         let mut found = BTreeMap::new();
         for port in &self.graph.outports {
             if let Some(output) = of_block(&port.from.value) {
-                found.insert(output, ValueType::Float);
+                found.insert(output, DEFAULT);
             }
         }
         for reader in &self.graph.blocks {
@@ -185,11 +190,11 @@ impl<'a> Types<'a> {
                 let mut arguments = arguments.flat_map(|module| &module.arguments);
                 let argument = arguments.find(|argument| argument.name == input.name());
                 let known = argument.and_then(|argument| match &argument.kind {
-                    ArgumentKind::Link { signal, .. } => Some(signal.value_type()),
+                    ArgumentKind::Link { signal, .. } => Some(signal.link_type()),
                     _ => None,
                 });
-                let value_type = found.entry(output).or_insert(ValueType::Float);
-                *value_type = known.unwrap_or(*value_type);
+                let link_type = found.entry(output).or_insert(DEFAULT);
+                *link_type = known.unwrap_or(*link_type);
             }
         }
         found
@@ -197,12 +202,13 @@ impl<'a> Types<'a> {
 }
 
 /// Returns a signal of a type without quantity and limits.
-fn signal(value_type: ValueType) -> Signal {
+fn signal(link_type: LinkType) -> Signal {
     let quantity = Quantity::parse("1").expect("1 is a quantity");
-    match value_type {
-        ValueType::Float => Signal::Float(unlimited(quantity)),
-        ValueType::Int => Signal::Int(unlimited(quantity)),
-        ValueType::Bool => Signal::Bool,
+    match link_type {
+        LinkType::Value(ValueType::Float) => Signal::Float(unlimited(quantity)),
+        LinkType::Value(ValueType::Int) => Signal::Int(unlimited(quantity)),
+        LinkType::Value(ValueType::Bool) => Signal::Bool,
+        LinkType::Arming => Signal::Arming,
     }
 }
 

@@ -30,14 +30,14 @@ use super::hardware::Peripherals;
 use super::value::{self, Constant, INTEGERS, Rejection, type_error};
 use super::variables;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, Constant as ConstantKind, Direction, Export, Module, Number,
-    Omission, ValueType,
+    self, ArgumentKind, Bounds, Constant as ConstantKind, Direction, Export, LinkType, Module,
+    Number, Omission,
 };
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
     self, ArgumentValue, Binding, BlockKind, Input, ParamKind, ScheduleRole, Source, WireReference,
 };
-use crate::reader::{ARGUMENT, GRAPH, RANGE, REFERENCE, TYPE, show};
+use crate::reader::{ARGUMENT, GRAPH, MODULE_WARNING, RANGE, REFERENCE, TYPE, show};
 use crate::schema::field::Field;
 
 /// Graph whose names are resolved within the graph.
@@ -92,14 +92,14 @@ pub(super) enum Value<'p> {
 #[derive(Default)]
 struct Interface {
     /// `None` for an inport that takes any type.
-    inports: Vec<Option<ValueType>>,
+    inports: Vec<Option<LinkType>>,
     outports: Vec<Outlet>,
 }
 
 /// What drives an outport.
 #[derive(Clone, Copy)]
 enum Outlet {
-    Typed(ValueType),
+    Typed(LinkType),
     /// Inport of the same graph, by index.
     Inport(usize),
     /// The outport has an error.
@@ -110,7 +110,7 @@ enum Outlet {
 struct Start {
     /// Type of the output, the param or an inport on the way; `None` when none
     /// of them has one.
-    value_type: Option<ValueType>,
+    link_type: Option<LinkType>,
     /// Inport of the graph where the wire starts, by index.
     inport: Option<usize>,
 }
@@ -122,8 +122,9 @@ impl<'p> Unit<'p> {
     }
 }
 
-/// Resolves every graph and reports its errors. The result has the order of
-/// the indices of the graphs.
+/// Resolves every graph and reports its errors, and each block whose module has a
+/// warning, once however many instances the graph has. The result has the order
+/// of the indices of the graphs.
 ///
 /// Of a library graph that the project does not use, only the errors that do
 /// not depend on the catalog are reported.
@@ -159,6 +160,11 @@ pub(super) fn resolve<'p>(
                 if module.is_none() {
                     let headline = format!("Unknown module {}", name.value);
                     diagnostics.push(source.error(name.span, REFERENCE, headline));
+                }
+                if let Some(headline) = module.and_then(|m| m.finding(&item.name.value)) {
+                    let (span, severity) = (item.name.span, Severity::Warning);
+                    let warning = source.diagnostic(span, severity, MODULE_WARNING, headline);
+                    diagnostics.push(warning);
                 }
                 module.map_or(Target::Unknown, Target::Module)
             }
@@ -255,7 +261,7 @@ impl<'p> Resolver<'_, 'p> {
         &self,
         item: &'p model::Block,
         target: &Target<'p>,
-        types: &mut [Option<ValueType>],
+        types: &mut [Option<LinkType>],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Member<'p> {
         let kind = match target {
@@ -319,7 +325,7 @@ impl<'p> Resolver<'_, 'p> {
         &self,
         item: &'p model::Block,
         module: &'p Module,
-        types: &mut [Option<ValueType>],
+        types: &mut [Option<LinkType>],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<Option<Value<'p>>> {
         // A name that is not known may be a missing one, misspelled.
@@ -328,7 +334,7 @@ impl<'p> Resolver<'_, 'p> {
             let value = match &argument.kind {
                 ArgumentKind::Link { signal, .. } => match item.inputs.get(&argument.name) {
                     Some(input) => self
-                        .input(input, Some(signal.value_type()), types)
+                        .input(input, Some(signal.link_type()), types)
                         .map(|()| Some(Value::Input(input))),
                     None => Ok(None),
                 },
@@ -359,7 +365,7 @@ impl<'p> Resolver<'_, 'p> {
         item: &'p model::Block,
         graph: GraphId,
         content: &'p model::Graph,
-        types: &mut [Option<ValueType>],
+        types: &mut [Option<LinkType>],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<(usize, &'p Input)> {
         let block = &item.name.value;
@@ -476,7 +482,7 @@ impl<'p> Resolver<'_, 'p> {
                 inport: Some(inport),
                 ..
             }) => Outlet::Inport(inport),
-            Ok(Start { value_type, .. }) => value_type.map_or(Outlet::Unknown, Outlet::Typed),
+            Ok(Start { link_type, .. }) => link_type.map_or(Outlet::Unknown, Outlet::Typed),
             Err(UnknownOutput) => {
                 let headline = format!("Unknown source {}", port.from.value);
                 diagnostics.push(self.error(port.from.span, REFERENCE, headline));
@@ -557,10 +563,10 @@ impl<'p> Resolver<'_, 'p> {
     /// block does not have.
     fn start(&self, reference: &WireReference) -> Result<Start, UnknownOutput> {
         let nowhere = Start {
-            value_type: None,
+            link_type: None,
             inport: None,
         };
-        let mut value_type = None;
+        let mut link_type = None;
         let mut reference = reference;
         let mut is_first = true;
         let mut seen = BTreeSet::new();
@@ -572,7 +578,7 @@ impl<'p> Resolver<'_, 'p> {
                 WireReference::Inport(name) => {
                     let mut ports = self.source.content().inports.iter();
                     let inport = ports.position(|port| port.name.value == *name);
-                    return Ok(Start { value_type, inport });
+                    return Ok(Start { link_type, inport });
                 }
                 WireReference::Output { block, output } => (block, output),
             };
@@ -589,7 +595,7 @@ impl<'p> Resolver<'_, 'p> {
                         return Ok(nowhere);
                     };
                     return Ok(Start {
-                        value_type: value_type.or(Some(found.signal.value_type())),
+                        link_type: link_type.or(Some(found.signal.link_type())),
                         inport: None,
                     });
                 }
@@ -603,14 +609,14 @@ impl<'p> Resolver<'_, 'p> {
                     let inport = match interface.outports[port] {
                         Outlet::Typed(found) => {
                             return Ok(Start {
-                                value_type: value_type.or(Some(found)),
+                                link_type: link_type.or(Some(found)),
                                 inport: None,
                             });
                         }
                         Outlet::Unknown => return Ok(nowhere),
                         Outlet::Inport(inport) => inport,
                     };
-                    value_type = value_type.or(interface.inports[inport]);
+                    link_type = link_type.or(interface.inports[inport]);
                     let input = (*index, inport);
                     match self.fed_by(input).map(|input| &input.source) {
                         // A loop has an error of its own.
@@ -619,15 +625,15 @@ impl<'p> Resolver<'_, 'p> {
                         }
                         Some(Source::Param(name)) => {
                             let param = self.source.content().params.get(&name.value);
-                            let found = param.map(|param| value_type_of(&param.kind));
+                            let found = param.map(|param| param.kind.value_type().into());
                             return Ok(Start {
-                                value_type: value_type.or(found),
+                                link_type: link_type.or(found),
                                 inport: None,
                             });
                         }
                         _ => {
                             return Ok(Start {
-                                value_type,
+                                link_type,
                                 inport: None,
                             });
                         }
@@ -642,8 +648,8 @@ impl<'p> Resolver<'_, 'p> {
     fn input(
         &self,
         input: &Input,
-        expected: Option<ValueType>,
-        types: &mut [Option<ValueType>],
+        expected: Option<LinkType>,
+        types: &mut [Option<LinkType>],
     ) -> Resolved<()> {
         let name = &input.name.value;
         let (span, source): (_, &dyn std::fmt::Display) = match &input.source {
@@ -656,7 +662,7 @@ impl<'p> Resolver<'_, 'p> {
                     let headline = format!("Unknown source {}", from.value);
                     Some(self.error(from.span, REFERENCE, headline))
                 })?;
-                match (start.value_type, start.inport) {
+                match (start.link_type, start.inport) {
                     (None, Some(inport)) => {
                         let own = &mut types[inport];
                         *own = own.or(expected);
@@ -668,12 +674,16 @@ impl<'p> Resolver<'_, 'p> {
             Source::Param(param) => {
                 let param = self.source.content().params.get(&param.value);
                 // The rules of the graph file report an unknown name.
-                Some(value_type_of(&param.ok_or(None)?.kind))
+                Some(param.ok_or(None)?.kind.value_type().into())
             }
         };
         match (expected, found) {
             (Some(expected), Some(found)) if expected != found => {
-                let headline = format!("Expected {expected} for {name}, found {found} of {source}");
+                let mut headline =
+                    format!("Expected {expected} for {name}, found {found} of {source}");
+                if let Some(module) = expected.converter(found) {
+                    headline += &format!(", expected {module} between");
+                }
                 Err(Some(self.error(span, TYPE, headline)))
             }
             _ => Ok(()),
@@ -857,14 +867,6 @@ impl<'p> Resolver<'_, 'p> {
 
 /// A block does not have the output that a wire names.
 struct UnknownOutput;
-
-fn value_type_of(kind: &ParamKind) -> ValueType {
-    match kind {
-        ParamKind::Float(_) => ValueType::Float,
-        ParamKind::Int(_) => ValueType::Int,
-        ParamKind::Bool { .. } => ValueType::Bool,
-    }
-}
 
 /// Returns the range of the outer param of a binding when it is not within the
 /// one of the inner param. `limits` stands for a limit that is not given. An

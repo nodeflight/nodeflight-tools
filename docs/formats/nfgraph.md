@@ -125,7 +125,10 @@ the hardware patch may hold primitives and params.
   then read the param.
 - A wire that passes instances only, from outport to inport, ends at an output
   or a param: it does not return to itself.
-- Both ends of a wire have the same structural type.
+- Both ends of a wire have the same structural type: `float`, `int`, `bool` or
+  [`arming`](descriptions.md#type-arming). No param and no value has the type
+  `arming`, so an input of the type takes a wire from an output of the type,
+  directly or through inports and outports.
 - Quantities agree: each instance of a module and of a graph has its own
   quantity variables, and one assignment of quantities to all quantity
   variables of the project makes the two ends of every wire equal, as
@@ -302,6 +305,8 @@ nothing. A block that no such block reaches is furthest.
 | `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
 | `[type error]: Expected <type> for <name>, found <value>` | E | A value of `arg`, or a value of a param, has another type. `<type>` is `name` for a schedule or a peripheral |
 | `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ; at `from` or `param`. An inport has the type of its first reader, by the name of the block |
+| `[type error]: Expected arming for <input>, found bool of <source>, expected arming_gate between` | E | As above. The module `arming_gate` makes a permit from bools |
+| `[type error]: Expected bool for <input>, found arming of <source>, expected arming_to_bool between` | E | As above. The module `arming_to_bool` gives the state of a permit |
 | `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |
 | `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; at `from` or `param`. Quantity variables are written as in the declarations. For an inport without `quantity`, `<quantity>` is the one that the wires before give |
 | `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>, given by <block>.<input>` | E | The source is an output with a free quantity, and the wires before give it another quantity than that of the input. `<block>.<input>` is the first input of the output that has the found quantity without the output; it is left out when there is none. Both quantities are the ones that the wires before give |
@@ -310,14 +315,19 @@ nothing. A block that no such block reaches is furthest.
 | `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |
+| `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
 | `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
 
 - `<rate>` in a diagnostic is `<n> Hz` or `unknown rate`: the rate of the
   consumer, then the one of the producer.
-- `<block>` and `<output>` in a warning or info are hierarchical, as in the
+- `<block>` and `<output>` in a rate or feedback diagnostic are hierarchical, as in the
   netlist. The position is the `input` node of the reading block in its graph
   file.
+- A module warning is given once per block of a graph file, with the name of the block
+  in the file, however many instances the graph has. A graph of the project
+  without an instance has it as well, and so has a graph of a library that the project
+  uses. A graph of a library that it does not use has none.
 - Rate and feedback diagnostics need the execution order: a project with an
   error does not have them.
 - No module description identifies a low-pass filter, so every transition to

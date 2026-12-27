@@ -18,7 +18,7 @@
 
 use eframe::egui::Ui;
 use nf_app::command::Command;
-use nf_core::catalog::{self, ArgumentKind, Constant, ValueType};
+use nf_core::catalog::{self, ArgumentKind, Constant};
 use nf_core::compile::Transfer;
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, HierarchicalName, Name, Named, Param, Source,
@@ -229,8 +229,6 @@ struct Port<'a> {
     name: &'a str,
     doc: &'a str,
     details: String,
-    /// `None` for an inport, whose readers give the type.
-    kind: Option<ValueType>,
     is_required: bool,
 }
 
@@ -239,11 +237,10 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
         Interface::Module(module) => {
             let arguments = module.arguments.iter();
             let links = arguments.filter_map(|argument| match &argument.kind {
-                kind @ ArgumentKind::Link { signal, optional } => Some(Port {
+                kind @ ArgumentKind::Link { optional, .. } => Some(Port {
                     name: &argument.name,
                     doc: &argument.doc,
                     details: describe::argument(kind),
-                    kind: Some(signal.value_type()),
                     is_required: !optional,
                 }),
                 _ => None,
@@ -258,7 +255,6 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
                     .quantity
                     .as_ref()
                     .map_or_else(String::new, |q| q.value.to_string()),
-                kind: None,
                 is_required: true,
             });
             ports.collect()
@@ -272,7 +268,6 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
             name,
             doc: "",
             details: "Not known".to_owned(),
-            kind: None,
             is_required: false,
         })
         .collect();
@@ -318,10 +313,12 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
                 feeds.push((shown.clone(), Feed::Present));
             }
             let params = picture.graph().into_iter().flat_map(|graph| &graph.params);
-            let params = params.filter(|param| {
-                port.kind
-                    .is_none_or(|kind| kind == entry::type_of(&param.kind))
-            });
+            // A permit comes from a module, so an input that takes one gets no param.
+            let kind = picture
+                .project()
+                .input_type(picture.path(), block.name(), port.name);
+            let params = params
+                .filter(|param| kind.is_none_or(|kind| kind == param.kind.value_type().into()));
             feeds.extend(params.map(|param| {
                 let name = param.name().to_owned();
                 (format!("param {name}"), Feed::Param(name))
@@ -428,7 +425,7 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
     };
     let from = bindings.get(name).map(|binding| &binding.from.value);
     let shown = from.map_or_else(|| OWN.to_owned(), |from| format!("param {from}"));
-    let kind = param.map(|param| entry::type_of(&param.kind));
+    let kind = param.map(|param| param.kind.value_type());
     let doc = param
         .and_then(|param| param.doc.as_deref())
         .unwrap_or_default();
@@ -449,7 +446,7 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
         hints,
         |picture| {
             let params = picture.graph().into_iter().flat_map(|graph| &graph.params);
-            let params = params.filter(|param| kind == Some(entry::type_of(&param.kind)));
+            let params = params.filter(|param| kind == Some(param.kind.value_type()));
             let params = params.map(|param| {
                 let name = param.name.value.clone();
                 (format!("param {name}"), Some(name))
@@ -483,7 +480,7 @@ fn bind(picture: &Picture, block: &str, param: &str, from: Option<Name>) -> Outc
 
 /// Returns type, quantity, range and default of a param.
 pub(super) fn param_text(param: &Param) -> String {
-    let kind = entry::type_of(&param.kind).to_string();
+    let kind = param.kind.value_type().to_string();
     let quantity = entry::quantity_of(&param.kind).map(ToString::to_string);
     let range = Some(entry::range(&param.kind)).filter(|range| !range.is_empty());
     let default = format!("default {}", entry::default(&param.kind));

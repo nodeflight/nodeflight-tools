@@ -88,6 +88,7 @@ fn signal(signal: &Signal, units: Option<&Units>) -> Vec<String> {
         Signal::Float(number) => numeric("float", number, units),
         Signal::Int(number) => numeric("int", number, units),
         Signal::Bool => vec!["bool".to_owned()],
+        Signal::Arming => vec!["arming".to_owned()],
     }
 }
 
@@ -148,6 +149,17 @@ pub fn section(kind: &str, name: &str, facts: &str, doc: &str) -> String {
     text
 }
 
+/// Returns the text of a module before the description: its warning.
+pub fn warning(module: &Module) -> String {
+    let warning = module.warning.as_ref();
+    warning.map_or_else(String::new, |text| format!("**Warning:** {text}\n\n"))
+}
+
+/// Returns the description of a module after its warning.
+pub fn module_doc(module: &Module) -> String {
+    warning(module) + &module.doc
+}
+
 pub fn module(module: &Module, catalog: &Catalog) -> String {
     let units = catalog.units();
     let mut list = String::new();
@@ -159,12 +171,10 @@ pub fn module(module: &Module, catalog: &Catalog) -> String {
         let kind = output_kind(output, units);
         list += &format!("\n- output `{}`: {kind}", output.name);
     }
-    section(
-        "module",
-        &module.name,
-        "",
-        &format!("{}\n{list}", module.doc),
-    )
+    let class = module.class.map(|class| format!("class {class}"));
+    let class = class.unwrap_or_default();
+    let doc = format!("{}\n{list}", module.doc);
+    warning(module) + &section("module", &module.name, &class, &doc)
 }
 
 pub fn argument(module: &Module, argument: &Argument, catalog: &Catalog) -> String {

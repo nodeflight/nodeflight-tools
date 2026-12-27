@@ -16,7 +16,7 @@
 
 //! Nodes and properties of the description files of the firmware.
 
-use nf_core::catalog::ResourceKind;
+use nf_core::catalog::{LinkType, ResourceKind, ValueType};
 use nf_core::format::Format;
 
 use super::place::OpenNode;
@@ -25,7 +25,6 @@ use super::place::OpenNode;
 pub type Property = (&'static str, &'static [&'static str]);
 
 const BOOL: &[&str] = &["#true", "#false"];
-const VALUE_TYPES: &[&str] = &["float", "int", "bool"];
 const INTERFACES: &[&str] = &["gpio", "serial", "pwm", "spi"];
 
 /// Returns the nodes that a parent can have, `is_repeated` for those that it
@@ -35,7 +34,13 @@ pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String,
     const REPEATED: bool = true;
     let fixed: &[(&str, bool)] = match (format, parents) {
         (Format::Modules, []) => &[("module", REPEATED)],
-        (Format::Modules, ["module"]) => &[("doc", ONCE), ("arg", REPEATED), ("output", REPEATED)],
+        (Format::Modules, ["module"]) => &[
+            ("doc", ONCE),
+            ("class", ONCE),
+            ("warning", ONCE),
+            ("arg", REPEATED),
+            ("output", REPEATED),
+        ],
         (Format::Units, []) => &[("unit", REPEATED)],
         (Format::Peripherals, []) => &[("peripheral", REPEATED)],
         (Format::Peripherals, ["peripheral"]) => {
@@ -73,7 +78,10 @@ pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String,
 /// Returns the properties that a node can have.
 pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Property> {
     let name = node.name.as_str();
-    let is_bool = node.property("type") == Some("bool");
+    let link_type = node.property("type").and_then(LinkType::parse);
+    let is_bool = link_type == Some(LinkType::Value(ValueType::Bool));
+    // An incomplete node without a type can become a number.
+    let is_number = !is_bool && link_type != Some(LinkType::Arming);
     let mut properties: Vec<Property> = match (format, parents, name) {
         (Format::Modules, ["module"], "arg") => match node.property("kind") {
             Some("peripheral") => vec![
@@ -86,9 +94,15 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
             }
             Some("string") => vec![("kind", KINDS), ("optional", BOOL)],
             kind => {
-                let mut all = vec![("kind", KINDS), ("type", VALUE_TYPES)];
+                let is_const = kind == Some("const");
+                let types: &[&str] = if is_const {
+                    &ValueType::WORDS
+                } else {
+                    &LinkType::WORDS
+                };
+                let mut all = vec![("kind", KINDS), ("type", types)];
                 all.extend(NUMBER);
-                if kind == Some("const") {
+                if is_const {
                     all.push(("default", if is_bool { BOOL } else { &[] }));
                 }
                 all.push(("optional", BOOL));
@@ -96,7 +110,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
             }
         },
         (Format::Modules, ["module"], "output") => {
-            let mut all = vec![("type", VALUE_TYPES)];
+            let mut all: Vec<Property> = vec![("type", &LinkType::WORDS)];
             all.extend(NUMBER);
             all
         }
@@ -131,7 +145,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         (Format::Board, [], "disk") => vec![("kind", &["int", "sdcard"])],
         _ => Vec::new(),
     };
-    if is_bool {
+    if !is_number {
         properties.retain(|(key, _)| !matches!(*key, "quantity" | "min" | "max"));
     }
     properties

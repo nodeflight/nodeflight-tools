@@ -87,7 +87,7 @@ nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a
 | - | - |
 | `from` | Output of a block of the text |
 | `to` | Input of a block that is not in the text |
-| `type`, `quantity` | Declaration of the input. An inport has no `type`, and `quantity` only when it declares one |
+| `type`, `quantity` | Declaration of the input. `type` is `float`, `int`, `bool` or [`arming`](formats/descriptions.md#type-arming). An inport has no `type`, and `quantity` only when it declares one |
 
 - The nodes are a list of names for [the paste](#restored-wires), and no order to
   connect them. A program that writes a text cannot make a paste connect an input.

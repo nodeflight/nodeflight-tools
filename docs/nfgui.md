@@ -43,7 +43,7 @@ The compiler runs in the background after each change. Until it has a result, th
 marks and quantities on the wires are those of the state before.
 
 A wire has its quantity as a label. The label is left out for the quantity `1`, for a
-bool, for a quantity that the compiler does not report, and where the instances of the
+bool or a permit, for a quantity that the compiler does not report, and where the instances of the
 graph differ in it. The tooltip of the wire and the inspector tell which one it is:
 
 | Text | Meaning |
@@ -51,6 +51,7 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 | `1`, `length/time` | Quantity as the graph format writes it |
 | `different between instances: length, time` | The instances of the graph have these |
 | `none, bool` | A bool has no quantity |
+| `none, arming` | A permit has no quantity |
 | `unknown` | The compiler reports none, as in a graph without an instance |
 
 A wire to an outport has no label. Its quantity is the one of another wire from the
@@ -246,7 +247,8 @@ Without a hardware file, a peripheral is a text. A marked field misses a value t
 compiler needs. An empty argument is left out of the file.
 
 The choice of an input has its present wire, the params that fit, and `none`. A param
-takes the place of the wire. A new wire is drawn in the graph.
+takes the place of the wire. A new wire is drawn in the graph. An input of the type
+`arming` takes no param.
 
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last

@@ -235,3 +235,24 @@ fn help_and_version_go_to_stdout() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert!(out.starts_with("Usage: nfbuild <project.nfproj> --out <directory>\n"));
 }
+
+#[test]
+fn a_warning_of_a_module_does_not_fail() {
+    let root = scratch("build-warning");
+    let nodes = "block always module=arming_always { at 0 0; arg schedule=fast; }\n";
+    for (path, bytes) in common::arming::project(nodes, &[]) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("file has a directory")).expect("directory");
+        fs::write(path, bytes).expect("file is written");
+    }
+    let (code, _, err) = run(&root, &["flat.nfproj", "--out", "build"]);
+    assert_eq!(
+        (code, err.as_str()),
+        (
+            Some(0),
+            "top.nfgraph:6:7: warning: [module warning]: always uses arming_always: Permit without an arming sequence: motors and other outputs can start as soon as the netlist is loaded.\n"
+        )
+    );
+    let stage = fs::read_to_string(root.join("build/flat.nfnet")).expect("file is readable");
+    assert!(stage.contains("mod always arming_always fast\n"), "{stage}");
+}

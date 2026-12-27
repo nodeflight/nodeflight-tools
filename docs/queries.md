@@ -207,6 +207,8 @@ Without `place`, a block of the project cannot be resolved: `delay` and
  "peripheral": [{"name": "usb_vcp", "type": "serial", "doc": "Serial port over USB.", "instance": ["usb_vcp", "usb_vcp2"]}]}
 ```
 
+A module also has `class` and `warning`, as in [`module`](#module).
+
 `quantity` has the base quantities; a quantity of a param or a port is a product
 of their powers. `instance` lists the names for `add_peripheral`.
 
@@ -224,12 +226,16 @@ The arguments have the order and the properties of the
 [module file](formats/descriptions.md). A `link` is an input of the block, for `connect`
 and `bind_input`; the others are for `set_arg`. `output` lists the outputs.
 
+`class`, such as `dangerous`, and `warning` come after `doc`. Each is left out for a
+module without it. [Class and warning](formats/descriptions.md#class-and-warning) has
+their meaning.
+
 | `kind` | Further fields |
 | - | - |
 | `peripheral` | `type` that it accepts |
 | `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of |
-| `link` | `type`, and for a number `quantity`, `min` and `max` |
-| `const` | The same, and `default` |
+| `link` | `type`: `float`, `int`, `bool` or `arming`. For a number `quantity`, `min` and `max` |
+| `const` | `type`: `float`, `int` or `bool`. For a number `quantity`, `min` and `max`. `default` |
 | `string` | |
 
 `"optional": true` marks an argument that can be left out. A `const` can be left

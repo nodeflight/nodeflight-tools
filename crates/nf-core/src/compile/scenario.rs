@@ -27,7 +27,7 @@ use nf_kdl::{Shown, Span};
 
 use super::graphs::{GraphId, Graphs};
 use super::{value, variables};
-use crate::catalog::{ArgumentKind, Direction, Modules, ValueType};
+use crate::catalog::{ArgumentKind, Direction, LinkType, Modules, ValueType};
 use crate::diagnostic::{self, Diagnostic};
 use crate::model::{
     ArgumentValue, At, Block, BlockKind, Check, File, Graph, LoadedScenario, Scenario,
@@ -214,7 +214,7 @@ struct Needed {
 /// Result of looking up a signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Found {
-    Type(ValueType),
+    Type(LinkType),
     /// The catalog lacks the module, or nothing reads the inport.
     Untyped,
     Missing,
@@ -355,7 +355,7 @@ impl<'s> Resolver<'_, 's> {
             self.errors.push(source.error(span, NAME, headline));
         } else {
             let origin = InputOrigin::Module;
-            let kind = Found::Type(ValueType::Float);
+            let kind = Found::Type(ValueType::Float.into());
             signals.insert(name.clone(), Needed { origin, kind });
         }
     }
@@ -388,7 +388,7 @@ impl<'s> Resolver<'_, 's> {
                 let mut outputs = module.outputs.iter();
                 let output = outputs.find(|other| other.name == output);
                 return output.map_or(Found::Missing, |output| {
-                    Found::Type(output.signal.value_type())
+                    Found::Type(output.signal.link_type())
                 });
             }
             let Some(target) = self.graphs.target(graph, block) else {
@@ -434,7 +434,7 @@ impl<'s> Resolver<'_, 's> {
                     let mut arguments = module.into_iter().flat_map(|m| &m.arguments);
                     let argument = arguments.find(|argument| argument.name == input);
                     if let Some(ArgumentKind::Link { signal, .. }) = argument.map(|a| &a.kind) {
-                        return Found::Type(signal.value_type());
+                        return Found::Type(signal.link_type());
                     }
                 }
                 BlockKind::Graph { .. } => {
@@ -494,8 +494,14 @@ impl<'s> Resolver<'_, 's> {
             let origin = needed.origin;
             inputs.push(ScenarioInput { origin, stimulus });
         }
-        for name in signals.keys() {
-            if self.scenario.stimuli.get(name).is_none() {
+        for (name, needed) in signals {
+            if self.scenario.stimuli.get(name).is_some() {
+                continue;
+            }
+            if needed.kind == Found::Type(LinkType::Arming) {
+                // No stimulus can give it, so a missing one is no advice.
+                self.check_type(self.file.header().span, name, needed.kind);
+            } else {
                 self.header_error(SCENARIO, format!("Missing stimulus {name}"));
             }
         }
@@ -521,7 +527,7 @@ impl<'s> Resolver<'_, 's> {
 
     fn check_type(&mut self, span: Option<Span>, signal: &str, found: Found) {
         if let Found::Type(kind) = found
-            && kind != ValueType::Float
+            && kind != LinkType::Value(ValueType::Float)
         {
             let headline = format!("Expected float for {signal}, found {kind}");
             self.error(span, TYPE, headline);

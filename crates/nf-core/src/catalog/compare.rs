@@ -18,7 +18,9 @@
 
 use std::fmt;
 
-use super::module::{ArgumentKind, Direction, Module, Modules, PeripheralFilter, ValueType};
+use super::module::{
+    ArgumentKind, Direction, LinkType, Module, Modules, PeripheralFilter, ValueType,
+};
 use super::quantity::Quantity;
 use crate::diagnostic::{self, Diagnostic};
 use crate::reader::{Location, diagnostic};
@@ -37,10 +39,10 @@ struct Signature<'a> {
 enum Shape {
     Peripheral(PeripheralFilter),
     Schedule(Direction),
-    Link(ValueType),
+    Link(LinkType),
     Const(ValueType),
     Text,
-    Output(ValueType),
+    Output(LinkType),
 }
 
 impl Modules {
@@ -50,8 +52,8 @@ impl Modules {
     ///
     /// A module must have the same arguments and outputs in the same order:
     /// name, kind, type, direction and whether `-` is valid. Documentation,
-    /// quantities, ranges and defaults do not count, since a firmware does not
-    /// contain them. The diagnostics are at the descriptions of these modules,
+    /// class, warning, quantities, ranges and defaults do not count, since a
+    /// firmware does not contain them. The diagnostics are at the descriptions of these modules,
     /// sorted for output.
     pub fn check_compatible<'n>(
         &self,
@@ -184,7 +186,7 @@ fn arguments_of(module: &Module) -> Vec<Signature<'_>> {
             shape: match &argument.kind {
                 ArgumentKind::Peripheral { accepts, .. } => Shape::Peripheral(*accepts),
                 ArgumentKind::Schedule { direction, .. } => Shape::Schedule(*direction),
-                ArgumentKind::Link { signal, .. } => Shape::Link(signal.value_type()),
+                ArgumentKind::Link { signal, .. } => Shape::Link(signal.link_type()),
                 ArgumentKind::Const(constant) => Shape::Const(constant.value_type()),
                 ArgumentKind::Text { .. } => Shape::Text,
             },
@@ -199,7 +201,7 @@ fn outputs_of(module: &Module) -> Vec<Signature<'_>> {
     outputs
         .map(|output| Signature {
             name: &output.name,
-            shape: Shape::Output(output.signal.value_type()),
+            shape: Shape::Output(output.signal.link_type()),
             optional: false,
         })
         .collect()
@@ -211,10 +213,10 @@ impl fmt::Display for Signature<'_> {
         match self.shape {
             Shape::Peripheral(filter) => write!(f, "peripheral {filter}"),
             Shape::Schedule(direction) => write!(f, "scheduler {direction}"),
-            Shape::Link(value_type) => write!(f, "link {value_type}"),
+            Shape::Link(link_type) => write!(f, "link {link_type}"),
             Shape::Const(value_type) => write!(f, "const {value_type}"),
             Shape::Text => f.write_str("string"),
-            Shape::Output(value_type) => write!(f, "{value_type}"),
+            Shape::Output(link_type) => write!(f, "{link_type}"),
         }?;
         f.write_str(if self.optional { " optional" } else { "" })
     }

@@ -16,7 +16,7 @@
 
 //! Suggestions in netlists.
 
-use nf_core::catalog::{ArgumentKind, Constant, Omission};
+use nf_core::catalog::{ArgumentKind, Constant, Omission, ValueType};
 use nf_core::netlist::{Content, Keyword};
 
 use super::{Completion, CompletionKind, Form, Suggestions};
@@ -76,7 +76,7 @@ pub fn complete(snapshot: &Snapshot, document: &Document, offset: usize) -> Vec<
             found.add(Form::Plain, CompletionKind::Word, "-", "unnamed instance");
         }
         (2, Some(Keyword::Var)) => {
-            for kind in ["float", "int", "bool"] {
+            for kind in ValueType::WORDS {
                 found.add(Form::Plain, CompletionKind::Word, kind, "type");
             }
         }
@@ -142,7 +142,8 @@ fn modules(snapshot: &Snapshot, document: &Document, found: &mut Suggestions) {
         let arguments: Vec<&str> = module.arguments.iter().map(|a| a.name.as_str()).collect();
         let detail = arguments.join(" ");
         let kind = CompletionKind::Module;
-        found.add_with(Form::Plain, kind, &module.name, &detail, &module.doc);
+        let doc = describe::module_doc(module);
+        found.add_with(Form::Plain, kind, &module.name, &detail, &doc);
     }
 }
 
@@ -186,11 +187,11 @@ fn argument(
         }
         ArgumentKind::Link { signal, .. } => {
             let units = catalog.known().and_then(|catalog| catalog.units());
-            let value_type = signal.value_type();
+            let link_type = signal.link_type();
             for (instance, module) in names(Keyword::Mod) {
                 let outputs = catalog.module(&module).map(|module| &module.outputs);
                 for output in outputs.into_iter().flatten() {
-                    if instance != "-" && output.signal.value_type() == value_type {
+                    if instance != "-" && output.signal.link_type() == link_type {
                         let label = format!("{instance}.{}", output.name);
                         let detail = describe::output_kind(output, units);
                         let kind = CompletionKind::Output;
@@ -199,7 +200,7 @@ fn argument(
                 }
             }
             for (name, kind) in names(Keyword::Var) {
-                if kind == value_type.to_string() {
+                if kind == link_type.as_str() {
                     let label = format!("@{name}");
                     found.add(Form::Plain, CompletionKind::Name, &label, &kind);
                 }

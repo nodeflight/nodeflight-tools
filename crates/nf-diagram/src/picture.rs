@@ -206,8 +206,8 @@ impl Picture {
             let quantities = annotations.quantities_of(&wire.id);
             let quantities = quantities.or_else(|| of_sources.get(&source));
             let quantities = quantities.unwrap_or(const { &BTreeSet::new() });
-            let is_bool = || quantity::is_bool(project, path, &source, &id);
-            let quantity = WireQuantity::new(quantities, is_bool);
+            let link_type = || quantity::type_of(project, path, &source, &id);
+            let quantity = WireQuantity::new(quantities, link_type);
             Wire {
                 id,
                 source,

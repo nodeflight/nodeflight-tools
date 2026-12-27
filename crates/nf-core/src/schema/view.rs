@@ -23,7 +23,7 @@ use super::types::{At, Place, Real};
 use super::{Arguments, NodeRule, Properties, Schema, find};
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
-use crate::reader::{ParsedFile, VERSION, property};
+use crate::reader::{ParsedFile, property};
 
 /// Typed content of a format.
 pub(crate) trait Model: Sized {
@@ -38,7 +38,8 @@ pub(crate) trait Model: Sized {
 
     /// Returns the tree of a new file.
     fn to_document(&self) -> Document {
-        let header = Node::build(Self::SCHEMA.format.node()).with("version", &VERSION);
+        let format = Self::SCHEMA.format;
+        let header = Node::build(format.node()).with("version", &format.newest_version());
         let mut document = Document::default();
         document.nodes_mut().push(header);
         document.nodes_mut().extend(self.write());

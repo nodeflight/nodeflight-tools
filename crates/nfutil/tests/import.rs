@@ -795,3 +795,28 @@ fn changed_cards_give_a_project_or_errors() {
     );
     assert!(counts.0 > 5 && counts.1 > 0 && counts.2 > 20, "{counts:?}");
 }
+
+#[test]
+fn a_warning_of_a_module_does_not_stop_an_import() {
+    let setup = Setup::new("import-warning");
+    setup.write(
+        "catalog/modules/force.nfmod",
+        "nodeflight-modules version=2
+module force {
+    doc \"Grants the permit at all times.\"
+    class dangerous
+    warning \"Motors can start at power on.\"
+    output out type=arming { doc \"Permit.\"; }
+}
+",
+    );
+    let (code, messages) = setup.import_stage("mod f force\n");
+    assert_eq!(code, Some(0), "{messages}");
+    let expected =
+        "a.nfnet:2:1: warning: [module warning]: f uses force: Motors can start at power on.";
+    assert!(messages.contains(expected), "{messages}");
+    assert!(setup.out().is_dir());
+    let (code, messages) = setup.import_stage("mod f force\nmod g none\n");
+    assert_eq!(code, Some(1), "{messages}");
+    assert!(!setup.out().exists());
+}

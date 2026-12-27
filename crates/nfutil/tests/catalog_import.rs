@@ -268,3 +268,26 @@ fn the_files_of_a_device_are_no_source() {
     assert_eq!(code, Some(2));
     assert!(err.starts_with("[usage error]: Missing argument"), "{err}");
 }
+
+#[test]
+fn a_warning_of_a_module_does_not_refuse_a_catalog() {
+    let root = scratch("catalog-warning");
+    let (source, target) = (root.join("source"), root.join("catalog"));
+    export_to(&source);
+    let module = "nodeflight-modules version=2
+module force {
+    doc \"Grants the permit at all times.\"
+    class dangerous
+    warning \"Motors can start at power on.\"
+    output out type=arming { doc \"Permit.\"; }
+}
+";
+    fs::write(source.join("modules/force.nfmod"), module).expect("file is written");
+    edit(
+        &source.join("int/boot.nfnet"),
+        "end boot",
+        "mod f force\nend boot",
+    );
+    assert_eq!(import(&source, &target), silent());
+    assert_eq!(tree(&target), tree(&source));
+}

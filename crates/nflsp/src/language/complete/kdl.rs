@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use nf_core::catalog::{ArgumentKind, Constant, Module, PeripheralFilter};
+use nf_core::catalog::{ArgumentKind, Class, Constant, Module, PeripheralFilter};
 use nf_core::format::{FileKind, Format};
 use nf_core::model::HierarchicalName;
 use nf_core::vocabulary::{self, ValueEntry};
@@ -132,7 +132,11 @@ impl Context<'_> {
         let parents = self.place.parents();
         let node = self.place.node();
         if parents.is_empty() && node.children.is_empty() {
-            let header = format!("{} version=1", self.format.node());
+            let header = format!(
+                "{} version={}",
+                self.format.node(),
+                self.format.newest_version()
+            );
             found.add(
                 Form::Plain,
                 CompletionKind::Keyword,
@@ -384,6 +388,12 @@ impl Context<'_> {
             if let Some(kind) = kind {
                 words(kind, found);
             }
+        } else if (self.format, &parents[..], name, index)
+            == (Format::Modules, &["module"], "class", 0)
+        {
+            for class in Class::ALL {
+                found.add(Form::Plain, CompletionKind::Word, class.as_str(), "class");
+            }
         }
     }
 
@@ -598,7 +608,8 @@ impl Context<'_> {
                 let modules = self.known().and_then(|catalog| catalog.modules());
                 for module in modules.into_iter().flat_map(|modules| modules.iter()) {
                     let kind = CompletionKind::Module;
-                    found.add_with(Form::Bare, kind, &module.name, "module", &module.doc);
+                    let doc = describe::module_doc(module);
+                    found.add_with(Form::Bare, kind, &module.name, "module", &doc);
                 }
             }
             (Format::Graph, "block", "graph") => self.graphs(found),

@@ -25,8 +25,8 @@ use super::fault::{Fault, FaultKind};
 use super::instruction::{Instruction, Keyword, bool, float, int};
 use super::parser::{Statement, Word};
 use crate::catalog::{
-    ArgumentKind, Bounds, Catalog, Constant, Direction, Instance, Module, Number, PeripheralFilter,
-    Resource, ValueType,
+    ArgumentKind, Bounds, Catalog, Constant, Direction, Instance, LinkType, Module, Number,
+    PeripheralFilter, Resource, ValueType,
 };
 
 /// Names that the lines of a load define, with the first definition.
@@ -43,12 +43,7 @@ impl Names {
         let [name, rest @ ..] = &statement.arguments[..] else {
             return;
         };
-        let value_type = match rest.first().map(|word| word.value.as_str()) {
-            Some("float") => Some(ValueType::Float),
-            Some("int") => Some(ValueType::Int),
-            Some("bool") => Some(ValueType::Bool),
-            _ => None,
-        };
+        let value_type = rest.first().and_then(|word| ValueType::parse(&word.value));
         let known = self.vars.entry(name.value.clone()).or_insert(value_type);
         // Of two lines with different types, either may be the mistake.
         if *known != value_type {
@@ -119,7 +114,7 @@ enum Source<'c> {
 struct Link {
     instance: String,
     output: String,
-    value_type: ValueType,
+    link_type: LinkType,
     span: Span,
 }
 
@@ -195,6 +190,22 @@ impl<'c> Semantics<'c> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// Returns the finding of a `mod` line, valid or not, whose module has a
+    /// warning.
+    pub(super) fn warning(&self, statement: &Statement) -> Option<Fault> {
+        let [name, module, ..] = &statement.arguments[..] else {
+            return None;
+        };
+        if statement.keyword() != Ok(Keyword::Mod) {
+            return None;
+        }
+        let module = self.catalog.modules()?.get(&module.value)?;
+        Some(Fault {
+            kind: FaultKind::ModuleWarning(module.finding(&name.value)?),
+            span: statement.name.span,
+        })
     }
 
     /// Notes what a rejected line may have defined.
@@ -378,7 +389,7 @@ impl<'c> Semantics<'c> {
         }
         for (argument, word) in given() {
             if let ArgumentKind::Link { signal, .. } = &argument.kind {
-                let link = self.link(word, signal.value_type(), names)?;
+                let link = self.link(word, signal.link_type(), names)?;
                 effects.links.extend(link);
             }
         }
@@ -417,15 +428,12 @@ impl<'c> Semantics<'c> {
 
     /// Checks a link word. Returns the request for an output; a parameter
     /// resolves at once.
-    fn link(
-        &self,
-        word: &Word,
-        value_type: ValueType,
-        names: &Names,
-    ) -> Result<Option<Link>, Fault> {
+    fn link(&self, word: &Word, link_type: LinkType, names: &Names) -> Result<Option<Link>, Fault> {
         if let Some(name) = word.value.strip_prefix('@') {
             return match names.vars.get(name) {
-                Some(Some(found)) if *found != value_type => Err(word.fault(FaultKind::LinkType)),
+                Some(Some(found)) if link_type != (*found).into() => {
+                    Err(word.fault(|link| link_fault(link, link_type, (*found).into())))
+                }
                 Some(_) => Ok(None),
                 None if self.may_exist(Namespace::Var, name) => Ok(None),
                 None => Err(word.fault(FaultKind::UnknownLink)),
@@ -436,7 +444,7 @@ impl<'c> Semantics<'c> {
                 Ok(Some(Link {
                     instance: instance.to_owned(),
                     output: output.to_owned(),
-                    value_type,
+                    link_type,
                     span: word.span,
                 }))
             }
@@ -445,22 +453,25 @@ impl<'c> Semantics<'c> {
     }
 
     fn resolve(&self, link: &Link) -> Result<(), Fault> {
-        let fault = |kind: fn(String) -> FaultKind| {
+        let fault = |kind| {
             Err(Fault {
-                kind: kind(format!("{}.{}", link.instance, link.output)),
+                kind,
                 span: link.span,
             })
         };
+        let name = || format!("{}.{}", link.instance, link.output);
         let module = match self.sources.get(&link.instance) {
             Some(Source::Known(module)) => module,
             Some(Source::Unknown) => return Ok(()),
             None if self.may_exist(Namespace::Instance, &link.instance) => return Ok(()),
-            None => return fault(FaultKind::UnknownLink),
+            None => return fault(FaultKind::UnknownLink(name())),
         };
         match module.outputs.iter().find(|o| o.name == link.output) {
-            Some(output) if output.signal.value_type() == link.value_type => Ok(()),
-            Some(_) => fault(FaultKind::LinkType),
-            None => fault(FaultKind::UnknownLink),
+            Some(output) => match output.signal.link_type() {
+                found if found == link.link_type => Ok(()),
+                found => fault(link_fault(name(), link.link_type, found)),
+            },
+            None => fault(FaultKind::UnknownLink(name())),
         }
     }
 
@@ -482,6 +493,15 @@ impl<'c> Semantics<'c> {
             Source::Unknown
         };
         self.sources.insert(name, source);
+    }
+}
+
+/// Builds the error of a link of the type `found` to an argument of the type
+/// `expected`.
+fn link_fault(link: String, expected: LinkType, found: LinkType) -> FaultKind {
+    match expected.converter(found) {
+        Some(module) => FaultKind::MissingConverter { link, module },
+        None => FaultKind::LinkType(link),
     }
 }
 

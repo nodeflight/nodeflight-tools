@@ -66,6 +66,12 @@ An included file that is missing from a mapped directory is an error. A file of
 a directory without `--map`, `/int` included, is left out, and the check goes
 on with the next file.
 
+With a catalog, every `mod` line of a module with a
+[`warning`](formats/descriptions.md#class-and-warning) gives the warning
+`[module warning]: <instance> uses <module>: <warning>`. An `arming` input takes the
+output of an `arming` only: `[link error]: Bad type <link>, need arming_gate` for a
+`bool`. An `arming` on a `bool` input ends with `need arming_to_bool`.
+
 ```console
 $ nfutil check boot.nfnet --map /ext=card/ext
 card/ext/nf/main.nfnet:4:13: error: [config error]: Bad float 1e3
@@ -483,7 +489,8 @@ that changes the function, a warning at the `mod` line reports it:
   it. Some modules depend on the order, such as those that number USB ports.
 
 Warnings and infos do not change the exit code. The import does not print the
-warnings of the compiler; `nfutil check` on the project does.
+warnings of the compiler; `nfutil check` on the project does. It prints the
+[module warnings](#netlists) of the netlist.
 
 ### Messages
 

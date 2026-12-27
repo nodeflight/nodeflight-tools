@@ -19,6 +19,7 @@
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
 
+pub mod arming;
 pub mod descriptions;
 pub mod flat;
 pub mod function;

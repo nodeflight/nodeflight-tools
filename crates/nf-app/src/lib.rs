@@ -103,6 +103,7 @@ mod revision;
 mod snapshot;
 mod stages;
 mod storage;
+mod types;
 mod unbind;
 mod view;
 mod workspace;

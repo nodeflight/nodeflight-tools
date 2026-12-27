@@ -20,16 +20,12 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use nf_app::Snapshot;
-use nf_core::catalog::{ArgumentKind, ValueType};
-use nf_core::model::{BlockKind, Source, WireReference};
+use nf_core::catalog::{LinkType, ValueType};
 
 use crate::picture::{ItemId, PortId, WireId};
 
 /// Quantity without a unit, as the graph format writes it.
 const ONE: &str = "1";
-/// Graphs to follow at most to the module at the end of a wire. A graph that contains
-/// itself has no end.
-const MAX_DEPTH: usize = 32;
 
 /// Quantity of a wire, for a reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +36,8 @@ pub enum WireQuantity {
     Several(BTreeSet<String>),
     /// The wire carries a bool, which has none.
     Bool,
+    /// The wire carries a permit, which has none.
+    Arming,
     /// The compiler has not found one.
     Unknown,
 }
@@ -53,19 +51,27 @@ impl fmt::Display for WireQuantity {
                 write!(f, "different between instances: {}", texts.join(", "))
             }
             Self::Bool => f.write_str("none, bool"),
+            Self::Arming => f.write_str("none, arming"),
             Self::Unknown => f.write_str("unknown"),
         }
     }
 }
 
 impl WireQuantity {
-    /// Makes the value from those of the instances of the graph.
-    pub(crate) fn new(texts: &BTreeSet<String>, is_bool: impl FnOnce() -> bool) -> Self {
+    /// Makes the value from those of the instances of the graph, and the type of the
+    /// wire.
+    pub(crate) fn new(
+        texts: &BTreeSet<String>,
+        link_type: impl FnOnce() -> Option<LinkType>,
+    ) -> Self {
         match (texts.first(), texts.len()) {
             (Some(text), 1) => Self::Known(text.clone()),
             (Some(_), _) => Self::Several(texts.clone()),
-            (None, _) if is_bool() => Self::Bool,
-            (None, _) => Self::Unknown,
+            (None, _) => match link_type() {
+                Some(LinkType::Value(ValueType::Bool)) => Self::Bool,
+                Some(LinkType::Arming) => Self::Arming,
+                Some(LinkType::Value(ValueType::Float | ValueType::Int)) | None => Self::Unknown,
+            },
         }
     }
 
@@ -74,93 +80,26 @@ impl WireQuantity {
     pub(crate) fn label(&self) -> Option<&str> {
         match self {
             Self::Known(text) if text != ONE => Some(text),
-            Self::Known(_) | Self::Several(_) | Self::Bool | Self::Unknown => None,
+            Self::Known(_) | Self::Several(_) | Self::Bool | Self::Arming | Self::Unknown => None,
         }
     }
 }
 
-/// Returns whether the wire from `source` to `target` carries a bool.
-pub(crate) fn is_bool(project: &Snapshot, path: &str, source: &WireId, target: &WireId) -> bool {
+/// Returns the type of the wire from `source` to `target`; `None` when no known module
+/// gives it.
+pub(crate) fn type_of(
+    project: &Snapshot,
+    path: &str,
+    source: &WireId,
+    target: &WireId,
+) -> Option<LinkType> {
     let of_source = match (&source.block, &source.port) {
-        (ItemId::Block(block), PortId::Output(output)) => {
-            type_of_output(project, path, block, output, MAX_DEPTH)
-        }
-        (ItemId::Inport(name), _) => type_of_inport(project, path, name, MAX_DEPTH),
+        (ItemId::Block(block), PortId::Output(output)) => project.output_type(path, block, output),
+        (ItemId::Inport(name), _) => project.inport_type(path, name),
         _ => None,
     };
-    let kind = of_source.or_else(|| match (&target.block, &target.port) {
-        (ItemId::Block(block), PortId::Input(input)) => {
-            type_of_input(project, path, block, input, MAX_DEPTH)
-        }
+    of_source.or_else(|| match (&target.block, &target.port) {
+        (ItemId::Block(block), PortId::Input(input)) => project.input_type(path, block, input),
         _ => None,
-    });
-    kind == Some(ValueType::Bool)
-}
-
-fn type_of_output(
-    project: &Snapshot,
-    path: &str,
-    block: &str,
-    output: &str,
-    depth: usize,
-) -> Option<ValueType> {
-    let depth = depth.checked_sub(1)?;
-    let (_, graph) = project.graph(path)?;
-    match &graph.blocks.get(block)?.kind {
-        BlockKind::Module(module) => {
-            let module = project.project().catalog().modules.get(&module.value)?;
-            let output = module.outputs.iter().find(|own| own.name == output)?;
-            Some(output.signal.value_type())
-        }
-        BlockKind::Graph { .. } => {
-            let path = project.target(path, block)?;
-            let (_, graph) = project.graph(path)?;
-            match &graph.outports.get(output)?.from.value {
-                WireReference::Output { block, output } => {
-                    type_of_output(project, path, block, output, depth)
-                }
-                WireReference::Inport(name) => type_of_inport(project, path, name, depth),
-            }
-        }
-    }
-}
-
-fn type_of_input(
-    project: &Snapshot,
-    path: &str,
-    block: &str,
-    input: &str,
-    depth: usize,
-) -> Option<ValueType> {
-    let depth = depth.checked_sub(1)?;
-    let (_, graph) = project.graph(path)?;
-    match &graph.blocks.get(block)?.kind {
-        BlockKind::Module(module) => {
-            let module = project.project().catalog().modules.get(&module.value)?;
-            let argument = module.arguments.iter().find(|own| own.name == input)?;
-            match &argument.kind {
-                ArgumentKind::Link { signal, .. } => Some(signal.value_type()),
-                _ => None,
-            }
-        }
-        BlockKind::Graph { .. } => {
-            type_of_inport(project, project.target(path, block)?, input, depth)
-        }
-    }
-}
-
-/// Returns the type of a block that reads an inport. All have the same type in a valid
-/// project.
-fn type_of_inport(project: &Snapshot, path: &str, inport: &str, depth: usize) -> Option<ValueType> {
-    let (_, graph) = project.graph(path)?;
-    let is_read = |source: &Source| match source {
-        Source::Wire { from, .. } => {
-            matches!(&from.value, WireReference::Inport(name) if name.as_str() == inport)
-        }
-        Source::Param(_) => false,
-    };
-    graph.blocks.iter().find_map(|block| {
-        let input = block.inputs.iter().find(|own| is_read(&own.source))?;
-        type_of_input(project, path, &block.name.value, &input.name.value, depth)
     })
 }

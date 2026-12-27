@@ -97,6 +97,26 @@ impl Format {
         self.names().1
     }
 
+    /// Returns the newest version that the readers know. They know every version
+    /// from 1.
+    pub const fn newest_version(self) -> i32 {
+        match self {
+            Self::Modules => 2,
+            Self::Project
+            | Self::Library
+            | Self::Graph
+            | Self::Hardware
+            | Self::Variables
+            | Self::Manifest
+            | Self::Catalog
+            | Self::Scenario
+            | Self::Units
+            | Self::Peripherals
+            | Self::Chip
+            | Self::Board => 1,
+        }
+    }
+
     /// Returns the format with the format node `name`.
     pub fn of_node(name: &str) -> Option<Self> {
         let mut formats = FileKind::ALL.into_iter().filter_map(|kind| match kind {

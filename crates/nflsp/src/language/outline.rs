@@ -50,7 +50,7 @@ pub fn outline(document: &Document) -> Vec<Item> {
 fn nodes(nodes: &[Node]) -> Vec<Item> {
     let item = |node: &Node| {
         let kind = node.name().value.as_str();
-        if matches!(kind, "doc" | "note") {
+        if matches!(kind, "doc" | "note" | "class" | "warning") {
             return None;
         }
         let items = self::nodes(node.children());

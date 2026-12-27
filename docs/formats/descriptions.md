@@ -23,6 +23,49 @@ or `sectors`.
 - The comparison of `.nfboard` with the boot file and with the build of its
   deployment is left to the firmware build.
 
+## Versions of `.nfmod`
+
+A module file has `nodeflight-modules version=1` or `version=2`. Every other
+format has version 1 only. Version 2 adds the type `arming` and the nodes
+`class` and `warning`; they are errors in a file of version 1. A catalog can
+have files of both versions.
+
+```kdl
+nodeflight-modules version=2
+
+module arming_from_bool {
+    doc "Grants the permit while a bool is true."
+    class dangerous
+    warning "Permit in one step, without an arming sequence: a switch that is already on can start motors."
+    arg schedule kind=scheduler dir=in { doc "Schedule."; }
+    arg in kind=link type=bool { doc "Permit."; }
+    output out type=arming { doc "Permit."; }
+}
+```
+
+The order of the nodes in a `module` is `doc`, `class`, `warning`, `arg`, `output`.
+
+### Type arming
+
+`arming` is the type of a link that carries a permit to drive outputs. It is a
+type of its own, not a `bool`:
+
+- Only an `arg` with `kind=link` and an `output` have it. A constant, a param
+  and a `var` line cannot, so a permit always comes from a module.
+- It has no `quantity`, `min` or `max`. `optional=#true` is valid on a link.
+- Both ends of a [wire](nfgraph.md#wires) have it, or neither.
+
+### Class and warning
+
+| Node | Count | Argument | Meaning |
+| - | - | - | - |
+| `class` | 0..1 | keyword `dangerous` | Kind of modules that tools mark. Another word is an error, not left out |
+| `warning` | 0..1 | string | Text that a user reads before using the module. One line, not empty, without control characters |
+
+Each is valid without the other. Neither has properties or children. Every block of
+a module with a `warning` gives a [diagnostic](nfgraph.md#errors) with the
+text. A `class` alone gives none.
+
 ## Optional properties of `.nfchip`
 
 | Node | Property | Value | Without it |
@@ -87,7 +130,7 @@ module sim_in {
 | Error | Severity | Condition |
 | - | - | - |
 | `[schema error]: Invalid order of <node>, expected before <node>` | E | A node comes after one that it precedes |
-| `[schema error]: Missing text of <item>` | E | A `doc` or a `symbol` is empty or has only spaces |
+| `[schema error]: Missing text of <item>` | E | A `doc`, a `warning` or a `symbol` is empty or has only spaces |
 | `[catalog error]: Expected one .nfunits file, found <n>` | E | More than one file, without a catalog directory |
 | `[catalog error]: Duplicate <item> <name>, also <path>` | E | Another file describes the module, the peripheral or the chip |
 
@@ -101,6 +144,11 @@ module sim_in {
 | `[range error]: Invalid range <min> to <max> of <item>` | E | The minimum is above the maximum |
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
 | `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |
+| `[schema error]: Unexpected <property> on arming <item>` | E | A permit has no quantity and no range |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning` or `type arming` |
+| `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
+| `[schema error]: Invalid keyword arming, expected float, bool, int` | E | A constant has the type `arming` |
+| `[schema error]: Unexpected control character in warning` | E | A line break, a tab or another control character |
 | `[schema error]: Unexpected default on optional <item>` | E | `-` leaves out an optional constant |
 
 ### Families and chips
@@ -153,8 +201,8 @@ module sim_in {
 Two catalogs are compatible for a configuration when every module type that it
 uses has the same arguments and outputs in both, in the same order: name,
 kind, type, direction of a schedule, and whether the argument is optional.
-Documentation, quantities, ranges and defaults do not count, since the
-firmware does not contain them.
+Documentation, `class`, `warning`, quantities, ranges and defaults do not
+count, since the firmware does not contain them.
 
 | Error | Severity | Condition |
 | - | - | - |

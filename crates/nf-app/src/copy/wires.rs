@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use nf_core::Shown;
-use nf_core::catalog::{ArgumentKind, ValueType};
+use nf_core::catalog::{ArgumentKind, LinkType};
 use nf_core::model::{
     Block, BlockKind, Graph, GraphReference, Inport, Name, Point, Project, ProjectPath,
     QuantityText, Source, SourceFile, WireReference,
@@ -71,7 +71,7 @@ struct Port {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Signature {
     /// `None` for an instance of a graph, whose inports declare none.
-    kind: Option<ValueType>,
+    kind: Option<LinkType>,
     quantity: Option<String>,
 }
 
@@ -195,10 +195,8 @@ impl Wire {
         if content.blocks.get(&to.block).is_some() {
             return Err(format!("Unexpected copied block {} of wire", to.block));
         }
-        let types = [ValueType::Float, ValueType::Int, ValueType::Bool];
         let kind = text("type")?.map(|text| {
-            let kind = types.into_iter().find(|kind| kind.to_string() == text);
-            kind.ok_or_else(|| format!("Unknown type {}", Shown(&text)))
+            LinkType::parse(&text).ok_or_else(|| format!("Unknown type {}", Shown(&text)))
         });
         let quantity = text("quantity")?.map(|text| match QuantityText::new(&text) {
             Some(_) => Ok(text),
@@ -335,7 +333,7 @@ impl Snapshot {
                     return None;
                 };
                 Some(Signature {
-                    kind: Some(signal.value_type()),
+                    kind: Some(signal.link_type()),
                     quantity: signal.quantity().map(ToString::to_string),
                 })
             }

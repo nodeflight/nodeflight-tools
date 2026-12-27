@@ -156,14 +156,6 @@ pub(super) fn quantity_of(kind: &ParamKind) -> Option<&QuantityText> {
     }
 }
 
-pub(super) fn type_of(kind: &ParamKind) -> ValueType {
-    match kind {
-        ParamKind::Float(_) => ValueType::Float,
-        ParamKind::Int(_) => ValueType::Int,
-        ParamKind::Bool { .. } => ValueType::Bool,
-    }
-}
-
 pub(super) fn argument_text(value: &ArgumentValue) -> String {
     match value {
         ArgumentValue::Text(text) => text.clone(),
@@ -294,7 +286,7 @@ pub(super) fn set_type(picture: &Picture, param: &str, to: ValueType) -> Outcome
     let graph = picture.graph().ok_or("[edit error]: Unknown graph")?;
     let present = graph.params.get(param).map(|param| &param.kind);
     let present = present.ok_or_else(|| format!("[edit error]: Unknown param {param}"))?;
-    if type_of(present) == to {
+    if present.value_type() == to {
         return Ok(None);
     }
     // A whole number has a spelling in both types.
@@ -519,7 +511,7 @@ impl Target {
                     ParamPart::Default => {
                         change.default = Some(constant(param, &content.kind, text)?);
                     }
-                    ParamPart::Range => change.limits = limits(type_of(&content.kind), text)?,
+                    ParamPart::Range => change.limits = limits(content.kind.value_type(), text)?,
                     ParamPart::Name | ParamPart::Doc => change.doc = doc(text),
                 }
                 change.command()

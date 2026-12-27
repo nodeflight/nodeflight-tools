@@ -22,8 +22,9 @@ use nf_kdl::{LineIndex, Shown, Span};
 
 use super::{MAX_LINE_BYTES, MAX_VARS, MAX_WORDS, PRIORITY_COUNT, Version};
 use crate::diagnostic::{Diagnostic, Severity};
+use crate::reader::MODULE_WARNING;
 
-/// Error in a netlist. `Display` writes `[<code>]: <headline>`.
+/// Error or warning in a netlist. `Display` writes `[<code>]: <headline>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     pub kind: FaultKind,
@@ -94,6 +95,12 @@ pub enum FaultKind {
     BadLinkName(String),
     UnknownLink(String),
     LinkType(String),
+    /// Output of a type that a module converts to that of the argument, which the
+    /// firmware reports as [`LinkType`](Self::LinkType).
+    MissingConverter {
+        link: String,
+        module: &'static str,
+    },
     /// Constant outside the range of the module description, which the
     /// firmware does not know.
     ConstantRange {
@@ -101,9 +108,19 @@ pub enum FaultKind {
         argument: String,
         range: String,
     },
+    /// The module has a warning, which the firmware does not know: the headline.
+    ModuleWarning(String),
 }
 
 impl FaultKind {
+    /// Returns the weight of the condition.
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::ModuleWarning(_) => Severity::Warning,
+            _ => Severity::Error,
+        }
+    }
+
     /// Returns the error code, without brackets.
     pub fn code(&self) -> &'static str {
         match self {
@@ -112,7 +129,9 @@ impl FaultKind {
             Self::DuplicateSource(_)
             | Self::BadLinkName(_)
             | Self::UnknownLink(_)
-            | Self::LinkType(_) => "link error",
+            | Self::LinkType(_)
+            | Self::MissingConverter { .. } => "link error",
+            Self::ModuleWarning(_) => MODULE_WARNING,
             Self::ConstantRange { .. } => "range error",
             _ => "config error",
         }
@@ -166,6 +185,10 @@ impl fmt::Display for FaultKind {
             Self::BadLinkName(link) => write!(f, "Bad name {}", Shown(link)),
             Self::UnknownLink(link) => write!(f, "Unknown {}", Shown(link)),
             Self::LinkType(link) => write!(f, "Bad type {}", Shown(link)),
+            Self::MissingConverter { link, module } => {
+                write!(f, "Bad type {}, need {module}", Shown(link))
+            }
+            Self::ModuleWarning(headline) => f.write_str(headline),
             Self::ConstantRange {
                 value,
                 argument,
@@ -186,7 +209,7 @@ impl Fault {
         Diagnostic {
             path: path.to_owned(),
             position: index.position(self.span.start),
-            severity: Severity::Error,
+            severity: self.kind.severity(),
             code: self.kind.code(),
             headline: self.kind.to_string(),
         }

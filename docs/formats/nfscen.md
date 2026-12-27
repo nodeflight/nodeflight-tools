@@ -181,7 +181,7 @@ Every signal is a `float`.
 | `[scenario error]: Missing stimulus <signal>` | E | An input without a `stimulus`; at the format node |
 | `[scenario error]: Missing <item> of schedule <name>` | E | Neither the project nor the scenario gives the `frequency` or `priority`; at the `schedule`, else at the format node |
 | `[scenario error]: Duplicate <item> of schedule <name>, expected override=#true` | E | The project has the `frequency` or `priority` too |
-| `[type error]: Expected float for <signal>, found <type>` | E | The signal is a `bool` or an `int` |
+| `[type error]: Expected float for <signal>, found <type>` | E | The signal is a `bool`, an `int` or an `arming`. An input or an output of the type `arming` cannot be simulated |
 
 A `param` has the errors of a [`value`](nfvars.md#errors) with an error for the
 wrong type or range. The files of the project have the errors of their formats

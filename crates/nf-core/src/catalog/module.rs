@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use nf_kdl::{Node, Spanned, Value};
+use nf_kdl::{Node, Shown, Span, Spanned, Value};
 
 use super::peripheral::InterfaceType;
 use super::quantity::{Factor, Quantity, factors};
@@ -27,17 +27,29 @@ use super::range::{Bounds, Number};
 use super::units::Units;
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
-use crate::reader::{Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, property};
+use crate::reader::{
+    Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, integer, property,
+};
 
 /// Module type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Module {
     pub name: String,
     pub doc: String,
+    pub class: Option<Class>,
+    /// One line on the effect that a user has to know before using the module.
+    pub warning: Option<String>,
     /// In the order of the words of a `mod` line.
     pub arguments: Vec<Argument>,
     pub outputs: Vec<Output>,
     pub location: Location,
+}
+
+/// Kind of modules that tools mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Can start motors or other outputs without the usual safeguards.
+    Dangerous,
 }
 
 /// Argument of a module.
@@ -95,12 +107,21 @@ pub enum Direction {
     Out,
 }
 
-/// Structural type of a link, a constant or a parameter.
+/// Structural type of a constant or a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueType {
     Float,
     Bool,
     Int,
+}
+
+/// Structural type of a link or an output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkType {
+    /// Constants and parameters have the type as well.
+    Value(ValueType),
+    /// Permit to drive outputs, which comes from the output of a module only.
+    Arming,
 }
 
 /// Value of a link or an output.
@@ -109,6 +130,7 @@ pub enum Signal {
     Float(Numeric<f32>),
     Int(Numeric<i32>),
     Bool,
+    Arming,
 }
 
 /// Quantity and range of a number.
@@ -146,6 +168,15 @@ pub enum Omission<T> {
 }
 
 impl Module {
+    /// Returns the headline of the finding about a block of the module, whose name is
+    /// `-` in a netlist when it has none; `None` for a module without a warning.
+    pub(crate) fn finding(&self, block: &str) -> Option<String> {
+        let warning = self.warning.as_ref()?;
+        let block = if block == "-" { "Unnamed block" } else { block };
+        let text = Shown(warning);
+        Some(format!("{} uses {}: {text}", Shown(block), self.name))
+    }
+
     /// Returns whether the quantity of an output of the module follows from
     /// what the output feeds only: it has a variable, and no argument has one of
     /// its variables.
@@ -161,7 +192,7 @@ impl Module {
 }
 
 impl ArgumentKind {
-    /// Returns the quantity; `None` for a bool and a kind without values.
+    /// Returns the quantity; `None` for a type and a kind without one.
     pub fn quantity(&self) -> Option<&Quantity> {
         match self {
             Self::Link { signal, .. } => signal.quantity(),
@@ -198,20 +229,21 @@ impl PeripheralFilter {
 
 impl Signal {
     /// Returns the structural type.
-    pub fn value_type(&self) -> ValueType {
+    pub fn link_type(&self) -> LinkType {
         match self {
-            Self::Float(_) => ValueType::Float,
-            Self::Int(_) => ValueType::Int,
-            Self::Bool => ValueType::Bool,
+            Self::Float(_) => LinkType::Value(ValueType::Float),
+            Self::Int(_) => LinkType::Value(ValueType::Int),
+            Self::Bool => LinkType::Value(ValueType::Bool),
+            Self::Arming => LinkType::Arming,
         }
     }
 
-    /// Returns the quantity; `None` for a bool, which has none.
+    /// Returns the quantity; `None` for a type that has none.
     pub fn quantity(&self) -> Option<&Quantity> {
         match self {
             Self::Float(numeric) => Some(&numeric.quantity),
             Self::Int(numeric) => Some(&numeric.quantity),
-            Self::Bool => None,
+            Self::Bool | Self::Arming => None,
         }
     }
 }
@@ -236,19 +268,114 @@ impl Constant {
     }
 }
 
-const VALUE_TYPES: [(&str, ValueType); 3] = [
-    ("float", ValueType::Float),
-    ("bool", ValueType::Bool),
-    ("int", ValueType::Int),
-];
+impl ValueType {
+    /// Every type of a constant.
+    pub const ALL: [Self; 3] = [Self::Float, Self::Bool, Self::Int];
 
-impl fmt::Display for ValueType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+    /// Words of [`ALL`](Self::ALL), in its order.
+    pub const WORDS: [&'static str; 3] = {
+        let mut words = [""; 3];
+        let mut index = 0;
+        while index < words.len() {
+            words[index] = Self::ALL[index].as_str();
+            index += 1;
+        }
+        words
+    };
+
+    /// Returns the type of a word; `None` for another word.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|own| own.as_str() == word)
+    }
+
+    /// Returns the word of the file formats and of a `var` line.
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::Float => "float",
             Self::Bool => "bool",
             Self::Int => "int",
-        })
+        }
+    }
+}
+
+impl LinkType {
+    /// Every type of a link.
+    pub const ALL: [Self; 4] = [
+        Self::Value(ValueType::Float),
+        Self::Value(ValueType::Bool),
+        Self::Value(ValueType::Int),
+        Self::Arming,
+    ];
+
+    /// Words of [`ALL`](Self::ALL), in its order.
+    pub const WORDS: [&'static str; 4] = {
+        let mut words = [""; 4];
+        let mut index = 0;
+        while index < words.len() {
+            words[index] = Self::ALL[index].as_str();
+            index += 1;
+        }
+        words
+    };
+
+    /// Returns the type of a word; `None` for another word.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|own| own.as_str() == word)
+    }
+
+    /// Returns the word of the module file.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Value(value_type) => value_type.as_str(),
+            Self::Arming => "arming",
+        }
+    }
+
+    /// Returns the name of the module that belongs between a source of the type
+    /// `source` and a reader of this type. A module that grants a permit without
+    /// the usual safeguards is never the answer.
+    pub fn converter(self, source: Self) -> Option<&'static str> {
+        match (source, self) {
+            (Self::Value(ValueType::Bool), Self::Arming) => Some("arming_gate"),
+            (Self::Arming, Self::Value(ValueType::Bool)) => Some("arming_to_bool"),
+            _ => None,
+        }
+    }
+}
+
+impl From<ValueType> for LinkType {
+    fn from(value_type: ValueType) -> Self {
+        Self::Value(value_type)
+    }
+}
+
+impl Class {
+    /// Every class.
+    pub const ALL: [Self; 1] = [Self::Dangerous];
+
+    /// Returns the word of the module file.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dangerous => "dangerous",
+        }
+    }
+}
+
+impl fmt::Display for Class {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Display for LinkType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Display for ValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -305,6 +432,34 @@ impl Modules {
     }
 }
 
+/// Version of a module file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Version {
+    One,
+    /// Adds the type `arming` and the nodes `class` and `warning`.
+    Two,
+}
+
+impl Version {
+    /// Returns the version that a format node gives, which the reader has checked.
+    fn of(header: &Node) -> Self {
+        match property(header, "version").map(|version| integer(&version.value)) {
+            Some(Some(1)) => Self::One,
+            _ => Self::Two,
+        }
+    }
+
+    /// Reports an item that a file of version 1 cannot have. Returns whether the
+    /// version has it.
+    fn has(self, reader: &mut Reader<'_>, span: Option<Span>, item: &str) -> bool {
+        if self == Self::One {
+            let headline = format!("Unexpected {item} in version 1, expected version 2");
+            reader.error(span, SCHEMA, headline);
+        }
+        self == Self::Two
+    }
+}
+
 /// Reads a module description file. Without `units`, the names of quantities
 /// are not checked.
 pub(super) fn read(
@@ -313,12 +468,13 @@ pub(super) fn read(
     errors: &mut Vec<Diagnostic>,
 ) -> Option<Vec<Module>> {
     file.read(Format::Modules, errors, |reader, header, nodes| {
+        let version = Version::of(header);
         let mut modules = Vec::new();
         let mut names = BTreeSet::new();
         for node in nodes {
             if node.name().value.as_str() != "module" {
                 reader.unknown_node(node);
-            } else if let Some(module) = module(reader, node, units) {
+            } else if let Some(module) = module(reader, node, version, units) {
                 if !names.insert(module.name.clone()) {
                     reader.duplicate(node.name().span, "module", &module.name);
                 }
@@ -332,8 +488,13 @@ pub(super) fn read(
     })
 }
 
-fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option<Module> {
-    const CHILDREN: [&str; 3] = ["doc", "arg", "output"];
+fn module(
+    reader: &mut Reader<'_>,
+    node: &Node,
+    version: Version,
+    units: Option<&Units>,
+) -> Option<Module> {
+    const CHILDREN: [&str; 5] = ["doc", "class", "warning", "arg", "output"];
     let errors = reader.error_count();
     let name = reader.arguments(node).map(|[value]| value);
     let identifier = name.and_then(|value| reader.identifier(value));
@@ -341,6 +502,8 @@ fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option
     reader.children(node, &CHILDREN);
     let doc = reader.doc(node);
     reader.order(node, &CHILDREN);
+    let class = class(reader, node, version);
+    let warning = warning(reader, node, version);
 
     let mut arguments: Vec<Argument> = Vec::new();
     let mut bound = BTreeSet::new();
@@ -350,7 +513,7 @@ fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option
     };
     let before_arguments = reader.error_count();
     for child in has_kind("arg") {
-        let mut item = Item::new(child, units, &mut bound);
+        let mut item = Item::new(child, version, units, &mut bound);
         if let Some(argument) = item.argument(reader) {
             if arguments.iter().any(|a| a.name == argument.name) {
                 reader.duplicate(child.name().span, "arg", &argument.name);
@@ -366,7 +529,7 @@ fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option
     let mut used = Vec::new();
     for child in has_kind("output") {
         let mut variables = BTreeSet::new();
-        let mut item = Item::new(child, units, &mut variables);
+        let mut item = Item::new(child, version, units, &mut variables);
         if let Some(output) = item.output(reader) {
             if outputs.iter().any(|o| o.name == output.name) {
                 reader.duplicate(child.name().span, "output", &output.name);
@@ -395,15 +558,44 @@ fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option
     Some(Module {
         name: identifier?,
         doc: doc?,
+        class,
+        warning,
         arguments,
         outputs,
         location: reader.location(name?),
     })
 }
 
+fn class(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<Class> {
+    let node = reader.at_most_one(module, "class")?;
+    if !version.has(reader, node.name().span, "class") {
+        return None;
+    }
+    let value = reader.lone_argument(node)?;
+    reader.keyword(value, &Class::ALL.map(|class| (class.as_str(), class)))
+}
+
+fn warning(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<String> {
+    let node = reader.at_most_one(module, "warning")?;
+    if !version.has(reader, node.name().span, "warning") {
+        return None;
+    }
+    let value = reader.lone_argument(node)?;
+    let text = reader.filled_text(value, "warning")?;
+    // A dialog or a terminal can also break a line at the separators of Unicode.
+    let is_control = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if text.contains(is_control) {
+        let headline = "Unexpected control character in warning".to_owned();
+        reader.error(value.span, SCHEMA, headline);
+        return None;
+    }
+    Some(text)
+}
+
 /// `arg` or `output` node of a module.
 struct Item<'n> {
     node: &'n Node,
+    version: Version,
     units: Option<&'n Units>,
     /// Collects the variables of the quantity, as they are written.
     variables: &'n mut BTreeSet<char>,
@@ -438,9 +630,15 @@ const FILTERS: [(&str, PeripheralFilter); 5] = [
 const DIRECTIONS: [(&str, Direction); 2] = [("in", Direction::In), ("out", Direction::Out)];
 
 impl<'n> Item<'n> {
-    fn new(node: &'n Node, units: Option<&'n Units>, variables: &'n mut BTreeSet<char>) -> Self {
+    fn new(
+        node: &'n Node,
+        version: Version,
+        units: Option<&'n Units>,
+        variables: &'n mut BTreeSet<char>,
+    ) -> Self {
         Self {
             node,
+            version,
             units,
             variables,
         }
@@ -531,30 +729,42 @@ impl<'n> Item<'n> {
                     "kind", "type", "quantity", "min", "max", "default", "optional",
                 ];
                 reader.properties(node, &allowed);
-                let signal = self.signal(reader)?;
-                ArgumentKind::Const(self.constant(reader, signal, optional?)?)
+                ArgumentKind::Const(self.constant(reader, optional)?)
             }
         })
     }
 
-    /// Reads type, quantity and range.
+    /// Reads type, quantity and range of a link or an output.
     fn signal(&mut self, reader: &mut Reader<'_>) -> Option<Signal> {
-        match self.property(reader, "type", &VALUE_TYPES)? {
-            ValueType::Float => self.numeric(reader).map(Signal::Float),
-            ValueType::Int => self.numeric(reader).map(Signal::Int),
-            ValueType::Bool => {
-                let mut is_valid = true;
-                for (key, _) in self.node.props() {
-                    let key_text = key.value.as_str();
-                    if matches!(key_text, "quantity" | "min" | "max") {
-                        let headline = format!("Unexpected {key_text} on bool {}", self.shown());
-                        reader.error(key.span, SCHEMA, headline);
-                        is_valid = false;
-                    }
-                }
-                is_valid.then_some(Signal::Bool)
+        let types = LinkType::ALL.map(|link_type| (link_type.as_str(), link_type));
+        match self.property(reader, "type", &types)? {
+            LinkType::Value(ValueType::Float) => self.numeric(reader).map(Signal::Float),
+            LinkType::Value(ValueType::Int) => self.numeric(reader).map(Signal::Int),
+            LinkType::Value(ValueType::Bool) => {
+                self.has_no_quantity(reader, "bool").then_some(Signal::Bool)
+            }
+            LinkType::Arming => {
+                let key = property(self.node, "type").and_then(|value| value.span);
+                let is_known = self.version.has(reader, key, "type arming");
+                let is_plain = self.has_no_quantity(reader, "arming");
+                (is_known && is_plain).then_some(Signal::Arming)
             }
         }
+    }
+
+    /// Reports the properties of a number on an item of another type. Returns
+    /// whether there are none.
+    fn has_no_quantity(&self, reader: &mut Reader<'_>, kind: &str) -> bool {
+        let mut is_valid = true;
+        for (key, _) in self.node.props() {
+            let key_text = key.value.as_str();
+            if matches!(key_text, "quantity" | "min" | "max") {
+                let headline = format!("Unexpected {key_text} on {kind} {}", self.shown());
+                reader.error(key.span, SCHEMA, headline);
+                is_valid = false;
+            }
+        }
+        is_valid
     }
 
     fn numeric<T: Number>(&mut self, reader: &mut Reader<'_>) -> Option<Numeric<T>> {
@@ -606,65 +816,73 @@ impl<'n> Item<'n> {
         Some(range)
     }
 
-    fn constant(
-        &self,
-        reader: &mut Reader<'_>,
-        signal: Signal,
-        optional: bool,
-    ) -> Option<Constant> {
-        if optional {
-            if let Some(value) = property(self.node, "default") {
-                let headline = format!("Unexpected default on optional {}", self.shown());
-                reader.error(value.span, SCHEMA, headline);
-                return None;
+    /// Reads type, quantity, range and default of a constant. `optional` is
+    /// `None` for a property with an error.
+    fn constant(&mut self, reader: &mut Reader<'_>, optional: Option<bool>) -> Option<Constant> {
+        let types = ValueType::ALL.map(|value_type| (value_type.as_str(), value_type));
+        Some(match self.property(reader, "type", &types)? {
+            ValueType::Float => {
+                let numeric = self.numeric(reader)?;
+                Constant::Float {
+                    omission: self.omission(reader, optional?, |item, reader, value| {
+                        item.default(reader, value, &numeric)
+                    })?,
+                    numeric,
+                }
             }
-            return Some(match signal {
-                Signal::Float(numeric) => Constant::Float {
+            ValueType::Int => {
+                let numeric = self.numeric(reader)?;
+                Constant::Int {
+                    omission: self.omission(reader, optional?, |item, reader, value| {
+                        item.default(reader, value, &numeric)
+                    })?,
                     numeric,
-                    omission: Omission::Dash,
-                },
-                Signal::Int(numeric) => Constant::Int {
-                    numeric,
-                    omission: Omission::Dash,
-                },
-                Signal::Bool => Constant::Bool {
-                    omission: Omission::Dash,
-                },
-            });
-        }
-        Some(match signal {
-            Signal::Float(numeric) => Constant::Float {
-                omission: self.omission(reader, &numeric)?,
-                numeric,
-            },
-            Signal::Int(numeric) => Constant::Int {
-                omission: self.omission(reader, &numeric)?,
-                numeric,
-            },
-            Signal::Bool => Constant::Bool {
-                omission: match property(self.node, "default") {
-                    Some(value) => Omission::Default(reader.bool(&value)?),
-                    None => Omission::Invalid,
-                },
-            },
+                }
+            }
+            ValueType::Bool => {
+                if !self.has_no_quantity(reader, "bool") {
+                    return None;
+                }
+                let read = |_: &Self, reader: &mut Reader<'_>, value: &_| reader.bool(value);
+                Constant::Bool {
+                    omission: self.omission(reader, optional?, read)?,
+                }
+            }
         })
     }
 
+    /// Reads the default, which an optional constant cannot have, with `read`.
+    fn omission<'s, T>(
+        &self,
+        reader: &mut Reader<'s>,
+        optional: bool,
+        read: impl FnOnce(&Self, &mut Reader<'s>, &Spanned<Value>) -> Option<T>,
+    ) -> Option<Omission<T>> {
+        match property(self.node, "default") {
+            Some(value) if optional => {
+                let headline = format!("Unexpected default on optional {}", self.shown());
+                reader.error(value.span, SCHEMA, headline);
+                None
+            }
+            Some(value) => read(self, reader, &value).map(Omission::Default),
+            None if optional => Some(Omission::Dash),
+            None => Some(Omission::Invalid),
+        }
+    }
+
     /// Reads the default of a number.
-    fn omission<T: Number>(
+    fn default<T: Number>(
         &self,
         reader: &mut Reader<'_>,
+        value: &Spanned<Value>,
         numeric: &Numeric<T>,
-    ) -> Option<Omission<T>> {
-        let Some(value) = property(self.node, "default") else {
-            return Some(Omission::Invalid);
-        };
-        let number = reader.number(&value)?;
+    ) -> Option<T> {
+        let number = reader.number(value)?;
         if !numeric.range.contains(number) {
-            reader.outside(&self.name(), &value, &numeric.range);
+            reader.outside(&self.name(), value, &numeric.range);
             return None;
         }
-        Some(Omission::Default(number))
+        Some(number)
     }
 
     fn name(&self) -> String {

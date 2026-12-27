@@ -395,7 +395,16 @@ fn description_files_suggest_their_words() {
     let first = "module int_f {";
     let more = |text: &str| format!("module x {{ {text}\n}}\n{first}");
     for (text, expected) in [
-        ("|", &["doc", "arg", "output"][..]),
+        ("|", &["doc", "class", "warning", "arg", "output"][..]),
+        ("class |", &["dangerous"]),
+        ("warning |", &[]),
+        (
+            "arg a kind=link type=|",
+            &["float", "int", "bool", "arming"],
+        ),
+        ("arg a kind=const type=|", &["float", "int", "bool"]),
+        ("arg a kind=link type=arming |", &["optional"]),
+        ("output o type=arming |", &[]),
         (
             "arg a |",
             &["kind", "type", "quantity", "min", "max", "optional"],
@@ -407,7 +416,7 @@ fn description_files_suggest_their_words() {
         ("arg a kind=scheduler |", &["dir", "optional"]),
         ("arg a kind=scheduler dir=|", &["in", "out"]),
         ("arg a kind=const type=bool |", &["default", "optional"]),
-        ("output o type=|", &["float", "int", "bool"]),
+        ("output o type=|", &["float", "int", "bool", "arming"]),
         (
             "output o type=float quantity=\"|",
             &["time", "temperature", "angle", "acceleration", "1"],

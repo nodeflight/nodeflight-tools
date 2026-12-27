@@ -24,8 +24,8 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use nf_core::model::SourceFile;
-use support::common::flat;
 use support::common::projects::model_text;
+use support::common::{arming, flat};
 use support::{Editor, Files, Place, changes};
 
 const TOP: &str = "top.nfgraph";
@@ -1313,4 +1313,29 @@ block last module=show { at 200 400; arg s=slow; input in from="ratio.out"; }
     editor.settle();
     let ends = ["in: in", "keep: in"];
     check(&mut editor, ends, "quantity unknown", "unknown");
+}
+
+#[test]
+fn an_input_for_a_permit_offers_no_param() {
+    let part = r#"schedule run
+inport permit { at 0 0; }
+block m module=motor { at 0 0; arg schedule=run; input armed from="permit"; }
+"#;
+    let top = r#"param go type=bool default=#true
+block m module=motor { at 0 400; arg schedule=fast; input armed from="gate.out"; }
+block inner graph=part { at 200 400; arg run=fast; input permit from="gate.out"; }
+"#;
+    let files = arming::project(&format!("{}{top}", arming::GATE), &[("part", part)]);
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    for (block, input) in [("m", "Input armed"), ("inner", "Input permit")] {
+        editor.select(block);
+        editor.push(input);
+        assert!(editor.has("wire gate.out") && editor.has("none"), "{block}");
+        assert!(!editor.has("param go"), "{block}");
+        editor.key(Modifiers::NONE, Key::Escape);
+    }
+    editor.select("gate");
+    editor.push("Input arm");
+    assert!(editor.has("param go"));
 }

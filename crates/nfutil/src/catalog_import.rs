@@ -127,6 +127,7 @@ fn check_internal(files: &Copy, catalog: &Catalog) -> Vec<Diagnostic> {
         };
         errors.extend(netlist::check(start, &map, Some(catalog)));
     }
+    errors.retain(|found| found.severity == Severity::Error);
     errors
 }
 

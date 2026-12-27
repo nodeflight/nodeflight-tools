@@ -341,7 +341,7 @@ fn param(form: &mut Form<'_>, ui: &mut Ui, graph: &Graph, name: &str) {
     form.choice(
         ui,
         &label("Type"),
-        &entry::type_of(&param.kind).to_string(),
+        &param.kind.value_type().to_string(),
         captioned("Type"),
         |_| kinds.map(|kind| (kind.to_string(), kind)).to_vec(),
         |picture, kind| entry::set_type(picture, name, kind),

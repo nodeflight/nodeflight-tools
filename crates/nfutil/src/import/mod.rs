@@ -70,7 +70,7 @@ pub fn run(arguments: &ImportArgs) -> Result<Status, Failure> {
         Ok(start) => start,
         Err(error) => return findings(vec![error]),
     };
-    let loaded = match load(start, &map, &source.export) {
+    let (loaded, mut diagnostics) = match load(start, &map, &source.export) {
         Ok(loaded) => loaded,
         Err(errors) => return findings(errors),
     };
@@ -78,7 +78,6 @@ pub fn run(arguments: &ImportArgs) -> Result<Status, Failure> {
         Ok(content) => content,
         Err(errors) => return findings(errors),
     };
-    let mut diagnostics = Vec::new();
     let name = match name {
         Some(name) => name,
         None => stage_name(&content, &arguments.file, &mut diagnostics)?,
@@ -116,19 +115,23 @@ fn read_start(path: &Path) -> Result<SourceFile, Diagnostic> {
 }
 
 /// Loads the netlist and checks it with the catalog. A file that is not found
-/// is an error.
-fn load(start: SourceFile, map: &PathMap<'_>, catalog: &Export) -> Result<Loaded, Vec<Diagnostic>> {
+/// is an error. Returns the warnings of a netlist without errors as well.
+fn load(
+    start: SourceFile,
+    map: &PathMap<'_>,
+    catalog: &Export,
+) -> Result<(Loaded, Vec<Diagnostic>), Vec<Diagnostic>> {
     let loaded = match netlist::load(start.clone(), map) {
         Load::Complete(loaded) => loaded,
         Load::Stopped { loaded, path } => return Err(vec![missing(&loaded, &path)]),
         Load::Failed(errors) => return Err(errors),
     };
     let catalog = nf_core::catalog::Catalog::Export(Box::new(catalog.clone()));
-    let errors = netlist::check(start, map, Some(&catalog));
-    if errors.is_empty() {
-        Ok(loaded)
+    let found = netlist::check(start, map, Some(&catalog));
+    if found.iter().any(|d| d.severity == Severity::Error) {
+        Err(found)
     } else {
-        Err(errors)
+        Ok((loaded, found))
     }
 }
 

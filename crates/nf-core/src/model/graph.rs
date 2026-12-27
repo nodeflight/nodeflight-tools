@@ -25,7 +25,7 @@ use super::{
     ArgumentValue, At, GraphReference, Items, Key, Name, Orientation, Place, QuantityText, Real,
     Side, WireReference,
 };
-use crate::catalog::Bounds;
+use crate::catalog::{Bounds, ValueType};
 use crate::schema::field::{Field, Keyword};
 use crate::schema::types::ParamType;
 use crate::schema::{Build, Model, Schema, View, doc_node, tables};
@@ -295,6 +295,15 @@ impl fmt::Display for ParamKind {
 }
 
 impl ParamKind {
+    /// Returns the structural type.
+    pub fn value_type(&self) -> ValueType {
+        match self {
+            Self::Float(_) => ValueType::Float,
+            Self::Int(_) => ValueType::Int,
+            Self::Bool { .. } => ValueType::Bool,
+        }
+    }
+
     fn param_type(&self) -> ParamType {
         match self {
             Self::Float(_) => ParamType::Float,
