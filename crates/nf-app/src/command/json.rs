@@ -271,6 +271,18 @@ impl<T: Json> Json for Option<T> {
     }
 }
 
+impl<T: Json> Json for Vec<T> {
+    type Raw = Vec<T::Raw>;
+
+    fn from_raw(raw: Self::Raw) -> Result<Self, String> {
+        raw.into_iter().map(T::from_raw).collect()
+    }
+
+    fn to_raw(&self) -> Self::Raw {
+        self.iter().map(T::to_raw).collect()
+    }
+}
+
 /// Implements [`Json`] for types that derive the traits of serde.
 macro_rules! derived {
     ($($type:ty),+) => {

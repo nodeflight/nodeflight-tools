@@ -147,6 +147,9 @@ fn calls(revision: &Value) -> Vec<(&'static str, Value)> {
         json!({"op": "add_peripheral", "name": "x", "instance": "gpio_b00"}),
         json!({"op": "rename_peripheral", "name": "bench_tim", "to": "x"}),
         json!({"op": "create_subsystem", "in": GRAPH, "blocks": ["lp", "filt"], "name": "part", "graph": "part"}),
+        json!({"op": "add_stage", "name": "part", "blocks": ["lp"]}),
+        json!({"op": "rename_stage", "name": "bench_lib", "to": "part"}),
+        json!({"op": "set_block_stage", "blocks": ["none"], "stage": "bench_lib"}),
     ] {
         let mut arguments = json!({"commands": [command], "revision": revision});
         calls.push(("preview_commands", arguments.clone()));

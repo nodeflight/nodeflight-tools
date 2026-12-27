@@ -54,6 +54,8 @@ enum Rule {
     OneOf(&'static [&'static str]),
     /// Either all of the fields are there or none.
     Together(&'static [&'static str]),
+    /// At most one of the two fields is there.
+    NotBoth(&'static str, &'static str),
 }
 
 /// Type of a field.
@@ -187,6 +189,9 @@ impl Command {
             Rule::OneOf(names) => {
                 let choices = names.iter().map(|name| json!({"required": [name]}));
                 schema["oneOf"] = choices.collect();
+            }
+            Rule::NotBoth(first, second) => {
+                schema["not"] = json!({"required": [first, second]});
             }
             Rule::Together(names) => {
                 let others = names.iter().map(|name| {
@@ -647,6 +652,58 @@ const COMMANDS: &[Command] = &[
         "rename_peripheral",
         "Renames a peripheral and every use of the name.",
         &[NAME, TO],
+    ),
+    command(
+        "add_stage",
+        "Adds a stage of the netlist, with blocks of the top graph that leave their stages. The first stage has the blocks that no other one includes; without stages in the project file, there is one with the name of the project.",
+        &[
+            NAME,
+            optional(
+                "blocks",
+                Kind::Names,
+                "Blocks of the top graph; required unless the stage is the first one",
+            ),
+            optional("before", Kind::Name, "Stage that loads next; default last"),
+        ],
+    ),
+    Command {
+        op: "remove_stage",
+        about: "Removes a stage. One with blocks needs `into` or `delete`.",
+        fields: &[
+            NAME,
+            optional("into", Kind::Name, "Stage that takes the blocks"),
+            optional(
+                "delete",
+                Kind::Names,
+                "Every block of the stage, to remove them as remove_block does",
+            ),
+        ],
+        rule: Rule::NotBoth("into", "delete"),
+    },
+    command(
+        "move_stage",
+        "Changes the place of a stage in the load order, the most critical first. Every block keeps its stage.",
+        &[
+            NAME,
+            nullable(
+                "before",
+                Kind::Name,
+                "Stage that loads next; null for the last place",
+            ),
+        ],
+    ),
+    command(
+        "rename_stage",
+        "Renames a stage, also the one with the name of the project.",
+        &[NAME, TO],
+    ),
+    command(
+        "set_block_stage",
+        "Moves blocks of the top graph to a stage. A stage other than the first that keeps no block is removed.",
+        &[
+            required("blocks", Kind::Names, "Blocks of the top graph"),
+            required("stage", Kind::Name, "Stage to move them to"),
+        ],
     ),
     command(
         "create_subsystem",

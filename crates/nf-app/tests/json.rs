@@ -57,7 +57,7 @@ fn documented_examples_cover_every_command() {
         assert_eq!(written, json);
     }
     assert_eq!(found, ops());
-    assert_eq!(found.len(), 44);
+    assert_eq!(found.len(), 49);
 }
 
 #[test]

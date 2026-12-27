@@ -130,6 +130,18 @@ variables.nfvars
 }
 
 #[test]
+fn stages_change_from_the_command_line() {
+    let root = project("edit-stage", "bench");
+    let batch = r#"[{"op": "add_stage", "name": "log", "blocks": ["dt"]}]"#;
+    let (code, out, _) = apply(&root, &["--dry-run"], batch);
+    let expected =
+        "bench.nfproj\n  stages: added bench, log\n  stage bench: added\n  stage log: added dt\n";
+    assert_eq!((code, out.as_str()), (Some(0), expected));
+    let (code, out, _) = apply(&root, &[], batch);
+    assert_eq!((code, out.as_str()), (Some(0), "bench.nfproj\n"));
+}
+
+#[test]
 fn a_refused_batch_writes_nothing() {
     let root = project("edit-refused", "bench");
     let old = tree(&root);

@@ -33,6 +33,7 @@ mod function;
 mod interface;
 mod names;
 mod source;
+mod stage;
 mod subsystem;
 mod tree;
 mod values;
@@ -627,6 +628,15 @@ impl<'w> Draft<'w> {
                 let path = self.hardware_path()?;
                 self.rename(&path, S::Peripheral, name, to)
             }
+            C::AddStage {
+                name,
+                blocks,
+                before,
+            } => self.add_stage(name, blocks, before.as_ref()),
+            C::RemoveStage(stage) => self.remove_stage(&stage.name, stage.blocks.as_ref()),
+            C::MoveStage { name, before } => self.move_stage(name, before.as_ref()),
+            C::RenameStage { name, to } => self.rename_stage(name, to),
+            C::SetBlockStage { blocks, stage } => self.set_block_stage(blocks, stage),
             C::CreateSubsystem {
                 graph,
                 blocks,

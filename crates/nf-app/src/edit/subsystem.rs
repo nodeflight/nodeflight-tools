@@ -248,7 +248,7 @@ impl Draft<'_> {
 
     /// Returns the stage that includes a block of the top graph; `None` for
     /// the first one, which names no block.
-    fn stage_of(&self, block: &Name) -> Option<&Name> {
+    pub(super) fn stage_of(&self, block: &Name) -> Option<&Name> {
         let mut stages = self.project().output.stages.iter();
         let stage = stages.find(|stage| {
             let include = stage.include.as_ref();

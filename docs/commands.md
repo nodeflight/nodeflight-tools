@@ -42,7 +42,9 @@ array, such as `{"system.nfgraph": "3b0c4d0a51f2"}`.
     or binds one of its ports or params, or reads one of its outputs;
   - each variables file for a value without `in`, else the one that `in` names,
     and the graphs that the name of the param leads through;
-  - the hardware file for a command about a peripheral.
+  - the hardware file for a command about a peripheral;
+  - the project file for a command about a stage, and the top graph when the
+    command names blocks or has `into`.
 - Other files that a rename or a subsystem changes need no revision, nor does a
   file that the batch adds.
 - For [`nfutil edit`](nfutil.md#edit), each revision is optional.
@@ -319,6 +321,85 @@ removes one. A peripheral that a block uses is not removed.
 {"op": "rename_peripheral", "name": "bench_tim", "to": "loop_tim"}
 ```
 
+## Stages
+
+The commands change the [stages](formats/nfproj.md#stages) of the netlist in the
+project file. A project without `stage` nodes has one stage with the name of the
+project, and the commands treat it like any other. `blocks` are blocks of the top
+graph.
+
+| `op` | Effect |
+| - | - |
+| `add_stage` | Adds a stage and moves `blocks` to it, by default none. It loads directly before the stage `before`, by default last |
+| `remove_stage` | Removes a stage. One with blocks needs one of `into`, the stage that takes them, and `delete`, the list of all of them, which removes them |
+| `move_stage` | Puts a stage directly before the stage `before`; `null` puts it last. Every block keeps its stage |
+| `rename_stage` | Gives a stage the name `to` |
+| `set_block_stage` | Moves `blocks` to the stage `stage`, each out of the one that it had |
+
+```json
+{"op": "add_stage", "name": "view", "blocks": ["servo_2"], "before": "wave"}
+```
+
+```json
+{"op": "remove_stage", "name": "view", "into": "sensors"}
+```
+
+```json
+{"op": "remove_stage", "name": "view", "delete": ["servo_2"]}
+```
+
+```json
+{"op": "remove_stage", "name": "empty"}
+```
+
+```json
+{"op": "move_stage", "name": "view", "before": null}
+```
+
+```json
+{"op": "rename_stage", "name": "view", "to": "display"}
+```
+
+```json
+{"op": "set_block_stage", "blocks": ["gen", "servo_1"], "stage": "wave"}
+```
+
+- A command changes the stage of the blocks that it names, and `into` that of the
+  blocks of the removed stage. All others keep theirs. When another stage becomes the
+  first one, the former first gets an `include` with its present blocks, and the new
+  one loses its `include`, whose comments move to the stage.
+- A block that is added later belongs to the stage that is the first one then.
+- A stage other than the first that loses its last block goes, as with
+  `remove_block`. A first stage without blocks stays, but no other stage can come
+  before it.
+- `add_stage` needs a block, except for a new first stage.
+- `into` accepts every other stage. A merge into the stage directly before or after
+  the removed one creates no read of a later stage: a block that read an earlier
+  stage or its own still does. A merge into a stage further away can create one with
+  the stages in between.
+- `delete` removes each block as `remove_block` does, with its wires and values, and
+  is refused when an outport reads one. The list has exactly the blocks of the stage,
+  so that a block that was added since is not removed unseen. A name in `include`
+  that no block has is not listed.
+- For a stage without blocks, `into` and an empty `delete` have no further effect.
+- A single `stage` node stays in the file, also with the name of the project, which
+  means the same as no node. `remove_stage` of the single node leaves the stage with
+  the name of the project, so `into` accepts this name only. It is not needed when the
+  node has the name as well, since the blocks keep their stage. Without a node, the
+  stage cannot be removed.
+- `rename_stage` of the stage without node adds a node. The name of the project
+  stays.
+- A command that breaks a rule of the file, such as the limit of 13 stages, is
+  refused. A project whose stages have an error already can be edited, so that the
+  commands can mend it.
+- A stage of the board can have the name as well, which the compiler reports. A
+  [rename](#renames) to such a name is refused.
+- A read of an output or a schedule of a later stage is an error of the compiler,
+  not of the command.
+- The netlist file has the name of the stage. After a rename or a removal, the old
+  file stays on the device, where no `inc` line of the new build loads it.
+  [`nfdevice deploy`](nfdevice.md#other-files) reports it as unused.
+
 ## Subsystems
 
 `create_subsystem` moves `blocks` into the new graph `graph` of the project and
@@ -392,7 +473,7 @@ batch of one command, the text ends with the headline.
 | - | - |
 | `[json error]: <reason> at line <line> column <column>` | The JSON text is no batch |
 | `[edit error]: Missing command in batch` | The batch is empty |
-| `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `module`, `note`, `value` or `variables file` |
+| `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `stage`, `module`, `note`, `value` or `variables file` |
 | `[conflict error]: Changed file <path>, read it again` | The file has another [revision](#revisions) than the one given. No command index |
 | `[edit error]: Missing revision of <path>` | An AI client; see [Revisions](#revisions) |
 | `[edit error]: Unexpected text of note <note>` | The text is not `expect` |
@@ -404,9 +485,15 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Unbound param <param> in block <block>` | `unbind_param` without a binding |
 | `[edit error]: Unexpected <field> on input <input>, reads param` | `via` or `side` of an input that reads a param |
 | `[edit error]: Unexpected param on block <block>` | `bind_param` of a block with a module |
-| `[edit error]: Duplicate <kind> <name>` | The name is taken; for `file`, a file exists at the path |
-| `[edit error]: Duplicate block <name> in blocks` | `create_subsystem` names a block twice |
-| `[edit error]: Missing block in blocks` | `create_subsystem` names none |
+| `[edit error]: Duplicate <kind> <name>` | The name is taken, for `stage` also in another case; for `file`, a file exists at the path |
+| `[edit error]: Duplicate block <name> in blocks`, `Duplicate block <name> in delete` | The command names a block twice |
+| `[edit error]: Missing block in blocks` | `create_subsystem` or `set_block_stage` names none |
+| `[edit error]: Missing block in stage <name>` | The stage would not be the first one and have no block. See [Stages](#stages) |
+| `[edit error]: Missing target for blocks of stage <name>` | `remove_stage` of a stage with blocks has neither `into` nor `delete` |
+| `[edit error]: Missing block <block> in delete, in stage <name>` | The stage has a block that the list does not have |
+| `[edit error]: Unexpected block <block> in delete, not in stage <name>` | The block is in another stage |
+| `[edit error]: Cannot merge stage <name> into itself` | `into` is the removed stage |
+| `[edit error]: Cannot remove stage <name>, only stage` | The project has no `stage` node |
 | `[edit error]: Missing hardware file`, `Missing variables file` | The project has none |
 | `[edit error]: Invalid index <index> of <kind>, range 0 to <count>` | `index` is beyond the end |
 | `[edit error]: Invalid number <number>` | The number has no value as `float` |

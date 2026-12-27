@@ -581,6 +581,47 @@ pub enum Command {
         to: Name,
     },
 
+    /// Adds a stage of the netlist, with blocks of the top graph that leave
+    /// their stages.
+    AddStage {
+        #[serde(with = "json::one")]
+        name: Name,
+        #[serde(default, skip_serializing_if = "Vec::is_empty", with = "json::many")]
+        blocks: Vec<Name>,
+        /// Stage that loads next; `None` for the last place.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        before: Option<Name>,
+    },
+    /// Removes a stage. One with blocks needs a choice for them.
+    RemoveStage(RemovedStage),
+    /// Changes the place of a stage in the order of loading. Every block keeps
+    /// its stage.
+    MoveStage {
+        #[serde(with = "json::one")]
+        name: Name,
+        /// Stage that loads next; `None` for the last place.
+        #[serde(with = "json::one")]
+        before: Option<Name>,
+    },
+    RenameStage {
+        #[serde(with = "json::one")]
+        name: Name,
+        #[serde(with = "json::one")]
+        to: Name,
+    },
+    /// Moves blocks of the top graph to a stage. A later stage that keeps no
+    /// block goes.
+    SetBlockStage {
+        #[serde(with = "json::many")]
+        blocks: Vec<Name>,
+        #[serde(with = "json::one")]
+        stage: Name,
+    },
+
     /// Moves blocks into a new graph of the project, and puts an instance of it
     /// in their place.
     CreateSubsystem {
@@ -693,6 +734,77 @@ impl fmt::Display for ParamType {
 pub enum Constant {
     Number(Literal),
     Bool(bool),
+}
+
+/// Stage to remove.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RemovedStageFields", into = "RemovedStageFields")]
+pub struct RemovedStage {
+    pub name: Name,
+    /// `None` for a stage without blocks.
+    pub blocks: Option<BlocksOfStage>,
+}
+
+/// What happens to the blocks of a stage that is removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlocksOfStage {
+    /// They move to the stage with this name.
+    Merge(Name),
+    /// They are removed. The list has every block of the stage, so that none goes
+    /// that the client has not seen.
+    Delete(Vec<Name>),
+}
+
+/// JSON form of [`RemovedStage`].
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovedStageFields {
+    #[serde(with = "json::one")]
+    name: Name,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "json::optional"
+    )]
+    into: Option<Name>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "json::optional"
+    )]
+    delete: Option<Vec<Name>>,
+}
+
+impl TryFrom<RemovedStageFields> for RemovedStage {
+    type Error = &'static str;
+
+    fn try_from(fields: RemovedStageFields) -> Result<Self, Self::Error> {
+        let blocks = match (fields.into, fields.delete) {
+            (Some(_), Some(_)) => return Err("Unexpected delete beside into"),
+            (Some(into), None) => Some(BlocksOfStage::Merge(into)),
+            (None, Some(blocks)) => Some(BlocksOfStage::Delete(blocks)),
+            (None, None) => None,
+        };
+        Ok(Self {
+            name: fields.name,
+            blocks,
+        })
+    }
+}
+
+impl From<RemovedStage> for RemovedStageFields {
+    fn from(stage: RemovedStage) -> Self {
+        let (into, delete) = match stage.blocks {
+            None => (None, None),
+            Some(BlocksOfStage::Merge(into)) => (Some(into), None),
+            Some(BlocksOfStage::Delete(blocks)) => (None, Some(blocks)),
+        };
+        Self {
+            name: stage.name,
+            into,
+            delete,
+        }
+    }
 }
 
 /// Block to add.

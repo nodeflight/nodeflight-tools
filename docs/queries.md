@@ -81,6 +81,9 @@ every file is readable, and the references between files are right.
 | `output` | `dir` on the device, and each `stage` with `name` and `include`, the blocks that it names |
 | `file` | Files of the project without those of the catalog. `edit`: a command can change the file; `read`: it cannot, as for each file of a library |
 
+A block of the top graph belongs to the `stage` that includes it, else to the first
+one. Without `stage`, every block belongs to one stage with the name of the project.
+
 Without a readable project file, the answer has only `file` and `revision`.
 
 ## graph

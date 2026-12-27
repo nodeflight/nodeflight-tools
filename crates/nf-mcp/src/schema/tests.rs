@@ -48,6 +48,7 @@ fn is_valid(schema: &Value, value: &Value) -> bool {
             "const" => value == rule,
             "enum" => list(rule).contains(value),
             "anyOf" => list(rule).iter().any(|schema| is_valid(schema, value)),
+            "not" => !is_valid(rule, value),
             "oneOf" => {
                 let count = list(rule).iter().filter(|s| is_valid(s, value)).count();
                 count == 1
@@ -262,6 +263,17 @@ fn schema_and_parser_accept_the_same_commands() {
                 names
                     .iter()
                     .for_each(|name| drop(json.insert((*name).to_owned(), json!(1))));
+            }
+            if let Rule::NotBoth(first, second) = command.rule
+                && field.name == first
+            {
+                let mut both = json.clone();
+                for name in [first, second] {
+                    let field = command.fields.iter().find(|field| field.name == name);
+                    let kind = field.expect("rule names a field").kind;
+                    both.insert(name.to_owned(), samples(kind).0.swap_remove(0));
+                }
+                assert_agree(&schema, &both, false);
             }
             // The number follows the type, which the schema does not say.
             if command.op == "add_param" && matches!(field.kind, Kind::Number) {
