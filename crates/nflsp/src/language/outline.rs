@@ -53,6 +53,10 @@ fn nodes(nodes: &[Node]) -> Vec<Item> {
         if matches!(kind, "doc" | "note" | "class" | "warning") {
             return None;
         }
+        // The name of a symbol in a module, unlike the symbol itself.
+        if kind == "symbol" && node.children().is_empty() {
+            return None;
+        }
         let items = self::nodes(node.children());
         let name = match first_text(node) {
             Some(name) => name,

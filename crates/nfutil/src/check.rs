@@ -20,7 +20,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use nf_core::compile::{compile, scenario};
-use nf_core::diagnostic::{self, Diagnostic, Severity};
+use nf_core::diagnostic::{self, Diagnostic};
 use nf_core::format::{self, FileKind, Format};
 use nf_core::model::{self, LoadedProject, LoadedScenario};
 use nf_core::netlist;
@@ -40,6 +40,9 @@ pub fn run(arguments: &CheckArgs) -> Result<Status, Failure> {
         diagnostics.extend(errors);
         None
     });
+    if let Some(catalog) = &catalog {
+        diagnostics.extend_from_slice(catalog.symbol_findings());
+    }
     for path in &arguments.files {
         let file = match input::read(path) {
             Ok(file) => file,
@@ -79,8 +82,7 @@ pub fn run(arguments: &CheckArgs) -> Result<Status, Failure> {
             writeln!(io::stdout(), "{}", Value::from(list))?;
         }
     }
-    let is_finding = |d: &Diagnostic| d.severity != Severity::Info;
-    Ok(if diagnostics.iter().any(is_finding) {
+    Ok(if diagnostics.iter().any(Diagnostic::fails_check) {
         Status::Findings
     } else {
         Status::Success

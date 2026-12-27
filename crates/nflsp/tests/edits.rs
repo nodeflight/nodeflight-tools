@@ -298,7 +298,16 @@ fn formatting_gives_the_canonical_text() {
     let edits = format(&document);
     assert_eq!(edits.len(), 1);
     assert_eq!(document.slice(edits[0].span), "  at   360 280\n");
+    // The layout form of a symbol file.
+    let mut memory = Memory::new();
+    let path = "/w/m.nfsym";
+    memory.insert(path.to_owned(), common::core::symbols::SYMBOLS.into());
+    let (state, _) = opened(&memory, path, "    circle", " circle");
+    let edits = format(&state.document(path).expect("file is open"));
+    assert_eq!(edits.len(), 1);
     // None for a file with an error.
+    let memory = example("bench");
+    let path = "/w/system.nfgraph";
     let (state, _) = opened(&memory, path, "    at 360 280", "  at   360");
     assert!(format(&state.document(path).expect("file is open")).is_empty());
 }

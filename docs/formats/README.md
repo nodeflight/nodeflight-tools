@@ -19,6 +19,7 @@ The repository `nodeflight-fw` defines the other formats:
 | Suffix | Format node | Content | Document in `nodeflight-fw` |
 | - | - | - | - |
 | `.nfmod` | `nodeflight-modules` | Module descriptions | `docs/module_description_format.md` |
+| `.nfsym` | `nodeflight-symbols` | Symbols of modules | `docs/symbol_format.md` |
 | `.nfunits` | `nodeflight-units` | Quantities and unit symbols | `docs/module_description_format.md` |
 | `.nfperiph` | `nodeflight-peripherals` | Peripheral types | `docs/peripheral_descriptions.md` |
 | `.nfchip` | `nodeflight-hardware` | Chip family | `docs/hardware_descriptions.md` |
@@ -27,7 +28,8 @@ The repository `nodeflight-fw` defines the other formats:
 | `.nfrec` | none, not KDL | Record: samples of a schedule, binary | `docs/record_format.md` |
 
 The errors that the tools report in the KDL files of this table are in
-[Descriptions](descriptions.md). `nfutil record` reads and writes
+[Descriptions](descriptions.md), and for `.nfsym` in [Symbols](nfsym.md).
+`nfutil record` reads and writes
 [records](../nfutil.md#record).
 
 The layout of the netlists that `nfbuild` writes is in

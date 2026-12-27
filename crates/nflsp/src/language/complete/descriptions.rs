@@ -38,8 +38,21 @@ pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String,
             ("doc", ONCE),
             ("class", ONCE),
             ("warning", ONCE),
+            ("symbol", REPEATED),
             ("arg", REPEATED),
             ("output", REPEATED),
+        ],
+        (Format::Symbols, []) => &[("symbol", REPEATED)],
+        (Format::Symbols, ["symbol"]) => &[
+            ("circle", REPEATED),
+            ("rectangle", REPEATED),
+            ("polygon", REPEATED),
+            ("origin", ONCE),
+            ("line", REPEATED),
+            ("curve", REPEATED),
+            ("text", REPEATED),
+            ("param-name", ONCE),
+            ("port", REPEATED),
         ],
         (Format::Units, []) => &[("unit", REPEATED)],
         (Format::Peripherals, []) => &[("peripheral", REPEATED)],
@@ -113,6 +126,12 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
             let mut all: Vec<Property> = vec![("type", &LinkType::WORDS)];
             all.extend(NUMBER);
             all
+        }
+        (Format::Modules, ["module"], "symbol") => vec![("when", &["param"])],
+        (Format::Symbols, [], "symbol") => vec![("width", &[]), ("height", &[])],
+        (Format::Symbols, ["symbol"], "circle" | "rectangle") => vec![("radius", &[])],
+        (Format::Symbols, ["symbol"], "port") => {
+            vec![("text", &[]), ("side", &["left", "top", "right", "bottom"])]
         }
         (Format::Units, [], "unit") => vec![("symbol", &[])],
         (Format::Peripherals, [], "peripheral") => vec![("type", INTERFACES)],

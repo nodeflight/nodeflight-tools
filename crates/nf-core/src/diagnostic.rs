@@ -21,6 +21,8 @@ use std::fmt;
 
 use nf_kdl::{Position, Shown};
 
+use crate::reader::SYMBOL_WARNING;
+
 /// Weight of a [`Diagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -93,6 +95,14 @@ impl Ord for Diagnostic {
 impl PartialOrd for Diagnostic {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+impl Diagnostic {
+    /// Returns whether a check with the finding fails. An info does not count, and
+    /// neither does a warning about a symbol, on which no output depends.
+    pub fn fails_check(&self) -> bool {
+        self.severity != Severity::Info && self.code != SYMBOL_WARNING
     }
 }
 

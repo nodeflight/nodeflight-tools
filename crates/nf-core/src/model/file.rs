@@ -23,7 +23,7 @@ use nf_kdl::{Document, LineIndex, Shown, Span};
 use super::{
     Graph, Hardware, Library, Manifest, Place, Project, Scenario, SourceFile, Variables, rules,
 };
-use crate::catalog::Index;
+use crate::catalog::{Index, symbol};
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::format::Format;
 use crate::reader::{self, FORMAT, Location, ParsedFile};
@@ -175,13 +175,14 @@ format_type!(
 /// other file. Returns the sorted diagnostics.
 ///
 /// For the formats of `nodeflight-fw`, the check of the nodes covers the format
-/// node only.
+/// node only, except for symbols.
 pub fn check(file: &SourceFile, format: Format) -> Vec<Diagnostic> {
     let mut diagnostics = match format {
         Format::Project => check_with(file, rules::project),
         Format::Library => check_with(file, rules::library),
         Format::Graph => check_with(file, rules::graph),
         Format::Scenario => check_with(file, rules::scenario),
+        Format::Symbols => symbol::read(file).err().unwrap_or_default(),
         _ => validated(file, format).err().unwrap_or_default(),
     };
     diagnostic::sort(&mut diagnostics);

@@ -17,6 +17,8 @@
 //! `nfutil fmt`, and `nfutil check` for project files.
 
 mod common;
+#[path = "../../nf-core/tests/common/mod.rs"]
+mod core;
 
 use std::fs;
 use std::path::Path;
@@ -25,6 +27,13 @@ use common::{export_to, fixtures, run, scratch};
 
 const VARIABLES: &str = "nodeflight-vars version=1;value b 1e1;value a 2\n";
 const CANONICAL: &str = "nodeflight-vars version=1\n\nvalue a 2\nvalue b 10.0\n";
+
+const SYMBOLS: &str = "nodeflight-symbols version=1
+
+symbol a width=40 height=40 {
+    circle 0 0 radius=20
+}
+";
 
 fn write(root: &Path, path: &str, text: &str) -> String {
     let path = root.join(path);
@@ -56,6 +65,10 @@ fn fmt_rewrites_files_in_place() {
     assert_eq!(read(&module), "nodeflight-modules version=1\n\nx 1e1\ny\n");
     assert_eq!(run(&["fmt", "--check", &file, &module], ""), silent(0));
     assert_eq!(fs::read_dir(&root).expect("directory").count(), 2);
+    let symbols = write(&root, "m.nfsym", &SYMBOLS.replace("    circle", " circle"));
+    let directory = root.to_str().expect("path is UTF-8");
+    assert_eq!(run(&["fmt", directory], ""), silent(0));
+    assert_eq!(read(&symbols), SYMBOLS);
 }
 
 #[test]
@@ -250,8 +263,20 @@ fn check_takes_single_project_files() {
         "examples/bench/build/main.nfman",
         "examples/bench/catalog/catalog.nfcat",
         "examples/bench/scenarios/lowpass.nfscen",
+        &write(&root, "valid.nfsym", SYMBOLS),
     ];
     assert_eq!(run(&valid, ""), silent(0));
+    // An error in a symbol fails the check of its file.
+    let symbols = SYMBOLS.replace("radius=20", "radius=10");
+    let symbols = write(&root, "m.nfsym", &symbols);
+    let (code, _, err) = run(&["check", &symbols], "");
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        err,
+        format!(
+            "{symbols}:4:5: error: [range error]: Invalid outline, expected to touch all sides of 40 x 40 around 0 0\n"
+        )
+    );
     // The example has neither its catalog nor its library.
     let (code, _, err) = run(&["check", "examples/loop-sim/step.nfscen"], "");
     assert_eq!(code, Some(1));
@@ -318,4 +343,27 @@ fn check_compiles_a_project() {
         "bench.nfproj:{line}:10: error: [ai error]: Changed file bench.nfhw, differs from lock\n"
     );
     assert_eq!(found, lock + &err);
+}
+
+#[test]
+fn symbols_do_not_fail_the_check_of_a_project() {
+    let root = scratch("check-symbols");
+    for (path, bytes) in core::symbols::files() {
+        write(
+            &root,
+            &path,
+            &String::from_utf8(bytes).expect("file is UTF-8"),
+        );
+    }
+    let project = format!("{}/flat.nfproj", root.display());
+    assert_eq!(run(&["check", &project], ""), silent(0));
+    let path = "catalog/modules/m.nfsym";
+    write(&root, path, "nodeflight-symbols version=1\nsymbol {\n");
+    let (code, out, err) = run(&["check", &project], "");
+    assert_eq!((code, out.as_str()), (Some(0), ""));
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(
+        err.starts_with(path) && err.contains(": warning: [symbol warning]: "),
+        "{err}"
+    );
 }

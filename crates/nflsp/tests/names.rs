@@ -586,3 +586,32 @@ fn hints_show_the_quantity_that_a_free_output_takes() {
         ["Expected time for time, found angle of attitude.value, given by motor.angle"]
     );
 }
+
+#[test]
+fn the_outline_of_symbols_lists_ports() {
+    let mut memory = Memory::new();
+    add(&mut memory, "/w", common::core::symbols::files());
+    let state = snapshot(&memory);
+    let names = |path: &str| -> Vec<String> {
+        let items = outline(&state.document(path).expect("file exists"));
+        let show = |item: &Item| format!("{} {}", item.kind, item.name);
+        let line = |item: &Item| {
+            let inner: Vec<_> = item.items.iter().map(show).collect();
+            format!("{}: {}", show(item), inner.join(", "))
+        };
+        items.iter().map(line).collect()
+    };
+    assert_eq!(
+        names("/w/catalog/modules/m.nfsym"),
+        [
+            "symbol product: port k",
+            "symbol amplifier: ",
+            "symbol sum: port a, port b"
+        ]
+    );
+    let modules = names("/w/catalog/modules/m.nfmod");
+    assert!(
+        modules.contains(&"module sum: arg s, arg a, arg b, arg c, output out".to_owned()),
+        "{modules:?}"
+    );
+}

@@ -291,3 +291,50 @@ module force {
     assert_eq!(import(&source, &target), silent());
     assert_eq!(tree(&target), tree(&source));
 }
+
+/// Adds the symbol `sine` to a catalog, which `sin_f` names.
+fn add_symbol(catalog: &Path) {
+    let modules = catalog.join("modules/trigonometry.nfmod");
+    edit(&modules, "version=1", "version=2");
+    let content = fs::read_to_string(&modules).expect("file is readable");
+    let start = content.find("module sin_f").expect("module exists");
+    let line = content[start..]
+        .find("    arg ")
+        .expect("module has an argument")
+        + start;
+    let content = format!("{}    symbol sine\n{}", &content[..line], &content[line..]);
+    fs::write(modules, content).expect("file is written");
+    let symbols = "nodeflight-symbols version=1\n\nsymbol sine width=40 height=40 {\n    circle 0 0 radius=20\n}\n";
+    fs::write(catalog.join("modules/trigonometry.nfsym"), symbols).expect("file is written");
+}
+
+#[test]
+fn symbols_are_a_part_of_the_catalog() {
+    let root = scratch("catalog-symbols");
+    let (source, target) = (root.join("source"), root.join("catalog"));
+    export_to(&source);
+    export_to(&target);
+    add_symbol(&source);
+    // Neither the new symbol nor one that changes is a difference of a module.
+    assert_eq!(import(&source, &target), silent());
+    assert_eq!(tree(&target), tree(&source));
+    let symbols = source.join("modules/trigonometry.nfsym");
+    edit(&symbols, "circle 0 0 radius=20", "rectangle -20 -20 20 20");
+    assert_eq!(import(&source, &target), silent());
+    assert_eq!(tree(&target), tree(&source));
+
+    // An error in a symbol is a warning, and the file is copied.
+    edit(&symbols, "-20 -20 20 20", "-20 -20 20 19");
+    let warning = format!(
+        "{}:4:5: warning: [symbol warning]: Invalid outline, expected to touch all sides of 40 x 40 around 0 0\n",
+        text(&symbols)
+    );
+    assert_eq!(import(&source, &target), (Some(0), String::new(), warning));
+    assert_eq!(tree(&target), tree(&source));
+
+    // A replacement removes the symbols that the new catalog does not have.
+    let plain = root.join("plain");
+    export_to(&plain);
+    assert_eq!(import(&plain, &target), silent());
+    assert_eq!(tree(&target), tree(&plain));
+}

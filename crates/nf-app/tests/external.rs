@@ -25,8 +25,10 @@ use std::rc::Rc;
 
 use nf_app::{Dependency, GraphOwner, Origin, Recovery, Storage, StorageChanges, Workspace};
 use nf_core::catalog::Listing;
+use nf_core::catalog::symbol::ParamLinks;
 use nf_core::netlist::ReadError;
-use support::{Files, commands, projects};
+use support::common::symbols;
+use support::{Files, commands, flat, projects};
 
 const NAME: &str = "bench-lib.nfproj";
 const TOP: &str = "system.nfgraph";
@@ -423,4 +425,55 @@ fn a_wire_of_a_cut_comes_back_to_an_input_that_a_reload_keeps() {
         assert_eq!(left, Vec::from_iter(expected), "{from}");
         assert_eq!(wires.commands.len() + left.len(), 2);
     }
+}
+
+/// No netlist depends on symbols, while a view of the project shows them.
+#[test]
+fn a_changed_symbol_file_is_a_change() {
+    let files = Shared::new();
+    *files.0.borrow_mut() = symbols::files();
+    let storage: Box<dyn Storage> = Box::new(files.clone());
+    let mut w = Workspace::open(storage, flat::NAME).expect("project file is readable");
+    let shown = |w: &Workspace<Box<dyn Storage>>| {
+        let snapshot = w.snapshot().expect("project loads");
+        let symbol = snapshot
+            .project()
+            .catalog()
+            .symbol("sum", ParamLinks::Other);
+        symbol.map(|symbol| symbol.size().width)
+    };
+    assert_eq!(shown(&w), Some(60.0));
+    // An edit keeps the files of the catalog.
+    let json = r#"[{"op": "set_graph_doc", "in": "top.nfgraph", "doc": "Mine"}]"#;
+    let applied = w.apply(Origin::User, "Test", &commands(json));
+    applied.expect("graph takes a description");
+    assert_eq!(shown(&w), Some(60.0));
+    assert!(w.storage_changes().is_empty());
+
+    files.edit(symbols::PATH, "sum width=60", "sum width=80");
+    files.edit(
+        symbols::PATH,
+        "rectangle -30 -20 30 20",
+        "rectangle -40 -20 40 20",
+    );
+    let seen = w.storage_changes();
+    assert_eq!(seen.paths(), [symbols::PATH]);
+    assert_eq!(seen.own().count(), 0);
+    w.reload_from(&seen).expect("files are as seen");
+    assert_eq!(shown(&w), Some(80.0));
+    assert!(w.storage_changes().is_empty());
+
+    files.0.borrow_mut().remove(symbols::PATH);
+    let seen = w.storage_changes();
+    assert!(!seen.is_empty());
+    w.reload_from(&seen).expect("files are as seen");
+    assert_eq!(shown(&w), None);
+    // The file can come back.
+    files
+        .0
+        .borrow_mut()
+        .insert(symbols::PATH.to_owned(), symbols::SYMBOLS.into());
+    let seen = w.storage_changes();
+    w.reload_from(&seen).expect("files are as seen");
+    assert_eq!(shown(&w), Some(60.0));
 }

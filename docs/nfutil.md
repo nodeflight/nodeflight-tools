@@ -49,8 +49,9 @@ several kinds.
 | `.nfproj` | [Projects](#projects) |
 | `.nfscen` | [Scenarios](#scenarios) |
 | `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfman`, `.nfcat` | [Single project files](#single-project-files) |
+| `.nfsym` | Rules of [symbols](formats/nfsym.md#errors), without the modules that use them |
 
-The description files of `nodeflight-fw` are an error, `Unsupported suffix`:
+The other description files of `nodeflight-fw` are an error, `Unsupported suffix`:
 `--catalog` reads them.
 
 ### Netlists
@@ -160,7 +161,8 @@ it.
 
 Errors of the catalog are in [Descriptions](formats/descriptions.md#errors)
 and [nfcat](formats/nfcat.md#errors). With one of them, the netlists get the
-checks without a catalog only.
+checks without a catalog only. The [warnings of symbols](formats/nfsym.md#symbols-of-a-catalog)
+of an exported catalog are printed and do not change the exit code.
 
 ### Output
 
@@ -530,6 +532,8 @@ nfutil catalog import out/nucleo-f746zg/catalog bench/catalog
 
 When a catalog is replaced, infos report the modules that differ. They do not
 change the exit code; `nfutil check` on the project shows what they affect.
+Changes of [symbols](formats/nfsym.md) give no info. Their errors in the source
+are [warnings](formats/nfsym.md#symbols-of-a-catalog), and the files are copied.
 
 | Info | Condition |
 | - | - |
@@ -779,8 +783,8 @@ nodes, nothing is written.
 
 | Exit code | Meaning |
 | - | - |
-| 0 | No error; for `check`, also no warning; for `fmt --check`, every file is in canonical form |
-| 1 | The input has errors or cannot be read, also when `render` writes a drawing, `edit` the files or `query` an answer; a batch of `edit` that is refused; for `check`, also warnings; for `fmt --check`, also a file in another form |
+| 0 | No error; for `check`, also no warning other than a [`[symbol warning]`](formats/nfsym.md#symbols-of-a-catalog); for `fmt --check`, every file is in canonical form |
+| 1 | The input has errors or cannot be read, also when `render` writes a drawing, `edit` the files or `query` an answer; a batch of `edit` that is refused; for `check`, also other warnings; for `fmt --check`, also a file in another form |
 | 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, a name that the project of `query` does not have, an output directory or file with other content, a directory that `fmt` cannot search, output or a file that cannot be written, or a file that changed while `edit` ran |
 
 A usage error prints `[usage error]: <headline>` on stderr, followed by the

@@ -147,7 +147,7 @@ impl Step {
     }
 }
 
-/// Present texts of a project. The inputs that are no own files come from the
+/// Present texts of a project. The files that are no own files come from the
 /// last load, as far as it had them, so that an edit does not mix two states
 /// of a library.
 pub(crate) struct Overlay<'a, S> {
@@ -163,11 +163,11 @@ impl<'a, S> Overlay<'a, S> {
         files: &'a BTreeMap<ProjectPath, OpenFile>,
         base: Option<&'a LoadedProject>,
     ) -> Self {
-        let inputs = base.into_iter().flat_map(LoadedProject::inputs);
+        let known = base.into_iter().flat_map(LoadedProject::files);
         Self {
             storage,
             files,
-            foreign: inputs.map(|file| (file.name.as_str(), file)).collect(),
+            foreign: known.map(|file| (file.name.as_str(), file)).collect(),
             recorder: Recorder::default(),
         }
     }

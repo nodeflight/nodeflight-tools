@@ -18,11 +18,14 @@
 
 mod common;
 
+use common::core::symbols;
 use common::{edit, example, firmware, flat, opened, text};
 use nflsp::language::complete::{Completion, complete};
 use nflsp::language::diagnostics::check;
 use nflsp::language::edit::apply;
 use nflsp::language::storage::Memory;
+
+const SYMBOLS: &str = "/w/catalog/modules/m.nfsym";
 
 fn items(memory: &Memory, path: &str, from: &str, to: &str) -> Vec<Completion> {
     let (state, cursor) = opened(memory, path, from, to);
@@ -395,7 +398,10 @@ fn description_files_suggest_their_words() {
     let first = "module int_f {";
     let more = |text: &str| format!("module x {{ {text}\n}}\n{first}");
     for (text, expected) in [
-        ("|", &["doc", "class", "warning", "arg", "output"][..]),
+        (
+            "|",
+            &["doc", "class", "warning", "symbol", "arg", "output"][..],
+        ),
         ("class |", &["dangerous"]),
         ("warning |", &[]),
         (
@@ -467,4 +473,46 @@ fn description_files_suggest_their_words() {
         "target |",
         &["stm32f722xe"],
     );
+}
+
+#[test]
+fn symbol_files_suggest_their_words() {
+    let mut memory = flat();
+    memory.extend([(SYMBOLS.to_owned(), symbols::SYMBOLS.into())]);
+    let first = "symbol product width=40 height=40 {";
+    let more = |text: &str| format!("symbol x {{ {text}\n}}\n{first}");
+    for (text, expected) in [
+        (
+            "|",
+            &[
+                "circle",
+                "rectangle",
+                "polygon",
+                "origin",
+                "line",
+                "curve",
+                "text",
+                "param-name",
+                "port",
+            ][..],
+        ),
+        ("circle 0 0 |", &["radius"]),
+        ("port a |", &["text", "side"]),
+        ("port a side=|", &["left", "right", "top", "bottom"]),
+        ("line |", &[]),
+    ] {
+        assert_labels(&memory, SYMBOLS, first, &more(text), expected);
+    }
+    let new = format!("symbol x |\n{first}");
+    assert_labels(&memory, SYMBOLS, first, &new, &["width", "height"]);
+
+    // A module names the symbols of the file beside its own.
+    let modules = "/w/catalog/modules/m.nfmod";
+    let doc = "doc \"Sum.\"";
+    let names = ["product", "amplifier", "sum", "when"];
+    assert_labels(&memory, modules, doc, "symbol |", &names);
+    assert_labels(&memory, modules, doc, "symbol sum |", &["when"]);
+    assert_labels(&memory, modules, doc, "symbol sum when=|", &["param"]);
+    memory.remove(SYMBOLS);
+    assert_labels(&memory, modules, doc, "symbol |", &["when"]);
 }

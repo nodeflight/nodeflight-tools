@@ -27,6 +27,7 @@ pub mod large;
 pub mod nested;
 pub mod projects;
 pub mod scenarios;
+pub mod symbols;
 
 use std::fs;
 use std::path::{Path, PathBuf};

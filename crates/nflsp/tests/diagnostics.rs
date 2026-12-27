@@ -19,6 +19,7 @@
 mod common;
 
 use common::core::projects::texts;
+use common::core::symbols;
 use common::{add, example, firmware, flat, opened, snapshot, text, tree};
 use nf_core::compile::compile;
 use nf_core::diagnostic::Diagnostic;
@@ -318,4 +319,34 @@ fn the_output_of_a_project_has_the_names_of_its_load() {
         let diagnostics: Vec<Diagnostic> = load.diagnostics().to_vec();
         assert_eq!(texts(&diagnostics), [""; 0]);
     }
+}
+
+#[test]
+fn symbols_of_a_catalog_give_warnings() {
+    let mut memory = Memory::new();
+    add(&mut memory, "/w", symbols::files());
+    let path = format!("/w/{}", symbols::PATH);
+    let (state, _) = opened(&memory, &path, "radius=20", "radius=20");
+    assert_eq!(findings(&state), [""; 0]);
+    let (state, _) = opened(&memory, &path, "radius=20", "radius=19");
+    let expected = "Invalid outline, expected to touch all sides of 40 x 40 around 0 0";
+    let found = findings(&state);
+    assert_eq!(found, [format!("{path}: circle: {expected}")]);
+    let modules = format!("/w/{}", symbols::MODULES);
+    let (state, _) = opened(&memory, &modules, "symbol sum", "symbol som");
+    assert_eq!(
+        findings(&state),
+        [
+            format!("{modules}: som: Unknown symbol som, expected in {path}"),
+            format!("{path}: sum: Unused symbol sum"),
+        ]
+    );
+    // A file outside of a catalog has the errors of its own.
+    let symbols = symbols::SYMBOLS.into();
+    let alone = Memory::from([("/w/a.nfsym".to_owned(), symbols)]);
+    let (state, _) = opened(&alone, "/w/a.nfsym", "radius=20", "radius=19");
+    assert_eq!(
+        findings(&state),
+        [format!("/w/a.nfsym: circle: {expected}")]
+    );
 }

@@ -85,7 +85,7 @@ fn names(
                 }
             }
             Format::Scenario => names.scenario(node),
-            Format::Graph | Format::Manifest | Format::Catalog => {}
+            Format::Graph | Format::Manifest | Format::Catalog | Format::Symbols => {}
         }
     }
     if format == Format::Graph {

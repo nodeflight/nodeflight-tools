@@ -24,6 +24,7 @@ use nf_kdl::{Node, Shown, Span, Spanned, Value};
 use super::peripheral::InterfaceType;
 use super::quantity::{Factor, Quantity, factors};
 use super::range::{Bounds, Number};
+use super::symbol::{ParamLinks, SymbolName, SymbolNames};
 use super::units::Units;
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
@@ -39,6 +40,8 @@ pub struct Module {
     pub class: Option<Class>,
     /// One line on the effect that a user has to know before using the module.
     pub warning: Option<String>,
+    /// Shapes that tools draw for the module; `None` for a rectangle.
+    pub symbols: Option<SymbolNames>,
     /// In the order of the words of a `mod` line.
     pub arguments: Vec<Argument>,
     pub outputs: Vec<Output>,
@@ -478,7 +481,7 @@ impl Modules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Version {
     One,
-    /// Adds the type `arming` and the nodes `class` and `warning`.
+    /// Adds the type `arming` and the nodes `class`, `warning` and `symbol`.
     Two,
 }
 
@@ -536,7 +539,7 @@ fn module(
     version: Version,
     units: Option<&Units>,
 ) -> Option<Module> {
-    const CHILDREN: [&str; 5] = ["doc", "class", "warning", "arg", "output"];
+    const CHILDREN: [&str; 6] = ["doc", "class", "warning", "symbol", "arg", "output"];
     let errors = reader.error_count();
     let name = reader.arguments(node).map(|[value]| value);
     let identifier = name.and_then(|value| reader.identifier(value));
@@ -546,6 +549,7 @@ fn module(
     reader.order(node, &CHILDREN);
     let class = class(reader, node, version);
     let warning = warning(reader, node, version);
+    let symbols = symbols(reader, node, version);
 
     let mut arguments: Vec<Argument> = Vec::new();
     let mut bound = BTreeSet::new();
@@ -602,6 +606,7 @@ fn module(
         doc: doc?,
         class,
         warning,
+        symbols,
         arguments,
         outputs,
         location: reader.location(name?),
@@ -632,6 +637,51 @@ fn warning(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<S
         return None;
     }
     Some(text)
+}
+
+fn symbols(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<SymbolNames> {
+    let nodes = module.children().iter();
+    let mut nodes = nodes.filter(|child| child.name().value.as_str() == "symbol");
+    let first = nodes.clone().next()?;
+    if !version.has(reader, first.name().span, "symbol") {
+        return None;
+    }
+    let (mut otherwise, mut param) = (None, None);
+    let errors = reader.error_count();
+    for node in nodes.by_ref() {
+        let name = reader.arguments(node).map(|[value]| value);
+        reader.properties(node, &["when"]);
+        reader.children(node, &[]);
+        let links = match property(node, "when") {
+            Some(value) => reader.keyword(&value, &[("param", ParamLinks::One)]),
+            None => Some(ParamLinks::Other),
+        };
+        let name = name.and_then(|value| {
+            Some(SymbolName {
+                name: reader.identifier(value)?,
+                location: reader.location(value),
+            })
+        });
+        let Some(links) = links else {
+            continue;
+        };
+        let (place, case) = match links {
+            ParamLinks::One => (&mut param, "with when=param"),
+            ParamLinks::Other => (&mut otherwise, "without when"),
+        };
+        if place.is_some() {
+            reader.node_error(node, SCHEMA, format!("Duplicate symbol {case}"));
+        }
+        *place = Some(name);
+    }
+    if otherwise.is_none() && reader.error_count() == errors {
+        let headline = "Missing symbol without when".to_owned();
+        reader.node_error(first, SCHEMA, headline);
+    }
+    Some(SymbolNames {
+        otherwise: otherwise??,
+        param: param.flatten(),
+    })
 }
 
 /// `arg` or `output` node of a module.

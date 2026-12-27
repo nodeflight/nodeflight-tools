@@ -26,12 +26,13 @@ use super::board::{self, Board};
 use super::hardware::Hardware;
 use super::index::Index;
 use super::module::Modules;
+use super::symbol::{self, Symbols};
 use super::units::{self, Units};
 use super::{Catalog, finish, parse_all, read_chips, read_modules, read_peripheral_types};
-use crate::diagnostic::{Diagnostic, at_start};
+use crate::diagnostic::{Diagnostic, Severity, at_start};
 use crate::format::{FileKind, Format};
 use crate::netlist::{Directory, Files, Instruction, Netlist, ReadError, SourceFile};
-use crate::reader::{CATALOG, IO, Location, ParsedFile, diagnostic};
+use crate::reader::{CATALOG, IO, Location, ParsedFile, SYMBOL_WARNING, diagnostic};
 use crate::schema;
 
 /// Name of the index in a catalog directory.
@@ -54,6 +55,7 @@ pub struct Export {
     pub defaults: Option<SourceFile>,
     /// The other netlists of `/int`, sorted by file name.
     others: Vec<SourceFile>,
+    pub(super) symbols: Symbols,
 }
 
 impl Export {
@@ -168,6 +170,9 @@ pub(crate) struct Sources {
     modules: Vec<SourceFile>,
     types: Vec<SourceFile>,
     chip: SourceFile,
+    /// Symbol files beside the module files. An `Err` is the finding of one that
+    /// cannot be read.
+    symbols: Vec<Result<SourceFile, Diagnostic>>,
 }
 
 /// Parsed [`Sources`].
@@ -200,13 +205,19 @@ impl Catalog {
 }
 
 impl Sources {
-    /// Returns every file.
+    /// Returns every file that the output of a project can depend on: all but the
+    /// symbol files.
     pub(crate) fn files(&self) -> impl Iterator<Item = &SourceFile> {
         let single = [&self.index, &self.boot, &self.units, &self.chip];
         let optional = self.board.iter().chain(&self.defaults);
         let lists = [&self.others, &self.modules, &self.types];
         let lists = lists.into_iter().flatten();
         single.into_iter().chain(optional).chain(lists)
+    }
+
+    /// Returns the symbol files.
+    pub(crate) fn symbol_files(&self) -> impl Iterator<Item = &SourceFile> {
+        self.symbols.iter().filter_map(|file| file.as_ref().ok())
     }
 
     /// Parses the description files.
@@ -267,6 +278,7 @@ impl ParsedSources<'_> {
             index,
             board: board.map(|(board, _)| board),
             units,
+            symbols: Symbols::read(&self.sources.symbols, &modules),
             modules,
             hardware,
             boot: self.sources.boot.clone(),
@@ -302,6 +314,7 @@ impl Sources {
         if modules.is_empty() {
             collector.missing("modules/*.nfmod");
         }
+        let symbols = collector.symbols(&modules);
         let types = collector.all("hw", is(Format::Peripherals));
         let mut chips = collector.all("hw", is(Format::Chip));
         match chips.len() {
@@ -324,6 +337,7 @@ impl Sources {
                 modules,
                 types,
                 chip,
+                symbols,
             }),
             _ => None,
         };
@@ -380,6 +394,33 @@ impl<F: Listing> Collector<'_, F> {
             self.missing(path);
         }
         file
+    }
+
+    /// Reads the symbol files beside the files `modules`. One without module file
+    /// has no effect, and is left out.
+    fn symbols(&mut self, modules: &[SourceFile]) -> Vec<Result<SourceFile, Diagnostic>> {
+        // An error has been reported for the module files.
+        let names = self.files.list("modules").unwrap_or_default();
+        let paths = modules.iter().filter_map(|module| {
+            let name = module.name.rsplit('/').next()?;
+            let name = format!("{}.{}", symbol::stem(name), Format::Symbols.suffix());
+            names.contains(&name).then(|| format!("modules/{name}"))
+        });
+        let files = paths.filter_map(|path| {
+            let name = self.files.name(&path);
+            match self.files.read(&path) {
+                Ok(bytes) => Some(Ok(SourceFile { name, bytes })),
+                Err(ReadError::Missing) => None,
+                Err(ReadError::Unreadable) => {
+                    let headline = format!("Cannot read {}", nf_kdl::Shown(&name));
+                    Some(Err(Diagnostic {
+                        severity: Severity::Warning,
+                        ..at_start(name, SYMBOL_WARNING, headline)
+                    }))
+                }
+            }
+        });
+        files.collect()
     }
 
     /// Returns the files of a directory whose names `wanted` accepts, sorted by

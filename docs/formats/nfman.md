@@ -61,7 +61,8 @@ that no line includes is a `source` and not part of the digests.
 - the files of its `top`, `hardware`, `variables` and `graph` nodes,
 - the `.nflib` file of every `library` node and the files of its `graph`
   nodes, whether an instance uses them or not,
-- the [files of the catalog](nfcat.md#files-of-a-catalog).
+- the [files of the catalog](nfcat.md#files-of-a-catalog), other than the
+  `.nfsym` files.
 
 The argument is the [project path](common.md#paths): `system.nfgraph`,
 `lib/nf-wave/sine_gen.nfgraph`, `../shared/wave.nflib`. With `sha256sum -c` in

@@ -180,11 +180,9 @@ impl<'w, S: Storage> View<'w, S> {
     }
 
     pub(crate) fn has_hidden_files(&self) -> bool {
-        match self.workspace.state {
-            State::Loaded(_) => {
-                let mut inputs = self.inputs().into_iter();
-                inputs.any(|(path, _)| self.is_hidden(path))
-            }
+        match &self.workspace.state {
+            // A finding about symbols can depend on a file that is no input.
+            State::Loaded(project) => project.files().any(|file| self.is_hidden(&file.name)),
             // The inputs are not all known.
             State::Invalid(_) => self.policy.may_hide(),
         }

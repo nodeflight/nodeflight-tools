@@ -30,7 +30,8 @@ use crate::cli::CatalogImportArgs;
 use crate::tree::{self, CatalogTarget, Files};
 use crate::{Failure, Status};
 
-/// Checks the source, and replaces the catalog of the project by a copy.
+/// Checks the source, and replaces the catalog of the project by a copy. Warnings
+/// about its symbols do not refuse it.
 pub fn run(arguments: &CatalogImportArgs) -> Result<Status, Failure> {
     let target = &arguments.directory;
     let source = match read(&arguments.source)? {
@@ -49,6 +50,7 @@ pub fn run(arguments: &CatalogImportArgs) -> Result<Status, Failure> {
             print_text(&changes(target, old, source.files))?;
         }
     }
+    print_text(source.export.symbol_findings())?;
     Ok(Status::Success)
 }
 

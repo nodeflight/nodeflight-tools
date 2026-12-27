@@ -150,6 +150,23 @@ fn project_files_survive_changes() {
 }
 
 #[test]
+fn symbols_survive_changes() {
+    let mut memory = Memory::new();
+    add(&mut memory, "/w", common::core::symbols::files());
+    let paths = ["/w/catalog/modules/m.nfsym", "/w/catalog/modules/m.nfmod"];
+    let parts = [
+        "circle 0 0 radius=20\n",
+        "port a text=\"+\"\n",
+        "side=top",
+        "symbol sum",
+        " when=param",
+        "1e400",
+        "}\n",
+    ];
+    run(&memory, "/w", &paths, &parts, 20, 6);
+}
+
+#[test]
 fn libraries_survive_changes() {
     let paths = [
         "/w/system.nfgraph",

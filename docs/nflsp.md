@@ -25,13 +25,13 @@ several files of a project count together.
 
 ## Features
 
-| Feature | Netlists (`.nfnet`) | Project files (`.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfscen`) | Description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`, `.nfcat`) |
+| Feature | Netlists (`.nfnet`) | Project files (`.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfscen`) | Description files (`.nfmod`, `.nfsym`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`, `.nfcat`) |
 | - | - | - | - |
 | Diagnostics | Load of the netlist, with the catalog | Every project that contains the file; for a scenario, the scenario with its project | File, and the catalog that contains it |
 | Inlay hints | Names of the arguments of `mod` and of the slots of `per` | Quantity of each input that the wires determine, place of each block in the execution order; see [Instances](#instances) | – |
 | Hover | Modules, arguments, outputs, instances, variables, schedules, peripherals, resources | Same, with ranges, quantities and rates of schedules | Items of the catalog |
 | Definition, references, highlights | Links, variables, tags, included files, module types | Across the files of a project and its libraries, and into the catalog | Items of the catalog and their uses |
-| Completion | Instructions, module types, links, variables, tags, resources, paths | Nodes, properties and their values, names, module types, arguments, resources | Nodes, properties and their values |
+| Completion | Instructions, module types, links, variables, tags, resources, paths | Nodes, properties and their values, names, module types, arguments, resources | Nodes, properties and their values; in a `.nfmod` file, the symbols of the `.nfsym` file beside it |
 | Rename | – | Blocks, params, schedules, inports, outports, peripherals, stages | – |
 | Formatting | – | As `nfutil fmt` | As `nfutil fmt` |
 | Semantic tokens, document symbols | Yes | Yes | Yes |

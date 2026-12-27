@@ -123,7 +123,9 @@ fn is_catalog_file(path: &str) -> bool {
     match path.split_once('/') {
         None => matches!(path, INDEX_FILE | "board.nfboard" | "units.nfunits"),
         Some(("int", name)) => FileKind::of_path(name) == Some(FileKind::Netlist),
-        Some(("modules", _)) => format == Some(Format::Modules),
+        Some(("modules", _)) => {
+            matches!(format, Some(Format::Modules | Format::Symbols))
+        }
         Some(("hw", _)) => matches!(format, Some(Format::Peripherals | Format::Chip)),
         Some(_) => false,
     }

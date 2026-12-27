@@ -50,6 +50,7 @@ impl Builder<'_, '_> {
                     doc: String::new(),
                     class: None,
                     warning: None,
+                    symbols: None,
                     arguments: Vec::new(),
                     outputs: Vec::new(),
                     location: location.clone(),

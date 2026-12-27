@@ -34,12 +34,16 @@ All nodes form one group of the canonical form.
 | `int/*.nfnet` | 0..n | Further netlists of `/int`, beside `boot.nfnet` and `defaults.nfnet` |
 | `units.nfunits` | 1 | Quantities |
 | `modules/*.nfmod` | 1..n | Descriptions of the modules in the firmware |
+| `modules/*.nfsym` | 0..n | [Symbols](nfsym.md) of the modules of the `.nfmod` file with the same name |
 | `hw/*.nfperiph` | 0..n | Peripheral types of the target |
 | `hw/*.nfchip` | 1 | Chip family of the target, with the chip `<target>` |
 
 `nfbuild` reads every file of the table and no other file of the directory.
 File names follow the rule for a component of a [path](common.md#paths). The
 formats of the files, `catalog.nfcat` apart, are those of `nodeflight-fw`.
+
+A netlist does not depend on the `.nfsym` files, and a [manifest](nfman.md) does
+not list them. A catalog without them is complete.
 
 ## Errors
 
@@ -54,7 +58,8 @@ formats of the files, `catalog.nfcat` apart, are those of `nodeflight-fw`.
 
 Errors in the copies of firmware files have the position in the copy; see
 [Descriptions](descriptions.md#errors), and
-[Netlists](common.md#netlists) for the `int/` files.
+[Netlists](common.md#netlists) for the `int/` files. Errors of `.nfsym` files are
+[warnings](nfsym.md#symbols-of-a-catalog).
 
 ## Example
 

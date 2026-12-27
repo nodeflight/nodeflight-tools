@@ -55,6 +55,7 @@ pub struct LoadedProject {
     pub(crate) libraries: Items<LoadedLibrary>,
     pub(crate) catalog: Box<Export>,
     inputs: BTreeMap<ProjectPath, Arc<SourceFile>>,
+    symbol_files: Vec<SourceFile>,
     pub(crate) order: BlockOrder,
 }
 
@@ -190,9 +191,16 @@ impl LoadedProject {
         &self.catalog
     }
 
-    /// Returns every input file once, with its project path as name, sorted.
+    /// Returns every input file once, with its project path as name, sorted. The
+    /// output depends on their content.
     pub fn inputs(&self) -> impl Iterator<Item = &SourceFile> {
         self.inputs.values().map(Arc::as_ref)
+    }
+
+    /// Returns every file that the project was read from: the input files, then the
+    /// symbol files of the catalog, on which no output depends.
+    pub fn files(&self) -> impl Iterator<Item = &SourceFile> {
+        self.inputs().chain(&self.symbol_files)
     }
 
     /// Returns path and SHA-256 of every input file, as a manifest lists
@@ -395,6 +403,7 @@ struct Loader<'f, F> {
     /// Files read so far. A file is read once, so that its bytes are the same
     /// wherever the project uses it.
     inputs: BTreeMap<ProjectPath, Arc<SourceFile>>,
+    symbol_files: Vec<SourceFile>,
     /// Errors of the first two phases of the checks.
     phases: [Vec<Diagnostic>; 2],
 }
@@ -411,6 +420,7 @@ impl<'f, F: Listing> Loader<'f, F> {
         let loader = Self {
             files,
             inputs: BTreeMap::from([(path, source)]),
+            symbol_files: Vec::new(),
             phases: [Vec::new(), Vec::new()],
         };
         Ok((file, loader))
@@ -456,6 +466,7 @@ impl<'f, F: Listing> Loader<'f, F> {
                 libraries,
                 catalog: Box::new(catalog),
                 inputs: self.inputs,
+                symbol_files: self.symbol_files,
                 project,
                 order: BlockOrder::Computed,
             }),
@@ -609,6 +620,7 @@ impl<'f, F: Listing> Loader<'f, F> {
                 None => self.error(&origin.path, PATH, invalid_name(&file.name)),
             }
         }
+        self.symbol_files.extend(sources.symbol_files().cloned());
         let parsed = match sources.parse() {
             Ok(parsed) => parsed,
             Err(errors) => {

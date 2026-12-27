@@ -113,8 +113,11 @@ impl Context<'_> {
 
     /// Returns whether the format has its table in `descriptions`.
     fn is_description(&self) -> bool {
-        use Format::{Board, Chip, Modules, Peripherals, Units};
-        matches!(self.format, Board | Chip | Modules | Peripherals | Units)
+        use Format::{Board, Chip, Modules, Peripherals, Symbols, Units};
+        matches!(
+            self.format,
+            Board | Chip | Modules | Peripherals | Symbols | Units
+        )
     }
 
     /// Returns the names of the top-level nodes `kind` of description files.
@@ -364,6 +367,11 @@ impl Context<'_> {
                 self.signals(name == "stimulus", found);
             }
             (Format::Scenario, [], "record") => self.signals(false, found),
+            (Format::Modules, ["module"], "symbol") if index == 0 => {
+                for name in self.symbols() {
+                    found.add(Form::Bare, CompletionKind::Name, &name, "symbol");
+                }
+            }
             (Format::Board, [], "target") if index == 0 => {
                 for target in self.targets() {
                     found.add(Form::Quoted, CompletionKind::Hardware, &target, "target");
@@ -407,6 +415,19 @@ impl Context<'_> {
         let words = words.map(|token| self.document.slice(token.span));
         let words = words.filter(|word| word.starts_with(prefix) && !slots.contains(*word));
         words.map(str::to_owned).collect()
+    }
+
+    /// Returns the names in the symbol file beside a module file.
+    fn symbols(&self) -> Vec<String> {
+        let path = self.document.path();
+        let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+        let path = format!("{stem}.{}", Format::Symbols.suffix());
+        let Ok(document) = self.snapshot.document(&path) else {
+            return Vec::new();
+        };
+        let nodes = document.nodes().iter();
+        let nodes = nodes.filter(|node| node.name().value.as_str() == "symbol");
+        nodes.filter_map(first_text).collect()
     }
 
     fn targets(&self) -> BTreeSet<String> {

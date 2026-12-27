@@ -57,6 +57,7 @@ mod peripheral;
 mod quantity;
 mod range;
 mod resource;
+pub mod symbol;
 mod units;
 
 use std::collections::BTreeMap;
@@ -84,6 +85,7 @@ use crate::netlist::{SourceFile, Version};
 use crate::reader::{self, ParsedFile, diagnostic};
 use chip::ChipFile;
 use peripheral::Declarations;
+use symbol::{ParamLinks, Symbol};
 
 /// What is known of a firmware.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +126,24 @@ impl Catalog {
         match self {
             Self::Export(export) => Some(&export.hardware),
             Self::Loose(loose) => loose.hardware.as_ref(),
+        }
+    }
+
+    /// Returns the symbol of a block of the module `module` with `links`. `None`
+    /// for a rectangle, as [`Export::symbol`]; description files without a catalog
+    /// directory have no symbols.
+    pub fn symbol(&self, module: &str, links: ParamLinks) -> Option<&Symbol> {
+        match self {
+            Self::Export(export) => export.symbol(module, links),
+            Self::Loose(_) => None,
+        }
+    }
+
+    /// Returns the warnings about the symbols, sorted.
+    pub fn symbol_findings(&self) -> &[Diagnostic] {
+        match self {
+            Self::Export(export) => export.symbol_findings(),
+            Self::Loose(_) => &[],
         }
     }
 

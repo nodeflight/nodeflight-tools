@@ -4,6 +4,7 @@
 `.nfchip` and `.nfboard`; the [index](README.md) names the documents. The
 tools check the files by the rules of the firmware build, and report the
 errors as [diagnostics](common.md#diagnostics) with the texts below.
+[Symbols](nfsym.md) has the format `.nfsym`.
 
 The tables of [Common rules](common.md#errors-of-every-format) hold for these
 formats as well. A `name` in them is a C identifier, and a `<type>` can also
@@ -27,8 +28,8 @@ or `sectors`.
 
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
 format has version 1 only. Version 2 adds the type `arming` and the nodes
-`class` and `warning`; they are errors in a file of version 1. A catalog can
-have files of both versions.
+`class`, `warning` and `symbol`; they are errors in a file of version 1. A
+catalog can have files of both versions.
 
 ```kdl
 nodeflight-modules version=2
@@ -43,7 +44,8 @@ module arming_from_bool {
 }
 ```
 
-The order of the nodes in a `module` is `doc`, `class`, `warning`, `arg`, `output`.
+The order of the nodes in a `module` is `doc`, `class`, `warning`, `symbol`,
+`arg`, `output`.
 
 ### Type arming
 
@@ -65,6 +67,29 @@ type of its own, not a `bool`:
 Each is valid without the other. Neither has properties or children. Every block of
 a module with a `warning` gives a [diagnostic](nfgraph.md#errors) with the
 text. A `class` alone gives none.
+
+### Symbol
+
+```kdl
+module mul_f {
+    doc "Multiplies two float links on each run of a schedule."
+    symbol product
+    symbol gain when=param
+    // Arguments and outputs
+}
+```
+
+`symbol <name>` names a symbol of the [`.nfsym` file](nfsym.md) with the name of
+the description file, in the same directory.
+
+| Node | Count | Applies |
+| - | - | - |
+| `symbol <name> when=param` | 0..1 | While exactly one link argument of the block reads a param |
+| `symbol <name>` | 0..1 | Otherwise. Required beside one with `when=param` |
+
+A symbol that is missing or has an error is a
+[warning](nfsym.md#symbols-of-a-catalog), and the block is a rectangle. It does
+not get the other symbol of the module.
 
 ## Optional properties of `.nfchip`
 
@@ -145,8 +170,11 @@ module sim_in {
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
 | `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |
 | `[schema error]: Unexpected <property> on arming <item>` | E | A permit has no quantity and no range |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning` or `type arming` |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol` or `type arming` |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
+| `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
+| `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |
+| `[schema error]: Missing symbol without when` | E | A module has only the symbol with `when=param` |
 | `[schema error]: Invalid keyword arming, expected float, bool, int` | E | A constant has the type `arming` |
 | `[schema error]: Unexpected control character in warning` | E | A line break, a tab or another control character |
 | `[schema error]: Unexpected default on optional <item>` | E | `-` leaves out an optional constant |
@@ -201,8 +229,8 @@ module sim_in {
 Two catalogs are compatible for a configuration when every module type that it
 uses has the same arguments and outputs in both, in the same order: name,
 kind, type, direction of a schedule, and whether the argument is optional.
-Documentation, `class`, `warning`, quantities, ranges and defaults do not
-count, since the firmware does not contain them.
+Documentation, `class`, `warning`, `symbol`, quantities, ranges and defaults do
+not count, since the firmware does not contain them.
 
 | Error | Severity | Condition |
 | - | - | - |

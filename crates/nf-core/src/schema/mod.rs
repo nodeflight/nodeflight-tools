@@ -210,6 +210,7 @@ impl Schema {
             Format::Catalog => &tables::CATALOG,
             Format::Scenario => &tables::SCENARIO,
             Format::Modules
+            | Format::Symbols
             | Format::Units
             | Format::Peripherals
             | Format::Chip

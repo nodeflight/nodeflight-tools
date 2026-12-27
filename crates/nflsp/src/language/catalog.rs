@@ -132,7 +132,7 @@ impl CatalogSource {
                 for (inner, suffixes) in [
                     ("", &["nfcat", "nfboard", "nfunits"][..]),
                     ("int", &["nfnet"]),
-                    ("modules", &["nfmod"]),
+                    ("modules", &["nfmod", "nfsym"]),
                     ("hw", &["nfperiph", "nfchip"]),
                 ] {
                     let directory = path::join(directory, inner);
@@ -260,9 +260,10 @@ impl CatalogSet {
         }
     }
 
-    pub fn errors(&self) -> &[Diagnostic] {
+    /// Returns the errors, or the warnings of a catalog without errors.
+    pub fn findings(&self) -> &[Diagnostic] {
         match &self.state {
-            State::Valid(_) => &[],
+            State::Valid(catalog) => catalog.symbol_findings(),
             State::Faulty { errors, .. } => errors,
         }
     }

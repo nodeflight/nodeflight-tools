@@ -128,6 +128,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let paths = paths(project, &stages);
 
     diagnostics.extend(project.check());
+    diagnostics.extend_from_slice(project.catalog().symbol_findings());
     let resolution = Resolution::read(project, diagnostics);
     let internal = &resolution.internal;
     internal.check(project, &paths, &catalog, diagnostics);

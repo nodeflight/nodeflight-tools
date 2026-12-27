@@ -221,7 +221,7 @@ reported once.
 
 | Exit code | Meaning |
 | - | - |
-| 0 | No error. For `nfutil check`: no error and no warning. For `nfutil fmt --check`: every file is canonical |
+| 0 | No error. For `nfutil check`: no error and no warning other than a [`[symbol warning]`](nfsym.md#symbols-of-a-catalog). For `nfutil fmt --check`: every file is canonical |
 | 1 | The input has errors, or fails the check of the line above |
 | 2 | Usage error, or an I/O failure other than an input file that cannot be read |
 

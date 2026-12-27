@@ -67,7 +67,7 @@ fn collect(snapshot: &Snapshot, document: &Document, found: &mut BTreeSet<Diagno
         Some(FileKind::Netlist) => {
             found.extend(snapshot.load_of(path).diagnostics().iter().cloned());
             if let Some(catalog) = snapshot.catalog_of(path) {
-                found.extend(catalog.errors().iter().cloned());
+                found.extend(catalog.findings().iter().cloned());
             }
             return;
         }
@@ -101,7 +101,7 @@ fn collect(snapshot: &Snapshot, document: &Document, found: &mut BTreeSet<Diagno
         .catalog_of(path)
         .filter(|catalog| catalog.paths().any(|other| other == path));
     match catalog {
-        Some(catalog) => found.extend(catalog.errors().iter().cloned()),
+        Some(catalog) => found.extend(catalog.findings().iter().cloned()),
         // The rules within the file hold also when an error of another file
         // hides the rest.
         None if format != Format::Board => {

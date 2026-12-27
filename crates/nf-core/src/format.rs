@@ -42,6 +42,8 @@ pub enum Format {
     Scenario,
     /// Module descriptions.
     Modules,
+    /// Symbols of modules.
+    Symbols,
     Units,
     /// Peripheral types.
     Peripherals,
@@ -52,7 +54,7 @@ pub enum Format {
 
 impl FileKind {
     /// Every kind of file.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Kdl(Format::Project),
         Self::Kdl(Format::Library),
         Self::Kdl(Format::Graph),
@@ -62,6 +64,7 @@ impl FileKind {
         Self::Kdl(Format::Catalog),
         Self::Kdl(Format::Scenario),
         Self::Kdl(Format::Modules),
+        Self::Kdl(Format::Symbols),
         Self::Kdl(Format::Units),
         Self::Kdl(Format::Peripherals),
         Self::Kdl(Format::Chip),
@@ -110,6 +113,7 @@ impl Format {
             | Self::Manifest
             | Self::Catalog
             | Self::Scenario
+            | Self::Symbols
             | Self::Units
             | Self::Peripherals
             | Self::Chip
@@ -137,6 +141,7 @@ impl Format {
             Self::Catalog => ("nfcat", "nodeflight-catalog"),
             Self::Scenario => ("nfscen", "nodeflight-scenario"),
             Self::Modules => ("nfmod", "nodeflight-modules"),
+            Self::Symbols => ("nfsym", "nodeflight-symbols"),
             Self::Units => ("nfunits", "nodeflight-units"),
             Self::Peripherals => ("nfperiph", "nodeflight-peripherals"),
             Self::Chip => ("nfchip", "nodeflight-hardware"),

@@ -52,9 +52,9 @@ impl Modules {
     ///
     /// A module must have the same arguments and outputs in the same order:
     /// name, kind, type, direction and whether `-` is valid. Documentation,
-    /// class, warning, quantities, ranges and defaults do not count, since a
-    /// firmware does not contain them. The diagnostics are at the descriptions of these modules,
-    /// sorted for output.
+    /// class, warning, symbols, quantities, ranges and defaults do not count, since
+    /// a firmware does not contain them. The diagnostics are at the descriptions of
+    /// these modules, sorted for output.
     pub fn check_compatible<'n>(
         &self,
         found: &Self,

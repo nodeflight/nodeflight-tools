@@ -256,3 +256,30 @@ fn a_warning_of_a_module_does_not_fail() {
     let stage = fs::read_to_string(root.join("build/flat.nfnet")).expect("file is readable");
     assert!(stage.contains("mod always arming_always fast\n"), "{stage}");
 }
+
+#[test]
+fn symbols_change_no_byte() {
+    let root = scratch("build-symbols");
+    let build = |files: &common::projects::Files, name: &str| {
+        let directory = root.join(name);
+        for (path, bytes) in files {
+            let path = directory.join(path);
+            fs::create_dir_all(path.parent().expect("file has a directory")).expect("directory");
+            fs::write(path, bytes).expect("file is written");
+        }
+        let (code, _, err) = run(&directory, &["flat.nfproj", "--out", "build"]);
+        assert_eq!(code, Some(0), "{err}");
+        (read_all(&directory.join("build")), err)
+    };
+    let mut files = common::symbols::files();
+    let (expected, err) = build(&files, "valid");
+    assert_eq!(err, "");
+    files.insert(common::symbols::PATH.to_owned(), b"symbol".to_vec());
+    let (found, err) = build(&files, "broken");
+    assert_eq!(found, expected);
+    assert!(err.contains(": warning: [symbol warning]: "), "{err}");
+    files.remove(common::symbols::PATH);
+    let (found, err) = build(&files, "missing");
+    assert_eq!(found, expected);
+    assert_eq!(err.lines().count(), 3, "{err}");
+}

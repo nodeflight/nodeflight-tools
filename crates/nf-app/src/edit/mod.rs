@@ -962,7 +962,7 @@ impl<'w> Draft<'w> {
     fn load(&self) -> Result<LoadedProject, Vec<Diagnostic>> {
         let files = Snapshot {
             draft: self,
-            base: self.base.inputs().map(|f| (f.name.as_str(), f)).collect(),
+            base: self.base.files().map(|f| (f.name.as_str(), f)).collect(),
         };
         let project = match self.sources.get(&self.project) {
             Some(source) => source.file.clone(),
@@ -1001,7 +1001,7 @@ fn access_nodes(document: &Document) -> String {
     found.to_layout()
 }
 
-/// Inputs of a project with the changes of a draft.
+/// Files of a project with the changes of a draft.
 struct Snapshot<'d> {
     draft: &'d Draft<'d>,
     base: BTreeMap<&'d str, &'d SourceFile>,
