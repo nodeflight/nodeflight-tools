@@ -23,7 +23,8 @@ use std::time::Duration;
 
 use common::{client, content, name, path, setup};
 use nfcp::cap::{
-    Argument, ArgumentType, Module, Output, Peripheral, PeripheralType, Resource, ResourceOption,
+    Argument, ArgumentType, LinkType, Module, Output, Peripheral, PeripheralType, Resource,
+    ResourceOption,
 };
 use nfcp::client::Comparison;
 use nfcp::error::{Error, Failure, ReplaceOutcome};
@@ -149,15 +150,22 @@ fn capabilities() {
             argument(false, ArgumentType::Peripheral(PeripheralType::Spi), "spi"),
             argument(false, ArgumentType::ScheduleInput, "run"),
             argument(true, ArgumentType::ScheduleOutput, "trigger"),
-            argument(true, ArgumentType::Link(ValueType::Bool), "enable"),
+            argument(true, ArgumentType::Link(ValueType::Bool.into()), "enable"),
+            argument(false, ArgumentType::Link(LinkType::Arming), "permit"),
             argument(false, ArgumentType::String, "text"),
             argument(false, ArgumentType::Constant(ValueType::Int), "n"),
             argument(false, unknown, "later"),
         ],
-        outputs: vec![Output {
-            kind: ValueType::Float,
-            name: "out".to_owned(),
-        }],
+        outputs: vec![
+            Output {
+                kind: ValueType::Float.into(),
+                name: "out".to_owned(),
+            },
+            Output {
+                kind: LinkType::Arming,
+                name: "armed".to_owned(),
+            },
+        ],
     }];
     let simulator = Simulator::new(Setup {
         resources: resources.clone(),

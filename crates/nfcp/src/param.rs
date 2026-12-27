@@ -53,10 +53,7 @@ impl ValueType {
 
     pub(crate) fn decode(fields: &mut Fields<'_>) -> Result<Self, DecodeError> {
         let code = fields.u8()?;
-        Self::from_code(code).ok_or(DecodeError::UnknownValue {
-            field: "value type",
-            value: code.into(),
-        })
+        Self::from_code(code).ok_or(DecodeError::unknown_value_type(code))
     }
 }
 

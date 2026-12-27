@@ -287,6 +287,35 @@ pub struct Argument {
     pub name: String,
 }
 
+/// Type of a link or an output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LinkType {
+    /// Constants and parameters have the type as well.
+    Value(ValueType),
+    /// Permit to drive outputs.
+    Arming,
+}
+
+impl LinkType {
+    fn from_code(code: u8) -> Option<Self> {
+        match code {
+            4 => Some(Self::Arming),
+            code => ValueType::from_code(code).map(Self::Value),
+        }
+    }
+
+    fn decode(fields: &mut Fields<'_>) -> Result<Self, DecodeError> {
+        let code = fields.u8()?;
+        Self::from_code(code).ok_or(DecodeError::unknown_value_type(code))
+    }
+}
+
+impl From<ValueType> for LinkType {
+    fn from(value_type: ValueType) -> Self {
+        Self::Value(value_type)
+    }
+}
+
 /// Type of an argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArgumentType {
@@ -295,7 +324,7 @@ pub enum ArgumentType {
     ScheduleInput,
     /// Schedule that the module triggers.
     ScheduleOutput,
-    Link(ValueType),
+    Link(LinkType),
     String,
     Constant(ValueType),
     /// Pair of numbers that the specification does not define.
@@ -312,7 +341,7 @@ impl ArgumentType {
             (0, subtype) => Self::Peripheral(PeripheralType::from_code(subtype)),
             (1, 0) => Self::ScheduleInput,
             (1, 1) => Self::ScheduleOutput,
-            (2, subtype) => ValueType::from_code(subtype).map_or(unknown, Self::Link),
+            (2, subtype) => LinkType::from_code(subtype).map_or(unknown, Self::Link),
             (3, _) => Self::String,
             (4, subtype) => ValueType::from_code(subtype).map_or(unknown, Self::Constant),
             _ => unknown,
@@ -355,7 +384,7 @@ pub struct GetModuleOutput {
 /// Output of a module type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
-    pub kind: ValueType,
+    pub kind: LinkType,
     pub name: String,
 }
 
@@ -368,7 +397,7 @@ object_request!(
     Output,
     |mut fields| {
         Ok(Output {
-            kind: ValueType::decode(&mut fields)?,
+            kind: LinkType::decode(&mut fields)?,
             name: fields.name()?,
         })
     }

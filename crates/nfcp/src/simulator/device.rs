@@ -24,7 +24,7 @@ use sha2::{Digest as _, Sha256};
 use super::Setup;
 use super::faults::Fault;
 use super::files::{Context, Files};
-use crate::cap::{ArgumentType, PeripheralType};
+use crate::cap::{ArgumentType, LinkType, PeripheralType};
 use crate::param::{Parameter, Setting, ValueType};
 use crate::state::{LoadStatus, Spans, Timing};
 
@@ -420,7 +420,7 @@ impl Device {
                 .modules
                 .get(object)
                 .and_then(|module| module.outputs.get(index))
-                .map(|output| (vec![value_type(output.kind)], &output.name)),
+                .map(|output| (vec![link_type(output.kind)], &output.name)),
             _ => None,
         };
         let mut payload = request.to_vec();
@@ -617,6 +617,13 @@ fn value_type(kind: ValueType) -> u8 {
     }
 }
 
+fn link_type(kind: LinkType) -> u8 {
+    match kind {
+        LinkType::Value(kind) => value_type(kind),
+        LinkType::Arming => 4,
+    }
+}
+
 fn peripheral_type(kind: PeripheralType) -> u8 {
     match kind {
         PeripheralType::None => 0,
@@ -633,7 +640,7 @@ fn argument_type(kind: ArgumentType) -> (u8, u8) {
         ArgumentType::Peripheral(kind) => (0, peripheral_type(kind)),
         ArgumentType::ScheduleInput => (1, 0),
         ArgumentType::ScheduleOutput => (1, 1),
-        ArgumentType::Link(kind) => (2, value_type(kind)),
+        ArgumentType::Link(kind) => (2, link_type(kind)),
         ArgumentType::String => (3, 0),
         ArgumentType::Constant(kind) => (4, value_type(kind)),
         ArgumentType::Unknown { kind, subtype } => (kind, subtype),

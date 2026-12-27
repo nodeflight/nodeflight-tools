@@ -36,6 +36,10 @@ fn deploy(port: impl Transport, netlist: &[u8]) -> Result<(), Box<dyn std::error
 The modules above `transport` do no I/O. Their decoders accept any bytes without
 a panic.
 
+`cap::LinkType` is the type of a link or an output: a `ValueType` or `Arming`, value
+type 4. A constant with this type is `ArgumentType::Unknown`, and a parameter with it
+is a `DecodeError`, since a permit has no value.
+
 ## Client and session
 
 `Client::open` opens a session and returns a `Session`, which borrows the client.

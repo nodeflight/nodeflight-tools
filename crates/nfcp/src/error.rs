@@ -78,7 +78,7 @@ impl fmt::Display for Failure {
             Self::Busy => "In use",
             Self::NotOpen => "No open file",
             Self::Range => "Offset or value outside range",
-            Self::Type => "Value type differs from parameter",
+            Self::Type => "Value type differs from parameter or without monitor",
             Self::Checksum => "Chunk checksum mismatch",
             Self::Io => "Storage error",
             Self::Full => "Storage full",
@@ -107,6 +107,15 @@ pub enum DecodeError {
     OtherObject,
     /// The CRC-32 of a chunk does not match its data.
     ChunkChecksum,
+}
+
+impl DecodeError {
+    pub(crate) fn unknown_value_type(code: u8) -> Self {
+        Self::UnknownValue {
+            field: "value type",
+            value: code.into(),
+        }
+    }
 }
 
 impl fmt::Display for DecodeError {
