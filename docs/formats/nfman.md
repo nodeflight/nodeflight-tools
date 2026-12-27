@@ -92,7 +92,7 @@ Only the errors of every format, see [Common rules](common.md#diagnostics).
 nodeflight-manifest version=1
 project bench
 tool nfbuild version="0.1.0"
-catalog deployment=nucleo-f746zg firmware-commit="9ece8859e57b878826886ce9568cba9b8ef7d792" build-id="9082568d56057b548b9929747fa7bb4683d64e6e"
+catalog deployment=nucleo-f746zg firmware-commit="c3493234befde3ffb7aef224dfa505f94e8d2321" build-id="54e562753e189578e76d000f71823c4755770dd7"
 
 // Over /int/boot.nfnet, /int/defaults.nfnet and the files below, as the firmware computes it
 config-digest "sha256:038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5"

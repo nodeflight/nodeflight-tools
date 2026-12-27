@@ -188,7 +188,7 @@ fn accepts_another_firmware_with_the_same_modules() {
     assert!(output.out.starts_with(&first), "{}", output.out);
     // The firmware still differs from the one of the build.
     let output = device.run(&["info", &project.out()]).expect(1);
-    assert!(output.out.contains("firmware of build: differs, 9082568d"));
+    assert!(output.out.contains("firmware of build: differs, 54e56275"));
     assert!(
         output
             .out

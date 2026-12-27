@@ -3,4 +3,4 @@ nodeflight-catalog version=1
 deployment nucleo-f746zg
 target stm32f746xg
 format "0.1"
-firmware commit="9ece8859e57b878826886ce9568cba9b8ef7d792" build-id="9082568d56057b548b9929747fa7bb4683d64e6e"
+firmware commit="c3493234befde3ffb7aef224dfa505f94e8d2321" build-id="54e562753e189578e76d000f71823c4755770dd7"

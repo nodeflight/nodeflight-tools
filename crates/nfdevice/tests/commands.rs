@@ -55,7 +55,7 @@ fn info_shows_the_device_and_compares() {
     let device = device();
     let head = "\
 target: nodeflight-stm32f746xg
-build: 9082568d56057b548b9929747fa7bb4683d64e6e
+build: 54e562753e189578e76d000f71823c4755770dd7
 commit: abababababababababababababababababababab
 load: complete
 config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
@@ -165,7 +165,7 @@ fn ls_lists_volumes_and_directories() {
     );
     let files = "\
 file  rw  1449  bench.nfnet
-file  rw  4654  main.nfman
+file  rw  5470  main.nfman
 file  rw  130   main.nfnet
 file  rw  509   vars.nfnet
 ";
