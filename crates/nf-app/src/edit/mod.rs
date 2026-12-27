@@ -279,6 +279,17 @@ pub(crate) fn preview(base: &LoadedProject, path: &str, commands: &[Command]) ->
     draft.graph(&path).ok().cloned()
 }
 
+/// Returns the reason why one of the commands is refused.
+pub(crate) fn refusal(base: &LoadedProject, commands: &[Command]) -> Option<Error> {
+    let files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut draft = match Draft::new(base, &Policy::Unrestricted, &files, &files) {
+        Ok(draft) => draft,
+        Err(error) => return Some(error),
+    };
+    let refusal = draft.run_all(commands).err()?;
+    Some(draft.disclosed(refusal))
+}
+
 impl<'w> Draft<'w> {
     fn new(
         base: &'w LoadedProject,

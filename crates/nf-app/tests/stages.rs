@@ -1119,7 +1119,46 @@ fn a_preview_tells_whether_a_choice_applies() {
         (r#"{"op": "remove_stage", "name": "wave"}"#, None),
     ] {
         assert_eq!(is_possible(&w, json), expected, "{json}");
+        let project = w.snapshot().expect("project loads");
+        let refusal = project.refusal(&commands(&format!("[{json}]")));
+        let reason = "[edit error]: Missing target for blocks of stage wave";
+        let expected = expected.is_none().then(|| reason.to_owned());
+        assert_eq!(refusal.map(|error| error.to_string()), expected, "{json}");
     }
+}
+
+/// A project with errors shows the blocks that the commands find in each stage.
+#[test]
+fn a_snapshot_lists_the_stages_of_the_commands() {
+    let listed = |w: &Memory| -> Vec<String> {
+        let project = w.snapshot().expect("project loads");
+        let stages = project.stages().into_iter().map(|stage| {
+            let mut blocks: Vec<&str> = stage.blocks.iter().map(|b| b.as_str()).collect();
+            blocks.sort_unstable();
+            format!("{}: {}", stage.name, blocks.join(" "))
+        });
+        stages.collect()
+    };
+    for (name, files) in support::all() {
+        let w = open(&files, name);
+        assert_eq!(listed(&w), shown(&stages(&w)), "{name}");
+    }
+    let with = |stages: &str| {
+        let mut files = levels();
+        let old = "stage first; stage second { include view; }";
+        projects::edit(&mut files, flat::NAME, old, stages);
+        listed(&open(&files, flat::NAME))
+    };
+    assert_eq!(
+        with(
+            "stage first { include solo view; }; stage second { include none view; }; stage third"
+        ),
+        [
+            "first: clock divide one solo sum two view",
+            "second: view",
+            "third: "
+        ]
+    );
 }
 
 /// Stages after a command, without the code under test; `None` when it does not

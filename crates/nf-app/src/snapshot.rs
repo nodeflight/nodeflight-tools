@@ -54,6 +54,13 @@ pub struct Snapshot {
     project: Arc<LoadedProject>,
 }
 
+/// Tells whether both are the same state of the same workspace.
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version && Arc::ptr_eq(&self.project, &other.project)
+    }
+}
+
 /// Graph file of a [`Snapshot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraphFile<'a> {
