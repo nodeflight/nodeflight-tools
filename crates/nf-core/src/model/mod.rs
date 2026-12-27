@@ -58,6 +58,7 @@ pub use graph::{
 pub use hardware::{Hardware, Peripheral, SlotAssignment};
 pub use items::{Items, Named};
 pub use library::{GraphEntry, Library, LibraryRequirement};
+pub(crate) use load::BlockOrder;
 pub use load::{LoadedLibrary, LoadedProject, LoadedScenario};
 pub use manifest::{FileDigest, Firmware, Manifest, ManifestComments, Tool};
 pub use nf_kdl::Word as Key;

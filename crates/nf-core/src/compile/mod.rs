@@ -35,6 +35,7 @@
 //! without any.
 
 mod analysis;
+pub mod bench;
 mod design;
 mod device;
 mod flatten;
@@ -159,7 +160,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
         diagnostics.push(internal_error(project, "argument without value"));
         return None;
     };
-    let executions = order::order(&design, &stages);
+    let executions = order::order(&design, &stages, &project.order);
     let timing = timing::Timing::new(&design, &executions);
     timing.report(diagnostics);
 

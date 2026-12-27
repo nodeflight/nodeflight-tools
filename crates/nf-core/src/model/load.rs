@@ -26,9 +26,9 @@ use nf_kdl::Shown;
 
 use super::file::Failure;
 use super::{
-    At, DevicePath, Digest, File, FileDigest, Graph, GraphEntry, Hardware, Items, Library,
-    LibraryEntry, Name, Named, Place, Project, ProjectPath, Scenario, SourceFile, Variables,
-    Waveform, rules,
+    At, DevicePath, Digest, File, FileDigest, Graph, GraphEntry, Hardware, HierarchicalName, Items,
+    Library, LibraryEntry, Name, Named, Place, Project, ProjectPath, Scenario, SourceFile,
+    Variables, Waveform, rules,
 };
 use crate::catalog::{Export, Listing, Origin, Sources};
 use crate::diagnostic::{self, Diagnostic, at_start};
@@ -41,17 +41,31 @@ use crate::schema::Model;
 ///
 /// The files passed the first two phases of the checks. [`check`](Self::check)
 /// runs the third.
+///
+/// The fields are open to the crate for the test bench of a scenario, which is a
+/// changed copy of its project.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedProject {
-    project: File<Project>,
-    top: File<Graph>,
+    pub(crate) project: File<Project>,
+    pub(crate) top: File<Graph>,
     /// Graphs that the project lists beside the top graph, by name.
-    graphs: BTreeMap<Name, File<Graph>>,
-    hardware: Option<File<Hardware>>,
-    variables: Vec<File<Variables>>,
-    libraries: Items<LoadedLibrary>,
-    catalog: Box<Export>,
+    pub(crate) graphs: BTreeMap<Name, File<Graph>>,
+    pub(crate) hardware: Option<File<Hardware>>,
+    pub(crate) variables: Vec<File<Variables>>,
+    pub(crate) libraries: Items<LoadedLibrary>,
+    pub(crate) catalog: Box<Export>,
     inputs: BTreeMap<ProjectPath, Arc<SourceFile>>,
+    pub(crate) order: BlockOrder,
+}
+
+/// What decides the execution order of the blocks of a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BlockOrder {
+    /// The compiler, from the wires.
+    Computed,
+    /// The project that a test bench is cut from: names of blocks in their order.
+    /// Those that one schedule runs in a stage keep it.
+    Kept(Vec<HierarchicalName>),
 }
 
 /// Library of a loaded project with its graphs.
@@ -59,7 +73,7 @@ pub struct LoadedProject {
 pub struct LoadedLibrary {
     entry: LibraryEntry,
     file: File<Library>,
-    graphs: BTreeMap<Name, File<Graph>>,
+    pub(crate) graphs: BTreeMap<Name, File<Graph>>,
 }
 
 impl Named for LoadedLibrary {
@@ -443,6 +457,7 @@ impl<'f, F: Listing> Loader<'f, F> {
                 catalog: Box::new(catalog),
                 inputs: self.inputs,
                 project,
+                order: BlockOrder::Computed,
             }),
             _ => Err(self.into_errors()),
         }

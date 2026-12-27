@@ -293,7 +293,7 @@ impl Modules {
     }
 
     /// Adds a module type. Returns the one that has its name already.
-    pub(super) fn insert(&mut self, module: Module) -> Result<(), &Module> {
+    pub(crate) fn insert(&mut self, module: Module) -> Result<(), &Module> {
         use std::collections::btree_map::Entry;
         match self.modules.entry(module.name.clone()) {
             Entry::Occupied(entry) => Err(entry.into_mut()),

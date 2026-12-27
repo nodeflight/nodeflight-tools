@@ -122,6 +122,15 @@ impl<'p> Internal<'p> {
         Some(file.source.name.as_str())
     }
 
+    /// Returns the names of the blocks.
+    pub(super) fn blocks(&self) -> impl Iterator<Item = &str> {
+        let instructions = self.files().flat_map(InternalFile::instructions);
+        instructions.filter_map(|instruction| match instruction {
+            Instruction::Mod { name, .. } => name.map(|name| name.value.as_str()),
+            _ => None,
+        })
+    }
+
     /// Returns the peripherals of the `per` lines of the defaults by tag. A
     /// later line replaces an earlier one, and an invalid line is left out.
     pub(super) fn board_peripherals(&self) -> BTreeMap<String, Wiring<'p>> {

@@ -21,10 +21,11 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::design::{Argument, BlockId, Design, Link, ScheduleId};
+use super::design::{BlockId, Design, Link, ScheduleId, Slot};
 use super::loops;
 use super::stages::Stages;
 use crate::catalog::Direction;
+use crate::model::{BlockOrder, HierarchicalName};
 
 /// Blocks of a stage in the order of their lines.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,26 +51,48 @@ impl Execution {
     }
 }
 
-/// Orders the blocks of a design. The result has one entry per stage.
-pub(super) fn order(design: &Design<'_, Argument<'_>>, stages: &Stages<'_>) -> Vec<Execution> {
+/// Orders the blocks of a design. The result has one entry per stage. A wire
+/// that has an error counts as none.
+pub(super) fn order<'p, A: Slot<'p>>(
+    design: &Design<'p, A>,
+    stages: &Stages<'_>,
+    order: &BlockOrder,
+) -> Vec<Execution> {
     let drivers: Vec<Vec<BlockId>> = design.blocks.iter().map(drivers_of).collect();
     let distances = distances(&drivers);
+    let ranks = match order {
+        BlockOrder::Computed => None,
+        BlockOrder::Kept(names) => Some(ranks(design, names)),
+    };
     let mut members = vec![Vec::new(); stages.iter().count()];
     for (id, block) in design.blocks() {
         members[stages.of(&block.name).0].push(id);
     }
     let executions = members.iter();
     executions
-        .map(|members| stage_order(design, members, &drivers, &distances))
+        .map(|members| stage_order(design, members, &drivers, &distances, ranks.as_deref()))
         .collect()
 }
 
-/// Orders the blocks of one stage, which are sorted by name.
-fn stage_order(
-    design: &Design<'_, Argument<'_>>,
+/// Returns the place of each block in the list `names`; `usize::MAX` for one that
+/// the list lacks.
+fn ranks<'p, A: Slot<'p>>(design: &Design<'p, A>, names: &[HierarchicalName]) -> Vec<usize> {
+    let places: BTreeMap<&str, usize> = names.iter().map(|name| name.as_str()).zip(0..).collect();
+    let blocks = design.blocks.iter();
+    blocks
+        .map(|block| places.get(block.name.as_str()).copied())
+        .map(|place| place.unwrap_or(usize::MAX))
+        .collect()
+}
+
+/// Orders the blocks of one stage, which are sorted by name. With `ranks`, the
+/// blocks of each schedule are in their order.
+fn stage_order<'p, A: Slot<'p>>(
+    design: &Design<'p, A>,
     blocks: &[BlockId],
     drivers: &[Vec<BlockId>],
     distances: &[usize],
+    ranks: Option<&[usize]>,
 ) -> Execution {
     let mut unscheduled = Vec::new();
     // The blocks of each group are sorted by name as well.
@@ -83,6 +106,12 @@ fn stage_order(
     }
     let mut groups = Vec::new();
     for schedule in schedule_order(design, blocks, &members, drivers) {
+        if let Some(ranks) = ranks {
+            let mut blocks = members.remove(&schedule).unwrap_or_default();
+            blocks.sort_by_key(|block| ranks[block.0]);
+            groups.push(Group { schedule, blocks });
+            continue;
+        }
         let is_source = |id: &BlockId| {
             let mut driven = design.block(*id).schedules(Direction::Out);
             driven.any(|(_, driven)| driven != schedule)
@@ -102,7 +131,7 @@ fn stage_order(
 
 /// Returns the blocks that drive the inputs of a block, in the order of its
 /// arguments. A block is there once per wire.
-fn drivers_of(block: &super::design::Block<'_, Argument<'_>>) -> Vec<BlockId> {
+fn drivers_of<'p, A: Slot<'p>>(block: &super::design::Block<'p, A>) -> Vec<BlockId> {
     let links = block.links();
     let drivers = links.filter_map(|(_, link)| match link {
         Link::Output { block, .. } => Some(block),
@@ -142,8 +171,8 @@ fn distances(drivers: &[Vec<BlockId>]) -> Vec<usize> {
 /// Orders the schedules that run blocks of a stage: one after those that it
 /// reads in the stage, as far as possible, else in the order of the top graph.
 /// `stage` holds the blocks of the stage, sorted.
-fn schedule_order(
-    design: &Design<'_, Argument<'_>>,
+fn schedule_order<'p, A: Slot<'p>>(
+    design: &Design<'p, A>,
     stage: &[BlockId],
     members: &BTreeMap<ScheduleId, Vec<BlockId>>,
     drivers: &[Vec<BlockId>],

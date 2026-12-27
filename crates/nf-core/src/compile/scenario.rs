@@ -38,7 +38,7 @@ use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
 
 /// Module of the simulation that takes its output from outside, and its
 /// argument with the name of the signal.
-const INPUT_MODULE: (&str, &str) = ("sim_in", "name");
+pub(super) const INPUT_MODULE: (&str, &str) = ("sim_in", "name");
 
 /// Scenario whose names all have a meaning.
 #[derive(Debug, Clone, PartialEq)]

@@ -22,7 +22,7 @@ use nf_kdl::Span;
 
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
-    At, Block, BlockKind, File, Graph, GraphReference, LoadedLibrary, LoadedProject,
+    At, Block, BlockKind, File, Graph, GraphReference, LoadedLibrary, LoadedProject, Name,
 };
 use crate::reader::{GRAPH, REFERENCE};
 
@@ -195,6 +195,21 @@ impl<'p> Graphs<'p> {
             GraphReference::Library { library, graph } => (Some(library.as_str()), graph.as_str()),
         };
         self.ids.get(&key).copied()
+    }
+
+    /// Returns the reference by which the project names a graph; `None` for the
+    /// top graph.
+    pub(super) fn reference(&self, id: GraphId) -> Option<GraphReference> {
+        let (key, _) = self.ids.iter().find(|(_, other)| **other == id)?;
+        let (library, graph) = key;
+        let graph = Name::new(graph)?;
+        Some(match library {
+            None => GraphReference::Own(graph),
+            Some(library) => GraphReference::Library {
+                library: Name::new(library)?,
+                graph,
+            },
+        })
     }
 
     pub(super) fn source(&self, id: GraphId) -> Source<'p> {

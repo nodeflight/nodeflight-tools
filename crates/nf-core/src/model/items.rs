@@ -42,6 +42,11 @@ impl<T: Named> Items<T> {
     pub fn get(&self, name: &str) -> Option<&T> {
         self.0.iter().find(|item| item.name() == name)
     }
+
+    /// Returns the item `name` for a change that keeps the name.
+    pub(crate) fn get_mut(&mut self, name: &str) -> Option<&mut T> {
+        self.0.iter_mut().find(|item| item.name() == name)
+    }
 }
 
 impl<T> Items<T> {
@@ -53,6 +58,21 @@ impl<T> Items<T> {
     /// Returns the items in their order.
     pub fn as_slice(&self) -> &[T] {
         &self.0
+    }
+
+    /// Returns the items for changes that keep their names.
+    pub(crate) fn iter_mut(&mut self) -> slice::IterMut<'_, T> {
+        self.0.iter_mut()
+    }
+
+    /// Removes the items for which `is_kept` returns false.
+    pub(crate) fn retain(&mut self, is_kept: impl FnMut(&T) -> bool) {
+        self.0.retain(is_kept);
+    }
+
+    /// Returns the items in their order.
+    pub(crate) fn into_vec(self) -> Vec<T> {
+        self.0
     }
 
     /// Returns the number of items.

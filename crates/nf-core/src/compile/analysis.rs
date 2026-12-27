@@ -127,7 +127,7 @@ fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<(Places, Tra
     // A schedule runs the blocks of its stages in the order of loading.
     let mut counts: BTreeMap<_, usize> = BTreeMap::new();
     let mut places = BTreeMap::new();
-    let executions = order::order(&design, &Stages::read(project));
+    let executions = order::order(&design, &Stages::read(project), &project.order);
     for group in executions.iter().flat_map(|stage| &stage.groups) {
         let count = counts.entry(group.schedule).or_default();
         for block in &group.blocks {
@@ -196,7 +196,7 @@ pub fn param_quantities(project: &LoadedProject) -> BTreeMap<HierarchicalName, Q
 pub fn execution_order(project: &LoadedProject) -> Option<Vec<HierarchicalName>> {
     let resolution = Resolution::read(project, &mut Vec::new());
     let design = complete(resolution.flat(project, &mut Vec::new()))?;
-    let executions = order::order(&design, &Stages::read(project));
+    let executions = order::order(&design, &Stages::read(project), &project.order);
     let blocks = executions.iter().flat_map(order::Execution::blocks);
     Some(blocks.map(|id| design.block(id).name.clone()).collect())
 }

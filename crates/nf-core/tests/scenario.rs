@@ -18,18 +18,16 @@
 
 mod common;
 
-use std::fs;
-
 use common::descriptions::{Case, file, lines, replace};
 use common::projects::{Files, edit, texts};
+use common::scenarios::{add, bench_files, load, loop_files};
+use nf_core::compile::bench::build;
 use nf_core::compile::compile;
 use nf_core::compile::scenario::{
     InputOrigin, OutputOrigin, ScheduleFrequency, SchedulePriority, resolve,
 };
 use nf_core::format::Format;
-use nf_core::model::{
-    Limit, LimitBounds, LoadedScenario, Real, Scenario, SourceFile, Waveform, canonical, check,
-};
+use nf_core::model::{Limit, LimitBounds, Real, Scenario, Waveform, canonical, check};
 
 /// Control loop by itself.
 const LOOP: &str = r#"nodeflight-scenario version=1
@@ -655,61 +653,6 @@ fn rules_across_the_nodes_of_a_file() {
             &["11:14: [path error]: Expected suffix .nfrec, found ../flights/hover.csv"],
         )],
     );
-}
-
-/// Adds the files of a fixture directory below `target`.
-fn add(files: &mut Files, source: &str, target: &str) {
-    let mut pending = vec![(common::root().join(source), target.to_owned())];
-    while let Some((directory, prefix)) = pending.pop() {
-        for entry in fs::read_dir(directory).expect("directory is readable") {
-            let path = entry.expect("entry is readable").path();
-            let name = path.file_name().and_then(|name| name.to_str());
-            let name = format!("{prefix}/{}", name.expect("fixture has a name"));
-            if path.is_dir() {
-                pending.push((path, name));
-            } else {
-                files.insert(name, fs::read(&path).expect("fixture is readable"));
-            }
-        }
-    }
-}
-
-/// Returns the project `loop-sim` in `..`, with library and catalog in their
-/// places.
-fn loop_files() -> Files {
-    let mut files = Files::new();
-    add(&mut files, "examples/loop-sim", "..");
-    // The scenario is in the directory that the paths are relative to.
-    for name in ["loop.nfgraph", "loop.nfscen"] {
-        let bytes = files.remove(&format!("../scenarios/{name}"));
-        files.insert(name.to_owned(), bytes.expect("fixture exists"));
-    }
-    add(&mut files, "examples/nf-wave", "../lib/nf-wave");
-    add(&mut files, "sim/catalog", "../catalog");
-    files
-}
-
-/// Returns the project `bench` in `..`, with the catalog of the simulation.
-fn bench_files() -> Files {
-    let mut files = Files::new();
-    add(&mut files, "examples/bench", "..");
-    let scenario = files.remove("../scenarios/lowpass.nfscen");
-    files.insert(
-        "lowpass.nfscen".to_owned(),
-        scenario.expect("fixture exists"),
-    );
-    add(&mut files, "sim/catalog", "../../../sim/catalog");
-    // The catalog of the board plays no part.
-    files.retain(|path, _| !path.starts_with("../catalog/"));
-    files
-}
-
-fn load(files: &Files, name: &str) -> Result<LoadedScenario, Vec<String>> {
-    let scenario = SourceFile {
-        name: name.to_owned(),
-        bytes: files[name].clone(),
-    };
-    LoadedScenario::load(scenario, files).map_err(|errors| texts(&errors))
 }
 
 /// Returns the errors of a scenario.
@@ -1347,6 +1290,13 @@ fn damaged_scenarios_resolve_or_have_errors() {
             let path = if run % 2 == 0 { name } else { graph };
             let bytes = files.get_mut(path).expect("file exists");
             common::mutate(bytes, &PIECES, &mut random);
+            // A bench has a project for the compiler, whatever that finds.
+            if let Ok(loaded) = load(&files, name)
+                && let Ok(resolved) = resolve(&loaded)
+                && let Ok(bench) = build(&loaded, &resolved)
+            {
+                let _: Result<_, _> = compile(&bench.project);
+            }
             counts[usize::from(findings(&files, name).is_empty())] += 1;
         }
     }

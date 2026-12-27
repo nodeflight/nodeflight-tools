@@ -97,8 +97,18 @@ impl<T> File<T> {
     }
 
     /// Returns the typed content for a change that the source does not have.
-    pub(super) fn content_mut(&mut self) -> &mut T {
+    pub(crate) fn content_mut(&mut self) -> &mut T {
         &mut self.content
+    }
+
+    /// Returns other content that comes from the same file, so that its
+    /// diagnostics point there.
+    pub(crate) fn with_content<U>(&self, content: U) -> File<U> {
+        File {
+            source: Arc::clone(&self.source),
+            header: self.header,
+            content,
+        }
     }
 
     /// Returns the place of the format node, where missing top-level items
@@ -129,7 +139,7 @@ impl<T> File<T> {
         self.diagnostic(span, Severity::Error, code, headline)
     }
 
-    pub(super) fn location(&self, span: Option<Span>) -> Location {
+    pub(crate) fn location(&self, span: Option<Span>) -> Location {
         let lines = LineIndex::new(&self.source.bytes);
         Location {
             path: Arc::from(self.path()),
