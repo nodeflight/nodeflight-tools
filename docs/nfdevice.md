@@ -39,10 +39,10 @@ Prints what the device runs.
 ```console
 $ nfdevice --port <port> info build
 target: nodeflight-stm32f746xg
-build: 929f1424f160d7439436326bf8e1a77061602b50
-commit: dfff8de1a4271d43bad799e96e3d68c5ea5ed5e5
+build: 9082568d56057b548b9929747fa7bb4683d64e6e
+commit: 9ece8859e57b878826886ce9568cba9b8ef7d792
 load: complete
-config: 784d78c4118211c044795263fd47a294646a765de0adb7f53eafa6a4ffa1ae61
+config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
 uptime: 12.541 s
 heap: 1024 of 65536 bytes
@@ -122,7 +122,7 @@ have to be equal; the text of the documentation does not count.
 ```console
 $ nfdevice --port <port> deploy build
 [compatibility error]: Changed /int/boot.nfnet on device, other than catalog/int/boot.nfnet of build
-[compatibility error]: Expected config digest 784d78c4118211c044795263fd47a294646a765de0adb7f53eafa6a4ffa1ae61, found 0f309aa282996a0a520b54a2b8540a428d2624ea282a31fe3e7c891e811dce69 with /int of device
+[compatibility error]: Expected config digest 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5, found f1b0996533147f843ee3e4a0929a5d10cb3ff0e69eb35d999ccfec3056449b71 with /int of device
 device: no file written
 ```
 
@@ -353,7 +353,7 @@ Device paths are absolute, such as `/ext/nf/main.nfnet`. `ls /` lists the volume
 ```console
 $ nfdevice --port <port> ls /ext/nf
 file  rw  1449  bench.nfnet
-file  rw  4081  main.nfman
+file  rw  4654  main.nfman
 file  rw  130   main.nfnet
 file  rw  509   vars.nfnet
 ```

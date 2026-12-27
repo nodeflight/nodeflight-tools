@@ -18,7 +18,7 @@ netlists.
 `7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea`.
 
 `examples/bench/catalog/` is the catalog that the build of `nodeflight-fw`
-commit `dfff8de1a4271d43bad799e96e3d68c5ea5ed5e5` exports for the
+commit `9ece8859e57b878826886ce9568cba9b8ef7d792` exports for the
 NUCLEO-F746ZG, copied with `nfutil catalog import`. A new export changes
 `examples/bench/build/main.nfman`: write it again with `nfbuild`.
 

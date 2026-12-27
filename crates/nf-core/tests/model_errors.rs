@@ -303,16 +303,16 @@ fn manifests_and_indexes_have_checked_identities() {
     let root = common::root().join("examples/bench");
     let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("fixture");
     let manifest = read("build/main.nfman");
-    let commit = "dfff8de1a4271d43bad799e96e3d68c5ea5ed5e5";
+    let commit = "9ece8859e57b878826886ce9568cba9b8ef7d792";
     check_cases(
         "m.nfman",
         &manifest,
         &[
             (
-                "sha256:78",
-                "78",
+                "sha256:03",
+                "03",
                 &[
-                    "8:15: [schema error]: Invalid digest 784d78c4118211c044795263fd47a294646a765de0adb7f53eafa6a4ffa1ae61",
+                    "8:15: [schema error]: Invalid digest 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5",
                 ],
             ),
             (
@@ -344,9 +344,9 @@ fn manifests_and_indexes_have_checked_identities() {
                 &["5:8: [schema error]: Invalid version 0.1.0"],
             ),
             (
-                "929f",
+                "9082",
                 "",
-                &["6:60: [schema error]: Invalid hex 1424f160d7439436326bf8e1a77061602b50"],
+                &["6:60: [schema error]: Invalid hex 568d56057b548b9929747fa7bb4683d64e6e"],
             ),
         ],
     );

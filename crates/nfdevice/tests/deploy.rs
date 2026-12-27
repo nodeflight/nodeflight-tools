@@ -22,7 +22,7 @@ use std::path::Path;
 
 use common::{Device, Output, Project, bench};
 
-const CONFIG: &str = "784d78c4118211c044795263fd47a294646a765de0adb7f53eafa6a4ffa1ae61";
+const CONFIG: &str = "038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5";
 const PARAMETERS: &str = "a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5";
 
 /// Reports whether an operation changes files or restarts the device.
@@ -188,7 +188,7 @@ fn accepts_another_firmware_with_the_same_modules() {
     assert!(output.out.starts_with(&first), "{}", output.out);
     // The firmware still differs from the one of the build.
     let output = device.run(&["info", &project.out()]).expect(1);
-    assert!(output.out.contains("firmware of build: differs, 929f1424"));
+    assert!(output.out.contains("firmware of build: differs, 9082568d"));
     assert!(
         output
             .out
@@ -289,7 +289,7 @@ fn refuses_another_boot_file_of_the_firmware() {
         output.err.contains(
             "[compatibility error]: Changed /int/boot.nfnet on device, other than \
              catalog/int/boot.nfnet of build\n\
-             [compatibility error]: Expected config digest 784d78c4"
+             [compatibility error]: Expected config digest 038da299"
         ),
         "{}",
         output.err
