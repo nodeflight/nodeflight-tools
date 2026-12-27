@@ -23,18 +23,22 @@ use std::time::Duration;
 
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
-use nf_app::{Recovery, Snapshot, Version};
+use nf_app::{Error, Recovery, Snapshot, Version};
 use nf_diagram::{Act, Copied, Edit, NewGraph, Point, Subsystem};
 
 use crate::bars;
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
-use crate::dialogs::{self, ConflictAnswer, LeftAnswer, NameAnswer, NameField, UnsavedAnswer};
+use crate::dialogs::{
+    self, ConflictAnswer, LeftAnswer, NameAnswer, NameField, RemovalAnswer, RemovalQuestion,
+    UnsavedAnswer,
+};
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{FileChoice, Host, Wake};
 use crate::inspector::{Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
+use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::tabs::{TabId, Tabs};
 use crate::toasts::Toasts;
 
@@ -47,6 +51,10 @@ pub struct App {
     /// Text in the search field of the catalog.
     search: String,
     inspector: Inspector,
+    stages: StagePanel,
+    /// Reads of a later stage before a change of the stages, whose result of the
+    /// compiler is not there yet.
+    late_reads: Option<Vec<String>>,
     document: Option<Document>,
     tabs: Tabs,
     /// State of the project that the tabs follow; `None` before the first one.
@@ -73,13 +81,17 @@ enum Dialog {
         /// Files that others have changed since.
         changed: Vec<String>,
     },
-    /// A new graph waits for its name.
+    /// Something new, or a stage with another name, waits for the name.
     Name { subject: Unnamed, name: NameField },
+    /// A stage goes, and its blocks wait for a choice.
+    Remove(RemovalQuestion),
 }
 
-/// New graph without a name.
+/// What gets the name of a question.
 enum Unnamed {
     Empty(NewGraph),
+    Stage(NewStage),
+    Renamed(RenamedStage),
     /// Takes blocks of the graph in a tab.
     Subsystem {
         tab: TabId,
@@ -117,6 +129,8 @@ impl App {
             kept,
             search: String::new(),
             inspector: Inspector::default(),
+            stages: StagePanel::default(),
+            late_reads: None,
             document: None,
             tabs: Tabs::default(),
             tabs_version: None,
@@ -205,6 +219,8 @@ impl App {
         self.recent = self.kept.recent();
         self.tabs = Tabs::default();
         self.tabs_version = None;
+        self.stages = StagePanel::default();
+        self.late_reads = None;
         self.dialog = match left {
             LeftTexts::None => None,
             LeftTexts::Found(texts) => Some(Dialog::Left {
@@ -298,6 +314,7 @@ impl App {
         if let Some(document) = &mut self.document {
             document.poll();
         }
+        self.report_late_reads();
         let has_focus = ctx.input(|input| input.focused);
         if has_focus
             && !self.had_focus
@@ -315,6 +332,27 @@ impl App {
                     self.choose(ctx, path, now);
                 }
             }
+        }
+    }
+
+    /// Leads the user to the reads of a later stage that a change of the stages has
+    /// caused, once the compiler has found them.
+    fn report_late_reads(&mut self) {
+        let problems = self.document.as_ref().map(Document::problems);
+        let Some(problems) = problems.filter(|problems| problems.is_current) else {
+            return;
+        };
+        let Some(known) = self.late_reads.take() else {
+            return;
+        };
+        let mut found = stages::late_reads(problems.list);
+        found.retain(|read| !known.contains(read));
+        if !found.is_empty() {
+            self.dock.open(PanelKind::Problems);
+            let count = bars::counted(found.len(), "read");
+            self.toasts.error(format!(
+                "[stage error]: Invalid order of stages, {count} of a later stage, see Problems"
+            ));
         }
     }
 
@@ -428,6 +466,7 @@ impl App {
                     subject: Unnamed::Subsystem { tab, subsystem },
                 });
             }
+            Request::Stage { project, act } => self.act_on_stage(project, act, now),
             Request::NewGraph => {
                 let shown = self.document.as_ref().and_then(Document::shown);
                 if let Some(project) = shown {
@@ -441,13 +480,76 @@ impl App {
         }
     }
 
+    /// Applies an edit, and tells what it does to the stages beside its purpose.
+    fn commit(&mut self, edit: &Edit, now: f64) -> Result<(), String> {
+        let Some(document) = &mut self.document else {
+            return Err("[view error]: Missing open project".to_owned());
+        };
+        let before = document.shown().cloned();
+        let known = stages::late_reads(document.problems().list);
+        document
+            .edit(edit, now)
+            .map_err(|error: Error| error.to_string())?;
+        if let Some((before, after)) = before.as_ref().zip(document.shown()) {
+            for stage in stages::gone(before, after, &edit.commands) {
+                self.toasts
+                    .loss(format!("Stage {stage} removed with its last block"));
+            }
+        }
+        if stages::changes_order(&edit.commands) {
+            self.late_reads.get_or_insert(known);
+        }
+        Ok(())
+    }
+
+    /// Carries out an action of the panel Stages in the project that the user saw, or
+    /// asks for what it needs.
+    fn act_on_stage(&mut self, project: Snapshot, act: StageAct, now: f64) {
+        let shown = self.document.as_ref().and_then(Document::shown);
+        if shown.is_none_or(|shown| shown.stage_revisions() != project.stage_revisions()) {
+            let label = act.label();
+            self.toasts.error(format!(
+                "[conflict error]: Changed project, not applied: {label}"
+            ));
+            return;
+        }
+        let edit = match act {
+            StageAct::Add(blocks) => {
+                let stage = NewStage { project, blocks };
+                self.dialog = Some(Dialog::Name {
+                    name: NameField::new(stage.free_name()),
+                    subject: Unnamed::Stage(stage),
+                });
+                return;
+            }
+            StageAct::Rename(stage) => {
+                self.dialog = Some(Dialog::Name {
+                    name: NameField::new(stage.to_string()),
+                    subject: Unnamed::Renamed(RenamedStage { project, stage }),
+                });
+                return;
+            }
+            StageAct::Move(stage, direction) => stages::moved(&project, &stage, direction),
+            StageAct::Remove(stage) => {
+                let removal = Removal::new(project, stage);
+                let edit = removal.without_blocks();
+                if edit.is_none() {
+                    self.dialog = Some(Dialog::Remove(RemovalQuestion::new(removal)));
+                }
+                edit
+            }
+        };
+        if let Some(edit) = edit
+            && let Err(error) = self.commit(&edit, now)
+        {
+            self.toasts.error(error);
+        }
+    }
+
     /// Applies an edit of the graph in a tab, or shows the reason at its place.
     /// Returns whether it applies.
     fn edit(&mut self, tab: TabId, graph: &str, at: Point, edit: &Edit, now: f64) -> bool {
-        let Some(document) = &mut self.document else {
-            return false;
-        };
-        let Err(error) = document.edit(edit, now) else {
+        let Err(error) = self.commit(edit, now) else {
             return true;
         };
         // The place has no meaning in another graph.
@@ -506,14 +608,12 @@ impl App {
         let mut changes = self.inspector.take();
         changes.reverse();
         while let Some(mut change) = changes.pop() {
-            let applied = match (&change.edit, &mut self.document) {
-                (Ok(edit), Some(document)) => {
-                    let before = document.shown().map(Snapshot::version);
-                    let applied = document.edit(edit, now);
-                    applied.map(|()| before).map_err(|error| error.to_string())
+            let applied = match &change.edit {
+                Ok(edit) => {
+                    let before = version(&self.document);
+                    self.commit(edit, now).map(|()| before)
                 }
-                (Err(reason), _) => Err(reason.clone()),
-                (_, None) => Err("[view error]: Missing open project".to_owned()),
+                Err(reason) => Err(reason.clone()),
             };
             match applied {
                 Ok(before) => {
@@ -527,6 +627,17 @@ impl App {
                         self.toasts.edited(edit);
                     }
                     let after = version(&self.document);
+                    let shown = self.document.as_ref().and_then(Document::shown);
+                    if let Some((before, shown)) = before.zip(shown) {
+                        self.stages.applied(before, shown);
+                        for request in requests.iter_mut() {
+                            if let Request::Stage { project, .. } = request
+                                && project.version() == before
+                            {
+                                *project = shown.clone();
+                            }
+                        }
+                    }
                     for request in requests.iter_mut() {
                         if let Request::Act { version, .. } = request
                             && Some(*version) == before
@@ -616,6 +727,7 @@ impl App {
             Some(Dialog::Unsaved(next)) => self.ask_unsaved(ctx, next, now),
             Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
             Some(Dialog::Name { subject, name }) => self.ask_name(ctx, subject, name, now),
+            Some(Dialog::Remove(question)) => self.ask_removal(ctx, question, now),
             None => self.ask_conflict(ctx, now),
         }
     }
@@ -652,6 +764,8 @@ impl App {
     fn ask_name(&mut self, ctx: &Context, subject: Unnamed, mut name: NameField, now: f64) {
         let answer = match &subject {
             Unnamed::Empty(_) => dialogs::new_graph(ctx, &mut name),
+            Unnamed::Stage(stage) => dialogs::new_stage(ctx, &stage.description(), &mut name),
+            Unnamed::Renamed(renamed) => dialogs::rename_stage(ctx, &renamed.stage, &mut name),
             Unnamed::Subsystem { subsystem, .. } => {
                 dialogs::subsystem(ctx, subsystem.blocks().len(), &mut name)
             }
@@ -667,20 +781,42 @@ impl App {
         self.dialog = Some(Dialog::Name { subject, name });
     }
 
-    /// Creates a graph. The window then shows it, or selects its instance.
+    fn ask_removal(&mut self, ctx: &Context, mut question: RemovalQuestion, now: f64) {
+        let shown = self.document.as_ref().and_then(Document::shown);
+        let is_current = shown.is_some_and(|shown| question.removal.is_about(shown));
+        match question.ask(ctx, is_current) {
+            Some(RemovalAnswer::Cancel) => return,
+            Some(RemovalAnswer::Take(fate)) => {
+                let Some(edit) = question.removal.edit(fate) else {
+                    return;
+                };
+                match self.commit(&edit, now) {
+                    Ok(()) => return,
+                    Err(reason) => question.refusal = Some(reason),
+                }
+            }
+            None => {}
+        }
+        self.dialog = Some(Dialog::Remove(question));
+    }
+
+    /// Gives something its name. The window then shows a new graph, or selects its
+    /// instance.
     fn create(&mut self, subject: &Unnamed, name: &str, now: f64) -> Result<(), String> {
-        let Some(document) = &mut self.document else {
-            return Err("[view error]: Missing open project".to_owned());
-        };
         let edit = match subject {
-            Unnamed::Empty(graph) => graph.edit(name),
-            Unnamed::Subsystem { subsystem, .. } => subsystem.edit(name),
+            Unnamed::Empty(graph) => graph.edit(name).map_err(|refusal| refusal.to_string()),
+            Unnamed::Stage(stage) => stage.edit(name),
+            Unnamed::Renamed(renamed) => renamed.edit(name),
+            Unnamed::Subsystem { subsystem, .. } => {
+                subsystem.edit(name).map_err(|refusal| refusal.to_string())
+            }
+        }?;
+        self.commit(&edit, now)?;
+        let Some(document) = &mut self.document else {
+            return Ok(());
         };
-        let edit = edit.map_err(|refusal| refusal.to_string())?;
-        document
-            .edit(&edit, now)
-            .map_err(|error| error.to_string())?;
         match subject {
+            Unnamed::Stage(_) | Unnamed::Renamed(_) => {}
             Unnamed::Empty(_) => {
                 let project = document.shown().map(Snapshot::project);
                 if let Some(file) = project.and_then(|project| project.graph(name)) {
@@ -771,6 +907,7 @@ impl eframe::App for App {
             recent: &self.recent,
             search: &mut self.search,
             inspector: &mut self.inspector,
+            stages: &mut self.stages,
             requests: &mut requests,
             answer: &mut answer,
         };
@@ -804,6 +941,7 @@ impl eframe::App for App {
                     | Request::ChooseProject
                     | Request::Act { .. }
                     | Request::NewGraph
+                    | Request::Stage { .. }
             );
             if is_taken || !needs_text {
                 self.perform(&ctx, request, now);

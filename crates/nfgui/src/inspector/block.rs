@@ -28,7 +28,7 @@ use nf_diagram::{ItemId, Picture, PortId, WireId};
 use super::entry::{self, Outcome, Target};
 use super::form::{Form, Hints, Shape, description, fact, section};
 use super::values::{self, below};
-use super::{describe, wire};
+use super::{describe, stage, wire};
 
 /// Text of a list without a value.
 pub(super) const NONE: &str = "none";
@@ -84,6 +84,7 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, name: &str) {
         Shape::Paragraph,
         hints("Description"),
     );
+    stage::show(form, ui, [&ItemId::Block(name.into())]);
 
     arguments(form, ui, block, &interface);
     inputs(form, ui, block, &interface);

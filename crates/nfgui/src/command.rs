@@ -20,10 +20,11 @@ use std::path::PathBuf;
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icon;
-use nf_app::{StepId, Version};
+use nf_app::{Snapshot, StepId, Version};
 use nf_diagram::{Act, Alignment, Axis, Copied, Edit, ItemId, Missing, Pasted, Point, Subsystem};
 
 use crate::dock::PanelKind;
+use crate::stages::StageAct;
 use crate::tabs::TabId;
 
 /// Change of what the window shows. The project stays as it is.
@@ -104,6 +105,11 @@ pub enum Request {
     },
     /// Asks for the name of a new graph of the project.
     NewGraph,
+    /// Action on a stage of the project that the user saw.
+    Stage {
+        project: Snapshot,
+        act: StageAct,
+    },
     View(ViewCommand),
     /// Shows the question about changed files again.
     AskAgain,
@@ -163,7 +169,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Open,
         Self::Save,
         Self::Undo,
@@ -186,6 +192,7 @@ impl Action {
         Self::Fit,
         Self::Panel(PanelKind::Project),
         Self::Panel(PanelKind::Catalog),
+        Self::Panel(PanelKind::Stages),
         Self::Panel(PanelKind::Inspector),
         Self::Panel(PanelKind::Problems),
     ];
@@ -202,6 +209,7 @@ impl Action {
             Self::Fit => "Fit graph",
             Self::Panel(PanelKind::Project) => "Panel Project",
             Self::Panel(PanelKind::Catalog) => "Panel Catalog",
+            Self::Panel(PanelKind::Stages) => "Panel Stages",
             Self::Panel(PanelKind::Inspector) => "Panel Inspector",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
         }
@@ -231,6 +239,7 @@ impl Action {
             Self::Fit => icon::CORNERS_OUT,
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
             Self::Panel(PanelKind::Catalog) => icon::BOOKS,
+            Self::Panel(PanelKind::Stages) => icon::STACK,
             Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
         }

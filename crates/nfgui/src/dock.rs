@@ -30,6 +30,8 @@ pub enum PanelKind {
     Project,
     /// Modules and graphs for new blocks.
     Catalog,
+    /// Stages of the netlist.
+    Stages,
     /// Fields of the selection.
     Inspector,
     /// Diagnostics.
@@ -38,9 +40,10 @@ pub enum PanelKind {
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Project,
         Self::Catalog,
+        Self::Stages,
         Self::Inspector,
         Self::Problems,
     ];
@@ -50,11 +53,15 @@ impl PanelKind {
         match self {
             Self::Project => "Project",
             Self::Catalog => "Catalog",
+            Self::Stages => "Stages",
             Self::Inspector => "Inspector",
             Self::Problems => "Problems",
         }
     }
 }
+
+/// Panels of the group at the left of the window.
+const LEFT: [PanelKind; 3] = [PanelKind::Project, PanelKind::Catalog, PanelKind::Stages];
 
 /// Content of the window beside its bars.
 pub trait Content {
@@ -123,8 +130,8 @@ impl Dock {
         }
     }
 
-    /// Adds a panel at its place in the default arrangement: the files and the
-    /// catalog as tabs at the left of the window, the diagnostics below the graphs, the
+    /// Adds a panel at its place in the default arrangement: the files, the catalog and
+    /// the stages as tabs at the left of the window, the diagnostics below the graphs, the
     /// inspector at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
@@ -132,12 +139,13 @@ impl Dock {
                 .make_active(|_, tile| *tile == Tile::Pane(Pane::Panel(kind)));
             return;
         }
-        let neighbour = match kind {
-            PanelKind::Project => Some((PanelKind::Catalog, 0)),
-            PanelKind::Catalog => Some((PanelKind::Project, 1)),
-            PanelKind::Inspector | PanelKind::Problems => None,
-        };
-        let neighbour = neighbour.and_then(|(other, side)| {
+        // Behind the last open panel before it in the group, else before the next one.
+        let place = LEFT.iter().position(|left| *left == kind);
+        let neighbours = place.into_iter().flat_map(|place| {
+            let before = LEFT[..place].iter().rev().map(|other| (*other, 1));
+            before.chain(LEFT[place + 1..].iter().map(|other| (*other, 0)))
+        });
+        let neighbour = { neighbours }.find_map(|(other, side)| {
             let tiles = &self.tree.tiles;
             let other = tiles.find_pane(&Pane::Panel(other))?;
             let group = tiles.parent_of(other)?;
@@ -166,7 +174,7 @@ impl Dock {
     fn place(&mut self, kind: PanelKind, group: TileId) {
         let tiles = &mut self.tree.tiles;
         match kind {
-            PanelKind::Project | PanelKind::Catalog => {
+            PanelKind::Project | PanelKind::Catalog | PanelKind::Stages => {
                 let Some(root) = self.tree.root else {
                     return;
                 };
@@ -337,12 +345,18 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Catalog Vertical(graphs Problems) Inspector)";
+    const DEFAULT: &str = "Horizontal(Project Catalog Stages Vertical(graphs Problems) Inspector)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
-        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 2, 0, 3], [2, 0, 3, 1]] {
+        for order in [
+            [0, 1, 2, 3, 4],
+            [4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 4],
+            [2, 0, 3, 1, 4],
+            [3, 2, 4, 0, 1],
+        ] {
             let mut dock = Dock::default();
             for index in order {
                 dock.close(PanelKind::ALL[index]);

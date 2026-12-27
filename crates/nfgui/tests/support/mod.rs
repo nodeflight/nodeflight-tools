@@ -226,6 +226,13 @@ impl Editor {
         self.steps(3);
     }
 
+    /// Clicks a button in the next frame, whatever happens before.
+    pub fn press_later(&mut self, name: &str) {
+        self.harness
+            .get_by_role_and_label(Role::Button, name)
+            .click_accesskit();
+    }
+
     pub fn is_enabled(&self, button: &str) -> bool {
         let node = self.harness.get_by_role_and_label(Role::Button, button);
         !node.accesskit_node().is_disabled()

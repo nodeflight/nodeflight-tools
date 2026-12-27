@@ -36,6 +36,7 @@ mod host;
 mod inspector;
 mod kept;
 mod panels;
+mod stages;
 mod tabs;
 mod toasts;
 

@@ -28,6 +28,7 @@ use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Question, ShownGraph};
 use crate::inspector::{Inspector, View};
+use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
 
 /// Accessible name of the button that closes a tab, before the name of the tab.
@@ -41,6 +42,7 @@ pub struct Panels<'a> {
     /// Text in the search field of the catalog.
     pub search: &'a mut String,
     pub inspector: &'a mut Inspector,
+    pub stages: &'a mut StagePanel,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
@@ -80,6 +82,7 @@ impl Content for Panels<'_> {
                 ui.label(format!("{} {text}", icon::WARNING_CIRCLE));
             });
         }
+        tab.canvas().mark_stage(self.stages.take_marked());
         // The widget keeps its state by the place in the window. Each graph has one.
         let salt = (
             tab.id(),
@@ -103,12 +106,15 @@ impl Content for Panels<'_> {
         if kind == PanelKind::Inspector {
             return inspect(ui, document, self.tabs, self.inspector);
         }
+        if kind == PanelKind::Stages {
+            return stages(ui, document, self.tabs, self.stages, self.requests);
+        }
         ScrollArea::both()
             .auto_shrink(false)
             .show(ui, |ui| match kind {
                 PanelKind::Project => files(ui, document, self.tabs, self.requests),
                 PanelKind::Problems => problems(ui, document),
-                PanelKind::Catalog | PanelKind::Inspector => {}
+                PanelKind::Catalog | PanelKind::Stages | PanelKind::Inspector => {}
             });
     }
 }
@@ -215,6 +221,34 @@ fn inspect(ui: &mut Ui, document: &mut Document, tabs: &mut Tabs, inspector: &mu
         computed: document.computed(),
     };
     inspector.show(ui, view);
+}
+
+/// Shows the stages of the project. New ones take the selection of the active tab.
+fn stages(
+    ui: &mut Ui,
+    document: &mut Document,
+    tabs: &mut Tabs,
+    panel: &mut StagePanel,
+    requests: &mut Vec<Request>,
+) {
+    let mut tab = tabs.active_mut();
+    let open = tab.as_ref().map(|tab| tab.graph().to_owned());
+    let open = open.and_then(|path| document.graph(&path));
+    let barrier = (!document.is_editable()).then_some("Read-only: the project has errors");
+    let Some(project) = document.shown() else {
+        ui.weak("The project has errors");
+        return;
+    };
+    let top = project.project().top().path();
+    let tab = tab.as_mut().filter(|tab| tab.graph() == top);
+    let selected = tab.zip(open);
+    let selected = selected.map(|(tab, open)| tab.canvas().selected_in(&open.picture));
+    let view = stages::View {
+        project,
+        barrier,
+        selected,
+    };
+    panel.show(ui, &view, requests);
 }
 
 fn refusal(access: Access, graph: &str) -> String {

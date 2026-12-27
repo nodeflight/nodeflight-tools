@@ -17,9 +17,13 @@
 //! Questions that the user answers before anything else happens.
 
 use eframe::egui::text::{CCursor, CCursorRange};
-use eframe::egui::{Context, Id, Key, Label, Modal, RichText, TextEdit, Ui};
+use eframe::egui::{
+    Atom, Button, Context, Id, Key, Label, Modal, RichText, ScrollArea, TextEdit, Ui, vec2,
+};
+use egui_phosphor::regular as icon;
 
 use crate::bars::counted;
+use crate::stages::{Choice, Fate, Removal};
 
 /// Answer to the question about unsaved changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +82,8 @@ impl NameField {
 }
 
 const WIDTH: f32 = 440.0;
+/// Text of the button that takes the name of something new.
+const CREATE: &str = "Create";
 
 /// Shows a dialog with a button per answer, the default one first. Returns the
 /// answer. `escape` is the one of the Escape key and of a click beside the dialog;
@@ -194,13 +200,133 @@ pub fn subsystem(ctx: &Context, count: usize, field: &mut NameField) -> Option<N
     let blocks = counted(count, "block");
     let text = format!("A new graph takes {blocks}. One instance takes their place.");
     let label = "Name of the graph and the instance";
-    name(ctx, "Create subsystem", &text, label, field)
+    name(ctx, "Create subsystem", &text, label, CREATE, field)
+}
+
+/// Asks for the name of a stage. `text` tells what it takes.
+pub fn new_stage(ctx: &Context, text: &str, field: &mut NameField) -> Option<NameAnswer> {
+    name(ctx, "Add stage", text, "Name of the stage", CREATE, field)
+}
+
+/// Asks for another name of a stage.
+pub fn rename_stage(ctx: &Context, stage: &str, field: &mut NameField) -> Option<NameAnswer> {
+    let title = format!("Rename stage {stage}");
+    let text = "The netlist file of the stage has the same name. After the next deployment, \
+                the file with the old name stays on the device without use.";
+    name(ctx, &title, text, "New name of the stage", "Rename", field)
+}
+
+/// Answer to the question about the blocks of a removed stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalAnswer {
+    Cancel,
+    Take(Fate),
+}
+
+/// Question about the blocks of a removed stage.
+#[derive(Debug, Clone)]
+pub struct RemovalQuestion {
+    pub removal: Removal,
+    /// Reason why the project has not taken the last choice.
+    pub refusal: Option<String>,
+    /// `Cancel` gets the focus in the next frame.
+    is_new: bool,
+}
+
+impl RemovalQuestion {
+    pub fn new(removal: Removal) -> Self {
+        Self {
+            removal,
+            refusal: None,
+            is_new: true,
+        }
+    }
+
+    /// Asks what happens to the blocks. Without `is_current`, the project has other
+    /// files than the question shows, and only `Cancel` is possible.
+    pub fn ask(&mut self, ctx: &Context, is_current: bool) -> Option<RemovalAnswer> {
+        let Self {
+            removal, refusal, ..
+        } = self;
+        let is_new = std::mem::take(&mut self.is_new);
+        let modal = Modal::new(Id::unique("question")).show(ctx, |ui| {
+            ui.set_width(WIDTH);
+            ui.heading(format!("Remove stage {}?", removal.stage()));
+            ui.add_space(8.0);
+            let blocks = removal.blocks();
+            let names: Vec<&str> = blocks.iter().map(|block| block.as_str()).collect();
+            let count = counted(blocks.len(), "block");
+            let text = format!("The stage has {count}: {}.", names.join(", "));
+            let area = ScrollArea::vertical().max_height(120.0);
+            area.show(ui, |ui| ui.add(Label::new(text).wrap()));
+            if !is_current {
+                ui.add_space(8.0);
+                let text = "The project has changed since this question. Cancel, and remove \
+                            the stage again to see the present state.";
+                let text = RichText::new(text).color(ui.visuals().warn_fg_color);
+                ui.add(Label::new(text).wrap());
+            }
+            let mut answer = None;
+            for fate in Fate::ALL {
+                ui.add_space(10.0);
+                if choice(ui, removal, fate, is_current) {
+                    answer = Some(RemovalAnswer::Take(fate));
+                }
+            }
+            if let Some(reason) = refusal {
+                ui.add_space(8.0);
+                let reason = RichText::new(reason.as_str()).color(ui.visuals().error_fg_color);
+                ui.add(Label::new(reason).wrap());
+            }
+            ui.add_space(12.0);
+            let cancel = ui.button("Cancel").on_hover_text("Escape");
+            if is_new {
+                cancel.request_focus();
+            }
+            if cancel.clicked() {
+                answer = Some(RemovalAnswer::Cancel);
+            }
+            answer
+        });
+        let closed = modal.should_close().then_some(RemovalAnswer::Cancel);
+        modal.inner.or(closed)
+    }
+}
+
+/// Shows a choice with its effect, or with the reason why it is not possible. Returns
+/// whether the user takes it.
+fn choice(ui: &mut Ui, removal: &Removal, fate: Fate, is_current: bool) -> bool {
+    let Choice { label, effect } = removal.choice(fate);
+    let effect = if is_current {
+        effect
+    } else {
+        Err("the project has changed".to_owned())
+    };
+    let icon = match fate {
+        Fate::Previous => icon::ARROW_UP,
+        Fate::Next => icon::ARROW_DOWN,
+        Fate::Delete => icon::TRASH,
+    };
+    let mut text = RichText::new(format!("{icon}  {label}"));
+    if fate == Fate::Delete && effect.is_ok() {
+        text = text.color(ui.visuals().error_fg_color);
+    }
+    let size = vec2(ui.available_width(), 0.0);
+    let button = Button::new((text, Atom::grow())).min_size(size);
+    let button = ui.add_enabled(effect.is_ok(), button);
+    crate::bars::name(&button, &label);
+    let text = match effect {
+        Ok(effect) => effect,
+        Err(reason) => format!("Not available: {reason}"),
+    };
+    ui.add(Label::new(text).wrap());
+    button.clicked()
 }
 
 /// Asks for the name of an empty graph.
 pub fn new_graph(ctx: &Context, field: &mut NameField) -> Option<NameAnswer> {
     let text = "The project gets an empty graph. Its file has the same name.";
-    name(ctx, "New graph", text, "Name of the graph", field)
+    name(ctx, "New graph", text, "Name of the graph", CREATE, field)
 }
 
 fn name(
@@ -208,6 +334,7 @@ fn name(
     title: &str,
     text: &str,
     label: &str,
+    verb: &str,
     field: &mut NameField,
 ) -> Option<NameAnswer> {
     let mut entered = None;
@@ -243,7 +370,7 @@ fn name(
             }
         },
         &[
-            ("Create", "Enter", NameAnswer::Create),
+            (verb, "Enter", NameAnswer::Create),
             ("Cancel", "Escape", NameAnswer::Cancel),
         ],
         Some(NameAnswer::Cancel),

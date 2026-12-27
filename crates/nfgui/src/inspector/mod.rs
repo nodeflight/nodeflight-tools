@@ -27,6 +27,7 @@ mod describe;
 mod entry;
 mod form;
 mod graph;
+mod stage;
 mod values;
 mod wire;
 
@@ -267,7 +268,10 @@ impl Inspector {
                     }
                     Subject::Item(note @ ItemId::Note(_)) => graph::note(&mut form, ui, note),
                     Subject::Wire(wire) => wire::show(&mut form, ui, wire),
-                    Subject::Several => wire::several(ui, picture, &items, &wires),
+                    Subject::Several => {
+                        wire::several(ui, picture, &items, &wires);
+                        stage::show(&mut form, ui, &items);
+                    }
                 }
             });
     }

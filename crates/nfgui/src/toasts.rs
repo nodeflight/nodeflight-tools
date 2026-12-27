@@ -65,6 +65,11 @@ impl Toasts {
         self.push(error.to_string(), End::Dismissed);
     }
 
+    /// Tells about something that is gone, which the user has not asked for.
+    pub fn loss(&mut self, text: String) {
+        self.push(text, End::Dismissed);
+    }
+
     /// Tells what is on the clipboard. The message stays when it names values that are
     /// not.
     pub fn copied(&mut self, verb: &str, copied: &Copied, now: f64) {

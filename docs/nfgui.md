@@ -2,7 +2,7 @@
 
 Graphical editor for the graphs of a NodeFlight project. It shows graphs as
 [`nfutil render`](nfutil.md) draws them, and edits their wires, blocks, ports,
-notes, schedules and params. Every change is a batch of [edit commands](commands.md),
+notes, schedules and params, and the stages of the netlist. Every change is a batch of [edit commands](commands.md),
 and one step of the undo history.
 
 ```sh
@@ -30,6 +30,7 @@ projects. The editor has one project open at a time.
 | Button bar | Menu with every action, and buttons for the frequent ones. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason below it: a graph cannot contain itself. The panel is a tab behind the panel Project at first |
+| Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
 | Panel Problems | Diagnostics of the project, as in `nfutil check` |
@@ -79,6 +80,8 @@ dark there.
 | Create a subsystem | Context menu, or the menu of the window |
 | Align, distribute | `Arrange` in the context menu, or in the menu of the window |
 | Add a graph to the project | `New graph` in the menu of the window or in the panel Project |
+| Add, move, rename, remove a stage | Buttons in the panel Stages |
+| Move blocks to another stage | `Stage` in the panel Inspector |
 | Connect | Drag from one port to another |
 | Move an end of a wire | Drag of the end to another port |
 | Disconnect | Drag of the end to an empty place |
@@ -167,15 +170,70 @@ and the instance get. A refused name stays in the dialog with the reason. When t
 has changed since the dialog opened, the action is refused. The instance is selected
 afterwards.
 
+### Stages
+
+The panel Stages lists the [stages](formats/nfproj.md#stages) of the project, the most
+critical one first. A project without a `stage` node has one with the name of the project.
+Every action is one step of the undo history.
+
+| Action | Effect |
+| - | - |
+| `Add stage` | Asks for the name of a stage that takes the selected blocks of the top graph. It loads last |
+| Arrows | Move the stage by one place. Every block keeps its stage |
+| Pencil | Asks for another name |
+| Bin | Removes the stage. One with blocks opens a question |
+| Pointer over a stage | Puts a frame around its blocks in the top graph. A click on the name keeps the frame while the panel is visible |
+
+With more than one stage, each block of the top graph has the name of its stage above it.
+
+`Stage` in the panel Inspector shows the stage of the selected blocks of the top graph and
+moves them to another one. A block below the top graph has the stage of the instance that
+holds it, which is a text there.
+
+A stage other than the first goes with its last block. The question for a new stage and the
+field in the inspector name such a stage before the change. After the change, a message
+names it, also when the last block is deleted in the graph. It stays until it is dismissed.
+The first stage stays without blocks, and no other stage can come before it then.
+
+The question about a stage with blocks names them and has these choices:
+
+| Choice | Effect | Not available |
+| - | - | - |
+| `Merge into previous stage <name>` | That stage takes the blocks | For the first stage |
+| `Merge into next stage <name>` | That stage takes the blocks | For the last stage |
+| `Delete <n> blocks` | Removes the blocks with their wires and values. The text has the numbers, and the inputs of other blocks that lose their source | When an outport reads one of the blocks |
+| `Cancel` | None. `Enter` and `Escape` do the same | |
+
+A choice that is not available is dimmed and has the reason below it. A dimmed button of the
+panel has it under the pointer, and `Add stage` below it. The only stage has every block and
+cannot be removed. A project has at most 13 stages.
+
+The question belongs to the project as it was when it opened. When the project changes
+meanwhile, the question keeps its text, and `Cancel` is the only choice. A button and a
+question for a name are refused then. A change of the files on disk waits, as for every
+edit, for the [choice](#files) that follows.
+
+A read of an output or a schedule of a later stage is an error of the compiler, not of the
+action. When a change of the stages causes one, a message tells the number, and the panel
+Problems opens with the errors.
+
+After a click on an arrow, the arrows are dimmed until the pointer leaves the place of the
+click, since another stage is there now. A key moves the stage on: the focus stays on its
+arrow.
+
+The panel is read-only while the files have errors. While another graph than the top graph is
+open, only `Add stage` is not available. Errors in the stages, such as a wrong name, leave
+the project editable.
+
 ## Inspector
 
 | Selection | Content |
 | - | - |
 | Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note |
-| Block | Module or graph with its description, name and description of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
+| Block | Module or graph with its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Port, note | Its fields |
 | Wire | Source, target and quantity, the delay of a feedback, and the change of the rate |
-| Several items | Their number, and the arguments that have the same value in all blocks |
+| Several items | Their number, the arguments that have the same value in all blocks, and the stage of the blocks |
 
 A field shows the type, the unit and the range of its value, and the description under
 the pointer. The choice for a schedule has the schedules of the graph, and the choice
