@@ -273,6 +273,14 @@ impl Node {
         self.before.insert_comment(text);
     }
 
+    /// Adds the comments of `other`, above it and at the end of its line,
+    /// directly above this node, below the comments that are there. Keeps the
+    /// comments of a node that goes away.
+    pub fn take_comments(&mut self, other: &Self) {
+        let comments = other.before.comments().chain(other.after.comments());
+        self.before.insert_lines(comments);
+    }
+
     fn position(&self, key: &str) -> Option<usize> {
         self.entries.iter().position(
             |entry| matches!(&entry.item, Item::Property { key: k, .. } if k.value.as_str() == key),

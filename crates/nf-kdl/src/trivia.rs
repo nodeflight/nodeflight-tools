@@ -56,10 +56,7 @@ impl Trivia {
 
     /// Returns the first comment.
     pub(crate) fn comment(&self) -> Option<&str> {
-        self.lines().find_map(|line| match line {
-            TriviaLine::Comment(comment) => Some(comment),
-            TriviaLine::Blank => None,
-        })
+        self.comments().next()
     }
 
     /// Returns whether the text ends inside a comment, so that a newline has
@@ -78,14 +75,29 @@ impl Trivia {
         self.0.lines().next().is_some_and(|l| l.contains("//"))
     }
 
+    /// Returns the comments, each from `//` on.
+    pub(crate) fn comments(&self) -> impl Iterator<Item = &str> {
+        self.lines().filter_map(|line| match line {
+            TriviaLine::Comment(comment) => Some(comment),
+            TriviaLine::Blank => None,
+        })
+    }
+
     /// Inserts comment lines before the indentation that ends the text.
     pub(crate) fn insert_comment(&mut self, text: &str) {
+        let lines = text.split('\n').map(|line| format!("// {line}"));
+        self.insert_lines(lines);
+    }
+
+    /// Inserts comments, each from `//` on, on lines of their own before the
+    /// indentation that ends the text.
+    pub(crate) fn insert_lines(&mut self, comments: impl IntoIterator<Item = impl AsRef<str>>) {
         let at = self.0.len() - self.last_line().len();
         let indent = self.0[at..].to_owned();
         let mut lines = String::new();
-        for line in text.split('\n') {
+        for comment in comments {
             lines.push_str(&indent);
-            lines.push_str(format!("// {line}").trim_end());
+            lines.push_str(comment.as_ref().trim_end());
             lines.push('\n');
         }
         self.0.insert_str(at, &lines);

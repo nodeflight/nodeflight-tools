@@ -215,6 +215,21 @@ fn changes_never_join_text() {
 }
 
 #[test]
+fn comments_move_to_another_node() {
+    let mut document = valid("//a\n\n  // b\n  x 1 { y; } // c\n  // d\n  z // e\n");
+    let removed = document.nodes_mut().remove(0);
+    document.nodes_mut()[0].take_comments(&removed);
+    let printed = document.to_source();
+    assert_eq!(printed, "  // d\n  //a\n  // b\n  // c\n  z // e\n");
+    // Nodes on one line.
+    let mut document = valid("x // c\ny; z\n");
+    let removed = document.nodes_mut().remove(0);
+    document.nodes_mut()[1].take_comments(&removed);
+    let printed = document.to_source();
+    assert_eq!(valid(&printed).to_layout(), "y\n// c\nz\n");
+}
+
+#[test]
 fn an_empty_block_goes_without_its_comments_only() {
     let mut document = valid("a { b; }\nc { // x\n    d\n}\ne { f; } // y\n");
     for node in document.nodes_mut() {
