@@ -1,0 +1,9 @@
+nodeflight-project version=1
+name sim
+doc "Three schedules of the native firmware, each with an input whose value is recorded."
+
+catalog "catalog"
+top "top.nfgraph"
+variables "sim.nfvars"
+
+output dir="/ext/nf"

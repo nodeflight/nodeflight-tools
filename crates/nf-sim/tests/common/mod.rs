@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Values, programs and disk images for the tests.
+//! Fixtures, programs and disk images for the tests.
 
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
@@ -24,12 +24,27 @@ pub mod disk;
 use std::env;
 use std::io::{self, Write};
 use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
 
+use nf_core::model::LoadedProject;
 use nf_record::{Name, Reader, Sample, Value};
 use nf_sim::{Clock, Level, Signal, SimulatedTime, Stimulus, Time};
 
+/// Names the native firmware for the tests that need it.
+const FIRMWARE: &str = "NF_SIM_FIRMWARE";
 /// Makes a missing program an error, whatever its value.
 const REQUIRED: &str = "NF_SIM_REQUIRE_PROGRAMS";
+
+/// Returns the program that `FIRMWARE` names. Without the variable, the test
+/// `test` is to be skipped.
+pub fn firmware(test: &str) -> Option<PathBuf> {
+    let program = env::var_os(FIRMWARE).map(PathBuf::from);
+    match &program {
+        Some(program) => assert!(program.is_file(), "{FIRMWARE} names no file: {program:?}"),
+        None => skip(test, FIRMWARE),
+    }
+    program
+}
 
 /// Returns whether the search path has a program. Without it, the test `test`
 /// is to be skipped.
@@ -46,6 +61,11 @@ pub fn has_program(test: &str, program: &str) -> bool {
 fn skip(test: &str, missing: &str) {
     assert!(env::var_os(REQUIRED).is_none(), "missing {missing}");
     let _ = writeln!(io::stderr(), "skipped {test}: missing {missing}");
+}
+
+pub fn fixture() -> LoadedProject {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sim");
+    LoadedProject::open(&root.join("sim.nfproj")).expect("fixture loads")
 }
 
 pub fn name(text: &str) -> Name {

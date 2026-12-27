@@ -4,6 +4,7 @@
 | - | - |
 | `examples/` | Example projects with their expected compiler output and diagnostics; see [examples/README.md](examples/README.md) |
 | `free/` | Project with a small catalog of its own, whose modules `feed` and `feed_rate` have outputs that take the quantity of what they feed |
+| `sim/` | Project for the native firmware with three schedules, each with a `sim_in` and a `sim_out`, and the catalog of that firmware |
 | `firmware/` | Copies of the description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`) and of `boot.nfnet` and `defaults.nfnet` of `nodeflight-fw`, at their paths in that repository |
 | `cards/` | The `/ext/nf/` netlists on the SD cards of the NUCLEO-F722ZE and NUCLEO-F746ZG test beds, as `<board>/ext/nf/<file>` |
 
@@ -20,6 +21,11 @@ netlists.
 commit `dfff8de1a4271d43bad799e96e3d68c5ea5ed5e5` exports for the
 NUCLEO-F746ZG, copied with `nfutil catalog import`. A new export changes
 `examples/bench/build/main.nfman`: write it again with `nfbuild`.
+
+`sim/catalog/` is the catalog that a build of the native firmware exports,
+copied with `nfutil catalog import`. Its `catalog.nfcat` names the build. The
+tests take the build ID from the program that they run, so another build with
+the same modules needs no new copy.
 
 ## Refresh the copies
 

@@ -1,0 +1,58 @@
+nodeflight-graph version=1
+
+schedule fast priority=3
+schedule odd priority=2
+schedule slow priority=1
+
+param gain type=float quantity="1" default=1.0
+
+block clock module=sch_sim {
+    at 0 0
+    arg schedule=fast frequency=1000
+}
+block clock_odd module=sch_sim {
+    at 0 200
+    arg schedule=odd frequency=3000
+}
+block divider module=sch_decim {
+    at 0 400
+    arg schedule_in=fast schedule_out=slow decimation_factor=4 out_frequency=250
+}
+block out_scaled module=sim_out {
+    at 400 100
+    arg schedule=fast name=scaled
+    input value from="scaled.out"
+}
+block out_u module=sim_out {
+    at 400 0
+    arg schedule=fast name=u
+    input value from="u.out"
+}
+block out_v module=sim_out {
+    at 400 200
+    arg schedule=odd name=v
+    input value from="v.out"
+}
+block out_w module=sim_out {
+    at 400 400
+    arg schedule=slow name=w
+    input value from="w.out"
+}
+block scaled module=mul_f {
+    at 300 100
+    arg schedule=fast
+    input in_1 from="u.out"
+    input in_2 param=gain
+}
+block u module=sim_in {
+    at 200 0
+    arg schedule=fast name=u
+}
+block v module=sim_in {
+    at 200 200
+    arg schedule=odd name=v
+}
+block w module=sim_in {
+    at 200 400
+    arg schedule=slow name=w
+}
