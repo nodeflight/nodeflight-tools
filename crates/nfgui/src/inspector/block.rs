@@ -28,7 +28,7 @@ use nf_diagram::{ItemId, Picture, PortId, WireId};
 use super::entry::{self, Outcome, Target};
 use super::form::{Form, Hints, Shape, description, fact, section};
 use super::values::{self, below};
-use super::{describe, stage, wire};
+use super::{describe, peripheral, stage, wire};
 
 /// Text of a list without a value.
 pub(super) const NONE: &str = "none";
@@ -172,6 +172,9 @@ fn argument(
         is_missing: present.is_none() && describe::is_required(kind),
     };
     let label = format!("Argument {name}");
+    if matches!(kind, ArgumentKind::Peripheral { .. }) && form.is_top_graph() {
+        return peripheral::argument(form, ui, block, name, hints);
+    }
     let tags = |picture: &Picture| match kind {
         ArgumentKind::Schedule { .. } => {
             let graph = picture.graph()?;
@@ -183,26 +186,20 @@ fn argument(
                     .collect(),
             )
         }
-        ArgumentKind::Peripheral { .. } => {
-            let choices = picture.project().tag_choices(block.name(), name);
-            Some(
-                choices
-                    .iter()
-                    .map(|choice| choice.peripheral.tag.clone())
-                    .collect(),
-            )
-        }
         ArgumentKind::Const(Constant::Bool { .. }) => {
             Some(vec!["false".to_owned(), "true".to_owned()])
         }
-        ArgumentKind::Const(_) | ArgumentKind::Text { .. } | ArgumentKind::Link { .. } => None,
+        // Only the top graph has hardware blocks.
+        ArgumentKind::Peripheral { .. }
+        | ArgumentKind::Const(_)
+        | ArgumentKind::Text { .. }
+        | ArgumentKind::Link { .. } => None,
     };
     // Whether there is a list does not need the list.
-    let is_list = match kind {
-        ArgumentKind::Schedule { .. } | ArgumentKind::Const(Constant::Bool { .. }) => true,
-        ArgumentKind::Peripheral { .. } => form.picture.project().project().hardware().is_some(),
-        _ => false,
-    };
+    let is_list = matches!(
+        kind,
+        ArgumentKind::Schedule { .. } | ArgumentKind::Const(Constant::Bool { .. })
+    );
     if !is_list {
         let target = Target::Argument {
             block: block.name().to_owned(),

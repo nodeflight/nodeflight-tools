@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
-use nf_app::{LeftWire, UnsetValue};
+use nf_app::{LeftWire, SlotChange, UnsetValue};
 use nf_core::model::HierarchicalName;
 use nf_diagram::{Copied, Edit, Pasted};
 
@@ -103,11 +103,21 @@ impl Toasts {
         self.push(lines.collect::<Vec<_>>().join("\n"), end);
     }
 
-    /// Names the values that params lose with an edit, if any.
-    pub fn edited(&mut self, edit: &Edit) {
-        if let Some(values) = unset(&edit.unset) {
-            self.push(format!("{}\n{values}", edit.label), End::Dismissed);
+    /// Names what params and slots lose with an edit, if anything. The message goes away
+    /// when each slot has another resource.
+    pub fn edited(&mut self, edit: &Edit, now: f64) {
+        let lines = unset(&edit.unset).into_iter();
+        let lines: Vec<String> = lines.chain(edit.slots.iter().map(slot)).collect();
+        if lines.is_empty() {
+            return;
         }
+        let is_lost = !edit.unset.is_empty() || edit.slots.iter().any(|slot| slot.to.is_none());
+        let end = if is_lost {
+            End::Dismissed
+        } else {
+            End::At(now + LIFETIME)
+        };
+        self.push(format!("{}\n{}", edit.label, lines.join("\n")), end);
     }
 
     fn push(&mut self, text: String, end: End) {
@@ -173,6 +183,20 @@ fn unset(values: &[UnsetValue]) -> Option<String> {
     let texts = texts.map(|v| format!("{} {} ({})", v.name, v.value, v.reason));
     let texts: Vec<String> = texts.collect();
     (!texts.is_empty()).then(|| format!("Values not set: {}", texts.join(", ")))
+}
+
+/// Returns the line about a slot whose resource the new instance does not accept.
+fn slot(change: &SlotChange) -> String {
+    let SlotChange {
+        peripheral,
+        slot,
+        from,
+        to,
+    } = change;
+    match to {
+        Some(to) => format!("Slot {slot} of {peripheral}: {to} in place of {from}"),
+        None => format!("Slot {slot} of {peripheral}: empty, {from} not accepted"),
+    }
 }
 
 /// Returns the lines about values that a paste does not set, with every name.

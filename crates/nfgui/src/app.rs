@@ -423,7 +423,7 @@ impl App {
                 edit,
             } => {
                 if self.edit(tab, &graph, at, &edit, now) {
-                    self.toasts.edited(&edit);
+                    self.toasts.edited(&edit, now);
                 }
             }
             Request::Act {
@@ -628,7 +628,7 @@ impl App {
                     });
                     self.follow_field(&mut change, before, others.chain(drawn));
                     if let Ok(edit) = &change.edit {
-                        self.toasts.edited(edit);
+                        self.toasts.edited(edit, now);
                     }
                     let after = version(&self.document);
                     let shown = self.document.as_ref().and_then(Document::shown);

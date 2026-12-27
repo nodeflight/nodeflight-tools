@@ -19,9 +19,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, Button, ComboBox, Event, Key as Press, Label, Layout, Response, RichText, Role,
-    Sense, Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText,
-    accesskit, vec2,
+    Align, Align2, Button, ComboBox, Event, Id, Key as Press, Label, Layout, PopupCloseBehavior,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui,
+    WidgetInfo, WidgetText, accesskit, vec2,
 };
 use nf_core::compile::Computed;
 use nf_diagram::Picture;
@@ -33,6 +33,8 @@ use crate::tabs::TabId;
 
 /// Width of the names beside the fields.
 const CAPTION: f32 = 92.0;
+/// Height of an open list, for some more lines than one without a filter has.
+const LIST: f32 = 320.0;
 
 /// Panel while it is drawn.
 pub(super) struct Form<'a> {
@@ -62,6 +64,15 @@ pub(super) struct Hints<'a> {
     pub(super) is_missing: bool,
 }
 
+/// Line of a list.
+pub(super) struct Entry<T> {
+    pub(super) text: String,
+    /// Shown behind the text.
+    pub(super) note: String,
+    /// `None` for one that is not available, for the reason in the note.
+    pub(super) value: Option<T>,
+}
+
 /// Form of a text field.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shape {
@@ -71,6 +82,11 @@ pub(super) enum Shape {
 }
 
 impl Form<'_> {
+    /// Returns whether the picture shows the top graph.
+    pub(super) fn is_top_graph(&self) -> bool {
+        self.picture.path() == self.picture.project().project().top().path()
+    }
+
     fn key(&self, name: &str) -> Key {
         Key {
             tab: self.tab,
@@ -226,7 +242,30 @@ impl Form<'_> {
         options: impl FnOnce(&Picture) -> Vec<(String, T)>,
         edit: impl FnOnce(&Picture, T) -> Outcome,
     ) {
+        let entries = |picture: &Picture| {
+            let entry = |(text, value)| Entry {
+                text,
+                note: String::new(),
+                value: Some(value),
+            };
+            options(picture).into_iter().map(entry).collect()
+        };
+        self.list(ui, name, present, hints, entries, edit);
+    }
+
+    /// Shows a list as [`choice`](Self::choice) does, whose entries can be unavailable. A
+    /// long one has a field that filters it.
+    pub(super) fn list<T>(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        present: &str,
+        hints: Hints<'_>,
+        options: impl FnOnce(&Picture) -> Vec<Entry<T>>,
+        edit: impl FnOnce(&Picture, T) -> Outcome,
+    ) {
         let key = self.key(name);
+        let filter = ui.scope_id().with((&key, "filter"));
         row(ui, &hints, |ui| {
             if !self.is_editable {
                 return fixed(ui, name, present);
@@ -234,14 +273,18 @@ impl Form<'_> {
             let list = ComboBox::from_id_salt(&key)
                 .selected_text(present)
                 .width(ui.available_width())
+                .height(LIST)
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                 .truncate();
             let shown = list.show_ui(ui, |ui| {
                 let picture = self.hold(&key);
+                let entries = filtered(ui, filter, name, options(&picture));
                 let mut chosen = None;
-                for (text, value) in options(&picture) {
-                    let is_present = text == present;
-                    if ui.selectable_label(is_present, &text).clicked() && !is_present {
-                        chosen = Some(value);
+                for entry in entries {
+                    let is_present = entry.text == present;
+                    if line(ui, &entry, is_present).clicked() {
+                        ui.close();
+                        chosen = entry.value.filter(|_| !is_present);
                     }
                 }
                 chosen.map(|value| (picture, value))
@@ -256,7 +299,10 @@ impl Form<'_> {
                     self.send(key.clone(), outcome);
                 }
                 Some(None) => {}
-                None => self.release(&key),
+                None => {
+                    ui.data_mut(|data| data.remove::<String>(filter));
+                    self.release(&key);
+                }
             }
             shown.response
         });
@@ -342,6 +388,57 @@ impl Form<'_> {
             ui.add(Label::new(text).wrap());
         }
     }
+}
+
+/// Shows a filter above a long list, and returns the entries that match it.
+fn filtered<T>(ui: &mut Ui, id: Id, name: &str, entries: Vec<Entry<T>>) -> Vec<Entry<T>> {
+    /// Entries that are on the window at once.
+    const SHORT: usize = 10;
+    if entries.len() <= SHORT {
+        return entries;
+    }
+    let stored = ui.data(|data| data.get_temp::<String>(id));
+    let is_new = stored.is_none();
+    let mut text = stored.unwrap_or_default();
+    let field = TextEdit::singleline(&mut text).hint_text("Filter");
+    let response = ui.add(field.desired_width(f32::INFINITY));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(format!("Filter of {name}"));
+    });
+    if is_new {
+        response.request_focus();
+    }
+    let words = text.to_lowercase();
+    ui.data_mut(|data| data.insert_temp(id, text));
+    let is_match = |entry: &Entry<T>| {
+        let line = format!("{} {}", entry.text, entry.note).to_lowercase();
+        words.split_whitespace().all(|word| line.contains(word))
+    };
+    let entries: Vec<_> = entries.into_iter().filter(is_match).collect();
+    if entries.is_empty() {
+        ui.weak("No match");
+    }
+    entries
+}
+
+/// Shows a line of a list, dimmed when it is not available.
+fn line<T>(ui: &mut Ui, entry: &Entry<T>, is_present: bool) -> Response {
+    let is_available = entry.value.is_some();
+    let mut button = Button::selectable(is_present, &entry.text).wrap_mode(TextWrapMode::Extend);
+    if !entry.note.is_empty() {
+        let note = RichText::new(&entry.note).small();
+        // An unavailable line is dimmed as a whole already, and its reason has to be read.
+        button = button.right_text(if is_available { note.weak() } else { note });
+    }
+    let response = ui.add_enabled(is_available, button);
+    response
+        .widget_info(|| WidgetInfo::selected(Role::Button, is_available, is_present, &entry.text));
+    if !entry.note.is_empty() {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(entry.note.as_str());
+        });
+    }
+    response
 }
 
 /// Shows a caption with a control, and the details under them.

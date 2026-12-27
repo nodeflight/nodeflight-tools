@@ -67,7 +67,7 @@ pub(super) enum ParamPart {
     Doc,
 }
 
-fn name(text: &str) -> Result<Name, String> {
+pub(super) fn name(text: &str) -> Result<Name, String> {
     Name::new(text).ok_or_else(|| format!("[edit error]: Invalid name {}", Shown(text)))
 }
 

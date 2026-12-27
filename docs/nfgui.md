@@ -2,8 +2,8 @@
 
 Graphical editor for the graphs of a NodeFlight project. It shows graphs as
 [`nfutil render`](nfutil.md) draws them, and edits their wires, blocks, ports,
-notes, schedules and params, and the stages of the netlist. Every change is a batch of [edit commands](commands.md),
-and one step of the undo history.
+notes, schedules and params, the stages of the netlist, and the pins of hardware blocks.
+Every change is a batch of [edit commands](commands.md), and one step of the undo history.
 
 ```sh
 nfgui [project.nfproj]
@@ -230,6 +230,41 @@ The panel is read-only while the files have errors. While another graph than the
 open, only `Add stage` is not available. Errors in the stages, such as a wrong name, leave
 the project editable.
 
+### Pins
+
+A hardware block is a block of the top graph with an argument for a peripheral. The
+[hardware file](formats/nfhw.md) says which instance of the chip the peripheral is, and
+which pins and DMA streams it has. The inspector shows these fields below the argument:
+
+| Field | Choices |
+| - | - |
+| The argument | Peripherals of the hardware file and of the board that the module accepts, by their tag |
+| `instance` | Instances of the chip that the module accepts, with their pins |
+| A field for each slot | Pins or DMA streams that the instance accepts, and `none` where the slot can be empty |
+
+- What is free comes first. What another peripheral in use has is dimmed, with the tag and
+  the block of the user. This covers the peripherals of the device itself, such as those of
+  the SD card. A list with more than 10 lines has a filter, which finds the pins of an
+  instance as well.
+- With `none` as the argument, the choice of an instance makes a new peripheral with the name
+  of the block, and gives it to the block in the same step. A block with several peripherals
+  has the name of the argument in it: `motion_cs`.
+- A new instance keeps the pins that it accepts. Of the other slots, one that needs a
+  resource gets it when there is only one, such as the pin of a `gpio` instance. The rest
+  are empty, and a message names what they had. It stays until it is dismissed when a slot is
+  empty now.
+- A peripheral of the board has no node in the hardware file. A change of its instance or its
+  slots adds one with the same tag, which replaces the one of the board.
+- The compiler accepts one instance under two tags. The firmware does not, so the list has
+  such an instance dimmed.
+- A peripheral that a block no longer names stays in the hardware file. A resource of an
+  unused peripheral can be chosen.
+- Without a hardware file, the argument has the peripherals of the board only, and the other
+  fields are not available.
+
+The editor does not know every limit of the chip. Two channels of a timer share its
+frequency, and two pins with the same number on different ports share an external interrupt.
+
 ## Inspector
 
 | Selection | Content |
@@ -241,10 +276,9 @@ the project editable.
 | Several items | Their number, the arguments that have the same value in all blocks, and the stage of the blocks |
 
 A field shows the type, the unit and the range of its value, and the description under
-the pointer. The choice for a schedule has the schedules of the graph, and the choice
-for a peripheral those of the hardware file and of the board that the module accepts.
-Without a hardware file, a peripheral is a text. A marked field misses a value that the
-compiler needs. An empty argument is left out of the file.
+the pointer. The choice for a schedule has the schedules of the graph. The choice for a
+peripheral is part of its [pins](#pins). A marked field misses a value that the compiler
+needs. An empty argument is left out of the file.
 
 The choice of an input has its present wire, the params that fit, and `none`. A param
 takes the place of the wire. A new wire is drawn in the graph. An input of the type

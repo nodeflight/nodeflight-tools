@@ -27,6 +27,7 @@ mod describe;
 mod entry;
 mod form;
 mod graph;
+mod peripheral;
 mod stage;
 mod values;
 mod wire;

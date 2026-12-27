@@ -77,6 +77,7 @@ fn edit(label: String, command: Command, revisions: Revisions) -> Edit {
         revisions,
         select: Vec::new(),
         unset: Vec::new(),
+        slots: Vec::new(),
     }
 }
 

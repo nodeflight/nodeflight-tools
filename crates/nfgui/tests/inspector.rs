@@ -228,7 +228,7 @@ fn a_peripheral_is_chosen_from_the_hardware_file() {
     editor.push("Argument port");
     assert!(editor.has("ser") && !editor.has("pin"));
     drop(editor);
-    // Without a hardware file, the tag is a text.
+    // Without a hardware file, there is no peripheral to choose.
     let mut files = files();
     let project = files.get_mut(flat::NAME).expect("file exists");
     let text = String::from_utf8(project.clone()).expect("file is UTF-8");
@@ -236,9 +236,9 @@ fn a_peripheral_is_chosen_from_the_hardware_file() {
     let place = Place::with(&files);
     let mut editor = open(&place);
     editor.select("port");
-    editor.enter("Argument port", "other");
-    editor.save();
-    assert!(place.read(TOP).contains("arg port=other"));
+    assert_eq!(editor.value("Argument port"), "ser");
+    assert!(editor.has("Not available: project without hardware file"));
+    assert!(!editor.has("Instance of port"));
 }
 
 #[test]

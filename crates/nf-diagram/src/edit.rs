@@ -27,7 +27,9 @@ use egui_flowgraph::geom::{
     self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
 };
 use nf_app::command::{Command, NewBlockKind, Setting};
-use nf_app::{Copying, GraphCopy, Part, Revisions, Snapshot, UnsetValue};
+use nf_app::{
+    Copying, GraphCopy, Part, PeripheralEdit, Revisions, SlotChange, Snapshot, UnsetValue,
+};
 use nf_core::Shown;
 use nf_core::model::{self, HierarchicalName, Name, Orientation, Side, Size, WireReference};
 
@@ -50,6 +52,8 @@ pub struct Edit {
     pub select: Vec<ItemId>,
     /// Values that params lose with the edit or do not get, for a message.
     pub unset: Vec<UnsetValue>,
+    /// Resources that slots of peripherals lose with the edit, for a message.
+    pub slots: Vec<SlotChange>,
 }
 
 /// Reason why an action has no commands.
@@ -199,6 +203,17 @@ impl Picture {
         edit
     }
 
+    /// Returns the edit of a peripheral; `None` when it changes nothing.
+    pub fn edit_peripheral(&self, label: String, change: PeripheralEdit) -> Option<Edit> {
+        if change.commands.is_empty() {
+            return None;
+        }
+        let mut edit = Writer(self).edit(label, change.commands);
+        edit.revisions.extend(change.revisions);
+        edit.slots = change.changes;
+        Some(edit)
+    }
+
     /// Adds an inport at a free place, with a free name.
     pub fn add_inport(&self) -> Option<Edit> {
         Writer(self).add_inport()
@@ -316,6 +331,7 @@ pub(crate) fn new_graph(project: &Snapshot, name: Name) -> Edit {
         revisions: project.own_revisions(),
         select: Vec::new(),
         unset: Vec::new(),
+        slots: Vec::new(),
     }
 }
 
@@ -379,6 +395,7 @@ impl Addition {
             commands: vec![Command::AddBlock(block)],
             revisions: self.revisions.clone(),
             unset: Vec::new(),
+            slots: Vec::new(),
         };
         Ok((edit, rect))
     }
@@ -422,6 +439,7 @@ impl Writer<'_> {
             revisions: self.0.revisions().clone(),
             select: Vec::new(),
             unset: Vec::new(),
+            slots: Vec::new(),
         }
     }
 
@@ -609,6 +627,7 @@ impl Writer<'_> {
             revisions: paste.revisions,
             select: items,
             unset: paste.unset,
+            slots: Vec::new(),
         };
         Ok((edit, pasted))
     }
