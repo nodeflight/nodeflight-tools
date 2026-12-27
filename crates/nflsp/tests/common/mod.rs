@@ -123,6 +123,16 @@ pub fn nested() -> Memory {
     memory
 }
 
+/// Returns a workspace in `/w` with the project `loop-sim`, its scenarios and
+/// the catalog of the native firmware.
+pub fn scenarios() -> Memory {
+    let mut memory = Memory::new();
+    add(&mut memory, "/w", tree("examples/loop-sim"));
+    add(&mut memory, "/w/lib/nf-wave", tree("examples/nf-wave"));
+    add(&mut memory, "/w/catalog", tree("sim/catalog"));
+    memory
+}
+
 /// Returns the library `wave` as a submodule of a repository in `/w`, and the
 /// project `bench-lib`, which uses it, in `/w/projects/a`.
 pub fn submodule() -> Memory {

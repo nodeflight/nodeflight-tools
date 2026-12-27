@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use common::core::{Random, mutate};
-use common::{add, example, firmware, flat, nested, text, tree};
+use common::{add, example, firmware, flat, nested, scenarios, text, tree};
 use nf_core::Span;
 use nflsp::language::snapshot::{Settings, Snapshot};
 use nflsp::language::storage::Memory;
@@ -192,6 +192,35 @@ fn nested_graphs_survive_changes() {
         "ai default=read { lock \"a.nfvars\" sha256=\"0\"; }\n",
     ];
     run(&nested(), "/w", &paths, &pieces, 40, 6);
+}
+
+#[test]
+fn scenarios_survive_changes() {
+    let paths = [
+        "/w/scenarios/loop.nfscen",
+        "/w/scenarios/loop.nfscen",
+        "/w/scenarios/loop.nfgraph",
+        "/w/step.nfscen",
+        "/w/pi.nfgraph",
+    ];
+    let pieces = [
+        "{",
+        "}",
+        "\"",
+        "\n",
+        ".",
+        "/",
+        "cut ctrl\n",
+        "test pi\n",
+        "test \"wave/lowpass1\"\n",
+        "stimulus \"ctrl.u\" {\n",
+        "record \"ctrl/sum.out\"\n",
+        "param \"ctrl/kp\" 1\n",
+        "sine frequency=1",
+        "graph=loop_test",
+        "project \"loop.nfscen\"\n",
+    ];
+    run(&scenarios(), "/w", &paths, &pieces, 8, 5);
 }
 
 #[test]

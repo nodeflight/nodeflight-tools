@@ -46,6 +46,14 @@ pub struct ProjectView {
     locked: BTreeSet<String>,
 }
 
+/// Scenario with its project as the scenario runs it.
+#[derive(Debug, Clone)]
+pub struct ScenarioView {
+    /// Path of the `.nfscen` file.
+    pub path: String,
+    pub project: Arc<ProjectView>,
+}
+
 /// Paths of a library of a project, absolute.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibraryView {
@@ -155,6 +163,48 @@ impl ProjectView {
         Self { directory, ..view }
     }
 
+    /// Reads the project of a scenario as the scenario runs it: with the graph
+    /// of the test as top graph, and with its catalog and its graphs. `None`
+    /// for a file that names no project.
+    pub fn of_scenario(snapshot: &Snapshot, path: &str) -> Option<Self> {
+        let directory = path::parent(path).unwrap_or("/");
+        let document = snapshot.document(path).ok()?;
+        let nodes = document.nodes();
+        let named = |name: &str| {
+            let mut nodes = nodes.iter();
+            nodes.find(|node| node.name().value.as_str() == name)
+        };
+        let file = |name| Some(path::join(directory, &first_text(named(name)?)?));
+        let mut view = Self::clone(&*snapshot.view(&file("project")?));
+        view.catalog = file("catalog");
+        view.graphs.extend(graphs(nodes, directory));
+        if let Some(test) = named("test") {
+            let graph = first_text(test).and_then(|name| view.listed(&name).cloned());
+            view.top = graph;
+        }
+        Some(view)
+    }
+
+    /// Returns every graph that the project can name beside the top graph, with
+    /// its reference and its path.
+    pub fn all_graphs(&self) -> impl Iterator<Item = (String, &String)> {
+        let own = self.graphs.iter();
+        let own = own.map(|(name, path)| (name.clone(), path));
+        let libraries = self.libraries.iter().flat_map(|(library, content)| {
+            let graphs = content.graphs.iter();
+            graphs.map(move |(graph, path)| (format!("{library}/{graph}"), path))
+        });
+        own.chain(libraries)
+    }
+
+    /// Returns the path of a graph that the project can name.
+    fn listed(&self, reference: &str) -> Option<&String> {
+        match reference.split_once('/') {
+            Some((library, graph)) => self.libraries.get(library)?.graphs.get(graph),
+            None => self.graphs.get(reference),
+        }
+    }
+
     /// Returns the files that belong to the project itself.
     pub fn own_files(&self) -> impl Iterator<Item = &String> {
         let single = [Some(&self.path), self.top.as_ref(), self.hardware.as_ref()];
@@ -190,11 +240,10 @@ impl ProjectView {
     }
 
     fn graph(&self, from: &str, reference: &str) -> Option<&String> {
-        if let Some((library, graph)) = reference.split_once('/') {
-            return self.libraries.get(library)?.graphs.get(graph);
+        match self.library_of(from) {
+            Some(library) if !reference.contains('/') => library.graphs.get(reference),
+            _ => self.listed(reference),
         }
-        let graphs = self.library_of(from).map(|library| &library.graphs);
-        graphs.unwrap_or(&self.graphs).get(reference)
     }
 
     /// Returns whether an `ai` node of the project locks the content of a file.

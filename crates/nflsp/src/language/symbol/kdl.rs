@@ -84,7 +84,8 @@ fn names(
                     names.first(node, Role::Reference, Symbol::Target);
                 }
             }
-            Format::Graph | Format::Manifest | Format::Catalog | Format::Scenario => {}
+            Format::Scenario => names.scenario(node),
+            Format::Graph | Format::Manifest | Format::Catalog => {}
         }
     }
     if format == Format::Graph {
@@ -155,6 +156,9 @@ pub struct Followed {
     /// Instance after which the way ends, since its reference names no graph,
     /// with the reference.
     pub unresolved: Option<(String, String)>,
+    /// Path of the graph that has the last part; `None` when the way ends
+    /// before it.
+    graph: Option<String>,
 }
 
 /// Follows the hierarchical names of params.
@@ -174,10 +178,17 @@ impl<'d> Instances<'d> {
         }
     }
 
+    /// Follows the name of a param.
     pub fn follow(&mut self, name: &str) -> Followed {
+        self.follow_to(name, LocalKind::Param)
+    }
+
+    /// Follows a name whose last part is of the kind `last`.
+    fn follow_to(&mut self, name: &str, last: LocalKind) -> Followed {
         let mut followed = Followed {
             symbols: Vec::new(),
             unresolved: None,
+            graph: None,
         };
         let project = self.scope.and_then(Scope::project);
         let Some(mut graph) = project.and_then(|project| project.top.clone()) else {
@@ -185,20 +196,13 @@ impl<'d> Instances<'d> {
         };
         let mut parts = name.split('/').peekable();
         while let Some(part) = parts.next() {
-            let kind = match parts.peek() {
-                Some(_) => LocalKind::Block,
-                None => LocalKind::Param,
-            };
-            followed.symbols.push(local(&graph, kind, part));
-            if kind == LocalKind::Param {
+            if parts.peek().is_none() {
+                followed.symbols.push(local(&graph, last, part));
+                followed.graph = Some(graph);
                 break;
             }
-            let (snapshot, scope) = (self.snapshot, self.scope);
-            let types = self.types.entry(graph).or_insert_with_key(|graph| {
-                let document = snapshot.document(graph);
-                document.map_or_else(|_| BTreeMap::new(), |d| block_types(&d, scope))
-            });
-            match types.get(part) {
+            followed.symbols.push(local(&graph, LocalKind::Block, part));
+            match self.types(&graph).get(part) {
                 Some(BlockType::Graph {
                     path: Some(inner), ..
                 }) => graph = inner.clone(),
@@ -213,6 +217,15 @@ impl<'d> Instances<'d> {
             }
         }
         followed
+    }
+
+    /// Returns the blocks of a graph file.
+    fn types(&mut self, graph: &str) -> &BTreeMap<String, BlockType> {
+        let (snapshot, scope) = (self.snapshot, self.scope);
+        self.types.entry(graph.to_owned()).or_insert_with(|| {
+            let document = snapshot.document(graph);
+            document.map_or_else(|_| BTreeMap::new(), |d| block_types(&d, scope))
+        })
     }
 }
 
@@ -379,12 +392,106 @@ impl Names<'_> {
             return;
         };
         let symbols = self.instances.follow(&text).symbols;
-        let mut start = place.start;
-        for (part, symbol) in text.split('/').zip(symbols) {
+        self.parts(&text, place.start, symbols);
+    }
+
+    /// Adds the symbols of the parts of a hierarchical name that starts at an
+    /// offset.
+    fn parts(&mut self, name: &str, mut start: usize, symbols: Vec<Symbol>) {
+        for (part, symbol) in name.split('/').zip(symbols) {
             let place = span(start, start + part.len());
             start = place.end + 1;
             self.found.add(place, symbol, Role::Reference);
         }
+    }
+
+    fn scenario(&mut self, node: &Node) {
+        let directory = path::parent(self.document.path()).unwrap_or("/").to_owned();
+        let kind = node.name().value.as_str();
+        match kind {
+            "project" => self.file(node.args().next(), &directory),
+            "graph" => self.graph_entry(node, &directory),
+            _ => {}
+        }
+        // The top graph of the view is the one that the scenario runs.
+        let Some(top) = self.project_view().and_then(|project| project.top.clone()) else {
+            return;
+        };
+        match kind {
+            "test" => self.first(node, Role::Reference, |_| Symbol::File(top.clone())),
+            "schedule" => self.first(node, Role::Reference, |name| {
+                local(&top, LocalKind::Schedule, &name)
+            }),
+            "cut" => {
+                for block in node.args() {
+                    self.text(block, Role::Reference, |name| {
+                        local(&top, LocalKind::Block, &name)
+                    });
+                }
+            }
+            "param" => self.variables(node),
+            "stimulus" | "record" | "check" => {
+                for signal in node.args() {
+                    self.signal(signal, &top, kind == "stimulus");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Adds the names of a signal of the graph `top`, `<port>` or
+    /// `<block>.<output>` with the hierarchical name of a block.
+    fn signal(&mut self, value: &Spanned<Value>, top: &str, is_input: bool) {
+        let Some((text, place)) = self.document.string(value) else {
+            return;
+        };
+        let Some((block, output)) = text.split_once('.') else {
+            if let Some((symbol, role)) = self.port(top, &text, is_input) {
+                self.found.add(place, symbol, role);
+            }
+            return;
+        };
+        let followed = self.instances.follow_to(block, LocalKind::Block);
+        self.parts(block, place.start, followed.symbols);
+        let Some(graph) = followed.graph else { return };
+        let name = block.rsplit('/').next().unwrap_or(block);
+        let own = self.instances.types(&graph).get(name);
+        if let Some(symbol) = own.and_then(|own| own.output(output)) {
+            let start = place.start + block.len() + 1;
+            self.found
+                .add(span(start, place.end), symbol, Role::Reference);
+        }
+    }
+
+    /// Returns the port of a graph with a name, else the block of the
+    /// simulation that has the name as its argument.
+    fn port(&self, graph: &str, name: &str, is_input: bool) -> Option<(Symbol, Role)> {
+        let document = self.instances.snapshot.document(graph).ok()?;
+        let has = |kind: &str| {
+            let mut nodes = document.nodes().iter();
+            nodes.any(|node| {
+                node.name().value.as_str() == kind && first_text(node).as_deref() == Some(name)
+            })
+        };
+        if !is_input && has("outport") {
+            return Some((local(graph, LocalKind::Outport, name), Role::Reference));
+        }
+        if has("inport") {
+            return Some((local(graph, LocalKind::Inport, name), Role::Reference));
+        }
+        let mut blocks = document.nodes().iter().filter(|node| {
+            node.name().value.as_str() == "block"
+                && text_of(node, "module").as_deref() == Some("sim_in")
+        });
+        let block = blocks.find(|node| {
+            let mut lists = node.children().iter();
+            lists.any(|list| {
+                list.name().value.as_str() == "arg"
+                    && text_of(list, "name").as_deref() == Some(name)
+            })
+        })?;
+        let symbol = local(graph, LocalKind::Block, &first_text(block)?);
+        Some((symbol, Role::Value))
     }
 
     fn quantity(&mut self, node: &Node) {

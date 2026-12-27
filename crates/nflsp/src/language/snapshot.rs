@@ -20,16 +20,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use nf_core::catalog::{INDEX_FILE, Listing};
+use nf_core::diagnostic::Diagnostic;
 use nf_core::format::{FileKind, Format};
 use nf_core::netlist::{Files, ReadError};
 
-use super::analysis::Analysis;
+use super::analysis::{Analysis, scenario_diagnostics};
 use super::catalog::{CatalogSet, CatalogSource};
 use super::document::Document;
 use super::load::{LoadKey, LoadView};
 use super::memo::{Memo, lock};
 use super::path;
-use super::project::{LibraryView, ProjectView, Scope};
+use super::project::{LibraryView, ProjectView, ScenarioView, Scope};
 use super::scan::Scan;
 use super::storage::{EntryKind, Storage};
 use super::symbol::Occurrence;
@@ -63,6 +64,9 @@ pub struct Snapshot {
     roots: Memo<String, Option<String>>,
     views: Memo<String, Arc<ProjectView>>,
     covering: Memo<String, Arc<Vec<Arc<ProjectView>>>>,
+    /// Projects as the scenarios of a file run them, by path of the file.
+    scenarios: Memo<String, Arc<Vec<ScenarioView>>>,
+    scenario_findings: Memo<String, Arc<Vec<Diagnostic>>>,
     analyses: Memo<String, Arc<Analysis>>,
     sources: Memo<String, Option<CatalogSource>>,
     catalogs: Memo<CatalogSource, Arc<CatalogSet>>,
@@ -113,6 +117,8 @@ impl Snapshot {
             roots: Memo::default(),
             views: Memo::default(),
             covering: Memo::default(),
+            scenarios: Memo::default(),
+            scenario_findings: Memo::default(),
             analyses: Memo::default(),
             sources: Memo::default(),
             catalogs: Memo::default(),
@@ -306,6 +312,44 @@ impl Snapshot {
         })
     }
 
+    /// Returns the scenario at `path`, or for a graph file the scenarios of the
+    /// repository or workspace folder that list it, each with its project as the
+    /// scenario runs it.
+    pub fn scenarios_of(&self, path: &str) -> Arc<Vec<ScenarioView>> {
+        self.scenarios.get(&path.to_owned(), || {
+            let is_scenario =
+                |path: &str| FileKind::of_path(path) == Some(FileKind::Kdl(Format::Scenario));
+            let read = |path: &str| {
+                let project = ProjectView::of_scenario(self, path)?;
+                Some(ScenarioView {
+                    path: path.to_owned(),
+                    project: Arc::new(project),
+                })
+            };
+            if is_scenario(path) {
+                return Arc::new(read(path).into_iter().collect());
+            }
+            if FileKind::of_path(path) != Some(FileKind::Kdl(Format::Graph)) {
+                return Arc::default();
+            }
+            let files = self.neighbours(path).into_iter();
+            let scenarios = files.filter(|file| {
+                let document = is_scenario(file)
+                    .then(|| self.document(file).ok())
+                    .flatten();
+                document.is_some_and(|document| lists_graph(&document, path))
+            });
+            Arc::new(scenarios.filter_map(|file| read(&file)).collect())
+        })
+    }
+
+    /// Returns the diagnostics of the scenario at `path`, with absolute paths.
+    pub fn scenario_diagnostics(&self, path: &str) -> Arc<Vec<Diagnostic>> {
+        self.scenario_findings.get(&path.to_owned(), || {
+            Arc::new(scenario_diagnostics(self, path))
+        })
+    }
+
     /// Returns the directories beside the repository of `path` that can hold a
     /// project with a file there: the workspace folders, the repositories
     /// around `path`, of which it can be a submodule, and those of the open
@@ -322,11 +366,17 @@ impl Snapshot {
     }
 
     /// Returns what gives the names in a file their meaning: the projects that
-    /// contain it, the nearest one first, else the library that lists it.
+    /// contain it, the nearest one first, else those of its scenarios, else the
+    /// library that lists it.
     pub fn scopes_of(&self, path: &str) -> Vec<Scope> {
         let projects = self.projects_of(path);
         if !projects.is_empty() {
             return projects.iter().cloned().map(Scope::Project).collect();
+        }
+        let scenarios = self.scenarios_of(path);
+        if !scenarios.is_empty() {
+            let views = scenarios.iter().map(|view| Arc::clone(&view.project));
+            return views.map(Scope::Project).collect();
         }
         let folder = self.folder(path).unwrap_or("/").to_owned();
         let directories =
@@ -405,6 +455,17 @@ impl Snapshot {
         let names = self.list(directory).unwrap_or_default();
         names.iter().any(|name| name == INDEX_FILE)
     }
+}
+
+/// Returns whether a scenario lists the graph file `graph`.
+fn lists_graph(scenario: &Document, graph: &str) -> bool {
+    let directory = path::parent(scenario.path()).unwrap_or("/");
+    let mut nodes = scenario.nodes().iter();
+    nodes.any(|node| {
+        let path = node.args().nth(1).and_then(|path| path.value.as_text());
+        node.name().value.as_str() == "graph"
+            && path.is_some_and(|path| path::join(directory, &path) == graph)
+    })
 }
 
 /// Files below a directory, with the text that the editor has.

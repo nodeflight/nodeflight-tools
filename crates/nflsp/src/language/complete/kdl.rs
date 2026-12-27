@@ -146,7 +146,13 @@ impl Context<'_> {
             descriptions::nodes(self.format, &parents, &types())
         } else {
             let has = |key: &str| node.property(key).is_some();
-            let takes = |name| vocabulary::takes_child(self.format, &parents, name, has);
+            // Of some children, a node has only one.
+            let one_of = vocabulary::alternatives(self.format, &parents);
+            let is_chosen = one_of.iter().any(|name| node.has_child(name));
+            let takes = |name| {
+                vocabulary::takes_child(self.format, &parents, name, has)
+                    && !(is_chosen && one_of.contains(&name))
+            };
             let entries = vocabulary::nodes(self.format, &parents).into_iter();
             entries
                 .filter(|entry| takes(entry.name))
@@ -304,10 +310,11 @@ impl Context<'_> {
                 }
             }
             (Format::Hardware, [], "peripheral") if index == 0 => self.unassigned(found),
-            (Format::Variables, [], "value") => self.variable(index, found),
-            (Format::Project, ["output", "stage"], "include") => {
-                let top = self.project().and_then(|project| project.top.clone());
-                let top = top.and_then(|path| self.snapshot.document(&path).ok());
+            (Format::Variables, [], "value") | (Format::Scenario, [], "param") => {
+                self.variable(index, found);
+            }
+            (Format::Project, ["output", "stage"], "include") | (Format::Scenario, [], "cut") => {
+                let top = self.top();
                 for (block, _) in top.iter().flat_map(|top| block_types(top, None)) {
                     if !node.arguments.contains(&block) {
                         found.add(Form::Bare, CompletionKind::Name, &block, "block");
@@ -315,7 +322,7 @@ impl Context<'_> {
                 }
             }
             (Format::Project, [], "top") if index == 0 => self.files(Format::Graph, found),
-            (Format::Project | Format::Library, [], "graph") if index == 1 => {
+            (Format::Project | Format::Library | Format::Scenario, [], "graph") if index == 1 => {
                 self.files(Format::Graph, found);
             }
             (Format::Project, [], "hardware") if index == 0 => self.files(Format::Hardware, found),
@@ -332,6 +339,27 @@ impl Context<'_> {
                     found.add(Form::Quoted, CompletionKind::File, &file, "file");
                 }
             }
+            (Format::Scenario, [], "project") if index == 0 => {
+                self.files(Format::Project, found);
+            }
+            (Format::Scenario, [], "test") if index == 0 => {
+                let project = self.project().into_iter();
+                for (name, file) in project.flat_map(ProjectView::all_graphs) {
+                    let detail = path::name(file);
+                    found.add(Form::Quoted, CompletionKind::File, &name, detail);
+                }
+            }
+            (Format::Scenario, [], "schedule") if index == 0 => {
+                if let Some(top) = self.top() {
+                    for name in names(&top, Item::Schedule) {
+                        found.add(Form::Bare, CompletionKind::Name, &name, "schedule");
+                    }
+                }
+            }
+            (Format::Scenario, [], "stimulus" | "check") if index == 0 => {
+                self.signals(name == "stimulus", found);
+            }
+            (Format::Scenario, [], "record") => self.signals(false, found),
             (Format::Board, [], "target") if index == 0 => {
                 for target in self.targets() {
                     found.add(Form::Quoted, CompletionKind::Hardware, &target, "target");
@@ -690,13 +718,56 @@ impl Context<'_> {
         false
     }
 
+    /// Returns the top graph of the project, or the graph that a scenario runs.
+    fn top(&self) -> Option<Arc<Document>> {
+        let top = self.project()?.top.as_ref()?;
+        self.snapshot.document(top).ok()
+    }
+
+    /// Suggests the signals of the graph that a scenario runs: the inputs, or
+    /// the outports and the outputs of its blocks.
+    fn signals(&self, is_input: bool, found: &mut Suggestions) {
+        let Some(top) = self.top() else { return };
+        if !is_input {
+            for name in names(&top, Item::Outport) {
+                found.add(Form::Quoted, CompletionKind::Output, &name, "outport");
+            }
+            self.outputs(&top, |_| true, found);
+            return;
+        }
+        for name in names(&top, Item::Inport) {
+            found.add(Form::Quoted, CompletionKind::Name, &name, "inport");
+        }
+        let blocks = top.nodes().iter();
+        let blocks = blocks.filter(|node| text_of(node, "module").as_deref() == Some("sim_in"));
+        for name in blocks
+            .flat_map(Node::children)
+            .filter_map(|child| text_of(child, "name"))
+        {
+            found.add(Form::Quoted, CompletionKind::Name, &name, "sim_in");
+        }
+        let nodes = self.document.nodes().iter();
+        let cut = nodes.filter(|node| node.name().value.as_str() == "cut");
+        let cut = cut.flat_map(Node::args);
+        let cut: BTreeSet<String> = cut
+            .filter_map(|name| Some(name.value.as_text()?.into_owned()))
+            .collect();
+        self.outputs(&top, |block| cut.contains(block), found);
+    }
+
     /// Suggests what a wire can start from.
     fn sources(&self, found: &mut Suggestions) {
-        let units = self.known().and_then(|catalog| catalog.units());
         for name in names(self.document, Item::Inport) {
             found.add(Form::Quoted, CompletionKind::Name, &name, "inport");
         }
-        for (block, kind) in block_types(self.document, self.scope.as_ref()) {
+        self.outputs(self.document, |_| true, found);
+    }
+
+    /// Suggests the outputs of the blocks of a graph file that `accepts` takes.
+    fn outputs(&self, graph: &Document, accepts: impl Fn(&str) -> bool, found: &mut Suggestions) {
+        let units = self.known().and_then(|catalog| catalog.units());
+        let blocks = block_types(graph, self.scope.as_ref()).into_iter();
+        for (block, kind) in blocks.filter(|(block, _)| accepts(block)) {
             match kind {
                 BlockType::Module(module) => {
                     let module = self.catalog.as_ref().and_then(|c| c.module(&module));

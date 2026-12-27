@@ -82,7 +82,16 @@ fn collect(snapshot: &Snapshot, document: &Document, found: &mut BTreeSet<Diagno
                 let analysis = snapshot.analysis(&project.path);
                 found.extend(analysis.diagnostics().iter().cloned());
             }
+            for scenario in snapshot.scenarios_of(path).iter() {
+                found.extend(
+                    snapshot
+                        .scenario_diagnostics(&scenario.path)
+                        .iter()
+                        .cloned(),
+                );
+            }
         }
+        Format::Scenario => found.extend(snapshot.scenario_diagnostics(path).iter().cloned()),
         Format::Board => {
             found.extend(read_board(&document.source()).err().unwrap_or_default());
         }

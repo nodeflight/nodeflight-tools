@@ -18,9 +18,9 @@
 
 use std::sync::OnceLock;
 
-use nf_core::compile::{Computed, compile, computed};
+use nf_core::compile::{Computed, compile, computed, scenario};
 use nf_core::diagnostic::Diagnostic;
-use nf_core::model::LoadedProject;
+use nf_core::model::{LoadedProject, LoadedScenario};
 use nf_core::netlist::SourceFile;
 
 use super::path;
@@ -78,4 +78,24 @@ impl Analysis {
         let project = self.project.as_ref()?;
         Some(self.computed.get_or_init(|| computed(project)))
     }
+}
+
+/// Loads and resolves a scenario as `nfutil check` does. Returns the
+/// diagnostics with absolute paths.
+pub fn scenario_diagnostics(snapshot: &Snapshot, path: &str) -> Vec<Diagnostic> {
+    let directory = path::parent(path).unwrap_or("/");
+    let Ok(document) = snapshot.document(path) else {
+        return Vec::new();
+    };
+    let file = SourceFile {
+        name: path::name(path).to_owned(),
+        bytes: document.bytes().to_vec(),
+    };
+    let loaded = LoadedScenario::load(file, &snapshot.tree(directory));
+    let resolved = loaded.and_then(|loaded| scenario::resolve(&loaded).map(drop));
+    let mut diagnostics = resolved.err().unwrap_or_default();
+    for diagnostic in &mut diagnostics {
+        diagnostic.path = path::join(directory, &diagnostic.path);
+    }
+    diagnostics
 }

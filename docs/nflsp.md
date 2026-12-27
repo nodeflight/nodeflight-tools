@@ -25,9 +25,9 @@ several files of a project count together.
 
 ## Features
 
-| Feature | Netlists (`.nfnet`) | Project files (`.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`) | Description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`, `.nfcat`) |
+| Feature | Netlists (`.nfnet`) | Project files (`.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfscen`) | Description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`, `.nfcat`) |
 | - | - | - | - |
-| Diagnostics | Load of the netlist, with the catalog | Every project that contains the file | File, and the catalog that contains it |
+| Diagnostics | Load of the netlist, with the catalog | Every project that contains the file; for a scenario, the scenario with its project | File, and the catalog that contains it |
 | Inlay hints | Names of the arguments of `mod` and of the slots of `per` | Quantity of each input that the wires determine, place of each block in the execution order; see [Instances](#instances) | – |
 | Hover | Modules, arguments, outputs, instances, variables, schedules, peripherals, resources | Same, with ranges, quantities and rates of schedules | Items of the catalog |
 | Definition, references, highlights | Links, variables, tags, included files, module types | Across the files of a project and its libraries, and into the catalog | Items of the catalog and their uses |
@@ -58,10 +58,11 @@ and in the project files:
 
 | Name | Uses outside of its graph |
 | - | - |
-| Block | Hierarchical names in `.nfvars`, such as `gen` in `"gen/amp"`; `include` of a `stage`, for a block of the top graph |
-| Param | Last part of hierarchical names in `.nfvars`; `param` of the instance |
+| Block | Hierarchical names in `.nfvars`, such as `gen` in `"gen/amp"`; `include` of a `stage`, for a block of the top graph; `cut`, `param` and signals of a scenario |
+| Param | Last part of hierarchical names in `.nfvars` and of a `param` in `.nfscen`; `param` of the instance |
 | Schedule port | Property of `arg` of the instance |
-| Inport, outport | `input` and `output` of the instance; `from` of the wires that read the outport |
+| Schedule | `schedule` of a scenario that runs the graph |
+| Inport, outport | `input` and `output` of the instance; `from` of the wires that read the outport; signals of a scenario |
 
 Definition, references, rename and completion follow these uses through any
 number of levels, also into the graphs of a library. In a hierarchical name, each part leads to its block or param.
@@ -87,7 +88,8 @@ library, the libraries that its `.nflib` does not list.
 
 ### Rename
 
-A rename changes every use in the files of each project that contains the item.
+A rename changes every use in the files of each project that contains the item,
+and in the scenarios of these projects.
 The server compiles each of these projects before and after, and refuses a
 rename that adds an error or that leaves a value without its param. Other
 reasons for a refusal:
@@ -163,6 +165,9 @@ it.
 A project contains the files that it names, directly or through libraries. Of
 several projects that contain a file, the nearest one gives the catalog.
 
+A scenario, and a graph that only a scenario lists, take the catalog that the
+scenario names.
+
 The projects of a file are searched in the directories above it, in its
 repository and in the repositories around that one, in the workspace folders,
 and in the repositories of the open documents. A library in a submodule or in a
@@ -230,8 +235,10 @@ error `ContentModified`. For a rename, a change of any document counts.
 
 - Only `file:` URIs. An unsaved document without a path gets no answers.
 - No rename in netlists, and no formatting of them.
-- Of `.nfscen` files, only the format node is checked. A rename does not change
-  names in them.
+- The `catalog` of a scenario and the path of a `playback` have no definition to
+  go to.
+- A rename does not change a scenario that has a syntax error, and does not
+  report it.
 - A rename in a library does not find uses in projects and libraries that are
   outside of the search.
 - Semantic tokens of whole documents only, without ranges and differences.

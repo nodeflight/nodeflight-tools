@@ -79,8 +79,9 @@ impl CatalogSource {
     /// Finds the catalog of the file at `path`, the first of:
     ///
     /// 1. the exported catalog that contains the file
-    /// 2. the catalog of the project that contains the file, or for a netlist
-    ///    of the project file above it
+    /// 2. the catalog of the project that contains the file, for a netlist of
+    ///    the project file above it, and for a scenario and its graphs the one
+    ///    of the scenario
     /// 3. the one of the settings
     /// 4. the description files of the repository or workspace folder
     pub fn find(snapshot: &Snapshot, path: &str) -> Option<Self> {
@@ -94,6 +95,8 @@ impl CatalogSource {
             _ => None,
         };
         let project = projects.first().cloned();
+        let scenario = || Some(Arc::clone(&snapshot.scenarios_of(path).first()?.project));
+        let project = project.or_else(scenario);
         let project = project.or_else(|| Some(snapshot.view(&above()?)));
         let directory = project.and_then(|project| project.catalog.clone());
         if let Some(directory) = directory.filter(|d| snapshot.is_export(d)) {
