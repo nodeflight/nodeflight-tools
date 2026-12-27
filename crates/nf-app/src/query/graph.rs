@@ -350,8 +350,21 @@ impl<S: Storage> Query<'_, '_, S> {
         })
     }
 
-    fn find(&self, reference: Option<&str>) -> Result<(&ProjectPath, &model::Graph), Error> {
-        let found = match reference {
+    pub(super) fn find(
+        &self,
+        reference: Option<&str>,
+    ) -> Result<(&ProjectPath, &model::Graph), Error> {
+        match self.look_up(reference)? {
+            Found::Graph(path, graph) => Ok((path, graph)),
+            Found::Invalid(path, _) => {
+                let headline = format!("Cannot read {path}, file with errors");
+                Err(Error::new(PROJECT, headline))
+            }
+        }
+    }
+
+    pub(super) fn look_up(&self, reference: Option<&str>) -> Result<Found<'_>, Error> {
+        match reference {
             Some(target) => {
                 let found = self.sources.find(target);
                 found.ok_or_else(|| unknown("graph", target))
@@ -359,13 +372,6 @@ impl<S: Storage> Query<'_, '_, S> {
             None => {
                 let found = self.sources.top().and_then(|top| self.sources.find(top));
                 found.ok_or_else(|| Error::new(PROJECT, "Unknown top graph".to_owned()))
-            }
-        };
-        match found? {
-            Found::Graph(path, graph) => Ok((path, graph)),
-            Found::Invalid(path) => {
-                let headline = format!("Cannot read {path}, file with errors");
-                Err(Error::new(PROJECT, headline))
             }
         }
     }
@@ -385,6 +391,17 @@ impl<S: Storage> Query<'_, '_, S> {
         Some(Shape::of_block(block, interface).rectangle.size)
     }
 
+    /// Returns the path of the top graph and what the compiler computes; `None`
+    /// when it can depend on a hidden file.
+    pub(super) fn computed(&self) -> Option<(&str, Computed)> {
+        let State::Loaded(project) = &self.view.workspace.state else {
+            return None;
+        };
+        let top = project.top().path();
+        let is_visible = self.view.is_visible_below(project, top);
+        is_visible.then(|| (top, computed(project)))
+    }
+
     /// Returns the computed values of a graph, or of one block of it; `None`
     /// when they can depend on a hidden file.
     fn instances(
@@ -393,20 +410,13 @@ impl<S: Storage> Query<'_, '_, S> {
         graph: &model::Graph,
         block: Option<&str>,
     ) -> Option<Vec<Instance>> {
-        let State::Loaded(project) = &self.view.workspace.state else {
-            return None;
-        };
-        let top = project.top().path();
-        if !self.view.is_visible_below(project, top) {
-            return None;
-        }
-        let computed = computed(project);
+        let (top, computed) = self.computed()?;
         let blocks: Vec<&str> = match block {
             Some(name) => vec![name],
             None => graph.blocks.iter().map(Named::name).collect(),
         };
         // The project can list its top graph under a name as well.
-        let top = (path == top).then(|| Instance::new(&computed, None, graph, &blocks));
+        let top = (**path == *top).then(|| Instance::new(&computed, None, graph, &blocks));
         let below = computed.instances.get(path.as_str()).into_iter().flatten();
         let below = below.map(|i| Instance::new(&computed, Some(i), graph, &blocks));
         Some(top.into_iter().chain(below).collect())

@@ -38,8 +38,8 @@ pub(super) struct Sources {
     /// `None` when the project file is hidden or has errors. The files then
     /// have no roles, and graphs are found by their paths only.
     pub(super) project: Option<Project>,
-    /// Graph files by path, `None` for one with errors.
-    graphs: BTreeMap<ProjectPath, Option<Graph>>,
+    /// Graph files by path, with the errors of each file by itself.
+    graphs: BTreeMap<ProjectPath, Result<Graph, Vec<Diagnostic>>>,
     /// Paths of the graphs that the project and its libraries list.
     names: BTreeMap<GraphReference, ProjectPath>,
     /// What lists each graph file, as far as it is known. The project comes
@@ -65,7 +65,7 @@ enum Owner {
 pub(super) enum Found<'a> {
     Graph(&'a ProjectPath, &'a Graph),
     /// The file has errors.
-    Invalid(&'a ProjectPath),
+    Invalid(&'a ProjectPath, &'a [Diagnostic]),
 }
 
 /// Files of the project as the viewer knows them.
@@ -117,18 +117,17 @@ impl<F: Listing> Listing for Below<'_, F> {
     }
 }
 
-/// Reads and parses a file; `None` when it is missing, `Some(None)` when it has
-/// errors.
+/// Reads and parses a file; `None` when it is missing.
 fn read<T>(
     files: &impl Files,
     path: &str,
     parse: fn(&SourceFile) -> Result<T, Vec<Diagnostic>>,
-) -> Option<Option<T>> {
+) -> Option<Result<T, Vec<Diagnostic>>> {
     let file = SourceFile {
         name: path.to_owned(),
         bytes: files.read(path).ok()?,
     };
-    Some(parse(&file).ok())
+    Some(parse(&file))
 }
 
 /// Reads the only `.nflib` file of a directory.
@@ -139,7 +138,7 @@ fn read_library(files: &impl Listing, directory: &ProjectPath) -> Option<(Projec
         return None;
     };
     let path = ProjectPath::new(&format!("{directory}/{name}"))?;
-    let library = read(files, &path, Library::parse)??;
+    let library = read(files, &path, Library::parse)?.ok()?;
     Some((path, library))
 }
 
@@ -156,7 +155,7 @@ impl Sources {
             files: Overlay::new(&workspace.storage, &workspace.files, base),
         };
         let mut sources = Self {
-            project: read(&files, &workspace.project, Project::parse).flatten(),
+            project: read(&files, &workspace.project, Project::parse).and_then(Result::ok),
             graphs: BTreeMap::new(),
             names: BTreeMap::new(),
             owners: BTreeMap::new(),
@@ -203,10 +202,10 @@ impl Sources {
             }
             let hardware = project.hardware.as_ref();
             let hardware = hardware.and_then(|path| read(&files, &path.value, Hardware::parse));
-            sources.hardware = hardware.flatten();
+            sources.hardware = hardware.and_then(Result::ok);
             let variables = project.variables.iter().map(|path| {
-                let content = read(&files, &path.value, Variables::parse).flatten();
-                (path.value.clone(), content)
+                let content = read(&files, &path.value, Variables::parse);
+                (path.value.clone(), content.and_then(Result::ok))
             });
             sources.variables = variables.collect();
             let catalog = Catalog::export(&Below {
@@ -251,14 +250,14 @@ impl Sources {
             }
         };
         Some(match graph {
-            Some(graph) => Found::Graph(path, graph),
-            None => Found::Invalid(path),
+            Ok(graph) => Found::Graph(path, graph),
+            Err(errors) => Found::Invalid(path, errors),
         })
     }
 
     /// Returns the graph at `path`.
     pub(super) fn graph(&self, path: &ProjectPath) -> Option<&Graph> {
-        self.graphs.get(path)?.as_ref()
+        self.graphs.get(path)?.as_ref().ok()
     }
 
     /// Returns the graph that a block of the graph at `holder` instantiates.

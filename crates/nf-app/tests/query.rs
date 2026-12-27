@@ -43,6 +43,8 @@ fn answer(query: &Query<Files>, subject: &[&str]) -> Result<Value, String> {
         ["module", module] => query.module(module).map(|a| value(&a)),
         ["chip", instance] => query.chip(instance).map(|a| value(&a)),
         ["diagnostics"] => Ok(value(&query.diagnostics())),
+        ["drawing"] => query.drawing(None).map(Value::String),
+        ["drawing", graph] => query.drawing(Some(graph)).map(Value::String),
         _ => panic!("{subject:?} is no subject"),
     };
     result.map_err(|error| error.to_string())
@@ -82,6 +84,7 @@ fn subjects(workspace: &Memory) -> Vec<Vec<String>> {
         "peripherals",
         "catalog",
         "diagnostics",
+        "drawing",
     ] {
         add(&[subject]);
     }
@@ -100,6 +103,7 @@ fn subjects(workspace: &Memory) -> Vec<Vec<String>> {
     }
     for graph in &graphs {
         add(&["graph", graph]);
+        add(&["drawing", graph]);
         // Each block has a computation of its own; a few cover each kind.
         let blocks = user(workspace, &["graph", graph]);
         let mut kinds = BTreeSet::new();
@@ -618,6 +622,15 @@ fn a_hidden_graph_is_unknown() {
         (block.get("interface"), block.get("computed")),
         (None, None)
     );
+    let drawing = text(&ai(&workspace, &["drawing", "outer"]));
+    assert!(drawing.contains("unknown graph inner"), "{drawing}");
+    let drawn = text(&user(&workspace, &["drawing", "outer"]));
+    assert!(drawn.contains("graph inner, schedule a"), "{drawn}");
+    // The marks of the top graph depend on every graph below it.
+    let mark = "to slow at";
+    let top = |origin| text(&ask(&workspace, origin, &["drawing"]).expect("graph is drawn"));
+    assert!(top(Origin::User).contains(mark), "{}", top(Origin::User));
+    assert!(!top(Origin::Ai).contains(mark), "{}", top(Origin::Ai));
     let params = ai(&workspace, &["params"]);
     assert_eq!(list(&params, "param").len(), 2);
     assert_eq!(

@@ -38,6 +38,7 @@
 //! }
 //! ```
 
+mod drawing;
 pub mod graph;
 pub mod hardware;
 pub mod params;
@@ -63,7 +64,7 @@ impl<'w, S: Storage> View<'w, S> {
     /// Reads what the viewer may know of the project. Fails for a viewer
     /// without access.
     pub fn query(&self) -> Result<Query<'_, 'w, S>, Error> {
-        self.policy.check_open()?;
+        self.check_access()?;
         Ok(Query {
             view: self,
             sources: Sources::read(self),

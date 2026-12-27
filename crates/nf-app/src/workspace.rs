@@ -43,7 +43,7 @@ use crate::view::View;
 ///
 /// The methods without an [`Origin`] are for the user. An AI client reads
 /// through [`view`](Self::view).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Workspace<S> {
     pub(crate) storage: S,
     /// Path of the project file.
@@ -65,7 +65,7 @@ pub(crate) struct OpenFile {
 }
 
 /// Result of loading the present texts.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum State {
     Loaded(Box<LoadedProject>),
     /// Errors of the texts, or of references between the files.

@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use json::{graph_reference, wire_reference};
 pub use param::NewParam;
 
-use crate::error::Error;
+use crate::error::{BatchError, Error};
 
 /// Change of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -611,6 +611,18 @@ pub enum Command {
 /// Reads a list of commands, the JSON form of a batch.
 pub fn from_json(text: &str) -> Result<Vec<Command>, Error> {
     serde_json::from_str(text).map_err(|error| Error::new("json error", capitalized(&error)))
+}
+
+/// Reads the commands of a batch, each parsed as JSON already. An error names
+/// the index of the command in place of a position in the text.
+pub fn from_values(values: Vec<serde_json::Value>) -> Result<Vec<Command>, BatchError> {
+    let commands = values.into_iter().enumerate().map(|(index, value)| {
+        serde_json::from_value(value).map_err(|error| BatchError {
+            command: Some(index),
+            error: Error::new("json error", capitalized(&error)),
+        })
+    });
+    commands.collect()
 }
 
 /// Writes the JSON form of a batch.

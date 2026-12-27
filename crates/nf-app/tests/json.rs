@@ -19,8 +19,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use nf_app::command::{from_json, to_json};
-use serde_json::Value;
+use nf_app::command::{from_json, from_values, to_json};
+use serde_json::{Value, json};
 
 fn error(json: &str) -> String {
     let error = from_json(json).expect_err(json).to_string();
@@ -50,6 +50,8 @@ fn documented_examples_cover_every_command() {
             found.insert(command["op"].as_str().expect("op is a string").to_owned());
         }
         let batch = from_json(&json.to_string()).unwrap_or_else(|e| panic!("{e}: {json}"));
+        let values = json.as_array().expect("batch is an array").clone();
+        assert_eq!(from_values(values).as_ref(), Ok(&batch));
         let written = to_json(&batch).expect("commands have a JSON form");
         let written: Value = serde_json::from_str(&written).expect("text is JSON");
         assert_eq!(written, json);
@@ -172,6 +174,18 @@ fn errors_name_the_field() {
         positioned.headline().contains(" at line 1 column "),
         "{positioned}"
     );
+}
+
+#[test]
+fn errors_of_values_name_the_command() {
+    let batch = json!([
+        {"op": "remove_block", "in": "a", "name": "b"},
+        {"op": "remove_block", "in": "a"},
+    ]);
+    let values = batch.as_array().expect("batch is an array").clone();
+    let error = from_values(values).expect_err("name is missing");
+    let expected = "[json error]: Missing field `name`, command 1";
+    assert_eq!(error.to_string(), expected);
 }
 
 /// Numbers keep their value, whatever their spelling.

@@ -75,6 +75,11 @@ impl<'w, S: Storage> View<'w, S> {
         Self { workspace, policy }
     }
 
+    /// Checks that the viewer has access to the project at all.
+    pub fn check_access(&self) -> Result<(), Error> {
+        self.policy.check_open()
+    }
+
     pub(crate) fn is_hidden(&self, path: &str) -> bool {
         self.policy.is_hidden(path, &self.workspace.storage)
     }
@@ -215,20 +220,15 @@ impl<'w, S: Storage> View<'w, S> {
         !files.any(|path| self.is_hidden(path))
     }
 
-    /// Compiles the present texts. The output has the content of every file,
-    /// so there is none while the project has hidden ones.
-    pub fn compile(&self) -> Result<Compiled, Error> {
-        let error = |headline: &str| Error::new(ACCESS, headline.to_owned());
+    /// Compiles the present texts, or returns the diagnostics of a project with
+    /// errors. The output has the content of every file, so there is none
+    /// while the project has hidden ones.
+    pub fn compile(&self) -> Result<Result<Compiled, Vec<Diagnostic>>, Error> {
         if self.has_hidden_files() {
-            return Err(error("Cannot compile project, hidden file involved"));
+            let headline = "Cannot compile project, hidden file involved";
+            return Err(Error::new(ACCESS, headline.to_owned()));
         }
-        self.workspace.compile().map_err(|errors| {
-            let count = errors.len();
-            Error::new(
-                "compile error",
-                format!("Cannot compile project, {count} diagnostics"),
-            )
-        })
+        Ok(self.workspace.compile())
     }
 }
 
