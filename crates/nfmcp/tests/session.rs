@@ -181,6 +181,7 @@ fn an_edit_beyond_the_access_changes_nothing() {
     let rename = json!([{"op": "rename_block", "in": GRAPH, "name": "lp", "to": "low"}]);
     let outside = |path: &str| json!([{"op": "create_subsystem", "in": GRAPH, "blocks": ["lp"], "name": "part", "graph": "part", "path": path}]);
     let off = "[access error]: Cannot access project, access off";
+    let unknown = "[access error]: Cannot access project, access unknown";
     for (index, (access, ai, batch, expected)) in [
         (
             "read",
@@ -225,7 +226,8 @@ fn an_edit_beyond_the_access_changes_nothing() {
             outside("../part.nfgraph"),
             "[json error]: Invalid path ../part.nfgraph",
         ),
-        ("edit", "ai", move_lp(1), off),
+        // The node lacks its level, which is an error of the file.
+        ("edit", "ai", move_lp(1), unknown),
         ("edit", "", move_lp(1), off),
     ]
     .into_iter()
@@ -234,7 +236,7 @@ fn an_edit_beyond_the_access_changes_nothing() {
         let project = Project::new(&format!("access-{index}"), ai);
         let before = project.tree();
         let mut client = Client::new(&project, access);
-        let is_open = expected != off;
+        let is_open = ![off, unknown].contains(&expected);
         let revision = if is_open {
             client.revisions()
         } else {
@@ -255,7 +257,7 @@ fn an_edit_beyond_the_access_changes_nothing() {
             match tool {
                 // The commands are not those of the project.
                 "get_command_schema" => assert!(answer.is_ok()),
-                _ if !is_open => assert_eq!(answer, Err(off.to_owned()), "{tool}"),
+                _ if !is_open => assert_eq!(answer, Err(expected.to_owned()), "{tool}"),
                 "preview_commands" => assert_eq!(
                     answer,
                     Err("[edit error]: Missing command in batch".to_owned())
@@ -265,8 +267,8 @@ fn an_edit_beyond_the_access_changes_nothing() {
         }
         let step = json!({"step": "000000000000"});
         let error = client.call("undo", &step).expect_err("there is no step");
-        let unknown = "[history error]: Unknown step 000000000000 to undo";
-        assert_eq!(error, if is_open { unknown } else { off });
+        let missing = "[history error]: Unknown step 000000000000 to undo";
+        assert_eq!(error, if is_open { missing } else { expected });
     }
 }
 
@@ -419,6 +421,36 @@ fn a_project_file_that_is_gone_can_come_back() {
             .all(|line| line == "[io error]: Missing file bench-lib.nfproj"),
         "{stderr}"
     );
+}
+
+#[test]
+fn an_error_in_the_project_file_is_for_the_user_only() {
+    let project = Project::new("broken", EDIT);
+    let text = project.read(NAME);
+    project.edit(NAME, "name bench_lib", "tuning bench_lib");
+    let mut client = Client::new(&project, "edit");
+    let unknown = "[access error]: Cannot access project, access unknown";
+    for _ in 0..2 {
+        for (tool, arguments) in readers() {
+            if tool != "get_command_schema" {
+                let answer = client.call(tool, &arguments);
+                assert_eq!(answer, Err(unknown.to_owned()), "{tool}");
+            }
+        }
+    }
+    fs::write(project.path(NAME), &text).expect("file is writable");
+    client.ask("get_project", &json!({}));
+    project.edit(NAME, "name bench_lib", "tuning bench_lib");
+    let answer = client.call("get_project", &json!({}));
+    assert_eq!(answer, Err(unknown.to_owned()));
+
+    let (code, stderr) = client.close();
+    assert_eq!(code, Some(0));
+    // Once at the start and once for the second change, not for each call.
+    let count = |part: &str| stderr.lines().filter(|line| line.contains(part)).count();
+    assert_eq!(count(unknown), 2, "{stderr}");
+    assert_eq!(count("bench-lib.nfproj:"), count("error: ["), "{stderr}");
+    assert!(count("tuning") >= 2, "{stderr}");
 }
 
 #[test]

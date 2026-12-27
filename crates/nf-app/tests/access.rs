@@ -642,6 +642,13 @@ fn a_project_with_errors_tells_an_ai_client_nothing_hidden() {
     assert_refused(
         &mut w,
         MOVE,
+        "[access error]: Cannot access project, access unknown",
+    );
+    // Without consent, the state of the file stays with the user.
+    w.set_ai_consent(Access::Off);
+    assert_refused(
+        &mut w,
+        MOVE,
         "[access error]: Cannot access project, access off",
     );
 }

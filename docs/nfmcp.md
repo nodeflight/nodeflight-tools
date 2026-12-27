@@ -23,6 +23,11 @@ nfmcp --access <read|edit> <project.nfproj>
 The server speaks the Model Context Protocol on stdin and stdout. Errors for the
 user are on stderr. A project with errors opens, so that a client can mend it.
 
+An error in the project file itself also hides the `ai` node, so a client has no
+access and gets `[access error]: Cannot access project, access unknown`. Stderr has
+the reason why a client has no access, with the errors of the files, at the start
+and whenever it changes.
+
 ## Client configuration
 
 The client starts the server. Many clients take a file of this form; a relative

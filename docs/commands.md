@@ -426,6 +426,7 @@ A command that does not apply gives `[<code>]: <headline>, command <index>`.
 | `[project error]: Cannot edit project with errors, <headline> in <path>` | A file cannot be read, or a reference between files is wrong. Other errors do not hinder an edit. An AI client gets the text before the comma only when the project can have hidden files |
 | `[edit error]: Invalid batch, <reason>` | The project could not be loaded after the batch |
 | `[access error]: Cannot access project, access off` | An AI client without consent of the user settings, or a project without `ai` node |
+| `[access error]: Cannot access project, access unknown` | An AI client with consent, while the project file has errors or a path of its `ai` node cannot be resolved |
 | `[access error]: Cannot change <path>, level read` | An AI client; also `Cannot change <path>, locked` |
 | `[access error]: Cannot create <path>, outside of project directory` | An AI client |
 | `[access error]: Cannot change ai node of <path>` | An AI client |

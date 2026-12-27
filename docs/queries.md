@@ -282,3 +282,4 @@ Without access to the project, each query is an error.
 | `[project error]: Unknown catalog` | The catalog cannot be read |
 | `[project error]: Cannot read <path>, file with errors` | The graph has an error of its text or its nodes |
 | `[access error]: Cannot access project, access off` | An AI client without consent of the user settings, or a project without `ai` node |
+| `[access error]: Cannot access project, access unknown` | An AI client with consent, while the project file has errors or a path of its `ai` node cannot be resolved |

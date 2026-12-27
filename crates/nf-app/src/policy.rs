@@ -18,8 +18,8 @@
 //!
 //! The access to a file is the lower of two values: the level that the `ai`
 //! node of the project file gives it ([`Ai::access`]), and the consent of the
-//! user settings. Without an `ai` node, and while the project file cannot be
-//! read, it is `off`.
+//! user settings. Without an `ai` node, and while the project file has errors,
+//! it is `off`.
 //!
 //! A file can have several paths: through the name of the project directory,
 //! through a symbolic link, or in another case on a file system that ignores
@@ -46,8 +46,11 @@ pub enum Origin {
 /// Rules for one origin, for one state of the project file.
 pub(crate) enum Policy {
     Unrestricted,
-    /// Without an `ai` node, or without a project file that can be read.
+    /// Without an `ai` node, or without consent.
     Closed,
+    /// The project file has errors, or its `ai` node has a path that the storage
+    /// cannot resolve. There is no access, like with [`Closed`](Self::Closed).
+    Unknown,
     Ai(Rules),
 }
 
@@ -223,19 +226,25 @@ impl Policy {
         if origin == Origin::User {
             return Self::Unrestricted;
         }
-        let Some(ai) = project.and_then(|project| project.ai.as_ref()) else {
+        if consent == Access::Off {
+            return Self::Closed;
+        }
+        let Some(project) = project else {
+            return Self::Unknown;
+        };
+        let Some(ai) = &project.ai else {
             return Self::Closed;
         };
         let views = NAMINGS.map(|naming| View::new(ai, naming, storage));
         let views: Option<Vec<View>> = views.into_iter().collect();
-        views.map_or(Self::Closed, |views| Self::Ai(Rules { consent, views }))
+        views.map_or(Self::Unknown, |views| Self::Ai(Rules { consent, views }))
     }
 
     /// Returns the access to the file at `path`.
     pub(crate) fn access(&self, path: &str, storage: &dyn Storage) -> Access {
         match self {
             Self::Unrestricted => Access::Edit,
-            Self::Closed => Access::Off,
+            Self::Closed | Self::Unknown => Access::Off,
             Self::Ai(rules) => {
                 let levels = rules.views.iter().map(|view| view.access(path, storage));
                 levels.fold(rules.consent, lower)
@@ -245,15 +254,13 @@ impl Policy {
 
     /// Checks that a client may use the project at all.
     pub(crate) fn check_open(&self) -> Result<(), Error> {
-        let is_open = match self {
-            Self::Unrestricted => true,
-            Self::Closed => false,
-            Self::Ai(rules) => rules.consent != Access::Off,
+        let headline = match self {
+            Self::Unrestricted | Self::Ai(_) => return Ok(()),
+            Self::Closed => "Cannot access project, access off",
+            // The errors are for the user, since they can quote the file.
+            Self::Unknown => "Cannot access project, access unknown",
         };
-        let headline = "Cannot access project, access off";
-        is_open
-            .then_some(())
-            .ok_or_else(|| Error::new(ACCESS, headline.to_owned()))
+        Err(Error::new(ACCESS, headline.to_owned()))
     }
 
     pub(crate) fn is_hidden(&self, path: &str, storage: &dyn Storage) -> bool {
@@ -264,14 +271,14 @@ impl Policy {
     pub(crate) fn may_hide(&self) -> bool {
         match self {
             Self::Unrestricted => false,
-            Self::Closed => true,
+            Self::Closed | Self::Unknown => true,
             Self::Ai(rules) => {
                 let views = rules.views.iter();
                 let mut levels = views.flat_map(|view| {
                     let levels = view.ai.levels.iter().map(|level| level.access);
                     levels.chain(view.root).chain([view.ai.default])
                 });
-                rules.consent == Access::Off || levels.any(|access| access == Access::Off)
+                levels.any(|access| access == Access::Off)
             }
         }
     }
@@ -285,7 +292,7 @@ impl Policy {
         let error = |headline| Err(Error::new(ACCESS, headline));
         let is_locked = match self {
             Self::Unrestricted => return Ok(()),
-            Self::Closed => return Err(hidden()),
+            Self::Closed | Self::Unknown => return Err(hidden()),
             Self::Ai(rules) => rules.views.iter().any(|v| v.is_locked(path, storage)),
         };
         match self.access(path, storage) {
