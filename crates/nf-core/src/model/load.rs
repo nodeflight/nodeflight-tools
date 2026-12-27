@@ -17,6 +17,7 @@
 //! Loads a project with every file that it names.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -26,13 +27,14 @@ use nf_kdl::Shown;
 use super::file::Failure;
 use super::{
     At, DevicePath, Digest, File, FileDigest, Graph, GraphEntry, Hardware, Items, Library,
-    LibraryEntry, Name, Named, Project, ProjectPath, SourceFile, Variables, rules,
+    LibraryEntry, Name, Named, Place, Project, ProjectPath, Scenario, SourceFile, Variables,
+    Waveform, rules,
 };
 use crate::catalog::{Export, Listing, Origin, Sources};
 use crate::diagnostic::{self, Diagnostic, at_start};
 use crate::format::{FileKind, Format};
 use crate::netlist::{Directory, Files, Keyword, ReadError, WriteError, Writer};
-use crate::reader::{self, IO, LIBRARY, Location, PATH};
+use crate::reader::{self, IO, LIBRARY, Location, NAME, PATH};
 use crate::schema::Model;
 
 /// Project with the content of every file that it names.
@@ -93,15 +95,8 @@ impl LoadedProject {
     /// Loads the project file at `path` of the host with the files that it
     /// names, as [`load`](Self::load) does.
     pub fn open(path: &Path) -> Result<Self, Vec<Diagnostic>> {
-        let Ok(bytes) = fs::read(path) else {
-            let path = path.display().to_string();
-            let headline = format!("Cannot read {}", Shown(&path));
-            return Err(vec![at_start(path, IO, headline)]);
-        };
-        // A file that can be read has a name.
-        let name = path.file_name().unwrap_or_default().display().to_string();
-        let directory = path.parent().unwrap_or(Path::new(""));
-        Self::load(SourceFile { name, bytes }, &Directory(directory.to_owned()))
+        let (file, directory) = open(path)?;
+        Self::load(file, &directory)
     }
 
     /// Loads the files that `project` names. Its name is the one of the file
@@ -112,51 +107,11 @@ impl LoadedProject {
     /// that cannot be found, read or parsed, then nodes that do not fit the
     /// tables.
     pub fn load(project: SourceFile, files: &impl Listing) -> Result<Self, Vec<Diagnostic>> {
-        let Some(path) = ProjectPath::new(&project.name) else {
-            let headline = invalid_name(&project.name);
-            return Err(vec![at_start(project.name, PATH, headline)]);
-        };
-        let source = Arc::new(project);
-        let project: File<Project> = File::read(Arc::clone(&source))?;
-        let mut loader = Loader {
-            files,
-            inputs: BTreeMap::from([(path, source)]),
-            phases: [Vec::new(), Vec::new()],
-        };
-        let content = project.content();
-
-        if !rules::project_suffixes(&project, &mut loader.phases[0]) {
-            return Err(loader.into_errors());
-        }
-        let top = loader.file(&project, &content.top, &content.top.value);
-        let graphs = loader.graphs(&project, &content.graphs, ProjectPath::clone);
-        let hardware = content.hardware.as_ref();
-        let hardware = hardware.and_then(|path| loader.file(&project, path, &path.value));
-        let variables: Vec<_> = content
-            .variables
-            .iter()
-            .filter_map(|path| loader.file(&project, path, &path.value))
-            .collect();
-        let libraries = content.libraries.iter();
-        let libraries: Vec<_> = libraries
-            .filter_map(|entry| loader.library(&project, entry))
-            .collect();
-        let catalog = loader.catalog(&project);
-
-        let has_errors = loader.phases.iter().any(|errors| !errors.is_empty());
-        match (top, Items::new(libraries), catalog) {
-            (Some(top), Some(libraries), Some(catalog)) if !has_errors => Ok(Self {
-                top,
-                graphs,
-                hardware,
-                variables,
-                libraries,
-                catalog: Box::new(catalog),
-                inputs: loader.inputs,
-                project,
-            }),
-            _ => Err(loader.into_errors()),
-        }
+        let (project, mut loader) = Loader::start(project, files)?;
+        let parts = loader.parts(&project, "");
+        let entry = &project.content().catalog;
+        let catalog = loader.catalog(&project, entry.node, &entry.path);
+        loader.finish(project, parts, catalog)
     }
 
     /// Replaces the output directory by `directory`, and the boot file of the
@@ -298,6 +253,128 @@ impl LoadedProject {
     }
 }
 
+/// Scenario with its project and the content of every file that the two name.
+///
+/// The files passed the first two phases of the checks.
+/// [`resolve`](crate::compile::scenario::resolve) runs the third.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedScenario {
+    scenario: File<Scenario>,
+    project: LoadedProject,
+}
+
+impl LoadedScenario {
+    /// Loads the scenario file at `path` of the host with the files that it
+    /// names, as [`load`](Self::load) does.
+    pub fn open(path: &Path) -> Result<Self, Vec<Diagnostic>> {
+        let (file, directory) = open(path)?;
+        Self::load(file, &directory)
+    }
+
+    /// Loads the files that `scenario` and its project name. The name of the
+    /// file is the one without directory, and `files` serves the directory that
+    /// holds it. Every path, those of the project included, becomes relative to
+    /// this directory.
+    ///
+    /// Returns the errors as [`LoadedProject::load`] does. A record is not read:
+    /// its directory has to list it.
+    pub fn load(scenario: SourceFile, files: &impl Listing) -> Result<Self, Vec<Diagnostic>> {
+        let (scenario, mut loader): (File<Scenario>, _) = Loader::start(scenario, files)?;
+        let content = scenario.content();
+        if !rules::scenario_suffixes(&scenario, &mut loader.phases[0]) {
+            return Err(loader.into_errors());
+        }
+        let path = &content.project;
+        let project: Option<File<Project>> = loader.file(&scenario, path, &path.value);
+        let base = parent(&path.value);
+        let parts = project
+            .as_ref()
+            .map(|project| loader.parts(project, base))
+            .unwrap_or_default();
+        let graphs = loader.graphs(&scenario, &content.graphs, ProjectPath::clone);
+        for stimulus in &content.stimuli {
+            if let Waveform::Playback { path, .. } = &stimulus.waveform {
+                loader.listed(&scenario, path);
+            }
+        }
+        let entry = &content.catalog;
+        let catalog = loader.catalog(&scenario, entry.node, &entry.path);
+        let Some(mut project) = project else {
+            return Err(loader.into_errors());
+        };
+        // The access of AI clients is a matter of the project, and its paths
+        // are not relative to the scenario.
+        project.content_mut().ai = None;
+        let mut project = loader.finish(project, parts, catalog)?;
+
+        let mut errors = Vec::new();
+        for (name, graph) in graphs {
+            match project.graphs.entry(name) {
+                Entry::Vacant(place) => drop(place.insert(graph)),
+                Entry::Occupied(place) => {
+                    let name = place.key();
+                    let span = content.graphs.get(name).and_then(|entry| entry.name.span);
+                    let path = project.project.path();
+                    let headline = format!("Duplicate graph {name}, also {path}");
+                    errors.push(scenario.error(span, NAME, headline));
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(Self { scenario, project })
+        } else {
+            diagnostic::sort(&mut errors);
+            Err(errors)
+        }
+    }
+
+    /// Returns the `.nfscen` file.
+    pub fn scenario(&self) -> &File<Scenario> {
+        &self.scenario
+    }
+
+    /// Returns the project with the catalog and the graphs of the scenario. Its
+    /// paths are relative to the directory of the scenario, except those that
+    /// the content of its files has.
+    pub fn project(&self) -> &LoadedProject {
+        &self.project
+    }
+
+    /// Checks the rules within each file, as [`LoadedProject::check`] does.
+    /// Returns the sorted diagnostics.
+    pub(crate) fn check(&self) -> Vec<Diagnostic> {
+        let mut errors = self.project.check();
+        rules::scenario(&self.scenario, &mut errors);
+        diagnostic::sort(&mut errors);
+        errors
+    }
+}
+
+/// Reads a file of the host. Returns it under its name without directory, with
+/// the directory that holds it.
+fn open(path: &Path) -> Result<(SourceFile, Directory), Vec<Diagnostic>> {
+    let Ok(bytes) = fs::read(path) else {
+        let path = path.display().to_string();
+        let headline = format!("Cannot read {}", Shown(&path));
+        return Err(vec![at_start(path, IO, headline)]);
+    };
+    // A file that can be read has a name.
+    let name = path.file_name().unwrap_or_default().display().to_string();
+    let directory = path.parent().unwrap_or(Path::new(""));
+    Ok((SourceFile { name, bytes }, Directory(directory.to_owned())))
+}
+
+/// Files that a project names, without the catalog.
+#[derive(Default)]
+struct Parts {
+    /// `None` after an error.
+    top: Option<File<Graph>>,
+    graphs: BTreeMap<Name, File<Graph>>,
+    hardware: Option<File<Hardware>>,
+    variables: Vec<File<Variables>>,
+    libraries: Vec<LoadedLibrary>,
+}
+
 /// Reads the files of a project.
 struct Loader<'f, F> {
     files: &'f F,
@@ -308,7 +385,69 @@ struct Loader<'f, F> {
     phases: [Vec<Diagnostic>; 2],
 }
 
-impl<F: Listing> Loader<'_, F> {
+impl<'f, F: Listing> Loader<'f, F> {
+    /// Reads the file that names the others, directly or not.
+    fn start<T: Model>(file: SourceFile, files: &'f F) -> Result<(File<T>, Self), Vec<Diagnostic>> {
+        let Some(path) = ProjectPath::new(&file.name) else {
+            let headline = invalid_name(&file.name);
+            return Err(vec![at_start(file.name, PATH, headline)]);
+        };
+        let source = Arc::new(file);
+        let file = File::read(Arc::clone(&source))?;
+        let loader = Self {
+            files,
+            inputs: BTreeMap::from([(path, source)]),
+            phases: [Vec::new(), Vec::new()],
+        };
+        Ok((file, loader))
+    }
+
+    /// Reads the files of a project whose file is in the directory `base`.
+    fn parts(&mut self, project: &File<Project>, base: &str) -> Parts {
+        if !rules::project_suffixes(project, &mut self.phases[0]) {
+            return Parts::default();
+        }
+        let content = project.content();
+        let path = |path: &ProjectPath| below(base, path);
+        let hardware = content.hardware.as_ref();
+        let variables = content.variables.iter();
+        let libraries = content.libraries.iter();
+        Parts {
+            top: self.file(project, &content.top, &path(&content.top.value)),
+            graphs: self.graphs(project, &content.graphs, path),
+            hardware: hardware.and_then(|named| self.file(project, named, &path(&named.value))),
+            variables: variables
+                .filter_map(|named| self.file(project, named, &path(&named.value)))
+                .collect(),
+            libraries: libraries
+                .filter_map(|entry| self.library(project, entry, base))
+                .collect(),
+        }
+    }
+
+    /// Puts a project together, or returns the errors.
+    fn finish(
+        self,
+        project: File<Project>,
+        parts: Parts,
+        catalog: Option<Export>,
+    ) -> Result<LoadedProject, Vec<Diagnostic>> {
+        let has_errors = self.phases.iter().any(|errors| !errors.is_empty());
+        match (parts.top, Items::new(parts.libraries), catalog) {
+            (Some(top), Some(libraries), Some(catalog)) if !has_errors => Ok(LoadedProject {
+                top,
+                graphs: parts.graphs,
+                hardware: parts.hardware,
+                variables: parts.variables,
+                libraries,
+                catalog: Box::new(catalog),
+                inputs: self.inputs,
+                project,
+            }),
+            _ => Err(self.into_errors()),
+        }
+    }
+
     fn into_errors(self) -> Vec<Diagnostic> {
         let [reading, nodes] = self.phases;
         let mut errors = if reading.is_empty() { nodes } else { reading };
@@ -373,21 +512,38 @@ impl<F: Listing> Loader<'_, F> {
         graphs.collect()
     }
 
-    fn library(&mut self, project: &File<Project>, entry: &LibraryEntry) -> Option<LoadedLibrary> {
-        let directory = &entry.path.value;
+    /// Checks that the file at `path` of the file `parent` exists.
+    fn listed<T>(&mut self, parent: &File<T>, path: &At<ProjectPath>) {
+        let (directory, name) = split(&path.value);
+        let names = self.files.list(directory).unwrap_or_default();
+        if !names.iter().any(|found| found == name) {
+            let place = parent.location(path.span);
+            self.error(&place, IO, format!("Cannot read {}", path.value));
+        }
+    }
+
+    /// Reads a library of a project whose file is in the directory `base`.
+    fn library(
+        &mut self,
+        project: &File<Project>,
+        entry: &LibraryEntry,
+        base: &str,
+    ) -> Option<LoadedLibrary> {
+        let directory = &resolved(base, &entry.path.value);
         let place = project.location(entry.path.span);
+        let shown = shown_directory(directory);
         let Ok(mut names) = self.files.list(directory) else {
-            self.error(&place, IO, format!("Cannot read {directory}"));
+            self.error(&place, IO, format!("Cannot read {shown}"));
             return None;
         };
         names.retain(|name| FileKind::of_path(name) == Some(FileKind::Kdl(Format::Library)));
         let [name] = &names[..] else {
             let count = names.len();
-            let headline = format!("Expected one .nflib file in {directory}, found {count}");
+            let headline = format!("Expected one .nflib file in {shown}, found {count}");
             self.error(&place, LIBRARY, headline);
             return None;
         };
-        let path = format!("{directory}/{name}");
+        let path = joined(directory, name);
         let Some(path) = ProjectPath::new(&path) else {
             self.error(&place, PATH, invalid_name(&path));
             return None;
@@ -399,17 +555,23 @@ impl<F: Listing> Loader<'_, F> {
         let graphs = &file.content().graphs;
         Some(LoadedLibrary {
             entry: entry.clone(),
-            graphs: self.graphs(&file, graphs, |path| directory.join(path)),
+            graphs: self.graphs(&file, graphs, |path| below(directory, path)),
             file,
         })
     }
 
-    fn catalog(&mut self, project: &File<Project>) -> Option<Export> {
-        let entry = &project.content().catalog;
-        let directory = &entry.path.value;
+    /// Reads the catalog at `path`, which the node `node` of the file `parent`
+    /// names.
+    fn catalog<T>(
+        &mut self,
+        parent: &File<T>,
+        node: Place,
+        path: &At<ProjectPath>,
+    ) -> Option<Export> {
+        let directory = &path.value;
         let origin = Origin {
-            node: project.location(entry.node.span),
-            path: project.location(entry.path.span),
+            node: parent.location(node.span),
+            path: parent.location(path.span),
         };
         if self.files.list(directory).is_err() {
             self.error(&origin.path, IO, format!("Cannot read {directory}"));
@@ -447,6 +609,51 @@ impl<F: Listing> Loader<'_, F> {
             }
         }
     }
+}
+
+/// Returns the directory and the name of a file. The directory of the root is
+/// empty.
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn parent(path: &str) -> &str {
+    split(path).0
+}
+
+fn joined(directory: &str, path: &str) -> String {
+    if directory.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{directory}/{path}")
+    }
+}
+
+/// Returns the path `path` of a file in the directory `base`, relative to the
+/// directory that `base` is relative to. It is empty for that directory itself.
+///
+/// The names alone count: `..` leaves a directory that is a symbolic link by
+/// its name.
+fn resolved(base: &str, path: &str) -> String {
+    let mut directory: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    for component in path.split('/') {
+        if component == ".." && directory.last().is_some_and(|last| *last != "..") {
+            directory.pop();
+        } else {
+            directory.push(component);
+        }
+    }
+    directory.join("/")
+}
+
+/// Returns the path of a file below the directory `base`.
+fn below(base: &str, path: &str) -> ProjectPath {
+    ProjectPath::new(&resolved(base, path)).expect("path with a file name stays a path")
+}
+
+/// Returns the text of a directory in messages.
+fn shown_directory(directory: &str) -> &str {
+    if directory.is_empty() { "." } else { directory }
 }
 
 fn invalid_name(path: &str) -> String {

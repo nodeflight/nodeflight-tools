@@ -55,8 +55,8 @@ pub struct ValueEntry {
 /// can have, in canonical order. `parents` holds the names of the nodes around
 /// the place, outermost first.
 ///
-/// Empty for an unknown parent, for scenarios and for the formats that
-/// `nodeflight-fw` defines.
+/// Empty for an unknown parent and for the formats that `nodeflight-fw`
+/// defines.
 pub fn nodes(format: Format, parents: &[&str]) -> Vec<NodeEntry> {
     let mut entries: Vec<NodeEntry> = Vec::new();
     for rule in children(format, parents).unwrap_or_default() {
@@ -65,7 +65,7 @@ pub fn nodes(format: Format, parents: &[&str]) -> Vec<NodeEntry> {
         }
         let (types, takes_list) = match rule.arguments {
             Arguments::Fixed(types) => (types.to_vec(), false),
-            Arguments::List(kind) => (vec![kind], true),
+            Arguments::List { kind, .. } => (vec![kind], true),
         };
         entries.push(NodeEntry {
             name: rule.name,
@@ -75,6 +75,25 @@ pub fn nodes(format: Format, parents: &[&str]) -> Vec<NodeEntry> {
         });
     }
     entries
+}
+
+/// Returns the names of the children of which the innermost of `parents` has
+/// exactly one, `step` or `sine` in a `stimulus` for example. Empty for a parent
+/// without such children.
+pub fn alternatives(format: Format, parents: &[&str]) -> &'static [&'static str] {
+    let Some((name, outer)) = parents.split_last() else {
+        return &[];
+    };
+    let mut constraints = children(format, outer)
+        .unwrap_or_default()
+        .iter()
+        .filter(|rule| rule.name == *name)
+        .flat_map(|rule| rule.constraints);
+    let names = constraints.find_map(|constraint| match constraint {
+        Constraint::OneChild(names) => Some(*names),
+        _ => None,
+    });
+    names.unwrap_or_default()
 }
 
 /// Returns whether the innermost of `parents` can have a child `child`, by the
@@ -97,7 +116,12 @@ pub fn takes_child(
             child: name,
             property,
         } => *name != child || has(property),
-        Constraint::OneOf(_) | Constraint::Both(..) | Constraint::PropertyNeeds(..) => true,
+        Constraint::OneOf(_)
+        | Constraint::AnyOf(_)
+        | Constraint::OneChild(_)
+        | Constraint::AnyChild(_)
+        | Constraint::Both(..)
+        | Constraint::PropertyNeeds(..) => true,
     })
 }
 
@@ -184,7 +208,7 @@ fn children(format: Format, parents: &[&str]) -> Option<&'static [NodeRule]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{nodes, properties, takes_child};
+    use super::{alternatives, nodes, properties, takes_child};
     use crate::format::Format;
 
     #[test]
@@ -250,5 +274,15 @@ mod tests {
         assert!(takes(&["block", "input"], "via", "from"));
         assert!(!takes(&["block", "input"], "via", "param"));
         assert!(takes(&[], "param", ""));
+    }
+
+    #[test]
+    fn a_stimulus_has_one_of_its_children() {
+        let format = Format::Scenario;
+        assert_eq!(alternatives(format, &["stimulus"]).len(), 6);
+        assert!(alternatives(format, &["check"]).is_empty());
+        assert!(alternatives(format, &[]).is_empty());
+        let names: Vec<_> = nodes(format, &["check"]).iter().map(|n| n.name).collect();
+        assert_eq!(names, ["range", "settle", "overshoot"]);
     }
 }

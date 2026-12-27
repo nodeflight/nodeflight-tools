@@ -25,7 +25,7 @@ use nf_core::model::{SourceFile, canonical, check};
 /// Runs per file.
 const RUNS: usize = 300;
 
-const PIECES: [&[u8]; 28] = [
+const PIECES: [&[u8]; 35] = [
     b"\n",
     b";",
     b" ",
@@ -53,6 +53,13 @@ const PIECES: [&[u8]; 28] = [
     b" side=top",
     b"output o\n",
     b"output o side=bottom\n",
+    b"stimulus \"a.b\" { constant 1; }\n",
+    b"sine frequency=1 amplitude=1\n",
+    b"range min=0\n",
+    b" from=0",
+    b" after=0.0",
+    b" override=#false",
+    b"record x \"a/b.c\"\n",
     b"\xc3\xa5",
 ];
 

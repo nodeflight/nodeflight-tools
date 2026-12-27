@@ -22,7 +22,7 @@ use std::path::Path;
 
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{
-    Graph, Hardware, Library, LoadedProject, Manifest, Project, SourceFile, Variables,
+    Graph, Hardware, Library, LoadedProject, Manifest, Project, Scenario, SourceFile, Variables,
 };
 
 use nf_core::catalog::Index;
@@ -32,8 +32,8 @@ use nf_core::diagnostic::Diagnostic;
 pub type Files = BTreeMap<String, Vec<u8>>;
 
 /// Suffixes of the formats with a canonical form.
-pub const SUFFIXES: [&str; 7] = [
-    "nfproj", "nflib", "nfgraph", "nfhw", "nfvars", "nfman", "nfcat",
+pub const SUFFIXES: [&str; 8] = [
+    "nfproj", "nflib", "nfgraph", "nfhw", "nfvars", "nfman", "nfcat", "nfscen",
 ];
 
 /// Returns the canonical text of the typed model of a file, which has every
@@ -47,6 +47,7 @@ pub fn model_text(file: &SourceFile) -> Result<String, Vec<Diagnostic>> {
         Format::Variables => Variables::parse(file)?.to_text(),
         Format::Manifest => Manifest::parse(file)?.to_text(),
         Format::Catalog => Index::parse(file)?.to_text(),
+        Format::Scenario => Scenario::parse(file)?.to_text(),
         format => panic!("{format:?} has no model"),
     })
 }
@@ -63,7 +64,7 @@ pub fn assert_same_model(a: &SourceFile, b: &SourceFile) {
     }
     compare!(
         Project => Project, Library => Library, Graph => Graph, Hardware => Hardware,
-        Variables => Variables, Manifest => Manifest, Catalog => Index
+        Variables => Variables, Manifest => Manifest, Catalog => Index, Scenario => Scenario
     );
 }
 

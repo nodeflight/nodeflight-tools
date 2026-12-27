@@ -45,6 +45,7 @@ mod manifest;
 mod order;
 mod quantity;
 mod resolve;
+pub mod scenario;
 mod source;
 mod stages;
 mod timing;

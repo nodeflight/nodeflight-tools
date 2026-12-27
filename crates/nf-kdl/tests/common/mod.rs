@@ -22,14 +22,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Suffixes of the KDL formats of `nodeflight-fw` and of scenarios.
-pub const LAYOUT_ONLY: [&str; 6] = [
-    "nfmod", "nfunits", "nfperiph", "nfchip", "nfboard", "nfscen",
-];
+/// Suffixes of the KDL formats of `nodeflight-fw`.
+pub const LAYOUT_ONLY: [&str; 5] = ["nfmod", "nfunits", "nfperiph", "nfchip", "nfboard"];
 
 /// Suffixes of the project formats, which have a canonical form.
-pub const PROJECT: [&str; 7] = [
-    "nfproj", "nflib", "nfgraph", "nfhw", "nfvars", "nfman", "nfcat",
+pub const PROJECT: [&str; 8] = [
+    "nfproj", "nflib", "nfgraph", "nfhw", "nfvars", "nfman", "nfcat", "nfscen",
 ];
 
 pub struct Fixture {

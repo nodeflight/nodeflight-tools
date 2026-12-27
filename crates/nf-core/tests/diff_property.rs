@@ -443,7 +443,8 @@ fn a_file_without_a_reported_change_has_the_same_values() {
     ];
     let (mut changed, mut equal) = (0, 0);
     for source in sources() {
-        if source.name.ends_with(".nfcat") {
+        // Formats without a comparison.
+        if source.name.ends_with(".nfcat") || source.name.ends_with(".nfscen") {
             continue;
         }
         assert_eq!(all_lines(&source, &source), [""; 0]);

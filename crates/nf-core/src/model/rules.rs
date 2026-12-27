@@ -21,15 +21,17 @@ use std::sync::Arc;
 
 use nf_kdl::Shown;
 
+use super::simulation::is_finite_swing;
 use super::{
-    Access, ArgumentValue, At, BlockKind, Digest, File, Graph, Level, Library, Lock, Name,
-    NumericParam, Param, ParamKind, Project, ProjectPath, Real, Source, SourceFile, WireReference,
+    Access, ArgumentValue, At, BlockKind, Digest, File, Graph, Level, Library, Limit, Lock, Name,
+    NumericParam, Param, ParamKind, Project, ProjectPath, Real, Scenario, Source, SourceFile,
+    Waveform, WireReference,
 };
 use crate::catalog::{Bounds, Number};
 use crate::diagnostic::Diagnostic;
-use crate::format::{FileKind, Format};
+use crate::format::{self, FileKind, Format};
 use crate::netlist::{MAX_QUEUED_FILES, MAX_STAGE_NAME_BYTES};
-use crate::reader::{AI, LIBRARY, PATH, RANGE, REFERENCE, STAGE};
+use crate::reader::{AI, LIBRARY, NAME, PATH, RANGE, REFERENCE, STAGE};
 
 /// Stages of a netlist: the `inc` queue also takes the defaults of the board
 /// and the values of the params.
@@ -285,5 +287,157 @@ fn range<T: std::fmt::Display, N: Number>(
     } else if !bounds.contains(value(&default.value)) {
         let headline = format!("Invalid value {} of {name}, range {bounds}", default.value);
         errors.push(file.error(default.span, RANGE, headline));
+    }
+}
+
+/// Suffix of a record.
+const RECORD_SUFFIX: &str = "nfrec";
+
+/// Checks that the paths of a scenario name files of the right kind. Returns
+/// whether all do.
+pub(super) fn scenario_suffixes(file: &File<Scenario>, errors: &mut Vec<Diagnostic>) -> bool {
+    let scenario = file.content();
+    let count = errors.len();
+    let project = [&scenario.project].into_iter();
+    suffixes(file, project, Format::Project, errors);
+    let graphs = scenario.graphs.iter().map(|graph| &graph.path);
+    suffixes(file, graphs, Format::Graph, errors);
+    for stimulus in &scenario.stimuli {
+        if let Waveform::Playback { path, .. } = &stimulus.waveform
+            && format::suffix(&path.value) != Some(RECORD_SUFFIX)
+        {
+            let headline = format!("Expected suffix .{RECORD_SUFFIX}, found {}", path.value);
+            errors.push(file.error(path.span, PATH, headline));
+        }
+    }
+    errors.len() == count
+}
+
+/// Checks the rules of a scenario file.
+pub(super) fn scenario(file: &File<Scenario>, errors: &mut Vec<Diagnostic>) {
+    scenario_suffixes(file, errors);
+    let scenario = file.content();
+    let graphs = scenario.graphs.iter().map(|graph| &graph.path);
+    duplicate_files(file, graphs, errors);
+    let cut = scenario
+        .cut
+        .iter()
+        .map(|name| (name.span, name.value.as_str()));
+    let records = scenario.records.iter();
+    let records = records.map(|signal| (signal.span, signal.value.as_str()));
+    for (kind, items) in [("cut", duplicates(cut)), ("record", duplicates(records))] {
+        for (span, name) in items {
+            errors.push(file.error(span, NAME, format!("Duplicate {kind} {name}")));
+        }
+    }
+    let mut rules = ScenarioRules { file, errors };
+    for stimulus in &scenario.stimuli {
+        rules.waveform(&stimulus.waveform);
+    }
+    for check in &scenario.checks {
+        for limit in &check.limits {
+            rules.limit(&check.signal.value, limit);
+        }
+    }
+}
+
+struct ScenarioRules<'a> {
+    file: &'a File<Scenario>,
+    errors: &'a mut Vec<Diagnostic>,
+}
+
+impl ScenarioRules<'_> {
+    fn error(&mut self, item: &At<Real>, headline: String) {
+        self.errors
+            .push(self.file.error(item.span, RANGE, headline));
+    }
+
+    /// Checks a time that needs a sample after it, or one at it.
+    fn start(&mut self, key: &str, time: &At<Real>) {
+        let duration = &self.file.content().duration.value;
+        if time.value.exact() >= duration.exact() {
+            let headline = format!(
+                "Invalid value {} of {key}, expected below duration {duration}",
+                time.value
+            );
+            self.error(time, headline);
+        }
+    }
+
+    /// Checks the end of a window that starts at the time `start`.
+    fn window(&mut self, key: &str, start: &At<Real>, until: &At<Real>) {
+        self.start(key, start);
+        let duration = &self.file.content().duration.value;
+        let end = until.value.exact();
+        let expected = if end <= start.value.exact() {
+            format!("above {key} {}", start.value)
+        } else if end > duration.exact() {
+            format!("at most duration {duration}")
+        } else {
+            return;
+        };
+        let headline = format!(
+            "Invalid value {} of until, expected {expected}",
+            until.value
+        );
+        self.error(until, headline);
+    }
+
+    /// Checks that the extremes of a sine are finite.
+    fn swing(&mut self, amplitude: &At<Real>, offset: &At<Real>) {
+        if !is_finite_swing(amplitude.value.exact(), offset.value.exact()) {
+            let headline = format!(
+                "Invalid amplitude {} at offset {}, expected finite float",
+                amplitude.value, offset.value
+            );
+            self.error(amplitude, headline);
+        }
+    }
+
+    fn waveform(&mut self, waveform: &Waveform) {
+        match waveform {
+            Waveform::Constant(_) => {}
+            Waveform::Step { at, .. } => self.start("at", at),
+            Waveform::Ramp { at, until, .. } => self.window("at", at, until),
+            Waveform::Sine {
+                amplitude, offset, ..
+            }
+            | Waveform::Chirp {
+                amplitude, offset, ..
+            } => self.swing(amplitude, offset),
+            Waveform::Playback { start, .. } => self.start("start", start),
+        }
+    }
+
+    fn limit(&mut self, signal: &str, limit: &Limit) {
+        match limit {
+            Limit::Range {
+                bounds,
+                after,
+                until,
+            } => {
+                if let (Some(min), Some(max)) = (bounds.min(), bounds.max())
+                    && min.value.exact() > max.value.exact()
+                {
+                    let headline =
+                        format!("Invalid range {} to {} of {signal}", min.value, max.value);
+                    self.error(min, headline);
+                }
+                match until {
+                    Some(until) => self.window("after", after, until),
+                    None => self.start("after", after),
+                }
+            }
+            Limit::Settle { after, .. } => self.start("after", after),
+            Limit::Overshoot {
+                from, to, after, ..
+            } => {
+                if from.value.exact() == to.value.exact() {
+                    let headline = format!("Invalid value {} of to, equal to from", to.value);
+                    self.error(to, headline);
+                }
+                self.start("after", after);
+            }
+        }
     }
 }

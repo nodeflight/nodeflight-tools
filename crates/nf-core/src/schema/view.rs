@@ -19,7 +19,7 @@
 use nf_kdl::{Document, Node};
 
 use super::field::Field;
-use super::types::{At, Place};
+use super::types::{At, Place, Real};
 use super::{Arguments, NodeRule, Properties, Schema, find};
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
@@ -115,7 +115,11 @@ impl<'a> View<'a> {
     /// Returns every argument.
     pub(crate) fn arguments<T: Field>(&self) -> Option<Vec<At<T>>> {
         let mut arguments: Vec<_> = self.node.args().collect();
-        if matches!(self.arguments, Arguments::List(_)) {
+        let is_sorted = |arguments| {
+            let order = nf_kdl::Order::Sorted;
+            matches!(arguments, Arguments::List { order: found, .. } if found == order)
+        };
+        if is_sorted(self.arguments) {
             arguments.sort_by_cached_key(|argument| argument.value.as_text());
         }
         let read = |argument: &nf_kdl::Spanned<nf_kdl::Value>| {
@@ -134,6 +138,14 @@ impl<'a> View<'a> {
             value: T::from_value(&value.value)?,
             span: value.span,
         })
+    }
+
+    /// Returns the number of the property `key`, which is 0 when it is left out.
+    pub(crate) fn number_or_zero(&self, key: &str) -> At<Real> {
+        let number: Option<At<Real>> = self.property(key);
+        // Every spelling of 0 gives the same model.
+        let number = number.filter(|number| !number.value.is_zero());
+        number.unwrap_or_else(|| Real::from(0).into())
     }
 
     /// Returns the keys of the properties without a row of their own, in the

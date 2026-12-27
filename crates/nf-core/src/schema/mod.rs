@@ -34,9 +34,9 @@ use crate::format::Format;
 use crate::netlist::Version;
 use field::{Field, Keyword, Tagged};
 use types::{
-    Access, ArgumentValue, BuildId, Commit, DevicePath, GraphReference, HierarchicalName,
-    InnerPath, Name, Orientation, ParamType, ParamValue, ProjectPath, QuantityText, Real, Release,
-    Requirement, Side, WireReference, Word, is_name,
+    Access, ArgumentValue, BuildId, ChannelName, Commit, DevicePath, GraphReference,
+    HierarchicalName, InnerPath, Name, Orientation, ParamType, ParamValue, ProjectPath,
+    QuantityText, Real, Release, Requirement, Side, SignalReference, WireReference, Word, is_name,
 };
 pub(crate) use view::{Build, Model, View, doc_node, read, validate};
 
@@ -77,8 +77,11 @@ pub(crate) struct NodeRule {
 #[derive(Debug, Clone, Copy)]
 enum Arguments {
     Fixed(&'static [Type]),
-    /// One or more, sorted in the canonical form.
-    List(Type),
+    /// One or more, which the canonical form writes in the order `order`.
+    List {
+        kind: Type,
+        order: Order,
+    },
 }
 
 /// Properties in canonical order.
@@ -115,8 +118,17 @@ pub(crate) struct PropertyRule {
 enum Presence {
     Required,
     Optional,
-    /// A property that is left out has this text.
-    Default(&'static str),
+    /// A property that is left out has this value.
+    Default(DefaultValue),
+}
+
+/// Value of a property that is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefaultValue {
+    Word(&'static str),
+    /// The number 0, however it is spelled, without a sign.
+    Zero,
+    False,
 }
 
 /// Condition on the properties and children of one node.
@@ -124,6 +136,12 @@ enum Presence {
 pub(crate) enum Constraint {
     /// The node has exactly one of the properties.
     OneOf(&'static [&'static str]),
+    /// The node has one of the properties or several.
+    AnyOf(&'static [&'static str]),
+    /// The node has children of exactly one of the names.
+    OneChild(&'static [&'static str]),
+    /// The node has children of one of the names or of several.
+    AnyChild(&'static [&'static str]),
     /// The node has both properties or none.
     Both(&'static str, &'static str),
     /// Children of this name need the property.
@@ -136,7 +154,7 @@ pub(crate) enum Constraint {
 }
 
 /// Row of the type table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Type {
     Name,
     HierarchicalName,
@@ -146,6 +164,8 @@ pub(crate) enum Type {
     ProjectPath,
     GraphReference,
     WireReference,
+    SignalReference,
+    ChannelName,
     Quantity,
     /// Version of two numbers.
     Version,
@@ -164,6 +184,9 @@ pub(crate) enum Type {
     /// Integer from the first number to the second.
     IntWithin(i32, i32),
     Float,
+    /// Number from the first one to the second, compared before it is rounded
+    /// to binary32. The second can be infinite.
+    FloatWithin(f64, f64),
     Bool,
     ParamValue,
     ArgumentValue,
@@ -175,7 +198,7 @@ pub(crate) enum Type {
 
 impl Schema {
     /// Returns the table of a format; `None` for the formats that
-    /// `nodeflight-fw` defines and for scenarios.
+    /// `nodeflight-fw` defines.
     pub(crate) fn of(format: Format) -> Option<&'static Self> {
         Some(match format {
             Format::Project => &tables::PROJECT,
@@ -185,8 +208,8 @@ impl Schema {
             Format::Variables => &tables::VARIABLES,
             Format::Manifest => &tables::MANIFEST,
             Format::Catalog => &tables::CATALOG,
-            Format::Scenario
-            | Format::Modules
+            Format::Scenario => &tables::SCENARIO,
+            Format::Modules
             | Format::Units
             | Format::Peripherals
             | Format::Chip
@@ -232,10 +255,21 @@ impl NodeRule {
         }
     }
 
-    /// Row of a node that takes one or more arguments, in any order.
-    pub(crate) const fn list(name: &'static str, argument: Type) -> Self {
+    /// Row of a node that takes one or more arguments, whose order has no
+    /// meaning: the canonical form sorts them.
+    pub(crate) const fn set(name: &'static str, kind: Type) -> Self {
+        let order = Order::Sorted;
         Self {
-            arguments: Arguments::List(argument),
+            arguments: Arguments::List { kind, order },
+            ..Self::new(name, &[])
+        }
+    }
+
+    /// Row of a node that takes one or more arguments, which keep their order.
+    pub(crate) const fn list(name: &'static str, kind: Type) -> Self {
+        let order = Order::File;
+        Self {
+            arguments: Arguments::List { kind, order },
             ..Self::new(name, &[])
         }
     }
@@ -362,7 +396,36 @@ impl PropertyRule {
         Self {
             key,
             kind,
-            presence: Presence::Default(value),
+            presence: Presence::Default(DefaultValue::Word(value)),
+        }
+    }
+
+    /// Row of a number that is 0 when it is left out.
+    pub(crate) const fn or_zero(key: &'static str, kind: Type) -> Self {
+        Self {
+            key,
+            kind,
+            presence: Presence::Default(DefaultValue::Zero),
+        }
+    }
+
+    /// Row of a bool that is false when it is left out.
+    pub(crate) const fn or_false(key: &'static str) -> Self {
+        Self {
+            key,
+            kind: Type::Bool,
+            presence: Presence::Default(DefaultValue::False),
+        }
+    }
+}
+
+impl DefaultValue {
+    /// Returns whether a property with `value` means the same as none.
+    fn is(self, value: &Value) -> bool {
+        match self {
+            Self::Word(word) => value.as_text().as_deref() == Some(word),
+            Self::Zero => Real::from_value(value).is_some_and(|number| number.is_zero()),
+            Self::False => matches!(value, Value::Bool(false)),
         }
     }
 }
@@ -395,6 +458,8 @@ impl Type {
             Self::InnerPath | Self::ProjectPath => "path",
             Self::GraphReference => "graph reference",
             Self::WireReference => "wire reference",
+            Self::SignalReference => "signal",
+            Self::ChannelName => "channel name",
             Self::Quantity => "quantity",
             Self::Version | Self::Release | Self::Requirement => "version",
             Self::DevicePath => "device path",
@@ -402,7 +467,7 @@ impl Type {
             Self::Digest => "digest",
             Self::Sha256 | Self::BuildId => "hex",
             Self::Int | Self::IntWithin(..) => "int",
-            Self::Float => "float",
+            Self::Float | Self::FloatWithin(..) => "float",
             Self::Bool => "bool",
             Self::ParamValue => "int, float or bool",
             Self::ArgumentValue => "argument value",
@@ -424,8 +489,8 @@ impl Type {
         }
     }
 
-    /// Returns whether a value is of the type. The range of an integer is a
-    /// check of its own.
+    /// Returns whether a value is of the type. The range of a number is a check
+    /// of its own.
     fn accepts(self, value: &Value) -> bool {
         fn is<T: Field>(value: &Value) -> bool {
             T::from_value(value).is_some()
@@ -439,6 +504,8 @@ impl Type {
             Self::ProjectPath => is::<ProjectPath>(value),
             Self::GraphReference => is::<GraphReference>(value),
             Self::WireReference => is::<WireReference>(value),
+            Self::SignalReference => is::<SignalReference>(value),
+            Self::ChannelName => is::<ChannelName>(value),
             Self::Quantity => is::<QuantityText>(value),
             Self::Version => is::<Version>(value),
             Self::Release => is::<Release>(value),
@@ -449,7 +516,7 @@ impl Type {
             Self::Sha256 => is::<Digest>(value),
             Self::BuildId => is::<BuildId>(value),
             Self::Int | Self::IntWithin(..) => is::<i32>(value),
-            Self::Float => is::<Real>(value),
+            Self::Float | Self::FloatWithin(..) => is::<Real>(value),
             Self::Bool => is::<bool>(value),
             Self::ParamValue => is::<ParamValue>(value),
             Self::ArgumentValue => is::<ArgumentValue>(value),

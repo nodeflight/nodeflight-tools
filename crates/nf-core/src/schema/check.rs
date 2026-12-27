@@ -20,6 +20,8 @@ use std::collections::BTreeSet;
 
 use nf_kdl::{Node, Shown, Spanned, Value};
 
+use super::field::Field;
+use super::types::Real;
 use super::{Arguments, Constraint, NodeRule, Presence, Properties, PropertyRule, Schema, Type};
 use crate::reader::{Reader, SCHEMA, property, show};
 
@@ -73,7 +75,7 @@ fn first_text(node: &Node, rule: &NodeRule) -> Option<String> {
     let value = &node.args().next()?.value;
     let kind = match rule.arguments {
         Arguments::Fixed(types) => *types.first()?,
-        Arguments::List(kind) => kind,
+        Arguments::List { kind, .. } => kind,
     };
     let text = value.as_text().filter(|_| kind.accepts(value));
     text.map(|text| text.into_owned())
@@ -91,7 +93,7 @@ fn check_node(reader: &mut Reader<'_>, node: &Node, rule: &'static NodeRule) {
                 reader.argument_count(node, types.len(), count);
             }
         }
-        Arguments::List(kind) => {
+        Arguments::List { kind, .. } => {
             for value in reader.argument_list(node) {
                 check_value(reader, kind, value, rule.name);
             }
@@ -107,7 +109,14 @@ fn check_node(reader: &mut Reader<'_>, node: &Node, rule: &'static NodeRule) {
             }
         }
     }
+    let errors = reader.error_count();
     check_nodes(reader, node, node.children().iter(), rule.children);
+    // A misspelled child is one mistake as well.
+    if reader.error_count() == errors {
+        for constraint in rule.constraints {
+            check_alternatives(reader, node, constraint);
+        }
+    }
 }
 
 fn check_value(reader: &mut Reader<'_>, kind: Type, value: &Spanned<Value>, item: &str) {
@@ -116,8 +125,19 @@ fn check_value(reader: &mut Reader<'_>, kind: Type, value: &Spanned<Value>, item
             Some(words) => reader.invalid_keyword(value, &words),
             None => reader.invalid(kind.name(), value),
         }
-    } else if let Type::IntWithin(min, max) = kind {
-        reader.integer_within(item, value, min.into(), max.into());
+        return;
+    }
+    match kind {
+        Type::IntWithin(min, max) => {
+            reader.integer_within(item, value, min.into(), max.into());
+        }
+        Type::FloatWithin(min, max) => {
+            let number = Real::from_value(&value.value).map(|number| number.exact());
+            if number.is_some_and(|number| !(min..=max).contains(&number)) {
+                reader.outside(item, value, &format!("{min} to {max}"));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -191,6 +211,27 @@ fn is_in_any(tables: &[(&str, &[PropertyRule])], key: &str) -> bool {
     rules.any(|rule| rule.key == key)
 }
 
+/// Checks a condition on the names of the children.
+fn check_alternatives(reader: &mut Reader<'_>, node: &Node, constraint: &Constraint) {
+    let count = |names: &[&str]| {
+        let has = |name: &&&str| {
+            let mut children = node.children().iter();
+            children.any(|child| child.name().value.as_str() == **name)
+        };
+        names.iter().filter(has).count()
+    };
+    let headline = match constraint {
+        Constraint::OneChild(names) if count(names) != 1 => {
+            format!("Expected one of {}", names.join(", "))
+        }
+        Constraint::AnyChild(names) if count(names) == 0 => {
+            format!("Expected at least one of {}", names.join(", "))
+        }
+        _ => return,
+    };
+    reader.node_error(node, SCHEMA, headline);
+}
+
 /// Checks a condition. Returns whether it holds.
 fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constraint) -> bool {
     let has = |key: &str| node.prop(key).is_some();
@@ -208,6 +249,16 @@ fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constrain
             }
             holds
         }
+        Constraint::AnyOf(keys) => {
+            let holds = keys.iter().any(|key| has(key));
+            if !holds {
+                let headline = format!("Expected at least one of {}", keys.join(", "));
+                reader.node_error(node, SCHEMA, headline);
+            }
+            holds
+        }
+        // Conditions on children alone come after the children.
+        Constraint::OneChild(_) | Constraint::AnyChild(_) => true,
         Constraint::Both(first, second) => {
             let holds = has(first) == has(second);
             if !holds {

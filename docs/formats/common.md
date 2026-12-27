@@ -1,8 +1,9 @@
 # Common rules
 
 These rules hold for `.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`,
-`.nfman` and `.nfcat`. The files are KDL v2 in the subset that `nodeflight-fw`
-defines in `docs/module_description_format.md`, section "KDL subset".
+`.nfman`, `.nfcat` and `.nfscen`. The files are KDL v2 in the subset that
+`nodeflight-fw` defines in `docs/module_description_format.md`, section "KDL
+subset".
 
 ## Format node
 
@@ -42,6 +43,8 @@ file. The suffix matches it; the pairs are in the [index](README.md).
 | path | See [Paths](#paths) | quoted |
 | graph reference | See [References](#references) | quoted |
 | wire reference | See [References](#references) | quoted |
+| signal | See [Signals](nfscen.md#signals); at most 64 bytes in the name of the block and in the one of the output | quoted |
+| channel name | String of 1 to 64 bytes without NUL | quoted |
 | quantity | Quantity expression of `docs/module_description_format.md` in `nodeflight-fw` | quoted |
 | version | Decimal integers without leading zeros, joined by `.`; the format gives their number | quoted |
 | device path | See [Paths](#paths) | quoted |
@@ -87,8 +90,8 @@ peripheral tags.
 - A component consists of letters, digits, `.`, `_`, `-` and `+`. The
   components `.` and the empty component are invalid, so a path has no
   leading, trailing or double `/`.
-- `..` is valid only in `.nfproj` and in the `source` nodes of `.nfman`, and
-  only before every other component.
+- `..` is valid only in `.nfproj`, in `.nfscen` and in the `source` nodes of
+  `.nfman`, and only before every other component.
 - A path names a file, unless the format says directory.
 - The file names of the `.nfproj` file, of the `.nflib` files and of the files
   of the catalog follow the rule for a component as well.
@@ -161,10 +164,10 @@ per format; an empty group adds no blank line. There is no other blank line.
 - The text of a comment, from `//` on, is unchanged except for trailing
   spaces, tabs and carriage returns, which are removed.
 
-### Formats of nodeflight-fw and scenarios
+### Formats of nodeflight-fw
 
-For the KDL formats of `nodeflight-fw` and for `.nfscen`, `nfutil fmt`
-applies "Characters and lines" and "Comments" only. The order of nodes, the
+For the KDL formats of `nodeflight-fw`, `nfutil fmt` applies "Characters and
+lines" and "Comments" only. The order of nodes, the
 order of the arguments and properties of a node, which may be mixed, the
 spelling of strings and numbers, and blank lines stay, except that several
 blank lines become one, and blank lines at the start and the end of the file
@@ -176,8 +179,10 @@ or of a child block are removed.
 <path>:<line>:<column>: <severity>: [<code>]: <headline>
 ```
 
-- `<path>` is the project path when the command names a `.nfproj` file, and
-  the path as given on the command line when it names the file itself.
+- `<path>` is the project path when the command names a `.nfproj` file, the
+  path relative to the directory of the scenario when it names a `.nfscen`
+  file, and the path as given on the command line when it names another file
+  itself.
 - `<line>` and `<column>` count from 1. A column is one Unicode character; a
   tab is one.
 - The position is the first character of the item at fault: the argument, or
@@ -205,8 +210,9 @@ file, the first phase stops at the first error. It also reports what keeps a
 file from being read: a path with the wrong suffix, a missing or unreadable
 file, a directory that is no library, and a missing file of the catalog. The
 files that a `.nfproj` file names are read once that file passes the first two
-phases, and so are those of a `.nflib` file. A command that names a single
-file runs the third phase only for the rules that need no other file.
+phases, and so are those of a `.nflib` or `.nfscen` file. A command that names a single
+file other than a `.nfproj` or `.nfscen` file runs the third phase only for the
+rules that need no other file.
 [Netlists](#netlists) have rules of their own.
 
 Diagnostics go to stderr, sorted by path, line, column, then by the rest of

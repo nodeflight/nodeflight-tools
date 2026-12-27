@@ -39,26 +39,33 @@ pub struct VariableValue {
 
 named!(VariableValue);
 
+impl VariableValue {
+    pub(super) fn read(node: &View<'_>) -> Option<Self> {
+        Some(Self {
+            name: node.argument(0)?,
+            value: node.argument(1)?,
+        })
+    }
+
+    /// Returns the value as a node `node`.
+    pub(super) fn write(&self, node: &str) -> Node {
+        Node::build(node)
+            .argument(&self.name.value)
+            .argument(&self.value.value)
+    }
+}
+
 impl Model for Variables {
     const SCHEMA: &'static Schema = &tables::VARIABLES;
 
     fn read(file: &View<'_>) -> Option<Self> {
         Some(Self {
-            values: Items::new(file.read_all("value", |node| {
-                Some(VariableValue {
-                    name: node.argument(0)?,
-                    value: node.argument(1)?,
-                })
-            })?)?,
+            values: Items::new(file.read_all("value", VariableValue::read)?)?,
         })
     }
 
     fn write(&self) -> Vec<Node> {
-        let write = |value: &VariableValue| {
-            Node::build("value")
-                .argument(&value.name.value)
-                .argument(&value.value.value)
-        };
-        self.values.iter().map(write).collect()
+        let values = self.values.iter();
+        values.map(|value| value.write("value")).collect()
     }
 }

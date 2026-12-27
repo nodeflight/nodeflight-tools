@@ -18,6 +18,9 @@
 
 use super::{Constraint, NodeRule, PropertyRule, Schema, Type};
 use crate::format::Format;
+use crate::model::simulation::{
+    MAX_DURATION, MAX_SCHEDULE_RATE, MIN_DURATION, MIN_FREQUENCY, MIN_SCHEDULE_RATE,
+};
 
 const fn node(name: &'static str, arguments: &'static [Type]) -> NodeRule {
     NodeRule::new(name, arguments)
@@ -31,11 +34,16 @@ const fn optional(key: &'static str, kind: Type) -> PropertyRule {
     PropertyRule::optional(key, kind)
 }
 
+const fn or_zero(key: &'static str, kind: Type) -> PropertyRule {
+    PropertyRule::or_zero(key, kind)
+}
+
 const DOC: NodeRule = node("doc", &[Type::Text]);
 const NAME: NodeRule = node("name", &[Type::Name]).at_least(1);
 const POINT: &[Type] = &[Type::Int, Type::Int];
 const AT: NodeRule = node("at", POINT).at_least(1);
 const SIZE: Type = Type::IntWithin(1, i32::MAX);
+const PRIORITY: Type = Type::IntWithin(0, 7);
 const SHA256: PropertyRule = required("sha256", Type::Sha256);
 
 pub(crate) static PROJECT: Schema = Schema {
@@ -66,7 +74,7 @@ pub(crate) static PROJECT: Schema = Schema {
             .children(&[node("stage", &[Type::Name])
                 .repeated()
                 .unique()
-                .children(&[NodeRule::list("include", Type::Name)])]),
+                .children(&[NodeRule::set("include", Type::Name)])]),
         node("ai", &[])
             .group(4)
             .properties(&[required("default", Type::Access)])
@@ -112,7 +120,7 @@ pub(crate) static GRAPH: Schema = Schema {
             .repeated()
             .unique()
             .group(1)
-            .properties(&[required("priority", Type::IntWithin(0, 7))])
+            .properties(&[required("priority", PRIORITY)])
             .children(&[DOC]),
         // Schedule port.
         node("schedule", &[Type::Name])
@@ -283,5 +291,107 @@ pub(crate) static CATALOG: Schema = Schema {
             required("commit", Type::Commit),
             required("build-id", Type::BuildId),
         ]),
+    ],
+};
+
+/// Time, tolerance or part.
+const FROM_ZERO: Type = Type::FloatWithin(0.0, f64::INFINITY);
+const FREQUENCY: Type = Type::FloatWithin(MIN_FREQUENCY, f64::INFINITY);
+const SCHEDULE_RATE: Type = Type::IntWithin(MIN_SCHEDULE_RATE, MAX_SCHEDULE_RATE);
+const DURATION: Type = Type::FloatWithin(MIN_DURATION, MAX_DURATION);
+
+pub(crate) static SCENARIO: Schema = Schema {
+    format: Format::Scenario,
+    nodes: &[
+        DOC,
+        node("project", &[Type::ProjectPath]).at_least(1).group(1),
+        node("catalog", &[Type::ProjectPath]).at_least(1).group(1),
+        node("graph", &[Type::Name, Type::ProjectPath])
+            .sorted()
+            .unique()
+            .group(1),
+        node("test", &[Type::GraphReference]).group(1),
+        NodeRule::set("cut", Type::Name).group(1),
+        node("duration", &[DURATION]).at_least(1).group(1),
+        node("schedule", &[Type::Name])
+            .repeated()
+            .unique()
+            .group(2)
+            .properties(&[
+                optional("frequency", SCHEDULE_RATE),
+                optional("priority", PRIORITY),
+                PropertyRule::or_false("override"),
+            ])
+            .constraints(&[Constraint::AnyOf(&["frequency", "priority"])]),
+        node("param", &[Type::HierarchicalName, Type::ParamValue])
+            .sorted()
+            .unique()
+            .group(2),
+        node("stimulus", &[Type::SignalReference])
+            .repeated()
+            .unique()
+            .group(3)
+            .constraints(&[Constraint::OneChild(&[
+                "constant", "step", "ramp", "sine", "chirp", "playback",
+            ])])
+            .children(&[
+                node("constant", &[Type::Float]),
+                node("step", &[]).properties(&[
+                    required("at", FROM_ZERO),
+                    or_zero("from", Type::Float),
+                    required("to", Type::Float),
+                ]),
+                node("ramp", &[]).properties(&[
+                    required("at", FROM_ZERO),
+                    required("until", FROM_ZERO),
+                    or_zero("from", Type::Float),
+                    required("to", Type::Float),
+                ]),
+                node("sine", &[]).properties(&[
+                    required("frequency", FREQUENCY),
+                    required("amplitude", Type::Float),
+                    or_zero("offset", Type::Float),
+                ]),
+                node("chirp", &[]).properties(&[
+                    required("from", FREQUENCY),
+                    required("to", FREQUENCY),
+                    required("amplitude", Type::Float),
+                    or_zero("offset", Type::Float),
+                ]),
+                node("playback", &[Type::ProjectPath]).properties(&[
+                    required("channel", Type::ChannelName),
+                    or_zero("start", FROM_ZERO),
+                ]),
+            ]),
+        NodeRule::list("record", Type::SignalReference)
+            .repeated()
+            .group(3),
+        node("check", &[Type::SignalReference])
+            .repeated()
+            .unique()
+            .group(4)
+            .constraints(&[Constraint::AnyChild(&["range", "settle", "overshoot"])])
+            .children(&[
+                node("range", &[])
+                    .repeated()
+                    .properties(&[
+                        optional("min", Type::Float),
+                        optional("max", Type::Float),
+                        or_zero("after", FROM_ZERO),
+                        optional("until", FROM_ZERO),
+                    ])
+                    .constraints(&[Constraint::AnyOf(&["min", "max"])]),
+                node("settle", &[]).repeated().properties(&[
+                    required("to", Type::Float),
+                    required("tolerance", FROM_ZERO),
+                    required("after", FROM_ZERO),
+                ]),
+                node("overshoot", &[]).repeated().properties(&[
+                    required("from", Type::Float),
+                    required("to", Type::Float),
+                    required("max", FROM_ZERO),
+                    required("after", FROM_ZERO),
+                ]),
+            ]),
     ],
 };

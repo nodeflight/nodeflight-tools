@@ -68,7 +68,7 @@ pub(super) fn apply(
 }
 
 /// Returns whether no value is valid, which is an error of the declaration.
-fn has_empty_range(kind: &ParamKind) -> bool {
+pub(super) fn has_empty_range(kind: &ParamKind) -> bool {
     match kind {
         ParamKind::Float(param) => param.bounds().is_empty(),
         ParamKind::Int(param) => param.bounds().is_empty(),

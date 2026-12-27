@@ -366,18 +366,15 @@ graph b \"b.nfgraph\"
 #[test]
 fn formats_without_a_table_keep_their_order() {
     let source = file(
-        "s.nfscen",
-        "nodeflight-scenario version=1\r\n\n\n  b \"x\" 1e1 ;a\n",
+        "m.nfmod",
+        "nodeflight-modules version=1\r\n\n\n  b \"x\" 1e1 ;a\n",
     );
-    let expected = "nodeflight-scenario version=1\n\nb \"x\" 1e1\na\n";
-    assert_eq!(
-        canonical(&source, Format::Scenario).as_deref(),
-        Ok(expected)
-    );
-    let wrong = canonical(&source, Format::Modules).expect_err("format differs");
+    let expected = "nodeflight-modules version=1\n\nb \"x\" 1e1\na\n";
+    assert_eq!(canonical(&source, Format::Modules).as_deref(), Ok(expected));
+    let wrong = canonical(&source, Format::Units).expect_err("format differs");
     assert_eq!(
         wrong[0].to_string(),
-        "s.nfscen:1:1: error: [format error]: Expected nodeflight-modules, found nodeflight-scenario"
+        "m.nfmod:1:1: error: [format error]: Expected nodeflight-units, found nodeflight-modules"
     );
 }
 

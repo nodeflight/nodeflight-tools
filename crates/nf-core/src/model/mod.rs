@@ -46,6 +46,8 @@ mod load;
 mod manifest;
 mod project;
 mod rules;
+mod scenario;
+pub mod simulation;
 mod variables;
 
 pub use file::{File, canonical, canonical_text, check, format_of};
@@ -56,16 +58,21 @@ pub use graph::{
 pub use hardware::{Hardware, Peripheral, SlotAssignment};
 pub use items::{Items, Named};
 pub use library::{GraphEntry, Library, LibraryRequirement};
-pub use load::{LoadedLibrary, LoadedProject};
+pub use load::{LoadedLibrary, LoadedProject, LoadedScenario};
 pub use manifest::{FileDigest, Firmware, Manifest, ManifestComments, Tool};
 pub use nf_kdl::Word as Key;
 pub use project::{Ai, CatalogEntry, Include, Level, LibraryEntry, Lock, Output, Project, Stage};
+pub use scenario::{
+    Check, Limit, LimitBounds, Scenario, ScenarioCatalog, ScenarioSchedule, ScheduleRates,
+    Stimulus, Waveform,
+};
 pub use variables::{VariableValue, Variables};
 
 pub use crate::digest::Digest;
 pub use crate::netlist::SourceFile;
 pub use crate::schema::types::{
-    Access, ArgumentValue, At, BuildId, Commit, DevicePath, GraphReference, HierarchicalName,
-    InnerPath, Literal, MAX_NAME_BYTES, Name, Orientation, ParamValue, Place, ProjectPath,
-    QuantityText, Real, Release, Requirement, Side, WireReference, Word,
+    Access, ArgumentValue, At, BuildId, ChannelName, Commit, DevicePath, GraphReference,
+    HierarchicalName, InnerPath, Literal, MAX_NAME_BYTES, Name, Orientation, ParamValue, Place,
+    ProjectPath, QuantityText, Real, Release, Requirement, Side, SignalParts, SignalReference,
+    WireReference, Word,
 };

@@ -46,7 +46,7 @@ impl Form for Schema {
             order: rule.order,
             arguments: match rule.arguments {
                 Arguments::Fixed(_) => Order::File,
-                Arguments::List(_) => Order::Sorted,
+                Arguments::List { order, .. } => order,
             },
             is_omitted: rule.is_omittable && node.props().all(is_default),
         }
@@ -61,7 +61,7 @@ impl Form for Schema {
         let rules = rule.properties.rules(node).unwrap_or_default();
         if let Some(index) = rules.iter().position(|rule| rule.key == key) {
             return match rules[index].presence {
-                Presence::Default(default) if is_text(default) => PropertyForm::Omitted,
+                Presence::Default(default) if default.is(value) => PropertyForm::Omitted,
                 _ => PropertyForm::Row(index),
             };
         }
@@ -77,7 +77,7 @@ impl Form for Schema {
         let kind = self.row(parents, node).and_then(|(_, rule)| match slot {
             Slot::Argument(index) => match rule.arguments {
                 Arguments::Fixed(types) => types.get(index).copied(),
-                Arguments::List(kind) => Some(kind),
+                Arguments::List { kind, .. } => Some(kind),
             },
             Slot::Property(key) => rule.properties.kind(node, key),
         });

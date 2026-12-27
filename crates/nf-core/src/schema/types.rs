@@ -140,7 +140,7 @@ text_type!(
 text_type!(
     /// Names joined by `/`: a name with the instances that contain it.
     HierarchicalName,
-    |text| text.len() <= MAX_NAME_BYTES && text.split('/').all(is_name)
+    is_hierarchical
 );
 text_type!(
     /// Name that may contain `-`, such as the one of a deployment.
@@ -156,6 +156,20 @@ text_type!(
     /// Path that may start with `..` components.
     ProjectPath,
     is_project_path
+);
+text_type!(
+    /// Reference to a signal of a graph or of the graphs that it instantiates:
+    /// `port` or `block.output`, with the hierarchical name of the block.
+    SignalReference,
+    |text| match text.split_once('.') {
+        None => is_name(text),
+        Some((block, output)) => is_hierarchical(block) && is_name(output),
+    }
+);
+text_type!(
+    /// Name of a channel of a record: 1 to 64 bytes without NUL.
+    ChannelName,
+    |text| (1..=MAX_NAME_BYTES).contains(&text.len()) && !text.contains('\0')
 );
 text_type!(
     /// Path of a file or directory on the device.
@@ -244,6 +258,10 @@ pub(crate) fn is_name(text: &str) -> bool {
     text.len() <= MAX_NAME_BYTES && is_identifier(text) && !is_reserved(text)
 }
 
+fn is_hierarchical(text: &str) -> bool {
+    text.len() <= MAX_NAME_BYTES && text.split('/').all(is_name)
+}
+
 fn is_word(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_alphabetic())
         && text
@@ -329,6 +347,29 @@ impl fmt::Display for WireReference {
         match self {
             Self::Inport(inport) => inport.fmt(f),
             Self::Output { block, output } => write!(f, "{block}.{output}"),
+        }
+    }
+}
+
+/// Parts of a [`SignalReference`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalParts<'a> {
+    /// Port of the graph, or input that a module of the simulation names.
+    Port(&'a str),
+    /// Output of a module, or outport of an instance.
+    Output {
+        /// Hierarchical name.
+        block: &'a str,
+        output: &'a str,
+    },
+}
+
+impl SignalReference {
+    /// Returns the names that the reference consists of.
+    pub fn parts(&self) -> SignalParts<'_> {
+        match self.0.split_once('.') {
+            None => SignalParts::Port(&self.0),
+            Some((block, output)) => SignalParts::Output { block, output },
         }
     }
 }
@@ -473,6 +514,12 @@ impl fmt::Display for Literal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Real(pub(super) Literal);
 
+impl From<i32> for Real {
+    fn from(value: i32) -> Self {
+        Self(value.into())
+    }
+}
+
 impl Real {
     /// Returns the number with the shortest spelling that rounds to `value`;
     /// `None` when it is not finite.
@@ -484,6 +531,20 @@ impl Real {
     pub fn get(&self) -> f32 {
         // The value is finite, so the default is not used.
         self.0.to_f32().unwrap_or_default()
+    }
+
+    /// Returns the binary64 value nearest to the number as it is written.
+    pub fn exact(&self) -> f64 {
+        // The standard library reads every canonical spelling; a longer number
+        // can keep one that it does not, such as hexadecimal digits.
+        let text = self.0.to_string();
+        text.parse().unwrap_or_else(|_| self.get().into())
+    }
+
+    /// Returns whether the number is 0 without a sign.
+    pub(crate) fn is_zero(&self) -> bool {
+        let value = self.exact();
+        value == 0.0 && value.is_sign_positive()
     }
 
     /// Returns the number as it is written.

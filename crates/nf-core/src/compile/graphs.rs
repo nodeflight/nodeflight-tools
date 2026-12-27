@@ -58,6 +58,10 @@ impl<'p> Source<'p> {
         matches!(self.scope, Scope::Top)
     }
 
+    pub(super) fn file(&self) -> &'p File<Graph> {
+        self.file
+    }
+
     pub(super) fn content(&self) -> &'p Graph {
         self.file.content()
     }
@@ -100,8 +104,11 @@ impl<'p> Source<'p> {
         let Scope::Library(library) = self.scope else {
             return path.to_owned();
         };
-        let directory = library.entry().path.value.as_str();
-        let name = directory.rsplit('/').next().unwrap_or(directory);
+        let entry = library.entry().path.value.as_str();
+        let name = entry.rsplit('/').next().unwrap_or(entry);
+        // The library file is directly in the directory.
+        let file = library.file().path();
+        let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
         let inner = path.strip_prefix(directory).unwrap_or(path);
         format!("{name}/{}", inner.trim_start_matches('/'))
     }
@@ -111,6 +118,8 @@ impl<'p> Source<'p> {
 pub(super) struct Graphs<'p> {
     /// The top graph is the first one.
     sources: Vec<Source<'p>>,
+    /// Graphs beside the top graph.
+    ids: Ids<'p>,
     /// Graph of each block that instantiates one, by the name of the block.
     /// A reference with an error is left out.
     targets: BTreeMap<(GraphId, &'p str), GraphId>,
@@ -119,6 +128,9 @@ pub(super) struct Graphs<'p> {
     /// Graphs above [`MAX_BLOCKS`].
     oversized: BTreeSet<GraphId>,
 }
+
+/// Graphs by library, `None` for the project, and name.
+type Ids<'p> = BTreeMap<(Option<&'p str>, &'p str), GraphId>;
 
 /// Result of looking up a reference.
 enum Found {
@@ -137,8 +149,7 @@ impl<'p> Graphs<'p> {
             file: project.top(),
             scope: Scope::Top,
         }];
-        // Library, `None` for the project, and graph.
-        let mut ids: BTreeMap<(Option<&str>, &str), GraphId> = BTreeMap::new();
+        let mut ids = Ids::new();
         let own = project.graphs().map(|graph| (None, Scope::Project, graph));
         let libraries = project.libraries().iter().flat_map(|library| {
             let name = library.entry().name.value.as_str();
@@ -152,13 +163,14 @@ impl<'p> Graphs<'p> {
 
         let mut graphs = Self {
             sources,
+            ids,
             targets: BTreeMap::new(),
             order: Vec::new(),
             oversized: BTreeSet::new(),
         };
         for (index, source) in graphs.sources.iter().enumerate() {
             for (block, reference) in instances(source.content()) {
-                match find(project, &ids, source.scope, &reference.value) {
+                match find(project, &graphs.ids, source.scope, &reference.value) {
                     Found::Graph(target) => {
                         let key = (GraphId(index), block.name.value.as_str());
                         graphs.targets.insert(key, target);
@@ -174,6 +186,15 @@ impl<'p> Graphs<'p> {
         graphs.sort(diagnostics);
         graphs.limit(diagnostics);
         graphs
+    }
+
+    /// Returns the graph that a reference of the project names.
+    pub(super) fn get(&self, reference: &GraphReference) -> Option<GraphId> {
+        let key = match reference {
+            GraphReference::Own(graph) => (None, graph.as_str()),
+            GraphReference::Library { library, graph } => (Some(library.as_str()), graph.as_str()),
+        };
+        self.ids.get(&key).copied()
     }
 
     pub(super) fn source(&self, id: GraphId) -> Source<'p> {
@@ -310,7 +331,7 @@ fn instances(graph: &Graph) -> impl Iterator<Item = (&Block, &At<GraphReference>
 
 fn find(
     project: &LoadedProject,
-    ids: &BTreeMap<(Option<&str>, &str), GraphId>,
+    ids: &Ids<'_>,
     scope: Scope<'_>,
     reference: &GraphReference,
 ) -> Found {

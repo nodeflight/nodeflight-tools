@@ -12,7 +12,7 @@ Terms: [Terminology](../terminology.md). Rules that hold for every format:
 | `.nfvars` | `nodeflight-vars` | Variables: values of params | [nfvars.md](nfvars.md) |
 | `.nfman` | `nodeflight-manifest` | Manifest: digests and input files of a build | [nfman.md](nfman.md) |
 | `.nfcat` | `nodeflight-catalog` | Catalog index: deployment, target, firmware build | [nfcat.md](nfcat.md) |
-| `.nfscen` | `nodeflight-scenario` | Scenario; format not designed | [nfscen.md](nfscen.md) |
+| `.nfscen` | `nodeflight-scenario` | Scenario: inputs, recorded signals and limits of a simulation | [nfscen.md](nfscen.md) |
 
 The repository `nodeflight-fw` defines the other formats:
 

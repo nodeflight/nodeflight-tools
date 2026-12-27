@@ -127,6 +127,16 @@ impl Field for u8 {
     }
 }
 
+impl Field for u32 {
+    fn from_value(value: &Value) -> Option<Self> {
+        i32::from_value(value)?.try_into().ok()
+    }
+
+    fn to_value(&self) -> Value {
+        Value::Integer(i64::from(*self).into())
+    }
+}
+
 impl Field for bool {
     fn from_value(value: &Value) -> Option<Self> {
         match value {

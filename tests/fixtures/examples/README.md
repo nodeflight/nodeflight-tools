@@ -6,11 +6,11 @@ format of `nodeflight-fw` defines.
 
 | Directory | Shows |
 | - | - |
-| `bench/` | The first bench setup of the NUCLEO-F746ZG as a flat project; `build/` is the expected output, equivalent in function to the card `bench.nfnet` of the NUCLEO-F746ZG |
+| `bench/` | The first bench setup of the NUCLEO-F746ZG as a flat project; `build/` is the expected output, equivalent in function to the card `bench.nfnet` of the NUCLEO-F746ZG; `scenarios/lowpass.nfscen` runs it without its timer and its signal source, on the catalog in `../sim/` |
 | `nf-wave/` | Library `wave`: `sine_gen`, and `lowpass1` with its feedback wire routed below the forward path |
 | `bench-lib/` | The bench from the library: two instances, names flattened to `gen/ph`, `lp/err` |
 | `servo-wave/` | NUCLEO-F722ZE: the same `sine_gen` on servo 1; another hardware patch and other variables; two stages (`sensors`, `wave`) |
-| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen`. The catalog lacks the modules `sch_sim`, `sim_in` and `sim_out` of the native firmware, and some of their arguments have other names there |
+| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen` runs the top graph, `scenarios/loop.nfscen` a graph of its own beside it. The catalog lacks the modules `sch_sim`, `sim_in` and `sim_out` of the native firmware, and some of their arguments have other names there |
 
 ## Files of a project
 
@@ -20,6 +20,7 @@ format of `nodeflight-fw` defines.
 | `system.nfgraph` | Top graph: the hardware patch (schedule sources, sensor and actuator blocks) and instances of library graphs |
 | `<name>.nfhw` | `per` lines by slot name |
 | `variables.nfvars` | Values by hierarchical name |
+| `<scenario>.nfscen` | Scenario: stimuli, recorded signals and limits for a simulation; the project does not list it |
 | `catalog/` | Copy of the firmware side: `catalog.nfcat`, `board.nfboard`, `int/boot.nfnet`, `int/defaults.nfnet`, `units.nfunits`, `modules/*.nfmod`, `hw/*.nfperiph`, `hw/<family>.nfchip`. Only `bench/` has it; the other examples expect a copy of their board |
 | `lib/nf-wave/` | The library as a git submodule; in these examples its content is `nf-wave/` |
 | `build/` | Compiler output, not under git in a project repository |
@@ -73,6 +74,10 @@ system.nfgraph:7:13: error: [reference error]: Unknown module sch_sim
 system.nfgraph:30:13: error: [reference error]: Unknown module sim_out
 system.nfgraph:44:16: error: [reference error]: Unknown module sim_in
 ```
+
+`nfutil check bench/scenarios/lowpass.nfscen` prints nothing. The scenarios of
+`loop-sim` need the library and a catalog in place, as its project does; the
+catalog in `../sim/` has the modules of the simulation.
 
 Once the compiler propagates ranges, it can add for `servo-wave`:
 

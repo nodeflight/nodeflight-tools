@@ -1,0 +1,811 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Scenarios: what the names of a scenario mean in its project.
+//!
+//! [`resolve`] finds the graph that runs, its inputs with their stimuli, the
+//! signals to record and the values of schedules and params. It compiles
+//! nothing: the rates of the signals, the quantities and the arguments of the
+//! blocks are checked when the graph that runs is compiled.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use nf_kdl::{Shown, Span};
+
+use super::graphs::{GraphId, Graphs};
+use super::{value, variables};
+use crate::catalog::{ArgumentKind, Direction, Modules, ValueType};
+use crate::diagnostic::{self, Diagnostic};
+use crate::model::{
+    ArgumentValue, At, Block, BlockKind, Check, File, Graph, LoadedScenario, Scenario,
+    ScenarioSchedule, ScheduleRole, SignalParts, SignalReference, Source, Stimulus, VariableValue,
+    WireReference,
+};
+use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
+
+/// Module of the simulation that takes its output from outside, and its
+/// argument with the name of the signal.
+const INPUT_MODULE: (&str, &str) = ("sim_in", "name");
+
+/// Scenario whose names all have a meaning.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedScenario<'s> {
+    /// Graph that runs.
+    pub graph: &'s File<Graph>,
+    /// Blocks of the graph that are left out, sorted by name.
+    pub cut: Vec<&'s Block>,
+    /// Every input, sorted by the name of the signal.
+    pub inputs: Vec<ScenarioInput<'s>>,
+    /// Signals to record: the checked ones in the order of the checks, then the
+    /// others, each once.
+    pub outputs: Vec<ScenarioOutput<'s>>,
+    /// Every schedule of the graph, in its order.
+    pub schedules: Vec<ResolvedSchedule<'s>>,
+    /// Values of params, by their names in the graph, sorted.
+    pub params: Vec<&'s VariableValue>,
+}
+
+/// Input of a scenario with its values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScenarioInput<'s> {
+    pub origin: InputOrigin,
+    pub stimulus: &'s Stimulus,
+}
+
+/// What an input of a scenario feeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputOrigin {
+    /// Inport of the graph.
+    Inport,
+    /// Readers of an output of a block that is left out.
+    CutBlock,
+    /// Module of the graph that has the name of the signal.
+    Module,
+}
+
+/// Recorded signal of a scenario.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScenarioOutput<'s> {
+    pub signal: &'s SignalReference,
+    pub origin: OutputOrigin,
+    /// `None` for a signal that is recorded only.
+    pub check: Option<&'s Check>,
+}
+
+/// Where a recorded signal comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputOrigin {
+    Outport,
+    /// Output of a block, which can be in an instance.
+    Block,
+    /// Input of the scenario.
+    Input,
+}
+
+/// Schedule of the graph of a scenario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSchedule<'s> {
+    pub name: &'s str,
+    pub frequency: ScheduleFrequency,
+    pub priority: SchedulePriority,
+}
+
+/// Source of a schedule in a scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleFrequency {
+    /// A block of the graph drives the schedule.
+    Project,
+    /// The scenario drives the schedule, which has no source, in Hz.
+    Scenario(u32),
+    /// The scenario replaces the source of the graph, in Hz.
+    Override(u32),
+}
+
+/// Priority of a schedule in a scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulePriority {
+    Project(u8),
+    /// The graph has a schedule port, without a priority.
+    Scenario(u8),
+    Override {
+        scenario: u8,
+        project: u8,
+    },
+}
+
+/// Finds what the names of a scenario mean, or returns the sorted errors of the
+/// scenario, of the files of its project and of the references between its
+/// graphs.
+pub fn resolve(loaded: &LoadedScenario) -> Result<ResolvedScenario<'_>, Vec<Diagnostic>> {
+    let mut errors = loaded.check();
+    let graphs = Graphs::read(loaded.project(), &mut errors);
+    let resolved = find(loaded, &graphs, &mut errors);
+    diagnostic::sort(&mut errors);
+    match resolved {
+        Some(resolved) if errors.is_empty() => Ok(resolved),
+        _ => Err(errors),
+    }
+}
+
+/// Resolves the parts of a scenario. Every `None` comes with an error.
+fn find<'s>(
+    loaded: &'s LoadedScenario,
+    graphs: &Graphs<'s>,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<ResolvedScenario<'s>> {
+    let file = loaded.scenario();
+    let scenario = file.content();
+    let project = loaded.project();
+    let (test, graph) = match &scenario.test {
+        None => (Graphs::TOP, project.top()),
+        Some(test) => {
+            let Some(id) = graphs.get(&test.value) else {
+                let headline = format!("Unknown graph {}", test.value);
+                errors.push(file.error(test.span, REFERENCE, headline));
+                return None;
+            };
+            (id, graphs.source(id).file())
+        }
+    };
+    if graphs.is_oversized(test) {
+        return None;
+    }
+    let mut resolver = Resolver {
+        file,
+        scenario,
+        graphs,
+        modules: &project.catalog().modules,
+        test,
+        cut: BTreeSet::new(),
+        has_unknown_module: false,
+        errors,
+    };
+    let cut = resolver.cut();
+    let signals = resolver.signals();
+    let inputs = resolver.inputs(&signals);
+    let outputs = resolver.outputs(&signals);
+    let schedules = resolver.schedules();
+    let params = resolver.params();
+    Some(ResolvedScenario {
+        graph,
+        cut,
+        inputs,
+        outputs,
+        schedules,
+        params,
+    })
+}
+
+struct Resolver<'a, 's> {
+    file: &'s File<Scenario>,
+    scenario: &'s Scenario,
+    graphs: &'a Graphs<'s>,
+    modules: &'s Modules,
+    /// Graph that runs.
+    test: GraphId,
+    /// Blocks of the graph that are left out.
+    cut: BTreeSet<&'s str>,
+    /// Whether a block has a module that the catalog lacks: it can be the source
+    /// of a schedule.
+    has_unknown_module: bool,
+    errors: &'a mut Vec<Diagnostic>,
+}
+
+/// Signal that needs a stimulus.
+#[derive(Debug, Clone, Copy)]
+struct Needed {
+    origin: InputOrigin,
+    kind: Found,
+}
+
+/// Result of looking up a signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Type(ValueType),
+    /// The catalog lacks the module, or nothing reads the inport.
+    Untyped,
+    Missing,
+}
+
+/// Result of looking up an instance.
+#[derive(Debug, Clone, Copy)]
+enum Instance {
+    Graph(GraphId),
+    /// The reference has an error of its own.
+    Faulty,
+    Missing,
+}
+
+type Signals = BTreeMap<String, Needed>;
+
+impl<'s> Resolver<'_, 's> {
+    fn error(&mut self, span: Option<Span>, code: &'static str, headline: String) {
+        self.errors.push(self.file.error(span, code, headline));
+    }
+
+    fn header_error(&mut self, code: &'static str, headline: String) {
+        self.error(self.file.header().span, code, headline);
+    }
+
+    fn graph(&self, id: GraphId) -> &'s Graph {
+        self.graphs.source(id).content()
+    }
+
+    /// Returns the blocks of a graph that run. Only the graph of the scenario
+    /// has blocks that are left out.
+    fn blocks(&self, id: GraphId) -> impl Iterator<Item = &'s Block> + use<'_, 's> {
+        let blocks = self.graph(id).blocks.iter();
+        blocks.filter(move |block| !self.is_cut(id, &block.name.value))
+    }
+
+    fn is_cut(&self, graph: GraphId, block: &str) -> bool {
+        graph == self.test && self.cut.contains(block)
+    }
+
+    /// Finds the blocks that are left out.
+    fn cut(&mut self) -> Vec<&'s Block> {
+        let mut blocks = Vec::new();
+        for name in &self.scenario.cut {
+            match self.graph(self.test).blocks.get(&name.value) {
+                Some(block) => {
+                    self.cut.insert(block.name.value.as_str());
+                    blocks.push(block);
+                }
+                None => self.error(
+                    name.span,
+                    REFERENCE,
+                    format!("Unknown block {}", name.value),
+                ),
+            }
+        }
+        blocks
+    }
+
+    /// Collects the signals that need a stimulus, and reports the modules that
+    /// the catalog lacks.
+    fn signals(&mut self) -> Signals {
+        let mut signals = Signals::new();
+        let graph = self.graph(self.test);
+        for port in &graph.inports {
+            let name = &port.name.value;
+            let kind = self.inport_type(self.test, name);
+            let origin = InputOrigin::Inport;
+            signals.insert(name.to_string(), Needed { origin, kind });
+        }
+        for wire in self.wires(self.test) {
+            let At { value: wire, span } = wire;
+            let WireReference::Output { block, output } = wire else {
+                continue;
+            };
+            if !self.is_cut(self.test, block) {
+                continue;
+            }
+            let mut kind = self.output_type(self.test, block, output);
+            if kind == Found::Missing {
+                let source = self.graphs.source(self.test);
+                let headline = format!("Unknown source {wire}");
+                self.errors.push(source.error(*span, REFERENCE, headline));
+                continue;
+            }
+            if kind == Found::Untyped {
+                kind = self.read_type(self.test, |other| other == wire);
+            }
+            let origin = InputOrigin::CutBlock;
+            signals.insert(wire.to_string(), Needed { origin, kind });
+        }
+        // The size limit of the graph bounds the number of instances.
+        let mut pending = vec![(self.test, String::new())];
+        while let Some((id, prefix)) = pending.pop() {
+            let blocks: Vec<_> = self.blocks(id).collect();
+            for block in blocks {
+                let name = format!("{prefix}{}", block.name.value);
+                match &block.kind {
+                    BlockKind::Graph { .. } => {
+                        if let Some(target) = self.graphs.target(id, &block.name.value) {
+                            pending.push((target, format!("{name}/")));
+                        }
+                    }
+                    BlockKind::Module(module) => {
+                        if self.modules.get(&module.value).is_none() {
+                            self.has_unknown_module = true;
+                            let headline =
+                                format!("Unknown module {} of block {name}", module.value);
+                            let source = self.graphs.source(id);
+                            self.errors
+                                .push(source.error(module.span, REFERENCE, headline));
+                        } else if module.value == INPUT_MODULE.0 {
+                            self.input_module(id, block, &mut signals);
+                        }
+                    }
+                }
+            }
+        }
+        signals
+    }
+
+    /// Adds the signal of a module that takes its output from outside.
+    fn input_module(&mut self, graph: GraphId, block: &Block, signals: &mut Signals) {
+        let Some(argument) = block.arguments.get(INPUT_MODULE.1) else {
+            // The argument is missing, which the compiler reports.
+            return;
+        };
+        let ArgumentValue::Text(name) = &argument.value.value else {
+            return;
+        };
+        let source = self.graphs.source(graph);
+        let span = argument.value.span;
+        if SignalReference::new(name).is_none() {
+            let headline = format!("Invalid signal {}", Shown(name));
+            self.errors.push(source.error(span, SCHEMA, headline));
+        } else if signals.contains_key(name) {
+            let headline = format!("Duplicate signal {name}");
+            self.errors.push(source.error(span, NAME, headline));
+        } else {
+            let origin = InputOrigin::Module;
+            let kind = Found::Type(ValueType::Float);
+            signals.insert(name.clone(), Needed { origin, kind });
+        }
+    }
+
+    /// Returns the sources that the running blocks of a graph and its outports
+    /// read.
+    fn wires(&self, graph: GraphId) -> Vec<&'s At<WireReference>> {
+        let inputs = self.blocks(graph).flat_map(|block| &block.inputs);
+        let wires = inputs.filter_map(|input| match &input.source {
+            Source::Wire { from, .. } => Some(from),
+            Source::Param(_) => None,
+        });
+        let outports = self.graph(graph).outports.iter();
+        wires.chain(outports.map(|port| &port.from)).collect()
+    }
+
+    /// Returns the type of the output of a block, or of the outport of an
+    /// instance.
+    fn output_type(&self, graph: GraphId, block: &str, output: &str) -> Found {
+        let (mut graph, mut block, mut output) = (graph, block, output);
+        // A graph comes after those that it instantiates, so the search ends.
+        loop {
+            let Some(found) = self.graph(graph).blocks.get(block) else {
+                return Found::Missing;
+            };
+            if let BlockKind::Module(module) = &found.kind {
+                let Some(module) = self.modules.get(&module.value) else {
+                    return Found::Untyped;
+                };
+                let mut outputs = module.outputs.iter();
+                let output = outputs.find(|other| other.name == output);
+                return output.map_or(Found::Missing, |output| {
+                    Found::Type(output.signal.value_type())
+                });
+            }
+            let Some(target) = self.graphs.target(graph, block) else {
+                return Found::Untyped;
+            };
+            let Some(port) = self.graph(target).outports.get(output) else {
+                return Found::Missing;
+            };
+            match &port.from.value {
+                // An outport follows a block, which the compiler checks.
+                WireReference::Inport(_) => return Found::Untyped,
+                WireReference::Output {
+                    block: inner,
+                    output: name,
+                } => (graph, block, output) = (target, inner, name),
+            }
+        }
+    }
+
+    fn inport_type(&self, graph: GraphId, inport: &str) -> Found {
+        self.read_type(
+            graph,
+            |wire| matches!(wire, WireReference::Inport(name) if name == inport),
+        )
+    }
+
+    /// Returns the type of the first input that reads the source `is_read` and
+    /// has a known type.
+    fn read_type(&self, graph: GraphId, is_read: impl Fn(&WireReference) -> bool) -> Found {
+        let mut pending: Vec<(GraphId, &Block, &str)> = Vec::new();
+        for (block, wire, input) in self.wired_inputs(graph) {
+            if is_read(wire) {
+                pending.push((graph, block, input));
+            }
+        }
+        // The first one in the file is the last one of the list.
+        pending.reverse();
+        let mut seen = BTreeSet::new();
+        while let Some((graph, block, input)) = pending.pop() {
+            match &block.kind {
+                BlockKind::Module(module) => {
+                    let module = self.modules.get(&module.value);
+                    let mut arguments = module.into_iter().flat_map(|m| &m.arguments);
+                    let argument = arguments.find(|argument| argument.name == input);
+                    if let Some(ArgumentKind::Link { signal, .. }) = argument.map(|a| &a.kind) {
+                        return Found::Type(signal.value_type());
+                    }
+                }
+                BlockKind::Graph { .. } => {
+                    let Some(target) = self.graphs.target(graph, &block.name.value) else {
+                        continue;
+                    };
+                    if !seen.insert((target, input)) {
+                        continue;
+                    }
+                    let readers = self.wired_inputs(target).filter(
+                        |(_, wire, _)| matches!(wire, WireReference::Inport(name) if name == input),
+                    );
+                    let readers: Vec<_> = readers
+                        .map(|(block, _, input)| (target, block, input))
+                        .collect();
+                    pending.extend(readers.into_iter().rev());
+                }
+            }
+        }
+        Found::Untyped
+    }
+
+    /// Returns the inputs of the running blocks of a graph that have a wire.
+    fn wired_inputs(
+        &self,
+        graph: GraphId,
+    ) -> impl Iterator<Item = (&'s Block, &'s WireReference, &'s str)> + use<'_, 's> {
+        self.blocks(graph).flat_map(|block| {
+            block
+                .inputs
+                .iter()
+                .filter_map(move |input| match &input.source {
+                    Source::Wire { from, .. } => {
+                        Some((block, &from.value, input.name.value.as_str()))
+                    }
+                    Source::Param(_) => None,
+                })
+        })
+    }
+
+    /// Finds the input of every stimulus, and the inputs without one.
+    fn inputs(&mut self, signals: &Signals) -> Vec<ScenarioInput<'s>> {
+        let mut inputs = Vec::new();
+        for stimulus in &self.scenario.stimuli {
+            let signal = &stimulus.signal;
+            let needed = signals.get(signal.value.as_str()).copied();
+            let needed = needed.or_else(|| self.unread(&signal.value));
+            let Some(needed) = needed.filter(|needed| needed.kind != Found::Missing) else {
+                self.error(
+                    signal.span,
+                    REFERENCE,
+                    format!("Unknown signal {}", signal.value),
+                );
+                continue;
+            };
+            self.check_type(signal.span, &signal.value, needed.kind);
+            let origin = needed.origin;
+            inputs.push(ScenarioInput { origin, stimulus });
+        }
+        for name in signals.keys() {
+            if self.scenario.stimuli.get(name).is_none() {
+                self.header_error(SCENARIO, format!("Missing stimulus {name}"));
+            }
+        }
+        inputs.sort_by(|a, b| a.stimulus.signal.value.cmp(&b.stimulus.signal.value));
+        inputs
+    }
+
+    /// Returns an output of a block that is left out and that nothing reads.
+    fn unread(&self, signal: &SignalReference) -> Option<Needed> {
+        let SignalParts::Output { block, output } = signal.parts() else {
+            return None;
+        };
+        if !self.is_cut(self.test, block) {
+            return None;
+        }
+        let kind = self.output_type(self.test, block, output);
+        // Without the module, a wire is the only sign of the output.
+        matches!(kind, Found::Type(_)).then_some(Needed {
+            origin: InputOrigin::CutBlock,
+            kind,
+        })
+    }
+
+    fn check_type(&mut self, span: Option<Span>, signal: &str, found: Found) {
+        if let Found::Type(kind) = found
+            && kind != ValueType::Float
+        {
+            let headline = format!("Expected float for {signal}, found {kind}");
+            self.error(span, TYPE, headline);
+        }
+    }
+
+    /// Finds the signals to record.
+    fn outputs(&mut self, signals: &Signals) -> Vec<ScenarioOutput<'s>> {
+        let checks = self.scenario.checks.iter();
+        let checks = checks.map(|check| (&check.signal, Some(check)));
+        let records = self.scenario.records.iter().map(|signal| (signal, None));
+        let mut outputs: Vec<ScenarioOutput<'s>> = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (item, check) in checks.chain(records) {
+            let signal = &item.value;
+            if !seen.insert(signal) {
+                continue;
+            }
+            let (origin, kind) = self.output(signal, signals);
+            if kind == Found::Missing {
+                self.error(item.span, REFERENCE, format!("Unknown signal {signal}"));
+                continue;
+            }
+            // An input has the error at its stimulus.
+            if origin != OutputOrigin::Input {
+                self.check_type(item.span, signal, kind);
+            }
+            outputs.push(ScenarioOutput {
+                signal,
+                origin,
+                check,
+            });
+        }
+        outputs
+    }
+
+    /// Finds a signal to record. An outport comes before an input of its name.
+    fn output(&self, signal: &SignalReference, signals: &Signals) -> (OutputOrigin, Found) {
+        let input = || {
+            let needed = signals.get(signal.as_str()).copied();
+            // An output that nothing reads is an input with its stimulus alone.
+            let has_stimulus = self.scenario.stimuli.get(signal).is_some();
+            let needed = needed.or_else(|| self.unread(signal).filter(|_| has_stimulus));
+            let kind = needed.map_or(Found::Missing, |needed| needed.kind);
+            (OutputOrigin::Input, kind)
+        };
+        match signal.parts() {
+            SignalParts::Port(name) => {
+                let Some(port) = self.graph(self.test).outports.get(name) else {
+                    return input();
+                };
+                let kind = match &port.from.value {
+                    WireReference::Inport(_) => Found::Untyped,
+                    WireReference::Output { block, output } => {
+                        self.output_type(self.test, block, output)
+                    }
+                };
+                // The source of an outport that does not exist is an error of
+                // the graph, not of the scenario.
+                let is_missing = kind == Found::Missing;
+                let kind = if is_missing { Found::Untyped } else { kind };
+                (OutputOrigin::Outport, kind)
+            }
+            SignalParts::Output { block, output } => {
+                if self.is_cut(self.test, block) {
+                    return input();
+                }
+                let (path, name) = block.rsplit_once('/').unwrap_or(("", block));
+                let kind = match self.instance(path) {
+                    Instance::Graph(graph) => self.output_type(graph, name, output),
+                    Instance::Faulty => Found::Untyped,
+                    Instance::Missing => Found::Missing,
+                };
+                (OutputOrigin::Block, kind)
+            }
+        }
+    }
+
+    /// Finds the instance with a hierarchical name; the empty name stands for
+    /// the graph that runs.
+    fn instance(&self, path: &str) -> Instance {
+        let mut graph = self.test;
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            let block = self.graph(graph).blocks.get(name);
+            let is_instance =
+                block.is_some_and(|block| matches!(block.kind, BlockKind::Graph { .. }));
+            if !is_instance || self.is_cut(graph, name) {
+                return Instance::Missing;
+            }
+            match self.graphs.target(graph, name) {
+                Some(target) => graph = target,
+                None => return Instance::Faulty,
+            }
+        }
+        Instance::Graph(graph)
+    }
+
+    /// Finds rate and priority of every schedule.
+    fn schedules(&mut self) -> Vec<ResolvedSchedule<'s>> {
+        let graph = self.graph(self.test);
+        for schedule in &self.scenario.schedules {
+            let name = &schedule.name;
+            if graph.schedules.get(&name.value).is_none() {
+                let headline = format!("Unknown schedule {}", name.value);
+                self.error(name.span, REFERENCE, headline);
+            }
+        }
+        let mut resolved = Vec::new();
+        for schedule in &graph.schedules {
+            let name = schedule.name.value.as_str();
+            let given = self.scenario.schedules.get(name);
+            let frequency = self.frequency(name, given);
+            let priority = self.priority(name, schedule.role, given);
+            if let (Some(frequency), Some(priority)) = (frequency, priority) {
+                resolved.push(ResolvedSchedule {
+                    name,
+                    frequency,
+                    priority,
+                });
+            }
+        }
+        resolved
+    }
+
+    fn frequency(
+        &mut self,
+        name: &str,
+        given: Option<&ScenarioSchedule>,
+    ) -> Option<ScheduleFrequency> {
+        let is_driven = self.is_driven(name);
+        let value = given.and_then(|given| Some((given, given.rates.frequency()?)));
+        match value {
+            Some((given, value)) if is_driven => {
+                if given.is_override {
+                    return Some(ScheduleFrequency::Override(value.value));
+                }
+                self.needs_override(value.span, "frequency", name);
+                None
+            }
+            Some((_, value)) => Some(ScheduleFrequency::Scenario(value.value)),
+            None if is_driven => Some(ScheduleFrequency::Project),
+            None => {
+                // The unknown module has an error of its own.
+                if !self.has_unknown_module {
+                    self.missing_rate(given, "frequency", name);
+                }
+                None
+            }
+        }
+    }
+
+    fn priority(
+        &mut self,
+        name: &str,
+        role: ScheduleRole,
+        given: Option<&ScenarioSchedule>,
+    ) -> Option<SchedulePriority> {
+        let value = given.and_then(|given| Some((given, given.rates.priority()?)));
+        match (role, value) {
+            (ScheduleRole::Definition { priority }, None) => {
+                Some(SchedulePriority::Project(priority.value))
+            }
+            (ScheduleRole::Definition { priority }, Some((given, value))) => {
+                if given.is_override {
+                    return Some(SchedulePriority::Override {
+                        scenario: value.value,
+                        project: priority.value,
+                    });
+                }
+                self.needs_override(value.span, "priority", name);
+                None
+            }
+            (ScheduleRole::Port, Some((_, value))) => Some(SchedulePriority::Scenario(value.value)),
+            (ScheduleRole::Port, None) => {
+                self.missing_rate(given, "priority", name);
+                None
+            }
+        }
+    }
+
+    fn needs_override(&mut self, span: Option<Span>, item: &str, schedule: &str) {
+        let headline = format!("Duplicate {item} of schedule {schedule}, expected override=#true");
+        self.error(span, SCENARIO, headline);
+    }
+
+    fn missing_rate(&mut self, given: Option<&ScenarioSchedule>, item: &str, schedule: &str) {
+        let span = match given {
+            Some(given) => given.name.span,
+            None => self.file.header().span,
+        };
+        let headline = format!("Missing {item} of schedule {schedule}");
+        self.error(span, SCENARIO, headline);
+    }
+
+    /// Returns whether a running block is the source of a schedule of the graph
+    /// that runs.
+    fn is_driven(&self, schedule: &str) -> bool {
+        let mut pending = vec![(self.test, schedule)];
+        let mut seen: BTreeSet<_> = pending.iter().copied().collect();
+        while let Some((graph, schedule)) = pending.pop() {
+            for block in self.blocks(graph) {
+                let given = block.arguments.iter().filter(|argument| {
+                    matches!(&argument.value.value, ArgumentValue::Text(text) if text == schedule)
+                });
+                for name in given.map(|argument| argument.name.as_str()) {
+                    match &block.kind {
+                        BlockKind::Graph { .. } => {
+                            let target = self.graphs.target(graph, &block.name.value);
+                            if let Some(target) = target
+                                && seen.insert((target, name))
+                            {
+                                pending.push((target, name));
+                            }
+                        }
+                        BlockKind::Module(module) if self.is_source(&module.value, name) => {
+                            return true;
+                        }
+                        BlockKind::Module(_) => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Returns whether a module drives the schedule of an argument.
+    fn is_source(&self, module: &str, argument: &str) -> bool {
+        let module = self.modules.get(module);
+        let mut arguments = module.into_iter().flat_map(|module| &module.arguments);
+        arguments.any(|other| {
+            let is_output = matches!(
+                other.kind,
+                ArgumentKind::Schedule {
+                    direction: Direction::Out,
+                    ..
+                }
+            );
+            other.name == argument && is_output
+        })
+    }
+
+    /// Checks the values of the params.
+    fn params(&mut self) -> Vec<&'s VariableValue> {
+        let mut params = Vec::new();
+        for given in &self.scenario.params {
+            let name = given.name.value.as_str();
+            let (path, own) = name.rsplit_once('/').unwrap_or(("", name));
+            let param = match self.instance(path) {
+                Instance::Graph(graph) if !self.is_bound(path, own) => {
+                    self.graph(graph).params.get(own)
+                }
+                Instance::Faulty => continue,
+                Instance::Graph(_) | Instance::Missing => None,
+            };
+            let Some(param) = param else {
+                self.error(
+                    given.name.span,
+                    REFERENCE,
+                    format!("Unknown parameter {name}"),
+                );
+                continue;
+            };
+            // An empty range is an error of the declaration.
+            if !variables::has_empty_range(&param.kind)
+                && let Err(error) = value::param(name, &param.kind, &given.value.value)
+            {
+                self.error(given.value.span, error.code, error.headline);
+            }
+            params.push(given);
+        }
+        params
+    }
+
+    /// Returns whether a param of the instance `path` follows one of the graph
+    /// around it, which has the value.
+    fn is_bound(&self, path: &str, param: &str) -> bool {
+        let (outer, instance) = path.rsplit_once('/').unwrap_or(("", path));
+        let Instance::Graph(graph) = self.instance(outer) else {
+            return false;
+        };
+        let block = self.graph(graph).blocks.get(instance);
+        block.is_some_and(|block| match &block.kind {
+            BlockKind::Graph { bindings, .. } => bindings.get(param).is_some(),
+            BlockKind::Module(_) => false,
+        })
+    }
+}

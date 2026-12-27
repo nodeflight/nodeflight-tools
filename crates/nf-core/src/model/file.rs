@@ -20,7 +20,9 @@ use std::sync::Arc;
 
 use nf_kdl::{Document, LineIndex, Shown, Span};
 
-use super::{Graph, Hardware, Library, Manifest, Place, Project, SourceFile, Variables, rules};
+use super::{
+    Graph, Hardware, Library, Manifest, Place, Project, Scenario, SourceFile, Variables, rules,
+};
 use crate::catalog::Index;
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::format::Format;
@@ -155,19 +157,20 @@ macro_rules! format_type {
     };
 }
 format_type!(
-    Project, Library, Graph, Hardware, Variables, Manifest, Index
+    Project, Library, Graph, Hardware, Variables, Manifest, Scenario, Index
 );
 
 /// Checks one file by itself: its text, its nodes, and the rules that need no
 /// other file. Returns the sorted diagnostics.
 ///
-/// For a scenario and the formats of `nodeflight-fw`, the check of the nodes
-/// covers the format node only.
+/// For the formats of `nodeflight-fw`, the check of the nodes covers the format
+/// node only.
 pub fn check(file: &SourceFile, format: Format) -> Vec<Diagnostic> {
     let mut diagnostics = match format {
         Format::Project => check_with(file, rules::project),
         Format::Library => check_with(file, rules::library),
         Format::Graph => check_with(file, rules::graph),
+        Format::Scenario => check_with(file, rules::scenario),
         _ => validated(file, format).err().unwrap_or_default(),
     };
     diagnostic::sort(&mut diagnostics);
@@ -203,8 +206,8 @@ pub fn format_of(file: &SourceFile) -> Result<Format, Vec<Diagnostic>> {
 /// Returns the canonical text of a file with its comments, or the errors of
 /// its text and its nodes.
 ///
-/// The project formats have a canonical form; a scenario and the formats of
-/// `nodeflight-fw` take the layout-only form.
+/// The project formats have a canonical form; the formats of `nodeflight-fw`
+/// take the layout-only form.
 pub fn canonical(file: &SourceFile, format: Format) -> Result<String, Vec<Diagnostic>> {
     let parsed = validated(file, format)?;
     Ok(canonical_text(parsed.document(), format))
