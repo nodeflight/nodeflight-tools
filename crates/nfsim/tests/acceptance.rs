@@ -103,6 +103,16 @@ fn a_closed_loop_passes_and_misses_a_tighter_limit() {
 }
 
 #[test]
+fn a_project_with_simulation_modules_passes() {
+    let Some(acceptance) = Acceptance::new("a_project_with_simulation_modules_passes") else {
+        return;
+    };
+    let (code, out, err) = acceptance.run(&["examples/loop-sim/step.nfscen"], "step");
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.starts_with("step.nfscen: passed\n"), "{out}");
+}
+
+#[test]
 fn a_graph_runs_alone() {
     let Some(acceptance) = Acceptance::new("a_graph_runs_alone") else {
         return;
