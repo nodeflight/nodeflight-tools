@@ -24,6 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{clock, level, microseconds, samples, stimulus};
@@ -200,10 +201,17 @@ fn much_output_neither_blocks_nor_grows() {
 
 #[test]
 fn a_process_left_behind_does_not_block() {
-    let bench = Bench::new("leave");
-    let start = Instant::now();
+    let directory = tempfile::tempdir().expect("scratch directory");
+    let directory = directory.path();
+    let bench = Bench::new(&format!("leave\n# directory:{}", directory.display()));
     let report = bench.run(LONG);
-    assert!(start.elapsed() < Duration::from_millis(2500));
+    // The process answers, so it was there when the run ended.
+    fs::write(directory.join("stop"), "").expect("file is written");
+    let start = Instant::now();
+    while !directory.join("stopped").exists() {
+        assert!(start.elapsed() < LONG, "process ended before the run");
+        thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(report.log.text, "left\n");
     assert_eq!(
         report.end,

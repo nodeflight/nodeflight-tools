@@ -34,9 +34,21 @@ fn copy_files(from: &Path, to: &Path) {
     }
 }
 
+/// Runs until the directory has a file `stop`, and answers with a file
+/// `stopped`. Ends without an answer after a minute.
+fn stay(directory: &Path) {
+    for _ in 0..6000 {
+        if directory.join("stop").exists() {
+            fs::write(directory.join("stopped"), "").expect("file is written");
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn main() {
-    if env::args().nth(1).as_deref() == Some("sleep") {
-        thread::sleep(Duration::from_secs(3));
+    if let Some(directory) = env::args_os().nth(1) {
+        stay(Path::new(&directory));
         return;
     }
     let image = env::var("NODEFLIGHT_L1CONF").expect("image is named");
@@ -103,12 +115,15 @@ fn main() {
             eprintln!("[io error]: End of flood");
             exit(1);
         }
-        // A process that keeps the outputs open.
+        // A process that keeps the outputs open. The second line of the boot file
+        // names its directory.
         "leave" => {
             let program = env::current_exe().expect("program has a path");
+            let (_, directory) = text.split_once("directory:").expect("image has a directory");
+            let directory = directory.lines().next().expect("directory has a name");
             println!("left");
             Command::new(program)
-                .arg("sleep")
+                .arg(directory)
                 .spawn()
                 .expect("program starts");
         }
