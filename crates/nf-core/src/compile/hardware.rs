@@ -19,7 +19,11 @@
 
 use std::collections::BTreeMap;
 
-use super::allocation::{Allocation, PeripheralOwner, PeripheralUse};
+use nf_kdl::Span;
+
+use super::allocation::{
+    AllocatedPeripheral, Allocation, Conflict, PeripheralOwner, PeripheralUse,
+};
 use super::device::{Internal, Wiring};
 use crate::catalog::{Export, InterfaceType, PeripheralFilter, Resource};
 use crate::diagnostic::{Diagnostic, Severity};
@@ -129,53 +133,75 @@ impl<'p> Peripherals<'p> {
     }
 }
 
-/// Checks that one argument uses a tag, and one tag in use a resource.
+/// Reports the conflicts of the peripherals in use, each at the later of its two users.
 pub(super) fn check_use(
     project: &LoadedProject,
     allocation: &Allocation,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let top = project.top();
-    let use_error = |found: &PeripheralUse, headline| {
-        let block = top.content().blocks.get(&found.block);
-        let argument = block.and_then(|block| block.arguments.get(&found.argument));
-        top.error(argument.and_then(|a| a.value.span), HARDWARE, headline)
-    };
-    for peripheral in allocation.peripherals() {
-        let Some((first, others)) = peripheral.uses().split_first() else {
-            continue;
-        };
-        let headline = format!(
-            "Duplicate use of {}, also in {}",
-            peripheral.tag, first.block
-        );
-        diagnostics.extend(
-            others
-                .iter()
-                .map(|found| use_error(found, headline.clone())),
-        );
-    }
-
-    let mut holders: BTreeMap<&str, &str> = BTreeMap::new();
-    for claim in allocation.claims() {
-        let tag = claim.peripheral.tag.as_str();
-        let Some(holder) = holders.get(claim.resource) else {
-            holders.insert(claim.resource, tag);
-            continue;
-        };
-        let headline = format!("Duplicate resource {}, also in {holder}", claim.resource);
-        match &claim.peripheral.owner {
-            // The files of the device are not those of the project.
-            PeripheralOwner::Device => {}
-            PeripheralOwner::Board { uses } => {
-                diagnostics.extend(uses.first().map(|found| use_error(found, headline)));
+    for conflict in allocation.conflicts() {
+        diagnostics.extend(match conflict {
+            Conflict::Use {
+                peripheral,
+                first,
+                other,
+            } => {
+                let headline = format!(
+                    "Duplicate use of {}, also in {}",
+                    peripheral.tag, first.block
+                );
+                Some(use_error(project, other, headline))
             }
-            PeripheralOwner::Project { .. } => diagnostics.extend(project.hardware().map(|file| {
-                let item = file.content().peripherals.get(tag);
-                let slot = item.and_then(|item| item.slots.get(claim.slot));
-                let place = slot.and_then(|slot| slot.resource.span);
-                file.error(place, HARDWARE, headline)
-            })),
+            Conflict::Instance {
+                instance,
+                peripheral,
+                holder,
+            } => {
+                let headline = format!("Duplicate instance {instance}, also in {}", holder.tag);
+                let place = |item: &model::Peripheral| item.instance.span;
+                owner_error(project, peripheral, place, headline)
+            }
+            Conflict::Resource { claim, holder } => {
+                let headline = format!(
+                    "Duplicate resource {}, also in {}",
+                    claim.resource, holder.tag
+                );
+                let place = |item: &model::Peripheral| {
+                    let slot = item.slots.get(claim.slot);
+                    slot.and_then(|slot| slot.resource.span)
+                };
+                owner_error(project, claim.peripheral, place, headline)
+            }
+        });
+    }
+}
+
+/// Builds an error at the argument that names a peripheral.
+fn use_error(project: &LoadedProject, found: &PeripheralUse, headline: String) -> Diagnostic {
+    let top = project.top();
+    let block = top.content().blocks.get(&found.block);
+    let argument = block.and_then(|block| block.arguments.get(&found.argument));
+    top.error(argument.and_then(|a| a.value.span), HARDWARE, headline)
+}
+
+/// Builds an error at the `place` in the node of a peripheral, or at its use when the
+/// project has no node of it. The files of the device are not those of the project.
+fn owner_error(
+    project: &LoadedProject,
+    peripheral: &AllocatedPeripheral,
+    place: impl Fn(&model::Peripheral) -> Option<Span>,
+    headline: String,
+) -> Option<Diagnostic> {
+    match &peripheral.owner {
+        PeripheralOwner::Device => None,
+        PeripheralOwner::Board { uses } => {
+            let found = uses.first()?;
+            Some(use_error(project, found, headline))
+        }
+        PeripheralOwner::Project { .. } => {
+            let file = project.hardware()?;
+            let item = file.content().peripherals.get(&peripheral.tag);
+            Some(file.error(item.and_then(place), HARDWARE, headline))
         }
     }
 }

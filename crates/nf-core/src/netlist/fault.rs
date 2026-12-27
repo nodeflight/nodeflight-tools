@@ -85,6 +85,8 @@ pub enum FaultKind {
     UnknownTag(String),
     /// The module takes another type of peripheral than this instance.
     PeripheralType(String),
+    /// Another module or argument uses the instance, under this tag or another one.
+    PeripheralBusy(String),
     /// Another module or argument uses the resource.
     ResourceBusy(String),
     UnknownSchedule(String),
@@ -177,6 +179,7 @@ impl fmt::Display for FaultKind {
             Self::UnknownModule(name) => write!(f, "Unknown type {}", Shown(name)),
             Self::UnknownTag(tag) => write!(f, "Unknown per {}", Shown(tag)),
             Self::PeripheralType(name) => write!(f, "Bad type {}", Shown(name)),
+            Self::PeripheralBusy(name) => write!(f, "Peripheral busy {}", Shown(name)),
             Self::ResourceBusy(name) => write!(f, "Resource busy {}", Shown(name)),
             Self::UnknownSchedule(name) => write!(f, "Unknown sch {}", Shown(name)),
             Self::ScheduleHasSource(name) => write!(f, "Sch {} has source", Shown(name)),

@@ -78,8 +78,6 @@ same ones without writing output.
   checked against the catalog.
 - A graph has at most 10000 blocks, counted with those of its instances.
 - One quantity error is reported per run.
-- Two peripherals with the same instance are found by their resources only: an
-  instance without pins and DMA streams, such as `usb_vcp`, may have two tags.
 - Schedules that drive each other in a circle are not found.
 
 ## Dependencies

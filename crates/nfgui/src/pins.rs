@@ -26,12 +26,13 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Snapshot, Version, natural};
-use nf_core::compile::{AllocatedPeripheral, Allocation, PeripheralOwner};
+use nf_core::compile::{AllocatedPeripheral, Allocation, Conflict, PeripheralOwner};
 use nf_core::model::Name;
 use nf_diagram::{Edit, ItemId};
 
 use crate::bars::{counted, keyed};
 use crate::command::{Request, ViewCommand};
+use crate::inspector::user;
 use crate::press::Press;
 
 /// Accessible name of the field for a part of a name.
@@ -91,7 +92,7 @@ struct Claim {
     /// Tag and slot.
     place: String,
     user: User,
-    /// Another line has the same name, or the hardware file has an error here.
+    /// The compiler refuses it, or the hardware file has an error here.
     is_conflict: bool,
 }
 
@@ -200,25 +201,25 @@ impl List {
 
 /// Returns a line per resource in use and block, sorted by the name of the resource.
 fn claims(allocation: &Allocation) -> Vec<Claim> {
+    let conflicts = allocation.conflicts();
+    let is_refused = |resource: &str| {
+        let mut conflicts = conflicts.iter();
+        conflicts
+            .any(|c| matches!(c, Conflict::Resource { claim, .. } if claim.resource == resource))
+    };
     let mut claims: Vec<Claim> = Vec::new();
     for claim in allocation.claims() {
+        let is_conflict = is_refused(claim.resource) || is_shared(&conflicts, claim.peripheral);
         for user in users(claim.peripheral) {
             claims.push(Claim {
                 name: claim.resource.to_owned(),
                 place: format!("{} {}", claim.peripheral.tag, claim.slot),
                 user,
-                is_conflict: false,
+                is_conflict,
             });
         }
     }
     claims.sort_by(|a, b| natural(&a.name, &b.name));
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for claim in &claims {
-        *counts.entry(claim.name.clone()).or_default() += 1;
-    }
-    for claim in &mut claims {
-        claim.is_conflict = counts[&claim.name] > 1;
-    }
     claims
 }
 
@@ -235,6 +236,7 @@ fn users(peripheral: &AllocatedPeripheral) -> Vec<User> {
 /// Returns the lines of the peripherals in use that have no resource: those with an error,
 /// and those that need none.
 fn without_pins(allocation: &Allocation) -> Vec<Line> {
+    let conflicts = allocation.conflicts();
     let peripherals = allocation.peripherals().iter();
     let empty = peripherals.filter(|p| p.is_used() && p.claims().next().is_none());
     let lines = empty.flat_map(|peripheral| {
@@ -242,12 +244,13 @@ fn without_pins(allocation: &Allocation) -> Vec<Line> {
             Some(parts) => parts.instance.clone(),
             None => "error in hardware file".to_owned(),
         };
+        let is_conflict = peripheral.parts.is_none() || is_shared(&conflicts, peripheral);
         users(peripheral).into_iter().map(move |user| {
             Line::Claim(Claim {
                 name: peripheral.tag.clone(),
                 place: place.clone(),
                 user,
-                is_conflict: peripheral.parts.is_none(),
+                is_conflict,
             })
         })
     });
@@ -261,10 +264,7 @@ fn unused(allocation: &Allocation) -> Vec<Line> {
         .filter(|p| matches!(p.owner, PeripheralOwner::Project { .. }) && !p.is_used());
     let mut unused: Vec<Unused> = own
         .map(|peripheral| {
-            let instance = peripheral
-                .parts
-                .as_ref()
-                .map(|parts| parts.instance.as_str());
+            let instance = peripheral.instance();
             let resources = peripheral.claims().map(|claim| claim.resource);
             let parts: Vec<&str> = instance.into_iter().chain(resources).collect();
             Unused {
@@ -277,43 +277,59 @@ fn unused(allocation: &Allocation) -> Vec<Line> {
     unused.into_iter().map(Line::Unused).collect()
 }
 
-/// Returns what the compiler or the firmware refuses, a sentence each.
+/// Returns what the compiler refuses, a sentence each.
 fn problems(allocation: &Allocation) -> Vec<String> {
-    let mut resources: BTreeMap<&str, usize> = BTreeMap::new();
-    for claim in allocation.claims() {
-        *resources.entry(claim.resource).or_default() += 1;
+    let mut resources: BTreeSet<&str> = BTreeSet::new();
+    let mut tags: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut instances: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for conflict in allocation.conflicts() {
+        match conflict {
+            Conflict::Use {
+                peripheral,
+                first,
+                other,
+            } => {
+                let blocks = tags.entry(&peripheral.tag);
+                let blocks = blocks.or_insert_with(|| vec![first.block.clone()]);
+                blocks.push(other.block.clone());
+            }
+            Conflict::Instance {
+                instance,
+                peripheral,
+                holder,
+            } => {
+                let users = instances.entry(instance);
+                users
+                    .or_insert_with(|| vec![user(holder)])
+                    .push(user(peripheral));
+            }
+            Conflict::Resource { claim, .. } => {
+                resources.insert(claim.resource);
+            }
+        }
     }
-    let shared = resources.into_iter().filter(|(_, count)| *count > 1);
-    let mut shared: Vec<&str> = shared.map(|(name, _)| name).collect();
-    shared.sort_by(|a, b| natural(a, b));
     let mut problems = Vec::new();
-    if !shared.is_empty() {
-        let count = counted(shared.len(), "conflict");
-        problems.push(format!("{count}: {}", shared.join(", ")));
+    if !resources.is_empty() {
+        let mut names: Vec<&str> = resources.into_iter().collect();
+        names.sort_by(|a, b| natural(a, b));
+        let count = counted(names.len(), "conflict");
+        problems.push(format!("{count}: {}", names.join(", ")));
     }
-    let mut instances: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for peripheral in allocation.peripherals().iter().filter(|p| p.is_used()) {
-        if peripheral.uses().len() > 1 {
-            let blocks = peripheral.uses().iter().map(|found| found.block.as_str());
-            let blocks: Vec<&str> = blocks.collect();
-            problems.push(format!(
-                "{} is used by {}",
-                peripheral.tag,
-                blocks.join(" and ")
-            ));
-        }
-        if let Some(parts) = &peripheral.parts {
-            let tags = instances.entry(&parts.instance).or_default();
-            tags.push(&peripheral.tag);
-        }
-    }
-    for (instance, tags) in instances.iter().filter(|(_, tags)| tags.len() > 1) {
-        let tags = tags.join(" and ");
-        problems.push(format!(
-            "{instance} is in {tags}. The firmware takes it once"
-        ));
-    }
+    let shared = tags.into_iter().chain(instances);
     problems
+        .extend(shared.map(|(name, users)| format!("{name} is used by {}", users.join(" and "))));
+    problems
+}
+
+/// Returns whether the compiler refuses a peripheral as a whole, whatever its resources.
+fn is_shared(conflicts: &[Conflict<'_>], own: &AllocatedPeripheral) -> bool {
+    conflicts.iter().any(|conflict| match conflict {
+        Conflict::Use { peripheral, .. } => *peripheral == own,
+        Conflict::Instance {
+            peripheral, holder, ..
+        } => *peripheral == own || *holder == own,
+        Conflict::Resource { .. } => false,
+    })
 }
 
 /// Returns a slot without the prefix that every slot for a pin has.

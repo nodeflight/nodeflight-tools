@@ -26,7 +26,7 @@ use nf_app::{
     natural,
 };
 use nf_core::catalog::ArgumentKind;
-use nf_core::compile::{Availability, compile};
+use nf_core::compile::{Availability, Conflict, compile};
 use nf_core::diagnostic::Severity;
 use nf_core::model::{BlockKind, Name, Named};
 use support::{Memory, projects};
@@ -153,7 +153,7 @@ fn free_and_used_resources_agree_with_the_compiler() {
 fn available_instances_have_no_conflict() {
     let mut workspace = servo();
     let project = snapshot(&workspace);
-    let (mut free, mut blocked) = (0, 0);
+    let (mut free, mut blocked, mut used) = (0, 0, 0);
     for (block, argument) in arguments(&project) {
         for choice in project.instance_choices(&block, &argument) {
             let edit = project.choose_instance(&block, &argument, &name(choice.name));
@@ -173,13 +173,25 @@ fn available_instances_have_no_conflict() {
                     blocked += 1;
                     assert!(!found.is_empty(), "{}", choice.name);
                 }
-                // The compiler accepts an instance twice when no resource is.
-                InstanceState::Used(_) => {}
+                InstanceState::Used(_) => {
+                    used += 1;
+                    let is_duplicate = |text: &String| text.starts_with("Duplicate instance ");
+                    // An open slot hides the instance from the check.
+                    let mut found = found.iter();
+                    assert!(
+                        found.any(|text| is_duplicate(text) || is_open(text)),
+                        "{}",
+                        choice.name
+                    );
+                }
             }
             workspace.undo(Origin::User).expect("step is there");
         }
     }
-    assert!(free > 10 && blocked > 0, "{free} free, {blocked} blocked");
+    assert!(
+        free > 10 && blocked > 0 && used > 0,
+        "{free} free, {blocked} blocked, {used} used"
+    );
 }
 
 #[test]
@@ -208,6 +220,38 @@ fn tags_in_use_are_not_free() {
     assert!(used > 0);
 }
 
+#[test]
+fn a_tag_whose_instance_is_in_use_has_a_conflict() {
+    let mut files = projects::servo_wave();
+    let more = "peripheral another instance=tim3_ch3\nperipheral motion_cs";
+    projects::edit(&mut files, "servo-wave.nfhw", "peripheral motion_cs", more);
+    let mut workspace = support::open(&files, SERVO);
+    let project = snapshot(&workspace);
+    // The peripheral is not in use, and neither is its instance twice.
+    assert_eq!(project.allocation().conflicts(), []);
+    let (block, argument) = servo_block(&project, "pwm1");
+    let choices = project.tag_choices(&block, &argument);
+    let choice = choices.iter().find(|c| c.peripheral.tag == "another");
+    let state = choice.expect("tag fits").state;
+    assert!(
+        matches!(state, TagState::Conflict { part: "tim3_ch3", with } if with.tag == "pwm2"),
+        "{state:?}"
+    );
+    let edit = project.choose_tag(&block, &argument, Some(&name("another")));
+    let expected = ["Duplicate instance tim3_ch3, also in another"];
+    assert_eq!(errors(&mut workspace, &edit), expected);
+    let project = snapshot(&workspace);
+    let conflicts = project.allocation().conflicts();
+    assert!(
+        matches!(
+            conflicts[..],
+            [Conflict::Instance { instance: "tim3_ch3", peripheral, holder }]
+                if peripheral.tag == "pwm2" && holder.tag == "another"
+        ),
+        "{conflicts:?}"
+    );
+}
+
 /// Returns the first block of the module type of `pwm1`.
 fn servo_block(project: &Snapshot, tag: &str) -> (Name, Name) {
     let mut arguments = arguments(project).into_iter();
@@ -224,7 +268,7 @@ fn another_instance_names_the_resources_that_it_does_not_accept() {
     let project = snapshot(&workspace);
     let (block, argument) = servo_block(&project, "pwm1");
     let before = texts(&workspace);
-    let edit = project.choose_instance(&block, &argument, &name("tim3_ch3"));
+    let edit = project.choose_instance(&block, &argument, &name("tim3_ch4"));
     assert!(matches!(
         &edit.commands[..],
         [Command::ChangePeripheral { slot, .. }] if slot.values().all(Option::is_none)

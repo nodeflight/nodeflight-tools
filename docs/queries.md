@@ -203,7 +203,9 @@ Without `place`, a block of the project cannot be resolved: `delay` and
   the tag and the slot that have each one. `block` lists the blocks of the top
   graph that use the peripheral. It is left out for a peripheral that a module of
   an `/int` file uses. Two items with one `name` are a conflict, which the
-  compiler reports. A peripheral without a block takes nothing, and neither does
+  compiler reports: as one of the instance when both peripherals have the same
+  one. Two peripherals in use with one `instance` are a conflict without a common
+  resource as well. A peripheral without a block takes nothing, and neither does
   one with an error in the hardware file.
 
 ## catalog

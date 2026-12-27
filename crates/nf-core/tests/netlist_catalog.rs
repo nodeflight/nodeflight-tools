@@ -50,6 +50,11 @@ module button {
     output on type=bool { doc "State." }
     output count type=int quantity="1" { doc "Edges." }
 }
+module twice {
+    doc "Uses two pins."
+    arg first kind=peripheral type=gpio { doc "Pin." }
+    arg second kind=peripheral type=gpio { doc "Pin." }
+}
 module gain {
     doc "Scales."
     arg k kind=const type=float quantity="1" min=0 { doc "Factor." }
@@ -103,14 +108,14 @@ sch fast 1
 sch slow 2
 var kp float 1.5
 var on bool true
-per com uart2 pin_a02 dma_1_3
+per com uart1 pin_a09 dma_2_0
 per com2 uart2 pin_none dma_none
 per usb usb_vcp
+per idle usb_vcp
 per cs gpio_a03 pin_a03
 mod - timer fast 1000
 mod - decim fast slow -
 mod - port com cs
-mod - port com2 -
 mod - port com2 -
 mod s1 sum fast s2.out @kp
 mod s2 sum slow s1.out -
@@ -193,7 +198,28 @@ fn each_rule_has_its_error() {
         ),
         (
             "per p gpio_a02 pin_a02\nmod a button p true x\nmod b button p true x",
-            "4:14: [config error]: Resource busy pin_a02",
+            "4:14: [config error]: Peripheral busy gpio_a02",
+        ),
+        (
+            "per p usb_vcp\nmod - port p -\nmod - port p -",
+            "4:12: [config error]: Peripheral busy usb_vcp",
+        ),
+        (
+            "per p usb_vcp\nper q usb_vcp\nmod - port p -\nmod - port q -",
+            "5:12: [config error]: Peripheral busy usb_vcp",
+        ),
+        (
+            "per p gpio_a02 pin_a02\nmod - twice p p",
+            "3:15: [config error]: Peripheral busy gpio_a02",
+        ),
+        (
+            "per p gpio_a02 pin_a02\nper q gpio_a02 pin_a02\nmod - twice p q",
+            "4:15: [config error]: Peripheral busy gpio_a02",
+        ),
+        // The type comes first.
+        (
+            "per p gpio_a02 pin_a02\nmod - button p true x\nmod - port p -",
+            "4:12: [config error]: Bad type gpio_a02",
         ),
         // Instances and links.
         (
@@ -223,7 +249,7 @@ fn each_rule_has_its_error() {
 
 #[test]
 fn a_name_without_outputs_may_repeat() {
-    let text = "per u usb_vcp\nmod a port u -\nmod a port u -\nmod a gain 1 -";
+    let text = "per u usb_vcp\nper v uart2 pin_none dma_none\nmod a port u -\nmod a port v -\nmod a gain 1 -";
     assert_eq!(stage(text), NONE);
     // Such an instance is no source of links.
     assert_eq!(
@@ -240,6 +266,25 @@ mod a button p true x
 per p gpio_a03 pin_a03
 mod b button p true x";
     assert_eq!(stage(text), NONE);
+}
+
+/// The files of the device are loaded before those of the project.
+#[test]
+fn a_peripheral_of_an_included_file_is_busy() {
+    let files = [
+        ("a", "begin a 0.1\nper p usb_vcp\nmod - port p -\nend a\n"),
+        ("b", "begin b 0.1\nper q usb_vcp\nmod - port q -\nend b\n"),
+    ];
+    let files = files.map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()));
+    let mut map = PathMap::default();
+    map.insert(DeviceDirectory::internal(), BTreeMap::from(files));
+    let main = file("main", "inc /int/a\ninc /int/b\n");
+    let found = check(main, &map, Some(&catalog()));
+    let found: Vec<_> = found.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        found,
+        ["b:3:12: error: [config error]: Peripheral busy usb_vcp"]
+    );
 }
 
 #[test]
@@ -338,6 +383,19 @@ fn a_mistake_gives_one_error() {
         (
             "per p gpio_a00 pin_a00\nmod - button p 1 x\nmod - button p true x",
             "3:16: [config error]: Bad bool 1",
+        ),
+        (
+            "per p gpio_a00 pin_a00\nper q usb_vcp\nmod - port q -\nmod - port q p\nmod - button p true x",
+            "5:12: [config error]: Peripheral busy usb_vcp",
+        ),
+        (
+            "per p uart2 pin_x dma_none\nmod - port p -\nmod - port p -",
+            "2:13: [config error]: Bad resource pin_x",
+        ),
+        // The instance is the cause, not each of its resources.
+        (
+            "per p uart2 pin_a02 dma_1_3\nmod - port p -\nmod - port p -",
+            "4:12: [config error]: Peripheral busy uart2",
         ),
     ];
     for (text, expected) in cases {

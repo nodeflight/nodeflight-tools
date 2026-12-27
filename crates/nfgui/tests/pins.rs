@@ -169,8 +169,29 @@ fn a_conflict_is_shown_and_repaired() {
     });
     let mut editor = open(&place);
     editor.select("servo_1");
-    assert!(editor.has("Conflict: pin_b00 also in pwm2 of servo_2"));
+    // The pin follows from the instance.
+    assert!(editor.has("Conflict: tim3_ch3 also in pwm2 of servo_2"));
+    assert!(!editor.has_part("Conflict: pin_b00"));
     editor.pick("Slot pin of pwm_out", "pin_c08");
+    assert!(editor.has("Conflict: tim3_ch3 also in pwm2 of servo_2"));
+    choose(&mut editor, "Instance of pwm_out", "tim3_ch4");
+    assert!(!editor.has_part("Conflict"));
+}
+
+#[test]
+fn a_pin_of_two_instances_is_a_conflict() {
+    let place = place(|files| {
+        projects::edit(
+            files,
+            HARDWARE,
+            "gpio_d04 pin=pin_d04",
+            "gpio_a00 pin=pin_a00",
+        );
+    });
+    let mut editor = open(&place);
+    editor.select("servo_1");
+    assert!(editor.has("Conflict: pin_a00 also in motion_cs of motion"));
+    editor.pick("Slot pin of pwm_out", "pin_a05");
     assert!(!editor.has_part("Conflict"));
 }
 
@@ -251,12 +272,40 @@ fn a_conflict_is_in_the_panel_until_it_is_repaired() {
         r#"[{"op": "change_peripheral", "name": "pwm1", "instance": "tim3_ch3", "slot": {"pin": "pin_b00"}}]"#,
     );
     editor.settle();
-    assert!(editor.has_part("1 conflict: pin_b00"));
-    assert!(editor.has_part("tim3_ch3 is in pwm1 and pwm2"));
+    let shared = "tim3_ch3 is used by pwm1 of servo_1 and pwm2 of servo_2";
+    assert!(editor.has_part(shared));
+    // One cause has one line.
+    assert!(!editor.has_part("1 conflict"));
+    // The error of the compiler refuses no edit.
+    assert!(editor.has_part("Duplicate instance tim3_ch3, also in pwm1"));
     editor.press("pin_b00, pwm1 pin, servo_1");
     editor.settle();
     choose(&mut editor, "Instance of pwm_out", "tim3_ch4");
-    assert!(!editor.has_part("1 conflict") && !editor.has_part("is in pwm1"));
+    assert!(!editor.has_part("is used by") && !editor.has_part("Duplicate instance"));
+}
+
+#[test]
+fn an_instance_without_a_pin_is_a_conflict_once_it_is_in_use() {
+    let place = place(|files| {
+        let more = "peripheral aa instance=gpio_a00 pin=pin_a00
+peripheral ab instance=tim2_ch1
+peripheral motion_cs";
+        projects::edit(files, HARDWARE, "peripheral motion_cs", more);
+    });
+    let mut editor = open_with_panel(&place);
+    assert!(!editor.has_part("conflict") && !editor.has_part("is used by"));
+    editor.apply(&format!(
+        r#"[{{"op": "set_arg", "in": "{TOP}", "block": "servo_2", "arg": "pwm_out", "value": "ab"}}]"#
+    ));
+    editor.settle();
+    assert!(editor.has_part("tim2_ch1 is used by ab of servo_2 and pwm1 of servo_1"));
+    assert!(!editor.has_part("conflict"));
+    editor.push("Undo");
+    editor.apply(&format!(
+        r#"[{{"op": "set_arg", "in": "{TOP}", "block": "motion", "arg": "cs", "value": "aa"}}]"#
+    ));
+    editor.settle();
+    assert!(editor.has_part("1 conflict: pin_a00"));
 }
 
 /// A second click at the same place does not remove what has moved there.

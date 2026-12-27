@@ -259,8 +259,9 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
   empty now.
 - A peripheral of the board has no node in the hardware file. A change of its instance or its
   slots adds one with the same tag, which replaces the one of the board.
-- The compiler accepts one instance under two tags. The firmware does not, so the list has
-  such an instance dimmed.
+- An instance has one user. One that another peripheral in use has is an error at the later
+  of the two, and its pins are not reported beside it. The edit that leads there is not
+  refused: the error is in Problems, and below the field `instance`.
 - A peripheral that a block no longer names stays in the hardware file. A resource of an
   unused peripheral can be chosen.
 - Without a hardware file, the argument has the peripherals of the board only, and the other
@@ -271,7 +272,7 @@ with the tag, the slot and the block:
 
 | Part | Content |
 | - | - |
-| Lines at the top | Conflicts: a pin or a DMA stream that two peripherals have, a peripheral that two blocks use, and an instance under two tags. The lines of these pins are red |
+| Lines at the top | Conflicts: a pin or a DMA stream that peripherals of different instances have, a peripheral that two blocks use, and an instance under two tags. The lines of these pins and peripherals are red |
 | Unused peripherals | Nodes of the hardware file that no block uses, each with a button that removes it |
 | Pins, DMA streams | What is in use. `device` stands for a module in the files of the catalog. A click on another line opens the top graph, selects the block and brings it into view. The pins of the selected blocks are marked |
 | Without pins | Peripherals in use that need no pin, and those with an error in the hardware file |

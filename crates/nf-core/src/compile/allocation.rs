@@ -27,8 +27,8 @@ use crate::model::{ArgumentValue, BlockKind, Graph, LoadedProject, Named};
 /// Peripherals of a project, which may have errors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Allocation {
-    /// In the order in which they take their resources. The first one that is in use
-    /// has a resource, and a later one with it has the error.
+    /// In the order in which they take their instances and resources. The first one that
+    /// is in use has an instance or a resource, and a later one with it has the error.
     peripherals: Vec<AllocatedPeripheral>,
 }
 
@@ -87,6 +87,28 @@ pub struct Claim<'a> {
     pub resource: &'a str,
     pub slot: &'a str,
     pub peripheral: &'a AllocatedPeripheral,
+}
+
+/// Reason why the compiler and the firmware refuse a peripheral in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conflict<'a> {
+    /// Another argument names the peripheral as well.
+    Use {
+        peripheral: &'a AllocatedPeripheral,
+        first: &'a PeripheralUse,
+        other: &'a PeripheralUse,
+    },
+    /// An earlier peripheral has the instance.
+    Instance {
+        instance: &'a str,
+        peripheral: &'a AllocatedPeripheral,
+        holder: &'a AllocatedPeripheral,
+    },
+    /// An earlier peripheral, or another slot of the same one, has the resource.
+    Resource {
+        claim: Claim<'a>,
+        holder: &'a AllocatedPeripheral,
+    },
 }
 
 /// Whether a peripheral can take a resource or an instance.
@@ -167,11 +189,60 @@ impl Allocation {
         peripherals.filter(|peripheral| peripheral.owner != PeripheralOwner::Device)
     }
 
-    /// Returns the resources in use. Two claims of one resource are a conflict, and the
-    /// compiler reports each one after the first.
+    fn in_use(&self) -> impl Iterator<Item = &AllocatedPeripheral> {
+        self.peripherals.iter().filter(|p| p.is_used())
+    }
+
+    /// Returns the resources in use. Two claims of one resource are a conflict.
     pub fn claims(&self) -> impl Iterator<Item = Claim<'_>> {
-        let in_use = self.peripherals.iter().filter(|p| p.is_used());
-        in_use.flat_map(AllocatedPeripheral::claims)
+        self.in_use().flat_map(AllocatedPeripheral::claims)
+    }
+
+    /// Returns the conflicts of the peripherals in use: those of arguments, then those of
+    /// instances, then those of resources.
+    ///
+    /// Two peripherals with one instance have no conflict of their resources beside it,
+    /// since most instances take the same ones under each tag.
+    pub fn conflicts(&self) -> Vec<Conflict<'_>> {
+        let mut conflicts = Vec::new();
+        for peripheral in self.in_use() {
+            if let Some((first, others)) = peripheral.uses().split_first() {
+                conflicts.extend(others.iter().map(|other| Conflict::Use {
+                    peripheral,
+                    first,
+                    other,
+                }));
+            }
+        }
+        let mut holders: BTreeMap<&str, &AllocatedPeripheral> = BTreeMap::new();
+        for peripheral in self.in_use() {
+            let Some(instance) = peripheral.instance() else {
+                continue;
+            };
+            let holder = *holders.entry(instance).or_insert(peripheral);
+            if !std::ptr::eq(holder, peripheral) {
+                conflicts.push(Conflict::Instance {
+                    instance,
+                    peripheral,
+                    holder,
+                });
+            }
+        }
+        let mut holders: BTreeMap<&str, Claim<'_>> = BTreeMap::new();
+        for claim in self.claims() {
+            let first = *holders.entry(claim.resource).or_insert(claim);
+            let holder = first.peripheral;
+            let is_own = std::ptr::eq(holder, claim.peripheral);
+            let is_reported = if is_own {
+                first.slot != claim.slot
+            } else {
+                holder.instance() != claim.peripheral.instance()
+            };
+            if is_reported {
+                conflicts.push(Conflict::Resource { claim, holder });
+            }
+        }
+        conflicts
     }
 
     /// Returns whether the slot `slot` of the peripheral `tag` of a block can have a
@@ -183,14 +254,29 @@ impl Allocation {
         self.find(tag, |peripheral| peripheral.claims().any(|c| is_other(&c)))
     }
 
-    /// Returns whether the peripheral `tag` of a block can have an instance.
-    ///
-    /// The compiler accepts an instance under two tags. The firmware does not: the second
-    /// one sets up the same hardware again.
+    /// Returns the peripheral that a conflict of the resource in the slot `slot` of the
+    /// peripheral `tag` is with. One with the same instance is left out, as in
+    /// [`conflicts`](Self::conflicts).
+    pub fn rival(
+        &self,
+        resource: &str,
+        tag: &str,
+        slot: &str,
+        instance: Option<&str>,
+    ) -> Option<&AllocatedPeripheral> {
+        self.in_use().find(|peripheral| {
+            let is_own = peripheral.is(tag);
+            let mut claims = peripheral.claims();
+            (is_own || peripheral.instance() != instance)
+                && claims.any(|claim| claim.resource == resource && !(is_own && claim.slot == slot))
+        })
+    }
+
+    /// Returns whether the peripheral `tag` of a block can have an instance, whatever its
+    /// resources.
     pub fn instance(&self, instance: &str, tag: &str) -> Availability<'_> {
         self.find(tag, |peripheral| {
-            let parts = peripheral.parts.as_ref();
-            !peripheral.is(tag) && parts.is_some_and(|parts| parts.instance == instance)
+            !peripheral.is(tag) && peripheral.instance() == Some(instance)
         })
     }
 
@@ -253,6 +339,11 @@ impl AllocatedPeripheral {
             PeripheralOwner::Device => &[],
             PeripheralOwner::Board { uses } | PeripheralOwner::Project { uses, .. } => uses,
         }
+    }
+
+    /// Returns the name of the instance; `None` with an error in the hardware file.
+    pub fn instance(&self) -> Option<&str> {
+        self.parts.as_ref().map(|parts| parts.instance.as_str())
     }
 
     /// Returns the resources of the slots, whether they count or not.

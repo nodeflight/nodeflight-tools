@@ -435,7 +435,7 @@ const FAST: &str = "sch fast 4\nper t tim4_ch1 pin_none dma_none\nmod - sch_time
 fn names_become_identifiers() {
     let setup = Setup::new("import-names");
     let lines = format!(
-        "{FAST}var a/k float 2\nvar true bool false\nper 1u usb_vcp\n\
+        "{FAST}var a/k float 2\nvar true bool false\nper 1u uart4 pin_none pin_none dma_none dma_none\n\
          mod gen/ph time_diff_f fast\nmod gen_ph time_diff_f fast\nmod ext print_f fast gen/ph.out 1\n\
          mod x mul_f fast gen/ph.out @a/k\nmod - print_f fast x.out 1\nmod print_f print_f fast gen_ph.out 1\n\
          mod n nfcp 1u @true\n"
@@ -507,7 +507,7 @@ fn a_block_avoids_the_names_of_the_load() {
     let boot = setup.root.join("catalog/int/boot.nfnet");
     let content = fs::read_to_string(&boot).expect("file is readable");
     fs::write(&boot, format!("{content}inc /int/extra.nfnet\n")).expect("file is written");
-    let extra = "begin extra 0.1\nper ex usb_vcp\nmod d stdout ex\nend extra\n";
+    let extra = "begin extra 0.1\nper ex uart4 pin_none pin_none dma_none dma_none\nmod d stdout ex\nend extra\n";
     setup.write("catalog/int/extra.nfnet", extra);
     let (code, err) = setup.import_stage(&format!("{FAST}mod d time_diff_f fast\n"));
     assert_eq!(code, Some(0), "{err}");
@@ -554,7 +554,8 @@ fn another_execution_order_is_a_warning() {
     }
 
     // Blocks without a schedule start in the order of their lines.
-    let lines = "per u usb_vcp\nper v usb_vcp2\nmod z stdout u\nmod b stdout v\n";
+    let lines = "per u uart4 pin_none pin_none dma_none dma_none\n\
+                 per v uart5 pin_none pin_none dma_none dma_none\nmod z stdout u\nmod b stdout v\n";
     let expected =
         format!("{file}:4:5: warning: [order warning]: z starts after b, before it in netlist\n");
     assert_eq!(setup.import_stage(lines), (Some(0), expected));
@@ -593,10 +594,12 @@ fn assert_fails(setup: &Setup, file: &str, options: &[&str], code: i32, expected
 fn an_error_leaves_nothing() {
     let setup = Setup::new("import-errors");
     let write = |lines: &str| setup.write("a.nfnet", lines);
-    let blocks = |stage: &str, tag: &str| {
-        format!("begin {stage} 0.1\nper {tag} usb_vcp\nmod - stdout {tag}\nend {stage}\n")
+    let blocks = |stage: &str, uart: &str| {
+        let tag = format!("{stage}_out");
+        let slots = "pin_none pin_none dma_none dma_none";
+        format!("begin {stage} 0.1\nper {tag} {uart} {slots}\nmod - stdout {tag}\nend {stage}\n")
     };
-    let two = format!("{}{}", blocks("x", "u"), blocks("y", "v"));
+    let two = format!("{}{}", blocks("x", "uart4"), blocks("y", "uart5"));
     for (lines, expected) in [
         (stage("mod a none\n"), ":2:7: error: [config error]: "),
         (

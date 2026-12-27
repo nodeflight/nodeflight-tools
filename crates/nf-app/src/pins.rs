@@ -54,9 +54,10 @@ pub struct TagChoice<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TagState<'a> {
     Free,
-    /// Unused, but it has a resource that another peripheral in use has.
+    /// Unused, but another peripheral in use has its instance or one of its resources.
     Conflict {
-        resource: &'a str,
+        /// Name of the instance or of the resource.
+        part: &'a str,
         with: &'a AllocatedPeripheral,
     },
     /// Another argument names it.
@@ -146,7 +147,7 @@ impl<'a> NamedPeripheral<'a> {
     pub fn instance(self) -> Option<&'a str> {
         match self {
             Self::Unset | Self::Unknown { .. } => None,
-            Self::Board(found) => found.parts.as_ref().map(|parts| parts.instance.as_str()),
+            Self::Board(found) => found.instance(),
             Self::Project(item) => Some(&item.instance.value),
         }
     }
@@ -566,15 +567,18 @@ fn fill(instance: &Instance, before: &Slots) -> Slots {
 }
 
 fn conflict<'a>(allocation: &'a Allocation, own: &'a AllocatedPeripheral) -> Option<TagState<'a>> {
-    own.claims().find_map(
-        |claim| match allocation.resource(claim.resource, &own.tag, claim.slot) {
-            Availability::Used(with) => Some(TagState::Conflict {
-                resource: claim.resource,
-                with,
-            }),
-            Availability::Free | Availability::Idle(_) => None,
-        },
-    )
+    let conflict = |part, state| match state {
+        Availability::Used(with) => Some(TagState::Conflict { part, with }),
+        Availability::Free | Availability::Idle(_) => None,
+    };
+    let instance = own.instance();
+    let instance = instance.and_then(|name| conflict(name, allocation.instance(name, &own.tag)));
+    instance.or_else(|| {
+        own.claims().find_map(|claim| {
+            let state = allocation.resource(claim.resource, &own.tag, claim.slot);
+            conflict(claim.resource, state)
+        })
+    })
 }
 
 impl InstanceState<'_> {

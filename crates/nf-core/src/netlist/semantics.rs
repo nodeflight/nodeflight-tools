@@ -63,8 +63,8 @@ pub(super) struct Semantics<'c> {
     peripherals: BTreeMap<String, Peripheral<'c>>,
     /// Instances with outputs, by name.
     sources: BTreeMap<String, Source<'c>>,
-    /// Resources of the peripherals that modules use.
-    claimed: BTreeSet<&'c str>,
+    /// What the modules use.
+    claims: Claims<'c>,
     /// Schedules that a module drives.
     driven: BTreeSet<String>,
     /// Words of rejected lines, any of which may be a schedule that the line
@@ -93,9 +93,9 @@ enum Namespace {
 enum Peripheral<'c> {
     Known {
         /// Name of the instance in the firmware, such as `uart3`.
-        name: String,
+        name: &'c str,
         instance: &'c Instance,
-        claims: Vec<&'c str>,
+        resources: Vec<&'c str>,
     },
     /// The line has an error, or the catalog has no peripherals.
     Unknown,
@@ -118,10 +118,18 @@ struct Link {
     span: Span,
 }
 
+/// Parts of the chip that modules use, each by one argument.
+#[derive(Debug, Default)]
+struct Claims<'c> {
+    instances: BTreeSet<&'c str>,
+    /// Resources of the instances.
+    resources: BTreeSet<&'c str>,
+}
+
 /// Effects of a valid `mod` line.
 #[derive(Default)]
 struct Effects<'c> {
-    claims: Vec<&'c str>,
+    claims: Claims<'c>,
     driven: Vec<String>,
     links: Vec<Link>,
     /// Constant outside the range of its description. The firmware does not
@@ -135,7 +143,7 @@ impl<'c> Semantics<'c> {
             catalog,
             peripherals: BTreeMap::new(),
             sources: BTreeMap::new(),
-            claimed: BTreeSet::new(),
+            claims: Claims::default(),
             driven: BTreeSet::new(),
             maybe_driven: BTreeSet::new(),
             maybe_defined: BTreeSet::new(),
@@ -288,25 +296,25 @@ impl<'c> Semantics<'c> {
         let Some(hardware) = self.catalog.hardware() else {
             return Ok(Peripheral::Unknown);
         };
-        let Some(instance) = hardware.instance(&name.value) else {
+        let Some((known, instance)) = hardware.named_instance(&name.value) else {
             return Err(name.fault(FaultKind::UnknownPeripheral));
         };
         let slots = instance.slots();
         if slots.len() != resources.len() {
             return Err(statement.arguments_fault(slots.len() + 2));
         }
-        let mut claims = Vec::new();
+        let mut claimed = Vec::new();
         for ((_, accepted), word) in slots.zip(resources) {
             match accepted.iter().find(|r| r.is_named(&word.value)) {
-                Some(Resource::Claimed(resource)) => claims.push(resource.as_str()),
+                Some(Resource::Claimed(resource)) => claimed.push(resource.as_str()),
                 Some(Resource::None(_)) => {}
                 None => return Err(word.fault(FaultKind::BadResource)),
             }
         }
         Ok(Peripheral::Known {
-            name: name.value.clone(),
+            name: known,
             instance,
-            claims,
+            resources: claimed,
         })
     }
 
@@ -328,7 +336,8 @@ impl<'c> Semantics<'c> {
             return Err(statement.arguments_fault(module.arguments.len() + 2));
         }
         let effects = self.effects(name, module, arguments, names)?;
-        self.claimed.extend(effects.claims);
+        self.claims.instances.extend(effects.claims.instances);
+        self.claims.resources.extend(effects.claims.resources);
         self.driven.extend(effects.driven);
         self.links.extend(effects.links);
         if let Some(name) = name {
@@ -396,32 +405,34 @@ impl<'c> Semantics<'c> {
         Ok(effects)
     }
 
-    /// Checks the tag of a peripheral argument and adds its resources to
-    /// `claims`, the ones of the line so far.
+    /// Checks the tag of a peripheral argument and adds its instance and its
+    /// resources to `claims`, the ones of the line so far.
     fn claim(
         &self,
         tag: &Word,
         accepts: PeripheralFilter,
-        claims: &mut Vec<&'c str>,
+        claims: &mut Claims<'c>,
     ) -> Result<(), Fault> {
         let (name, instance, resources) = match self.peripherals.get(&tag.value) {
             Some(Peripheral::Known {
                 name,
                 instance,
-                claims,
-            }) => (name, instance, claims),
+                resources,
+            }) => (*name, instance, resources),
             Some(Peripheral::Unknown) => return Ok(()),
             None if self.may_exist(Namespace::Peripheral, &tag.value) => return Ok(()),
             None => return Err(tag.fault(FaultKind::UnknownTag)),
         };
         if !accepts.accepts(instance.peripheral_type().interface) {
-            return Err(tag.fault(|_| FaultKind::PeripheralType(name.clone())));
+            return Err(tag.fault(|_| FaultKind::PeripheralType(name.to_owned())));
+        }
+        if self.claims.instances.contains(name) || !claims.instances.insert(name) {
+            return Err(tag.fault(|_| FaultKind::PeripheralBusy(name.to_owned())));
         }
         for resource in resources {
-            if self.claimed.contains(resource) || claims.contains(resource) {
+            if self.claims.resources.contains(resource) || !claims.resources.insert(resource) {
                 return Err(tag.fault(|_| FaultKind::ResourceBusy((*resource).to_owned())));
             }
-            claims.push(resource);
         }
         Ok(())
     }

@@ -46,6 +46,7 @@ use crate::document::Access;
 use crate::tabs::TabId;
 use entry::{Outcome, Target};
 use form::Form;
+pub(crate) use peripheral::user;
 
 /// Instances whose values a graph shows that the tab has not entered from the top
 /// graph. A graph can have thousands.

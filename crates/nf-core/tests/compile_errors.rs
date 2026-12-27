@@ -515,6 +515,101 @@ fn peripherals_and_resources_are_in_use_once() {
 }
 
 #[test]
+fn instances_are_in_use_once() {
+    let second = "block port module=send { at 0 0; arg port=ser; }\nblock more module=send { at 0 0; arg port=again; }";
+    let block = "block port module=send { at 0 0; arg port=ser; }";
+    let uart = "peripheral ser instance=uart2 pin_tx=pin_a02";
+    let usb = "peripheral again instance=usb_vcp\nperipheral ser instance=usb_vcp";
+    let boot = "begin boot 0.1\nper log usb_vcp\nmod - send log -\n";
+    let begin = "begin boot 0.1\n";
+    errors(&[
+        // Two blocks with one tag, whose instance has no resource.
+        (
+            &[
+                (HARDWARE, uart, "peripheral ser instance=usb_vcp"),
+                (GRAPH, block, &second.replace("again", "ser")),
+            ],
+            &["top.nfgraph:9:38: error: [hardware error]: Duplicate use of ser, also in port"],
+        ),
+        // Two tags without a resource.
+        (
+            &[(HARDWARE, uart, usb), (GRAPH, block, second)],
+            &["flat.nfhw:3:16: error: [hardware error]: Duplicate instance usb_vcp, also in again"],
+        ),
+        // The pin is the same as well, which is no error of its own.
+        (
+            &[
+                (
+                    HARDWARE,
+                    uart,
+                    "peripheral again instance=uart2 pin_tx=pin_a02\nperipheral ser instance=uart2 pin_tx=pin_a02",
+                ),
+                (GRAPH, block, second),
+            ],
+            &["flat.nfhw:3:16: error: [hardware error]: Duplicate instance uart2, also in again"],
+        ),
+        // Two arguments of one block.
+        (
+            &[
+                (HARDWARE, uart, usb),
+                (GRAPH, "port=ser", "port=ser other=again"),
+            ],
+            &["flat.nfhw:3:16: error: [hardware error]: Duplicate instance usb_vcp, also in again"],
+        ),
+        // A third peripheral with the pin has a conflict with the holder only.
+        (
+            &[
+                (
+                    HARDWARE,
+                    uart,
+                    "peripheral again instance=uart2 pin_tx=pin_a02\nperipheral pin instance=gpio_a02 pin=pin_a02\nperipheral ser instance=uart2 pin_tx=pin_a02",
+                ),
+                (
+                    GRAPH,
+                    block,
+                    &second.replace("port=again", "port=again other=pin"),
+                ),
+            ],
+            &[
+                "flat.nfhw:3:34: error: [hardware error]: Duplicate resource pin_a02, also in again",
+                "flat.nfhw:4:16: error: [hardware error]: Duplicate instance uart2, also in again",
+            ],
+        ),
+        // A module of the device has the instance.
+        (
+            &[
+                (BOOT, begin, boot),
+                (HARDWARE, uart, "peripheral ser instance=usb_vcp"),
+            ],
+            &["flat.nfhw:2:16: error: [hardware error]: Duplicate instance usb_vcp, also in log"],
+        ),
+        // The tag of the block is one of the board.
+        (
+            &[
+                (BOOT, begin, boot),
+                (DEFAULTS, "end", "per con usb_vcp\nend"),
+                (GRAPH, "port=ser", "port=con"),
+            ],
+            &["top.nfgraph:8:38: error: [hardware error]: Duplicate instance usb_vcp, also in log"],
+        ),
+        // Both are of the device.
+        (
+            &[(
+                BOOT,
+                begin,
+                "begin boot 0.1\nper log usb_vcp\nper con usb_vcp\nmod - send log -\nmod - send con -\n",
+            )],
+            &["catalog/int/boot.nfnet:5:12: error: [config error]: Peripheral busy usb_vcp"],
+        ),
+    ]);
+    // Only one of the two is in use.
+    notices(&[(
+        &[(HARDWARE, uart, usb)],
+        &["flat.nfhw:2:12: info: [hardware info]: Unused peripheral again"],
+    )]);
+}
+
+#[test]
 fn board_defaults_give_peripherals() {
     let mut files = edited(&[
         (

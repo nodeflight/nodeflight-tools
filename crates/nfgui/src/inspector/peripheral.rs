@@ -92,6 +92,12 @@ fn parts(form: &mut Form<'_>, ui: &mut Ui, site: Site<'_>, named: NamedPeriphera
         note(ui, &text, Tone::Error);
     }
     instance(form, ui, site, named);
+    if let (Some(tag), Some(instance)) = (named.tag(), named.instance())
+        && let Availability::Used(by) = project.allocation().instance(instance, tag)
+    {
+        let text = format!("Conflict: {instance} also in {}", user(by));
+        note(ui, &text, Tone::Error);
+    }
     slots(form, ui, site, named);
 }
 
@@ -129,8 +135,8 @@ fn tag(
                 let value = Some(Some(text.clone()));
                 let (note, value) = match choice.state {
                     TagState::Free => (instance.to_owned(), value),
-                    TagState::Conflict { resource, with } => {
-                        (format!("{resource} also in {}", with.tag), value)
+                    TagState::Conflict { part, with } => {
+                        (format!("{part} also in {}", with.tag), value)
                     }
                     TagState::Used(by) => (format!("used by {}", by.block), None),
                 };
@@ -235,7 +241,7 @@ fn slots(form: &mut Form<'_>, ui: &mut Ui, site: Site<'_>, named: NamedPeriphera
             }
             let tag = named.tag().unwrap_or_default();
             let allocation = picture.project().allocation();
-            if let Availability::Used(by) = allocation.resource(present, tag, &slot.name) {
+            if let Some(by) = allocation.rival(present, tag, &slot.name, named.instance()) {
                 let text = format!("Conflict: {present} also in {}", user(by));
                 note(ui, &text, Tone::Error);
             }

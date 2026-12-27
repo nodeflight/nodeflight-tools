@@ -32,9 +32,9 @@ Groups of the canonical form: `nodeflight-hw`, `doc`; `peripheral`.
 - A block uses a peripheral by its tag. A tag that this file does not have is
   looked up in the `per` lines of `int/defaults.nfnet` of the catalog. A
   `peripheral` with the tag of such a line replaces it.
-- One block argument uses a tag. Every resource is in use once, over the tags
-  that blocks use and those that `mod` lines of the `/int` files of the load
-  use.
+- One block argument uses a tag. Every instance and every resource is in use
+  once, over the tags that blocks use and those that `mod` lines of the `/int`
+  files of the load use.
 
 ## Compiled line
 
@@ -58,6 +58,7 @@ gives no line.
 | `[hardware error]: Invalid resource <resource> in slot <slot> of <instance>` | E | The slot does not accept the resource |
 | `[hardware error]: Missing slot <slot> of <instance>` | E | The slot is left out and does not accept `pin_none` or `dma_none`. Not reported beside an unknown slot, which may be the missing one |
 | `[hardware error]: Duplicate resource <resource>, also in <tag>` | E | Two tags in use have the resource; at the slot of the later one in this file, or at the `arg` when both tags are of `int/defaults.nfnet` |
+| `[hardware error]: Duplicate instance <instance>, also in <tag>` | E | Two tags in use have the instance, whatever its type; at the `instance` of the later one in this file, or at the `arg` when the later tag is of `int/defaults.nfnet`. The resources that both have are not reported beside it |
 | `[hardware error]: Duplicate use of <tag>, also in <block>` | E | Two block arguments use the tag; at the `arg` |
 | `[hardware info]: Unused peripheral <tag>` | I | No block uses the tag. Only for a project without errors |
 
