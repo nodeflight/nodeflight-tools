@@ -76,7 +76,8 @@
 //!
 //! [`Snapshot::copy`] gives blocks and notes of a graph as a [`GraphCopy`], whose text
 //! other programs can read and write. [`Snapshot::paste`] gives the batch that adds
-//! them to a graph of the same or another project.
+//! them to a graph of the same or another project. The values of the variables files
+//! follow the blocks. Both name the values that do not.
 //!
 //! # Access of AI clients
 //!
@@ -101,7 +102,7 @@ mod storage;
 mod view;
 mod workspace;
 
-pub use copy::{GraphCopy, Paste, PastedParam};
+pub use copy::{Copying, GraphCopy, KeptValue, Paste, PastedParam, UnsetReason, UnsetValue};
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
 pub use nf_core::model::Access;

@@ -21,8 +21,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use egui_flowgraph::geom::{Alignment, Axis};
-use nf_app::PastedParam;
-use nf_core::model::Name;
+use nf_app::{KeptValue, PastedParam, UnsetValue};
+use nf_core::model::{HierarchicalName, Name};
 
 use crate::edit::{self, Edit, Refusal};
 use crate::picture::{ItemId, Picture};
@@ -156,6 +156,9 @@ pub struct Copied {
     pub count: usize,
     /// Number of selected ports, which are not in the text.
     pub ports: usize,
+    /// Params whose values are not in the text, since they differ between the instances
+    /// of the graph.
+    pub omitted: Vec<HierarchicalName>,
 }
 
 /// What a paste changes about the items.
@@ -167,6 +170,13 @@ pub struct Pasted {
     pub params: Vec<PastedParam>,
     /// Inputs and params of the new blocks without a source, as `<block>.<input>`.
     pub open: Vec<String>,
+    /// Params in the original of a duplicate whose values differ between the instances of
+    /// the graph. The new blocks have the defaults.
+    pub omitted: Vec<HierarchicalName>,
+    /// Values that no param gets.
+    pub unset: Vec<UnsetValue>,
+    /// Params of the graph with another value than in the text.
+    pub kept: Vec<KeptValue>,
 }
 
 /// Blocks that become a graph as soon as it has a name. They are those of the picture

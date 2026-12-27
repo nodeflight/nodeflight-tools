@@ -39,7 +39,7 @@ fn report(what: &str, mut times: Vec<Duration>) {
     let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
     let median = milliseconds(times[times.len() / 2]);
     let largest = milliseconds(times[times.len() - 1]);
-    println!("{what:<36} median {median:6.2} ms, largest {largest:6.2} ms");
+    println!("{what:<40} median {median:6.2} ms, largest {largest:6.2} ms");
 }
 
 fn measure(what: &str, count: usize, mut run: impl FnMut(usize)) {
@@ -71,11 +71,59 @@ fn moves(blocks: usize, index: usize) -> String {
     format!("[{}]", commands.collect::<Vec<_>>().join(","))
 }
 
+/// Measures the ways of blocks through the clipboard.
+fn copies(w: &mut Workspace<Directory>, what: &str, copied: &[String]) {
+    let blocks = copied.iter().map(String::as_str).collect();
+    let project = w.snapshot().expect("project loads");
+    let copy = || project.copy("system.nfgraph", &blocks, &BTreeSet::new());
+    let copy = || copy().expect("blocks exist").copy;
+    measure(&format!("copy, {what}"), 20, |_| {
+        drop(black_box(copy().to_text()))
+    });
+    let text = copy().to_text();
+    let paste = || {
+        let copy = GraphCopy::parse(&text).expect("text is a copy");
+        let paste = project.paste("system.nfgraph", &copy, Point { x: 0, y: 2000 });
+        paste.expect("parts are known")
+    };
+    measure(&format!("commands of a paste, {what}"), 20, |_| {
+        drop(black_box(paste()))
+    });
+    let paste = paste();
+    measure(&format!("apply, paste of {what}"), 20, |_| {
+        let basis = Basis::Complete(&paste.revisions);
+        let applied = w.apply_from(Origin::User, "Paste", &paste.commands, basis);
+        applied.expect("batch applies");
+        w.undo(Origin::User).expect("step exists");
+    });
+    let removals = copied
+        .iter()
+        .map(|name| format!(r#"{{"op":"remove_block","in":"system.nfgraph","name":"{name}"}}"#));
+    let removals = commands(&format!("[{}]", removals.collect::<Vec<_>>().join(",")));
+    measure(&format!("apply, cut of {what}"), 20, |_| {
+        w.apply(Origin::User, "Cut", &removals)
+            .expect("batch applies");
+        w.undo(Origin::User).expect("step exists");
+    });
+}
+
+/// Returns values for the instances of the large graph.
+fn values() -> String {
+    let gen_values =
+        |index| format!("value \"gen{index}/amp\" 1.5\nvalue \"gen{index}/omega\" 3.0\n");
+    let gen_values: String = (0..10).map(gen_values).collect();
+    let lp_values = (0..18).map(|index| format!("value \"lp{index}/gain\" 25.0\n"));
+    let lp_values: String = lp_values.collect();
+    format!("nodeflight-vars version=1\n\n{gen_values}{lp_values}")
+}
+
 #[test]
 #[ignore = "measures times, without a result to check"]
 fn large_graph() {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("timing");
-    for (path, bytes) in large::files() {
+    let mut files = large::files();
+    files.insert("variables.nfvars".to_owned(), values().into_bytes());
+    for (path, bytes) in files {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().expect("file has a directory"))
             .expect("directory is writable");
@@ -129,40 +177,13 @@ fn large_graph() {
             w.undo(Origin::User).expect("step exists");
         });
     }
-    let copied: Vec<String> = (0..20)
-        .map(|block| format!("sum{}_{}", block / 10 + 1, block % 10))
-        .collect();
-    let blocks = copied.iter().map(String::as_str).collect();
-    let project = w.snapshot().expect("project loads");
-    let copy = || project.copy("system.nfgraph", &blocks, &BTreeSet::new());
-    let copy = || copy().expect("blocks exist");
-    measure("copy, 20 blocks", 20, |_| drop(black_box(copy().to_text())));
-    let text = copy().to_text();
-    let paste = || {
-        let copy = GraphCopy::parse(&text).expect("text is a copy");
-        let paste = project.paste("system.nfgraph", &copy, Point { x: 0, y: 2000 });
-        paste.expect("parts are known")
-    };
-    measure("commands of a paste, 20 blocks", 20, |_| {
-        drop(black_box(paste()))
+    let modules = (0..20).map(|block| format!("sum{}_{}", block / 10 + 1, block % 10));
+    copies(&mut w, "20 blocks", &modules.collect::<Vec<_>>());
+    let instances = (0..20).map(|block| match block {
+        0..10 => format!("gen{block}"),
+        _ => format!("lp{}", block - 10),
     });
-    let paste = paste();
-    measure("apply, paste of 20 blocks", 20, |_| {
-        let basis = Basis::Complete(&paste.revisions);
-        let applied = w.apply_from(Origin::User, "Paste", &paste.commands, basis);
-        applied.expect("batch applies");
-        w.undo(Origin::User).expect("step exists");
-    });
-    let removals: Vec<_> = copied
-        .iter()
-        .map(|name| format!(r#"{{"op":"remove_block",{graph},"name":"{name}"}}"#))
-        .collect();
-    let removals = commands(&format!("[{}]", removals.join(",")));
-    measure("apply, cut of 20 blocks", 20, |_| {
-        w.apply(Origin::User, "Cut", &removals)
-            .expect("batch applies");
-        w.undo(Origin::User).expect("step exists");
-    });
+    copies(&mut w, "20 instances", &instances.collect::<Vec<_>>());
     // No input that has a wire takes the integral of the value that it carries.
     let integral = r#"[{"op":"add_block","in":"system.nfgraph","name":"integral","module":"int_f","at":[0,2000],
         "arg":{"schedule":"fast"},"input":{"in":{"from":"gen0.out"}}}]"#;

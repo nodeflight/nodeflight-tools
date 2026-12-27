@@ -27,9 +27,9 @@ use egui_flowgraph::geom::{
     self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
 };
 use nf_app::command::{Command, NewBlockKind, Setting};
-use nf_app::{GraphCopy, Part, Revisions};
+use nf_app::{Copying, GraphCopy, Part, Revisions};
 use nf_core::Shown;
-use nf_core::model::{self, Name, Orientation, Side, Size, WireReference};
+use nf_core::model::{self, HierarchicalName, Name, Orientation, Side, Size, WireReference};
 
 use crate::act::{Act, Copied, Missing, Pasted, is_copied};
 use crate::canvas::GRID;
@@ -224,22 +224,31 @@ pub(crate) fn arrange(picture: &Picture, items: &[ItemId], act: Act) -> Option<E
 
 /// Copies the blocks and the notes among the items.
 pub(crate) fn copy(picture: &Picture, items: &[ItemId]) -> Result<Copied, Refusal> {
-    let copy = Writer(picture).copy(items)?;
-    Ok(Copied {
-        text: copy.to_text(),
-        count: copy.count(),
-        ports: items.len() - copy.count(),
-    })
+    Ok(copied(Writer(picture).copy(items)?, items))
+}
+
+fn copied(copying: Copying, items: &[ItemId]) -> Copied {
+    let count = copying.copy.count();
+    Copied {
+        text: copying.copy.to_text(),
+        count,
+        ports: items.len() - count,
+        omitted: copying.omitted,
+    }
 }
 
 /// Copies the blocks and the notes among the items, and removes them with their
 /// wires. The other items stay, since the copy does not have them.
 pub(crate) fn cut(picture: &Picture, items: &[ItemId]) -> Result<(Edit, Copied), Refusal> {
-    let copied = copy(picture, items)?;
+    let copying = Writer(picture).copy(items)?;
+    // The removal takes the values along, so these have to be the ones in the text.
+    let sources = copying.revisions.clone();
+    let copied = copied(copying, items);
     let items: Vec<ItemId> = items.iter().filter(|i| is_copied(i)).cloned().collect();
     let edit = Writer(picture).delete(&items, &[])?;
     let label = format!("Cut {}", shown(&items));
-    let edit = edit.ok_or(Refusal::Selection(Missing::Content))?;
+    let mut edit = edit.ok_or(Refusal::Selection(Missing::Content))?;
+    edit.revisions.extend(sources);
     Ok((Edit { label, ..edit }, copied))
 }
 
@@ -251,12 +260,16 @@ pub(crate) fn paste(picture: &Picture, text: &str, near: Point) -> Result<(Edit,
 /// Adds a copy of items beside them.
 pub(crate) fn duplicate(picture: &Picture, items: &[ItemId]) -> Result<(Edit, Pasted), Refusal> {
     let writer = Writer(picture);
-    let copy = writer.copy(items)?;
+    let copying = writer.copy(items)?;
     let copied = items.iter().filter(|item| is_copied(item));
     let rects = copied.filter_map(|item| Some(picture.block(item)?.rect));
     let around = rects.reduce(|all, rect| all.union(&rect));
     let near = around.map_or(Point::new(0.0, 0.0), |rect| rect.center());
-    writer.paste("Duplicate", &copy, near)
+    let (edit, pasted) = writer.paste("Duplicate", &copying.copy, near)?;
+    // A param of the graph is the same one for the new blocks.
+    let is_inner = |name: &HierarchicalName| name.contains('/');
+    let omitted = copying.omitted.into_iter().filter(is_inner).collect();
+    Ok((edit, Pasted { omitted, ..pasted }))
 }
 
 /// Moves blocks into the new graph `name`.
@@ -504,7 +517,7 @@ impl Writer<'_> {
     }
 
     /// Copies the blocks and the notes among the items.
-    fn copy(&self, items: &[ItemId]) -> Result<GraphCopy, Refusal> {
+    fn copy(&self, items: &[ItemId]) -> Result<Copying, Refusal> {
         let blocks = items.iter().filter_map(block_name).collect();
         let notes = items.iter().filter_map(|item| match item {
             ItemId::Note(note) => Some(*note),
@@ -533,7 +546,10 @@ impl Writer<'_> {
             .collect();
         // The size of a block depends on the graph that takes it. Commands that do
         // not apply have an error of their own.
-        let graph = project.preview(path, &first.commands);
+        let is_value = |command: &&Command| matches!(command, Command::SetValue { .. });
+        let commands = first.commands.iter().filter(|command| !is_value(command));
+        let commands: Vec<Command> = commands.cloned().collect();
+        let graph = project.preview(path, &commands);
         let diagram = graph
             .as_ref()
             .and_then(|graph| project.diagram_of(path, graph));
@@ -548,6 +564,9 @@ impl Writer<'_> {
             count: items.len(),
             params: paste.params,
             open: paste.open,
+            omitted: Vec::new(),
+            unset: paste.unset,
+            kept: paste.kept,
         };
         let edit = Edit {
             label: format!("{verb} {}", shown(&items)),

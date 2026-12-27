@@ -17,16 +17,21 @@
 //! Items of a graph as a text, for the clipboard of an editor and for other
 //! programs. `docs/copies.md` has the form of the text.
 
+mod values;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use nf_core::Shown;
 use nf_core::catalog::Module;
 use nf_core::model::{
-    Block, BlockKind, Graph, GraphReference, Items, Name, Named, Param, ParamKind, Point, Source,
-    SourceFile, WireReference,
+    Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, Name, Named, Param,
+    ParamKind, Point, Source, SourceFile, WireReference,
 };
 use nf_kdl::Node;
+
+use values::Values;
+pub use values::{KeptValue, UnsetReason, UnsetValue};
 
 use crate::command::{Command, NewBinding, NewBlock, NewBlockKind, NewInput, NewOutput, NewParam};
 use crate::error::{COPY, EDIT, Error};
@@ -37,7 +42,8 @@ use crate::snapshot::{GraphOwner, Snapshot, target};
 const NODE: &str = "nodeflight-copy";
 const VERSION: &str = "1";
 
-/// Blocks and notes of a graph with the params that the blocks read.
+/// Blocks and notes of a graph with the params that the blocks read, and with the values
+/// that the variables files give to these and to the params of copied instances.
 ///
 /// It holds content and no reference to a state, so it stays the same when the
 /// graph changes. Schedules and ports are left out: they are the interface of the
@@ -48,6 +54,19 @@ pub struct GraphCopy {
     /// Graph without description, schedules and ports. A reference to a graph is
     /// the one of a project, also in the copy of a library graph.
     content: Graph,
+    values: Values,
+}
+
+/// Result of [`Snapshot::copy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copying {
+    pub copy: GraphCopy,
+    /// Names from the graph on of the params whose values the copy does not have, since
+    /// they differ between the instances of the graph.
+    pub omitted: Vec<HierarchicalName>,
+    /// Revisions of the files that the values come from. An edit that removes the copied
+    /// blocks removes their values, and depends on them.
+    pub revisions: Revisions,
 }
 
 /// Graph that the items come from.
@@ -73,6 +92,10 @@ pub struct Paste {
     /// Inputs and params of the new blocks that have lost their source, as
     /// `<block>.<input>`.
     pub open: Vec<String>,
+    /// Values of the copy that no param gets.
+    pub unset: Vec<UnsetValue>,
+    /// Params of the graph with another value than in the copy.
+    pub kept: Vec<KeptValue>,
 }
 
 /// Param that a [`Paste`] adds.
@@ -100,7 +123,13 @@ impl GraphCopy {
     pub fn to_text(&self) -> String {
         let Origin { project, graph } = &self.origin;
         let content = self.content.to_text();
-        format!("{NODE} version={VERSION} project=\"{project}\" graph=\"{graph}\"\n{content}")
+        let mut values = self.values.to_text();
+        if !values.is_empty() {
+            values = format!(" {{\n{values}}}");
+        }
+        format!(
+            "{NODE} version={VERSION} project=\"{project}\" graph=\"{graph}\"{values}\n{content}"
+        )
     }
 
     /// Reads a text of any origin.
@@ -139,7 +168,13 @@ impl GraphCopy {
         if content.blocks.is_empty() && content.notes.is_empty() {
             return Err(invalid("Missing blocks and notes"));
         }
-        Ok(Self { origin, content })
+        let values =
+            Values::read(header.children(), &content).map_err(|reason| invalid(&reason))?;
+        Ok(Self {
+            origin,
+            content,
+            values,
+        })
     }
 }
 
@@ -165,7 +200,7 @@ impl Origin {
         if let Some(key) = keys.find(|key| !known.contains(&key.as_str())) {
             return Err(format!("Unknown property {}", Shown(&key)));
         }
-        if node.args().next().is_some() || !node.children().is_empty() {
+        if node.args().next().is_some() {
             return Err(format!("Unexpected content of node {NODE}"));
         }
         let text = |key: &str| match node.prop(key).map(|value| &value.value) {
@@ -189,13 +224,14 @@ impl Origin {
 
 impl Snapshot {
     /// Copies blocks and notes of the graph at `path`, with the wires of the blocks
-    /// and the params that they read. A note is named by its place.
+    /// and the params that they read, and with the values of the params. A note is named
+    /// by its place.
     pub fn copy(
         &self,
         path: &str,
         blocks: &BTreeSet<&str>,
         notes: &BTreeSet<usize>,
-    ) -> Result<GraphCopy, Error> {
+    ) -> Result<Copying, Error> {
         let error = |headline: String| Error::new(COPY, headline);
         let (file, graph) = self
             .graph(path)
@@ -228,7 +264,14 @@ impl Snapshot {
         let params = graph.params.iter().filter(|p| read.contains(p.name()));
         let params: Vec<Param> = params.cloned().collect();
         let notes = notes.iter().filter_map(|note| graph.notes.get(*note));
-        Ok(GraphCopy {
+        let (values, omitted) = self.copied_values(path, &copied, &params);
+        let is_instance = |block: &Block| matches!(block.kind, BlockKind::Graph { .. });
+        let revisions = if copied.iter().any(is_instance) {
+            self.value_sources(path)
+        } else {
+            Revisions::new()
+        };
+        let copy = GraphCopy {
             origin: Origin {
                 project: self.project_name().to_owned(),
                 graph: path.to_owned(),
@@ -243,6 +286,12 @@ impl Snapshot {
                 inports: Items::default(),
                 outports: Items::default(),
             },
+            values,
+        };
+        Ok(Copying {
+            copy,
+            omitted,
+            revisions,
         })
     }
 
@@ -304,6 +353,10 @@ impl Snapshot {
             at: shifted(note.position, offset),
             index: None,
         }));
+        // The names of the values lead through the new blocks.
+        let values = pasting.values(&copy.values, &added);
+        commands.extend(values.commands);
+        revisions.extend(values.revisions);
         let first = graph.notes.len();
         let names = copy.content.blocks.iter();
         let names = names.filter_map(|block| pasting.blocks.get(block.name()).cloned());
@@ -314,6 +367,8 @@ impl Snapshot {
             notes: first..first + copy.content.notes.len(),
             params: added,
             open,
+            unset: values.unset,
+            kept: values.kept,
         })
     }
 

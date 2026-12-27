@@ -149,10 +149,11 @@ fn check_paths(draft: &Draft<'_>) -> Outcome {
     Ok(())
 }
 
-/// Returns the number of commands at the start of a batch that change one graph and
+/// Returns the number of commands at the start of a batch that change one file and
 /// do not read what another one of them writes.
 fn independent(commands: &[Command]) -> usize {
-    placements(commands).max(additions(commands))
+    let values = valuations(commands);
+    placements(commands).max(additions(commands)).max(values)
 }
 
 /// Counts the first commands that add blocks, params and notes to one graph. The
@@ -165,6 +166,13 @@ fn additions(commands: &[Command]) -> usize {
         Command::AddNote { graph, .. } => Some(graph),
         _ => None,
     })
+}
+
+/// Counts the first commands that set values. Those of different files do not run
+/// together.
+fn valuations(commands: &[Command]) -> usize {
+    let is_value = |command: &&Command| matches!(command, Command::SetValue { .. });
+    commands.iter().take_while(is_value).count()
 }
 
 /// Counts the first commands that set nothing but the drawing of one graph.
@@ -755,8 +763,11 @@ impl<'w> Draft<'w> {
             return Err(Refusal::new(format!("Unknown file {path}")));
         };
         if let Reading::AfterRun(changed) = &mut self.reading {
-            let (_, document) =
+            let (present, document) =
                 changed.get_or_insert_with(|| (path.clone(), source.document.clone()));
+            if present != path {
+                return Err(Refusal::new(format!("Unexpected file {path}")));
+            }
             return change(document);
         }
         self.policy.check_edit(path, self.storage)?;

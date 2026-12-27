@@ -117,6 +117,9 @@ change of the graph does not change the copy.
   `Duplicate`, put them beside other items, at a free place.
 - The new items are selected. [Copies](copies.md#paste) has the rules for their names,
   wires and params. A message names new params and inputs without a source.
+- Tuned values follow the blocks. A message names each value that the copy or the new
+  items do not have, and each param of the graph with another value than in the copy.
+  It stays until it is dismissed.
 - A paste is refused as a whole when the project does not have a module or a graph of
   it. The message names what is missing.
 - A cut is refused when an outport reads one of the blocks. The clipboard then keeps

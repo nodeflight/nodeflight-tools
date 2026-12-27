@@ -644,6 +644,11 @@ fn the_keys_copy_and_paste_at_the_pointer() {
     test.0.run_steps(10);
     assert!(!test.has("i_3") && test.has("i_2") && test.has("i"));
     assert_eq!(copies(&test).len(), 2);
+    // The values of an instance go with it, so they have to be those of the text.
+    let Some(CanvasEvent::Cut { edit, .. }) = test.0.state().events.last() else {
+        panic!("last event is a cut");
+    };
+    assert!(edit.revisions.contains_key("a.nfvars") && edit.revisions.contains_key("b.nfvars"));
     test.0.event(Event::Paste("Words of a letter".to_owned()));
     test.0.run_steps(10);
     assert!(test.has_part("[copy error]: Expected copied blocks or notes"));

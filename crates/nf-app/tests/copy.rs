@@ -36,7 +36,7 @@ fn copy(project: &Snapshot, path: &str, blocks: &[&str], notes: &[usize]) -> Gra
     let blocks = blocks.iter().copied().collect();
     let notes = notes.iter().copied().collect();
     let copy = project.copy(path, &blocks, &notes);
-    copy.expect("items exist")
+    copy.expect("items exist").copy
 }
 
 /// Copies every block and note; `None` for an empty graph.
@@ -44,7 +44,8 @@ fn copy_all(project: &Snapshot, path: &str) -> Option<GraphCopy> {
     let (_, graph) = project.graph(path)?;
     let blocks: BTreeSet<&str> = graph.blocks.iter().map(Named::name).collect();
     let notes = (0..graph.notes.len()).collect();
-    project.copy(path, &blocks, &notes).ok()
+    let copying = project.copy(path, &blocks, &notes).ok()?;
+    Some(copying.copy)
 }
 
 fn paste(workspace: &mut Memory, path: &str, copy: &GraphCopy) -> Paste {
@@ -92,7 +93,9 @@ fn bench_with(from: &str, to: &str) -> Files {
 fn text_is_a_graph_file_with_its_origin() {
     let workspace = open(&projects::project("bench"), "bench.nfproj");
     let copy = copy(&snapshot(&workspace), "system.nfgraph", &["gen"], &[]);
-    let expected = r#"nodeflight-copy version=1 project="bench" graph="system.nfgraph"
+    let expected = r#"nodeflight-copy version=1 project="bench" graph="system.nfgraph" {
+    value "gen_offset" 0.0
+}
 nodeflight-graph version=1
 
 param gen_offset type=float quantity="1" default=0.0 min=-100.0 max=100.0 {

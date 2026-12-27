@@ -668,7 +668,7 @@ pub enum ParamType {
 }
 
 impl ParamType {
-    fn parse(word: &str) -> Option<Self> {
+    pub(crate) fn parse(word: &str) -> Option<Self> {
         Some(match word {
             "float" => Self::Float,
             "int" => Self::Int,

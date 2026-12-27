@@ -7,10 +7,13 @@ one. The crate `nf-app` writes and reads the text, and makes the batch of
 
 ## Text
 
-The first line names the origin. The rest is a [graph file](formats/nfgraph.md):
+The first node names the origin and has the tuned values. The rest is a
+[graph file](formats/nfgraph.md):
 
 ```
-nodeflight-copy version=1 project="bench" graph="system.nfgraph"
+nodeflight-copy version=1 project="bench" graph="system.nfgraph" {
+    value "gen_offset" 0.0
+}
 nodeflight-graph version=1
 
 param gen_offset type=float quantity="1" default=0.0 min=-100.0 max=100.0 {
@@ -38,9 +41,34 @@ block gen module=add_f {
   A copy of a library graph names its library: `graph="wave/sine_gen"`.
 - Schedules, inports and outports are no part of a copy. They are the interface of the
   graph, and a new one changes every instance.
-- The values of variables files and the comments are no part of a copy.
+- The comments are no part of a copy.
 - A text is UTF-8, with any layout that KDL allows. A text with an error is refused as
   a whole: `[copy error]: Invalid copy, <reason>`.
+
+### Values
+
+A node `value` has the value that the [variables files](formats/nfvars.md) give to a
+param. Of several files, the one that applies counts. A param without a node has its
+default.
+
+```
+nodeflight-copy version=1 project="bench_lib" graph="system.nfgraph" {
+    value "ctrl/i/k" 0.5 type=float quantity="1"
+    value "lp/gain" 25.0 type=float quantity="1/time"
+}
+```
+
+| Name | Param | Properties |
+| - | - | - |
+| `gen_offset` | Param that the text declares | None |
+| `lp/gain`, `ctrl/i/k` | Param of a copied instance, or of an instance in it | `type`, and `quantity` for `float` and `int`, as the param declares them |
+
+- A value without `type` belongs to a param that the project of the copy does not have.
+- A graph with several instances has one value per instance. The copy has a value that is
+  effectively the same in all of them. The others are left out, and the editor names
+  them.
+- An unknown node, a value for a block or a param that is not in the text, and a second
+  value for a name make the text invalid.
 
 ## Paste
 
@@ -63,6 +91,35 @@ them. All of them are added, or none is.
 - A block or a param does not take a name that a wire or an input of the graph reads
   without a present source, nor one that a value of a variables file has without a
   present param.
-- A new instance has the default values of its params, also after a cut: the values in
-  the variables files go with the removed block.
 - A new block in the top graph belongs to the first stage.
+
+### Values
+
+The values of the new blocks and params are part of the same batch, so one undo takes
+them back. They go to the file that [`set_value`](commands.md#values) takes: the last
+variables file, for a name without a value.
+
+| Value | Rule |
+| - | - |
+| Param of a new instance | Set under the new name of the block |
+| Param that the paste adds | Set under the new name of the param |
+| Param that the graph has already | Stays. The paste names the param when its effective value differs from the one in the copy, which is the default for a param without a node |
+| Graph with several instances | Set for each instance |
+
+A param keeps its default in the cases below. The paste adds the items and names each of
+these values with the reason:
+
+| Reason | Condition |
+| - | - |
+| `unknown param` | The graph of the instance does not have the param |
+| `bound param` | The param follows a param of the graph that holds the instance |
+| `other type or quantity` | The project declares the param with another `type` or `quantity`, or the text does not tell them |
+| `outside limits` | The value is below `min` or above `max` |
+| `name too long` | The hierarchical name exceeds its limit |
+| `graph without instance` | No instance of the graph exists, so its params have no values |
+| `no variables file` | The project file lists none |
+
+- A value is never changed to fit.
+- A paste is refused as a whole when the origin may not change the variables file, or
+  when a variables file has changed since the state that the paste was made for.
+- A cut removes the values with the blocks. A paste in the same graph gives them back.

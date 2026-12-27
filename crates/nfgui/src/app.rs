@@ -36,7 +36,7 @@ use crate::inspector::{Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::tabs::{TabId, Tabs};
-use crate::toasts::{self, Toasts};
+use crate::toasts::Toasts;
 
 /// Editor with one project.
 pub struct App {
@@ -406,10 +406,8 @@ impl App {
                 edit,
                 pasted,
             } => {
-                if self.edit(tab, &graph, at, &edit, now)
-                    && let Some(text) = toasts::pasted(&pasted)
-                {
-                    self.toasts.result(text, now);
+                if self.edit(tab, &graph, at, &edit, now) {
+                    self.toasts.pasted(&pasted, now);
                 }
             }
             Request::Subsystem { tab, subsystem } => {
@@ -465,7 +463,7 @@ impl App {
     }
 
     fn copy(&mut self, ctx: &Context, verb: &str, copied: Copied, now: f64) {
-        self.toasts.result(toasts::copied(verb, &copied), now);
+        self.toasts.copied(verb, &copied, now);
         ctx.copy_text(copied.text);
     }
 

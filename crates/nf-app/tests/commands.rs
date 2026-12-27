@@ -1103,6 +1103,31 @@ fn edited(edits: &[flat::Edit<'_>]) -> Files {
 }
 
 #[test]
+fn values_of_one_batch_go_to_their_own_files() {
+    let mut w = three();
+    let batch = r#"[
+        {"op": "set_value", "name": "one/gain", "value": 5},
+        {"op": "set_value", "name": "two/j/k", "value": 6},
+        {"op": "set_value", "name": "two/i/c", "value": 7},
+        {"op": "set_value", "in": "a.nfvars", "name": "one/j/c", "value": 8},
+        {"op": "set_value", "name": "one/j/c", "value": 9}
+    ]"#;
+    let applied = w.apply(Origin::User, "Set", &commands(batch));
+    applied.expect("params exist");
+    let first = text(&w, "a.nfvars");
+    let last = text(&w, "b.nfvars");
+    for (line, is_first) in [
+        ("\"one/gain\" 5", true),
+        ("\"one/j/c\" 9", true),
+        ("\"two/j/k\" 6", false),
+        ("\"two/i/c\" 7", false),
+    ] {
+        assert_eq!(first.contains(line), is_first, "{line}: {first}");
+        assert_eq!(last.contains(line), !is_first, "{line}: {last}");
+    }
+}
+
+#[test]
 fn values_need_a_variables_file() {
     let mut files = levels();
     for name in ["a", "b"] {
