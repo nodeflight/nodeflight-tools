@@ -41,7 +41,7 @@ window depend on no GUI crate. The tests need neither a display nor a GPU.
 | Binary | Purpose | State |
 | - | - | - |
 | `nfbuild` | Compiles a project to netlists and a manifest | Every node of the project files; see [nfbuild](docs/nfbuild.md) |
-| `nfutil` | Formats, checks, converts and inspects netlists and project files | `check` and `digest` for netlists; `check` for project files, with the rules of `nfbuild`; `fmt`; `diff` of two versions of a file; `import` of a netlist as a project; `catalog import`; `render` of a graph as SVG; `edit` with a batch of [edit commands](docs/commands.md); `query` of a project [as JSON](docs/queries.md); see [nfutil](docs/nfutil.md) |
+| `nfutil` | Formats, checks, converts and inspects netlists and project files | `check` and `digest` for netlists; `check` for project files, with the rules of `nfbuild`; `fmt`; `diff` of two versions of a file; `import` of a netlist as a project; `catalog import`; `render` of a graph as SVG; `edit` with a batch of [edit commands](docs/commands.md); `query` of a project [as JSON](docs/queries.md); `record` describes records and converts them from and to CSV; see [nfutil](docs/nfutil.md) |
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |

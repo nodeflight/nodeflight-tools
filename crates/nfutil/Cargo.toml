@@ -14,5 +14,6 @@ clap.workspace = true
 nf-app.workspace = true
 nf-core.workspace = true
 nf-layout.workspace = true
+nf-record.workspace = true
 serde.workspace = true
 serde_json.workspace = true

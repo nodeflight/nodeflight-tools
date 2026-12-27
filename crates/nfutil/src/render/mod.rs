@@ -18,7 +18,7 @@
 
 mod project;
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -31,8 +31,8 @@ use nf_layout::{Annotations, GraphDiagram, Interface, render_svg};
 
 use crate::check::print_text;
 use crate::cli::RenderArgs;
-use crate::fmt::replace;
 use crate::input;
+use crate::replace::replace;
 use crate::{Failure, Status};
 
 /// Drawing with the errors of its input.
@@ -119,7 +119,8 @@ fn write(path: &Path, svg: &str) -> Result<(), Failure> {
             let headline = format!("Expected SVG file or no file at {}", Shown(&path));
             return Err(Failure::Target(headline));
         }
-        return replace(path, svg).map_err(failure);
+        let write = |file: &mut File| file.write_all(svg.as_bytes());
+        return replace(path, write).map_err(failure);
     }
     let mut options = OpenOptions::new();
     let mut file = options

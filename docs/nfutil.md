@@ -1,8 +1,8 @@
 # nfutil
 
 Tools for netlists, `.nfnet`, and for the [project files](formats/README.md).
-The commands need no device. `edit`, `fmt`, `import`, `catalog import` and
-`render --out` write files.
+The commands need no device. `edit`, `fmt`, `import`, `catalog import`,
+`record from-csv`, `record to-csv` and `render --out` write files.
 
 ```sh
 nfutil check <file.nfnet>... [--map <device directory>=<directory>]... [--catalog <path>]... [--target <target>] [--format text|json]
@@ -14,12 +14,15 @@ nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--na
 nfutil catalog import <source> <catalog directory>
 nfutil edit [--dry-run] <project file> <commands.json>
 nfutil query <project file> <subject>
+nfutil record info <record>
+nfutil record to-csv <record> [<table.csv>]
+nfutil record from-csv [--type <channel>=float|bool|int]... [--schedule <name>] [--period <seconds>] [--decimation <runs>] <table.csv> <record>
 nfutil render <project file> [--graph <reference>] [--out <file.svg>]
 nfutil render <file.nfgraph> [--out <file.svg>]
 ```
 
 `-` as a file names stdin, for `check`, `digest` and `import` a netlist, for
-`render` a graph, for `edit` the commands.
+`render` a graph, for `edit` the commands, for `record` the input.
 `nfutil --help` and `nfutil <command> --help` print the arguments.
 
 ## Included files
@@ -580,6 +583,80 @@ $ nfutil query bench/bench.nfproj chip usb_vcp
 - An unknown graph, block, module or instance gives
   `[query error]: Unknown <kind> <name>`, with the exit code 2. A graph or a
   catalog with errors of its own has no answer, with the exit code 1.
+
+## record
+
+Describes and converts records of samples, `.nfrec`. The document
+`docs/record_format.md` of `nodeflight-fw` defines the format. A record can be
+larger than the memory.
+
+```console
+$ nfutil record from-csv --type armed=bool --schedule fast --period 0.000125 input.csv input.nfrec
+$ nfutil record info input.nfrec
+schedule:   fast
+period:     0.000125 s
+decimation: 1
+build:      -
+config:     0000000000000000000000000000000000000000000000000000000000000000
+parameters: 0000000000000000000000000000000000000000000000000000000000000000
+channel 0:  setpoint float
+channel 1:  armed bool
+samples:    3 over 1500000 us, 0 missing in 0 gaps
+```
+
+`info` prints the header and the extent of the samples. A digest of zeros stands
+for a missing one, a period of 0 for an unknown one. The time over which the
+samples extend includes the gaps.
+
+`to-csv` writes a line per sample, to stdout without `<table.csv>`:
+
+```
+number,time_us,setpoint,armed
+0,0,0,0
+1,100000,1,1
+2,1500000,-1,1
+```
+
+- The columns are the number of the sample, its time since the first sample in
+  microseconds, and the channels.
+- A `float` has the fewest digits that give the same value back, such as
+  `0.1` or `1e+02`. A NaN is `nan`, without its payload. A `bool` is `0` or `1`.
+- Names with a comma, a quote or a line break are in quotes.
+
+`from-csv` reads such a table, or one without `number` and with the time in
+seconds:
+
+```
+time,setpoint
+0,0
+0.1,1
+1.5,-1
+```
+
+- The first columns are `number`, which may be left out, and then `time_us`, an
+  integer, or `time`, in seconds. A time in seconds is rounded down to a
+  microsecond. Every further column is a channel.
+- The first sample is at time 0. The times do not decrease.
+- Without `number`, the samples count from 0. A given number is above the one
+  before it; after 4294967295 the numbers start again at 0.
+- A channel is `float` unless `--type` gives another type. The last option for a
+  channel counts.
+- `--schedule`, `--period` and `--decimation` go into the header. Without them,
+  the record belongs to no schedule, its period is unknown, and its decimation is
+  1. The record has no build ID and no digests.
+- Empty lines do not count.
+
+An output file is complete or, after an error, as it was before. `to-csv` onto
+stdout has the samples before the error. Samples that are cut by the end of a
+record are left out without an error.
+
+| Error | Condition |
+| - | - |
+| `[format error]: <problem> in <record>, byte <offset>` | The record is malformed; `<offset>` is the position of the field in the file |
+| `<table.csv>:<line>:<column>: error: [format error]: <problem>` | The table is malformed; at the field, or at the start of the line |
+| ``[usage error]: Unknown channel <channel> of `--type` `` | No column has the name |
+| `[output error]: Expected record or no file at <path>` | The output of `from-csv` is a file with other content |
+| `[output error]: Expected table or no file at <path>` | The output of `to-csv` is a record |
 
 ## render
 

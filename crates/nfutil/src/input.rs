@@ -16,8 +16,8 @@
 
 //! Start files and directories of a load.
 
-use std::fs;
-use std::io::{self, Read};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use nf_core::Position;
@@ -38,13 +38,29 @@ pub fn read(path: &Path) -> Result<SourceFile, Diagnostic> {
     };
     match bytes {
         Ok(bytes) => Ok(SourceFile { name, bytes }),
-        Err(_) => Err(Diagnostic {
-            position: Position { line: 1, column: 1 },
-            severity: Severity::Error,
-            code: "io error",
-            headline: format!("Cannot read {name}"),
-            path: name,
-        }),
+        Err(_) => Err(unreadable(name)),
+    }
+}
+
+/// Opens the file that the command line names, or stdin for `-`.
+pub fn open(path: &Path) -> Result<Box<dyn BufRead>, Diagnostic> {
+    if is_stdin(path) {
+        return Ok(Box::new(io::stdin().lock()));
+    }
+    match File::open(path) {
+        Ok(file) => Ok(Box::new(BufReader::new(file))),
+        Err(_) => Err(unreadable(path.display().to_string())),
+    }
+}
+
+/// Returns the error for an input that cannot be read.
+pub fn unreadable(name: String) -> Diagnostic {
+    Diagnostic {
+        position: Position { line: 1, column: 1 },
+        severity: Severity::Error,
+        code: "io error",
+        headline: format!("Cannot read {name}"),
+        path: name,
     }
 }
 

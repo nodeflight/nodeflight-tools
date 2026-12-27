@@ -17,8 +17,7 @@
 //! `nfutil fmt`.
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +30,7 @@ use nf_core::netlist::SourceFile;
 use crate::check::print_text;
 use crate::cli::FmtArgs;
 use crate::input;
+use crate::replace::replace;
 use crate::{Failure, Status};
 
 /// Formats every file and prints the errors of those that have any.
@@ -92,7 +92,8 @@ fn format_file(path: &Path, is_check: bool) -> Result<Vec<Diagnostic>, Failure> 
     if is_stdin {
         io::stdout().write_all(text.as_bytes())?;
     } else if text.as_bytes() != file.bytes {
-        replace(path, &text).map_err(|error| Failure::Write(path.to_owned(), error))?;
+        let write = |file: &mut File| file.write_all(text.as_bytes());
+        replace(path, write).map_err(|error| Failure::Write(path.to_owned(), error))?;
     }
     Ok(Vec::new())
 }
@@ -109,33 +110,6 @@ fn difference(file: &SourceFile, canonical: &str) -> Option<Diagnostic> {
     let mut result = at_start(file.name.clone(), "format error", headline);
     result.position.line += newlines;
     Some(result)
-}
-
-/// Replaces the content of a file. Other programs see the old or the new
-/// content, never a part. A symbolic link stays one.
-pub fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let path = fs::canonicalize(path)?;
-    let permissions = fs::metadata(&path)?.permissions();
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    // No suffix of a format, so that a search never finds the file.
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = path.with_file_name(name);
-    let mut options = OpenOptions::new();
-    let mut file = options.write(true).create_new(true).open(&temporary)?;
-    let write = || {
-        // First the permissions: the content of a private file stays private.
-        file.set_permissions(permissions)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&temporary, &path)
-    };
-    let result = write();
-    if result.is_err() {
-        // The first error is the one to report.
-        let _ = fs::remove_file(&temporary);
-    }
-    result
 }
 
 /// Returns the files that `paths` name or contain, each once.

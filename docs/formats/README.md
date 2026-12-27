@@ -27,7 +27,8 @@ The repository `nodeflight-fw` defines the other formats:
 | `.nfrec` | none, not KDL | Record: samples of a schedule, binary | `docs/record_format.md` |
 
 The errors that the tools report in the KDL files of this table are in
-[Descriptions](descriptions.md).
+[Descriptions](descriptions.md). `nfutil record` reads and writes
+[records](../nfutil.md#record).
 
 The layout of the netlists that `nfbuild` writes is in
 [Output](nfproj.md#output) and [Compiled lines](nfgraph.md#compiled-lines).

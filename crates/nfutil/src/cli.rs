@@ -17,6 +17,7 @@
 //! Command line, and its errors in the form of the other messages.
 
 use std::io::{self, Write};
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -25,6 +26,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 use nf_app::Revision;
 use nf_core::netlist::DeviceDirectory;
+use nf_record::{Name, Period, Type};
 
 /// Tools for NodeFlight netlists and project files.
 #[derive(Debug, Parser)]
@@ -53,6 +55,9 @@ pub enum Command {
     Import(ImportArgs),
     /// Describes a project as JSON.
     Query(QueryArgs),
+    /// Describes and converts records of samples, `.nfrec`.
+    #[command(subcommand)]
+    Record(RecordCommand),
     /// Draws a graph as SVG.
     Render(RenderArgs),
 }
@@ -71,6 +76,82 @@ pub struct CatalogImportArgs {
     /// Catalog directory of the project: missing, empty, or with a catalog.
     #[arg(value_name = "CATALOG_DIR")]
     pub directory: PathBuf,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RecordCommand {
+    /// Prints the header of a record, and number, gaps and duration of its
+    /// samples.
+    Info(RecordInfoArgs),
+    /// Writes the samples of a record as a CSV table.
+    ToCsv(RecordToCsvArgs),
+    /// Writes a record with the samples of a CSV table.
+    FromCsv(RecordFromCsvArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RecordInfoArgs {
+    /// Record to describe; `-` is stdin.
+    #[arg(value_name = "RECORD")]
+    pub record: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct RecordToCsvArgs {
+    /// Record to convert; `-` is stdin.
+    #[arg(value_name = "RECORD")]
+    pub record: PathBuf,
+    /// Table to write in place of stdout.
+    #[arg(value_name = "CSV")]
+    pub table: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct RecordFromCsvArgs {
+    /// Type of a channel: float, bool or int. A channel without the option is
+    /// float.
+    #[arg(long = "type", value_name = "CHANNEL=TYPE", value_parser = parse_channel_type)]
+    pub types: Vec<(String, Type)>,
+    /// Name of the schedule of the samples.
+    #[arg(long, value_name = "NAME", value_parser = parse_schedule)]
+    pub schedule: Option<Name>,
+    /// Nominal period of the schedule, before decimation.
+    #[arg(long, value_name = "SECONDS", value_parser = parse_period)]
+    pub period: Option<Period>,
+    /// Runs of the schedule per sample.
+    #[arg(long, value_name = "RUNS", default_value = "1", value_parser = parse_decimation)]
+    pub decimation: NonZeroU32,
+    /// Table to convert; `-` is stdin.
+    #[arg(value_name = "CSV")]
+    pub table: PathBuf,
+    /// Record to write.
+    #[arg(value_name = "RECORD")]
+    pub record: PathBuf,
+}
+
+fn parse_channel_type(text: &str) -> Result<(String, Type), &'static str> {
+    let (name, value_type) = text.rsplit_once('=').ok_or("expected <channel>=<type>")?;
+    let value_type = match value_type {
+        "float" => Type::Float,
+        "bool" => Type::Bool,
+        "int" => Type::Int,
+        _ => return Err("expected type float, bool or int"),
+    };
+    Ok((name.to_owned(), value_type))
+}
+
+fn parse_schedule(text: &str) -> Result<Name, &'static str> {
+    Name::new(text).ok_or("expected 1 to 64 bytes")
+}
+
+fn parse_period(text: &str) -> Result<Period, &'static str> {
+    let seconds = text.parse().ok().and_then(Period::from_seconds);
+    seconds.ok_or("expected finite number above 0")
+}
+
+fn parse_decimation(text: &str) -> Result<NonZeroU32, &'static str> {
+    text.parse()
+        .map_err(|_| "expected integer from 1 to 4294967295")
 }
 
 #[derive(Debug, Args)]

@@ -2539,6 +2539,7 @@ dependencies = [
  "nf-app",
  "nf-core",
  "nf-layout",
+ "nf-record",
  "serde",
  "serde_json",
 ]
