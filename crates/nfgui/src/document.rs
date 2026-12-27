@@ -21,9 +21,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nf_app::command::Command;
 use nf_app::{
-    Analysis, Basis, BatchError, Dependency, Error, GraphOwner, Origin, Recovery, Revision,
-    Revisions, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+    Analysis, Basis, BatchError, Dependency, Error, GraphOwner, Origin, Recovery, Snapshot, StepId,
+    Storage, StorageChanges, Version, Workspace,
 };
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::FileKind;
@@ -92,8 +93,7 @@ pub struct ShownGraph {
 /// What the user may do with a graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// The user changes the file of this revision, which the picture shows.
-    Edit(Revision),
+    Edit,
     /// The graph belongs to a library.
     Library,
     /// The present texts do not load, and the picture shows an earlier state.
@@ -103,7 +103,7 @@ pub enum Access {
 impl Access {
     pub fn mode(self) -> Mode {
         match self {
-            Self::Edit(_) => Mode::Edit,
+            Self::Edit => Mode::Edit,
             Self::Library | Self::Outdated => Mode::ReadOnly,
         }
     }
@@ -260,7 +260,7 @@ impl Document {
         } else if matches!(file.owner, GraphOwner::Library { .. }) {
             Access::Library
         } else {
-            Access::Edit(self.workspace.view(Origin::User).revision(path).ok()?)
+            Access::Edit
         };
         let analysis = self.analysis.as_ref();
         let versions = (shown.version(), analysis.map(|analysis| analysis.version));
@@ -272,7 +272,7 @@ impl Document {
         }
         let annotations = analysis.map(|a| shown.annotations(path, &a.computed));
         let annotations = annotations.unwrap_or_default();
-        let picture = Arc::new(Picture::new(&shown.diagram(path)?, &annotations));
+        let picture = Arc::new(Picture::new(shown, path, &annotations)?);
         let cached = CachedPicture {
             versions,
             picture: picture.clone(),
@@ -281,19 +281,19 @@ impl Document {
         Some(ShownGraph { picture, access })
     }
 
-    /// Applies an edit of the graph at a project path, which the user made in the
-    /// picture of `revision`. Fails when the file has another one by now.
-    pub fn edit(
-        &mut self,
-        graph: &str,
-        revision: Revision,
-        edit: &Edit,
-        now: f64,
-    ) -> Result<(), BatchError> {
-        let revisions = Revisions::from([(graph.to_owned(), revision)]);
-        let basis = Basis::Complete(&revisions);
+    /// Applies an edit that the user made in a picture. Fails when one of its files
+    /// has another revision by now.
+    pub fn edit(&mut self, edit: &Edit, now: f64) -> Result<(), BatchError> {
+        let basis = Basis::Complete(&edit.revisions);
         self.workspace
             .apply_from(Origin::User, &edit.label, &edit.commands, basis)?;
+        self.changed(now);
+        Ok(())
+    }
+
+    /// Applies commands that no picture is behind, as one step.
+    pub fn apply(&mut self, label: &str, commands: &[Command], now: f64) -> Result<(), BatchError> {
+        self.workspace.apply(Origin::User, label, commands)?;
         self.changed(now);
         Ok(())
     }

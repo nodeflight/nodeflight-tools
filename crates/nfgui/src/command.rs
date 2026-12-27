@@ -20,8 +20,8 @@ use std::path::PathBuf;
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icon;
-use nf_app::{Revision, StepId};
-use nf_diagram::Edit;
+use nf_app::StepId;
+use nf_diagram::{Edit, Point};
 
 use crate::dock::PanelKind;
 use crate::tabs::TabId;
@@ -63,17 +63,17 @@ pub enum Request {
     Save,
     Undo(StepId),
     Redo(StepId),
-    /// Edit of the graph at a project path, in the revision that the user saw.
+    /// Edit of the graph at a project path. When it does not apply, the reason
+    /// appears at the place `at` of the graph in the tab.
     Edit {
+        tab: TabId,
         graph: String,
-        revision: Revision,
+        at: Point,
         edit: Edit,
     },
     View(ViewCommand),
     /// Shows the question about changed files again.
     AskAgain,
-    /// Shows an error to the user.
-    Report(String),
 }
 
 /// Entry of the button bar, the menu and the shortcuts.
@@ -103,7 +103,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Open,
         Self::Save,
         Self::Undo,
@@ -111,6 +111,7 @@ impl Action {
         Self::Up,
         Self::Fit,
         Self::Panel(PanelKind::Project),
+        Self::Panel(PanelKind::Catalog),
         Self::Panel(PanelKind::Problems),
     ];
 
@@ -123,6 +124,7 @@ impl Action {
             Self::Up => "Graph above",
             Self::Fit => "Fit graph",
             Self::Panel(PanelKind::Project) => "Panel Project",
+            Self::Panel(PanelKind::Catalog) => "Panel Catalog",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
         }
     }
@@ -136,6 +138,7 @@ impl Action {
             Self::Up => icon::ARROW_UP,
             Self::Fit => icon::CORNERS_OUT,
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
+            Self::Panel(PanelKind::Catalog) => icon::BOOKS,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
         }
     }
@@ -231,7 +234,8 @@ mod tests {
         let possible = possible.filter(|action| action.request(&situation).is_ok());
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
-        assert_eq!(possible, [Action::Open, panels[0], panels[1]]);
+        let expected = [Action::Open].into_iter().chain(panels);
+        assert_eq!(possible, expected.collect::<Vec<_>>());
     }
 
     #[test]

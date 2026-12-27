@@ -15,12 +15,24 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Translation of what the user does on a canvas into commands.
+//!
+//! The functions change nothing and need no window. They read the picture that the
+//! user acted in, and its state of the project.
 
-use egui_flowgraph::geom::{Point, RouteChange, Vec2};
-use nf_app::command::{Command, Setting};
-use nf_core::model::{self, Name};
+use std::collections::BTreeSet;
+use std::fmt;
+
+use egui_flowgraph::Event;
+use egui_flowgraph::geom::{self, DEFAULT_STUB, Point, Rect, RouteChange, Scene, Vec2};
+use nf_app::command::{Command, NewBlockKind, Setting};
+use nf_app::{Part, Revisions};
+use nf_core::Shown;
+use nf_core::model::{self, Name, Orientation, Side, Size, WireReference};
 
 use crate::picture::{ItemId, Picture, PortId, WireId};
+
+/// Action of the user on the widget.
+pub(crate) type Action = Event<ItemId, PortId, WireId>;
 
 /// Commands of one action of the user, which are one step of the history.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,91 +40,715 @@ pub struct Edit {
     /// Description of the step.
     pub label: String,
     pub commands: Vec<Command>,
+    /// Files that the user saw. The commands are meant for this state only.
+    pub revisions: Revisions,
+    /// Item that is selected afterwards; `None` leaves the selection.
+    pub select: Option<ItemId>,
 }
 
-/// Translates the end of a drag of `items` in the picture of the graph at the
-/// project path `graph`.
-///
-/// Every item gets the same whole movement, so that their distances stay.
-/// `routes` are the wires whose bends change. `None` when an item is not in the
-/// picture, or when nothing moves by a whole unit.
-pub(crate) fn move_items(
-    graph: &str,
-    picture: &Picture,
-    items: &[ItemId],
-    offset: Vec2,
-    routes: &[RouteChange<WireId>],
-) -> Option<Edit> {
-    let offset = whole(Point::new(offset.x, offset.y));
-    if offset == (model::Point { x: 0, y: 0 }) {
-        return None;
+/// Reason why an action has no commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The file has no outport without a source.
+    OutportSource(String),
+    /// The file has no bends for the wire of an outport.
+    OutportRoute(String),
+    /// The file has no orientation for the items.
+    Orientation,
+    Name(String),
+    /// The canvas shows another graph than the one that the part was taken for.
+    OtherGraph,
+    /// The project has no such part.
+    Part(String),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutportSource(name) => write!(
+                f,
+                "[edit error]: Cannot disconnect outport {name}, source required"
+            ),
+            Self::OutportRoute(name) => write!(
+                f,
+                "[edit error]: Cannot route wire of outport {name}, automatic only"
+            ),
+            Self::Orientation => f.write_str("[edit error]: Cannot turn selection, expected block"),
+            Self::Name(name) => write!(f, "[edit error]: Invalid name {}", Shown(name)),
+            Self::OtherGraph => {
+                f.write_str("[conflict error]: Cannot add block, other graph shown")
+            }
+            Self::Part(name) => write!(f, "[edit error]: Unknown module or graph {name}"),
+        }
     }
-    let mut commands = Vec::with_capacity(items.len() + routes.len());
-    for id in items {
-        let block = picture.block(id)?;
-        let at = model::Point {
-            x: block.position.x.saturating_add(offset.x),
-            y: block.position.y.saturating_add(offset.y),
-        };
-        commands.push(place(graph, id, &block.name, at)?);
+}
+
+/// Result of a translation; `None` for an action that changes nothing.
+pub(crate) type Translated = Result<Option<Edit>, Refusal>;
+
+/// Returns whether an action changes the graph.
+pub(crate) fn is_change(action: &Action) -> bool {
+    match action {
+        Event::Move { .. }
+        | Event::Resize { .. }
+        | Event::Rotate { .. }
+        | Event::Flip { .. }
+        | Event::Delete { .. }
+        | Event::Connect { .. }
+        | Event::Reconnect { .. }
+        | Event::Disconnect { .. }
+        | Event::SetRoute { .. }
+        | Event::ClearRoute { .. } => true,
+        Event::SelectionChanged
+        | Event::Open { .. }
+        | Event::ContextMenu { .. }
+        | Event::Copy { .. }
+        | Event::Cut { .. }
+        | Event::Duplicate { .. }
+        | Event::Paste { .. } => false,
     }
-    for route in routes {
-        // The file has no bends for the wire of an outport.
-        let (ItemId::Block(block), PortId::Input(input)) = (&route.wire.block, &route.wire.port)
-        else {
-            continue;
+}
+
+/// Translates an action of the widget in a picture.
+pub(crate) fn translate(picture: &Picture, action: &Action) -> Translated {
+    let writer = Writer(picture);
+    match action {
+        Event::Move {
+            blocks,
+            offset,
+            routes,
+        } => Ok(writer.move_items(blocks, *offset, routes)),
+        Event::Resize {
+            block,
+            rect,
+            routes,
+        } => Ok(writer.resize(block, rect, routes)),
+        Event::Rotate { blocks } => writer.turn(blocks, Turn::Rotate),
+        Event::Flip { blocks } => writer.turn(blocks, Turn::Flip),
+        Event::Delete { blocks, wires } => writer.delete(blocks, wires),
+        Event::Connect { source, target } => Ok(writer.connect(source, target)),
+        Event::Reconnect {
+            wire,
+            source,
+            target,
+        } => writer.reconnect(wire, source, target),
+        Event::Disconnect { wire } => writer.disconnect(wire),
+        Event::SetRoute { wire, bends } => writer.route(wire, bends),
+        Event::ClearRoute { wire } => writer.route(wire, &[]),
+        Event::SelectionChanged
+        | Event::Open { .. }
+        | Event::ContextMenu { .. }
+        | Event::Copy { .. }
+        | Event::Cut { .. }
+        | Event::Duplicate { .. }
+        | Event::Paste { .. } => Ok(None),
+    }
+}
+
+/// Gives an item another name, or a note another text.
+pub(crate) fn rename(picture: &Picture, item: &ItemId, to: &str) -> Translated {
+    Writer(picture).rename(item, to)
+}
+
+/// Gives a block the size of its ports.
+pub(crate) fn default_size(picture: &Picture, block: &str) -> Option<Edit> {
+    Writer(picture).default_size(block)
+}
+
+/// Puts a port on a side of its block, given for a block that faces right.
+pub(crate) fn set_side(picture: &Picture, port: &WireId, side: Side) -> Option<Edit> {
+    Writer(picture).set_side(port, side)
+}
+
+/// Module or graph that the user takes from a list to a canvas, with the files
+/// that the user saw then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Addition {
+    kind: NewBlockKind,
+    name: String,
+    /// Project path of the graph that takes the block.
+    graph: String,
+    revisions: Revisions,
+}
+
+impl Addition {
+    /// Takes `part` for the graph of `picture`.
+    pub fn new(picture: &Picture, part: &Part<'_>) -> Self {
+        let mut revisions = picture.revisions().clone();
+        let file = picture.project().part_revision(picture.path(), &part.kind);
+        revisions.extend(file);
+        Self {
+            kind: part.kind.clone(),
+            name: part.name.to_owned(),
+            graph: picture.path().to_owned(),
+            revisions,
+        }
+    }
+
+    /// Returns the block with its rectangle, centred at `center` or at the nearest
+    /// place without another item.
+    pub(crate) fn place(
+        &self,
+        picture: &Picture,
+        center: Point,
+        grid: f32,
+    ) -> Result<(Edit, Rect), Refusal> {
+        if picture.path() != self.graph {
+            return Err(Refusal::OtherGraph);
+        }
+        let origin = model::Point { x: 0, y: 0 };
+        let project = picture.project();
+        let new = project.new_block(&self.graph, self.kind.clone(), origin);
+        let (mut block, size) = new.ok_or_else(|| Refusal::Part(self.name.clone()))?;
+        let size = Vec2::new(size.width() as f32, size.height() as f32);
+        let snapped = |place: f32| (place / grid).round() * grid;
+        let corner = Point::new(
+            snapped(center.x - size.x / 2.0),
+            snapped(center.y - size.y / 2.0),
+        );
+        let rect = Rect::from_min_size(corner, size);
+        let offset = Scene::new(picture).free_offset(&[rect], center, CLEARANCE, Some(grid));
+        let rect = rect.translated(offset);
+        block.at = whole(rect.min());
+        let edit = Edit {
+            label: format!("Add {}", block.name),
+            select: Some(ItemId::Block(block.name.as_str().into())),
+            commands: vec![Command::AddBlock(block)],
+            revisions: self.revisions.clone(),
         };
-        commands.push(Command::SetVia {
-            graph: graph.to_owned(),
+        Ok((edit, rect))
+    }
+}
+
+/// Distance of a new block from the others, for the wires between them.
+const CLEARANCE: f32 = 20.0;
+
+/// Step of the orientation of a block.
+#[derive(Clone, Copy)]
+enum Turn {
+    /// About the centre, to the next orientation.
+    Rotate,
+    /// To the opposite orientation.
+    Flip,
+}
+
+/// Writes the commands for a picture.
+struct Writer<'a>(&'a Picture);
+
+impl Writer<'_> {
+    fn graph(&self) -> String {
+        self.0.path().to_owned()
+    }
+
+    fn edit(&self, label: String, commands: Vec<Command>) -> Edit {
+        Edit {
+            label,
+            commands,
+            revisions: self.0.revisions().clone(),
+            select: None,
+        }
+    }
+
+    /// Adds the removal of the bends that the commands make obsolete, because they
+    /// move ports of `blocks`.
+    fn with_routes(&self, mut edit: Edit, blocks: &BTreeSet<&str>) -> Edit {
+        let is_moved = |end: &WireId| match &end.block {
+            ItemId::Block(name) => blocks.contains(&**name),
+            _ => false,
+        };
+        let mut wires = self.0.wires();
+        let has_bends = |id| self.0.wire(id).is_some_and(|(_, bends)| !bends.is_empty());
+        if !wires.any(|(id, source)| (is_moved(id) || is_moved(source)) && has_bends(id)) {
+            return edit;
+        }
+        let (project, path) = (self.0.project(), self.0.path());
+        // Commands that do not apply have an error of their own.
+        let Some(graph) = project.preview(path, &edit.commands) else {
+            return edit;
+        };
+        let diagrams = project.diagram(path).zip(project.diagram_of(path, &graph));
+        if let Some((before, after)) = diagrams {
+            let routes = Scene::new(&after).simplified_routes(&Scene::new(&before), DEFAULT_STUB);
+            let routes = routes.iter().filter_map(|route| {
+                let nf_layout::NodeId::Block(block) = route.wire.block else {
+                    return None;
+                };
+                self.set_via(block, route.wire.port.name(), &route.bends)
+            });
+            edit.commands.extend(routes);
+        }
+        edit
+    }
+
+    fn set_via(&self, block: &str, input: &str, bends: &[Point]) -> Option<Command> {
+        Some(Command::SetVia {
+            graph: self.graph(),
             block: Name::new(block)?,
             input: Name::new(input)?,
-            via: route.bends.iter().copied().map(whole).collect(),
-        });
+            via: bends.iter().copied().map(whole).collect(),
+        })
     }
-    let label = match items {
-        [ItemId::Note(_)] => "Move note".to_owned(),
-        [ItemId::Block(name) | ItemId::Inport(name) | ItemId::Outport(name)] => {
-            format!("Move {name}")
+
+    /// Returns the commands for the bends that the widget gives.
+    fn routes(&self, routes: &[RouteChange<WireId>]) -> impl Iterator<Item = Command> {
+        routes.iter().filter_map(|route| {
+            // The file has no bends for the wire of an outport.
+            let (block, input) = input(&route.wire)?;
+            self.set_via(block, input, &route.bends)
+        })
+    }
+
+    /// Translates the end of a drag of items.
+    ///
+    /// Every item gets the same whole movement, so that their distances stay.
+    /// `None` when an item is not in the picture, or when nothing moves by a whole
+    /// unit.
+    fn move_items(
+        &self,
+        items: &[ItemId],
+        offset: Vec2,
+        routes: &[RouteChange<WireId>],
+    ) -> Option<Edit> {
+        let offset = whole(Point::new(offset.x, offset.y));
+        if offset == (model::Point { x: 0, y: 0 }) {
+            return None;
         }
-        items => format!("Move {} items", items.len()),
-    };
-    Some(Edit { label, commands })
+        let mut commands = Vec::with_capacity(items.len() + routes.len());
+        for id in items {
+            let block = self.0.block(id)?;
+            let at = model::Point {
+                x: block.position.x.saturating_add(offset.x),
+                y: block.position.y.saturating_add(offset.y),
+            };
+            commands.push(self.place(id, &block.name, at)?);
+        }
+        commands.extend(self.routes(routes));
+        Some(self.edit(format!("Move {}", shown(items)), commands))
+    }
+
+    /// Returns the command that puts an item to `at`. A note has no name, so the
+    /// command names its text.
+    fn place(&self, id: &ItemId, name: &str, at: model::Point) -> Option<Command> {
+        let graph = self.graph();
+        Some(match id {
+            ItemId::Note(note) => Command::ChangeNote {
+                graph,
+                note: *note,
+                expect: name.to_owned(),
+                text: None,
+                at: Some(at),
+            },
+            ItemId::Block(name) => Command::MoveBlock {
+                graph,
+                name: Name::new(name)?,
+                at,
+            },
+            ItemId::Inport(name) => Command::ChangeInport {
+                graph,
+                name: Name::new(name)?,
+                quantity: Setting::Keep,
+                at: Some(at),
+                doc: Setting::Keep,
+                index: None,
+            },
+            ItemId::Outport(name) => Command::ChangeOutport {
+                graph,
+                name: Name::new(name)?,
+                from: None,
+                at: Some(at),
+                doc: Setting::Keep,
+                index: None,
+            },
+        })
+    }
+
+    fn resize(&self, id: &ItemId, rect: &Rect, routes: &[RouteChange<WireId>]) -> Option<Edit> {
+        let block = self.0.block(id)?;
+        let ItemId::Block(name) = id else {
+            return None;
+        };
+        let (at, end) = (whole(rect.min()), whole(rect.max()));
+        let size = Size::new(end.x.checked_sub(at.x)?, end.y.checked_sub(at.y)?)?;
+        let mut commands = Vec::new();
+        if at != block.position {
+            commands.push(self.place(id, &block.name, at)?);
+        }
+        commands.push(Command::ResizeBlock {
+            graph: self.graph(),
+            name: Name::new(name)?,
+            size: Some(size),
+        });
+        commands.extend(self.routes(routes));
+        Some(self.edit(format!("Resize {name}"), commands))
+    }
+
+    fn default_size(&self, name: &str) -> Option<Edit> {
+        let resize = Command::ResizeBlock {
+            graph: self.graph(),
+            name: Name::new(name)?,
+            size: None,
+        };
+        let edit = self.edit(format!("Resize {name}"), vec![resize]);
+        Some(self.with_routes(edit, &BTreeSet::from([name])))
+    }
+
+    /// Turns the blocks among the items, each at its place.
+    fn turn(&self, items: &[ItemId], turn: Turn) -> Translated {
+        let mut names: Vec<&str> = items.iter().filter_map(block_name).collect();
+        names.sort_unstable();
+        if names.is_empty() {
+            return Err(Refusal::Orientation);
+        }
+        let commands = names.iter().filter_map(|name| self.turn_block(name, turn));
+        let commands: Vec<Command> = commands.flatten().collect();
+        let verb = match turn {
+            Turn::Rotate => "Rotate",
+            Turn::Flip => "Flip",
+        };
+        let label = match names.as_slice() {
+            [name] => format!("{verb} {name}"),
+            names => format!("{verb} {} blocks", names.len()),
+        };
+        let edit = self.edit(label, commands);
+        Ok(Some(self.with_routes(edit, &names.into_iter().collect())))
+    }
+
+    fn turn_block(&self, name: &str, turn: Turn) -> Option<Vec<Command>> {
+        let id = ItemId::Block(name.into());
+        let drawn = self.0.block(&id)?;
+        let block = self.0.graph()?.blocks.get(name)?;
+        let orientation = geom_orientation(block.orientation);
+        let orient = |orientation| Command::OrientBlock {
+            graph: self.graph(),
+            name: block.name.value.clone(),
+            orient: model_orientation(orientation),
+        };
+        let mut commands = Vec::new();
+        match turn {
+            Turn::Flip => commands.push(orient(orientation.flipped())),
+            Turn::Rotate => {
+                let at = whole(drawn.rect.rotated().min());
+                if at != block.position {
+                    commands.push(self.place(&id, name, at)?);
+                }
+                commands.push(orient(orientation.rotated()));
+                // The default size follows the orientation, a stored one does not.
+                if let Some(size) = block.size {
+                    commands.push(Command::ResizeBlock {
+                        graph: self.graph(),
+                        name: block.name.value.clone(),
+                        size: Some(Size::new(size.height(), size.width())?),
+                    });
+                }
+            }
+        }
+        Some(commands)
+    }
+
+    /// Returns the command that takes the wire of an input away.
+    fn disconnect_input(&self, wire: &WireId) -> Option<Command> {
+        let (block, input) = input(wire)?;
+        Some(Command::Disconnect {
+            graph: self.graph(),
+            block: Name::new(block)?,
+            input: Name::new(input)?,
+        })
+    }
+
+    /// Deletes items with their wires, and single wires.
+    fn delete(&self, items: &[ItemId], wires: &[WireId]) -> Translated {
+        let is_deleted = |id: &ItemId| items.contains(id);
+        let mut single: Vec<&WireId> = wires.iter().filter(|w| !is_deleted(&w.block)).collect();
+        single.sort_unstable_by_key(|wire| (&wire.block, &wire.port));
+        if let Some(name) = single.iter().find_map(|wire| outport(wire)) {
+            return Err(Refusal::OutportSource(name.to_owned()));
+        }
+        // A block takes the wires that start at it along, an inport is only
+        // removed without them.
+        let of_inport = self.0.wires().filter(|(id, source)| {
+            matches!(source.block, ItemId::Inport(_))
+                && is_deleted(&source.block)
+                && !is_deleted(&id.block)
+                && !single.contains(id)
+        });
+        let of_inport: Vec<&WireId> = of_inport.map(|(id, _)| id).collect();
+        let cut = single.iter().chain(&of_inport).copied();
+        let cut: Vec<Command> = cut.filter_map(|wire| self.disconnect_input(wire)).collect();
+
+        let mut sorted: Vec<&ItemId> = items.iter().collect();
+        sorted.sort_unstable();
+        // The items that read others go first. A note is named by its index, which
+        // the removal of an earlier one changes.
+        let kind = |wanted: fn(&ItemId) -> bool| {
+            let sorted = sorted.iter().rev().copied();
+            sorted
+                .filter(move |id| wanted(id))
+                .filter_map(|id| self.remove(id))
+        };
+        let outports = kind(|id| matches!(id, ItemId::Outport(_)));
+        let blocks = kind(|id| matches!(id, ItemId::Block(_)));
+        let inports = kind(|id| matches!(id, ItemId::Inport(_)));
+        let notes = kind(|id| matches!(id, ItemId::Note(_)));
+        let commands = outports
+            .chain(cut)
+            .chain(blocks)
+            .chain(inports)
+            .chain(notes);
+        let commands: Vec<Command> = commands.collect();
+        if commands.is_empty() {
+            return Ok(None);
+        }
+
+        let label = match (items, single.as_slice()) {
+            ([], [wire]) => format!("Disconnect {}", shown_end(wire)),
+            ([], wires) => format!("Disconnect {} wires", wires.len()),
+            (items, _) => format!("Delete {}", shown(items)),
+        };
+        let lost = self
+            .0
+            .wires()
+            .filter(|(id, source)| wires.contains(id) || is_deleted(&source.block));
+        let readers = lost.filter_map(|(id, _)| block_name(&id.block)).collect();
+        Ok(Some(self.with_routes(self.edit(label, commands), &readers)))
+    }
+
+    fn remove(&self, id: &ItemId) -> Option<Command> {
+        let graph = self.graph();
+        Some(match id {
+            ItemId::Note(note) => Command::RemoveNote {
+                graph,
+                note: *note,
+                expect: self.0.block(id)?.name.clone(),
+            },
+            ItemId::Block(name) => Command::RemoveBlock {
+                graph,
+                name: Name::new(name)?,
+            },
+            ItemId::Inport(name) => Command::RemoveInport {
+                graph,
+                name: Name::new(name)?,
+            },
+            ItemId::Outport(name) => Command::RemoveOutport {
+                graph,
+                name: Name::new(name)?,
+            },
+        })
+    }
+
+    /// Returns the command that wires `target`, in place of its present wire.
+    fn wire(&self, source: &WireId, target: &WireId) -> Option<Command> {
+        let from = reference(source)?;
+        let graph = self.graph();
+        if let Some(name) = outport(target) {
+            return Some(Command::ChangeOutport {
+                graph,
+                name: Name::new(name)?,
+                from: Some(from),
+                at: None,
+                doc: Setting::Keep,
+                index: None,
+            });
+        }
+        let (block, input) = input(target)?;
+        Some(Command::Connect {
+            graph,
+            block: Name::new(block)?,
+            input: Name::new(input)?,
+            from,
+            side: None,
+            via: Vec::new(),
+        })
+    }
+
+    /// Wires a port. `None` when it has this wire already.
+    fn connect(&self, source: &WireId, target: &WireId) -> Option<Edit> {
+        let present = self.0.wire(target).map(|(source, _)| source);
+        if present == Some(source) {
+            return None;
+        }
+        let label = format!("Connect {} to {}", shown_end(source), shown_end(target));
+        Some(self.edit(label, vec![self.wire(source, target)?]))
+    }
+
+    fn reconnect(&self, wire: &WireId, source: &WireId, target: &WireId) -> Translated {
+        if wire == target {
+            return Ok(self.connect(source, target));
+        }
+        let mut edit = self.disconnect(wire)?;
+        if let Some((edit, wire)) = edit.as_mut().zip(self.wire(source, target)) {
+            edit.label = format!("Connect {} to {}", shown_end(source), shown_end(target));
+            edit.commands.push(wire);
+        }
+        Ok(edit)
+    }
+
+    fn disconnect(&self, wire: &WireId) -> Translated {
+        if let Some(name) = outport(wire) {
+            return Err(Refusal::OutportSource(name.to_owned()));
+        }
+        let edit = self.disconnect_input(wire).map(|command| {
+            let edit = self.edit(format!("Disconnect {}", shown_end(wire)), vec![command]);
+            // The port goes back to the default side.
+            self.with_routes(edit, &block_name(&wire.block).into_iter().collect())
+        });
+        Ok(edit)
+    }
+
+    fn route(&self, wire: &WireId, bends: &[Point]) -> Translated {
+        if let Some(name) = outport(wire) {
+            return Err(Refusal::OutportRoute(name.to_owned()));
+        }
+        let via = input(wire).and_then(|(block, input)| self.set_via(block, input, bends));
+        Ok(via.map(|via| self.edit(format!("Route wire to {}", shown_end(wire)), vec![via])))
+    }
+
+    fn set_side(&self, port: &WireId, side: Side) -> Option<Edit> {
+        let name = block_name(&port.block)?;
+        let (graph, block) = (self.graph(), Name::new(name)?);
+        let command = match &port.port {
+            PortId::Input(input) => Command::SetInputSide {
+                graph,
+                block,
+                input: Name::new(input)?,
+                side,
+            },
+            PortId::Output(output) => Command::SetOutputSide {
+                graph,
+                block,
+                output: Name::new(output)?,
+                side,
+            },
+        };
+        let edit = self.edit(format!("Move port {}", shown_end(port)), vec![command]);
+        Some(self.with_routes(edit, &BTreeSet::from([name])))
+    }
+
+    fn rename(&self, item: &ItemId, to: &str) -> Translated {
+        let graph = self.graph();
+        let new = || Name::new(to).ok_or_else(|| Refusal::Name(to.to_owned()));
+        let old = |name: &str| Name::new(name).ok_or_else(|| Refusal::Name(name.to_owned()));
+        let (command, select) = match item {
+            ItemId::Note(note) => {
+                let Some(present) = self.0.block(item) else {
+                    return Ok(None);
+                };
+                if present.name == to {
+                    return Ok(None);
+                }
+                let change = Command::ChangeNote {
+                    graph,
+                    note: *note,
+                    expect: present.name.clone(),
+                    text: Some(to.to_owned()),
+                    at: None,
+                };
+                let edit = self.edit("Edit note".to_owned(), vec![change]);
+                let select = Some(item.clone());
+                return Ok(Some(Edit { select, ..edit }));
+            }
+            ItemId::Inport(name) | ItemId::Block(name) | ItemId::Outport(name) if **name == *to => {
+                return Ok(None);
+            }
+            ItemId::Inport(name) => (
+                Command::RenameInport {
+                    graph,
+                    name: old(name)?,
+                    to: new()?,
+                },
+                ItemId::Inport(to.into()),
+            ),
+            ItemId::Block(name) => (
+                Command::RenameBlock {
+                    graph,
+                    name: old(name)?,
+                    to: new()?,
+                },
+                ItemId::Block(to.into()),
+            ),
+            ItemId::Outport(name) => (
+                Command::RenameOutport {
+                    graph,
+                    name: old(name)?,
+                    to: new()?,
+                },
+                ItemId::Outport(to.into()),
+            ),
+        };
+        let label = format!("Rename {} to {to}", shown(std::slice::from_ref(item)));
+        let edit = self.edit(label, vec![command]);
+        let select = Some(select);
+        Ok(Some(Edit { select, ..edit }))
+    }
 }
 
-/// Returns the command that puts an item to `at`. A note has no name, so the
-/// command names its text.
-fn place(graph: &str, id: &ItemId, name: &str, at: model::Point) -> Option<Command> {
-    let graph = graph.to_owned();
-    Some(match id {
-        ItemId::Note(note) => Command::ChangeNote {
-            graph,
-            note: *note,
-            expect: name.to_owned(),
-            text: None,
-            at: Some(at),
-        },
-        ItemId::Block(name) => Command::MoveBlock {
-            graph,
-            name: Name::new(name)?,
-            at,
-        },
-        ItemId::Inport(name) => Command::ChangeInport {
-            graph,
-            name: Name::new(name)?,
-            quantity: Setting::Keep,
-            at: Some(at),
-            doc: Setting::Keep,
-            index: None,
-        },
-        ItemId::Outport(name) => Command::ChangeOutport {
-            graph,
-            name: Name::new(name)?,
-            from: None,
-            at: Some(at),
-            doc: Setting::Keep,
-            index: None,
-        },
-    })
+/// Returns the name of an item, or the number of several ones.
+pub(crate) fn shown(items: &[ItemId]) -> String {
+    match items {
+        [ItemId::Note(_)] => "note".to_owned(),
+        [ItemId::Block(name) | ItemId::Inport(name) | ItemId::Outport(name)] => name.to_string(),
+        items => format!("{} items", items.len()),
+    }
+}
+
+/// Returns the name of a port, as a reference in the file has it.
+pub(crate) fn shown_end(end: &WireId) -> String {
+    let (PortId::Input(port) | PortId::Output(port)) = &end.port;
+    match &end.block {
+        ItemId::Block(block) => format!("{block}.{port}"),
+        ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => port.to_string(),
+    }
+}
+
+fn block_name(id: &ItemId) -> Option<&str> {
+    match id {
+        ItemId::Block(name) => Some(name),
+        ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => None,
+    }
+}
+
+/// Returns the block and the input that a wire feeds; `None` for an outport.
+fn input(wire: &WireId) -> Option<(&str, &str)> {
+    match (&wire.block, &wire.port) {
+        (ItemId::Block(block), PortId::Input(input)) => Some((block, input)),
+        _ => None,
+    }
+}
+
+fn outport(wire: &WireId) -> Option<&str> {
+    match &wire.block {
+        ItemId::Outport(name) => Some(name),
+        ItemId::Note(_) | ItemId::Inport(_) | ItemId::Block(_) => None,
+    }
+}
+
+/// Returns the start of a wire as the file names it.
+fn reference(source: &WireId) -> Option<WireReference> {
+    match (&source.block, &source.port) {
+        (ItemId::Inport(name), _) => Some(WireReference::Inport(Name::new(name)?)),
+        (ItemId::Block(block), PortId::Output(output)) => Some(WireReference::Output {
+            block: Name::new(block)?,
+            output: Name::new(output)?,
+        }),
+        _ => None,
+    }
+}
+
+fn geom_orientation(orientation: Orientation) -> geom::Orientation {
+    match orientation {
+        Orientation::Right => geom::Orientation::Right,
+        Orientation::Left => geom::Orientation::Left,
+        Orientation::Up => geom::Orientation::Up,
+        Orientation::Down => geom::Orientation::Down,
+    }
+}
+
+fn model_orientation(orientation: geom::Orientation) -> Orientation {
+    match orientation {
+        geom::Orientation::Right => Orientation::Right,
+        geom::Orientation::Left => Orientation::Left,
+        geom::Orientation::Up => Orientation::Up,
+        geom::Orientation::Down => Orientation::Down,
+    }
 }
 
 /// Rounds to whole units, halves up, so that a movement by a whole distance does
@@ -126,86 +762,4 @@ fn whole(point: Point) -> model::Point {
 }
 
 #[cfg(test)]
-mod tests {
-    use nf_app::command::from_json;
-    use nf_core::model::{Graph, SourceFile};
-    use nf_layout::{Annotations, GraphDiagram, Interface};
-
-    use super::*;
-
-    fn picture() -> Picture {
-        let text = r#"nodeflight-graph version=1
-inport u { at 0 0; }
-outport y from="b.out" { at 300 5; }
-block a module=gain { at 100 0; input in from="u"; }
-block b module=gain { at 200 -20; input in from="a.out" { via 150 7; via 150 9; }; }
-note "One" { at 0 90; }
-note "Two" { at 7 95; }
-"#;
-        let file = SourceFile {
-            name: "a.nfgraph".to_owned(),
-            bytes: text.as_bytes().to_vec(),
-        };
-        let graph = Graph::parse(&file).unwrap_or_else(|errors| panic!("{errors:?}"));
-        let diagram = GraphDiagram::new(&graph, |_| Interface::Unknown(&graph));
-        Picture::new(&diagram, &Annotations::default())
-    }
-
-    fn block(name: &str) -> ItemId {
-        ItemId::Block(name.into())
-    }
-
-    fn moved(items: &[ItemId], x: f32, y: f32, routes: &[RouteChange<WireId>]) -> Option<Edit> {
-        move_items("g", &picture(), items, Vec2::new(x, y), routes)
-    }
-
-    #[test]
-    fn a_move_places_every_kind_of_item_in_one_batch() {
-        let items = [
-            ItemId::Note(1),
-            ItemId::Inport("u".into()),
-            block("b"),
-            ItemId::Outport("y".into()),
-        ];
-        let route = RouteChange {
-            wire: WireId::new(block("b"), PortId::Input("in".into())),
-            bends: vec![Point::new(160.4, 2.5), Point::new(160.5, -2.5)],
-        };
-        let edit = moved(&items, 10.0, -5.0, &[route]).expect("items are in the picture");
-        assert_eq!(edit.label, "Move 4 items");
-        let expected = r#"[
-            {"op": "change_note", "in": "g", "note": 1, "expect": "Two", "at": [17, 90]},
-            {"op": "change_inport", "in": "g", "name": "u", "at": [10, -5]},
-            {"op": "move_block", "in": "g", "name": "b", "at": [210, -25]},
-            {"op": "change_outport", "in": "g", "name": "y", "at": [310, 0]},
-            {"op": "set_via", "in": "g", "block": "b", "input": "in", "via": [[160, 3], [161, -2]]}
-        ]"#;
-        assert_eq!(edit.commands, from_json(expected).expect("text is valid"));
-    }
-
-    /// Snapping to the middle of a block gives halves.
-    #[test]
-    fn items_keep_their_distances() {
-        let edit = moved(&[block("a"), block("b")], 2.5, -2.5, &[]);
-        let expected = r#"[
-            {"op": "move_block", "in": "g", "name": "a", "at": [103, -2]},
-            {"op": "move_block", "in": "g", "name": "b", "at": [203, -22]}
-        ]"#;
-        let commands = edit.expect("items are in the picture").commands;
-        assert_eq!(commands, from_json(expected).expect("text is valid"));
-    }
-
-    #[test]
-    fn labels_name_a_single_item() {
-        let label = |item: ItemId| moved(&[item], 1.0, 0.0, &[]).map(|edit| edit.label);
-        assert_eq!(label(block("a")).as_deref(), Some("Move a"));
-        assert_eq!(label(ItemId::Note(0)).as_deref(), Some("Move note"));
-    }
-
-    #[test]
-    fn a_move_without_effect_or_of_an_unknown_item_is_no_edit() {
-        assert_eq!(moved(&[block("a")], 0.4, -0.5, &[]), None);
-        assert_eq!(moved(&[block("a"), block("none")], 10.0, 0.0, &[]), None);
-        assert_eq!(moved(&[ItemId::Note(2)], 10.0, 0.0, &[]), None);
-    }
-}
+mod tests;

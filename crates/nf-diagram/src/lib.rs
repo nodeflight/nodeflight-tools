@@ -20,15 +20,27 @@
 //! per change. A [`Canvas`] shows it in every frame with the view and the selection of
 //! the user, and translates what the user does into an [`Edit`]: a batch of commands of
 //! `nf-app` with a label. The canvas changes nothing by itself. The program applies the
-//! commands and shows the next picture.
+//! commands and shows the next picture, or gives the canvas the reason why they do not
+//! apply.
+//!
+//! An edit names the revisions of the files that the user saw. An open menu, an open
+//! field for a name and an [`Addition`] from a list keep those of the moment when they
+//! began.
 //!
 //! The look is the one of the SVG drawings of `nf-layout`, in the colours of the theme.
 
+// The helpers of the tests name the library as the other test binaries do.
+#[cfg(test)]
+extern crate self as nf_diagram;
+
 mod canvas;
 mod edit;
+mod menu;
 mod paint;
 mod picture;
 
-pub use canvas::{Canvas, CanvasEvent, Mode};
-pub use edit::Edit;
+pub use egui_flowgraph::geom::Point;
+
+pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
+pub use edit::{Addition, Edit};
 pub use picture::{ItemId, Picture, PortId, WireId};

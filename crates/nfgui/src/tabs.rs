@@ -111,6 +111,12 @@ impl Tabs {
         self.get_mut(self.active?)
     }
 
+    /// Returns the canvas of a tab that shows the graph at a project path.
+    pub fn canvas_of(&mut self, id: TabId, graph: &str) -> Option<&mut Canvas> {
+        let tab = self.get_mut(id).filter(|tab| tab.graph() == graph);
+        tab.map(Tab::canvas)
+    }
+
     fn get_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|tab| tab.id == id)
     }

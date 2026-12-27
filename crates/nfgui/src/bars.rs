@@ -161,11 +161,20 @@ fn theme(ui: &mut Ui) {
     }
 }
 
-/// Collects the actions whose shortcut the user has pressed.
+/// Collects the actions whose shortcut the user has pressed. The keys that edit a
+/// text belong to the text field that has the focus.
 pub fn shortcuts(ctx: &Context, situation: &Situation, requests: &mut Vec<Request>) {
     // The longest combination of an action first: Ctrl+Z is a part of
     // Ctrl+Shift+Z.
-    for action in Action::ALL.into_iter().rev() {
+    let is_typing = ctx.text_edit_focused();
+    let is_of_text = |action: &Action| {
+        matches!(
+            action,
+            Action::Undo | Action::Redo | Action::Up | Action::Fit
+        )
+    };
+    let actions = Action::ALL.into_iter().rev();
+    for action in actions.filter(|action| !is_typing || !is_of_text(action)) {
         for shortcut in action.shortcuts() {
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
                 requests.extend(action.request(situation));
@@ -196,7 +205,7 @@ pub fn status(
         let reason = match access {
             Some(Access::Library) => Some("The graph belongs to a library"),
             Some(Access::Outdated) => Some("The project has errors"),
-            Some(Access::Edit(_)) | None => None,
+            Some(Access::Edit) | None => None,
         };
         if let Some(reason) = reason {
             let text = format!("{} Read-only", icon::LOCK_SIMPLE);

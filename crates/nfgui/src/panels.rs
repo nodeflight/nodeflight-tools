@@ -18,14 +18,15 @@
 
 use eframe::egui::{self, Button, Color32, Frame, Margin, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
-use nf_app::{GraphOwner, Revision, Snapshot, StorageChanges};
+use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_core::diagnostic::Severity;
-use nf_diagram::CanvasEvent;
+use nf_diagram::{CanvasEvent, Picture};
 
+use crate::catalog;
 use crate::command::{Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Question, ShownGraph};
-use crate::tabs::{Tabs, graph_name};
+use crate::tabs::{Tab, Tabs, graph_name};
 
 /// Accessible name of the button that closes a tab, before the name of the tab.
 pub const CLOSE: &str = "Close";
@@ -35,6 +36,8 @@ pub struct Panels<'a> {
     pub document: Option<&'a mut Document>,
     pub tabs: &'a mut Tabs,
     pub recent: &'a [std::path::PathBuf],
+    /// Text in the search field of the catalog.
+    pub search: &'a mut String,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
@@ -62,7 +65,7 @@ impl Content for Panels<'_> {
             ui.centered_and_justified(|ui| ui.weak("Open a graph from the panel Project"));
             return;
         };
-        let (id, graph) = (tab.id(), tab.graph().to_owned());
+        let graph = tab.graph().to_owned();
         let Some(ShownGraph { picture, access }) = document.graph(&graph) else {
             return;
         };
@@ -73,60 +76,98 @@ impl Content for Panels<'_> {
             });
         }
         // The widget keeps its state by the place in the window. Each graph has one.
-        let salt = (id, tab.instances().map(str::to_owned).collect::<Vec<_>>());
-        let events = ui.push_id(salt, |ui| {
-            tab.canvas().show(ui, &graph, &picture, access.mode())
-        });
-        let events = events.inner.into_iter();
-        let project = document.shown();
-        self.requests
-            .extend(events.filter_map(|event| match (event, access) {
-                (CanvasEvent::Edit(edit), Access::Edit(revision)) => {
-                    let graph = graph.clone();
-                    Some(edit_request(graph, revision, edit))
-                }
-                (CanvasEvent::Edit(_) | CanvasEvent::Refused, access) => {
-                    Some(Request::Report(refusal(access, &graph)))
-                }
-                (CanvasEvent::Open(block), _) => {
-                    // A module has no graph.
-                    project?.target(&graph, &block)?;
-                    let from = graph.clone();
-                    Some(Request::View(ViewCommand::Enter {
-                        tab: id,
-                        from,
-                        block,
-                    }))
-                }
-            }));
+        let salt = (
+            tab.id(),
+            tab.instances().map(str::to_owned).collect::<Vec<_>>(),
+        );
+        let events = ui.push_id(salt, |ui| tab.canvas().show(ui, &picture, access.mode()));
+        for event in events.inner {
+            let request = request(tab, &picture, access, event);
+            self.requests.extend(request);
+        }
     }
 
     fn panel(&mut self, ui: &mut Ui, kind: PanelKind) {
-        let Some(document) = self.document.as_deref() else {
+        let Some(document) = self.document.as_deref_mut() else {
             ui.weak("No open project");
             return;
         };
+        if kind == PanelKind::Catalog {
+            return parts(ui, document, self.tabs, self.search, self.requests);
+        }
         ScrollArea::both()
             .auto_shrink(false)
             .show(ui, |ui| match kind {
                 PanelKind::Project => files(ui, document, self.tabs, self.requests),
                 PanelKind::Problems => problems(ui, document),
+                PanelKind::Catalog => {}
             });
     }
 }
 
-fn edit_request(graph: String, revision: Revision, edit: nf_diagram::Edit) -> Request {
-    Request::Edit {
-        graph,
-        revision,
-        edit,
+/// Returns what an action on the canvas of a tab asks for. A refusal appears at the
+/// place of the action.
+fn request(
+    tab: &mut Tab,
+    picture: &Picture,
+    access: Access,
+    event: CanvasEvent,
+) -> Option<Request> {
+    let graph = picture.path().to_owned();
+    match event {
+        CanvasEvent::Edit { edit, at } => Some(Request::Edit {
+            tab: tab.id(),
+            graph,
+            at,
+            edit,
+        }),
+        CanvasEvent::Refused { at } => {
+            tab.canvas().report(refusal(access, &graph), at);
+            None
+        }
+        CanvasEvent::Open(block) => {
+            // A module has no graph.
+            picture.project().target(&graph, &block)?;
+            Some(Request::View(ViewCommand::Enter {
+                tab: tab.id(),
+                from: graph,
+                block,
+            }))
+        }
+        CanvasEvent::OpenCatalog => {
+            let command = ViewCommand::OpenPanel(PanelKind::Catalog);
+            Some(Request::View(command))
+        }
+    }
+}
+
+/// Shows the modules and graphs for the graph of the active tab.
+fn parts(
+    ui: &mut Ui,
+    document: &mut Document,
+    tabs: &mut Tabs,
+    search: &mut String,
+    requests: &mut Vec<Request>,
+) {
+    let tab = tabs.active_mut();
+    let shown = tab.and_then(|tab| {
+        let shown = document.graph(tab.graph())?;
+        Some((tab, shown))
+    });
+    let Some((tab, ShownGraph { picture, access })) = shown else {
+        ui.weak("No open graph");
+        return;
+    };
+    if let Some(addition) = catalog::show(ui, &picture, search) {
+        let event = tab.canvas().add(&picture, access.mode(), &addition);
+        requests.extend(event.and_then(|event| request(tab, &picture, access, event)));
     }
 }
 
 fn refusal(access: Access, graph: &str) -> String {
     match access {
         Access::Outdated => "[project error]: Cannot edit project with errors".to_owned(),
-        Access::Library | Access::Edit(_) => {
+        Access::Library | Access::Edit => {
             format!("[access error]: Cannot edit graph of library, {graph}")
         }
     }

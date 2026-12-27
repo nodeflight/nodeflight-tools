@@ -1,0 +1,511 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+use nf_app::command::from_json;
+
+use super::*;
+
+#[path = "../../tests/support/mod.rs"]
+mod support;
+
+use support::{Memory, PATH, apply, draw, open};
+
+const TEXT: &str = r#"schedule s
+inport u {
+    at 0 0
+}
+outport y from="b.out" {
+    at 500 5
+}
+block a module=gain {
+    at 100 0
+    arg s=s
+    input in from="u" {
+        via 50 20
+        via 50 40
+    }
+}
+block b module=gain {
+    at 300 -20
+    size 100 60
+    arg s=s
+    input in from="a.out" {
+        via 250 7
+        via 250 9
+    }
+    input k from="u" side=bottom
+}
+note "One" {
+    at 0 190
+}
+note "Two" {
+    at 7 295
+}
+"#;
+
+fn block(name: &str) -> ItemId {
+    ItemId::Block(name.into())
+}
+
+fn input(block_name: &str, name: &str) -> WireId {
+    WireId::new(block(block_name), PortId::Input(name.into()))
+}
+
+fn output(block_name: &str, name: &str) -> WireId {
+    WireId::new(block(block_name), PortId::Output(name.into()))
+}
+
+fn inport() -> WireId {
+    WireId::new(ItemId::Inport("u".into()), PortId::Output("u".into()))
+}
+
+fn outport() -> WireId {
+    WireId::new(ItemId::Outport("y".into()), PortId::Input("y".into()))
+}
+
+/// Translates an action, applies it and returns its label and the changed lines.
+fn act(action: &Action) -> (String, Vec<String>) {
+    edited(|picture| translate(picture, action))
+}
+
+fn edited(translate: impl Fn(&Picture) -> Translated) -> (String, Vec<String>) {
+    let mut workspace = open(TEXT);
+    let edit = translate(&draw(&workspace)).expect("action is possible");
+    let edit = edit.expect("action has an effect");
+    let lines = apply(&mut workspace, &edit).unwrap_or_else(|error| panic!("{error}"));
+    (edit.label, lines)
+}
+
+fn refused(action: &Action) -> String {
+    let refusal = translate(&draw(&open(TEXT)), action).expect_err("action is refused");
+    refusal.to_string()
+}
+
+fn check((label, lines): (String, Vec<String>), expected: &str, changes: &[&str]) {
+    assert_eq!(label, expected);
+    assert_eq!(lines, changes, "{label}");
+}
+
+fn moved(items: &[ItemId], x: f32, y: f32, routes: &[RouteChange<WireId>]) -> Option<Edit> {
+    Writer(&draw(&open(TEXT))).move_items(items, Vec2::new(x, y), routes)
+}
+
+#[test]
+fn a_move_places_every_kind_of_item_in_one_batch() {
+    let items = [
+        ItemId::Note(1),
+        ItemId::Inport("u".into()),
+        block("b"),
+        ItemId::Outport("y".into()),
+    ];
+    let route = RouteChange {
+        wire: input("b", "in"),
+        bends: vec![Point::new(160.4, 2.5), Point::new(160.5, -2.5)],
+    };
+    let edit = moved(&items, 10.0, -5.0, &[route]).expect("items are in the picture");
+    assert_eq!(edit.label, "Move 4 items");
+    let expected = r#"[
+        {"op": "change_note", "in": "g.nfgraph", "note": 1, "expect": "Two", "at": [17, 290]},
+        {"op": "change_inport", "in": "g.nfgraph", "name": "u", "at": [10, -5]},
+        {"op": "move_block", "in": "g.nfgraph", "name": "b", "at": [310, -25]},
+        {"op": "change_outport", "in": "g.nfgraph", "name": "y", "at": [510, 0]},
+        {"op": "set_via", "in": "g.nfgraph", "block": "b", "input": "in",
+         "via": [[160, 3], [161, -2]]}
+    ]"#;
+    assert_eq!(edit.commands, from_json(expected).expect("text is valid"));
+    assert!(edit.revisions.contains_key(PATH));
+}
+
+/// Snapping to the middle of a block gives halves.
+#[test]
+fn items_keep_their_distances() {
+    let edit = moved(&[block("a"), block("b")], 2.5, -2.5, &[]);
+    let expected = r#"[
+        {"op": "move_block", "in": "g.nfgraph", "name": "a", "at": [103, -2]},
+        {"op": "move_block", "in": "g.nfgraph", "name": "b", "at": [303, -22]}
+    ]"#;
+    let commands = edit.expect("items are in the picture").commands;
+    assert_eq!(commands, from_json(expected).expect("text is valid"));
+}
+
+#[test]
+fn labels_name_a_single_item() {
+    let label = |item: ItemId| moved(&[item], 1.0, 0.0, &[]).map(|edit| edit.label);
+    assert_eq!(label(block("a")).as_deref(), Some("Move a"));
+    assert_eq!(label(ItemId::Note(0)).as_deref(), Some("Move note"));
+}
+
+#[test]
+fn a_move_without_effect_or_of_an_unknown_item_is_no_edit() {
+    assert_eq!(moved(&[block("a")], 0.4, -0.5, &[]), None);
+    assert_eq!(moved(&[block("a"), block("none")], 10.0, 0.0, &[]), None);
+    assert_eq!(moved(&[ItemId::Note(2)], 10.0, 0.0, &[]), None);
+}
+
+#[test]
+fn a_resize_writes_place_and_size() {
+    let resize = |x, y| Event::Resize {
+        block: block("b"),
+        rect: Rect::from_min_size(Point::new(x, y), Vec2::new(120.0, 80.0)),
+        routes: Vec::new(),
+    };
+    let size = ["-size 100 60", "+size 120 80"];
+    check(act(&resize(300.0, -20.0)), "Resize b", &size);
+    let both = ["-at 300 -20", "-size 100 60", "+at 280 -40", "+size 120 80"];
+    check(act(&resize(280.0, -40.0)), "Resize b", &both);
+}
+
+#[test]
+fn a_rotation_turns_about_the_centre_and_swaps_a_stored_size() {
+    let rotate = |blocks: Vec<ItemId>| act(&Event::Rotate { blocks });
+    check(
+        rotate(vec![block("b")]),
+        "Rotate b",
+        &[
+            "-at 300 -20",
+            "-size 100 60",
+            "+at 320 -40 orient=down",
+            "+size 60 100",
+        ],
+    );
+    // Only blocks have an orientation.
+    let (label, lines) = rotate(vec![block("b"), ItemId::Note(0), block("a")]);
+    assert_eq!(label, "Rotate 2 blocks");
+    let turned = lines.iter().filter(|line| line.ends_with("orient=down"));
+    assert_eq!(turned.count(), 2, "{lines:?}");
+    assert!(!lines.iter().any(|line| line.contains("note")));
+    let blocks = vec![ItemId::Note(0), ItemId::Inport("u".into())];
+    let text = "[edit error]: Cannot turn selection, expected block";
+    assert_eq!(refused(&Event::Rotate { blocks }), text);
+}
+
+/// The place and the size stay. The bends led to the other side.
+#[test]
+fn a_flip_changes_the_orientation() {
+    let blocks = vec![block("b")];
+    let lines = [
+        "-at 300 -20",
+        "+at 300 -20 orient=left",
+        "-input in from=\"a.out\" {",
+        "-via 250 7",
+        "-via 250 9",
+        "-}",
+        "+input in from=\"a.out\"",
+    ];
+    check(act(&Event::Flip { blocks }), "Flip b", &lines);
+}
+
+/// A bend that the new place of the port makes superfluous goes in the same step.
+#[test]
+fn obsolete_bends_go_with_the_edit() {
+    let mut workspace = open(
+        r#"schedule s
+block a module=elapsed { at 0 0; arg s=s; }
+block b module=wait {
+    at 200 100
+    arg s=s
+    input t from="a.t" side=top {
+        via 230 10
+    }
+}
+"#,
+    );
+    let picture = draw(&workspace);
+    let edit = set_side(&picture, &input("b", "t"), Side::Left).expect("port exists");
+    assert_eq!(edit.label, "Move port b.t");
+    let lines = apply(&mut workspace, &edit).expect("edit applies");
+    assert!(
+        lines.contains(&"+input t from=\"a.t\"".to_owned()),
+        "{lines:?}"
+    );
+    let bends = |picture: &Picture| {
+        let (_, bends) = picture.wire(&input("b", "t")).expect("wire exists");
+        bends.to_vec()
+    };
+    assert_ne!(bends(&draw(&workspace)), bends(&picture), "{lines:?}");
+    // Without the simplification the bend would stay.
+    assert_eq!(edit.commands.len(), 2, "{:?}", edit.commands);
+}
+
+#[test]
+fn a_deleted_item_takes_its_wires_along() {
+    let delete = |blocks: &[ItemId], wires: &[WireId]| Event::Delete {
+        blocks: blocks.to_vec(),
+        wires: wires.to_vec(),
+    };
+    // Both readers of the inport lose their wire.
+    let (label, lines) = act(&delete(&[ItemId::Inport("u".into())], &[]));
+    assert_eq!(label, "Delete u");
+    assert!(lines.contains(&"-input k from=\"u\" side=bottom".to_owned()));
+    assert!(lines.contains(&"-input in from=\"u\" {".to_owned()));
+    assert!(lines.iter().all(|line| line.starts_with('-')), "{lines:?}");
+
+    let outport = ["-outport y from=\"b.out\" {", "-at 500 5", "-}"];
+    let of_outport = act(&delete(&[ItemId::Outport("y".into())], &[]));
+    check(of_outport, "Delete y", &outport);
+
+    // Everything, in an order in which each command is possible.
+    let all = [
+        ItemId::Note(0),
+        ItemId::Inport("u".into()),
+        block("a"),
+        block("b"),
+        ItemId::Outport("y".into()),
+        ItemId::Note(1),
+    ];
+    let wires = [
+        input("a", "in"),
+        input("b", "in"),
+        input("b", "k"),
+        self::outport(),
+    ];
+    let (label, lines) = act(&delete(&all, &wires));
+    assert_eq!(label, "Delete 6 items");
+    assert_eq!(lines.len(), TEXT.lines().count() - 1);
+
+    let wires = [input("b", "in"), input("b", "k")];
+    let (label, lines) = act(&delete(&[], &wires));
+    assert_eq!(label, "Disconnect 2 wires");
+    assert_eq!(lines.len(), 5, "{lines:?}");
+}
+
+#[test]
+fn a_removed_note_names_its_text() {
+    let blocks = vec![ItemId::Note(0), ItemId::Note(1)];
+    let wires = Vec::new();
+    let picture = draw(&open(TEXT));
+    let edit = translate(&picture, &Event::Delete { blocks, wires });
+    let expected = r#"[
+        {"op": "remove_note", "in": "g.nfgraph", "note": 1, "expect": "Two"},
+        {"op": "remove_note", "in": "g.nfgraph", "note": 0, "expect": "One"}
+    ]"#;
+    let commands = edit
+        .expect("action is possible")
+        .expect("notes exist")
+        .commands;
+    assert_eq!(commands, from_json(expected).expect("text is valid"));
+}
+
+#[test]
+fn a_new_wire_goes_to_an_input_or_an_outport() {
+    let connect = |source, target| Event::Connect { source, target };
+    check(
+        act(&connect(inport(), input("a", "k"))),
+        "Connect u to a.k",
+        &["+input k from=\"u\""],
+    );
+    check(
+        act(&connect(output("a", "out"), outport())),
+        "Connect a.out to y",
+        &["-outport y from=\"b.out\" {", "+outport y from=\"a.out\" {"],
+    );
+    // The bends belonged to the other wire.
+    let (_, lines) = act(&connect(inport(), input("b", "in")));
+    assert!(lines.contains(&"-via 250 7".to_owned()), "{lines:?}");
+    let same = connect(output("a", "out"), input("b", "in"));
+    assert_eq!(translate(&draw(&open(TEXT)), &same), Ok(None));
+}
+
+#[test]
+fn an_end_of_a_wire_moves_in_one_step() {
+    let reconnect = |wire, source, target| Event::Reconnect {
+        wire,
+        source,
+        target,
+    };
+    check(
+        act(&reconnect(input("b", "k"), inport(), input("a", "k"))),
+        "Connect u to a.k",
+        &["+input k from=\"u\"", "-input k from=\"u\" side=bottom"],
+    );
+    check(
+        act(&reconnect(
+            input("b", "k"),
+            output("a", "out"),
+            input("b", "k"),
+        )),
+        "Connect a.out to b.k",
+        &[
+            "-input k from=\"u\" side=bottom",
+            "+input k from=\"a.out\" side=bottom",
+        ],
+    );
+    let text = "[edit error]: Cannot disconnect outport y, source required";
+    let away = reconnect(outport(), output("b", "out"), input("a", "k"));
+    assert_eq!(refused(&away), text);
+    assert_eq!(refused(&Event::Disconnect { wire: outport() }), text);
+    let wires = vec![outport()];
+    let blocks = Vec::new();
+    assert_eq!(refused(&Event::Delete { blocks, wires }), text);
+}
+
+#[test]
+fn a_route_is_written_and_cleared() {
+    let wire = input("b", "k");
+    let route = |wire, bends| Event::SetRoute { wire, bends };
+    check(
+        act(&route(
+            wire,
+            vec![Point::new(350.0, 100.0), Point::new(20.0, 100.0)],
+        )),
+        "Route wire to b.k",
+        &[
+            "-input k from=\"u\" side=bottom",
+            "+input k from=\"u\" side=bottom {",
+            "+via 350 100",
+            "+via 20 100",
+            "+}",
+        ],
+    );
+    let (label, lines) = act(&Event::ClearRoute {
+        wire: input("b", "in"),
+    });
+    assert_eq!(label, "Route wire to b.in");
+    assert_eq!(
+        lines.iter().filter(|line| line.starts_with("-via")).count(),
+        2
+    );
+    let text = "[edit error]: Cannot route wire of outport y, automatic only";
+    assert_eq!(refused(&route(outport(), vec![Point::new(0.0, 0.0)])), text);
+}
+
+#[test]
+fn a_port_gets_a_side() {
+    check(
+        edited(|picture| Ok(set_side(picture, &output("a", "out"), Side::Bottom))),
+        "Move port a.out",
+        &["+output out side=bottom"],
+    );
+}
+
+#[test]
+fn a_block_gets_its_default_size() {
+    let resized = edited(|picture| Ok(default_size(picture, "b")));
+    check(resized, "Resize b", &["-size 100 60"]);
+}
+
+#[test]
+fn a_rename_follows_every_reference() {
+    let rename_to = |item: ItemId, to: &str| edited(|picture| rename(picture, &item, to));
+    check(
+        rename_to(block("a"), "first"),
+        "Rename a to first",
+        &[
+            "-block a module=gain {",
+            "+block first module=gain {",
+            "-input in from=\"a.out\" {",
+            "+input in from=\"first.out\" {",
+        ],
+    );
+    let (_, lines) = rename_to(ItemId::Inport("u".into()), "v");
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    let (_, lines) = rename_to(ItemId::Outport("y".into()), "z");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    check(
+        rename_to(ItemId::Note(1), "Other"),
+        "Edit note",
+        &["-note \"Two\" {", "+note \"Other\" {"],
+    );
+    let picture = draw(&open(TEXT));
+    for (item, name) in [(block("a"), "a"), (ItemId::Note(0), "One")] {
+        assert_eq!(rename(&picture, &item, name), Ok(None));
+    }
+    let refusal = rename(&picture, &block("a"), "1 x").expect_err("name is invalid");
+    assert!(
+        refusal
+            .to_string()
+            .starts_with("[edit error]: Invalid name")
+    );
+    // The project knows which names are taken.
+    let mut workspace = open(TEXT);
+    let edit = rename(&draw(&workspace), &block("a"), "b").expect("name is valid");
+    apply(&mut workspace, &edit.expect("name differs")).expect_err("name is taken");
+}
+
+/// Returns the part of the catalog with a name.
+fn addition(picture: &Picture, name: &str) -> Addition {
+    let parts = picture.project().parts();
+    let part = parts.iter().find(|part| part.name == name);
+    Addition::new(picture, part.expect("part exists"))
+}
+
+#[test]
+fn a_new_block_takes_a_free_place_and_a_free_name() {
+    let mut workspace = open(TEXT);
+    for (name, new) in [("gain", "gain"), ("gain", "gain_2"), ("two", "two")] {
+        let picture = draw(&workspace);
+        let center = Point::new(140.0, 30.0);
+        let placed = addition(&picture, name).place(&picture, center, 10.0);
+        let (edit, rect) = placed.expect("graph is the same");
+        assert_eq!(edit.label, format!("Add {new}"));
+        assert_eq!(edit.select, Some(block(new)));
+        for other in ["a", "b"] {
+            let other = picture.block(&block(other)).expect("block exists");
+            assert!(!other.rect.expanded(CLEARANCE - 1.0).overlaps(&rect));
+        }
+        let lines = apply(&mut workspace, &edit).expect("edit applies");
+        assert!(lines.iter().all(|line| line.starts_with('+')), "{lines:?}");
+        let added = draw(&workspace);
+        let added = added.block(&block(new)).expect("block exists");
+        assert_eq!(added.rect, rect);
+    }
+}
+
+#[test]
+fn a_part_belongs_to_the_graph_that_it_was_taken_for() {
+    let workspace = open(TEXT);
+    let picture = draw(&workspace);
+    let gain = addition(&picture, "gain");
+    let project = picture.project();
+    let other = Picture::new(project, "two.nfgraph", &nf_layout::Annotations::default());
+    let other = other.expect("graph exists");
+    let placed = gain.place(&other, Point::new(0.0, 0.0), 10.0);
+    assert_eq!(placed.map(|_| ()), Err(Refusal::OtherGraph));
+}
+
+/// Every edit names the files of the picture, so it fails after another change.
+#[test]
+fn an_edit_of_an_outdated_picture_does_not_apply() {
+    let mut workspace: Memory = open(TEXT);
+    let picture = draw(&workspace);
+    let part = addition(&picture, "gain").place(&picture, Point::new(0.0, 0.0), 10.0);
+    let wires = vec![input("b", "in")];
+    let old = [
+        translate(
+            &picture,
+            &Event::Delete {
+                blocks: Vec::new(),
+                wires,
+            },
+        ),
+        rename(&picture, &ItemId::Note(1), "Other"),
+        Ok(set_side(&picture, &input("b", "in"), Side::Top)),
+        Ok(default_size(&picture, "b")),
+        part.map(|(edit, _)| Some(edit)),
+    ];
+    let change = rename(&picture, &ItemId::Note(0), "First");
+    let change = change.expect("text is valid").expect("text differs");
+    apply(&mut workspace, &change).expect("edit applies");
+    let present = support::text(&workspace);
+    for edit in old {
+        let edit = edit
+            .expect("action is possible")
+            .expect("action has an effect");
+        let error = apply(&mut workspace, &edit).expect_err("file has changed");
+        assert!(error.starts_with("[conflict error]"), "{error}");
+        assert_eq!(support::text(&workspace), present);
+    }
+}

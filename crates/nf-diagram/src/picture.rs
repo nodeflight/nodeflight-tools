@@ -17,16 +17,17 @@
 //! Drawing of a graph that owns its content.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use egui_flowgraph::geom::{
     BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect, Route, Scene,
     Vec2, WireOf,
 };
+use nf_app::{Revisions, Snapshot};
 use nf_core::model::{self, Graph};
 use nf_layout::{
-    Annotations, GraphDiagram, LegendEntry, Mark, NodeId, Outline, PlacedMark, ScheduleStyle, Text,
-    place_marks,
+    Annotations, Connections, GraphDiagram, LegendEntry, Mark, NodeId, Outline, PlacedMark,
+    ScheduleStyle, Text, place_marks,
 };
 
 /// Item of a graph that has a place.
@@ -73,10 +74,23 @@ impl From<nf_layout::PortId<'_>> for PortId {
     }
 }
 
+/// Smallest width and height that a drag of a corner gives a block.
+const MIN_SIZE: Vec2 = Vec2::new(40.0, 20.0);
+
 /// Graph with everything that a frame draws, computed once per change of the
-/// graph or of the values of the compiler. The default has no items.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// graph or of the values of the compiler.
+///
+/// It keeps the state of the project that it shows. An edit that the user makes in
+/// the picture names the revisions of this state, so it fails once the files have
+/// others.
+#[derive(Debug)]
 pub struct Picture {
+    project: Snapshot,
+    /// Project path of the graph.
+    path: String,
+    revisions: Revisions,
+    /// Check of new wires, computed for the first drag of a wire.
+    connections: OnceLock<Option<Connections>>,
     /// In drawing order.
     blocks: Vec<Block>,
     wires: Vec<Wire>,
@@ -126,8 +140,18 @@ struct Wire {
 }
 
 impl Picture {
-    /// Copies what the drawing of `diagram` needs.
-    pub fn new(diagram: &GraphDiagram<'_>, annotations: &Annotations) -> Self {
+    /// Draws the graph at a project path; `None` when the project has none there.
+    pub fn new(project: &Snapshot, path: &str, annotations: &Annotations) -> Option<Self> {
+        let diagram = project.diagram(path)?;
+        Some(Self::of(&diagram, project, path, annotations))
+    }
+
+    fn of(
+        diagram: &GraphDiagram<'_>,
+        project: &Snapshot,
+        path: &str,
+        annotations: &Annotations,
+    ) -> Self {
         let positions = positions(diagram.graph());
         let items = diagram.blocks().zip(diagram.bodies()).zip(positions);
         let blocks = items.map(|((block, body), position)| Block {
@@ -176,12 +200,47 @@ impl Picture {
         let blocks_by_id = blocks.iter().enumerate();
         let wires_by_id = wires.iter().enumerate();
         Self {
+            project: project.clone(),
+            path: path.to_owned(),
+            revisions: project.revisions(path),
+            connections: OnceLock::new(),
             blocks_by_id: blocks_by_id.map(|(i, b)| (b.id.clone(), i)).collect(),
             wires_by_id: wires_by_id.map(|(i, w)| (w.id.clone(), i)).collect(),
             blocks,
             wires,
             legend: diagram.legend(annotations),
         }
+    }
+
+    /// Returns the state of the project that the picture shows.
+    pub fn project(&self) -> &Snapshot {
+        &self.project
+    }
+
+    /// Returns the project path of the graph.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Returns the files that an edit in the picture depends on.
+    pub fn revisions(&self) -> &Revisions {
+        &self.revisions
+    }
+
+    /// Returns the content of the graph.
+    pub(crate) fn graph(&self) -> Option<&Graph> {
+        self.project.graph(&self.path).map(|(_, graph)| graph)
+    }
+
+    /// Returns the start and the bends of a wire.
+    pub(crate) fn wire(&self, id: &WireId) -> Option<(&WireId, &[Point])> {
+        let wire = &self.wires[*self.wires_by_id.get(id)?];
+        Some((&wire.source, &wire.bends))
+    }
+
+    /// Returns the wires, each with its start.
+    pub(crate) fn wires(&self) -> impl Iterator<Item = (&WireId, &WireId)> {
+        self.wires.iter().map(|wire| (&wire.id, &wire.source))
     }
 
     pub(crate) fn block(&self, id: &ItemId) -> Option<&Block> {
@@ -202,9 +261,13 @@ impl Picture {
         self.wires.iter().flat_map(|wire| &wire.placed)
     }
 
-    /// Returns whether both pictures have the same items at the same places with
-    /// the same wires. The values of the compiler can differ.
+    /// Returns whether both pictures show the same files with the same items at the
+    /// same places. The values of the compiler can differ.
     pub(crate) fn has_same_items(&self, other: &Self) -> bool {
+        if self.path != other.path || self.revisions != other.revisions {
+            return false;
+        }
+        // A catalog has no revision here, and gives the ports of the modules.
         let block = |block: &Block| {
             let ports = block.ports.iter();
             let ports = ports.map(|p| (p.id.clone(), p.side, p.offset));
@@ -244,6 +307,21 @@ fn owned_port(port: Port<'_, nf_layout::PortId<'_>, ()>) -> Port<'static, PortId
     }
 }
 
+/// Returns an end with the names of the picture, for `nf-layout`.
+fn borrowed_end(end: &WireId) -> nf_layout::WireId<'_> {
+    let block = match &end.block {
+        ItemId::Note(index) => NodeId::Note(*index),
+        ItemId::Inport(name) => NodeId::Inport(name),
+        ItemId::Block(name) => NodeId::Block(name),
+        ItemId::Outport(name) => NodeId::Outport(name),
+    };
+    let port = match &end.port {
+        PortId::Input(name) => nf_layout::PortId::Input(name),
+        PortId::Output(name) => nf_layout::PortId::Output(name),
+    };
+    Endpoint::new(block, port)
+}
+
 fn owned_end(end: nf_layout::WireId<'_>) -> WireId {
     Endpoint::new(end.block.into(), end.port.into())
 }
@@ -280,16 +358,26 @@ impl Diagram for Picture {
         })
     }
 
+    /// Follows the compiler: a wire that would add an error is not allowed.
     fn can_connect(
         &self,
-        _source: PortRefOf<'_, Self>,
-        _target: PortRefOf<'_, Self>,
-        _replaced: Option<&Self::WireId>,
+        source: PortRefOf<'_, Self>,
+        target: PortRefOf<'_, Self>,
+        replaced: Option<&Self::WireId>,
     ) -> bool {
-        false
+        let compute = || self.project.connections(&self.path);
+        let connections = self.connections.get_or_init(compute).as_ref();
+        connections.is_some_and(|connections| {
+            connections.can_connect(
+                borrowed_end(&source.endpoint()),
+                borrowed_end(&target.endpoint()),
+                replaced.map(borrowed_end),
+            )
+        })
     }
 
-    fn min_size(&self, _block: &BlockOf<'_, Self>) -> Option<Vec2> {
-        None
+    /// Allows another size for blocks. The other items have none in the file.
+    fn min_size(&self, block: &BlockOf<'_, Self>) -> Option<Vec2> {
+        matches!(block.id, ItemId::Block(_)).then_some(MIN_SIZE)
     }
 }

@@ -18,16 +18,27 @@
 
 use std::sync::Arc;
 
-use egui_flowgraph::egui::{Response, Ui};
+use egui_flowgraph::egui::{
+    Align, Area, Button, Id, Key, Label, LayerId, Layout, Order, Popup, PopupAnchor,
+    PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, Stroke, StrokeKind,
+    TextEdit, Ui, WidgetInfo, pos2, vec2,
+};
 use egui_flowgraph::geom::{Hit, Point};
-use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Viewport};
+use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, Viewport};
 
-use crate::edit::{Edit, move_items};
+use crate::edit::{self, Action, Addition, Edit, Translated};
+use crate::menu::{self, Choice, Entry};
 use crate::paint;
 use crate::picture::{ItemId, Picture, PortId, WireId};
 
 /// Distance of the grid. Positions that `nf-layout` computes are multiples of it.
 const GRID: f32 = 10.0;
+
+/// Accessible name of the button that takes a message away.
+pub const DISMISS: &str = "Dismiss";
+/// Width of a message, and the least width of a field for a name.
+const MESSAGE_WIDTH: f32 = 360.0;
+const FIELD_WIDTH: f32 = 120.0;
 
 type State = FlowgraphState<ItemId, PortId, WireId>;
 
@@ -40,6 +51,39 @@ pub struct Canvas {
     /// A button was down on the canvas in the last frame, so that a drag can be
     /// in progress.
     is_pressed: bool,
+    overlay: Overlay,
+    /// Item of the last edit, which the next picture has when the edit applies.
+    awaited: Option<ItemId>,
+}
+
+/// What is open over the graph.
+#[derive(Debug, Default)]
+enum Overlay {
+    #[default]
+    None,
+    Menu {
+        at: Point,
+        /// Picture that the menu was opened in. Its entries belong to it.
+        picture: Arc<Picture>,
+        entries: Vec<Entry>,
+    },
+    Rename(Rename),
+    /// Reason why an action had no effect.
+    Message {
+        at: Point,
+        text: String,
+    },
+}
+
+/// Field for the name of an item or the text of a note.
+#[derive(Debug)]
+struct Rename {
+    /// Picture that the field was opened in.
+    picture: Arc<Picture>,
+    item: ItemId,
+    text: String,
+    /// The field has not been drawn yet.
+    is_new: bool,
 }
 
 /// Whether the user can change a graph.
@@ -52,46 +96,64 @@ pub enum Mode {
 /// Action of the user on a [`Canvas`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasEvent {
-    /// The user changed the graph. The picture does not follow by itself.
-    Edit(Edit),
+    /// The user changed the graph. The picture does not follow by itself. When the
+    /// edit does not apply, [`Canvas::report`] shows the reason at the place.
+    Edit { edit: Edit, at: Point },
     /// The user tried to change a graph in [`Mode::ReadOnly`].
-    Refused,
+    Refused { at: Point },
     /// The user opened a block by its name.
     Open(String),
+    /// The user asked for the list of modules and graphs.
+    OpenCatalog,
 }
 
 impl Canvas {
-    /// Shows the graph at the project path `graph` in the available space, and
-    /// returns the actions of the user, which belong to `picture`.
+    /// Shows the graph in the available space, and returns the actions of the user.
     ///
-    /// When the items of the picture differ from those of the last frame, a drag
-    /// ends without an event: its items can be others by now.
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        graph: &str,
-        picture: &Arc<Picture>,
-        mode: Mode,
-    ) -> Vec<CanvasEvent> {
+    /// When the files or the items of the picture differ from those of the last
+    /// frame, a drag ends without an event: its items can be others by now. An open
+    /// menu or field stays, and its edit names the earlier files.
+    pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
         self.follow(picture);
         let shown = Flowgraph::new(&**picture, &mut self.state)
             .appearance(&**picture)
             .grid(Some(GRID))
-            .keys(false)
             .id_salt("graph")
             .show(ui);
-        self.is_pressed = shown.response.is_pointer_button_down_on();
-        paint::legend(ui, shown.response.rect, picture.legend());
-        if let Some(pointer) = shown.response.hover_pos()
-            && !self.is_pressed
-        {
-            let point = shown.transform.to_canvas(pointer);
-            describe(shown.response, picture, shown.hovered.as_ref(), point);
+        let (response, transform) = (shown.response, shown.transform);
+        self.is_pressed = response.is_pointer_button_down_on();
+        if self.is_pressed {
+            leave_text(ui);
         }
-        let events = shown.events.into_iter();
+        paint::legend(ui, response.rect, picture.legend());
+        let pointer = response
+            .hover_pos()
+            .map(|pointer| transform.to_canvas(pointer));
+        let at = pointer.unwrap_or_else(|| transform.to_canvas(response.rect.center()));
+
+        let mut events = Vec::new();
+        if self.is_pressed && matches!(self.overlay, Overlay::Message { .. }) {
+            self.overlay = Overlay::None;
+        }
+        self.show_overlay(ui, &response, &transform, mode, &mut events);
+        self.accept(ui, &response, &transform, picture, mode, &mut events);
+        for event in shown.events {
+            self.take(picture, mode, event, at, &mut events);
+        }
+        let is_free = response.contains_pointer() && ui.memory(|memory| memory.focused().is_none());
+        if is_free && ui.input(|input| input.key_pressed(Key::F2)) {
+            let selected: Vec<ItemId> = self.selected().into_iter().cloned().collect();
+            if let [item] = selected.as_slice() {
+                self.open_rename(picture, mode, item.clone(), at, &mut events);
+            }
+        }
+        if let Some(point) = pointer
+            && !self.is_pressed
+            && matches!(self.overlay, Overlay::None)
+        {
+            describe(response, picture, shown.hovered.as_ref(), point);
+        }
         events
-            .filter_map(|event| translate(graph, picture, mode, event))
-            .collect()
     }
 
     /// Shows the whole graph.
@@ -106,8 +168,44 @@ impl Canvas {
         items
     }
 
+    /// Shows why an action had no effect, at a place of the graph.
+    pub fn report(&mut self, text: impl ToString, at: Point) {
+        let text = text.to_string();
+        self.overlay = Overlay::Message { at, text };
+        self.awaited = None;
+    }
+
+    /// Adds a block near the middle of the view, as a drop there does.
+    pub fn add(
+        &mut self,
+        picture: &Picture,
+        mode: Mode,
+        addition: &Addition,
+    ) -> Option<CanvasEvent> {
+        let at = match self.state.viewport {
+            Viewport::View(view) => view.center(),
+            Viewport::Fit => Point::new(0.0, 0.0),
+        };
+        self.drop(picture, mode, addition, at)
+    }
+
+    fn drop(
+        &mut self,
+        picture: &Picture,
+        mode: Mode,
+        addition: &Addition,
+        at: Point,
+    ) -> Option<CanvasEvent> {
+        if mode == Mode::ReadOnly {
+            return Some(CanvasEvent::Refused { at });
+        }
+        let placed = addition.place(picture, at, GRID);
+        self.answer(placed.map(|(edit, _)| Some(edit)), at)
+    }
+
     /// Adapts the state to a picture.
     fn follow(&mut self, picture: &Arc<Picture>) {
+        let awaited = self.awaited.take();
         let last = self.shown.replace(picture.clone());
         let Some(last) = last.filter(|last| !Arc::ptr_eq(last, picture)) else {
             return;
@@ -125,7 +223,10 @@ impl Canvas {
         let selection = &self.state.selection;
         let blocks: Vec<ItemId> = selection.blocks().filter(|id| stays(id)).cloned().collect();
         let wires: Vec<WireId> = selection.wires().cloned().collect();
-        self.state.selection = Selection::new(blocks, wires);
+        self.state.selection = match awaited.filter(|id| picture.block(id).is_some()) {
+            Some(item) => Selection::new([item], []),
+            None => Selection::new(blocks, wires),
+        };
         if self.is_pressed {
             // The drag is private to the state, so a new state is the way to end it.
             let mut state = State::default();
@@ -134,32 +235,305 @@ impl Canvas {
             self.state = state;
         }
     }
-}
 
-/// Translates an event of the widget. `None` for one that changes nothing here.
-fn translate(
-    graph: &str,
-    picture: &Picture,
-    mode: Mode,
-    event: Event<ItemId, PortId, WireId>,
-) -> Option<CanvasEvent> {
-    match (event, mode) {
-        (Event::Move { .. }, Mode::ReadOnly) => Some(CanvasEvent::Refused),
-        (
-            Event::Move {
-                blocks,
-                offset,
-                routes,
-            },
-            Mode::Edit,
-        ) => move_items(graph, picture, &blocks, offset, &routes).map(CanvasEvent::Edit),
-        (
+    /// Returns the event of a translated action, or shows why there is none.
+    fn answer(&mut self, translated: Translated, at: Point) -> Option<CanvasEvent> {
+        match translated {
+            Ok(edit) => {
+                let edit = edit?;
+                self.awaited = edit.select.clone();
+                if matches!(self.overlay, Overlay::Message { .. }) {
+                    self.overlay = Overlay::None;
+                }
+                Some(CanvasEvent::Edit { edit, at })
+            }
+            Err(refusal) => {
+                self.report(refusal, at);
+                None
+            }
+        }
+    }
+
+    /// Carries out an action of the widget in the picture that it belongs to.
+    fn take(
+        &mut self,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        action: Action,
+        at: Point,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        if edit::is_change(&action) {
+            events.extend(match mode {
+                Mode::ReadOnly => Some(CanvasEvent::Refused { at }),
+                Mode::Edit => self.answer(edit::translate(picture, &action), at),
+            });
+            return;
+        }
+        match action {
             Event::Open {
                 block: ItemId::Block(name),
-            },
-            _,
-        ) => Some(CanvasEvent::Open(name.to_string())),
-        _ => None,
+            } => events.push(CanvasEvent::Open(name.to_string())),
+            Event::Open { block: item } => self.open_rename(picture, mode, item, at, events),
+            Event::ContextMenu { target, position } => {
+                self.overlay = Overlay::Menu {
+                    at: position,
+                    picture: picture.clone(),
+                    entries: menu::entries(picture, target.as_ref(), &self.state.selection),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    fn open_rename(
+        &mut self,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        item: ItemId,
+        at: Point,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        if mode == Mode::ReadOnly {
+            events.push(CanvasEvent::Refused { at });
+            return;
+        }
+        if let Some(block) = picture.block(&item) {
+            self.overlay = Overlay::Rename(Rename {
+                text: block.name.clone(),
+                picture: picture.clone(),
+                item,
+                is_new: true,
+            });
+        }
+    }
+
+    fn show_overlay(
+        &mut self,
+        ui: &Ui,
+        canvas: &Response,
+        transform: &Transform,
+        mode: Mode,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        match std::mem::take(&mut self.overlay) {
+            Overlay::None => {}
+            Overlay::Menu {
+                at,
+                picture,
+                entries,
+            } => {
+                let mut is_open = true;
+                let mut chosen = None;
+                popup(ui, canvas, "menu", transform.to_screen(at))
+                    .kind(PopupKind::Menu)
+                    .open_bool(&mut is_open)
+                    .layout(Layout::top_down_justified(Align::Min))
+                    .show(|ui| chosen = show_menu(ui, &entries));
+                if let Some(choice) = chosen {
+                    self.choose(&picture, mode, choice, at, events);
+                } else if is_open {
+                    self.overlay = Overlay::Menu {
+                        at,
+                        picture,
+                        entries,
+                    };
+                }
+            }
+            Overlay::Rename(mut rename) => {
+                let Some(block) = rename.picture.block(&rename.item) else {
+                    return;
+                };
+                let rect = transform.rect_to_screen(block.rect);
+                match show_rename(ui, canvas, &mut rename, rect) {
+                    Field::Open => self.overlay = Overlay::Rename(rename),
+                    Field::Cancelled => {}
+                    Field::Done => {
+                        let Rename {
+                            picture,
+                            item,
+                            text,
+                            ..
+                        } = &rename;
+                        let at = transform.to_canvas(rect.left_bottom());
+                        let edit = edit::rename(picture, item, text);
+                        events.extend(self.answer(edit, at));
+                    }
+                }
+            }
+            Overlay::Message { at, text } => {
+                let mut is_open = true;
+                popup(ui, canvas, "message", transform.to_screen(at))
+                    .close_behavior(PopupCloseBehavior::IgnoreClicks)
+                    .open_bool(&mut is_open)
+                    .show(|ui| {
+                        if show_message(ui, &text) {
+                            ui.close();
+                        }
+                    });
+                if is_open {
+                    self.overlay = Overlay::Message { at, text };
+                }
+            }
+        }
+    }
+
+    fn choose(
+        &mut self,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        choice: Choice,
+        at: Point,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        let edit = match choice {
+            Choice::Do(action) => return self.take(picture, mode, action, at, events),
+            Choice::Rename(item) => return self.open_rename(picture, mode, item, at, events),
+            Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
+            Choice::Fit => return self.fit(),
+            Choice::Catalog => return events.push(CanvasEvent::OpenCatalog),
+            Choice::DefaultSize(_) | Choice::Side { .. } if mode == Mode::ReadOnly => {
+                return events.push(CanvasEvent::Refused { at });
+            }
+            Choice::DefaultSize(block) => edit::default_size(picture, &block),
+            Choice::Side {
+                is_present: true, ..
+            } => None,
+            Choice::Side { port, side, .. } => edit::set_side(picture, &port, side),
+        };
+        events.extend(self.answer(Ok(edit), at));
+    }
+
+    /// Takes a block that is dragged over the canvas or dropped on it.
+    fn accept(
+        &mut self,
+        ui: &Ui,
+        canvas: &Response,
+        transform: &Transform,
+        picture: &Picture,
+        mode: Mode,
+        events: &mut Vec<CanvasEvent>,
+    ) {
+        let Some(pointer) = ui.ctx().pointer_interact_pos() else {
+            return;
+        };
+        let at = transform.to_canvas(pointer);
+        if let Some(addition) = canvas.dnd_release_payload::<Addition>() {
+            leave_text(ui);
+            events.extend(self.drop(picture, mode, &addition, at));
+        } else if let Some(addition) = canvas.dnd_hover_payload::<Addition>()
+            && mode == Mode::Edit
+            && let Ok((_, rect)) = addition.place(picture, at, GRID)
+        {
+            let stroke = Stroke::new(1.5, ui.visuals().selection.stroke.color);
+            let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.3);
+            let painter = ui.painter_at(canvas.rect);
+            let rect = transform.rect_to_screen(rect);
+            painter.rect(rect, 3.0, fill, stroke, StrokeKind::Middle);
+        }
+    }
+}
+
+/// Takes the focus from a text field. egui leaves it there until a click ends
+/// elsewhere, but the keys after a drag are meant for the graph.
+fn leave_text(ui: &Ui) {
+    if ui.ctx().text_edit_focused() {
+        ui.memory_mut(|memory| memory.stop_text_input());
+    }
+}
+
+fn popup<'a>(ui: &Ui, canvas: &Response, name: &str, at: Pos2) -> Popup<'a> {
+    // Over the graph, also when its place has left the view.
+    let at = at.clamp(canvas.rect.min, canvas.rect.max);
+    let layer = LayerId::new(Order::Foreground, canvas.id);
+    Popup::new(
+        canvas.id.with(name),
+        ui.ctx().clone(),
+        PopupAnchor::Position(at),
+        layer,
+    )
+}
+
+fn show_menu(ui: &mut Ui, entries: &[Entry]) -> Option<Choice> {
+    let mut chosen = None;
+    ui.set_width(200.0);
+    for entry in entries {
+        let is_present = matches!(
+            entry.choice,
+            Choice::Side {
+                is_present: true,
+                ..
+            }
+        );
+        let mut button = Button::selectable(is_present, &entry.label);
+        if let Some(key) = entry.key {
+            button = button.shortcut_text(key);
+        }
+        let button = ui.add(button);
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &entry.label));
+        if button.clicked() {
+            chosen = Some(entry.choice.clone());
+        }
+    }
+    chosen
+}
+
+/// Shows the text of a message. Returns whether the user takes it away.
+fn show_message(ui: &mut Ui, text: &str) -> bool {
+    ui.set_max_width(MESSAGE_WIDTH);
+    ui.horizontal_top(|ui| {
+        let dismiss = ui.small_button("\u{00d7}").on_hover_text(DISMISS);
+        dismiss.widget_info(|| WidgetInfo::labeled(Role::Button, true, DISMISS));
+        let text = RichText::new(text).color(ui.visuals().error_fg_color);
+        ui.add(Label::new(text).wrap());
+        dismiss.clicked()
+    })
+    .inner
+}
+
+/// State of the field after a frame.
+enum Field {
+    Open,
+    Cancelled,
+    Done,
+}
+
+/// Shows the field over the item, which has the place `rect` on the screen.
+fn show_rename(ui: &Ui, canvas: &Response, rename: &mut Rename, rect: Rect) -> Field {
+    let id: Id = canvas.id.with("rename");
+    let is_note = matches!(rename.item, ItemId::Note(_));
+    let area = Area::new(id)
+        .order(Order::Foreground)
+        .fixed_pos(pos2(rect.left(), rect.top()));
+    let shown = area.show(ui.ctx(), |ui| {
+        let width = rect.width().max(FIELD_WIDTH);
+        let field = if is_note {
+            TextEdit::multiline(&mut rename.text).desired_rows(2)
+        } else {
+            TextEdit::singleline(&mut rename.text)
+        };
+        let field = field.desired_width(width).margin(vec2(4.0, 3.0));
+        let field = ui.add(field.id(id.with("field")));
+        let name = match &rename.item {
+            ItemId::Note(_) => "Text of note".to_owned(),
+            item => format!("Name of {}", edit::shown(std::slice::from_ref(item))),
+        };
+        ui.ctx()
+            .accesskit_node_builder(field.id, |node| node.set_label(name));
+        field
+    });
+    let field = shown.inner;
+    if std::mem::take(&mut rename.is_new) {
+        field.request_focus();
+        return Field::Open;
+    }
+    if !field.lost_focus() {
+        return Field::Open;
+    }
+    if ui.input(|input| input.key_pressed(Key::Escape)) {
+        Field::Cancelled
+    } else {
+        Field::Done
     }
 }
 

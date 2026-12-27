@@ -27,6 +27,7 @@
 mod analyst;
 mod app;
 mod bars;
+mod catalog;
 mod command;
 mod dialogs;
 mod dock;

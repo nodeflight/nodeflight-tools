@@ -22,6 +22,7 @@ use std::task::{Context as TaskContext, Poll, Wake as TaskWake, Waker};
 use std::time::Duration;
 
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
+use nf_app::command::Command;
 use nf_app::{Recovery, Version};
 
 use crate::bars;
@@ -41,6 +42,8 @@ pub struct App {
     wake: Wake,
     kept: Kept,
     recent: Vec<PathBuf>,
+    /// Text in the search field of the catalog.
+    search: String,
     document: Option<Document>,
     tabs: Tabs,
     /// State of the project that the tabs follow; `None` before the first one.
@@ -97,6 +100,7 @@ impl App {
             wake: Arc::new(move || frame.request_repaint()),
             recent: kept.recent(),
             kept,
+            search: String::new(),
             document: None,
             tabs: Tabs::default(),
             tabs_version: None,
@@ -159,6 +163,15 @@ impl App {
         } else {
             error("Unknown tab".to_owned())
         }
+    }
+
+    /// Applies commands that no widget is behind, as one step.
+    pub fn apply(&mut self, label: &str, commands: &[Command], now: f64) -> Result<(), String> {
+        let Some(document) = &mut self.document else {
+            return Err("[view error]: Missing open project".to_owned());
+        };
+        let applied = document.apply(label, commands, now);
+        applied.map_err(|error| error.to_string())
     }
 
     /// Opens a project in place of the present one, whose unsaved changes the user
@@ -319,7 +332,6 @@ impl App {
                     self.toasts.error(error);
                 }
             }
-            Request::Report(error) => self.toasts.error(error),
             Request::AskAgain => {
                 if let Some(document) = &mut self.document {
                     document.ask_again();
@@ -328,10 +340,22 @@ impl App {
             Request::Undo(step) => self.change(|document| document.undo(step, now)),
             Request::Redo(step) => self.change(|document| document.redo(step, now)),
             Request::Edit {
+                tab,
                 graph,
-                revision,
+                at,
                 edit,
-            } => self.change(|document| document.edit(&graph, revision, &edit, now)),
+            } => {
+                let Some(document) = &mut self.document else {
+                    return;
+                };
+                if let Err(error) = document.edit(&edit, now) {
+                    // The place has no meaning in another graph.
+                    match self.tabs.canvas_of(tab, &graph) {
+                        Some(canvas) => canvas.report(error, at),
+                        None => self.toasts.error(error),
+                    }
+                }
+            }
         }
     }
 
@@ -473,6 +497,7 @@ impl eframe::App for App {
             document: self.document.as_mut(),
             tabs: &mut self.tabs,
             recent: &self.recent,
+            search: &mut self.search,
             requests: &mut requests,
             answer: &mut answer,
         };

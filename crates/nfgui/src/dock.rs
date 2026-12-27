@@ -19,7 +19,8 @@
 
 use eframe::egui::{Id, Margin, Painter, Rect, StrokeKind, Ui, UiBuilder, Visuals, WidgetText};
 use egui_tiles::{
-    Linear, LinearDir, SimplificationOptions, Tabs, Tile, TileId, Tiles, Tree, UiResponse,
+    Container, Linear, LinearDir, SimplificationOptions, Tabs, Tile, TileId, Tiles, Tree,
+    UiResponse,
 };
 
 /// Panel beside the graphs.
@@ -27,18 +28,21 @@ use egui_tiles::{
 pub enum PanelKind {
     /// Files of the project.
     Project,
+    /// Modules and graphs for new blocks.
+    Catalog,
     /// Diagnostics.
     Problems,
 }
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 2] = [Self::Project, Self::Problems];
+    pub const ALL: [Self; 3] = [Self::Project, Self::Catalog, Self::Problems];
 
     /// Returns the text of the tab.
     pub fn title(self) -> &'static str {
         match self {
             Self::Project => "Project",
+            Self::Catalog => "Catalog",
             Self::Problems => "Problems",
         }
     }
@@ -74,8 +78,9 @@ impl Default for Dock {
         let mut dock = Self {
             tree: Tree::new(Id::unique("panels"), root, tiles),
         };
-        dock.open(PanelKind::Problems);
-        dock.open(PanelKind::Project);
+        for kind in [PanelKind::Problems, PanelKind::Catalog, PanelKind::Project] {
+            dock.open(kind);
+        }
         dock
     }
 }
@@ -110,20 +115,42 @@ impl Dock {
         }
     }
 
-    /// Adds a panel at its place in the default arrangement: the files at the left
-    /// of the window, the diagnostics below the graphs. The tab of an open panel
-    /// comes to the front.
+    /// Adds a panel at its place in the default arrangement: the files and the
+    /// catalog as tabs at the left of the window, the diagnostics below the graphs.
+    /// Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
                 .make_active(|_, tile| *tile == Tile::Pane(Pane::Panel(kind)));
             return;
         }
+        let neighbour = match kind {
+            PanelKind::Project => Some((PanelKind::Catalog, 0)),
+            PanelKind::Catalog => Some((PanelKind::Project, 1)),
+            PanelKind::Problems => None,
+        };
+        let neighbour = neighbour.and_then(|(other, side)| {
+            let tiles = &self.tree.tiles;
+            let other = tiles.find_pane(&Pane::Panel(other))?;
+            let group = tiles.parent_of(other)?;
+            let Some(Tile::Container(Container::Tabs(tabs))) = tiles.get(group) else {
+                return None;
+            };
+            let index = tabs.children.iter().position(|child| *child == other)?;
+            Some((group, index + side))
+        });
         let tiles = &mut self.tree.tiles;
         let pane = tiles.insert_pane(Pane::Panel(kind));
+        if let Some((group, index)) = neighbour
+            && let Some(Tile::Container(Container::Tabs(tabs))) = tiles.get_mut(group)
+        {
+            tabs.children.insert(index, pane);
+            tabs.set_active(pane);
+            return;
+        }
         let group = tiles.insert_tab_tile(vec![pane]);
         match kind {
-            PanelKind::Project => {
+            PanelKind::Project | PanelKind::Catalog => {
                 let Some(root) = self.tree.root else {
                     return;
                 };
@@ -246,8 +273,6 @@ impl egui_tiles::Behavior<Pane> for Behavior<'_> {
 
 #[cfg(test)]
 mod tests {
-    use egui_tiles::Container;
-
     use super::*;
 
     impl Dock {
@@ -275,12 +300,12 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Vertical(graphs Problems))";
+    const DEFAULT: &str = "Horizontal(Project Catalog Vertical(graphs Problems))";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
-        for order in [[0, 1], [1, 0]] {
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
             let mut dock = Dock::default();
             for index in order {
                 dock.close(PanelKind::ALL[index]);

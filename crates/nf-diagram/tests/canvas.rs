@@ -16,220 +16,506 @@
 
 //! Diagrams in a window without a display.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+mod support;
+
 use std::sync::Arc;
 
 use egui_flowgraph::egui::accesskit::Role;
 use egui_flowgraph::egui::{
-    Color32, Event, Modifiers, PointerButton, Pos2, Shape, Theme, Vec2, vec2,
+    Color32, Event, Key, Modifiers, PointerButton, Pos2, Shape, Theme, Vec2, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use nf_core::model::{Graph, SourceFile};
-use nf_diagram::{Canvas, CanvasEvent, Edit, ItemId, Mode, Picture};
-use nf_layout::{Annotations, GraphDiagram, Interface};
+use nf_diagram::{Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture};
+use support::{Memory, draw, open, text};
 
-const TEXT: &str = r#"
-schedule a priority=1
+const TEXT: &str = r#"schedule a priority=1
 schedule b priority=2
-block i graph=two { at 0 0; arg x=a y=b; }
-block j graph=two { at 200 0; arg x=a; }
-note "One" { at 0 100; }
-note "Two" { at 200 100; }
+block i graph=two {
+    at 0 0
+    arg x=a y=b
+}
+block j graph=two {
+    at 200 0
+    arg x=a
+}
+note "One" {
+    at 0 100
+}
+note "Two" {
+    at 200 100
+}
 "#;
 
-fn graph(nodes: &str) -> Graph {
-    let file = SourceFile {
-        name: "a.nfgraph".to_owned(),
-        bytes: format!("nodeflight-graph version=1\n{nodes}").into_bytes(),
-    };
-    Graph::parse(&file).unwrap_or_else(|errors| panic!("{errors:?}"))
+const WIRES: &str = r#"schedule a
+block t module=elapsed {
+    at 0 0
+    arg s=a
 }
-
-fn picture(nodes: &str) -> Arc<Picture> {
-    let target = graph("schedule x\nschedule y\n");
-    let holder = graph(nodes);
-    let diagram = GraphDiagram::new(&holder, |_| Interface::Graph(&target));
-    Arc::new(Picture::new(&diagram, &Annotations::default()))
+block w module=wait {
+    at 200 0
+    arg s=a
+    input t from="t.t" {
+        via 150 100
+        via 170 100
+    }
 }
+block e module=every {
+    at 200 160
+    size 100 80
+    arg count=3
+}
+"#;
 
-/// Canvas with what the program would keep beside it.
+/// Canvas with the project and the steps of the program around it.
 struct Window {
     canvas: Canvas,
+    workspace: Memory,
     picture: Arc<Picture>,
     mode: Mode,
-    events: Rc<RefCell<Vec<CanvasEvent>>>,
+    events: Vec<CanvasEvent>,
 }
 
-struct Test {
-    harness: Harness<'static, Window>,
-    events: Rc<RefCell<Vec<CanvasEvent>>>,
+impl Window {
+    fn take(&mut self, events: Vec<CanvasEvent>) {
+        for event in &events {
+            if let CanvasEvent::Edit { edit, at } = event {
+                match support::apply(&mut self.workspace, edit) {
+                    Ok(_) => self.picture = draw(&self.workspace),
+                    Err(error) => self.canvas.report(error, *at),
+                }
+            }
+        }
+        self.events.extend(events);
+    }
+
+    /// Replaces the project, as a change from another place does.
+    fn set(&mut self, text: &str) {
+        self.workspace = open(text);
+        self.picture = draw(&self.workspace);
+    }
 }
+
+struct Test(Harness<'static, Window>);
 
 impl Test {
-    fn new(mode: Mode) -> Self {
-        let events = Rc::new(RefCell::new(Vec::new()));
+    fn new(text: &str) -> Self {
+        Self::with_mode(text, Mode::Edit)
+    }
+
+    fn with_mode(text: &str, mode: Mode) -> Self {
+        let workspace = open(text);
         let window = Window {
             canvas: Canvas::default(),
-            picture: picture(TEXT),
+            picture: draw(&workspace),
+            workspace,
             mode,
-            events: events.clone(),
+            events: Vec::new(),
         };
-        let mut harness = Harness::builder()
+        let harness = Harness::builder()
             .with_size(vec2(600.0, 400.0))
             // Fast enough for a double click.
             .with_step_dt(1.0 / 60.0)
             .build_ui_state(
                 |ui, window: &mut Window| {
-                    let Window {
-                        canvas,
-                        picture,
-                        mode,
-                        events,
-                    } = window;
-                    let new = canvas.show(ui, "g", picture, *mode);
-                    events.borrow_mut().extend(new);
+                    let picture = window.picture.clone();
+                    let events = window.canvas.show(ui, &picture, window.mode);
+                    window.take(events);
                 },
                 window,
             );
-        harness.run();
-        Self { harness, events }
+        let mut test = Self(harness);
+        test.0.run();
+        test
+    }
+
+    fn window(&mut self) -> &mut Window {
+        self.0.state_mut()
+    }
+
+    fn has(&self, label: &str) -> bool {
+        self.0.query_all_by_label(label).next().is_some()
+    }
+
+    fn has_part(&self, part: &str) -> bool {
+        self.0.query_all_by_label_contains(part).next().is_some()
     }
 
     fn center(&self, name: &str) -> Pos2 {
-        self.harness.get_by_label(name).rect().center()
+        self.0.get_by_label(name).rect().center()
     }
 
     fn pointer(&mut self, position: Pos2) {
-        self.harness.event(Event::PointerMoved(position));
-        self.harness.step();
+        self.0.event(Event::PointerMoved(position));
+        self.0.step();
     }
 
-    fn button(&mut self, pos: Pos2, pressed: bool) {
-        self.harness.event(Event::PointerButton {
+    fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
+        self.0.event(Event::PointerButton {
             pos,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         });
-        self.harness.step();
+        self.0.step();
+    }
+
+    fn press(&mut self, position: Pos2, pressed: bool) {
+        self.button(position, PointerButton::Primary, pressed);
+    }
+
+    fn click(&mut self, position: Pos2) {
+        self.pointer(position);
+        self.press(position, true);
+        self.press(position, false);
+        self.0.run();
+    }
+
+    fn double_click(&mut self, position: Pos2) {
+        self.pointer(position);
+        // An earlier click would make three.
+        self.0.run_steps(30);
+        for pressed in [true, false, true, false] {
+            self.press(position, pressed);
+        }
+        self.0.run();
+    }
+
+    /// Opens the menu at a place and returns the names of its entries.
+    fn menu(&mut self, position: Pos2) -> Vec<String> {
+        let before = self.buttons();
+        self.pointer(position);
+        for pressed in [true, false] {
+            self.button(position, PointerButton::Secondary, pressed);
+        }
+        self.0.run();
+        let mut entries = self.buttons();
+        entries.retain(|name| !before.contains(name));
+        entries
+    }
+
+    fn buttons(&self) -> Vec<String> {
+        let buttons = self.0.query_all_by_role(Role::Button);
+        let names = buttons.filter_map(|button| {
+            use egui_kittest::kittest::NodeT;
+            button.accesskit_node().label()
+        });
+        names.collect()
+    }
+
+    fn choose(&mut self, entry: &str) {
+        self.0.get_by_role_and_label(Role::Button, entry).click();
+        self.0.run();
     }
 
     /// Presses the button on a block and moves the pointer in steps.
     fn drag(&mut self, name: &str, offset: Vec2) -> Pos2 {
         let start = self.center(name);
         self.pointer(start);
-        self.button(start, true);
+        self.press(start, true);
         for part in [0.3, 0.6, 1.0] {
             self.pointer(start + offset * part);
         }
         start + offset
     }
 
+    fn key(&mut self, key: Key) {
+        self.0.key_press(key);
+        self.0.run();
+    }
+
+    /// Replaces the text of the field that has the focus.
+    fn write(&mut self, text: &str) {
+        self.0.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        self.0.event(Event::Text(text.to_owned()));
+        self.0.run();
+    }
+
     fn edits(&self) -> Vec<Edit> {
-        let events = self.events.borrow();
-        let edits = events.iter().filter_map(|event| match event {
-            CanvasEvent::Edit(edit) => Some(edit.clone()),
+        let events = self.0.state().events.iter();
+        let edits = events.filter_map(|event| match event {
+            CanvasEvent::Edit { edit, .. } => Some(edit.clone()),
             _ => None,
         });
         edits.collect()
     }
 
+    fn labels(&self) -> Vec<String> {
+        self.edits().into_iter().map(|edit| edit.label).collect()
+    }
+
+    fn text(&self) -> String {
+        text(&self.0.state().workspace)
+    }
+
     fn selected(&self) -> Vec<ItemId> {
-        let selected = self.harness.state().canvas.selected();
+        let selected = self.0.state().canvas.selected();
         selected.into_iter().cloned().collect()
     }
 }
 
 #[test]
 fn a_canvas_fills_its_space() {
-    let test = Test::new(Mode::Edit);
-    let size = test.harness.get_by_role(Role::Canvas).rect().size();
+    let test = Test::new(TEXT);
+    let size = test.0.get_by_role(Role::Canvas).rect().size();
     assert!(size.x > 550.0 && size.y > 350.0, "{size}");
 }
 
 #[test]
 fn a_drag_gives_one_edit_on_release() {
-    let mut test = Test::new(Mode::Edit);
+    let mut test = Test::new(TEXT);
     let end = test.drag("i", vec2(90.0, 60.0));
     assert!(test.edits().is_empty());
-    test.button(end, false);
-    let edits = test.edits();
-    let labels: Vec<&str> = edits.iter().map(|edit| edit.label.as_str()).collect();
-    assert_eq!(labels, ["Move i"]);
-    assert_eq!(edits[0].commands.len(), 1);
+    test.press(end, false);
+    assert_eq!(test.labels(), ["Move i"]);
+    assert_eq!(test.edits()[0].commands.len(), 1);
 }
 
-/// The items are the same, so the values of the compiler can arrive.
+/// The files are the same, so the values of the compiler can arrive.
 #[test]
 fn an_equal_picture_does_not_disturb_a_drag() {
-    let mut test = Test::new(Mode::Edit);
+    let mut test = Test::new(TEXT);
     let end = test.drag("i", vec2(90.0, 60.0));
-    test.harness.state_mut().picture = picture(TEXT);
-    test.harness.step();
-    test.button(end, false);
+    test.window().set(TEXT);
+    test.0.step();
+    test.press(end, false);
     assert_eq!(test.edits().len(), 1);
 }
 
 #[test]
 fn a_drag_ends_when_the_items_change() {
     for text in [
-        TEXT.replace("at 200 0;", "at 210 0;"),
+        TEXT.replace("at 200 0\n", "at 210 0\n"),
         TEXT.replace("block i", "block k"),
         TEXT.replace("One", "Other"),
     ] {
-        let mut test = Test::new(Mode::Edit);
+        let mut test = Test::new(TEXT);
         let end = test.drag("i", vec2(90.0, 60.0));
-        test.harness.state_mut().picture = picture(&text);
+        test.window().set(&text);
         test.pointer(end + vec2(10.0, 0.0));
         test.pointer(end + vec2(50.0, 0.0));
-        test.button(end, false);
-        test.harness.run();
+        test.press(end, false);
+        test.0.run();
         assert!(test.edits().is_empty(), "{text}");
         // The next drag works.
         let end = test.drag("j", vec2(0.0, 60.0));
-        test.button(end, false);
+        test.press(end, false);
         assert_eq!(test.edits().len(), 1, "{text}");
     }
+}
+
+#[test]
+fn a_wire_connects_the_ports_that_fit() {
+    let text = WIRES.replace(" {\n        via 150 100\n        via 170 100\n    }", "");
+    let text = text.replace("    input t from=\"t.t\"\n", "");
+    let mut test = Test::new(&text);
+    let from = |test: &Test, name: &str| test.center("w: t") - test.center(name);
+    let offset = from(&test, "e: high");
+    let end = test.drag("e: high", offset);
+    test.press(end, false);
+    // A truth value is no time.
+    assert!(test.edits().is_empty() && test.text().ends_with(&text));
+    let offset = from(&test, "t: t");
+    let end = test.drag("t: t", offset);
+    test.press(end, false);
+    assert_eq!(test.labels(), ["Connect t.t to w.t"]);
+    assert!(test.text().contains("input t from=\"t.t\""));
+}
+
+#[test]
+fn a_drag_of_a_wire_ends_when_the_files_change() {
+    let mut test = Test::new(WIRES);
+    let offset = test.center("w: t") - test.center("t: t");
+    let end = test.drag("t: t", offset);
+    let other = WIRES.replace("count=3", "count=4");
+    test.window().set(&other);
+    test.pointer(end + vec2(1.0, 0.0));
+    test.press(end, false);
+    test.0.run();
+    assert!(test.edits().is_empty() && test.text().ends_with(&other));
 }
 
 /// The index of a note names another one after a removal.
 #[test]
 fn the_selection_follows_the_text_of_a_note() {
-    let mut test = Test::new(Mode::Edit);
-    let click = |test: &mut Test, name: &str| {
-        let position = test.center(name);
-        test.pointer(position);
-        test.button(position, true);
-        test.button(position, false);
-    };
-    click(&mut test, "One");
+    let mut test = Test::new(TEXT);
+    test.click(test.center("One"));
     assert_eq!(test.selected(), [ItemId::Note(0)]);
-    let text = TEXT.replace("note \"One\" { at 0 100; }\n", "");
-    test.harness.state_mut().picture = picture(&text);
-    test.harness.run();
+    let text = TEXT.replace("note \"One\" {\n    at 0 100\n}\n", "");
+    test.window().set(&text);
+    test.0.run();
     assert!(test.selected().is_empty());
-    click(&mut test, "j");
-    test.harness.state_mut().picture = picture(TEXT);
-    test.harness.run();
+    test.click(test.center("j"));
+    test.window().set(TEXT);
+    test.0.run();
     assert_eq!(test.selected(), [ItemId::Block("j".into())]);
 }
 
 #[test]
-fn a_read_only_graph_refuses_a_move_and_opens_instances() {
-    let mut test = Test::new(Mode::ReadOnly);
-    let end = test.drag("i", vec2(90.0, 60.0));
-    test.button(end, false);
-    assert_eq!(*test.events.borrow(), [CanvasEvent::Refused]);
-    test.harness.run();
-    let position = test.center("j");
-    test.pointer(position);
-    for pressed in [true, false, true, false] {
-        test.button(position, pressed);
+fn a_menu_offers_what_its_target_can_do() {
+    let mut test = Test::new(WIRES);
+    let empty = test.center("e") - vec2(150.0, 0.0);
+    let wire = {
+        let (a, b) = (test.center("t"), test.center("w"));
+        // The bends are 85 units below the ports, at the scale of the view.
+        let scale = (b.x - a.x) / 200.0;
+        let port = test.center("w: t");
+        port + vec2(-40.0, 0.0) * scale + vec2(0.0, 100.0 * scale - (port.y - (a.y - 25.0 * scale)))
+    };
+    let of_block = ["Rename", "Default size", "Rotate", "Flip", "Delete e"];
+    let sides = ["left", "right", "top", "bottom"].map(|side| format!("Port on side {side}"));
+    let mut of_port = sides.to_vec();
+    of_port.push("Disconnect w.t".to_owned());
+    for (position, mut expected) in [
+        (
+            empty,
+            vec!["Add block from catalog".to_owned(), "Fit graph".to_owned()],
+        ),
+        (test.center("e"), of_block.map(str::to_owned).to_vec()),
+        (test.center("w: t"), of_port),
+        (
+            wire,
+            vec![
+                "Route automatically".to_owned(),
+                "Disconnect w.t".to_owned(),
+            ],
+        ),
+    ] {
+        let mut entries = test.menu(position);
+        entries.sort();
+        expected.sort();
+        assert_eq!(entries, expected);
+        test.key(Key::Escape);
+        assert!(!test.has(&expected[0]));
     }
-    let last = test.events.borrow().last().cloned();
-    assert_eq!(last, Some(CanvasEvent::Open("j".to_owned())));
+}
+
+#[test]
+fn an_entry_of_a_menu_changes_its_target() {
+    let mut test = Test::new(WIRES);
+    test.menu(test.center("e"));
+    test.choose("Default size");
+    assert!(!test.text().contains("size "));
+    test.menu(test.center("w: t"));
+    test.choose("Port on side top");
+    assert!(test.text().contains("from=\"t.t\" side=top"));
+    test.menu(test.center("w"));
+    test.choose("Delete w");
+    assert!(!test.text().contains("block w"));
+    assert_eq!(test.labels(), ["Resize e", "Move port w.t", "Delete w"]);
+}
+
+#[test]
+fn an_entry_of_an_outdated_menu_changes_nothing() {
+    let mut test = Test::new(TEXT);
+    test.menu(test.center("One"));
+    let other = TEXT.replace("note \"One\" {\n    at 0 100\n}\n", "");
+    test.window().set(&other);
+    test.0.run();
+    test.choose("Delete note");
+    assert!(test.has_part("[conflict error]"));
+    assert!(test.text().ends_with(&other));
+    // The message goes with the next click on the graph.
+    test.click(test.center("j"));
+    assert!(!test.has_part("[conflict error]"));
+}
+
+#[test]
+fn a_field_renames_a_block() {
+    let mut test = Test::new(TEXT);
+    test.click(test.center("i"));
+    test.key(Key::F2);
+    assert!(test.has("Name of i"));
+    // The keys of the graph belong to the field.
+    test.write("first");
+    test.key(Key::Backspace);
+    test.key(Key::Enter);
+    assert!(!test.has("Name of i"));
+    assert!(test.text().contains("block firs graph="));
+    assert_eq!(test.selected(), [ItemId::Block("firs".into())]);
+
+    test.key(Key::F2);
+    test.write("other");
+    test.key(Key::Escape);
+    assert!(!test.has("Name of firs"));
+    assert_eq!(test.labels(), ["Rename i to firs"]);
+}
+
+/// A click beside the field ends it as Enter does.
+#[test]
+fn a_field_edits_a_note() {
+    let mut test = Test::new(TEXT);
+    test.double_click(test.center("Two"));
+    assert!(test.has("Text of note"));
+    test.write("Other");
+    let free = test.0.get_by_role(Role::Canvas).rect().center_bottom() - vec2(0.0, 40.0);
+    test.click(free);
+    assert!(!test.has("Text of note"));
+    assert_eq!(test.labels(), ["Edit note"]);
+    assert!(test.text().contains("note \"Other\"") && test.text().contains("note \"One\""));
+}
+
+#[test]
+fn an_outdated_field_changes_nothing() {
+    let mut test = Test::new(TEXT);
+    test.double_click(test.center("Two"));
+    test.write("Other");
+    let other = TEXT.replace("note \"One\" {\n    at 0 100\n}\n", "");
+    test.window().set(&other);
+    test.0.run();
+    let free = test.0.get_by_role(Role::Canvas).rect().center_bottom() - vec2(0.0, 40.0);
+    test.click(free);
+    assert!(test.has_part("[conflict error]"));
+    assert!(test.text().ends_with(&other));
+}
+
+#[test]
+fn a_refused_name_shows_the_reason() {
+    let mut test = Test::new(TEXT);
+    for (name, reason) in [("1 x", "[edit error]: Invalid name"), ("j", "error]:")] {
+        test.click(test.center("i"));
+        test.key(Key::F2);
+        test.write(name);
+        test.key(Key::Enter);
+        assert!(test.has_part(reason), "{name}");
+        test.choose(DISMISS);
+        assert!(!test.has_part(reason), "{name}");
+    }
+    assert!(test.text().ends_with(TEXT));
+    // The next edit takes the message away.
+    test.click(test.center("i"));
+    test.key(Key::F2);
+    test.write("j");
+    test.key(Key::Enter);
+    assert!(test.has_part("error]:"));
+    test.key(Key::R);
+    assert_eq!(test.labels().last().map(String::as_str), Some("Rotate i"));
+    assert!(!test.has_part("error]:"));
+}
+
+#[test]
+fn a_read_only_graph_refuses_changes_and_opens_instances() {
+    let mut test = Test::with_mode(TEXT, Mode::ReadOnly);
+    let end = test.drag("i", vec2(90.0, 60.0));
+    test.press(end, false);
+    test.key(Key::Delete);
+    test.key(Key::R);
+    test.key(Key::F2);
+    for entry in ["Rename", "Flip", "Delete i"] {
+        test.menu(test.center("i"));
+        test.choose(entry);
+    }
+    let events = std::mem::take(&mut test.window().events);
+    assert_eq!(events.len(), 7);
+    let is_refused = |event| matches!(event, CanvasEvent::Refused { .. });
+    assert!(events.into_iter().all(is_refused));
+    assert!(!test.has("Name of i") && test.text().ends_with(TEXT));
+
+    test.double_click(test.center("j"));
+    test.menu(test.center("i"));
+    test.choose("Open graph");
+    let opened = ["j", "i"].map(|name| CanvasEvent::Open(name.to_owned()));
+    assert_eq!(test.window().events, opened);
 }
 
 /// The stripes have the colours of `nf-layout` for the background.
@@ -239,10 +525,10 @@ fn stripes_follow_the_theme() {
         (Theme::Light, [[0x1f, 0x5f, 0xa8], [0xd9, 0x6c, 0x06]]),
         (Theme::Dark, [[0x6c, 0xb0, 0xf5], [0xff, 0x9f, 0x45]]),
     ] {
-        let mut test = Test::new(Mode::Edit);
-        test.harness.ctx.set_theme(theme);
-        test.harness.run();
-        let shapes = &test.harness.output().shapes;
+        let mut test = Test::new(TEXT);
+        test.0.ctx.set_theme(theme);
+        test.0.run();
+        let shapes = &test.0.output().shapes;
         let marks = colours.map(|[red, green, blue]| {
             let colour = Color32::from_rgb(red, green, blue);
             let has_colour = |shape: &Shape| matches!(shape, Shape::Rect(r) if r.fill == colour);
@@ -260,10 +546,10 @@ fn stripes_follow_the_theme() {
 
 #[test]
 fn the_legend_names_the_schedules() {
-    let test = Test::new(Mode::Edit);
-    let canvas = test.harness.get_by_role(Role::Canvas).rect();
+    let test = Test::new(TEXT);
+    let canvas = test.0.get_by_role(Role::Canvas).rect();
     for name in ["a", "b"] {
-        let entry = test.harness.get_by_label(name).rect();
+        let entry = test.0.get_by_label(name).rect();
         assert!(canvas.shrink(10.0).contains_rect(entry), "{entry}");
     }
 }

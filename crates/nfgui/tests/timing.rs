@@ -23,7 +23,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::vec2;
+use eframe::egui::{Key, Modifiers, vec2};
 use support::{Editor, Place, TOP, common::large};
 
 const FRAMES: usize = 300;
@@ -92,4 +92,87 @@ fn frames_with_150_blocks() {
     }
     report("two frames of a drop", released);
     assert!(still < BUDGET, "{still:?}");
+    drag_of_a_wire(&mut editor);
+    edits(&mut editor);
+}
+
+fn drag_of_a_wire(editor: &mut Editor) {
+    // The other end feeds most of the graph, so that many ports are no targets.
+    let start = editor.center("gen0: out");
+    let targets = ["sum6_4: in_1", "sum12_9: in_2", "lp17: in", "lp3: in"];
+    let targets = targets.map(|name| editor.center(name));
+    editor.pointer(start);
+    editor.button(start, true, Default::default());
+    let mut times = Vec::new();
+    for round in 0..50 {
+        let target = targets[round % targets.len()];
+        for step in 1..=4 {
+            let position = target + vec2(4.0 - step as f32, 0.0);
+            editor
+                .harness
+                .event(eframe::egui::Event::PointerMoved(position));
+            times.push(frame(editor));
+        }
+    }
+    let end = targets[2];
+    editor.pointer(end);
+    editor.release(end);
+    assert!(editor.is_enabled("Undo"));
+    editor.undo();
+    let median = report("frame of the drag of a wire", times);
+    assert!(median < 2 * BUDGET, "{median:?}");
+}
+
+/// Measures the frame that applies an edit together with the one that shows it.
+fn edits(editor: &mut Editor) {
+    editor.click("Catalog");
+    let keys = [
+        ("Rotate", Key::R),
+        ("Flip", Key::F),
+        ("Delete", Key::Delete),
+    ];
+    for (name, key) in keys {
+        let mut times = Vec::new();
+        for column in 1..10 {
+            editor.click_at(editor.center(&format!("sum{column}_3")));
+            editor.harness.key_press(key);
+            times.push(frame(editor) + frame(editor));
+            assert!(editor.is_enabled("Undo"), "{name}");
+            editor.undo();
+            editor.settle();
+        }
+        report(name, times);
+    }
+    let mut times = Vec::new();
+    for column in 1..10 {
+        editor.click_at(editor.center(&format!("sum{column}_3")));
+        editor.key(Modifiers::NONE, Key::F2);
+        editor.write("other");
+        editor.harness.key_press(Key::Enter);
+        times.push(frame(editor) + frame(editor));
+        assert!(editor.has("other"));
+        editor.undo();
+        editor.settle();
+    }
+    report("Rename", times);
+    let mut times = Vec::new();
+    for _ in 0..10 {
+        let position = editor.center("Block mul_f");
+        editor.pointer(position);
+        editor.steps(30);
+        for pressed in [true, false, true] {
+            editor.button(position, pressed, Modifiers::NONE);
+        }
+        editor.harness.event(eframe::egui::Event::PointerButton {
+            pos: position,
+            button: eframe::egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        times.push(frame(editor) + frame(editor));
+        assert!(editor.has("mul_f"));
+        editor.undo();
+        editor.settle();
+    }
+    report("Add", times);
 }

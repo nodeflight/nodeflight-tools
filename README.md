@@ -45,7 +45,7 @@ window depend on no GUI crate. The tests need neither a display nor a GPU.
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |
-| `nfgui` | Graphical editor | Opens projects, shows graphs, moves blocks, undo, save, changes by other programs, recovery after a crash; see [nfgui](docs/nfgui.md) |
+| `nfgui` | Graphical editor | Opens projects, shows graphs, edits their wires, blocks, ports and notes, adds blocks from a catalog, undo, save, changes by other programs, recovery after a crash; see [nfgui](docs/nfgui.md) |
 | `nfsim` | Scenario runs and reports | Planned |
 
 ## Libraries
@@ -56,7 +56,7 @@ window depend on no GUI crate. The tests need neither a display nor a GPU.
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients | Without background tasks; a program connects a file watcher by itself |
 | `nf-record` | Reader and writer of [records](docs/formats/README.md), `.nfrec`, and of their CSV tables | Format version 1 |
 | `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |
-| `nf-diagram` | Diagrams of graphs in the window of the GUI | Draws graphs as `nfutil render` does; turns moves into edit commands |
+| `nf-diagram` | Diagrams of graphs in the window of the GUI | Draws graphs as `nfutil render` does; turns the actions of the user into edit commands |
 | `nf-watch` | Signals when files of an open project may have changed on disk, for the GUI | Tested on Linux |
 
 ## Documentation

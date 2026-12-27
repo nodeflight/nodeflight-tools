@@ -230,6 +230,65 @@ impl Editor {
         self.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     }
 
+    /// Applies commands as another part of the program does, while the user is in
+    /// the middle of an action.
+    pub fn apply(&mut self, json: &str) {
+        let commands = nf_app::command::from_json(json).expect("commands are valid");
+        let app = self.harness.state_mut();
+        app.apply("Other", &commands, 0.0).expect("commands apply");
+        self.steps(2);
+    }
+
+    /// Opens the context menu at a place.
+    pub fn menu(&mut self, position: Pos2) {
+        self.pointer(position);
+        for pressed in [true, false] {
+            self.harness.event(Event::PointerButton {
+                pos: position,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            self.harness.step();
+        }
+        self.steps(3);
+    }
+
+    /// Chooses an entry of the context menu at a place.
+    pub fn choose(&mut self, position: Pos2, entry: &str) {
+        self.menu(position);
+        self.press(entry);
+        self.settle();
+    }
+
+    /// Replaces the text of the field that has the focus.
+    pub fn write(&mut self, text: &str) {
+        self.key(Modifiers::COMMAND, Key::A);
+        self.harness.event(Event::Text(text.to_owned()));
+        self.steps(3);
+    }
+
+    pub fn click_at(&mut self, position: Pos2) {
+        self.pointer(position);
+        self.button(position, true, Modifiers::NONE);
+        self.button(position, false, Modifiers::NONE);
+        self.settle();
+    }
+
+    /// Presses the button at a place and moves the pointer in steps.
+    pub fn grab_at(&mut self, start: Pos2, end: Pos2) {
+        self.pointer(start);
+        self.button(start, true, Modifiers::NONE);
+        for part in [0.3, 0.6, 1.0] {
+            self.pointer(start + (end - start) * part);
+        }
+    }
+
+    pub fn drag_at(&mut self, start: Pos2, end: Pos2) {
+        self.grab_at(start, end);
+        self.release(end);
+    }
+
     /// Returns the centre of a block, a note or a port.
     pub fn center(&self, name: &str) -> Pos2 {
         self.harness.get_by_label(name).rect().center()
@@ -274,7 +333,13 @@ impl Editor {
 
     pub fn double_click(&mut self, name: &str) {
         let position = self.center(name);
+        self.double_click_at(position);
+    }
+
+    pub fn double_click_at(&mut self, position: Pos2) {
         self.pointer(position);
+        // An earlier click would make three.
+        self.steps(30);
         for pressed in [true, false, true, false] {
             self.button(position, pressed, Modifiers::NONE);
         }
