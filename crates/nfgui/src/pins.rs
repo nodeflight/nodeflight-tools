@@ -558,6 +558,12 @@ fn row(ui: &mut Ui, name: &str, texts: [&str; 3], space: f32, style: Style) -> R
         color
     };
     let [title, user, below] = texts;
+    // The color of the selection takes the place of the one of an error.
+    let title = if style.is_error {
+        format!("{} {title}", icon::WARNING_CIRCLE)
+    } else {
+        title.to_owned()
+    };
     let width = rect.width() - 2.0 * MARGIN - space;
     let galley = |text: RichText, limit: f32| {
         let text = WidgetText::from(text);

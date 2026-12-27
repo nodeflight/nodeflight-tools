@@ -18,8 +18,9 @@
 
 mod support;
 
-use eframe::egui::{Event, Key, Modifiers, Popup, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, Popup, Rect, Shape, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_phosphor::regular as icon;
 use support::common::projects;
 use support::{Editor, Files, Place, changes};
 
@@ -353,6 +354,12 @@ fn a_conflict_is_in_the_panel_until_it_is_repaired() {
     assert!(editor.has_part("Duplicate instance tim3_ch3, also in pwm1"));
     editor.press("pin_b00, pwm1 pin, servo_1");
     editor.settle();
+    // The mark stays under the color of the selection.
+    let marked = format!("{} pin_b00", icon::WARNING_CIRCLE);
+    let lines = editor.harness.output().shapes.iter();
+    let lines = lines
+        .filter(|line| matches!(&line.shape, Shape::Text(text) if text.galley.text() == marked));
+    assert_eq!(lines.count(), 2);
     choose(&mut editor, "Instance of pwm_out", "tim3_ch4");
     assert!(!editor.has_part("is used by") && !editor.has_part("Duplicate instance"));
 }
