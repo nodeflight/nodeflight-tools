@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use nf_app::command::Command;
 use nf_app::{
-    Analysis, Basis, CutWires, Dependency, Error, GraphOwner, Origin, Recovery, RestoredWires,
-    Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+    Analysis, Basis, BatchError, CutWires, Dependency, Error, GraphOwner, Origin, Recovery,
+    RestoredWires, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::diagnostic::Diagnostic;
@@ -300,7 +300,7 @@ impl Document {
         let basis = Basis::Complete(&edit.revisions);
         self.workspace
             .apply_from(Origin::User, &edit.label, &edit.commands, basis)
-            .map_err(|error| error.error)?;
+            .map_err(BatchError::into_error)?;
         self.changed(now);
         Ok(())
     }
@@ -314,7 +314,7 @@ impl Document {
     pub fn apply(&mut self, label: &str, commands: &[Command], now: f64) -> Result<(), Error> {
         self.workspace
             .apply(Origin::User, label, commands)
-            .map_err(|error| error.error)?;
+            .map_err(BatchError::into_error)?;
         self.changed(now);
         Ok(())
     }

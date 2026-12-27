@@ -203,7 +203,10 @@ fn a_changed_value_refuses_the_batch() {
     support::apply(&mut workspace, Origin::User, other).expect("param exists");
     let basis = Basis::Complete(&unbinding.revisions);
     let error = workspace.apply_from(Origin::User, "Unbind", &unbinding.commands, basis);
-    let error = error.expect_err("value has changed").error.to_string();
+    let error = error
+        .expect_err("value has changed")
+        .into_error()
+        .to_string();
     assert!(
         error.starts_with("[conflict error]: Changed file a.nfvars"),
         "{error}"

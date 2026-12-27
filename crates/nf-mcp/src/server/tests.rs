@@ -135,6 +135,23 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
     assert_eq!(window.workspace().unsaved().count(), 0);
 }
 
+/// A client has no way to confirm, also not for a user who has allowed every edit.
+#[test]
+fn a_block_of_a_module_with_a_warning_is_refused() {
+    let window = Window::new(&files());
+    let server = Server::new(window.clone());
+    let graph = json(server.get_graph(Parameters::new(json!({}))));
+    let add = json!({
+        "label": "Add",
+        "commands": [{"op": "add_block", "in": GRAPH, "name": "n", "module": "arming_always", "at": [0, 0]}],
+        "revision": graph["revision"],
+    });
+    let error = "[confirmation error]: Unconfirmed arming_always in block n of system.nfgraph, confirm in editor";
+    let result = server.apply_commands(Parameters::new(add));
+    assert_eq!(text(result), Err(error.to_owned()));
+    assert_eq!(window.workspace().undo_steps().count(), 0);
+}
+
 /// The identifier of a step of the user is not known to a client, and does not
 /// help one that has it.
 #[test]

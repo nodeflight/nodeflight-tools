@@ -484,7 +484,10 @@ fn a_copy_of_a_library_graph_names_the_library() {
             .paste(file.path, &copy, OFFSET)
             .expect("parts are known");
         let error = workspace.apply(Origin::User, "Paste", &own.commands);
-        let error = error.expect_err("file of a library").error.to_string();
+        let error = error
+            .expect_err("file of a library")
+            .into_error()
+            .to_string();
         assert!(error.starts_with("[edit error]: Cannot change "), "{error}");
     }
     assert!(found > 0);
@@ -608,7 +611,7 @@ fn a_paste_from_an_outdated_state_is_refused() {
     let before = texts(&workspace);
     let basis = Basis::Complete(&pasted.revisions);
     let error = workspace.apply_from(Origin::User, "Paste", &pasted.commands, basis);
-    let error = error.expect_err("graph has changed").error;
+    let error = error.expect_err("graph has changed").into_error();
     assert_eq!(error.code(), "conflict error");
     assert_eq!(texts(&workspace), before);
 }

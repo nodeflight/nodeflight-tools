@@ -18,8 +18,8 @@
 
 mod support;
 
-use nf_app::Origin;
 use nf_app::command::{Command, Setting};
+use nf_app::{BatchError, Origin};
 use nf_core::model::{Graph, Orientation, Point, Side, Size, Source};
 use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
 
@@ -879,7 +879,7 @@ fn wires_can_come_before_their_source() {
         error.to_string(),
         "[edit error]: Unknown source never.out, command 1"
     );
-    assert_eq!(error.command, Some(1));
+    assert!(matches!(error, BatchError::Command { index: 1, .. }));
     assert_eq!(texts(&w), before);
     // A later rename in the batch keeps the wire.
     let batch = commands(

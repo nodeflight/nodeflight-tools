@@ -21,6 +21,9 @@ A batch is a JSON array of commands:
   commands names the index of the one at fault, counted from 0.
 - The commands apply in their order. Wires and params are checked at the end of
   the batch, so a wire can come before the block that it starts at.
+- A batch that adds a block of a module with a
+  [`warning`](formats/descriptions.md#class-and-warning) is refused; see
+  [Confirmation](#confirmation).
 - A batch is one step of the undo history. A batch without effect is no step.
 
 ## Revisions
@@ -493,6 +496,21 @@ lies below the directory of the project file.
 - An unsaved change of a file that an AI client may not change keeps it from
   saving.
 
+## Confirmation
+
+A batch that adds a block of a module with a
+[`warning`](formats/descriptions.md#class-and-warning) is refused until the user confirms
+the list of these blocks in the editor. `nfutil edit` and an AI client cannot confirm.
+
+- The project after the batch is compared with the one before. A block counts in the
+  graph of the project that has it, with or without an instance of the graph, and in every
+  block that instantiates a graph with it, at any depth. A graph of a library counts where
+  the project instantiates it.
+- To move, change, wire or remove a present block adds nothing.
+- `rename_block` keeps the identity of a block. `create_subsystem` keeps those of the
+  blocks that it moves. A block that is removed and added again in a batch is an addition.
+- An undo, a redo and changed files that are read again need no confirmation.
+
 ## Errors
 
 A command that does not apply gives `[<code>]: <headline>, command <index>`. In a
@@ -502,6 +520,7 @@ batch of one command, the text ends with the headline.
 | - | - |
 | `[json error]: <reason> at line <line> column <column>` | The JSON text is no batch |
 | `[edit error]: Missing command in batch` | The batch is empty |
+| `[confirmation error]: Unconfirmed <module> in block <path> of <graph>, confirm in editor` | The batch adds blocks of modules with a warning; see [Confirmation](#confirmation). `<path>` is `<instance>/<block>` for one in an instance. With several, `and <n> more` comes before the comma. No command index |
 | `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `stage`, `module`, `note`, `value` or `variables file` |
 | `[conflict error]: Changed file <path>, read it again` | The file has another [revision](#revisions) than the one given. No command index |
 | `[edit error]: Missing revision of <path>` | An AI client; see [Revisions](#revisions) |

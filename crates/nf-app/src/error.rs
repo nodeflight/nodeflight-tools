@@ -20,7 +20,10 @@ use std::fmt;
 
 use nf_core::model::ProjectPath;
 
+use crate::additions::Additions;
+
 pub(crate) const EDIT: &str = "edit error";
+pub(crate) const CONFIRMATION: &str = "confirmation error";
 pub(crate) const COPY: &str = "copy error";
 pub(crate) const CONFLICT: &str = "conflict error";
 pub(crate) const ACCESS: &str = "access error";
@@ -70,38 +73,48 @@ impl std::error::Error for Error {}
 /// Reason why a batch does not apply. `Display` adds the index of the command to the
 /// error: `[edit error]: Unknown block a in b.nfgraph, command 2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BatchError {
-    /// Index of the command at fault, counted from 0; `None` when the batch
-    /// as a whole does not apply, and in a batch of one command.
-    pub command: Option<usize>,
-    pub error: Error,
+pub enum BatchError {
+    /// The command with this index, counted from 0, is at fault.
+    Command { index: usize, error: Error },
+    /// The batch as a whole does not apply, or its only command.
+    Batch(Error),
+    /// The batch adds blocks of modules with a warning, and the user has not confirmed
+    /// this list.
+    Unconfirmed(Additions),
 }
 
 impl BatchError {
     /// Builds the error of the command `index` in a batch of `count` commands.
     pub(crate) fn at(index: usize, count: usize, error: Error) -> Self {
-        Self {
-            command: (count > 1).then_some(index),
-            error,
+        if count > 1 {
+            Self::Command { index, error }
+        } else {
+            Self::Batch(error)
+        }
+    }
+
+    /// Returns the error without the index of the command, for an edit that is one
+    /// change to the user.
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Command { error, .. } | Self::Batch(error) => error,
+            Self::Unconfirmed(additions) => Error::new(CONFIRMATION, additions.to_string()),
         }
     }
 }
 
 impl From<Error> for BatchError {
     fn from(error: Error) -> Self {
-        Self {
-            command: None,
-            error,
-        }
+        Self::Batch(error)
     }
 }
 
 impl fmt::Display for BatchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.fmt(f)?;
-        match self.command {
-            Some(index) => write!(f, ", command {index}"),
-            None => Ok(()),
+        match self {
+            Self::Command { index, error } => write!(f, "{error}, command {index}"),
+            Self::Batch(error) => error.fmt(f),
+            Self::Unconfirmed(additions) => write!(f, "[{CONFIRMATION}]: {additions}"),
         }
     }
 }

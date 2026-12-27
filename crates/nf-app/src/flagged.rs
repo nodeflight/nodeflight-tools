@@ -26,6 +26,8 @@ use crate::snapshot::Snapshot;
 /// Block of a module with a warning or a class.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlaggedBlock<'a> {
+    /// Project path of the graph file that has the block.
+    pub graph: &'a str,
     /// Has the class and the warning, of which at least one is given.
     pub module: &'a Module,
     /// Names of the instances from the graph down, then the name of the block.
@@ -63,6 +65,7 @@ impl Snapshot {
                         let module = modules.get(&name.value);
                         let is_flagged = |m: &&Module| m.class.is_some() || m.warning.is_some();
                         found.extend(module.filter(is_flagged).map(|module| FlaggedBlock {
+                            graph: path,
                             module,
                             path: own(),
                         }));

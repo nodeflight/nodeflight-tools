@@ -167,6 +167,21 @@ fn a_refused_batch_writes_nothing() {
 }
 
 #[test]
+fn a_block_of_a_module_with_a_warning_is_refused() {
+    let root = project("edit-warning", "bench");
+    let module = "nodeflight-modules version=2\nmodule notice { doc \"Test.\"; warning \"Needs a fan.\"; }\n";
+    fs::write(root.join("catalog/modules/notice.nfmod"), module).expect("file is writable");
+    let old = tree(&root);
+    let batch = r#"[{"op": "add_block", "in": "system.nfgraph", "name": "n", "module": "notice", "at": [0, 0]}]"#;
+    let error = "[confirmation error]: Unconfirmed notice in block n of system.nfgraph, confirm in editor\n";
+    for options in [&[][..], &["--dry-run"]] {
+        let expected = (Some(1), String::new(), error.to_owned());
+        assert_eq!(apply(&root, options, batch), expected);
+    }
+    assert_eq!(tree(&root), old);
+}
+
+#[test]
 fn a_batch_from_an_outdated_view_writes_nothing() {
     let root = project("edit-revision", "bench");
     let answer = run(&["query", text(&root.join("bench.nfproj")), "params"], "").1;

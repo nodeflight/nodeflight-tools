@@ -451,7 +451,10 @@ fn a_changed_variables_file_refuses_the_paste() {
     let before = texts(&workspace);
     let basis = Basis::Complete(&pasted.revisions);
     let error = workspace.apply_from(Origin::User, "Paste", &pasted.commands, basis);
-    let error = error.expect_err("file has changed").error.to_string();
+    let error = error
+        .expect_err("file has changed")
+        .into_error()
+        .to_string();
     let expected = "[conflict error]: Changed file variables.nfvars";
     assert!(error.starts_with(expected), "{error}");
     assert_eq!(texts(&workspace), before);
@@ -481,7 +484,7 @@ fn a_locked_variables_file_refuses_the_whole_paste() {
     let commands = pasted.expect("parts are known").commands;
     let before = texts(&workspace);
     let error = workspace.apply(Origin::Ai, "Paste", &commands);
-    let error = error.expect_err("file is locked").error.to_string();
+    let error = error.expect_err("file is locked").into_error().to_string();
     assert!(error.contains("b.nfvars"), "{error}");
     assert_eq!(texts(&workspace), before);
 }

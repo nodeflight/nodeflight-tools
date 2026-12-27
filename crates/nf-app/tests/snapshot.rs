@@ -21,7 +21,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use nf_app::command::{Command, NewBlockKind};
-use nf_app::{Basis, GraphOwner, Origin, Revisions, Snapshot};
+use nf_app::{Basis, BatchError, GraphOwner, Origin, Revisions, Snapshot};
 use nf_core::model::{ArgumentValue, Name, ParamValue, Point};
 use nf_layout::{Interface, Shape};
 use support::{Memory, commands, flat, levels, nested, projects};
@@ -62,7 +62,11 @@ fn a_new_block_of_every_part_is_valid() {
                 let added = block.name.clone();
                 let batch = [Command::AddBlock(block)];
                 let basis = Basis::Complete(&revisions);
-                let applied = workspace.apply_from(Origin::User, "Add", &batch, basis);
+                let mut applied = workspace.apply_from(Origin::User, "Add", &batch, basis);
+                if let Err(BatchError::Unconfirmed(additions)) = applied {
+                    let agreed = additions.confirm();
+                    applied = workspace.apply_confirmed("Add", &batch, basis, &agreed);
+                }
                 applied.unwrap_or_else(|error| panic!("{label}: {error}"));
                 let changed = snapshot(&workspace);
                 let (_, graph) = changed.graph(&path).expect("graph exists");

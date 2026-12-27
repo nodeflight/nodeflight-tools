@@ -26,12 +26,13 @@ use nf_core::diagnostic::{Diagnostic, Severity};
 use nf_core::model::{Access, LoadedProject, Name, Project, ProjectPath, SourceFile};
 use nf_core::netlist::{Files, ReadError};
 
+use crate::additions::{Addition, Additions, Confirmation, additions};
 use crate::change::{Change, Direction};
 use crate::command::Command;
 use crate::edit::{self, own_files};
 use crate::error::{BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
 use crate::external::{Content, Dependency, Reads, Recorder, StorageChanges, known_names};
-use crate::policy::{Origin, Policy};
+use crate::policy::{Origin, Policy, hidden};
 use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revisions, StepId};
 use crate::snapshot::{Snapshot, Version};
@@ -98,6 +99,29 @@ pub(crate) enum Cause {
     Commands { names: BTreeSet<Name> },
     /// Contents of the storage or of a recovery, which can replace any item.
     Texts,
+}
+
+/// Who applies a batch.
+enum Author<'a> {
+    Unconfirmed(Origin),
+    /// The user, who agrees to additions.
+    Confirmed(&'a Confirmation),
+}
+
+impl Author<'_> {
+    fn origin(&self) -> Origin {
+        match self {
+            Self::Unconfirmed(origin) => *origin,
+            Self::Confirmed(_) => Origin::User,
+        }
+    }
+
+    fn has_confirmed(&self, additions: &Additions) -> bool {
+        match self {
+            Self::Unconfirmed(_) => false,
+            Self::Confirmed(confirmation) => confirmation.covers(additions),
+        }
+    }
 }
 
 impl Cause {
@@ -396,7 +420,8 @@ impl<S: Storage> Workspace<S> {
     }
 
     /// Applies commands as [`apply`](Self::apply) does, when the files of
-    /// `basis` are those that its maker has read.
+    /// `basis` are those that its maker has read. Refuses a batch that adds a block of a
+    /// module with a warning.
     pub fn apply_from(
         &mut self,
         origin: Origin,
@@ -404,6 +429,30 @@ impl<S: Storage> Workspace<S> {
         commands: &[Command],
         basis: Basis<'_>,
     ) -> Result<Applied, BatchError> {
+        self.apply_as(Author::Unconfirmed(origin), label, commands, basis)
+    }
+
+    /// Applies commands of the user as [`apply_from`](Self::apply_from) does. The batch may
+    /// add the blocks that the user has confirmed. When it adds others, or some of them
+    /// only, it is refused with the present list.
+    pub fn apply_confirmed(
+        &mut self,
+        label: &str,
+        commands: &[Command],
+        basis: Basis<'_>,
+        confirmation: &Confirmation,
+    ) -> Result<Applied, BatchError> {
+        self.apply_as(Author::Confirmed(confirmation), label, commands, basis)
+    }
+
+    fn apply_as(
+        &mut self,
+        author: Author<'_>,
+        label: &str,
+        commands: &[Command],
+        basis: Basis<'_>,
+    ) -> Result<Applied, BatchError> {
+        let origin = author.origin();
         let policy = self.policy(origin);
         policy.check_open()?;
         let project = match &self.state {
@@ -413,6 +462,19 @@ impl<S: Storage> Workspace<S> {
         self.view(origin).check_revisions(basis.revisions())?;
         let present = Overlay::new(&self.storage, &self.files, Some(project));
         let result = edit::apply(project, &policy, &self.storage, &present, commands, basis)?;
+        let after = Arc::new(result.project);
+        let [old, new] = [project, &after].map(|p| Snapshot::new(self.version, p.clone()));
+        if let Some(additions) = additions(&old, &new, commands)
+            && !author.has_confirmed(&additions)
+        {
+            let view = self.view(origin);
+            let is_visible = |found: &Addition| view.is_visible_below(&after, &found.graph);
+            return Err(if additions.iter().all(is_visible) {
+                BatchError::Unconfirmed(additions)
+            } else {
+                hidden().into()
+            });
+        }
         let reads = present.into_reads();
         let texts = result
             .texts
@@ -427,7 +489,7 @@ impl<S: Storage> Workspace<S> {
             self.set_present(texts);
             self.foreign.extend(reads);
             self.version.advance();
-            self.state = State::Loaded(Arc::new(result.project));
+            self.state = State::Loaded(after);
             self.push(label, origin, Cause::of(commands), change);
         }
         Ok(applied)

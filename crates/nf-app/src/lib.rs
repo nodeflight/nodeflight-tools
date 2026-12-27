@@ -75,6 +75,13 @@
 //! [`Snapshot::flagged_blocks`] lists the blocks in a graph, at any depth, whose modules
 //! have a warning or a class.
 //!
+//! # Confirmations
+//!
+//! A batch that adds a block of a module with a warning is refused with
+//! [`BatchError::Unconfirmed`], which has the [`Additions`]. Once the user agrees to
+//! them, [`Workspace::apply_confirmed`] applies the batch, unless it adds others by then.
+//! It takes no [`Origin`], since only the user can agree.
+//!
 //! # Copies
 //!
 //! [`Snapshot::copy`] gives blocks and notes of a graph as a [`GraphCopy`], whose text
@@ -99,6 +106,7 @@
 //! are those of the project before the batch. The `ai` node does not change in
 //! an AI batch. [`Workspace::view`] gives the reads.
 
+mod additions;
 mod change;
 pub mod command;
 mod copy;
@@ -119,6 +127,7 @@ mod unbind;
 mod view;
 mod workspace;
 
+pub use additions::{Addition, Additions, Confirmation};
 pub use copy::{
     Copying, CutWires, GraphCopy, KeptValue, LeftReason, LeftWire, Paste, PastedParam,
     RestoredWires, UnsetReason, UnsetValue,

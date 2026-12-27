@@ -108,7 +108,9 @@ it changes. An open menu, an open field for a name and a drag from the catalog b
 to the graph as it was when they began.
 
 A message at the place of the action gives the reason when an edit is refused. The
-graphs of libraries are read-only and refuse every change.
+graphs of libraries are read-only and refuse every change. A block of a module with a
+[`warning`](formats/descriptions.md#class-and-warning) is refused as well; see
+[Confirmation](commands.md#confirmation).
 
 ### Wires
 
