@@ -55,7 +55,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> cargo test --offline 
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project, within the access of the `ai` node; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port; see [nfdevice](docs/nfdevice.md) |
 | `nfgui` | Graphical editor | Opens projects, shows graphs, edits their wires, blocks, ports, notes, schedules, params and arguments, adds blocks from a catalog, copies and aligns items, makes subsystems, undo, save, changes by other programs, recovery after a crash; see [nfgui](docs/nfgui.md) |
-| `nfsim` | Runs scenarios with the native firmware, and checks the recorded signals | `run` of one [scenario](docs/formats/nfscen.md) with a report as text and JSON; Linux only; see [nfsim](docs/nfsim.md) |
+| `nfsim` | Runs scenarios with the native firmware, and checks the recorded signals | `run` of one or more [scenarios](docs/formats/nfscen.md), several at the same time, with reports as text and JSON; Linux only; see [nfsim](docs/nfsim.md) |
 
 ## Libraries
 

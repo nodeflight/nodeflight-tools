@@ -1,17 +1,18 @@
 # nfsim
 
-Runs a [scenario](formats/nfscen.md) with the native firmware in simulated time,
-records its signals and checks them against its limits.
+Runs [scenarios](formats/nfscen.md) with the native firmware in simulated time,
+records their signals and checks them against their limits.
 
 ```sh
-nfsim run <scenario.nfscen> --firmware <program> --out <directory> [--time-limit <seconds>]
+nfsim run <scenario.nfscen>... --firmware <program> --out <directory> [--jobs <number>] [--time-limit <seconds>]
 ```
 
 | Option | Effect |
 | - | - |
-| `--firmware <program>` | Native firmware of `nodeflight-fw`, required. It is the program of the build that exported the catalog of the scenario |
+| `--firmware <program>` | Native firmware of `nodeflight-fw`, required. It is the program of the build that exported the catalog of the scenarios |
 | `--out <directory>` | Directory of the [output](#output), required |
-| `--time-limit <seconds>` | Wall-clock time after which the firmware is ended, 60 by default. The report does not depend on it |
+| `--jobs <number>` | [Scenarios](#several-scenarios) that run at the same time. Default: the number of available processors |
+| `--time-limit <seconds>` | Wall-clock time after which the firmware is ended, 60 by default. It counts for each scenario from the start of its firmware. The report does not depend on it |
 | `-h`, `--help` | Prints the help |
 | `-V`, `--version` | Prints the version |
 
@@ -116,6 +117,36 @@ each limit:
 
 Of equal samples, the first one is shown.
 
+## Several scenarios
+
+With more than one scenario, each one runs in a process of the firmware of its
+own, up to `--jobs` at the same time:
+
+```console
+$ nfsim run scenarios/*.nfscen --firmware nodeflight --out result
+...
+summary: 1 passed, 1 failed, 1 error
+  1-loop: passed
+  2-step: failed
+  3-start: error
+```
+
+An error in one scenario does not stop the others. The output of the program and
+its files are in the order of the arguments, and are the same for every number at
+the same time.
+
+Each scenario has a name: the number of the argument, `-`, and the file name
+without `.nfscen`. The numbers have the same count of digits, such as `01-loop` of
+12 scenarios. Equal file names in different directories thus have different names,
+and a scenario can be given twice.
+
+The program ends each firmware process that it started before it ends itself, also
+after an error. A signal that ends the program, such as SIGTERM or SIGKILL, takes
+this away: the firmware processes run on to the end of their simulation, without a
+time limit, and temporary directories `nfsim-*` stay. Ctrl+C in a terminal reaches
+the firmware processes too. In a CI job, `--time-limit` below the limit of the job
+prevents this case.
+
 ## Output
 
 | File | Content |
@@ -126,8 +157,22 @@ Of equal samples, the first one is shown.
 
 The directory of `--out` is missing or empty, and its parent exists. The program
 creates the directory when it is missing. A directory with files is an error, and
-nothing in it changes. A run that ends with exit code 2 writes no file; when
-writing fails, the program removes the files that it wrote.
+nothing in it changes. A scenario with an error has no files; when writing fails,
+the program removes those that it wrote of the scenario.
+
+[Several scenarios](#several-scenarios) have these files in a directory each, and
+a summary beside them:
+
+| File | Content |
+| - | - |
+| `<name>/` | `report.txt`, `report.json` and the records of a scenario without an error |
+| `summary.txt` | Result of each scenario, in the order of the arguments |
+| `summary.json` | The summary as [JSON](#json-of-the-summary) |
+
+The program prints each report below the name of its scenario, then the summary.
+The reason of an error is on stderr only, also below the name, since it can have a
+path of the machine. The summary is there as soon as every scenario has ended,
+whatever the results are.
 
 The files depend on the contents of the scenario, its project, catalog and records
 to play back, and on the firmware. They have no date and no path. The same input
@@ -151,17 +196,58 @@ bit between platforms.
 
 A `value` that is not finite is the text `NaN`, `inf` or `-inf`.
 
+### JSON of the summary
+
+| Key | Value |
+| - | - |
+| `version` | `1` |
+| `result` | `error` if any scenario has an error, else `failed` if a check of any failed, else `passed` |
+| `scenarios` | List in the order of the arguments: `name`, which is the directory, `scenario` with the file name, and `result` (`passed`, `failed` or `error`) |
+
 ## Exit codes
 
 | Exit code | Meaning |
 | - | - |
-| 0 | Every check passed, or the scenario has none |
-| 1 | A check failed |
-| 2 | An error: no statement about the checks |
+| 0 | Every check passed, or there is none |
+| 1 | A check failed, and no scenario has an error |
+| 2 | An error. One scenario: no statement about the checks. Several: the summary has the results of the others |
+
+## CI
+
+A project repository has its scenarios in `scenarios/` and the catalog of the
+native firmware beside the catalog of its board. A job runs all of them and keeps
+the reports, here for GitHub Actions:
+
+```yaml
+jobs:
+  scenarios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      # Provides nfsim, nfutil and the native firmware in tools/
+      - run: ./fetch-tools.sh
+      - run: tools/nfutil check scenarios/*.nfscen
+      - run: tools/nfsim run scenarios/*.nfscen --firmware tools/nodeflight --out result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenarios
+          path: result
+          if-no-files-found: ignore
+```
+
+`fetch-tools.sh` stands for the way in which the repository gets its programs. The
+native firmware is the one that exported the catalog of the scenarios: another
+build is an `[identity error]`, so the two change in the same commit. Exit code 1
+or 2 fails the job, and `if: always()` keeps the reports of a failed one.
 
 ## Errors
 
-Errors go to stderr. Those of the scenario and the project have the
+Errors go to stderr, with several scenarios below the name of the scenario. Those
+of the scenario and the project have the
 [common form](formats/common.md#diagnostics), with paths relative to the
 directory of the scenario.
 
@@ -193,6 +279,6 @@ directory of the scenario.
   then derives the inputs of the module from the wires, in the order of their
   names. Where a loop has several places for its feedback delay at the same
   distance, the order in the description of the module decides on the device.
-- A record is held in memory.
+- A record is held in memory, for each scenario that runs at the same time.
 - `variables` files apply by name, also when `test` names another graph than the
   top graph.
