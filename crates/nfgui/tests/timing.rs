@@ -63,6 +63,40 @@ fn frames_with_150_blocks() {
     let times = (0..FRAMES).map(|_| frame(&mut editor)).collect();
     let still = report("frame without a change", times);
 
+    // The graph shows its lists, with the fields of a param and of a schedule.
+    editor.push("Add param");
+    editor.push("Schedule fast");
+    assert!(editor.has("Default of param param") && editor.has("Priority of schedule fast"));
+    let times = (0..FRAMES).map(|_| frame(&mut editor)).collect();
+    let graph = report("frame with the fields of the graph", times);
+    editor.select("sum3_3");
+    assert_eq!(editor.value("Name"), "sum3_3");
+    let times = (0..FRAMES).map(|_| frame(&mut editor)).collect();
+    let block = report("frame with the fields of a block", times);
+    let mut typed = Vec::new();
+    editor.type_into("Name", "a");
+    for _ in 0..50 {
+        editor
+            .harness
+            .event(eframe::egui::Event::Text("b".to_owned()));
+        typed.push(frame(&mut editor));
+    }
+    let typed = report("frame of a key in a field", typed);
+    editor.key(Modifiers::NONE, Key::Escape);
+    let mut entries = Vec::new();
+    for round in 0..10 {
+        editor.type_into("Description", &format!("Text {round}"));
+        editor.harness.key_press(Key::Tab);
+        entries.push(frame(&mut editor) + frame(&mut editor));
+        editor.settle();
+    }
+    report("two frames of the end of an entry", entries);
+    for _ in 0..11 {
+        editor.press("Undo");
+        editor.settle();
+    }
+    assert!(!editor.is_enabled("Undo"));
+
     let start = editor.grab("gen0", vec2(-20.0, 0.0));
     let mut dragged = Vec::new();
     let mut released = Vec::new();
@@ -91,7 +125,9 @@ fn frames_with_150_blocks() {
         editor.settle();
     }
     report("two frames of a drop", released);
-    assert!(still < BUDGET, "{still:?}");
+    for time in [still, graph, block, typed] {
+        assert!(time < BUDGET, "{time:?}");
+    }
     drag_of_a_wire(&mut editor);
     edits(&mut editor);
 }

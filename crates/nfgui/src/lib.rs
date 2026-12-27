@@ -33,6 +33,7 @@ mod dialogs;
 mod dock;
 mod document;
 mod host;
+mod inspector;
 mod kept;
 mod panels;
 mod tabs;

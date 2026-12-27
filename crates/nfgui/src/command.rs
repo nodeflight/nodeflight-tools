@@ -103,7 +103,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Open,
         Self::Save,
         Self::Undo,
@@ -112,6 +112,7 @@ impl Action {
         Self::Fit,
         Self::Panel(PanelKind::Project),
         Self::Panel(PanelKind::Catalog),
+        Self::Panel(PanelKind::Inspector),
         Self::Panel(PanelKind::Problems),
     ];
 
@@ -125,6 +126,7 @@ impl Action {
             Self::Fit => "Fit graph",
             Self::Panel(PanelKind::Project) => "Panel Project",
             Self::Panel(PanelKind::Catalog) => "Panel Catalog",
+            Self::Panel(PanelKind::Inspector) => "Panel Inspector",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
         }
     }
@@ -139,6 +141,7 @@ impl Action {
             Self::Fit => icon::CORNERS_OUT,
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
             Self::Panel(PanelKind::Catalog) => icon::BOOKS,
+            Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
         }
     }

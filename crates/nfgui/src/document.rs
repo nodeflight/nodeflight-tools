@@ -26,6 +26,7 @@ use nf_app::{
     Analysis, Basis, BatchError, Dependency, Error, GraphOwner, Origin, Recovery, Snapshot, StepId,
     Storage, StorageChanges, Version, Workspace,
 };
+use nf_core::compile::Computed;
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::FileKind;
 use nf_diagram::{Edit, Mode, Picture};
@@ -228,6 +229,12 @@ impl Document {
     pub fn redo_step(&self) -> Option<(StepId, &str)> {
         let step = self.workspace.redo_steps().next()?;
         Some((step.id(), step.label()))
+    }
+
+    /// Returns the values of the last result of the compiler, which can belong to an
+    /// earlier state.
+    pub fn computed(&self) -> Option<&Computed> {
+        self.analysis.as_ref().map(|analysis| &analysis.computed)
     }
 
     /// Returns the findings for the present texts, or those of an earlier state

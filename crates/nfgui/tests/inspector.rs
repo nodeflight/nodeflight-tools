@@ -1,0 +1,1177 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Fields of the inspector in the editor without a display.
+
+mod support;
+
+use std::collections::BTreeSet;
+
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, Modifiers, Pos2, vec2};
+use egui_kittest::kittest::Queryable;
+use nf_core::model::SourceFile;
+use support::common::flat;
+use support::common::projects::model_text;
+use support::{Editor, Files, Place, changes};
+
+const TOP: &str = "top.nfgraph";
+const VALUES: &str = "b.nfvars";
+
+const GRAPH: &str = r#"nodeflight-graph version=1
+doc "Graph with every kind of field."
+schedule fast priority=4
+schedule slow priority=2
+param level type=float quantity="1" default=2.0 min=0.0 max=10.0 { doc "Level."; }
+param number type=int quantity="1" default=3
+param state type=bool default=#true
+param rate type=float quantity="angle/time" default=1.0
+block clock module=clock { at 0 0; arg s=fast f=1000.0; }
+block divide module=divide { at 0 100; arg in=fast out=slow f=100; }
+block time module=elapsed { at 0 200; arg s=fast; }
+block scaled module=gain { at 200 200; arg s=fast; input in from="time.t"; input k param=level; }
+block view module=show { at 400 200; arg s=slow; input in from="scaled.out"; }
+block port module=send { at 200 0; arg port=ser; }
+block const module=every { at 200 100; arg count=3; }
+block part graph=part { at 400 0; arg loop=fast; input in from="time.t"; }
+note "Words" { at 400 100; }
+"#;
+
+const PART: &str = r#"nodeflight-graph version=1
+schedule loop
+param gain type=float quantity="1" default=1.5
+param other type=float quantity="1" default=2.5
+inport in quantity="time" { at 0 0; }
+outport out from="keep.out" { at 400 0; }
+block keep module=gain { at 200 0; arg s=loop; input in from="in"; input k param=gain; }
+block run module=elapsed { at 200 100; arg s=loop; }
+"#;
+
+/// Returns the canonical text, so that an edit changes only its lines.
+fn canonical(name: &str, text: &str) -> Vec<u8> {
+    let file = SourceFile {
+        name: name.to_owned(),
+        bytes: text.as_bytes().to_vec(),
+    };
+    model_text(&file).expect("text is valid").into_bytes()
+}
+
+fn files() -> Files {
+    let graph = "graph part \"part.nfgraph\"\ntop \"top.nfgraph\"";
+    let mut files = flat::edited(&[(flat::NAME, "top \"top.nfgraph\"", graph)]);
+    files.insert(TOP.to_owned(), canonical(TOP, GRAPH));
+    files.insert("part.nfgraph".to_owned(), canonical("part.nfgraph", PART));
+    let hardware = "nodeflight-hw version=1
+peripheral pin instance=gpio_a03 pin=pin_a03
+peripheral ser instance=uart2 pin_tx=pin_a02
+";
+    files.insert("flat.nfhw".to_owned(), canonical("flat.nfhw", hardware));
+    files
+}
+
+fn place() -> Place {
+    Place::with(&files())
+}
+
+fn open(place: &Place) -> Editor {
+    place.start(Some(&place.path(flat::NAME)))
+}
+
+/// Runs one action of the user and returns the lines that it changes in a file.
+/// Checks that it is one step whose undo gives the bytes of every file back.
+#[track_caller]
+fn changed_in(path: &str, action: impl FnOnce(&mut Editor)) -> Vec<String> {
+    let place = place();
+    let mut editor = open(&place);
+    let read = |place: &Place| -> Vec<String> {
+        [TOP, "part.nfgraph", "a.nfvars", VALUES]
+            .map(|path| place.read(path))
+            .to_vec()
+    };
+    let (before, all) = (place.read(path), read(&place));
+    action(&mut editor);
+    for code in ["edit", "conflict", "type", "range"] {
+        assert!(!editor.has_part(&format!("[{code} error]")), "{code}");
+    }
+    editor.save();
+    let after = place.read(path);
+    // The keys belong to a text field that has the focus.
+    editor.push("Undo");
+    assert!(!editor.is_enabled("Undo"));
+    editor.save();
+    assert_eq!(read(&place), all);
+    changes(&before, &after)
+}
+
+#[track_caller]
+fn check(action: impl FnOnce(&mut Editor), lines: &[&str]) {
+    assert_eq!(changed_in(TOP, action), lines);
+}
+
+/// Checks that an action in a field changes nothing and shows the reason there.
+#[track_caller]
+fn refused(editor: &mut Editor, reason: &str, action: impl FnOnce(&mut Editor)) {
+    let could_undo = editor.is_enabled("Undo");
+    action(editor);
+    editor.settle();
+    assert!(editor.has_part(reason), "{reason}");
+    assert_eq!(editor.is_enabled("Undo"), could_undo);
+}
+
+fn enter<'a>(item: &'a str, field: &'a str, text: &'a str) -> impl FnOnce(&mut Editor) + 'a {
+    move |editor| {
+        editor.select(item);
+        editor.enter(field, text);
+    }
+}
+
+fn pick<'a>(item: &'a str, list: &'a str, line: &'a str) -> impl FnOnce(&mut Editor) + 'a {
+    move |editor| {
+        editor.select(item);
+        editor.pick(list, line);
+    }
+}
+
+#[test]
+fn a_block_shows_its_module_and_its_arguments() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    assert!(editor.has("Module every") && editor.has("Constants."));
+    assert_eq!(editor.value("Name"), "const");
+    assert_eq!(editor.value("Argument count"), "3");
+    // An argument without a value is empty, and its line has the default.
+    assert_eq!(editor.value("Argument real"), "");
+    for text in [
+        "float, -1 to 1, default 0.5",
+        "int, 1 to 10",
+        "bool, default true",
+        "int, optional",
+        "bool, optional",
+    ] {
+        assert!(editor.has(text), "{text}");
+    }
+    editor.select("clock");
+    assert!(editor.has("float, 1/time, 1 to inf"));
+    editor.select("port");
+    assert_eq!(editor.value("Argument port"), "ser");
+    assert!(editor.has("peripheral, serial") && editor.has("peripheral, any, optional"));
+}
+
+#[test]
+fn a_missing_argument_and_input_are_marked() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    assert!(!editor.has_part("Missing: "));
+    editor.enter("Argument count", "");
+    assert!(editor.has("Missing: int, 1 to 10"));
+    editor.select("scaled");
+    editor.pick("Input k", "none");
+    assert!(editor.has("Missing: float, y"));
+}
+
+#[test]
+fn every_kind_of_argument_is_set() {
+    check(
+        enter("const", "Argument real", "0.25"),
+        &["-arg count=3", "+arg real=0.25 count=3"],
+    );
+    check(
+        enter("const", "Argument count", "7"),
+        &["-arg count=3", "+arg count=7"],
+    );
+    // An empty text leaves the argument out.
+    check(enter("const", "Argument count", ""), &["-arg count=3"]);
+    check(
+        pick("const", "Argument flag", "false"),
+        &["-arg count=3", "+arg count=3 flag=#false"],
+    );
+    check(
+        enter("view", "Argument label", "a b"),
+        &["-arg s=slow", "+arg s=slow label=\"a b\""],
+    );
+    check(
+        pick("view", "Argument s", "fast"),
+        &["-arg s=slow", "+arg s=fast"],
+    );
+    check(
+        pick("port", "Argument other", "pin"),
+        &["-arg port=ser", "+arg port=ser other=pin"],
+    );
+    check(pick("port", "Argument port", "none"), &["-arg port=ser"]);
+    check(
+        pick("part", "Argument loop", "slow"),
+        &["-arg loop=fast", "+arg loop=slow"],
+    );
+}
+
+/// The list has only the peripherals of the type that the argument takes.
+#[test]
+fn a_peripheral_is_chosen_from_the_hardware_file() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("port");
+    editor.push("Argument port");
+    assert!(editor.has("ser") && !editor.has("pin"));
+    drop(editor);
+    // Without a hardware file, the tag is a text.
+    let mut files = files();
+    let project = files.get_mut(flat::NAME).expect("file exists");
+    let text = String::from_utf8(project.clone()).expect("file is UTF-8");
+    *project = text.replace("hardware \"flat.nfhw\"\n", "").into_bytes();
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    editor.select("port");
+    editor.enter("Argument port", "other");
+    editor.save();
+    assert!(place.read(TOP).contains("arg port=other"));
+}
+
+#[test]
+fn an_input_is_bound_and_released() {
+    check(pick("scaled", "Input k", "none"), &["-input k param=level"]);
+    check(
+        pick("scaled", "Input k", "param rate"),
+        &["-input k param=level", "+input k param=rate"],
+    );
+    // A bound input replaces its wire.
+    check(
+        pick("scaled", "Input in", "param level"),
+        &["-input in from=\"time.t\"", "+input in param=level"],
+    );
+    check(
+        pick("scaled", "Input in", "none"),
+        &["-input in from=\"time.t\""],
+    );
+    check(
+        pick("const", "Input on", "param state"),
+        &["+input on param=state"],
+    );
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("scaled");
+    // The list has the wire that is there, and only params of the type.
+    editor.push("Input in");
+    assert!(editor.has("wire time.t") && editor.has("param level"));
+    assert!(!editor.has("param number") && !editor.has("param state"));
+}
+
+#[test]
+fn a_block_gets_a_name_and_a_description() {
+    let lines = changed_in(TOP, |editor| {
+        editor.select("scaled");
+        editor.enter("Name", "product");
+        // The block stays selected under its new name.
+        assert_eq!(editor.value("Name"), "product");
+        assert!(editor.has("product") && !editor.has("scaled"));
+    });
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    check(
+        enter("view", "Description", "One\nTwo"),
+        &["+doc \"One\\nTwo\""],
+    );
+}
+
+#[test]
+fn the_params_of_an_instance_are_bound() {
+    check(
+        pick("part", "Param gain", "param level"),
+        &["+param gain from=level"],
+    );
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("part");
+    assert_eq!(editor.value("Value of part/gain"), "1.5");
+    editor.pick("Param gain", "param level");
+    // The value is that of the param that it follows.
+    assert_eq!(editor.value("Value of part/gain"), "of level");
+    editor.pick("Param gain", "own value");
+    editor.save();
+    assert_eq!(place.read(TOP).into_bytes(), canonical(TOP, GRAPH));
+}
+
+#[test]
+fn a_value_goes_to_the_variables_file_that_has_it() {
+    let lines = changed_in(VALUES, |editor| {
+        editor.select("part");
+        assert!(editor.has("part/gain, default"));
+        editor.enter("Value of part/gain", "4.0");
+        assert_eq!(editor.value("Value of part/gain"), "4.0");
+        assert!(editor.has("part/gain, from b.nfvars"));
+    });
+    assert_eq!(lines, ["+", "+value \"part/gain\" 4.0"]);
+    let place = place();
+    std::fs::write(
+        place.path("a.nfvars"),
+        "nodeflight-vars version=1\n\nvalue level 5.0\n",
+    )
+    .expect("file is writable");
+    let mut editor = open(&place);
+    editor.push("Param level");
+    assert_eq!(editor.value("Value of level"), "5.0");
+    assert!(editor.has("level, from a.nfvars"));
+    editor.enter("Value of level", "6.0");
+    editor.save();
+    assert!(place.read("a.nfvars").contains("value level 6.0"));
+    assert!(!place.read(VALUES).contains("level"));
+    // The range of the declaration holds for the value as well.
+    let reason = "[range error]: Invalid value 11.0 of level, range 0 to 10";
+    refused(&mut editor, reason, |editor| {
+        editor.enter("Value of level", "11.0")
+    });
+    editor.push("Remove value of level");
+    assert_eq!(editor.value("Value of level"), "2.0");
+    assert!(editor.has("level, default"));
+    editor.push("Param state");
+    editor.pick("Value of state", "false");
+    editor.save();
+    assert!(place.read(VALUES).contains("value state #false"));
+}
+
+#[test]
+fn a_param_changes_its_fields() {
+    let change = |field: &'static str, text: &'static str| {
+        move |editor: &mut Editor| {
+            editor.push("Param level");
+            editor.enter(&format!("{field} of param level"), text);
+        }
+    };
+    let node = |rest: &str| format!("param level type={rest} {{");
+    let old = format!(
+        "-{}",
+        node("float quantity=\"1\" default=2.0 min=0.0 max=10.0")
+    );
+    for (field, text, new) in [
+        (
+            "Quantity",
+            "angle",
+            "float quantity=\"angle\" default=2.0 min=0.0 max=10.0",
+        ),
+        (
+            "Default",
+            "3.5",
+            "float quantity=\"1\" default=3.5 min=0.0 max=10.0",
+        ),
+        (
+            "Range",
+            "-1.0 to 20.0",
+            "float quantity=\"1\" default=2.0 min=-1.0 max=20.0",
+        ),
+        ("Range", "", "float quantity=\"1\" default=2.0"),
+    ] {
+        check(change(field, text), &[&old, &format!("+{}", node(new))]);
+    }
+    check(
+        change("Description", "Other."),
+        &["-doc \"Level.\"", "+doc \"Other.\""],
+    );
+    let renamed = changed_in(TOP, |editor| {
+        change("Name", "height")(editor);
+        // The fields stay open under the new name.
+        assert_eq!(editor.value("Default of param height"), "2.0");
+    });
+    assert_eq!(renamed.len(), 4, "{renamed:?}");
+}
+
+#[test]
+fn a_param_changes_its_type() {
+    let to = |name: &'static str, kind: &'static str| {
+        move |editor: &mut Editor| {
+            editor.push(&format!("Param {name}"));
+            editor.pick(&format!("Type of param {name}"), kind);
+        }
+    };
+    check(
+        to("number", "float"),
+        &[
+            "-param number type=int quantity=\"1\" default=3",
+            "+param number type=float quantity=\"1\" default=3.0",
+        ],
+    );
+    check(
+        to("number", "bool"),
+        &[
+            "-param number type=int quantity=\"1\" default=3",
+            "+param number type=bool default=#false",
+        ],
+    );
+    check(
+        to("state", "int"),
+        &[
+            "-param state type=bool default=#true",
+            "+param state type=int quantity=\"1\" default=0",
+        ],
+    );
+    check(
+        to("rate", "int"),
+        &[
+            "-param rate type=float quantity=\"angle/time\" default=1.0",
+            "+param rate type=int quantity=\"angle/time\" default=1",
+        ],
+    );
+    check(
+        |editor| {
+            editor.push("Param state");
+            editor.pick("Default of param state", "false");
+        },
+        &[
+            "-param state type=bool default=#true",
+            "+param state type=bool default=#false",
+        ],
+    );
+}
+
+#[test]
+fn a_schedule_changes_its_fields() {
+    check(
+        |editor| {
+            editor.push("Schedule fast");
+            editor.enter("Priority of schedule fast", "6");
+        },
+        &["-schedule fast priority=4", "+schedule fast priority=6"],
+    );
+    check(
+        |editor| {
+            editor.push("Schedule fast");
+            assert_eq!(editor.value("Rate of fast"), "1000 Hz");
+            editor.enter("Description of schedule fast", "Quick.");
+        },
+        &[
+            "-schedule fast priority=4",
+            "+schedule fast priority=4 {",
+            "+doc \"Quick.\"",
+            "+}",
+        ],
+    );
+    let lines = changed_in(TOP, |editor| {
+        editor.push("Schedule slow");
+        editor.enter("Name of schedule slow", "late");
+    });
+    assert!(lines.contains(&"+schedule late priority=2".to_owned()));
+    assert_eq!(lines.len(), 6, "{lines:?}");
+}
+
+#[test]
+fn items_are_added_moved_and_removed() {
+    check(
+        |editor| editor.push("Add schedule"),
+        &["+schedule schedule priority=1"],
+    );
+    check(
+        |editor| {
+            editor.push("Add param");
+            // The new one shows its fields.
+            assert_eq!(editor.value("Default of param param"), "0.0");
+        },
+        &["+param param type=float quantity=\"1\" default=0.0"],
+    );
+    check(
+        |editor| editor.push("Remove param number"),
+        &["-param number type=int quantity=\"1\" default=3"],
+    );
+    let order = |button: &'static str| {
+        let place = place();
+        let mut editor = open(&place);
+        editor.push(button);
+        editor.save();
+        let text = place.read(TOP);
+        let names = text.lines().filter_map(|line| line.strip_prefix("param "));
+        let names = names.filter_map(|line| line.split(' ').next().map(str::to_owned));
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order("Move up param state"),
+        ["level", "state", "number", "rate"]
+    );
+    assert_eq!(
+        order("Move down param level"),
+        ["number", "level", "state", "rate"]
+    );
+    let place = place();
+    let mut editor = open(&place);
+    assert!(!editor.is_enabled("Move up param level"));
+    assert!(!editor.is_enabled("Move down param rate"));
+    let reason = "Cannot remove param level, used by";
+    refused(&mut editor, reason, |editor| {
+        editor.push("Remove param level")
+    });
+}
+
+#[test]
+fn the_graph_and_a_note_have_a_text() {
+    check(
+        |editor| editor.enter("Description", "Other."),
+        &[
+            "-doc \"Graph with every kind of field.\"",
+            "+doc \"Other.\"",
+        ],
+    );
+    check(
+        |editor| {
+            editor.select("Words");
+            editor.enter("Text of note", "More words");
+            assert_eq!(editor.value("Text of note"), "More words");
+        },
+        &["-note \"Words\" {", "+note \"More words\" {"],
+    );
+    let lines = changed_in(TOP, |editor| {
+        editor.push("Add note");
+        editor.settle();
+        // The new note is selected.
+        assert_eq!(editor.value("Text of note"), "Note");
+    });
+    assert!(lines.contains(&"+note \"Note\" {".to_owned()), "{lines:?}");
+}
+
+#[test]
+fn a_note_is_added_at_the_pointer() {
+    let lines = changed_in(TOP, |editor| {
+        let position = empty(editor);
+        editor.menu(position);
+        // The inspector has a button of this name.
+        let buttons = editor
+            .harness
+            .get_all_by_role_and_label(Role::Button, "Add note");
+        buttons.last().expect("menu has the entry").click();
+        editor.settle();
+        assert_eq!(editor.value("Text of note"), "Note");
+        let mut notes = editor.harness.query_all_by_label("Note");
+        assert!(notes.any(|note| note.rect().center().distance(position) < 40.0));
+    });
+    assert_eq!(lines[0], "+note \"Note\" {", "{lines:?}");
+}
+
+/// A param cannot take a name that a value has already, but it can begin with it.
+#[test]
+fn a_param_is_added_for_a_value_without_one() {
+    let mut files = files();
+    let values = String::from_utf8(files[VALUES].clone()).expect("file is a text");
+    let values = format!("{values}value offset 2.5\nvalue quiet #true\nvalue \"part/gain\" 4.0\n");
+    files.insert(VALUES.to_owned(), values.into_bytes());
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    editor.push("Add param");
+    editor.enter("Name of param param", "offset");
+    assert!(editor.has_part("offset used by value offset"));
+    editor.key(Modifiers::NONE, Key::Escape);
+    editor.push("Remove param param");
+    // The value of an instance that has its param is none of them.
+    editor.push("Add param of value");
+    assert!(!editor.has("gain"));
+    editor.press("offset");
+    editor.settle();
+    assert_eq!(editor.value("Value of offset"), "2.5");
+    editor.pick("Add param of value", "quiet");
+    assert_eq!(editor.value("Type of param quiet"), "bool");
+    assert!(!editor.has("Add param of value"));
+}
+
+fn open_part(editor: &mut Editor) {
+    editor.click("Graph part");
+    editor.settle();
+}
+
+#[test]
+fn ports_are_added_and_changed() {
+    let part = |action: fn(&mut Editor)| {
+        changed_in("part.nfgraph", |editor| {
+            open_part(editor);
+            action(editor);
+        })
+    };
+    let lines = part(|editor| {
+        editor.push("Add inport");
+        assert_eq!(editor.value("Name of inport in_2"), "in_2");
+    });
+    assert_eq!(lines[0], "+inport in_2 {", "{lines:?}");
+    let lines = part(|editor| {
+        editor.pick("Add outport", "run.t");
+        assert_eq!(editor.value("Source of outport out_2"), "run.t");
+    });
+    assert_eq!(lines[0], "+outport out_2 from=\"run.t\" {", "{lines:?}");
+    let lines = part(|editor| {
+        editor.push("Inport in");
+        editor.enter("Quantity of inport in", "");
+    });
+    assert_eq!(lines, ["-inport in quantity=\"time\" {", "+inport in {"]);
+    let lines = part(|editor| {
+        editor.push("Outport out");
+        editor.pick("Source of outport out", "run.t");
+    });
+    assert_eq!(
+        lines,
+        [
+            "-outport out from=\"keep.out\" {",
+            "+outport out from=\"run.t\" {",
+        ]
+    );
+    let lines = part(|editor| {
+        editor.push("Outport out");
+        editor.enter("Description of outport out", "Result.");
+    });
+    assert_eq!(lines, ["+doc \"Result.\""]);
+    let lines = part(|editor| {
+        editor.push("Schedule loop");
+        assert_eq!(editor.value("Schedule of part"), "fast at 1000 Hz");
+        editor.push("Add schedule");
+    });
+    assert_eq!(lines, ["+schedule schedule"]);
+}
+
+#[test]
+fn a_wire_shows_its_ends_and_what_the_compiler_finds() {
+    let place = place();
+    let mut editor = open(&place);
+    let (from, to) = (editor.center("scaled: out"), editor.center("view: in"));
+    editor.click_at(from + (to - from) * 0.5);
+    assert!(editor.has("Wire"));
+    assert_eq!(editor.value("Source"), "scaled.out");
+    assert_eq!(editor.value("Target"), "view.in");
+    // The rows lie below each other, whatever the height of the panel.
+    let distance = editor.center("Target").y - editor.center("Source").y;
+    assert!((10.0..40.0).contains(&distance), "{distance}");
+    assert_eq!(editor.value("Quantity"), "time (s)");
+    assert_eq!(
+        editor.value("Rate transition"),
+        "from fast at 1000 Hz to slow at 100 Hz"
+    );
+    let (from, to) = (editor.center("time: t"), editor.center("scaled: in"));
+    editor.click_at(from + (to - from) * 0.5);
+    assert_eq!(editor.value("Transfer"), "same run");
+    editor.select("scaled");
+    assert!(
+        editor
+            .value("Execution of scaled")
+            .ends_with(" on fast at 1000 Hz")
+    );
+    editor.select("view");
+    assert_eq!(
+        editor.value("Rate transition"),
+        "from fast at 1000 Hz to slow at 100 Hz"
+    );
+}
+
+#[test]
+fn several_items_show_what_is_common() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("time");
+    let other = editor.center("scaled");
+    editor.pointer(other);
+    editor.button(other, true, Modifiers::SHIFT);
+    editor.button(other, false, Modifiers::SHIFT);
+    editor.settle();
+    assert!(editor.has("2 items selected") && editor.has("2 blocks"));
+    assert_eq!(editor.value("Common s"), "fast");
+    assert!(!editor.has("Common Module"));
+}
+
+#[test]
+fn a_refused_value_stays_at_its_field_with_the_reason() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    for (field, text, reason) in [
+        (
+            "Argument count",
+            "2.5",
+            "[type error]: Expected int for count, found 2.5",
+        ),
+        (
+            "Argument count",
+            "0",
+            "[range error]: Invalid value 0 of count, range 1 to 10",
+        ),
+        (
+            "Argument real",
+            "x",
+            "[type error]: Expected float for real, found x",
+        ),
+        ("Name", "time", "Duplicate"),
+        ("Name", "1 x", "[edit error]: Invalid name"),
+    ] {
+        refused(&mut editor, reason, |editor| editor.enter(field, text));
+        assert_eq!(editor.value(field), text);
+    }
+    // The text is taken up again, and Escape gives the present one back.
+    editor.push("Name");
+    editor.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(editor.value("Name"), "const");
+    assert!(!editor.has_part("[edit error]: Invalid name"));
+    editor.click_at(empty(&editor));
+    editor.push("Param level");
+    for (field, text, reason) in [
+        (
+            "Range",
+            "1",
+            "[type error]: Expected <min> to <max> for range, found 1",
+        ),
+        (
+            "Range",
+            "5 to 1",
+            "[range error]: Invalid range 5 to 1, min above max",
+        ),
+        ("Quantity", "1/", "[quantity error]: Invalid quantity 1/"),
+        (
+            "Default",
+            "12",
+            "[range error]: Invalid value 12 of level, range 0 to 10",
+        ),
+    ] {
+        refused(&mut editor, reason, |editor| {
+            editor.enter(&format!("{field} of param level"), text);
+        });
+    }
+    editor.push("Schedule fast");
+    refused(
+        &mut editor,
+        "[range error]: Invalid value 8 of priority, range 0 to 7",
+        |editor| {
+            editor.enter("Priority of schedule fast", "8");
+        },
+    );
+    assert_eq!(place.read(TOP).into_bytes(), canonical(TOP, GRAPH));
+}
+
+#[test]
+fn a_refused_text_that_another_change_drives_away_leaves_a_message() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.enter("Name", "1 x");
+    assert!(!editor.has_part("Not applied"));
+    editor.enter("Argument real", "0.5");
+    assert!(editor.has_part("Not applied: Rename const"));
+    assert_eq!(editor.value("Name"), "const");
+}
+
+/// Returns a place of the canvas without an item.
+fn empty(editor: &Editor) -> Pos2 {
+    editor.center("clock") + vec2(0.0, -60.0)
+}
+
+#[test]
+fn an_entry_is_one_step_and_ends_in_many_ways() {
+    type End = fn(&mut Editor);
+    let ends: [End; 5] = [
+        |editor| editor.key(Modifiers::NONE, Key::Enter),
+        |editor| editor.key(Modifiers::NONE, Key::Tab),
+        // The selection changes with the click that ends the entry.
+        |editor| editor.click_at(editor.center("view")),
+        |editor| editor.click_at(empty(editor)),
+        // The panel goes away.
+        |editor| {
+            editor.click("Menu");
+            editor.press("Panel Inspector");
+        },
+    ];
+    for end in ends {
+        check(
+            |editor| {
+                editor.select("const");
+                editor.type_into("Argument count", "5");
+                editor
+                    .harness
+                    .event(eframe::egui::Event::Text("0".to_owned()));
+                editor.steps(2);
+                editor.key(Modifiers::NONE, Key::Backspace);
+                // Nothing is in the history before the end.
+                assert!(!editor.is_enabled("Undo"));
+                end(editor);
+                editor.settle();
+            },
+            &["-arg count=3", "+arg count=5"],
+        );
+    }
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Argument count", "5");
+    editor.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(editor.value("Argument count"), "3");
+    assert!(!editor.is_enabled("Undo"));
+    // The same text is no change.
+    editor.enter("Argument count", "3");
+    assert!(!editor.is_enabled("Undo"));
+}
+
+#[test]
+fn a_save_and_a_close_take_the_entry_first() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Argument count", "5");
+    editor.save();
+    assert!(place.read(TOP).contains("arg count=5"));
+    assert!(!editor.has_part("Unsaved changes"));
+    editor.type_into("Argument count", "6");
+    editor.close();
+    assert!(editor.has("Discard"));
+    // The other one is in the toolbar, behind the dialog.
+    let buttons = editor
+        .harness
+        .get_all_by_role_and_label(Role::Button, "Save");
+    buttons.last().expect("dialog has the button").click();
+    editor.steps(3);
+    assert!(place.read(TOP).contains("arg count=6"));
+    // A refused text stops both, and is not lost without a word.
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.enter("Argument real", "0.5");
+    let before = place.read(TOP);
+    for action in [Editor::save, Editor::close] {
+        editor.type_into("Argument count", "99");
+        action(&mut editor);
+        assert!(editor.has_part("[range error]: Invalid value 99 of count"));
+        assert!(!editor.has("Discard"));
+        assert_eq!(place.read(TOP), before);
+    }
+}
+
+/// The press that ends an entry begins the next action already.
+#[test]
+fn a_press_ends_an_entry_and_begins_an_action() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Argument count", "5");
+    editor.drag("view", vec2(0.0, 40.0));
+    editor.save();
+    let text = place.read(TOP);
+    assert!(text.contains("arg count=5"));
+    assert!(!text.contains("at 400 200"), "{text}");
+    // A button beside the field.
+    editor.click_at(empty(&editor));
+    editor.type_into("Description", "Other.");
+    editor.push("Remove param number");
+    editor.save();
+    let text = place.read(TOP);
+    assert!(text.contains("doc \"Other.\"") && !text.contains("param number"));
+    assert!(!editor.has_part("error]: "));
+    // The button of the bar takes the entry back that its press has ended.
+    editor.type_into("Description", "Third.");
+    editor.click("Undo");
+    assert_eq!(editor.value("Description"), "Other.");
+}
+
+const COUNT: &str =
+    r#"[{"op": "set_arg", "in": "top.nfgraph", "block": "const", "arg": "count", "value": 9}]"#;
+const MOVE: &str =
+    r#"[{"op": "move_block", "in": "top.nfgraph", "name": "view", "at": [400, 260]}]"#;
+const RENAME: &str =
+    r#"[{"op": "rename_block", "in": "top.nfgraph", "name": "const", "to": "fixed"}]"#;
+/// Gives the name of the block to another one.
+const SWAP: &str = r#"[{"op": "rename_block", "in": "top.nfgraph", "name": "const", "to": "fixed"},
+    {"op": "add_block", "in": "top.nfgraph", "name": "const", "module": "every", "at": [200, 400],
+     "arg": {"count": 1}}]"#;
+const REMOVE: &str = r#"[{"op": "remove_block", "in": "top.nfgraph", "name": "const"}]"#;
+
+/// Changes the graph while the user is in the middle of an entry or a choice, and
+/// checks that the end of it changes nothing.
+#[track_caller]
+fn interrupted(other: &str, begin: impl Fn(&mut Editor), end: impl Fn(&mut Editor)) -> Editor {
+    let expected = {
+        let place = place();
+        let mut editor = open(&place);
+        editor.apply(other);
+        editor.save();
+        place.read(TOP)
+    };
+    let place = place();
+    let mut editor = open(&place);
+    begin(&mut editor);
+    editor.apply(other);
+    end(&mut editor);
+    editor.settle();
+    editor.save();
+    assert_eq!(place.read(TOP), expected);
+    editor
+}
+
+#[test]
+fn an_entry_in_an_outdated_view_changes_nothing() {
+    let conflict = "[conflict error]: Changed file top.nfgraph";
+    let begin = |editor: &mut Editor| {
+        editor.select("const");
+        editor.type_into("Argument count", "5");
+    };
+    let enter = |editor: &mut Editor| editor.key(Modifiers::NONE, Key::Enter);
+    // The item is still there: the reason is at the field, and the text stays.
+    for other in [COUNT, MOVE, SWAP] {
+        let editor = interrupted(other, begin, enter);
+        assert!(editor.has_part(conflict));
+        assert!(!editor.has_part("Not applied"));
+        assert_eq!(editor.value("Argument count"), "5");
+    }
+    // The item is gone: a message names the change that is lost.
+    for other in [RENAME, REMOVE] {
+        let editor = interrupted(other, begin, |_| {});
+        assert!(editor.has_part(conflict), "{other}");
+        assert!(editor.has_part("Not applied: Set count of const"));
+        assert!(!editor.has("Argument count"));
+    }
+    // The end of the entry leads to another item.
+    let editor = interrupted(COUNT, begin, |editor| editor.select("view"));
+    assert!(editor.has_part("Not applied: Set count of const"));
+}
+
+/// A second try is for the state that the user sees by then.
+#[test]
+fn a_refused_entry_can_be_repeated() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Argument count", "5");
+    editor.apply(MOVE);
+    editor.key(Modifiers::NONE, Key::Enter);
+    assert!(editor.has_part("[conflict error]"));
+    editor.push("Argument count");
+    assert!(!editor.has_part("[conflict error]"));
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.save();
+    let text = place.read(TOP);
+    assert!(text.contains("arg count=5") && text.contains("at 400 260"));
+}
+
+#[test]
+fn a_note_that_takes_the_place_of_another_keeps_its_text() {
+    let place = place();
+    let mut editor = open(&place);
+    editor
+        .apply(r#"[{"op": "add_note", "in": "top.nfgraph", "text": "Second", "at": [600, 100]}]"#);
+    editor.settle();
+    editor.select("Words");
+    editor.type_into("Text of note", "Mine");
+    editor.apply(r#"[{"op": "remove_note", "in": "top.nfgraph", "note": 0, "expect": "Words"}]"#);
+    editor.settle();
+    assert!(editor.has_part("Not applied: Edit note"));
+    editor.save();
+    let text = place.read(TOP);
+    assert!(text.contains("note \"Second\"") && !text.contains("Mine"));
+}
+
+#[test]
+fn a_list_and_a_button_belong_to_the_view_that_they_were_used_in() {
+    let conflict = "[conflict error]: Changed file top.nfgraph";
+    let begin = |editor: &mut Editor| {
+        editor.select("scaled");
+        editor.push("Input k");
+    };
+    let editor = interrupted(COUNT, begin, |editor| editor.press("param rate"));
+    assert!(editor.has_part(conflict));
+    let press = |editor: &mut Editor| {
+        editor.reveal("Remove param number");
+        let position = editor.center("Remove param number");
+        editor.pointer(position);
+        editor.button(position, true, Modifiers::NONE);
+    };
+    let release = |editor: &mut Editor| {
+        let position = editor.center("Remove param number");
+        editor.button(position, false, Modifiers::NONE);
+    };
+    let editor = interrupted(COUNT, press, release);
+    assert!(editor.has_part(conflict));
+}
+
+/// The value of a param depends on the variables files, not on the drawing.
+#[test]
+fn a_value_is_refused_when_its_file_has_changed() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.push("Param level");
+    editor.type_into("Value of level", "4.0");
+    editor.apply(r#"[{"op": "set_value", "in": "b.nfvars", "name": "level", "value": 7.0}]"#);
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    assert!(editor.has_part("[conflict error]: Changed file b.nfvars"));
+    editor.save();
+    assert!(place.read(VALUES).contains("value level 7.0"));
+}
+
+/// Two tabs can show one graph with different selections.
+#[test]
+fn an_entry_ends_with_its_tab() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("part");
+    editor.type_into("Description", "Mine.");
+    open_part(&mut editor);
+    assert_eq!(editor.value("Description"), "");
+    editor.save();
+    assert!(place.read(TOP).contains("doc \"Mine.\""));
+    assert!(!place.read("part.nfgraph").contains("Mine."));
+}
+
+#[test]
+fn a_read_only_graph_has_no_fields() {
+    let place = Place::new();
+    let mut editor = place.open();
+    editor.double_click("lp");
+    let roles = |editor: &Editor| {
+        let nodes = editor.harness.query_all_by_label_contains(" ");
+        nodes.count()
+    };
+    assert!(roles(&editor) > 0);
+    editor.push("Param gain");
+    assert_eq!(editor.value("Default of param gain"), "10.0");
+    assert!(!editor.has("Add outport"));
+    for button in ["Add param", "Remove param gain", "Add note"] {
+        assert!(!editor.is_enabled(button), "{button}");
+    }
+    editor.reveal("Default of param gain");
+    editor.click("Default of param gain");
+    editor.write("5.0");
+    editor.key(Modifiers::NONE, Key::Tab);
+    editor.settle();
+    assert!(!editor.is_enabled("Undo"));
+    assert_eq!(editor.value("Default of param gain"), "10.0");
+}
+
+/// The press on the button that reloads a file ends the entry, so the reload is not
+/// free of loss any more and asks.
+#[test]
+fn an_entry_comes_before_a_reload() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Argument count", "5");
+    place.edit("part.nfgraph", "schedule loop", "schedule {loop");
+    editor.signal();
+    editor.click("Reload");
+    editor.settle();
+    assert!(editor.has("Decide later"));
+    editor.press("Reload");
+    editor.settle();
+    // The new file has an error, and the graph shows the last state without one.
+    assert!(editor.has_part("Read-only"));
+    assert_eq!(editor.value("Argument count"), "5");
+    editor.select("Words");
+    assert_eq!(editor.value("Text of note"), "Words");
+    editor.type_into("Text of note", "Other");
+    editor.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(editor.value("Text of note"), "Words");
+}
+
+/// A change by others is not taken for seen because the user types on.
+#[test]
+fn typing_on_does_not_accept_a_change_by_others() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Argument count", "4");
+    editor.apply(
+        r#"[{"op": "set_arg", "in": "top.nfgraph", "block": "const", "arg": "count", "value": 7}]"#,
+    );
+    editor.key(Modifiers::NONE, Key::Backspace);
+    let text = eframe::egui::Event::Text("5".to_owned());
+    editor.harness.event(text);
+    editor.steps(2);
+    editor.key(Modifiers::NONE, Key::Tab);
+    editor.settle();
+    assert!(editor.has_part("[conflict error]: Changed file top.nfgraph"));
+    editor.save();
+    assert!(place.read(TOP).contains("arg count=7"));
+}
+
+/// Both parts of a click can arrive in the frame that ends an entry.
+#[test]
+fn an_entry_and_a_click_in_one_frame_both_apply() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.push("Param level");
+    editor.type_into("Default of param level", "3.0");
+    let pos = editor.center("Remove param number");
+    editor.pointer(pos);
+    for pressed in [true, false] {
+        let event = eframe::egui::Event::PointerButton {
+            pos,
+            button: eframe::egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        editor.harness.input_mut().events.push(event);
+    }
+    editor.harness.step();
+    editor.settle();
+    assert!(!editor.has_part("[conflict error]"));
+    editor.save();
+    let text = place.read(TOP);
+    assert!(text.contains("default=3.0") && !text.contains("param number"));
+}
+
+/// The reason of a refusal moves the widgets under it between the press and the
+/// release of the button. The click stays with the button that was pressed.
+#[test]
+fn a_press_on_a_button_never_reaches_another() {
+    for (button, order) in [
+        ("Move down param number", "level state number rate"),
+        ("Move up param state", "level state number rate"),
+        ("Move down param state", "level number rate state"),
+        ("Remove param rate", "level number state"),
+        ("Add param", "level number state rate param"),
+    ] {
+        let place = place();
+        let mut editor = open(&place);
+        editor.push("Param level");
+        editor.type_into("Default of param level", "99");
+        let position = editor.center(button);
+        editor.pointer(position);
+        editor.button(position, true, Modifiers::NONE);
+        editor.steps(3);
+        assert_ne!(editor.center(button), position);
+        editor.button(position, false, Modifiers::NONE);
+        editor.settle();
+        assert!(editor.has_part("Not applied: Set default of level"));
+        editor.save();
+        let text = place.read(TOP);
+        let params = text.lines().filter_map(|line| line.strip_prefix("param "));
+        let params = params.filter_map(|line| line.split(' ').next());
+        assert_eq!(params.collect::<Vec<_>>().join(" "), order, "{button}");
+    }
+}
+
+/// The names of the widgets are unique, so that a program and a screen reader can
+/// tell them apart.
+#[test]
+fn the_names_of_the_fields_are_unique() {
+    use egui_kittest::kittest::NodeT;
+    let place = place();
+    let mut editor = open(&place);
+    for header in [
+        "Schedule fast",
+        "Schedule slow",
+        "Param level",
+        "Param state",
+    ] {
+        editor.reveal(header);
+        editor.push(header);
+    }
+    for item in ["", "const", "part", "scaled", "port", "Words"] {
+        if !item.is_empty() {
+            editor.select(item);
+        }
+        let mut names = BTreeSet::new();
+        for role in [Role::TextInput, Role::MultilineTextInput, Role::ComboBox] {
+            for node in editor.harness.query_all_by_role(role) {
+                let name = node.accesskit_node().label().unwrap_or_default();
+                assert!(!name.is_empty(), "{item}");
+                assert!(names.insert(name.clone()), "{item}: {name}");
+            }
+        }
+        assert!(!names.is_empty());
+    }
+}

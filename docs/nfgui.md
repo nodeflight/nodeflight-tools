@@ -1,8 +1,8 @@
 # nfgui
 
 Graphical editor for the graphs of a NodeFlight project. It shows graphs as
-[`nfutil render`](nfutil.md) draws them, and edits their wires, blocks, ports and
-notes. Every change is a batch of [edit commands](commands.md), and one step of the
+[`nfutil render`](nfutil.md) draws them, and edits their wires, blocks, ports,
+notes, schedules and params. Every change is a batch of [edit commands](commands.md), and one step of the
 undo history.
 
 ```sh
@@ -31,6 +31,7 @@ projects. The editor has one project open at a time.
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
+| Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
 | Panel Problems | Diagnostics of the project, as in `nfutil check` |
 | Status bar | Unsaved changes, read-only graphs, changed files, and the numbers of errors and warnings |
 
@@ -64,6 +65,7 @@ dark there.
 | Disconnect | Drag of the end to an empty place |
 | Draw the route of a wire | Drag of a segment |
 | Add a block | Drag from the catalog, or a double click there |
+| Add a note | Context menu of an empty place, or the panel Inspector |
 | Context menu | Right click on a block, a wire, a port or an empty place |
 
 macOS has the command key in place of `Ctrl`. The keys for the graph work while the
@@ -99,6 +101,55 @@ stays editable with such a block and can be saved, and the panel Problems names 
 is missing.
 
 A deletion takes the wires of the deleted items along.
+
+## Inspector
+
+| Selection | Content |
+| - | - |
+| Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note |
+| Block | Module or graph with its description, name and description of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
+| Port, note | Its fields |
+| Wire | Source, target and quantity, the delay of a feedback, and the change of the rate |
+| Several items | Their number, and the arguments that have the same value in all blocks |
+
+A field shows the type, the unit and the range of its value, and the description under
+the pointer. The choice for a schedule has the schedules of the graph, and the choice
+for a peripheral those of the hardware file and of the board that the module accepts.
+Without a hardware file, a peripheral is a text. A marked field misses a value that the
+compiler needs. An empty argument is left out of the file.
+
+The choice of an input has its present wire, the params that fit, and `none`. A param
+takes the place of the wire. A new wire is drawn in the graph.
+
+A param shows its value in the project and the variables file that gives it, or that it
+is the default. A new value goes to the file that has one already, or else to the last
+variables file; `Use default` removes it. In a graph with several instances, the value
+belongs to one of them. The panel shows all values of an instance that was opened from
+the top graph, and those of the first 8 instances otherwise.
+
+A param cannot take the name of a value that exists without a param. `Add param of
+value` adds the param for such a value.
+
+A change of the type of a param keeps its numbers where the new type has them. The type
+bool has no quantity and no range.
+
+### Changes of a field
+
+| End of an entry | Effect |
+| - | - |
+| `Enter`, `Tab`, a press elsewhere | Applies the text as one step of the undo history. `Enter` starts a line in a description and in a note |
+| Another selection, another graph, a closed panel | Applies the text to the item that it was typed for |
+| Save, another project, a closed window | Applies the text first. A refused text stops the action |
+| `Escape` | Drops the text |
+
+An entry belongs to the files as they were at its first change, a list to those at its
+opening, and a button to those at the press. When one of these files has changed since,
+or the item is gone, the change is refused. It never goes to another item.
+
+A refused text stays in its field with the reason below it. The next change of the text
+applies to the present files. A message names a refused change whose field is gone.
+
+The fields of a library graph and of a project with errors in its files are read-only.
 
 ## Files
 

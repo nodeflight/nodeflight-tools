@@ -20,7 +20,7 @@ mod support;
 
 use eframe::egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
-use support::{Editor, Place};
+use support::{Editor, Place, changes};
 
 /// Path of the graph that the tests edit.
 const PATH: &str = "mine.nfgraph";
@@ -96,24 +96,6 @@ fn at(editor: &Editor, x: f32, y: f32) -> Pos2 {
     let (left, right) = (corner("in"), corner("out"));
     let scale = (right.x - left.x) / 620.0;
     left + vec2(x, y - 60.0) * scale
-}
-
-/// Returns the lines that differ, `-` before a removed and `+` before a new one.
-fn changes(before: &str, after: &str) -> Vec<String> {
-    let only = |a: &str, b: &str, sign: &str| {
-        let mut other: Vec<&str> = b.lines().collect();
-        let mut lines = Vec::new();
-        for line in a.lines() {
-            match other.iter().position(|l| *l == line) {
-                Some(index) => drop(other.remove(index)),
-                None => lines.push(format!("{sign}{}", line.trim())),
-            }
-        }
-        lines
-    };
-    let mut lines = only(before, after, "-");
-    lines.extend(only(after, before, "+"));
-    lines
 }
 
 /// Runs one action of the user and returns the lines that it changes in the file.
@@ -369,6 +351,8 @@ fn a_double_click_adds_a_block_with_a_free_name() {
         search(editor, "mul_f");
         editor.double_click("Block mul_f");
         assert!(editor.has("mul_f"));
+        // The new block is selected.
+        assert_eq!(editor.value("Name"), "mul_f");
     });
     let place = lines.iter().find(|line| line.starts_with("+at"));
     let place = place.expect("block has a place");

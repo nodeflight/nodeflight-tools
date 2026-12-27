@@ -23,7 +23,8 @@ use std::time::Duration;
 
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
-use nf_app::{Recovery, Version};
+use nf_app::{Recovery, Snapshot, Version};
+use nf_diagram::Edit;
 
 use crate::bars;
 use crate::command::{Request, Situation, ViewCommand};
@@ -31,6 +32,7 @@ use crate::dialogs::{self, ConflictAnswer, LeftAnswer, UnsavedAnswer};
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Document, Question, SaveError};
 use crate::host::{FileChoice, Host, Wake};
+use crate::inspector::{Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{OfferAnswer, Panels};
 use crate::tabs::Tabs;
@@ -44,6 +46,7 @@ pub struct App {
     recent: Vec<PathBuf>,
     /// Text in the search field of the catalog.
     search: String,
+    inspector: Inspector,
     document: Option<Document>,
     tabs: Tabs,
     /// State of the project that the tabs follow; `None` before the first one.
@@ -101,6 +104,7 @@ impl App {
             recent: kept.recent(),
             kept,
             search: String::new(),
+            inspector: Inspector::default(),
             document: None,
             tabs: Tabs::default(),
             tabs_version: None,
@@ -267,10 +271,13 @@ impl App {
     }
 
     /// Holds the window open while unsaved changes wait for a decision.
-    fn check_close(&mut self, ctx: &Context) {
+    fn check_close(&mut self, ctx: &Context, now: f64) {
         if ctx.input(|input| input.viewport().close_requested()) && !self.is_closing {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.proceed(ctx, Next::Close);
+            // The user has to see why a text is not taken before the window is gone.
+            if self.finish_entry(now, &mut []) {
+                self.proceed(ctx, Next::Close);
+            }
         }
     }
 
@@ -306,7 +313,9 @@ impl App {
         let tab = self.tabs.active();
         Situation {
             has_project: document.is_some(),
-            has_unsaved: document.is_some_and(|document| !document.unsaved().is_empty()),
+            // A save takes the text of a field along.
+            has_unsaved: self.inspector.is_typing()
+                || document.is_some_and(|document| !document.unsaved().is_empty()),
             undo: document.and_then(Document::undo_step).map(owned),
             redo: document.and_then(Document::redo_step).map(owned),
             tab: tab.map(|tab| (tab.id(), tab.instances().len())),
@@ -356,6 +365,82 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Ends the entry in a field and applies its text. Returns whether the project has
+    /// taken every change.
+    fn finish_entry(&mut self, now: f64, requests: &mut [Request]) -> bool {
+        self.inspector.flush();
+        self.apply_fields(now, requests)
+    }
+
+    /// Applies the changes of the inspector. An edit among `requests` that was made in
+    /// the same frame, for the state before, belongs to the state after them.
+    fn apply_fields(&mut self, now: f64, requests: &mut [Request]) -> bool {
+        let mut is_taken = true;
+        let mut changes = self.inspector.take();
+        changes.reverse();
+        while let Some(mut change) = changes.pop() {
+            let applied = match (&change.edit, &mut self.document) {
+                (Ok(edit), Some(document)) => {
+                    let before = document.shown().map(Snapshot::version);
+                    let applied = document.edit(edit, now);
+                    applied.map(|()| before).map_err(|error| error.to_string())
+                }
+                (Err(reason), _) => Err(reason.clone()),
+                (_, None) => Err("[view error]: Missing open project".to_owned()),
+            };
+            match applied {
+                Ok(before) => {
+                    let others = changes.iter_mut().filter_map(|c| c.edit.as_mut().ok());
+                    let drawn = requests.iter_mut().filter_map(|request| match request {
+                        Request::Edit { edit, .. } => Some(edit),
+                        _ => None,
+                    });
+                    self.follow_field(&mut change, before, others.chain(drawn));
+                }
+                Err(reason) => {
+                    is_taken = false;
+                    if let Some(refusal) = self.inspector.refuse(change.refused(reason)) {
+                        self.toasts.error(refusal);
+                    }
+                }
+            }
+        }
+        is_taken
+    }
+
+    /// Lets the window follow an applied change of the inspector.
+    fn follow_field<'a>(
+        &mut self,
+        change: &mut Outgoing,
+        before: Option<Version>,
+        later: impl Iterator<Item = &'a mut Edit>,
+    ) {
+        let (Ok(edit), Some(document)) = (&change.edit, &mut self.document) else {
+            return;
+        };
+        if let Some(project) = document.shown() {
+            for other in later {
+                for (path, revision) in &mut other.revisions {
+                    if edit.revisions.get(path) == Some(revision)
+                        && let Some(new) = project.revision(path)
+                    {
+                        *revision = new;
+                    }
+                }
+            }
+        }
+        let (tab, graph) = (change.key.tab, &change.key.graph);
+        let Some(shown) = document.graph(graph) else {
+            return;
+        };
+        if let Some(canvas) = self.tabs.canvas_of(tab, graph) {
+            canvas.applied(edit, &shown.picture);
+        }
+        if let Some(before) = before {
+            self.inspector.applied(edit, before, &shown.picture);
         }
     }
 
@@ -473,7 +558,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|input| input.time);
         self.poll(&ctx, now);
-        self.check_close(&ctx);
+        self.check_close(&ctx, now);
         self.follow();
 
         // Everything that the user can click names the state from here on, and the
@@ -498,6 +583,7 @@ impl eframe::App for App {
             tabs: &mut self.tabs,
             recent: &self.recent,
             search: &mut self.search,
+            inspector: &mut self.inspector,
             requests: &mut requests,
             answer: &mut answer,
         };
@@ -507,9 +593,25 @@ impl eframe::App for App {
             .show(ui, |ui| self.dock.show(ui, &mut panels));
         self.show_dialog(&ctx, now);
 
+        for refusal in self.inspector.finish() {
+            self.toasts.error(refusal);
+        }
         let has_requests = !requests.is_empty() || answer.is_some();
+        // The text of a field comes before what the user did next.
+        let has_changes = self.inspector.has_outgoing();
+        let is_taken = if has_requests {
+            self.finish_entry(now, &mut requests)
+        } else {
+            self.apply_fields(now, &mut requests)
+        };
         for request in requests {
-            self.perform(&ctx, request, now);
+            let needs_text = matches!(
+                request,
+                Request::Save | Request::OpenProject(_) | Request::ChooseProject
+            );
+            if is_taken || !needs_text {
+                self.perform(&ctx, request, now);
+            }
         }
         match answer {
             None => {}
@@ -520,7 +622,7 @@ impl eframe::App for App {
                 }
             }
         }
-        if has_requests {
+        if has_requests || has_changes {
             ctx.request_repaint();
         }
         self.follow();

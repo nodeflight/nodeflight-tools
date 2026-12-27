@@ -22,10 +22,12 @@ use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_core::diagnostic::Severity;
 use nf_diagram::{CanvasEvent, Picture};
 
+use crate::bars::keyed;
 use crate::catalog;
 use crate::command::{Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Question, ShownGraph};
+use crate::inspector::{Inspector, View};
 use crate::tabs::{Tab, Tabs, graph_name};
 
 /// Accessible name of the button that closes a tab, before the name of the tab.
@@ -38,6 +40,7 @@ pub struct Panels<'a> {
     pub recent: &'a [std::path::PathBuf],
     /// Text in the search field of the catalog.
     pub search: &'a mut String,
+    pub inspector: &'a mut Inspector,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
@@ -55,12 +58,14 @@ impl Content for Panels<'_> {
         let Some(document) = self.document.as_deref_mut() else {
             return start(ui, self.recent, self.requests);
         };
-        offer(ui, document, self.answer);
+        keyed(ui, "offer", |ui| offer(ui, document, self.answer));
         let Some(project) = document.shown() else {
             ui.centered_and_justified(|ui| ui.weak("The project has errors"));
             return;
         };
-        tab_bar(ui, project, self.tabs, self.requests);
+        keyed(ui, "tabs", |ui| {
+            tab_bar(ui, project, self.tabs, self.requests);
+        });
         let Some(tab) = self.tabs.active_mut() else {
             ui.centered_and_justified(|ui| ui.weak("Open a graph from the panel Project"));
             return;
@@ -95,12 +100,15 @@ impl Content for Panels<'_> {
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.search, self.requests);
         }
+        if kind == PanelKind::Inspector {
+            return inspect(ui, document, self.tabs, self.inspector);
+        }
         ScrollArea::both()
             .auto_shrink(false)
             .show(ui, |ui| match kind {
                 PanelKind::Project => files(ui, document, self.tabs, self.requests),
                 PanelKind::Problems => problems(ui, document),
-                PanelKind::Catalog => {}
+                PanelKind::Catalog | PanelKind::Inspector => {}
             });
     }
 }
@@ -162,6 +170,32 @@ fn parts(
         let event = tab.canvas().add(&picture, access.mode(), &addition);
         requests.extend(event.and_then(|event| request(tab, &picture, access, event)));
     }
+}
+
+/// Shows the selection of the active tab.
+fn inspect(ui: &mut Ui, document: &mut Document, tabs: &mut Tabs, inspector: &mut Inspector) {
+    let shown = tabs.active_mut().and_then(|tab| {
+        let shown = document.graph(tab.graph())?;
+        Some((tab, shown))
+    });
+    let Some((tab, ShownGraph { picture, access })) = shown else {
+        ui.weak("No open graph");
+        return;
+    };
+    let canvas = tab.canvas();
+    let items = canvas.selected().into_iter().cloned().collect();
+    let wires = canvas.selected_wires().into_iter().cloned().collect();
+    let view = View {
+        tab: tab.id(),
+        root: tab.root(),
+        instances: tab.instances().map(str::to_owned).collect(),
+        picture: &picture,
+        access,
+        items,
+        wires,
+        computed: document.computed(),
+    };
+    inspector.show(ui, view);
 }
 
 fn refusal(access: Access, graph: &str) -> String {
@@ -236,12 +270,15 @@ fn tab_bar(ui: &mut Ui, project: &Snapshot, tabs: &Tabs, requests: &mut Vec<Requ
             for tab in tabs.iter() {
                 let title = graph_name(project, tab.root());
                 let is_active = tab.id() == active.id();
-                let label = ui.selectable_label(is_active, &title);
+                let label = keyed(ui, ("tab", tab.id()), |ui| {
+                    ui.selectable_label(is_active, &title)
+                });
                 if label.on_hover_text(tab.root()).clicked() {
                     view(ViewCommand::SelectTab(tab.id()));
                 }
                 let name = format!("{CLOSE} {title}");
-                let button = ui.add(Button::new(icon::X).small().frame_when_inactive(false));
+                let button = Button::new(icon::X).small().frame_when_inactive(false);
+                let button = keyed(ui, ("close", tab.id()), |ui| ui.add(button));
                 let button = button.on_hover_text(&name);
                 crate::bars::name(&button, &name);
                 if button.clicked() {

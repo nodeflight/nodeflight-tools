@@ -30,19 +30,27 @@ pub enum PanelKind {
     Project,
     /// Modules and graphs for new blocks.
     Catalog,
+    /// Fields of the selection.
+    Inspector,
     /// Diagnostics.
     Problems,
 }
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 3] = [Self::Project, Self::Catalog, Self::Problems];
+    pub const ALL: [Self; 4] = [
+        Self::Project,
+        Self::Catalog,
+        Self::Inspector,
+        Self::Problems,
+    ];
 
     /// Returns the text of the tab.
     pub fn title(self) -> &'static str {
         match self {
             Self::Project => "Project",
             Self::Catalog => "Catalog",
+            Self::Inspector => "Inspector",
             Self::Problems => "Problems",
         }
     }
@@ -78,7 +86,7 @@ impl Default for Dock {
         let mut dock = Self {
             tree: Tree::new(Id::unique("panels"), root, tiles),
         };
-        for kind in [PanelKind::Problems, PanelKind::Catalog, PanelKind::Project] {
+        for kind in PanelKind::ALL.into_iter().rev() {
             dock.open(kind);
         }
         dock
@@ -116,8 +124,8 @@ impl Dock {
     }
 
     /// Adds a panel at its place in the default arrangement: the files and the
-    /// catalog as tabs at the left of the window, the diagnostics below the graphs.
-    /// Its tab comes to the front.
+    /// catalog as tabs at the left of the window, the diagnostics below the graphs, the
+    /// inspector at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
@@ -127,7 +135,7 @@ impl Dock {
         let neighbour = match kind {
             PanelKind::Project => Some((PanelKind::Catalog, 0)),
             PanelKind::Catalog => Some((PanelKind::Project, 1)),
-            PanelKind::Problems => None,
+            PanelKind::Inspector | PanelKind::Problems => None,
         };
         let neighbour = neighbour.and_then(|(other, side)| {
             let tiles = &self.tree.tiles;
@@ -149,6 +157,14 @@ impl Dock {
             return;
         }
         let group = tiles.insert_tab_tile(vec![pane]);
+        self.place(kind, group);
+        // Panels beside each other are in one row, whatever the order of opening.
+        self.tree.simplify(&SIMPLIFICATION);
+    }
+
+    /// Puts a new group with a panel at its place in the default arrangement.
+    fn place(&mut self, kind: PanelKind, group: TileId) {
+        let tiles = &mut self.tree.tiles;
         match kind {
             PanelKind::Project | PanelKind::Catalog => {
                 let Some(root) = self.tree.root else {
@@ -158,20 +174,41 @@ impl Dock {
                 self.tree.root = Some(tiles.insert_container(split));
             }
             PanelKind::Problems => {
+                if let Some(graphs) = graphs_group(tiles) {
+                    self.split(graphs, group, LinearDir::Vertical, 0.8);
+                }
+            }
+            PanelKind::Inspector => {
                 let Some(graphs) = graphs_group(tiles) else {
                     return;
                 };
-                let parent = tiles.parent_of(graphs);
-                let split = Linear::new_binary(LinearDir::Vertical, [graphs, group], 0.8);
-                let split = tiles.insert_container(split);
-                match parent.and_then(|parent| tiles.get_mut(parent)) {
-                    Some(Tile::Container(parent)) => {
-                        let replaced = parent.replace_child(graphs, split);
-                        debug_assert!(replaced.is_some(), "parent has the child");
-                    }
-                    _ => self.tree.root = Some(split),
-                }
+                // The diagnostics have the width of the graphs.
+                let problems = tiles.find_pane(&Pane::Panel(PanelKind::Problems));
+                let below = problems.and_then(|pane| tiles.parent_of(pane));
+                let column = below
+                    .and_then(|below| tiles.parent_of(below))
+                    .filter(|column| tiles.parent_of(graphs) == Some(*column))
+                    .filter(|column| {
+                        matches!(tiles.get_container(*column), Some(Container::Linear(linear))
+                            if linear.dir == LinearDir::Vertical)
+                    });
+                self.split(column.unwrap_or(graphs), group, LinearDir::Horizontal, 0.7);
             }
+        }
+    }
+
+    /// Puts `new` behind a tile, which keeps the part `share` of its space.
+    fn split(&mut self, tile: TileId, new: TileId, direction: LinearDir, share: f32) {
+        let tiles = &mut self.tree.tiles;
+        let parent = tiles.parent_of(tile);
+        let split = Linear::new_binary(direction, [tile, new], share);
+        let split = tiles.insert_container(split);
+        match parent.and_then(|parent| tiles.get_mut(parent)) {
+            Some(Tile::Container(parent)) => {
+                let replaced = parent.replace_child(tile, split);
+                debug_assert!(replaced.is_some(), "parent has the child");
+            }
+            _ => self.tree.root = Some(split),
         }
     }
 
@@ -300,12 +337,12 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Catalog Vertical(graphs Problems))";
+    const DEFAULT: &str = "Horizontal(Project Catalog Vertical(graphs Problems) Inspector)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
-        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 2, 0, 3], [2, 0, 3, 1]] {
             let mut dock = Dock::default();
             for index in order {
                 dock.close(PanelKind::ALL[index]);

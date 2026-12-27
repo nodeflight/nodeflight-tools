@@ -1,0 +1,139 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Facts about wires and about several selected items.
+
+use std::collections::BTreeSet;
+
+use eframe::egui::Ui;
+use nf_core::model::{BlockKind, Named};
+use nf_diagram::{ItemId, Picture, PortId, WireId};
+use nf_layout::MarkKind;
+
+use super::describe;
+use super::form::{Form, fact, section};
+use crate::bars::counted;
+
+/// Returns the name of an end, as a reference in the file has it.
+fn end(end: &WireId) -> String {
+    let (PortId::Input(port) | PortId::Output(port)) = &end.port;
+    match &end.block {
+        ItemId::Block(block) => format!("{block}.{port}"),
+        ItemId::Inport(name) => format!("inport {name}"),
+        ItemId::Outport(name) => format!("outport {name}"),
+        ItemId::Note(_) => port.to_string(),
+    }
+}
+
+/// Shows how the value of a wire reaches its input, when it takes a delay or comes
+/// from another schedule.
+pub(super) fn marks(ui: &mut Ui, picture: &Picture, wire: &WireId) {
+    for mark in picture.marks(wire) {
+        let kind = match mark.kind {
+            MarkKind::Delay => "Delay",
+            MarkKind::Rate => "Rate transition",
+        };
+        fact(ui, kind, kind, &mark.text);
+    }
+}
+
+pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
+    let picture = form.picture;
+    let Some(source) = picture.source(wire) else {
+        return;
+    };
+    ui.strong("Wire");
+    fact(ui, "Source", "Source", &end(source));
+    fact(ui, "Target", "Target", &end(wire));
+    let quantity = picture.quantity(wire);
+    if let Some(text) = quantity {
+        let units = &picture.project().project().catalog().units;
+        let parsed = nf_core::catalog::Quantity::parse(text).unwrap_or_default();
+        let unit = describe::unit(units, &parsed);
+        let is_named = !unit.is_empty() && unit != text;
+        let text = if is_named {
+            format!("{text} ({unit})")
+        } else {
+            text.to_owned()
+        };
+        fact(ui, "Quantity", "Quantity", &text);
+    }
+    marks(ui, picture, wire);
+    if let (ItemId::Block(block), PortId::Input(input)) = (&wire.block, &wire.port) {
+        // Without a result of the compiler, nothing is known.
+        if picture.marks(wire).is_empty()
+            && super::block::is_direct(form, block, input) == Some(true)
+        {
+            fact(ui, "Transfer", "Transfer", "same run");
+        }
+    }
+}
+
+/// Shows what several selected items have in common.
+pub(super) fn several(ui: &mut Ui, picture: &Picture, items: &[ItemId], wires: &[WireId]) {
+    ui.strong(format!(
+        "{} selected",
+        counted(items.len() + wires.len(), "item")
+    ));
+    let count = |is_kind: fn(&ItemId) -> bool| items.iter().filter(|item| is_kind(item)).count();
+    let counts = [
+        ("block", count(|item| matches!(item, ItemId::Block(_)))),
+        ("inport", count(|item| matches!(item, ItemId::Inport(_)))),
+        ("outport", count(|item| matches!(item, ItemId::Outport(_)))),
+        ("note", count(|item| matches!(item, ItemId::Note(_)))),
+        ("wire", wires.len()),
+    ];
+    for (word, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
+        ui.label(counted(count, word));
+    }
+    let blocks = items.iter().filter_map(|item| match item {
+        ItemId::Block(name) => picture.graph()?.blocks.get(name),
+        _ => None,
+    });
+    let blocks: Vec<_> = blocks.collect();
+    if blocks.len() < 2 || blocks.len() < items.len() {
+        return;
+    }
+    let mut common = Vec::new();
+    let kinds = blocks.iter().map(|block| match &block.kind {
+        BlockKind::Module(module) => ("Module", module.value.to_string()),
+        BlockKind::Graph { reference, .. } => ("Graph", reference.value.to_string()),
+    });
+    let kinds: BTreeSet<_> = kinds.collect();
+    if kinds.len() == 1 {
+        common.extend(kinds);
+    }
+    let first = blocks[0].arguments.iter();
+    let arguments = first.filter(|argument| {
+        let mut others = blocks[1..].iter();
+        others.all(|block| {
+            let other = block.arguments.get(argument.name());
+            other.is_some_and(|other| other.value == argument.value)
+        })
+    });
+    let arguments = arguments.map(|argument| {
+        let text = super::entry::argument_text(&argument.value.value);
+        (argument.name(), text)
+    });
+    common.extend(arguments);
+    if common.is_empty() {
+        return;
+    }
+    section(ui, "In common");
+    for (caption, value) in common {
+        fact(ui, caption, &format!("Common {caption}"), &value);
+    }
+}

@@ -1,0 +1,415 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Widgets of the inspector.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    Align, Align2, Button, ComboBox, Key as Press, Label, Layout, Response, RichText, Role, Sense,
+    Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, accesskit,
+    vec2,
+};
+use nf_core::compile::Computed;
+use nf_diagram::Picture;
+
+use super::entry::{Outcome, Target};
+use super::{Field, Held, Inspector, Key, Sight, Subject};
+use crate::bars::keyed;
+use crate::tabs::TabId;
+
+/// Width of the names beside the fields.
+const CAPTION: f32 = 92.0;
+
+/// Panel while it is drawn.
+pub(super) struct Form<'a> {
+    pub(super) inspector: &'a mut Inspector,
+    pub(super) picture: &'a Arc<Picture>,
+    pub(super) tab: TabId,
+    pub(super) subject: Subject,
+    pub(super) is_editable: bool,
+    pub(super) computed: Option<&'a Computed>,
+    /// Instances of the graph with values to show. The top graph is the empty name.
+    pub(super) scopes: Vec<String>,
+    /// Number of further instances.
+    pub(super) omitted: usize,
+}
+
+/// Words beside and under a field.
+#[derive(Default)]
+pub(super) struct Hints<'a> {
+    pub(super) caption: &'a str,
+    /// Unit behind the field.
+    pub(super) unit: &'a str,
+    /// Description under the pointer.
+    pub(super) doc: &'a str,
+    /// Type, range and default.
+    pub(super) details: String,
+    /// The compiler needs a value, and there is none.
+    pub(super) is_missing: bool,
+}
+
+/// Form of a text field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shape {
+    Line,
+    /// `Enter` starts a line.
+    Paragraph,
+}
+
+impl Form<'_> {
+    fn key(&self, name: &str) -> Key {
+        Key {
+            tab: self.tab,
+            graph: self.picture.path().to_owned(),
+            subject: self.subject.clone(),
+            name: name.to_owned(),
+        }
+    }
+
+    /// Shows a field for a text with its caption. `name` is the accessible name.
+    pub(super) fn text(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        target: Target,
+        shape: Shape,
+        hints: Hints<'_>,
+    ) {
+        let key = self.key(name);
+        row(ui, &hints, |ui| {
+            let present = target.present(self.picture);
+            if self.is_editable {
+                self.field(ui, &key, target, present, shape)
+            } else {
+                fixed(ui, name, &present)
+            }
+        });
+        self.reason(ui, &key);
+    }
+
+    fn field(
+        &mut self,
+        ui: &mut Ui,
+        key: &Key,
+        target: Target,
+        present: String,
+        shape: Shape,
+    ) -> Response {
+        let mut text = match &mut self.inspector.field {
+            Field::Typing {
+                key: own,
+                text,
+                is_drawn,
+                ..
+            } if own == key => {
+                *is_drawn = true;
+                text.clone()
+            }
+            Field::Refused { refusal, .. } if refusal.key == *key => {
+                refusal.text.clone().unwrap_or(present)
+            }
+            _ => present,
+        };
+        let widget = match shape {
+            Shape::Line => TextEdit::singleline(&mut text),
+            Shape::Paragraph => TextEdit::multiline(&mut text).desired_rows(2),
+        };
+        let widget = widget
+            .id(ui.scope_id().with(key))
+            .desired_width(ui.available_width());
+        let response = ui.add(widget);
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_label(key.name.as_str()));
+
+        // The user goes on with a refused text, for the state that is shown now.
+        let is_resumed = response.gained_focus()
+            && matches!(&self.inspector.field, Field::Refused { refusal, .. }
+                if refusal.key == *key && refusal.text.is_some());
+        if response.changed() || is_resumed {
+            self.typed(key, target, text);
+        }
+        let is_typing =
+            matches!(&self.inspector.field, Field::Typing { key: own, .. } if own == key);
+        if response.lost_focus() && ui.input(|input| input.key_pressed(Press::Escape)) {
+            let is_refused = matches!(&self.inspector.field, Field::Refused { refusal, .. } if refusal.key == *key);
+            if is_typing || is_refused {
+                self.inspector.field = Field::None;
+            }
+        } else if is_typing {
+            // egui ends the entry with the release of the button. The press can begin
+            // the next action already, which has to find the text in the project.
+            let is_pressed_elsewhere = ui.input(|input| {
+                let position = input.pointer.interact_pos();
+                input.pointer.any_pressed() && !position.is_some_and(|p| response.rect.contains(p))
+            });
+            if response.lost_focus() || is_pressed_elsewhere {
+                self.inspector.commit(true);
+            }
+        }
+        response
+    }
+
+    /// Keeps a text that differs from the project. The first change fixes the picture
+    /// that it belongs to.
+    fn typed(&mut self, key: &Key, target: Target, new: String) {
+        match &mut self.inspector.field {
+            Field::Typing { key: own, text, .. } if own == key => *text = new,
+            _ => {
+                // The entry in another field ends with the press or the key that leads
+                // here, so there is none to lose.
+                self.inspector.commit(true);
+                self.inspector.answer(key);
+                self.inspector.set_field(Field::Typing {
+                    key: key.clone(),
+                    target,
+                    picture: self.picture.clone(),
+                    text: new,
+                    is_drawn: true,
+                });
+            }
+        }
+    }
+
+    /// Shows a list of values, which `options` gives with their texts when the list
+    /// is open. `edit` makes the edit for the chosen one, in the picture that the list
+    /// was opened in.
+    pub(super) fn choice<T>(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        present: &str,
+        hints: Hints<'_>,
+        options: impl FnOnce(&Picture) -> Vec<(String, T)>,
+        edit: impl FnOnce(&Picture, T) -> Outcome,
+    ) {
+        let key = self.key(name);
+        row(ui, &hints, |ui| {
+            if !self.is_editable {
+                return fixed(ui, name, present);
+            }
+            let list = ComboBox::from_id_salt(&key)
+                .selected_text(present)
+                .width(ui.available_width())
+                .truncate();
+            let shown = list.show_ui(ui, |ui| {
+                let picture = self.hold(&key);
+                let mut chosen = None;
+                for (text, value) in options(&picture) {
+                    let is_present = text == present;
+                    if ui.selectable_label(is_present, &text).clicked() && !is_present {
+                        chosen = Some(value);
+                    }
+                }
+                chosen.map(|value| (picture, value))
+            });
+            ui.ctx().accesskit_node_builder(shown.response.id, |node| {
+                node.set_label(name);
+            });
+            match shown.inner {
+                Some(Some((picture, value))) => {
+                    self.release(&key);
+                    let outcome = edit(&picture, value);
+                    self.send(key.clone(), outcome);
+                }
+                Some(None) => {}
+                None => self.release(&key),
+            }
+            shown.response
+        });
+        self.reason(ui, &key);
+    }
+
+    /// Shows a button. `edit` makes the edit in the picture that the button was
+    /// pressed in. [`reason`](Self::refusal) shows a refusal.
+    pub(super) fn button(
+        &mut self,
+        ui: &mut Ui,
+        text: &str,
+        name: &str,
+        is_possible: bool,
+        edit: impl FnOnce(&Picture) -> Outcome,
+    ) {
+        let key = self.key(name);
+        let is_enabled = self.is_editable && is_possible;
+        let button = Button::new(text).frame_when_inactive(text == name);
+        let response = keyed(ui, &key, |ui| ui.add_enabled(is_enabled, button));
+        let response = response.on_hover_text(name);
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, is_enabled, name));
+        if response.clicked() {
+            // A key has no press before the click.
+            let picture = self.hold(&key);
+            self.release(&key);
+            let outcome = edit(&picture);
+            self.send(key, outcome);
+        } else if response.is_pointer_button_down_on() {
+            self.hold(&key);
+        } else {
+            self.release(&key);
+        }
+    }
+
+    fn send(&mut self, key: Key, outcome: Outcome) {
+        let label = match &outcome {
+            Ok(Some(edit)) => edit.label.clone(),
+            Ok(None) | Err(_) => key.name.clone(),
+        };
+        self.inspector.send(key, label, None, outcome);
+    }
+
+    /// Returns the picture in which the use of a widget began, which is the present
+    /// one at first.
+    fn hold(&mut self, key: &Key) -> Arc<Picture> {
+        match &self.inspector.held {
+            Some(held) if held.key == *key => held.picture.clone(),
+            _ => {
+                self.inspector.held = Some(Held {
+                    key: key.clone(),
+                    picture: self.picture.clone(),
+                });
+                self.picture.clone()
+            }
+        }
+    }
+
+    fn release(&mut self, key: &Key) {
+        if self
+            .inspector
+            .held
+            .as_ref()
+            .is_some_and(|held| held.key == *key)
+        {
+            self.inspector.held = None;
+        }
+    }
+
+    /// Shows why the change of a button was refused.
+    pub(super) fn refusal(&mut self, ui: &mut Ui, name: &str) {
+        let key = self.key(name);
+        self.reason(ui, &key);
+    }
+
+    fn reason(&mut self, ui: &mut Ui, key: &Key) {
+        if let Field::Refused { refusal, sight } = &mut self.inspector.field
+            && refusal.key == *key
+        {
+            *sight = Sight::Now;
+            let text = RichText::new(&refusal.reason).color(ui.visuals().error_fg_color);
+            ui.add(Label::new(text).wrap());
+        }
+    }
+}
+
+/// Shows a caption with a control, and the details under them.
+fn row(ui: &mut Ui, hints: &Hints<'_>, control: impl FnOnce(&mut Ui) -> Response) {
+    ui.horizontal_top(|ui| {
+        if !hints.caption.is_empty() {
+            let caption = RichText::new(hints.caption).color(ui.visuals().weak_text_color());
+            let caption = unnamed(ui, caption, Some(CAPTION));
+            // A long name is cut.
+            let text = format!("{}\n{}", hints.caption, hints.doc);
+            caption.on_hover_text(text.trim_end());
+        }
+        let layout = Layout::right_to_left(Align::Min);
+        ui.with_layout(layout, |ui| {
+            if !hints.unit.is_empty() {
+                unnamed(ui, RichText::new(hints.unit), None);
+            }
+            let response = control(ui);
+            if hints.is_missing {
+                let stroke = Stroke::new(1.5, ui.visuals().warn_fg_color);
+                let rect = response.rect.expand(1.0);
+                ui.painter()
+                    .rect_stroke(rect, 2.0, stroke, StrokeKind::Outside);
+            }
+            if !hints.doc.is_empty() {
+                response.on_hover_text(hints.doc);
+            }
+        });
+    });
+    if hints.is_missing {
+        let text = format!("Missing: {}", hints.details);
+        note(ui, RichText::new(text).color(ui.visuals().warn_fg_color));
+    } else if !hints.details.is_empty() {
+        note(ui, RichText::new(&hints.details).weak());
+    }
+}
+
+fn note(ui: &mut Ui, text: RichText) {
+    ui.add(Label::new(text.small()).wrap());
+}
+
+/// Paints a text beside a widget. A label would repeat the accessible name of the
+/// widget, and could be taken for an item of the graph with the same name.
+fn unnamed(ui: &mut Ui, text: RichText, width: Option<f32>) -> Response {
+    let limit = width.unwrap_or(f32::INFINITY);
+    let text = WidgetText::from(text);
+    let galley = text.into_galley(ui, Some(TextWrapMode::Truncate), limit, TextStyle::Body);
+    let size = vec2(
+        width.unwrap_or(galley.size().x),
+        ui.spacing().interact_size.y.max(galley.size().y),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let place = Align2::LEFT_CENTER.align_size_within_rect(galley.size(), rect);
+    let color = ui.visuals().text_color();
+    ui.painter().galley(place.min, galley, color);
+    response
+}
+
+/// Shows a value that the user cannot change.
+pub(super) fn fixed(ui: &mut Ui, name: &str, value: &str) -> Response {
+    let text = if value.is_empty() { "-" } else { value };
+    // The height is that of the text, not that of the panel.
+    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let layout = Layout::top_down(Align::Min);
+    let response = ui
+        .allocate_ui_with_layout(size, layout, |ui| {
+            ui.add_space(2.0);
+            ui.add(Label::new(text).selectable(true).wrap())
+        })
+        .inner;
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        // The value is no name, which an item of the graph can have as well.
+        node.set_role(accesskit::Role::TextInput);
+        node.set_read_only();
+        node.set_label(name);
+        node.set_value(value);
+    });
+    response
+}
+
+/// Shows a value of the compiler or of another file with its caption.
+pub(super) fn fact(ui: &mut Ui, caption: &str, name: &str, value: &str) {
+    let hints = Hints {
+        caption,
+        ..Hints::default()
+    };
+    row(ui, &hints, |ui| fixed(ui, name, value));
+}
+
+/// Shows the title of a part of the panel.
+pub(super) fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.separator();
+    ui.weak(title);
+}
+
+/// Shows a description that belongs to another file.
+pub(super) fn description(ui: &mut Ui, doc: &str) {
+    if !doc.is_empty() {
+        ui.add(Label::new(RichText::new(doc).weak()).wrap());
+    }
+}

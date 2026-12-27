@@ -19,7 +19,8 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Align, Button, Context, Layout, Response, RichText, ThemePreference, Ui, WidgetInfo,
+    self, Align, AsIdSalt, Button, Context, Layout, Response, RichText, ThemePreference, Ui,
+    UiBuilder, WidgetInfo,
 };
 use egui_phosphor::regular as icon;
 use nf_core::diagnostic::Severity;
@@ -37,6 +38,14 @@ const ICON: f32 = 18.0;
 /// Gives a widget that shows an icon its accessible name.
 pub fn name(response: &Response, name: &str) {
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
+}
+
+/// Shows widgets whose identity depends on `key` alone. egui counts the widgets of a
+/// window part otherwise, so one that appears between the press and the release of the
+/// button makes the click one on another widget.
+pub fn keyed<R>(ui: &mut Ui, key: impl AsIdSalt, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = ui.scope_id().with(key);
+    ui.scope_builder(UiBuilder::new().scope_id(id), add).inner
 }
 
 /// Returns the texts of `items` below each other.

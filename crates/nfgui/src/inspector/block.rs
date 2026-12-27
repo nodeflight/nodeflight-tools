@@ -1,0 +1,552 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Fields of a block.
+
+use eframe::egui::Ui;
+use nf_app::command::Command;
+use nf_core::catalog::{self, ArgumentKind, Constant, ValueType};
+use nf_core::compile::Transfer;
+use nf_core::model::{
+    ArgumentValue, Block, BlockKind, Graph, HierarchicalName, Name, Named, Param, Source,
+};
+use nf_diagram::{ItemId, Picture, PortId, WireId};
+
+use super::entry::{self, Outcome, Target};
+use super::form::{Form, Hints, Shape, description, fact, section};
+use super::values::{self, below};
+use super::{describe, wire};
+
+/// Text of a list without a value.
+pub(super) const NONE: &str = "none";
+/// Text for a param of an instance that no param of the graph gives.
+const OWN: &str = "own value";
+
+/// What a block instantiates.
+enum Interface<'a> {
+    Module(&'a catalog::Module),
+    Graph(&'a Graph),
+    /// The project does not have it, or the module is in no catalog.
+    Unknown,
+}
+
+/// Shows the block `name` of the graph.
+pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, name: &str) {
+    let picture = form.picture.clone();
+    let Some(block) = picture.graph().and_then(|graph| graph.blocks.get(name)) else {
+        return;
+    };
+    let project = picture.project();
+    let interface = match &block.kind {
+        BlockKind::Module(module) => {
+            ui.strong(format!("Module {}", module.value));
+            let module = project.project().catalog().modules.get(&module.value);
+            module.map_or(Interface::Unknown, Interface::Module)
+        }
+        BlockKind::Graph { reference, .. } => {
+            ui.strong(format!("Instance of {}", reference.value));
+            let target = project.target(picture.path(), name);
+            let target = target.and_then(|path| project.graph(path));
+            target.map_or(Interface::Unknown, |(_, graph)| Interface::Graph(graph))
+        }
+    };
+    match &interface {
+        Interface::Module(module) => description(ui, &module.doc),
+        Interface::Graph(graph) => description(ui, graph.doc.as_deref().unwrap_or_default()),
+        Interface::Unknown => {
+            ui.colored_label(ui.visuals().warn_fg_color, "Not known");
+        }
+    }
+    let hints = |caption| Hints {
+        caption,
+        ..Hints::default()
+    };
+    let target = Target::Item(ItemId::Block(name.into()));
+    form.text(ui, "Name", target, Shape::Line, hints("Name"));
+    let target = Target::BlockDoc(name.to_owned());
+    form.text(
+        ui,
+        "Description",
+        target,
+        Shape::Paragraph,
+        hints("Description"),
+    );
+
+    arguments(form, ui, block, &interface);
+    inputs(form, ui, block, &interface);
+    outputs(ui, &interface, &picture);
+    if let Interface::Graph(graph) = &interface {
+        params(form, ui, block, graph);
+    }
+    computed(form, ui, block);
+}
+
+fn arguments(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface<'_>) {
+    /// A schedule port of a graph is an argument as well.
+    const PORT: ArgumentKind = ArgumentKind::Schedule {
+        direction: catalog::Direction::In,
+        optional: false,
+    };
+    let known: Vec<(&str, &str, &ArgumentKind)> = match interface {
+        Interface::Module(module) => {
+            let arguments = module.arguments.iter();
+            let arguments = arguments.filter(|a| !matches!(a.kind, ArgumentKind::Link { .. }));
+            arguments
+                .map(|a| (a.name.as_str(), a.doc.as_str(), &a.kind))
+                .collect()
+        }
+        Interface::Graph(graph) => {
+            let ports = graph.schedules.iter();
+            ports
+                .map(|port| (port.name(), port.doc.as_deref().unwrap_or_default(), &PORT))
+                .collect()
+        }
+        Interface::Unknown => Vec::new(),
+    };
+    let given = block.arguments.iter().map(Named::name);
+    let is_known = |name: &str| known.iter().any(|(own, ..)| *own == name);
+    let unknown: Vec<&str> = given.filter(|name| !is_known(name)).collect();
+    if known.is_empty() && unknown.is_empty() {
+        return;
+    }
+    section(ui, "Arguments");
+    for (name, doc, kind) in &known {
+        argument(form, ui, block, name, doc, kind);
+    }
+    for name in unknown {
+        let present = block.arguments.get(name);
+        let present = present.map(|a| entry::argument_text(&a.value.value));
+        fact(
+            ui,
+            name,
+            &format!("Argument {name}"),
+            &present.unwrap_or_default(),
+        );
+        let button = format!("Remove argument {name}");
+        // Without a known interface, it is not known to be superfluous.
+        if !matches!(interface, Interface::Unknown) {
+            form.button(ui, "Remove unknown argument", &button, true, |picture| {
+                entry::set_argument(picture, block.name(), name, None)
+            });
+            form.refusal(ui, &button);
+        }
+    }
+}
+
+fn argument(
+    form: &mut Form<'_>,
+    ui: &mut Ui,
+    block: &Block,
+    name: &str,
+    doc: &str,
+    kind: &ArgumentKind,
+) {
+    let present = block
+        .arguments
+        .get(name)
+        .map(|argument| &argument.value.value);
+    let units = &form.picture.project().project().catalog().units;
+    let unit = kind
+        .quantity()
+        .map(|quantity| describe::unit(units, quantity));
+    let unit = unit.unwrap_or_default();
+    let hints = Hints {
+        caption: name,
+        unit: &unit,
+        doc,
+        details: describe::argument(kind),
+        is_missing: present.is_none() && describe::is_required(kind),
+    };
+    let label = format!("Argument {name}");
+    let tags = |picture: &Picture| match kind {
+        ArgumentKind::Schedule { .. } => {
+            let graph = picture.graph()?;
+            Some(
+                graph
+                    .schedules
+                    .iter()
+                    .map(|s| s.name().to_owned())
+                    .collect(),
+            )
+        }
+        ArgumentKind::Peripheral { accepts, .. } => picture.project().peripherals(*accepts),
+        ArgumentKind::Const(Constant::Bool { .. }) => {
+            Some(vec!["false".to_owned(), "true".to_owned()])
+        }
+        ArgumentKind::Const(_) | ArgumentKind::Text { .. } | ArgumentKind::Link { .. } => None,
+    };
+    // Whether there is a list does not need the list.
+    let is_list = match kind {
+        ArgumentKind::Schedule { .. } | ArgumentKind::Const(Constant::Bool { .. }) => true,
+        ArgumentKind::Peripheral { .. } => form.picture.project().project().hardware().is_some(),
+        _ => false,
+    };
+    if !is_list {
+        let target = Target::Argument {
+            block: block.name().to_owned(),
+            argument: name.to_owned(),
+        };
+        return form.text(ui, &label, target, Shape::Line, hints);
+    }
+    let shown = present.map_or_else(|| NONE.to_owned(), entry::argument_text);
+    let is_bool = matches!(kind, ArgumentKind::Const(_));
+    form.choice(
+        ui,
+        &label,
+        &shown,
+        hints,
+        |picture| {
+            let value = |text: String| match is_bool {
+                true => ArgumentValue::Bool(text == "true"),
+                false => ArgumentValue::Text(text),
+            };
+            let tags = tags(picture).unwrap_or_default().into_iter();
+            let values = tags.map(|text| (text.clone(), Some(value(text))));
+            std::iter::once((NONE.to_owned(), None))
+                .chain(values)
+                .collect()
+        },
+        |picture, value| entry::set_argument(picture, block.name(), name, value),
+    );
+}
+
+/// Input of an interface.
+struct Port<'a> {
+    name: &'a str,
+    doc: &'a str,
+    details: String,
+    /// `None` for an inport, whose readers give the type.
+    kind: Option<ValueType>,
+    is_required: bool,
+}
+
+fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface<'_>) {
+    let ports: Vec<Port<'_>> = match interface {
+        Interface::Module(module) => {
+            let arguments = module.arguments.iter();
+            let links = arguments.filter_map(|argument| match &argument.kind {
+                kind @ ArgumentKind::Link { signal, optional } => Some(Port {
+                    name: &argument.name,
+                    doc: &argument.doc,
+                    details: describe::argument(kind),
+                    kind: Some(signal.value_type()),
+                    is_required: !optional,
+                }),
+                _ => None,
+            });
+            links.collect()
+        }
+        Interface::Graph(graph) => {
+            let ports = graph.inports.iter().map(|port| Port {
+                name: port.name(),
+                doc: port.doc.as_deref().unwrap_or_default(),
+                details: port
+                    .quantity
+                    .as_ref()
+                    .map_or_else(String::new, |q| q.value.to_string()),
+                kind: None,
+                is_required: true,
+            });
+            ports.collect()
+        }
+        Interface::Unknown => Vec::new(),
+    };
+    let given = block.inputs.iter().map(Named::name);
+    let unknown = given.filter(|name| !ports.iter().any(|port| port.name == *name));
+    let unknown: Vec<Port<'_>> = unknown
+        .map(|name| Port {
+            name,
+            doc: "",
+            details: "Not known".to_owned(),
+            kind: None,
+            is_required: false,
+        })
+        .collect();
+    if ports.is_empty() && unknown.is_empty() {
+        return;
+    }
+    section(ui, "Inputs");
+    for port in ports.iter().chain(&unknown) {
+        input(form, ui, block, port);
+    }
+}
+
+/// Source that the user can choose for an input. A wire is drawn in the graph.
+enum Feed {
+    Present,
+    None,
+    Param(String),
+}
+
+fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
+    let source = block.inputs.get(port.name).map(|input| &input.source);
+    let shown = match source {
+        Some(Source::Wire { from, .. }) => format!("wire {}", from.value),
+        Some(Source::Param(param)) => format!("param {}", param.value),
+        None => NONE.to_owned(),
+    };
+    let hints = Hints {
+        caption: port.name,
+        unit: "",
+        doc: port.doc,
+        details: port.details.clone(),
+        is_missing: source.is_none() && port.is_required,
+    };
+    let is_wire = matches!(source, Some(Source::Wire { .. }));
+    form.choice(
+        ui,
+        &format!("Input {}", port.name),
+        &shown,
+        hints,
+        |picture| {
+            let mut feeds = vec![(NONE.to_owned(), Feed::None)];
+            if is_wire {
+                feeds.push((shown.clone(), Feed::Present));
+            }
+            let params = picture.graph().into_iter().flat_map(|graph| &graph.params);
+            let params = params.filter(|param| {
+                port.kind
+                    .is_none_or(|kind| kind == entry::type_of(&param.kind))
+            });
+            feeds.extend(params.map(|param| {
+                let name = param.name().to_owned();
+                (format!("param {name}"), Feed::Param(name))
+            }));
+            feeds
+        },
+        |picture, feed| {
+            let param = match feed {
+                Feed::Present => return Ok(None),
+                Feed::None => None,
+                Feed::Param(param) => Some(param),
+            };
+            Ok(picture.bind_input(block.name(), port.name, param.as_deref()))
+        },
+    );
+    if let Some(quantity) = quantity(form, block, port.name) {
+        fact(
+            ui,
+            "Quantity",
+            &format!("Quantity of {}", port.name),
+            &quantity,
+        );
+    }
+    if is_wire {
+        let input = PortId::Input(port.name.into());
+        let wire = WireId::new(ItemId::Block(block.name().into()), input);
+        wire::marks(ui, form.picture, &wire);
+    }
+}
+
+/// Returns the quantity that the compiler finds for an input, when no two of the
+/// shown instances differ in it.
+fn quantity(form: &Form<'_>, block: &Block, input: &str) -> Option<String> {
+    let computed = form.computed?;
+    let mut found = form.scopes.iter().filter_map(|scope| {
+        let name = HierarchicalName::new(&below(scope, block.name()))?;
+        let quantity = computed.quantities.get(&(name, input.to_owned()))?;
+        Some(quantity.to_string())
+    });
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
+}
+
+fn outputs(ui: &mut Ui, interface: &Interface<'_>, picture: &Picture) {
+    let outputs: Vec<(&str, &str, String)> = match interface {
+        Interface::Module(module) => {
+            let outputs = module.outputs.iter();
+            outputs
+                .map(|o| (o.name.as_str(), o.doc.as_str(), describe::signal(&o.signal)))
+                .collect()
+        }
+        Interface::Graph(graph) => {
+            let outputs = graph.outports.iter();
+            outputs
+                .map(|o| {
+                    (
+                        o.name(),
+                        o.doc.as_deref().unwrap_or_default(),
+                        String::new(),
+                    )
+                })
+                .collect()
+        }
+        Interface::Unknown => return,
+    };
+    if outputs.is_empty() || picture.graph().is_none() {
+        return;
+    }
+    section(ui, "Outputs");
+    for (name, doc, details) in outputs {
+        fact(
+            ui,
+            name,
+            &format!("Output {name}"),
+            if details.is_empty() { doc } else { &details },
+        );
+    }
+}
+
+/// Shows the params of an instance: what binds them, or their values.
+fn params(form: &mut Form<'_>, ui: &mut Ui, block: &Block, graph: &Graph) {
+    let BlockKind::Graph { bindings, .. } = &block.kind else {
+        return;
+    };
+    let unknown = bindings.iter().map(Named::name);
+    let unknown: Vec<&str> = unknown
+        .filter(|name| graph.params.get(name).is_none())
+        .collect();
+    if graph.params.is_empty() && unknown.is_empty() {
+        return;
+    }
+    section(ui, "Params");
+    for param in &graph.params {
+        binding(form, ui, block, param.name(), Some(param));
+    }
+    for name in unknown {
+        binding(form, ui, block, name, None);
+    }
+}
+
+fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: Option<&Param>) {
+    let BlockKind::Graph { bindings, .. } = &block.kind else {
+        return;
+    };
+    let from = bindings.get(name).map(|binding| &binding.from.value);
+    let shown = from.map_or_else(|| OWN.to_owned(), |from| format!("param {from}"));
+    let kind = param.map(|param| entry::type_of(&param.kind));
+    let doc = param
+        .and_then(|param| param.doc.as_deref())
+        .unwrap_or_default();
+    let hints = Hints {
+        caption: name,
+        unit: "",
+        doc,
+        details: match param {
+            Some(param) => param_text(param),
+            None => "Not known".to_owned(),
+        },
+        is_missing: false,
+    };
+    form.choice(
+        ui,
+        &format!("Param {name}"),
+        &shown,
+        hints,
+        |picture| {
+            let params = picture.graph().into_iter().flat_map(|graph| &graph.params);
+            let params = params.filter(|param| kind == Some(entry::type_of(&param.kind)));
+            let params = params.map(|param| {
+                let name = param.name.value.clone();
+                (format!("param {name}"), Some(name))
+            });
+            std::iter::once((OWN.to_owned(), None))
+                .chain(params)
+                .collect()
+        },
+        |picture, from| bind(picture, block.name(), name, from),
+    );
+    if let Some(param) = param {
+        values::show(form, ui, block.name(), name, &param.kind);
+    }
+}
+
+fn bind(picture: &Picture, block: &str, param: &str, from: Option<Name>) -> Outcome {
+    let names = Name::new(block).zip(Name::new(param));
+    let (name, inner) = names.ok_or("[edit error]: Invalid name")?;
+    let graph = picture.path().to_owned();
+    let (label, command) = match from {
+        Some(from) => {
+            let label = format!("Bind {block}/{param} to {from}");
+            let command = Command::BindParam {
+                graph,
+                block: name,
+                param: inner,
+                from,
+            };
+            (label, command)
+        }
+        None => {
+            let label = format!("Unbind {block}/{param}");
+            let command = Command::UnbindParam {
+                graph,
+                block: name,
+                param: inner,
+            };
+            (label, command)
+        }
+    };
+    Ok(Some(picture.edit(label, vec![command])))
+}
+
+/// Returns type, quantity, range and default of a param.
+pub(super) fn param_text(param: &Param) -> String {
+    let kind = entry::type_of(&param.kind).to_string();
+    let quantity = entry::quantity_of(&param.kind).map(ToString::to_string);
+    let range = Some(entry::range(&param.kind)).filter(|range| !range.is_empty());
+    let default = format!("default {}", entry::default(&param.kind));
+    let parts = [
+        Some(kind),
+        quantity.filter(|q| q != "1"),
+        range,
+        Some(default),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// Shows where the shown instances of the block run.
+fn computed(form: &Form<'_>, ui: &mut Ui, block: &Block) {
+    let Some(computed) = form.computed else {
+        return;
+    };
+    let places = form.scopes.iter().filter_map(|scope| {
+        let name = below(scope, block.name());
+        let placement = computed.places.get(name.as_str())?;
+        let rate = computed.rates.get(placement.schedule.as_str());
+        let rate = rate.map_or_else(String::new, |rate| format!(" at {rate} Hz"));
+        let text = format!("place {} on {}{rate}", placement.place, placement.schedule);
+        Some((name, text))
+    });
+    let places: Vec<(String, String)> = places.collect();
+    if places.is_empty() {
+        return;
+    }
+    section(ui, "Execution");
+    for (name, text) in places {
+        let caption = if form.scopes.len() > 1 {
+            name.as_str()
+        } else {
+            "Runs"
+        };
+        fact(ui, caption, &format!("Execution of {name}"), &text);
+    }
+}
+
+/// Returns whether an input reads a value of an earlier run or of another schedule.
+pub(super) fn is_direct(form: &Form<'_>, block: &str, input: &str) -> Option<bool> {
+    let computed = form
+        .computed
+        .filter(|computed| !computed.places.is_empty())?;
+    let mut transfers = computed.transfers.iter();
+    Some(!transfers.any(|((name, own), transfer)| {
+        let (Transfer::Delay | Transfer::Rate { .. }) = transfer;
+        own == input
+            && form
+                .scopes
+                .iter()
+                .any(|scope| below(scope, block) == name.as_str())
+    }))
+}

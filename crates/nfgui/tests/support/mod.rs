@@ -45,6 +45,24 @@ pub const PROJECT: &str = "bench-lib.nfproj";
 /// Path of the top graph.
 pub const TOP: &str = "system.nfgraph";
 
+/// Returns the lines that differ, `-` before a removed and `+` before a new one.
+pub fn changes(before: &str, after: &str) -> Vec<String> {
+    let only = |a: &str, b: &str, sign: &str| {
+        let mut other: Vec<&str> = b.lines().collect();
+        let mut lines = Vec::new();
+        for line in a.lines() {
+            match other.iter().position(|l| *l == line) {
+                Some(index) => drop(other.remove(index)),
+                None => lines.push(format!("{sign}{}", line.trim())),
+            }
+        }
+        lines
+    };
+    let mut lines = only(before, after, "-");
+    lines.extend(only(after, before, "+"));
+    lines
+}
+
 /// Project and state directories that outlive an editor.
 pub struct Place {
     pub project: TempDir,
@@ -266,6 +284,68 @@ impl Editor {
         self.key(Modifiers::COMMAND, Key::A);
         self.harness.event(Event::Text(text.to_owned()));
         self.steps(3);
+    }
+
+    /// Brings a widget of a panel into view.
+    pub fn reveal(&mut self, name: &str) {
+        self.harness.get_by_label(name).scroll_to_me();
+        // egui scrolls in several frames, and starts in the second one.
+        self.steps(3);
+        let mut last = None;
+        for _ in 0..20 {
+            let place = Some(self.harness.get_by_label(name).rect());
+            if place == last {
+                break;
+            }
+            last = place;
+            self.steps(1);
+        }
+    }
+
+    /// Puts a text into a field, whose entry goes on.
+    pub fn type_into(&mut self, field: &str, text: &str) {
+        self.reveal(field);
+        self.click(field);
+        if text.is_empty() {
+            self.key(Modifiers::COMMAND, Key::A);
+            self.key(Modifiers::NONE, Key::Backspace);
+        } else {
+            self.write(text);
+        }
+    }
+
+    /// Puts a text into a field and ends the entry.
+    pub fn enter(&mut self, field: &str, text: &str) {
+        self.type_into(field, text);
+        // Enter starts a line in some fields.
+        self.key(Modifiers::NONE, Key::Tab);
+        self.settle();
+    }
+
+    /// Chooses a line of a list.
+    pub fn pick(&mut self, list: &str, line: &str) {
+        self.reveal(list);
+        self.click(list);
+        self.press(line);
+        self.settle();
+    }
+
+    /// Clicks a button of a panel.
+    pub fn push(&mut self, button: &str) {
+        self.reveal(button);
+        self.click(button);
+        self.settle();
+    }
+
+    /// Returns the value of a field or a list.
+    pub fn value(&self, name: &str) -> String {
+        let node = self.harness.get_by_label(name);
+        node.accesskit_node().value().unwrap_or_default()
+    }
+
+    /// Selects an item of the graph.
+    pub fn select(&mut self, name: &str) {
+        self.click_at(self.center(name));
     }
 
     pub fn click_at(&mut self, position: Pos2) {

@@ -1,0 +1,413 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Panel for the selection of the active graph.
+//!
+//! A field, a list and a button belong to the picture in which the user began to use
+//! them: with the first change of a text, with the opening of a list, with the press of
+//! the button. The edit names the files of this picture, so it is refused when they
+//! have changed. A [`Key`] names the item, so a text that is not finished when the
+//! selection changes goes to the item that it was typed for, or nowhere.
+
+mod block;
+mod describe;
+mod entry;
+mod form;
+mod graph;
+mod values;
+mod wire;
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+
+use eframe::egui::{ScrollArea, Ui};
+use nf_app::Version;
+use nf_app::command::Command;
+use nf_core::compile::Computed;
+use nf_diagram::{Edit, ItemId, Picture, WireId};
+
+use crate::document::Access;
+use crate::tabs::TabId;
+use entry::{Outcome, Target};
+use form::Form;
+
+/// Instances whose values a graph shows that the tab has not entered from the top
+/// graph. A graph can have thousands.
+const MAX_SCOPES: usize = 8;
+
+/// Width that the scroll bar has beside the fields.
+const SCROLL_BAR: f32 = 10.0;
+
+/// What the inspector shows of the window.
+pub struct View<'a> {
+    pub tab: TabId,
+    /// Project path of the graph that the tab began with.
+    pub root: &'a str,
+    /// Names of the blocks that lead from there to the shown graph.
+    pub instances: Vec<String>,
+    pub picture: &'a Arc<Picture>,
+    pub access: Access,
+    pub items: Vec<ItemId>,
+    pub wires: Vec<WireId>,
+    pub computed: Option<&'a Computed>,
+}
+
+/// What the panel is about.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Subject {
+    Graph,
+    Item(ItemId),
+    Wire(WireId),
+    Several,
+}
+
+/// Place of a widget, for as long as its item has its name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub tab: TabId,
+    /// Project path of the graph.
+    pub graph: String,
+    subject: Subject,
+    /// Accessible name, unique for the subject.
+    name: String,
+}
+
+/// List of items in the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Section {
+    Schedule,
+    Param,
+    Inport,
+    Outport,
+}
+
+/// State of the fields between frames.
+#[derive(Debug, Default)]
+pub struct Inspector {
+    field: Field,
+    held: Option<Held>,
+    /// Items of the lists that show their fields, by project path of the graph.
+    expanded: BTreeSet<(String, Section, String)>,
+    outgoing: Vec<Outgoing>,
+    /// Refusals whose field is gone, for a message.
+    lost: Vec<Refusal>,
+}
+
+/// Field that differs from the project.
+#[derive(Debug, Default)]
+enum Field {
+    #[default]
+    None,
+    /// The user types.
+    Typing {
+        key: Key,
+        target: Target,
+        /// Picture in which the first change was made.
+        picture: Arc<Picture>,
+        text: String,
+        is_drawn: bool,
+    },
+    /// The last change was refused.
+    Refused { refusal: Refusal, sight: Sight },
+}
+
+/// Whether the user can have read a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sight {
+    Unseen,
+    /// Drawn in an earlier frame, but not yet in this one.
+    Earlier,
+    Now,
+}
+
+/// Change that the project has not taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    key: Key,
+    /// Description of the change.
+    label: String,
+    /// Text of the field; `None` for a list and a button.
+    text: Option<String>,
+    reason: String,
+}
+
+impl fmt::Display for Refusal {
+    /// Writes the reason and names the change, for a message without its field.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}\nNot applied: {}", self.reason, self.label)
+    }
+}
+
+/// List or button in use.
+#[derive(Debug)]
+struct Held {
+    key: Key,
+    /// Picture in which the use began.
+    picture: Arc<Picture>,
+}
+
+/// Change that waits for the end of the frame.
+#[derive(Debug)]
+pub struct Outgoing {
+    pub key: Key,
+    label: String,
+    text: Option<String>,
+    pub edit: Result<Edit, String>,
+}
+
+impl Outgoing {
+    /// Returns the change with the reason why the project has not taken it.
+    pub fn refused(self, reason: String) -> Refusal {
+        Refusal {
+            key: self.key,
+            label: self.label,
+            text: self.text,
+            reason,
+        }
+    }
+}
+
+impl Section {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::Param => "param",
+            Self::Inport => "inport",
+            Self::Outport => "outport",
+        }
+    }
+}
+
+impl Inspector {
+    /// Shows the selection of a graph.
+    pub fn show(&mut self, ui: &mut Ui, view: View<'_>) {
+        let picture = view.picture;
+        let exists = |item: &ItemId| picture.has(item);
+        let items: Vec<ItemId> = view.items.into_iter().filter(exists).collect();
+        let wires = view.wires.into_iter();
+        let wires: Vec<WireId> = wires
+            .filter(|wire| picture.source(wire).is_some())
+            .collect();
+        let subject = match (items.as_slice(), wires.as_slice()) {
+            ([], []) => Subject::Graph,
+            ([item], []) => Subject::Item(item.clone()),
+            ([], [wire]) => Subject::Wire(wire.clone()),
+            _ => Subject::Several,
+        };
+        let is_top = view.root == picture.project().project().top().path();
+        let (scopes, omitted) = scopes(is_top, view.root, &view.instances, view.computed);
+        let salt = (view.tab, picture.path().to_owned(), subject.clone());
+        let mut form = Form {
+            inspector: self,
+            picture,
+            tab: view.tab,
+            subject: subject.clone(),
+            is_editable: view.access == Access::Edit,
+            computed: view.computed,
+            scopes,
+            omitted,
+        };
+        ScrollArea::vertical()
+            .id_salt(salt)
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                // The scroll bar covers no field.
+                ui.set_max_width(ui.available_width() - SCROLL_BAR);
+                match &subject {
+                    Subject::Graph => graph::show(&mut form, ui),
+                    Subject::Item(ItemId::Block(name)) => block::show(&mut form, ui, name),
+                    Subject::Item(ItemId::Inport(name)) => {
+                        graph::port(&mut form, ui, Section::Inport, name)
+                    }
+                    Subject::Item(ItemId::Outport(name)) => {
+                        graph::port(&mut form, ui, Section::Outport, name)
+                    }
+                    Subject::Item(note @ ItemId::Note(_)) => graph::note(&mut form, ui, note),
+                    Subject::Wire(wire) => wire::show(&mut form, ui, wire),
+                    Subject::Several => wire::several(ui, picture, &items, &wires),
+                }
+            });
+    }
+
+    /// Ends a frame. A field that was not drawn has lost its item or its panel, and
+    /// its text is committed. Returns the refusals whose field is gone, when the user
+    /// has not seen them or loses a text.
+    pub fn finish(&mut self) -> Vec<Refusal> {
+        match &mut self.field {
+            Field::Typing { is_drawn, .. } => {
+                if !std::mem::take(is_drawn) {
+                    self.commit(false);
+                }
+            }
+            Field::Refused {
+                sight: sight @ Sight::Now,
+                ..
+            } => {
+                *sight = Sight::Earlier;
+            }
+            Field::Refused { .. } => self.set_field(Field::None),
+            Field::None => {}
+        }
+        std::mem::take(&mut self.lost)
+    }
+
+    /// Puts another state in the place of the present one. A typed text does not vanish
+    /// without a message.
+    fn set_field(&mut self, field: Field) {
+        if let Field::Refused { refusal, sight } = std::mem::replace(&mut self.field, field)
+            && (refusal.text.is_some() || sight == Sight::Unseen)
+        {
+            self.lost.push(refusal);
+        }
+    }
+
+    /// Drops a refusal at the field with a key, which the user answers there.
+    fn answer(&mut self, own: &Key) {
+        if matches!(&self.field, Field::Refused { refusal, .. } if refusal.key == *own) {
+            self.field = Field::None;
+        }
+    }
+
+    /// Commits the text that the user is typing, before an action on the project.
+    pub fn flush(&mut self) {
+        self.commit(true);
+    }
+
+    /// Takes the changes since the last call, in their order.
+    pub fn take(&mut self) -> Vec<Outgoing> {
+        std::mem::take(&mut self.outgoing)
+    }
+
+    /// Returns whether the user is typing a text that the project does not have.
+    pub fn is_typing(&self) -> bool {
+        matches!(self.field, Field::Typing { .. })
+    }
+
+    /// Returns whether changes wait.
+    pub fn has_outgoing(&self) -> bool {
+        !self.outgoing.is_empty()
+    }
+
+    /// Shows why a change was not taken, at its field. Returns the refusal when the
+    /// user types in another field already, whose text has to stay.
+    pub fn refuse(&mut self, refusal: Refusal) -> Option<Refusal> {
+        if matches!(self.field, Field::Typing { .. }) {
+            return Some(refusal);
+        }
+        self.answer(&refusal.key);
+        self.set_field(Field::Refused {
+            refusal,
+            sight: Sight::Unseen,
+        });
+        None
+    }
+
+    /// Follows a change of its own. A button that is pressed since the state `before`
+    /// belongs to the new picture: the user pressed it to end the entry of a text.
+    pub fn applied(&mut self, edit: &Edit, before: Version, picture: &Arc<Picture>) {
+        if let Some(held) = &mut self.held
+            && held.picture.path() == picture.path()
+            && held.picture.project().version() == before
+        {
+            held.picture = picture.clone();
+        }
+        // A new item shows its fields, and one with a new name still does.
+        let open = match edit.commands.as_slice() {
+            [Command::AddParam(param)] => Some((Section::Param, &param.name)),
+            [Command::RenameParam { to, .. }] => Some((Section::Param, to)),
+            [Command::AddSchedule { name, .. } | Command::RenameSchedule { to: name, .. }] => {
+                Some((Section::Schedule, name))
+            }
+            [Command::RenameInport { to, .. }] => Some((Section::Inport, to)),
+            [Command::RenameOutport { to, .. }] => Some((Section::Outport, to)),
+            _ => None,
+        };
+        if let Some((section, name)) = open {
+            let graph = picture.path().to_owned();
+            self.expanded.insert((graph, section, name.to_string()));
+        }
+    }
+
+    /// Sends the text that the user is typing. `is_shown` tells whether its field is
+    /// on the window.
+    fn commit(&mut self, is_shown: bool) {
+        if !matches!(self.field, Field::Typing { .. }) {
+            return;
+        }
+        if let Field::Typing {
+            key,
+            target,
+            picture,
+            text,
+            ..
+        } = std::mem::take(&mut self.field)
+        {
+            let mut outcome = target.edit(&picture, &text);
+            if let Ok(Some(edit)) = &mut outcome {
+                // The name of an item that is not selected any more, or that is one of
+                // a list, selects nothing.
+                let is_selected = is_shown && matches!(key.subject, Subject::Item(_));
+                edit.select = edit.select.take().filter(|_| is_selected);
+            }
+            self.send(key, target.label(), Some(text), outcome);
+        }
+    }
+
+    fn send(&mut self, key: Key, label: String, text: Option<String>, outcome: Outcome) {
+        let edit = match outcome {
+            Ok(Some(edit)) => Ok(edit),
+            // Nothing differs any more.
+            Ok(None) => return,
+            Err(reason) => Err(reason),
+        };
+        // The reason of an earlier change says nothing about this one.
+        self.answer(&key);
+        if matches!(self.field, Field::Refused { .. }) {
+            self.set_field(Field::None);
+        }
+        self.outgoing.push(Outgoing {
+            key,
+            label,
+            text,
+            edit,
+        });
+    }
+}
+
+/// Returns the names of the instances of the shown graph whose values the panel shows,
+/// the top graph being the empty name, and the number of further ones.
+fn scopes(
+    is_top: bool,
+    root: &str,
+    instances: &[String],
+    computed: Option<&Computed>,
+) -> (Vec<String>, usize) {
+    let inner = instances.join("/");
+    if is_top {
+        return (vec![inner], 0);
+    }
+    let roots = computed.and_then(|computed| computed.instances.get(root));
+    let roots = roots.map_or(&[][..], Vec::as_slice);
+    let names = roots.iter().take(MAX_SCOPES).map(|root| {
+        if inner.is_empty() {
+            root.name.to_string()
+        } else {
+            format!("{}/{inner}", root.name)
+        }
+    });
+    (names.collect(), roots.len().saturating_sub(MAX_SCOPES))
+}
