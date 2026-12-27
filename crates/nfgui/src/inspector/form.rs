@@ -19,13 +19,14 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, Button, ComboBox, Event, Id, Key as Press, Label, Layout, PopupCloseBehavior,
-    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui,
-    WidgetInfo, WidgetText, accesskit, vec2,
+    Align, Align2, Button, Event, Id, Key as Press, Label, Layout, Response, RichText, Role, Sense,
+    Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, accesskit,
+    vec2,
 };
 use nf_core::compile::Computed;
 use nf_diagram::Picture;
 
+use super::dropdown::{self, Lines};
 use super::entry::{Outcome, Target};
 use super::{End, Field, Focus, Held, Inspector, Key, Sight, Subject};
 use crate::bars::keyed;
@@ -33,8 +34,6 @@ use crate::tabs::TabId;
 
 /// Width of the names beside the fields.
 const CAPTION: f32 = 92.0;
-/// Height of an open list, for some more lines than one without a filter has.
-const LIST: f32 = 320.0;
 
 /// Panel while it is drawn.
 pub(super) struct Form<'a> {
@@ -270,13 +269,14 @@ impl Form<'_> {
             if !self.is_editable {
                 return fixed(ui, name, present);
             }
-            let list = ComboBox::from_id_salt(&key)
-                .selected_text(present)
-                .width(ui.available_width())
-                .height(LIST)
-                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-                .truncate();
-            let shown = list.show_ui(ui, |ui| {
+            // The filter has a text, empty at first, while its list is open.
+            let is_filtered = ui.data(|data| data.get_temp::<String>(filter).is_some());
+            let lines = if is_filtered {
+                Lines::Filtered
+            } else {
+                Lines::Fixed
+            };
+            let shown = dropdown::show(ui, &key, present, lines, |ui| {
                 let picture = self.hold(&key);
                 let entries = filtered(ui, filter, name, options(&picture));
                 let mut chosen = None;

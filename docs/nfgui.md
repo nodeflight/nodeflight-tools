@@ -249,7 +249,7 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
 - What is free comes first. What another peripheral in use has is dimmed, with the tag and
   the block of the user. This covers the peripherals of the device itself, such as those of
   the SD card. A list with more than 10 lines has a filter, which finds the pins of an
-  instance as well.
+  instance as well. The height of the list follows the lines that match.
 - With `none` as the argument, the choice of an instance makes a new peripheral with the name
   of the block, and gives it to the block in the same step. A block with several peripherals
   has the name of the argument in it: `motion_cs`.

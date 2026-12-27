@@ -18,7 +18,7 @@
 
 mod support;
 
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers, Popup, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use support::common::projects;
 use support::{Editor, Files, Place, changes};
@@ -155,6 +155,69 @@ fn a_long_list_has_a_filter() {
     assert!(!editor.has_part("in place of"));
     editor.push("Instance of cs");
     assert!(editor.has("gpio_d06"));
+}
+
+/// Opens the bench with the instances of its timer, in a window with the height `height`.
+fn open_timers(place: &Place, height: f32) -> Editor {
+    let mut editor = place.start(Some(&place.path("bench.nfproj")));
+    editor.harness.set_size(vec2(1200.0, height));
+    editor.settle();
+    editor.select("fast_src");
+    editor.push("Instance of timer");
+    editor
+}
+
+/// Returns the place of the open list.
+fn list(editor: &Editor) -> Rect {
+    let context = &editor.harness.ctx;
+    let layers = context.memory(|memory| memory.areas().visible_layer_ids());
+    let mut layers = layers.iter();
+    let open = layers.find(|layer| Popup::is_id_open(context, layer.id));
+    let id = open.expect("a list is open").id;
+    let place = context.memory(|memory| memory.area_rect(id));
+    place.expect("list has a place")
+}
+
+#[test]
+fn a_filtered_list_grows_again() {
+    let place = Place::with(&projects::project("bench"));
+    let mut editor = open_timers(&place, 760.0);
+    let whole = list(&editor).height();
+    assert!(whole > 300.0, "{whole}");
+    editor.write("tim3");
+    let four = list(&editor);
+    let last = editor.harness.get_by_label("tim3_ch4").rect();
+    assert!(four.contains_rect(last), "{four} {last}");
+    editor.write("spi");
+    assert!(editor.has("No match") && list(&editor).height() < four.height());
+    editor.write("tim3");
+    assert_eq!(list(&editor), four);
+    editor.key(Modifiers::NONE, Key::Backspace);
+    assert_eq!(list(&editor).height(), whole);
+}
+
+/// No frame shows the list away from its button, whose side it keeps.
+#[test]
+fn a_filtered_list_stays_at_its_button() {
+    let place = Place::with(&projects::project("bench"));
+    for (height, is_below) in [(760.0, true), (470.0, false)] {
+        let mut editor = open_timers(&place, height);
+        let button = editor.harness.get_by_label("Instance of timer").rect();
+        for text in ["spi", "tim3", "tim", "tim3_ch4"] {
+            editor.key(Modifiers::COMMAND, Key::A);
+            editor.harness.event(Event::Text(text.to_owned()));
+            for _ in 0..4 {
+                editor.harness.step();
+                let list = list(&editor);
+                let gap = if is_below {
+                    list.top() - button.bottom()
+                } else {
+                    button.top() - list.bottom()
+                };
+                assert!(gap.abs() < 1.5, "{text}: {list} at {button}");
+            }
+        }
+    }
 }
 
 #[test]

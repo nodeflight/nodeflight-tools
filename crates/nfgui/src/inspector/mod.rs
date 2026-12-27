@@ -24,6 +24,7 @@
 
 mod block;
 mod describe;
+mod dropdown;
 mod entry;
 mod form;
 mod graph;
