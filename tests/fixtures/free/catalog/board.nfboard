@@ -1,0 +1,11 @@
+nodeflight-board version=1
+name "Test board"
+vendor "Vendor"
+target "big"
+nfcp "ser_usb"
+log "uart_st"
+disk "int" kind="int"
+disk "ext" kind="sdcard"
+usb-msc "int"
+usb-msc "ext"
+chain "/ext/nf/main.nfnet"

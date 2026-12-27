@@ -20,6 +20,7 @@ mod common;
 
 use common::{add, cursor, example, firmware, flat, opened, shown, snapshot, text, tree};
 use nf_core::Span;
+use nflsp::language::diagnostics::check;
 use nflsp::language::hint::{Side, hints};
 use nflsp::language::hover::hover;
 use nflsp::language::navigate::{definition, highlights, references};
@@ -547,5 +548,41 @@ fn the_outline_lists_named_items() {
     assert_eq!(
         names(&modules[0].items),
         ["arg schedule", "arg in", "output out"]
+    );
+}
+
+#[test]
+fn hints_show_the_quantity_that_a_free_output_takes() {
+    let mut memory = Memory::new();
+    add(&mut memory, "/w", tree("free"));
+    let path = "/w/top.nfgraph";
+    // The wires give the quantity of the first two, and leave the last one open.
+    for (line, expected) in [
+        (
+            "input time from=\"delay.out\"",
+            "input time from=\"delay.out\"[=time [s]]",
+        ),
+        (
+            "input in from=\"attitude.rate\"",
+            "input in from=\"attitude.rate\"[=angle/time [rad/s]]",
+        ),
+        ("input in from=\"level.out\"", "input in from=\"level.out\""),
+    ] {
+        assert_eq!(hinted(&memory, path, line), expected);
+    }
+    let pause = "input time from=\"delay.out\"";
+    let (state, _) = opened(&memory, path, pause, pause);
+    let found = check(&state);
+    assert!(found.values().all(Vec::is_empty), "{found:?}");
+
+    let to = "input time from=\"attitude.value\"";
+    let (state, _) = opened(&memory, path, pause, to);
+    let headlines: Vec<_> = check(&state)[path]
+        .iter()
+        .map(|finding| finding.headline.clone())
+        .collect();
+    assert_eq!(
+        headlines,
+        ["Expected time for time, found angle of attitude.value, given by motor.angle"]
     );
 }

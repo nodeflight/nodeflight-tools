@@ -136,6 +136,10 @@ the hardware patch may hold primitives and params.
   block; for a module in the order of its arguments, for an instance first
   the bindings, then the inputs, both in the order of the interface. The first
   wire that leaves no assignment is the error.
+- An output with a [free quantity](descriptions.md#free-quantities) has the one
+  of the inputs that it feeds. Inputs of different quantities are an error at
+  the second wire. The quantity stays open when it feeds only inputs of any
+  quantity, which is valid.
 - A graph without an instance is checked by itself. For a graph of a library
   that the project does not use, the rules that need the catalog are left out.
 
@@ -300,6 +304,7 @@ nothing. A block that no such block reaches is furthest.
 | `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ; at `from` or `param`. An inport has the type of its first reader, by the name of the block |
 | `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |
 | `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; at `from` or `param`. Quantity variables are written as in the declarations. For an inport without `quantity`, `<quantity>` is the one that the wires before give |
+| `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>, given by <block>.<input>` | E | The source is an output with a free quantity, and the wires before give it another quantity than that of the input. `<block>.<input>` is the first input of the output that has the found quantity without the output; it is left out when there is none. Both quantities are the ones that the wires before give |
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A `const` argument or a `default` outside the range, or an integer without a spelling in a netlist |
 | `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one, at `from` of the binding, with range and name of the outer param |
 | `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |

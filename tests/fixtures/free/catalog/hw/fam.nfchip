@@ -1,0 +1,43 @@
+nodeflight-hardware version=1
+family fam memory=host {
+    pin name="pin_{unit}{member:02}" {
+        units "a" "b" "c" members=16
+    }
+    dma name="dma_{unit}_{member}" {
+        units "1" "2" members=4
+    }
+    gpio
+    uart uart2 USART2 1 {
+        pin_tx pin_none
+        dma_tx dma_none
+        pin_tx pin_a02 af=7
+        dma_tx dma_1_3 channel=4
+    }
+    uart uart1 USART1 0 {
+        pin_tx pin_a09 af=7
+        pin_tx pin_c01 af=8 complementary=#true
+        dma_tx dma_2_0 channel=4
+    }
+    uart uart4 UART4 3 variant=x {
+        pin_tx pin_a00 af=8
+        dma_tx dma_1_2 channel=4
+    }
+    uart uart4 UART4 3 variant=y {
+        pin_tx pin_b01 af=8
+        dma_tx dma_1_2 channel=4
+    }
+    usb_vcp usb_vcp
+}
+chip small family=fam {
+    with pin a b
+    with dma 1
+    with gpio a
+    with uart uart2 uart4=y
+}
+chip big family=fam {
+    with pin a b c
+    with dma 1 2
+    with gpio a b
+    with uart uart1 uart2 uart4=x
+    with usb_vcp usb_vcp
+}

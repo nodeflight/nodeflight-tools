@@ -1,0 +1,35 @@
+nodeflight-modules version=1
+
+module clock {
+    doc "Source of a schedule."
+    arg schedule kind=scheduler dir=out {
+        doc "Schedule."
+    }
+    arg frequency kind=const type=float quantity="1/time" min=1 {
+        doc "Rate."
+    }
+}
+module feed {
+    doc "Input in place of a sensor: the value has the quantity of what it feeds."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule."
+    }
+    arg name kind=string {
+        doc "Name of the channel."
+    }
+    output out type=float quantity="x" {
+        doc "Value."
+    }
+}
+module feed_rate {
+    doc "Input with its rate of change."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule."
+    }
+    output rate type=float quantity="x/time" {
+        doc "Rate of change."
+    }
+    output value type=float quantity="x" {
+        doc "Value."
+    }
+}

@@ -376,6 +376,70 @@ pub(super) fn of_inputs(
     inputs.collect()
 }
 
+/// Adds the equations of wires in their order, without those that leave no
+/// assignment.
+fn assign<'w, 'p: 'w>(
+    flat: &Flat<'_, 'p>,
+    units: &Units,
+    wires: impl Iterator<Item = &'w Wire<'p>>,
+) -> Assignment {
+    let mut assignment = Assignment::default();
+    for wire in wires {
+        if let Some(Ok(equation)) = equation(flat, units, wire, Params::Declared) {
+            assignment.try_unify(equation);
+        }
+    }
+    assignment
+}
+
+/// Returns block and index of the output that a wire reads, when its quantity
+/// is that of what it feeds.
+fn free_output(flat: &Flat<'_, '_>, wire: &Wire<'_>) -> Option<(BlockId, usize)> {
+    let End::Output { block, output } = wire.source else {
+        return None;
+    };
+    let module = flat.draft.block(block).module;
+    let is_free = module.is_free(&module.outputs[output]);
+    is_free.then_some((block, output))
+}
+
+/// Writes the error at a wire from an output whose quantity is that of what it
+/// feeds. The declaration of the output does not tell what is wrong, since the
+/// wires before gave the quantity: the error names an input that has it without
+/// the output, unless several wires give it together.
+fn free_headline<'p>(
+    flat: &Flat<'_, 'p>,
+    units: &Units,
+    before: &[Wire<'p>],
+    wire: &Wire<'p>,
+    output: (BlockId, usize),
+) -> String {
+    let solve = |assignment: &Assignment, end| {
+        let product = product(flat, units, end, Params::Declared);
+        let solved = product.and_then(|product| assignment.solve(product).ok());
+        solved.unwrap_or_default()
+    };
+    let is_fed = |wire: &&Wire<'_>| free_output(flat, wire) == Some(output);
+    let without_output = assign(flat, units, before.iter().filter(|wire| !is_fed(wire)));
+    let giver = before.iter().filter(is_fed).find(|wire| {
+        let own = solve(&without_output, wire.reader);
+        own.variables().next().is_none()
+    });
+    let giver = giver.and_then(|giver| {
+        let block = flat.reader(giver)?.to_string();
+        let holder = flat.reader(wire)?.to_string();
+        // The graph of an instance knows its blocks by their own names.
+        let holder = holder.rfind('/').map_or("", |end| &holder[..=end]);
+        let block = block.strip_prefix(holder).unwrap_or(&block);
+        Some(format!(", given by {block}.{}", giver.node.name()))
+    });
+    let expected = solve(&without_output, wire.reader).shown();
+    let found = solve(&assign(flat, units, before.iter()), wire.source).shown();
+    let (name, from) = (wire.node.name(), wire.node.source());
+    let giver = giver.unwrap_or_default();
+    format!("Expected {expected} for {name}, found {found} of {from}{giver}")
+}
+
 /// Checks the quantities of all wires and bindings. Returns the error of the
 /// first one that leaves no assignment.
 pub(super) fn check(flat: &Flat<'_, '_>, units: &Units) -> Option<Diagnostic> {
@@ -389,12 +453,8 @@ pub(super) fn check(flat: &Flat<'_, '_>, units: &Units) -> Option<Diagnostic> {
 
     // The failed wire may have left a part of its equation. The wires before
     // it give the quantity of an inport that declares none.
-    let mut assignment = Assignment::default();
-    for wire in &flat.wires[..index] {
-        if let Some(Ok(equation)) = equation(flat, units, wire, Params::Declared) {
-            assignment.try_unify(equation);
-        }
-    }
+    let before = &flat.wires[..index];
+    let assignment = assign(flat, units, before.iter());
     let shown = |end| match declared(flat, end) {
         Some(quantity) => quantity.to_string(),
         None => {
@@ -403,9 +463,14 @@ pub(super) fn check(flat: &Flat<'_, '_>, units: &Units) -> Option<Diagnostic> {
             solved.unwrap_or_default().shown()
         }
     };
-    let (name, from) = (wire.node.name(), wire.node.source());
-    let (expected, found) = (shown(wire.reader), shown(wire.source));
-    let headline = format!("Expected {expected} for {name}, found {found} of {from}");
+    let headline = match free_output(flat, wire) {
+        Some(output) => free_headline(flat, units, before, wire, output),
+        None => {
+            let (name, from) = (wire.node.name(), wire.node.source());
+            let (expected, found) = (shown(wire.reader), shown(wire.source));
+            format!("Expected {expected} for {name}, found {found} of {from}")
+        }
+    };
     Some(
         wire.graph
             .error(wire.node.source_span(), QUANTITY, headline),

@@ -53,6 +53,14 @@ impl Quantity {
         self.powers.iter().map(|(factor, power)| (factor, *power))
     }
 
+    /// Returns the variables, sorted.
+    pub fn variables(&self) -> impl Iterator<Item = char> {
+        self.powers.keys().filter_map(|factor| match factor {
+            Factor::Variable(letter) => Some(*letter),
+            Factor::Named(_) => None,
+        })
+    }
+
     /// Returns whether the value has no quantity and no variable.
     pub fn is_dimensionless(&self) -> bool {
         self.powers.is_empty()

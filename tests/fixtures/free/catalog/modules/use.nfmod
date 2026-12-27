@@ -1,0 +1,44 @@
+nodeflight-modules version=1
+
+module sum {
+    doc "Sum."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule."
+    }
+    arg a kind=link type=float quantity="x" {
+        doc "First term."
+    }
+    arg b kind=link type=float quantity="x" optional=#true {
+        doc "Second term."
+    }
+    output out type=float quantity="x" {
+        doc "Sum."
+    }
+}
+module show {
+    doc "Reader of any quantity."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule."
+    }
+    arg in kind=link type=float quantity="x" {
+        doc "Value."
+    }
+}
+module turn {
+    doc "Reader of an angle."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule."
+    }
+    arg angle kind=link type=float quantity="angle" {
+        doc "Angle."
+    }
+}
+module wait {
+    doc "Reader of a time."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule."
+    }
+    arg time kind=link type=float quantity="time" {
+        doc "Time."
+    }
+}

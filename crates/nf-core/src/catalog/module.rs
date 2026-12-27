@@ -145,7 +145,31 @@ pub enum Omission<T> {
     Dash,
 }
 
+impl Module {
+    /// Returns whether the quantity of an output of the module follows from
+    /// what the output feeds only: it has a variable, and no argument has one of
+    /// its variables.
+    pub fn is_free(&self, output: &Output) -> bool {
+        let Some(quantity) = output.signal.quantity() else {
+            return false;
+        };
+        let arguments = self.arguments.iter();
+        let arguments = arguments.filter_map(|argument| argument.kind.quantity());
+        let bound: BTreeSet<char> = arguments.flat_map(Quantity::variables).collect();
+        quantity.variables().next().is_some() && quantity.variables().all(|v| !bound.contains(&v))
+    }
+}
+
 impl ArgumentKind {
+    /// Returns the quantity; `None` for a bool and a kind without values.
+    pub fn quantity(&self) -> Option<&Quantity> {
+        match self {
+            Self::Link { signal, .. } => signal.quantity(),
+            Self::Const(constant) => constant.quantity(),
+            Self::Peripheral { .. } | Self::Schedule { .. } | Self::Text { .. } => None,
+        }
+    }
+
     /// Returns whether a `mod` line may give `-`.
     pub fn is_optional(&self) -> bool {
         match self {
@@ -338,6 +362,8 @@ fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option
     let is_bound_known = reader.error_count() == before_arguments;
 
     let mut outputs: Vec<Output> = Vec::new();
+    // Variables of each output, in the order of the file.
+    let mut used = Vec::new();
     for child in has_kind("output") {
         let mut variables = BTreeSet::new();
         let mut item = Item::new(child, units, &mut variables);
@@ -347,11 +373,19 @@ fn module(reader: &mut Reader<'_>, node: &Node, units: Option<&Units>) -> Option
             }
             outputs.push(output);
         }
-        if is_bound_known {
+        let quantity = property(child, "quantity");
+        let text = quantity.as_ref().and_then(|value| value.value.as_text());
+        // An output that is the variable alone declares it. In any other
+        // expression, a letter without an argument is more likely a mistake.
+        if text.is_some_and(|text| text.len() == 1) {
+            bound.extend(&variables);
+        }
+        used.push((quantity.and_then(|value| value.span), variables));
+    }
+    if is_bound_known {
+        for (quantity, variables) in used {
             for variable in variables.difference(&bound) {
-                let headline = format!("Unbound variable {variable}");
-                let quantity = property(child, "quantity").and_then(|value| value.span);
-                reader.error(quantity, QUANTITY, headline);
+                reader.error(quantity, QUANTITY, format!("Unbound variable {variable}"));
             }
         }
     }

@@ -114,13 +114,9 @@ impl Modules {
 /// has a quantity.
 fn quantities_of(module: &Module) -> Vec<((&str, &str), &Quantity, &Location)> {
     let arguments = module.arguments.iter().filter_map(|argument| {
-        let quantity = match &argument.kind {
-            ArgumentKind::Link { signal, .. } => signal.quantity(),
-            ArgumentKind::Const(constant) => constant.quantity(),
-            _ => None,
-        };
+        let quantity = argument.kind.quantity()?;
         let key = ("argument", argument.name.as_str());
-        Some((key, quantity?, &argument.location))
+        Some((key, quantity, &argument.location))
     });
     let outputs = module.outputs.iter().filter_map(|output| {
         let quantity = output.signal.quantity()?;

@@ -1,0 +1,9 @@
+nodeflight-project version=1
+name free
+
+catalog "catalog"
+top "top.nfgraph"
+hardware "free.nfhw"
+variables "free.nfvars"
+
+output dir="/ext/nf"

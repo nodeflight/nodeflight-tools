@@ -1,0 +1,7 @@
+nodeflight-units version=1
+unit time symbol="s" {
+    doc "Time."
+}
+unit angle symbol="rad" {
+    doc "Angle."
+}

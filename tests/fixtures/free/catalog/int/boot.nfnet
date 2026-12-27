@@ -1,0 +1,3 @@
+begin boot 0.1
+end boot
+inc /ext/nf/main.nfnet

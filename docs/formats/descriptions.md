@@ -16,10 +16,37 @@ or `sectors`.
   checked against the peripheral types of all `.nfperiph` files, once these
   have no errors.
 - The names of quantities are checked when a `.nfunits` file is given.
+- A variable in the quantity of an output is in an argument, or is the whole
+  quantity of an output of the module; see [Free quantities](#free-quantities).
 - An `int` limit or default is in the range of `int32_t`, and a `float` one
   rounds to a finite binary32 value.
 - The comparison of `.nfboard` with the boot file and with the build of its
   deployment is left to the firmware build.
+
+## Free quantities
+
+An output whose quantity is one variable alone, `quantity="x"`, declares the
+variable. No argument needs to have it. The variable is then free: its value is
+the quantity of what the output feeds. A module that stands in for a sensor of
+any kind uses it:
+
+```kdl
+module sim_in {
+    doc "Input of a simulation."
+    arg schedule kind=scheduler dir=in { doc "Schedule."; }
+    arg name kind=string { doc "Name of the channel."; }
+    output out type=float quantity="x" { doc "Value."; }
+}
+```
+
+- The order of the outputs does not matter. Outputs with `quantity="x"` and
+  `quantity="x/time"` share the free variable `x`, so the second one is the rate
+  of the first one.
+- A variable that is in no argument, and in outputs only as a part of a larger
+  expression, is an error: `quantity="x*y"` without another `y`.
+- A free variable takes part in the check of the
+  [wires](nfgraph.md#wires) like every other variable. A quantity that the wires
+  leave open is valid.
 
 ## Errors
 
@@ -36,7 +63,7 @@ or `sectors`.
 | - | - | - |
 | `[name error]: Invalid unit name <name>, one letter is a variable` | E | A quantity expression cannot name the unit |
 | `[reference error]: Unknown quantity <name>` | E | The units file does not have it |
-| `[quantity error]: Unbound variable <letter>` | E | A variable of an output is in no argument |
+| `[quantity error]: Unbound variable <letter>` | E | A variable of an output is in no argument, and no output has it as its whole quantity |
 | `[range error]: Invalid range <min> to <max> of <item>` | E | The minimum is above the maximum |
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
 | `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |

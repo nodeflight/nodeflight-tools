@@ -208,9 +208,26 @@ fn invalid_modules_are_errors() {
             ],
         ),
         (
-            r#"quantity="x/time""#,
-            r#"quantity="1""#,
-            &["19:25: [quantity error]: Unbound variable x"],
+            r#"quantity="x""#,
+            r#"quantity="y*time""#,
+            &["19:25: [quantity error]: Unbound variable y"],
+        ),
+        // An output that is the variable alone declares it for all outputs.
+        (r#"quantity="x""#, r#"quantity="y""#, &[]),
+        (
+            r#"output o type=float quantity="x""#,
+            r#"output v type=float quantity="y/time*z" { doc "V."; }
+    output o type=float quantity="y""#,
+            &["19:25: [quantity error]: Unbound variable z"],
+        ),
+        (
+            r#"output b type=bool"#,
+            r#"output b type=bool quantity="y" { doc "B."; }
+    output v type=float quantity="y/time""#,
+            &[
+                "22:24: [schema error]: Unexpected quantity on bool output b",
+                "23:25: [quantity error]: Unbound variable y",
+            ],
         ),
         (
             "dir=in",
