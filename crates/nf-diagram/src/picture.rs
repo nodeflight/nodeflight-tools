@@ -16,7 +16,7 @@
 
 //! Drawing of a graph that owns its content.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use egui_flowgraph::geom::{
@@ -31,6 +31,7 @@ use nf_layout::{
 };
 
 use crate::edit::reference;
+use crate::quantity::{self, WireQuantity};
 
 /// Item of a graph that has a place.
 ///
@@ -138,7 +139,7 @@ struct Wire {
     marks: Vec<Mark>,
     /// Symbols at the input, while its block is in its place.
     placed: Vec<PlacedMark>,
-    quantity: Option<String>,
+    quantity: WireQuantity,
 }
 
 impl Picture {
@@ -180,22 +181,36 @@ impl Picture {
         });
         let blocks: Vec<Block> = blocks.collect();
         let scene = Scene::new(diagram);
+        // An output has one quantity, also at an outport, which has no input.
+        let mut of_sources: HashMap<WireId, BTreeSet<String>> = HashMap::new();
+        for wire in diagram.wires() {
+            if let Some(texts) = annotations.quantities_of(&wire.id) {
+                let found = of_sources.entry(owned_end(wire.source)).or_default();
+                found.extend(texts.iter().cloned());
+            }
+        }
         let wires = diagram.wires().map(|wire| {
             let marks: Vec<Mark> = annotations.marks_of(&wire.id).cloned().collect();
             let placed = match scene.anchor(&wire.target) {
                 Ok(anchor) => place_marks(anchor, &marks),
                 Err(_) => Vec::new(),
             };
+            let (id, source) = (owned_end(wire.id), owned_end(wire.source));
+            let quantities = annotations.quantities_of(&wire.id);
+            let quantities = quantities.or_else(|| of_sources.get(&source));
+            let quantities = quantities.unwrap_or(const { &BTreeSet::new() });
+            let is_bool = || quantity::is_bool(project, path, &source, &id);
+            let quantity = WireQuantity::new(quantities, is_bool);
             Wire {
-                id: owned_end(wire.id),
-                source: owned_end(wire.source),
+                id,
+                source,
                 bends: match &wire.route {
                     Route::Automatic => Vec::new(),
                     Route::Manual(bends) => bends.points().to_vec(),
                 },
                 marks,
                 placed,
-                quantity: annotations.quantity_of(&wire.id).map(str::to_owned),
+                quantity,
             }
         });
         let wires: Vec<Wire> = wires.collect();
@@ -250,10 +265,9 @@ impl Picture {
         self.wire(target).map(|(source, _)| source)
     }
 
-    /// Returns the quantity of a wire, as the graph format writes it.
-    pub fn quantity(&self, wire: &WireId) -> Option<&str> {
-        let wire = &self.wires[*self.wires_by_id.get(wire)?];
-        wire.quantity.as_deref()
+    /// Returns what the compiler has found about the quantity of a wire.
+    pub fn quantity(&self, wire: &WireId) -> Option<&WireQuantity> {
+        Some(&self.wires[*self.wires_by_id.get(wire)?].quantity)
     }
 
     /// Returns what a wire of the graph can start at, in the order of the items.
@@ -388,9 +402,10 @@ impl Diagram for Picture {
             let route = Route::from_bends(&wire.bends[..]);
             let (id, source) = (wire.id.clone(), wire.source.clone());
             let drawn = egui_flowgraph::geom::Wire::new(id.clone(), source, id, route);
-            match &wire.quantity {
-                Some(quantity) => drawn.with_label(quantity),
-                None => drawn,
+            match (&wire.id.block, wire.quantity.label()) {
+                (ItemId::Block(_), Some(quantity)) => drawn.with_label(quantity),
+                // The label of a wire to an outport stands at the other wires of its source.
+                _ => drawn,
             }
         })
     }

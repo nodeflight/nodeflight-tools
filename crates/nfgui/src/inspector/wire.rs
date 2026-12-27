@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 use eframe::egui::Ui;
 use nf_core::model::{BlockKind, Named};
-use nf_diagram::{ItemId, Picture, PortId, WireId};
+use nf_diagram::{ItemId, Picture, PortId, WireId, WireQuantity};
 use nf_layout::MarkKind;
 
 use super::describe;
@@ -50,6 +50,21 @@ pub(super) fn marks(ui: &mut Ui, picture: &Picture, wire: &WireId) {
     }
 }
 
+/// Returns the text of a quantity, with the unit of a known one.
+fn described(picture: &Picture, quantity: &WireQuantity) -> String {
+    let WireQuantity::Known(text) = quantity else {
+        return quantity.to_string();
+    };
+    let units = &picture.project().project().catalog().units;
+    let parsed = nf_core::catalog::Quantity::parse(text).unwrap_or_default();
+    let unit = describe::unit(units, &parsed);
+    if unit.is_empty() || unit == *text {
+        text.clone()
+    } else {
+        format!("{text} ({unit})")
+    }
+}
+
 pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
     let picture = form.picture;
     let Some(source) = picture.source(wire) else {
@@ -58,18 +73,8 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
     ui.strong("Wire");
     fact(ui, "Source", "Source", &end(source));
     fact(ui, "Target", "Target", &end(wire));
-    let quantity = picture.quantity(wire);
-    if let Some(text) = quantity {
-        let units = &picture.project().project().catalog().units;
-        let parsed = nf_core::catalog::Quantity::parse(text).unwrap_or_default();
-        let unit = describe::unit(units, &parsed);
-        let is_named = !unit.is_empty() && unit != text;
-        let text = if is_named {
-            format!("{text} ({unit})")
-        } else {
-            text.to_owned()
-        };
-        fact(ui, "Quantity", "Quantity", &text);
+    if let Some(quantity) = picture.quantity(wire) {
+        fact(ui, "Quantity", "Quantity", &described(picture, quantity));
     }
     marks(ui, picture, wire);
     if let (ItemId::Block(block), PortId::Input(input)) = (&wire.block, &wire.port) {

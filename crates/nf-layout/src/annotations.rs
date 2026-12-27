@@ -31,7 +31,7 @@ pub struct Annotations {
     /// Rates in Hz by schedule of the graph.
     rates: BTreeMap<String, String>,
     /// Quantities by the block and the input that they reach.
-    quantities: BTreeMap<(String, String), String>,
+    quantities: BTreeMap<(String, String), BTreeSet<String>>,
 }
 
 /// Mark of a wire.
@@ -64,9 +64,8 @@ impl Annotations {
     }
 
     /// Returns the values of the graph with the project path `path` below the
-    /// top graph. A wire has the marks of all instances, and a quantity when no two
-    /// instances differ in it. A schedule port has no rate, since the instances can
-    /// differ.
+    /// top graph. A wire has the marks and the quantities of all instances. A schedule
+    /// port has no rate, since the instances can differ.
     pub fn of_instances(computed: &Computed, path: &str) -> Self {
         let instances = computed.instances.get(path).into_iter().flatten();
         let names: BTreeSet<&str> = instances.map(|instance| instance.name.as_str()).collect();
@@ -93,13 +92,14 @@ impl Annotations {
         marks.into_iter().flatten()
     }
 
-    /// Returns the quantity of a wire, as the graph format writes it.
-    pub fn quantity_of(&self, wire: &WireId<'_>) -> Option<&str> {
+    /// Returns the quantities that a wire has in the instances of the graph, as the
+    /// graph format writes them. An instance whose quantity is not known has none here.
+    pub fn quantities_of(&self, wire: &WireId<'_>) -> Option<&BTreeSet<String>> {
         let NodeId::Block(block) = wire.block else {
             return None;
         };
         let key = (block.to_owned(), wire.port.name().to_owned());
-        self.quantities.get(&key).map(String::as_str)
+        self.quantities.get(&key)
     }
 
     /// Returns the rate of a schedule in Hz, when it is known.
@@ -141,12 +141,11 @@ fn marks(
     marks
 }
 
-/// Collects the quantities of the inputs in the instances that `is_drawn`
-/// accepts, without those in which two instances differ.
+/// Collects the quantities of the inputs in the instances that `is_drawn` accepts.
 fn quantities(
     computed: &Computed,
     is_drawn: impl Fn(Option<&str>) -> bool,
-) -> BTreeMap<(String, String), String> {
+) -> BTreeMap<(String, String), BTreeSet<String>> {
     let mut found: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
     for ((block, input), quantity) in &computed.quantities {
         let (instance, block) = split(block);
@@ -155,10 +154,7 @@ fn quantities(
             found.entry(key).or_default().insert(quantity.to_string());
         }
     }
-    let common = found.into_iter().filter(|(_, texts)| texts.len() == 1);
-    common
-        .filter_map(|(key, mut texts)| Some((key, texts.pop_first()?)))
-        .collect()
+    found
 }
 
 /// Splits the name of a block into its instance, `None` for the top graph, and

@@ -290,7 +290,7 @@ fn marks_belong_to_the_graph_of_the_wire() {
 
 /// Instances can give the same wire different quantities.
 #[test]
-fn a_wire_has_the_quantity_that_all_instances_agree_on() {
+fn a_wire_has_the_quantities_of_all_instances() {
     let block = |text: &str| HierarchicalName::new(text).expect("name is valid");
     let quantity = |text: &str| Quantity::parse(text).expect("expression is valid");
     let of =
@@ -315,10 +315,14 @@ fn a_wire_has_the_quantity_that_all_instances_agree_on() {
     let top = Annotations::of_top(&computed);
     let below = Annotations::of_instances(&computed, "a.nfgraph");
     let wire = |port| WireId::new(NodeId::Block("b"), PortId::Input(port));
-    assert_eq!(top.quantity_of(&wire("p")), Some("length"));
-    assert_eq!(top.quantity_of(&wire("q")), None);
-    assert_eq!(below.quantity_of(&wire("p")), Some("length/time"));
-    assert_eq!(below.quantity_of(&wire("q")), None);
+    let texts = |annotations: &Annotations, port| -> Vec<String> {
+        let quantities = annotations.quantities_of(&wire(port));
+        quantities.into_iter().flatten().cloned().collect()
+    };
+    assert_eq!(texts(&top, "p"), ["length"]);
+    assert_eq!(texts(&top, "q"), [""; 0]);
+    assert_eq!(texts(&below, "p"), ["length/time"]);
+    assert_eq!(texts(&below, "q"), ["length", "time"]);
 }
 
 /// Xorshift generator, so that every run draws the same graphs.

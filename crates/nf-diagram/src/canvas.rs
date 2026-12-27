@@ -769,6 +769,12 @@ fn describe(
         response.on_hover_text_at_pointer(&mark.text);
         return;
     }
+    if let Some(Hit::Wire { wire, .. }) = hovered
+        && let Some(quantity) = picture.quantity(wire)
+    {
+        response.on_hover_text_at_pointer(format!("quantity {quantity}"));
+        return;
+    }
     let Some(Hit::Block(id)) = hovered else {
         return;
     };

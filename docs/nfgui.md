@@ -41,6 +41,20 @@ arrangement is not stored.
 The compiler runs in the background after each change. Until it has a result, the
 marks and quantities on the wires are those of the state before.
 
+A wire has its quantity as a label. The label is left out for the quantity `1`, for a
+bool, for a quantity that the compiler does not report, and where the instances of the
+graph differ in it. The tooltip of the wire and the inspector tell which one it is:
+
+| Text | Meaning |
+| - | - |
+| `1`, `length/time` | Quantity as the graph format writes it |
+| `different between instances: length, time` | The instances of the graph have these |
+| `none, bool` | A bool has no quantity |
+| `unknown` | The compiler reports none, as in a graph without an instance |
+
+A wire to an outport has no label. Its quantity is the one of another wire from the
+same source, and `unknown` without such a wire.
+
 The menu has the choice between a light and a dark theme. `System` is the default.
 On Linux the window system does not report a theme to the editor, and `System` is
 dark there.

@@ -39,6 +39,7 @@ mod edit;
 mod menu;
 mod paint;
 mod picture;
+mod quantity;
 
 pub use egui_flowgraph::geom::{Alignment, Axis, Point};
 
@@ -46,3 +47,4 @@ pub use act::{ARRANGE, Act, Copied, Missing, NewGraph, Pasted, Subsystem};
 pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
 pub use edit::{Addition, Edit, Refusal, Translated, free_name};
 pub use picture::{ItemId, Picture, PortId, WireId};
+pub use quantity::WireQuantity;

@@ -20,7 +20,7 @@
 #![allow(dead_code)]
 
 #[path = "../../../nf-core/tests/common/mod.rs"]
-mod common;
+pub mod common;
 
 use std::sync::Arc;
 

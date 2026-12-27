@@ -1272,3 +1272,45 @@ fn the_names_of_the_fields_are_unique() {
         assert!(!names.is_empty());
     }
 }
+
+/// The canvas shows no label at a wire without a unit.
+#[test]
+fn a_wire_tells_its_quantity_under_the_pointer_and_in_the_inspector() {
+    let mut files = files();
+    let text = GRAPH.to_owned()
+        + r#"block pulse module=every { at 0 300; arg count=3; }
+block chained module=every { at 200 300; arg count=3; input on from="pulse.high"; }
+block ratio module=sum { at 0 400; arg s=slow; input a param=level; }
+block last module=show { at 200 400; arg s=slow; input in from="ratio.out"; }
+"#;
+    files.insert(TOP.to_owned(), canonical(TOP, &text));
+    // The compiler visits no graph without an instance.
+    let project = String::from_utf8(files[flat::NAME].clone()).expect("file is UTF-8");
+    let project = project.replace(
+        "graph part \"part.nfgraph\"",
+        "graph part \"part.nfgraph\"\ngraph spare \"spare.nfgraph\"",
+    );
+    files.insert(flat::NAME.to_owned(), project.into_bytes());
+    files.insert("spare.nfgraph".to_owned(), canonical("spare.nfgraph", PART));
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    let check = |editor: &mut Editor, [from, to]: [&str; 2], tooltip: &str, quantity: &str| {
+        let (start, end) = (editor.center(from), editor.center(to));
+        let middle = start + (end - start) * 0.5;
+        editor.pointer(middle);
+        editor.wait(1.0);
+        assert!(editor.has(tooltip), "{tooltip}");
+        editor.click_at(middle);
+        assert_eq!(editor.value("Quantity"), quantity);
+    };
+    let ends = ["scaled: out", "view: in"];
+    check(&mut editor, ends, "quantity time", "time (s)");
+    check(&mut editor, ["ratio: out", "last: in"], "quantity 1", "1");
+    let (ends, none) = (["pulse: high", "chained: on"], "none, bool");
+    check(&mut editor, ends, "quantity none, bool", none);
+    editor.click("Project");
+    editor.click("Graph spare");
+    editor.settle();
+    let ends = ["in: in", "keep: in"];
+    check(&mut editor, ends, "quantity unknown", "unknown");
+}
