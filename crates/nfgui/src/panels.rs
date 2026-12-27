@@ -24,7 +24,7 @@ use nf_diagram::{CanvasEvent, Picture};
 
 use crate::bars::keyed;
 use crate::catalog;
-use crate::command::{Request, ViewCommand};
+use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Question, ShownGraph};
 use crate::inspector::{Inspector, View};
@@ -345,7 +345,7 @@ fn files(ui: &mut Ui, document: &Document, tabs: &Tabs, requests: &mut Vec<Reque
         format!("{text}{}", if is_unsaved { " *" } else { "" })
     };
     let active = tabs.active().map(|tab| tab.graph());
-    let mut graph = |ui: &mut Ui, path: &str, name: &str| {
+    let graph = |ui: &mut Ui, path: &str, name: &str, requests: &mut Vec<Request>| {
         let text = marked(&format!("{}  {name}", icon::GRAPH), path);
         let row = ui.selectable_label(active == Some(path), text);
         crate::bars::name(&row, &format!("Graph {name}"));
@@ -355,14 +355,23 @@ fn files(ui: &mut Ui, document: &Document, tabs: &Tabs, requests: &mut Vec<Reque
     };
     let top = project.top().path();
     ui.weak("Graphs");
-    graph(ui, top, &graph_name(shown, top));
+    graph(ui, top, &graph_name(shown, top), requests);
     for file in shown.graphs() {
         if let GraphOwner::Project { name } = file.owner
             && file.path != top
         {
-            graph(ui, file.path, name);
+            graph(ui, file.path, name, requests);
         }
     }
+    let action = Action::NewGraph;
+    let button = Button::new(format!("{}  {}", action.icon(), action.label()));
+    keyed(ui, action.label(), |ui| {
+        let button = ui.add_enabled(document.is_editable(), button);
+        crate::bars::name(&button, action.label());
+        if button.on_disabled_hover_text("Read-only project").clicked() {
+            requests.push(Request::NewGraph);
+        }
+    });
     let files = [project.project().path()].into_iter();
     let files = files.chain(project.hardware().map(|file| file.path()));
     let files = files.chain(project.variables().iter().map(|file| file.path()));
@@ -379,7 +388,7 @@ fn files(ui: &mut Ui, document: &Document, tabs: &Tabs, requests: &mut Vec<Reque
             if let GraphOwner::Library { library: own, name } = file.owner
                 && own == library
             {
-                graph(ui, file.path, &format!("{library}/{name}"));
+                graph(ui, file.path, &format!("{library}/{name}"), requests);
             }
         }
     }

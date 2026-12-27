@@ -24,10 +24,10 @@ use std::time::Duration;
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
 use nf_app::{Recovery, Snapshot, Version};
-use nf_diagram::{Act, Copied, Edit, Point, Subsystem};
+use nf_diagram::{Act, Copied, Edit, NewGraph, Point, Subsystem};
 
 use crate::bars;
-use crate::command::{ActiveGraph, Request, Situation, ViewCommand};
+use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{self, ConflictAnswer, LeftAnswer, NameAnswer, NameField, UnsavedAnswer};
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
@@ -73,11 +73,17 @@ enum Dialog {
         /// Files that others have changed since.
         changed: Vec<String>,
     },
-    /// Blocks of the graph in a tab wait for the name of their new graph.
+    /// A new graph waits for its name.
+    Name { subject: Unnamed, name: NameField },
+}
+
+/// New graph without a name.
+enum Unnamed {
+    Empty(NewGraph),
+    /// Takes blocks of the graph in a tab.
     Subsystem {
         tab: TabId,
         subsystem: Subsystem,
-        name: NameField,
     },
 }
 
@@ -331,7 +337,11 @@ impl App {
         let kinds = PanelKind::ALL.into_iter();
         let tab = self.tabs.active();
         Situation {
-            has_project: document.is_some(),
+            project: match document {
+                None => ProjectState::Closed,
+                Some(document) if document.is_editable() => ProjectState::Editable,
+                Some(_) => ProjectState::ReadOnly,
+            },
             // A save takes the text of a field along.
             has_unsaved: self.inspector.is_typing()
                 || document.is_some_and(|document| !document.unsaved().is_empty()),
@@ -411,11 +421,20 @@ impl App {
                 }
             }
             Request::Subsystem { tab, subsystem } => {
-                self.dialog = Some(Dialog::Subsystem {
-                    tab,
+                self.dialog = Some(Dialog::Name {
                     name: NameField::new(subsystem.free_name()),
-                    subsystem,
+                    subject: Unnamed::Subsystem { tab, subsystem },
                 });
+            }
+            Request::NewGraph => {
+                let shown = self.document.as_ref().and_then(Document::shown);
+                if let Some(project) = shown {
+                    let graph = NewGraph::new(project.clone());
+                    self.dialog = Some(Dialog::Name {
+                        name: NameField::new(graph.free_name()),
+                        subject: Unnamed::Empty(graph),
+                    });
+                }
             }
         }
     }
@@ -591,11 +610,7 @@ impl App {
         match self.dialog.take() {
             Some(Dialog::Unsaved(next)) => self.ask_unsaved(ctx, next, now),
             Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
-            Some(Dialog::Subsystem {
-                tab,
-                subsystem,
-                name,
-            }) => self.ask_subsystem(ctx, tab, subsystem, name, now),
+            Some(Dialog::Name { subject, name }) => self.ask_name(ctx, subject, name, now),
             None => self.ask_conflict(ctx, now),
         }
     }
@@ -629,51 +644,52 @@ impl App {
         }
     }
 
-    fn ask_subsystem(
-        &mut self,
-        ctx: &Context,
-        tab: TabId,
-        subsystem: Subsystem,
-        mut name: NameField,
-        now: f64,
-    ) {
-        match dialogs::subsystem(ctx, subsystem.blocks().len(), &mut name) {
+    fn ask_name(&mut self, ctx: &Context, subject: Unnamed, mut name: NameField, now: f64) {
+        let answer = match &subject {
+            Unnamed::Empty(_) => dialogs::new_graph(ctx, &mut name),
+            Unnamed::Subsystem { subsystem, .. } => {
+                dialogs::subsystem(ctx, subsystem.blocks().len(), &mut name)
+            }
+        };
+        match answer {
             Some(NameAnswer::Cancel) => return,
-            Some(NameAnswer::Create) => match self.create(tab, &subsystem, &name.text, now) {
+            Some(NameAnswer::Create) => match self.create(&subject, &name.text, now) {
                 Ok(()) => return,
                 Err(reason) => name.refuse(reason),
             },
             None => {}
         }
-        self.dialog = Some(Dialog::Subsystem {
-            tab,
-            subsystem,
-            name,
-        });
+        self.dialog = Some(Dialog::Name { subject, name });
     }
 
-    /// Moves blocks into a new graph and selects its instance.
-    fn create(
-        &mut self,
-        tab: TabId,
-        subsystem: &Subsystem,
-        name: &str,
-        now: f64,
-    ) -> Result<(), String> {
+    /// Creates a graph. The window then shows it, or selects its instance.
+    fn create(&mut self, subject: &Unnamed, name: &str, now: f64) -> Result<(), String> {
         let Some(document) = &mut self.document else {
             return Err("[view error]: Missing open project".to_owned());
         };
-        let edit = subsystem
-            .edit(name)
-            .map_err(|refusal| refusal.to_string())?;
+        let edit = match subject {
+            Unnamed::Empty(graph) => graph.edit(name),
+            Unnamed::Subsystem { subsystem, .. } => subsystem.edit(name),
+        };
+        let edit = edit.map_err(|refusal| refusal.to_string())?;
         document
             .edit(&edit, now)
             .map_err(|error| error.to_string())?;
-        let graph = subsystem.graph();
-        if let Some(canvas) = self.tabs.canvas_of(tab, graph)
-            && let Some(shown) = document.graph(graph)
-        {
-            canvas.applied(&edit, &shown.picture);
+        match subject {
+            Unnamed::Empty(_) => {
+                let project = document.shown().map(Snapshot::project);
+                if let Some(file) = project.and_then(|project| project.graph(name)) {
+                    self.tabs.open(file.path());
+                }
+            }
+            Unnamed::Subsystem { tab, subsystem } => {
+                let graph = subsystem.graph();
+                if let Some(canvas) = self.tabs.canvas_of(*tab, graph)
+                    && let Some(shown) = document.graph(graph)
+                {
+                    canvas.applied(&edit, &shown.picture);
+                }
+            }
         }
         Ok(())
     }
@@ -782,6 +798,7 @@ impl eframe::App for App {
                     | Request::OpenProject(_)
                     | Request::ChooseProject
                     | Request::Act { .. }
+                    | Request::NewGraph
             );
             if is_taken || !needs_text {
                 self.perform(&ctx, request, now);

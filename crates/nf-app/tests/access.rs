@@ -263,13 +263,13 @@ fn other_spellings_of_a_path_do_not_help() {
             r#"{{"op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "a", "graph": "new", "path": "{path}"}}"#
         )
     };
+    let empty = |path: &str| format!(r#"{{"op": "add_graph", "name": "new", "path": "{path}"}}"#);
     let mut w = three("ai default=edit { level \"sub\" read; }");
     for path in ["sub/new.nfgraph", "SUB/new.nfgraph"] {
-        assert_refused(
-            &mut w,
-            &subsystem(path),
-            &format!("[access error]: Cannot change {path}, level read"),
-        );
+        for json in [subsystem(path), empty(path)] {
+            let expected = format!("[access error]: Cannot change {path}, level read");
+            assert_refused(&mut w, &json, &expected);
+        }
     }
     for path in [
         "../new.nfgraph",
@@ -277,12 +277,14 @@ fn other_spellings_of_a_path_do_not_help() {
         "./new.nfgraph",
         "/new.nfgraph",
     ] {
-        let error = nf_app::command::from_json(&format!("[{}]", subsystem(path)));
-        let error = error.expect_err("path leads elsewhere").to_string();
-        assert!(
-            error.starts_with(&format!("[json error]: Invalid path {path} at")),
-            "{error}"
-        );
+        for json in [subsystem(path), empty(path)] {
+            let error = nf_app::command::from_json(&format!("[{json}]"));
+            let error = error.expect_err("path leads elsewhere").to_string();
+            assert!(
+                error.starts_with(&format!("[json error]: Invalid path {path} at")),
+                "{error}"
+            );
+        }
     }
 }
 
@@ -352,6 +354,41 @@ fn an_alias_has_the_lower_level() {
             );
         }
         assert_refused(&mut w, MOVE, HIDDEN);
+    }
+}
+
+/// A new graph changes the project file, and creates one file.
+#[test]
+fn a_new_graph_needs_the_level_of_both_files() {
+    let json = r#"{"op": "add_graph", "name": "new"}"#;
+    for (ai, expected) in [
+        ("ai default=edit", None),
+        (
+            "ai default=edit { level \"flat.nfproj\" read; }",
+            Some("[access error]: Cannot change flat.nfproj, level read"),
+        ),
+        (
+            "ai default=edit { level \"flat.nfproj\" off; }",
+            Some(HIDDEN),
+        ),
+        (
+            "ai default=read { level \"flat.nfproj\" edit; }",
+            Some("[access error]: Cannot change new.nfgraph, level read"),
+        ),
+    ] {
+        let mut w = three(ai);
+        match expected {
+            Some(expected) => assert_refused(&mut w, json, expected),
+            None => {
+                apply(&mut w, Origin::Ai, json).expect("level is edit");
+            }
+        }
+        apply(
+            &mut three(ai),
+            Origin::User,
+            r#"{"op": "add_graph", "name": "own"}"#,
+        )
+        .expect("levels are for AI clients");
     }
 }
 

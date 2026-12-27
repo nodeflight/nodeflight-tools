@@ -706,6 +706,18 @@ const COMMANDS: &[Command] = &[
         ],
     ),
     command(
+        "add_graph",
+        "Adds an empty graph to the project.",
+        &[
+            NAME,
+            optional(
+                "path",
+                Kind::Text,
+                "File of the new graph; default <name>.nfgraph",
+            ),
+        ],
+    ),
+    command(
         "create_subsystem",
         "Moves blocks into a new graph of the project, with an instance in their place.",
         &[

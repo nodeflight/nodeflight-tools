@@ -801,6 +801,45 @@ fn a_subsystem_has_the_interface_of_its_blocks() {
     assert_eq!(unsaved, files);
 }
 
+/// The file has nothing but its header, and the batch can go on with the graph.
+#[test]
+fn a_new_graph_is_empty() {
+    let mut w = bench();
+    let before = text(&w, "bench.nfproj");
+    let json = r#"{"op": "add_graph", "name": "pi"}"#;
+    let files = apply(&mut w, Origin::User, json).expect("name is free");
+    assert_eq!(files, ["bench.nfproj", "pi.nfgraph"]);
+    assert_eq!(text(&w, "pi.nfgraph"), "nodeflight-graph version=1\n");
+    let project = text(&w, "bench.nfproj");
+    let (start, end) = before
+        .split_once("\noutput")
+        .expect("project has an output");
+    let expected = format!("{start}\ngraph pi \"pi.nfgraph\"\n\noutput{end}");
+    assert_eq!(project, expected);
+    assert!(w.compile().is_ok(), "{:?}", w.diagnostics());
+
+    w.undo(Origin::User).expect("step can be undone");
+    assert_eq!(text(&w, "bench.nfproj"), before);
+    assert!(w.view(Origin::User).read("pi.nfgraph").is_err());
+    assert_eq!(w.unsaved().count(), 0);
+    w.redo(Origin::User).expect("step can be redone");
+    assert_eq!(text(&w, "bench.nfproj"), project);
+    assert_eq!(text(&w, "pi.nfgraph"), "nodeflight-graph version=1\n");
+
+    let batch = commands(
+        r#"[{"op": "add_graph", "name": "deep", "path": "graphs/deep.nfgraph"},
+            {"op": "add_schedule", "in": "deep", "name": "loop"},
+            {"op": "add_block", "in": "system.nfgraph", "name": "d", "graph": "deep", "at": [0, 900], "arg": {"loop": "fast"}}]"#,
+    );
+    w.apply(Origin::User, "Test", &batch)
+        .expect("graph is there for the next command");
+    let expected = "nodeflight-graph version=1\nschedule loop\n";
+    assert_eq!(
+        text(&w, "graphs/deep.nfgraph").replace("\n\n", "\n"),
+        expected
+    );
+}
+
 #[test]
 fn a_subsystem_takes_its_stage_and_values_along() {
     let mut w = three();
@@ -1048,6 +1087,26 @@ fn errors_name_the_cause() {
             "Invalid path catalog/a.nfgraph, in catalog directory",
         ),
         (
+            r#""op": "add_graph", "name": "inner""#,
+            "Duplicate graph inner",
+        ),
+        (
+            r#""op": "add_graph", "name": "top""#,
+            "Duplicate file top.nfgraph",
+        ),
+        (
+            r#""op": "add_graph", "name": "a", "path": "SUB/Inner.nfgraph""#,
+            "Duplicate file SUB/Inner.nfgraph",
+        ),
+        (
+            r#""op": "add_graph", "name": "a", "path": "a.kdl""#,
+            "Expected suffix nfgraph, found a.kdl",
+        ),
+        (
+            r#""op": "add_graph", "name": "a", "path": "catalog/a.nfgraph""#,
+            "Invalid path catalog/a.nfgraph, in catalog directory",
+        ),
+        (
             r#""op": "create_subsystem", "in": "top.nfgraph", "blocks": ["clock"], "name": "a", "graph": "a""#,
             "Cannot move block clock, source of schedule",
         ),
@@ -1203,6 +1262,11 @@ fn library_files_do_not_change() {
     assert_error(
         &mut w,
         r#"{"op": "create_subsystem", "in": "system.nfgraph", "blocks": ["lp"], "name": "a", "graph": "a", "path": "lib/nf-wave/a.nfgraph"}"#,
+        "[edit error]: Cannot change lib/nf-wave/a.nfgraph, file of library wave",
+    );
+    assert_error(
+        &mut w,
+        r#"{"op": "add_graph", "name": "a", "path": "lib/nf-wave/a.nfgraph"}"#,
         "[edit error]: Cannot change lib/nf-wave/a.nfgraph, file of library wave",
     );
     // The same file as a graph of the project.

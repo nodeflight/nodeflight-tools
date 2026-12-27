@@ -637,6 +637,7 @@ impl<'w> Draft<'w> {
             C::MoveStage { name, before } => self.move_stage(name, before.as_ref()),
             C::RenameStage { name, to } => self.rename_stage(name, to),
             C::SetBlockStage { blocks, stage } => self.set_block_stage(blocks, stage),
+            C::AddGraph { name, path } => self.add_graph(name, path.as_ref()),
             C::CreateSubsystem {
                 graph,
                 blocks,

@@ -14,9 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Blocks that move into a new graph.
+//! New graphs, empty or with blocks that move into them.
 //!
-//! The interface of the graph follows from what crosses its border:
+//! The interface of a graph with blocks follows from what crosses its border:
 //!
 //! - A schedule port per schedule that the blocks use, with its name.
 //! - A param per param that the blocks read, with its name and declaration.
@@ -126,9 +126,25 @@ fn is_moved_node(node: &Node, moved: &BTreeSet<Name>) -> bool {
     block_name(node).is_some_and(|name| moved.contains(&name))
 }
 
+/// Returns a graph file that has only its header.
+fn empty_graph() -> Outcome<Document> {
+    let mut header = tree::node(Format::Graph.node())?;
+    header.set_prop(tree::word("version")?, tree::number(&Literal::from(1))?);
+    let mut document = Document::default();
+    document.nodes_mut().push(header);
+    Ok(document)
+}
+
+/// Adds a graph to the project file.
+fn list_graph(document: &mut Document, name: &Name, path: &ProjectPath) -> Outcome {
+    let mut node = tree::named("graph", name)?;
+    node.push_arg(tree::quoted(path));
+    tree::insert(document.nodes_mut(), tree::PROJECT, node, Slot::Sorted)
+}
+
 impl Draft<'_> {
     pub(super) fn create_subsystem(&mut self, request: &Request<'_>) -> Outcome {
-        let path = self.subsystem_path(request)?;
+        let path = self.new_graph_path(request.new_graph, request.path)?;
         let graph = self.graph(&request.graph)?;
         let moved = self.moved_blocks(graph, request)?;
         let border = self.border(graph, &moved)?;
@@ -177,15 +193,22 @@ impl Draft<'_> {
         self.expect_same(&before, after, &action)
     }
 
-    /// Checks the name and the path of the new graph.
-    fn subsystem_path(&self, request: &Request<'_>) -> Outcome<ProjectPath> {
-        let name = request.new_graph;
+    /// Adds a graph without content.
+    pub(super) fn add_graph(&mut self, name: &Name, path: Option<&InnerPath>) -> Outcome {
+        let path = self.new_graph_path(name, path)?;
+        self.create(&path, Kind::Graph, &empty_graph()?)?;
+        let project = self.project.clone();
+        self.edit(&project, |document| list_graph(document, name, &path))
+    }
+
+    /// Checks the name and the path of a new graph.
+    fn new_graph_path(&self, name: &Name, path: Option<&InnerPath>) -> Outcome<ProjectPath> {
         if self.project().graphs.get(name).is_some() {
             let headline = format!("Duplicate graph {name}");
             return Err(Refusal::from_files(headline, vec![self.project.clone()]));
         }
         let default = format!("{name}.nfgraph");
-        let path = request.path.map_or(default.as_str(), |path| path.as_str());
+        let path = path.map_or(default.as_str(), |path| path.as_str());
         let error = || Refusal::new(format!("Invalid path {path}"));
         let project_path = ProjectPath::new(path).ok_or_else(error)?;
         if !path.ends_with(".nfgraph") {
@@ -346,11 +369,8 @@ impl Draft<'_> {
         border: &Border,
         corner: Point,
     ) -> Outcome<Document> {
-        let mut document = Document::default();
+        let mut document = empty_graph()?;
         let nodes = document.nodes_mut();
-        let mut header = tree::node(Format::Graph.node())?;
-        header.set_prop(tree::word("version")?, tree::number(&Literal::from(1))?);
-        nodes.push(header);
         for name in &border.schedules {
             nodes.push(tree::named("schedule", name)?);
         }
@@ -441,14 +461,11 @@ impl Draft<'_> {
         moved: &BTreeSet<Name>,
         path: &ProjectPath,
     ) -> Outcome {
-        let mut node = tree::named("graph", request.new_graph)?;
-        node.push_arg(tree::quoted(path));
         let is_top = self.is_top(&request.graph);
         let project = self.project.clone();
         self.edit(&project, |document| {
-            let nodes = document.nodes_mut();
-            tree::insert(nodes, tree::PROJECT, node, Slot::Sorted)?;
-            let output = tree::child(nodes, "output").filter(|_| is_top);
+            list_graph(document, request.new_graph, path)?;
+            let output = tree::child(document.nodes_mut(), "output").filter(|_| is_top);
             let Some(output) = output.filter(|output| !output.children().is_empty()) else {
                 return Ok(());
             };

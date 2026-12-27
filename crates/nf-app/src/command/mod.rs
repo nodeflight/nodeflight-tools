@@ -622,6 +622,19 @@ pub enum Command {
         stage: Name,
     },
 
+    /// Adds a graph without content to the project.
+    AddGraph {
+        #[serde(with = "json::one")]
+        name: Name,
+        /// File of the graph; `None` for `<name>.nfgraph` beside the project file.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        path: Option<InnerPath>,
+    },
+
     /// Moves blocks into a new graph of the project, and puts an instance of it
     /// in their place.
     CreateSubsystem {

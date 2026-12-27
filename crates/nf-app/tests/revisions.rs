@@ -148,6 +148,12 @@ fn other_files_need_no_revision() {
         {"op": "set_graph_doc", "in": "part", "doc": "New"},
     ]);
     edit(&mut workspace, &of(&["outer.nfgraph"]), &batch).expect("graph is new");
+    // A new graph is no item of the project file yet. A given revision counts.
+    let given = of(&["flat.nfproj"]);
+    let batch = json!([{"op": "add_graph", "name": "empty"}]);
+    let expected = "[conflict error]: Changed file flat.nfproj, read it again";
+    assert_refused(&mut workspace, &given, &batch, expected);
+    edit(&mut workspace, &Revisions::new(), &batch).expect("name is free");
 }
 
 /// The end of a batch looks up the sources of its wires.

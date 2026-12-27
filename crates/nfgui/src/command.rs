@@ -102,6 +102,8 @@ pub enum Request {
         tab: TabId,
         subsystem: Subsystem,
     },
+    /// Asks for the name of a new graph of the project.
+    NewGraph,
     View(ViewCommand),
     /// Shows the question about changed files again.
     AskAgain,
@@ -117,9 +119,21 @@ pub enum Action {
     /// The keys belong to the graph under the pointer, and to a text field with the
     /// focus.
     Act(Act),
+    NewGraph,
     Up,
     Fit,
     Panel(PanelKind),
+}
+
+/// What the user may do with the project.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProjectState {
+    /// The window has no project.
+    #[default]
+    Closed,
+    /// The present texts do not load.
+    ReadOnly,
+    Editable,
 }
 
 /// Graph of the active tab.
@@ -136,7 +150,7 @@ pub struct ActiveGraph {
 /// State of the window that decides which actions are possible.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Situation {
-    pub has_project: bool,
+    pub project: ProjectState,
     pub has_unsaved: bool,
     /// Steps with their labels.
     pub undo: Option<(StepId, String)>,
@@ -149,7 +163,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Open,
         Self::Save,
         Self::Undo,
@@ -167,6 +181,7 @@ impl Action {
         Self::Act(Act::Distribute(Axis::X)),
         Self::Act(Act::Distribute(Axis::Y)),
         Self::Act(Act::Subsystem),
+        Self::NewGraph,
         Self::Up,
         Self::Fit,
         Self::Panel(PanelKind::Project),
@@ -182,6 +197,7 @@ impl Action {
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Act(act) => act.label(),
+            Self::NewGraph => "New graph",
             Self::Up => "Graph above",
             Self::Fit => "Fit graph",
             Self::Panel(PanelKind::Project) => "Panel Project",
@@ -210,6 +226,7 @@ impl Action {
             Self::Act(Act::Distribute(Axis::X)) => icon::COLUMNS,
             Self::Act(Act::Distribute(Axis::Y)) => icon::ROWS,
             Self::Act(Act::Subsystem) => icon::GRAPH,
+            Self::NewGraph => icon::FILE_PLUS,
             Self::Up => icon::ARROW_UP,
             Self::Fit => icon::CORNERS_OUT,
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
@@ -241,7 +258,7 @@ impl Action {
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
-            Self::Panel(_) => Vec::new(),
+            Self::NewGraph | Self::Panel(_) => Vec::new(),
         }
     }
 
@@ -253,7 +270,8 @@ impl Action {
     /// Returns what the action asks for, or the reason why it is not possible.
     pub fn request(self, situation: &Situation) -> Result<Request, &'static str> {
         const NO_PROJECT: &str = "No open project";
-        if !situation.has_project && !matches!(self, Self::Open | Self::Panel(_)) {
+        let is_closed = situation.project == ProjectState::Closed;
+        if is_closed && !matches!(self, Self::Open | Self::Panel(_)) {
             return Err(NO_PROJECT);
         }
         Ok(match self {
@@ -290,6 +308,10 @@ impl Action {
                     act,
                 }
             }
+            Self::NewGraph if situation.project != ProjectState::Editable => {
+                return Err("Read-only project");
+            }
+            Self::NewGraph => Request::NewGraph,
             Self::Up => match situation.tab {
                 Some((tab, depth @ 1..)) => {
                     let depth = depth - 1;

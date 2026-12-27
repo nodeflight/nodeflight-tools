@@ -21,7 +21,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use egui_flowgraph::geom::{Alignment, Axis};
-use nf_app::{KeptValue, PastedParam, UnsetValue};
+use nf_app::{GraphOwner, KeptValue, PastedParam, Snapshot, UnsetValue};
 use nf_core::model::{HierarchicalName, Name};
 
 use crate::edit::{self, Edit, Refusal};
@@ -240,5 +240,38 @@ impl Subsystem {
     pub fn edit(&self, name: &str) -> Result<Edit, Refusal> {
         let name = Name::new(name).ok_or_else(|| Refusal::Name(name.to_owned()))?;
         Ok(edit::subsystem(&self.picture, &self.blocks, &name))
+    }
+}
+
+/// Empty graph that a project gets as soon as it has a name. The project is the one
+/// that the user saw when the question for the name appeared.
+#[derive(Debug, Clone)]
+pub struct NewGraph {
+    project: Snapshot,
+}
+
+impl NewGraph {
+    pub fn new(project: Snapshot) -> Self {
+        Self { project }
+    }
+
+    /// Returns a name that no graph of the project has, neither its file.
+    pub fn free_name(&self) -> String {
+        let is_used = |name: &str| {
+            let file = format!("{name}.nfgraph");
+            self.project.graphs().iter().any(|graph| {
+                let is_named =
+                    matches!(graph.owner, GraphOwner::Project { name: own } if own == name);
+                is_named || graph.path.eq_ignore_ascii_case(&file)
+            })
+        };
+        let name = edit::free_name("graph", is_used);
+        name.map_or(String::new(), |name| name.to_string())
+    }
+
+    /// Returns the edit that adds the graph `name`.
+    pub fn edit(&self, name: &str) -> Result<Edit, Refusal> {
+        let name = Name::new(name).ok_or_else(|| Refusal::Name(name.to_owned()))?;
+        Ok(edit::new_graph(&self.project, name))
     }
 }

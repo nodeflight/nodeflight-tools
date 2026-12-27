@@ -191,17 +191,33 @@ pub fn left(ctx: &Context, texts: &[String], changed: &[String]) -> Option<LeftA
 
 /// Asks for the name of the graph that takes `count` blocks.
 pub fn subsystem(ctx: &Context, count: usize, field: &mut NameField) -> Option<NameAnswer> {
+    let blocks = counted(count, "block");
+    let text = format!("A new graph takes {blocks}. One instance takes their place.");
+    let label = "Name of the graph and the instance";
+    name(ctx, "Create subsystem", &text, label, field)
+}
+
+/// Asks for the name of an empty graph.
+pub fn new_graph(ctx: &Context, field: &mut NameField) -> Option<NameAnswer> {
+    let text = "The project gets an empty graph. Its file has the same name.";
+    name(ctx, "New graph", text, "Name of the graph", field)
+}
+
+fn name(
+    ctx: &Context,
+    title: &str,
+    text: &str,
+    label: &str,
+    field: &mut NameField,
+) -> Option<NameAnswer> {
     let mut entered = None;
     let answer = ask(
         ctx,
-        "Create subsystem",
+        title,
         |ui| {
-            let blocks = counted(count, "block");
-            ui.label(format!(
-                "A new graph takes {blocks}. One instance takes their place."
-            ));
+            ui.label(text);
             ui.add_space(8.0);
-            ui.label("Name of the graph and the instance");
+            ui.label(label);
             let edit = TextEdit::singleline(&mut field.text).desired_width(f32::INFINITY);
             let shown = edit.show(ui);
             let response = &shown.response;

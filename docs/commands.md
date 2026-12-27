@@ -46,7 +46,7 @@ array, such as `{"system.nfgraph": "3b0c4d0a51f2"}`.
   - the project file for a command about a stage, and the top graph when the
     command names blocks or has `into`.
 - Other files that a rename or a subsystem changes need no revision, nor does a
-  file that the batch adds.
+  file that the batch adds, or the project file that lists a new graph.
 - For [`nfutil edit`](nfutil.md#edit), each revision is optional.
 
 A step of the undo history has an identifier of the same form. An AI client names
@@ -399,6 +399,20 @@ graph.
 - The netlist file has the name of the stage. After a rename or a removal, the old
   file stays on the device, where no `inc` line of the new build loads it.
   [`nfdevice deploy`](nfdevice.md#other-files) reports it as unused.
+
+## Graphs
+
+`add_graph` adds the graph `name` to the project, with a new file that has only its
+header. `path` is the file, by default `<name>.nfgraph` beside the project file. The
+rules for the name and the path are those of [`create_subsystem`](#subsystems).
+
+```json
+{"op": "add_graph", "name": "pi", "path": "graphs/pi.nfgraph"}
+```
+
+- Later commands of the batch can fill the graph and add instances of it.
+- No command removes or renames a graph. An undo of the step removes the graph, and
+  the next save deletes a file that a save has written.
 
 ## Subsystems
 

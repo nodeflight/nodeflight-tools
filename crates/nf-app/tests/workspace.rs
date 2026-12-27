@@ -150,6 +150,44 @@ fn save_writes_the_changed_files() {
 }
 
 #[test]
+fn a_new_graph_is_a_file_after_the_save() {
+    let project = Project::new("graph");
+    let before = project.read(flat::NAME);
+    let mut w = project.open();
+    let json = r#"{"op": "add_graph", "name": "new", "path": "deep/new.nfgraph"}"#;
+    apply(&mut w, Origin::User, json).expect("name is free");
+    assert!(!project.path("deep").exists());
+    let files = ["deep/new.nfgraph", "flat.nfproj"].map(str::to_owned);
+    assert_eq!(save(&mut w), Ok(files.to_vec()));
+    let saved = project.read(flat::NAME);
+    let header = "nodeflight-graph version=1\n";
+    assert_eq!(project.read("deep/new.nfgraph"), header);
+    assert!(project.open().compile().is_ok());
+
+    w.undo(Origin::User).expect("step can be undone");
+    assert_eq!(save(&mut w), Ok(files.to_vec()));
+    assert!(!project.path("deep/new.nfgraph").exists());
+    assert_eq!(project.read(flat::NAME), before);
+    w.redo(Origin::User).expect("step can be redone");
+    assert_eq!(save(&mut w), Ok(files.to_vec()));
+    assert_eq!(project.read("deep/new.nfgraph"), header);
+    assert_eq!(project.read(flat::NAME), saved);
+
+    // A file of others at the path stays, before the command and before the save.
+    fs::write(project.path("mine.nfgraph"), "mine").expect("file is new");
+    let json = r#"{"op": "add_graph", "name": "mine"}"#;
+    let error = "[edit error]: Duplicate file mine.nfgraph";
+    assert_eq!(apply(&mut w, Origin::User, json), Err(error.to_owned()));
+    assert_eq!(w.unsaved().count(), 0);
+    let json = r#"{"op": "add_graph", "name": "late"}"#;
+    apply(&mut w, Origin::User, json).expect("name is free");
+    fs::write(project.path("late.nfgraph"), "mine").expect("file is new");
+    let error = "[save error]: Cannot save late.nfgraph, changed in storage";
+    assert_eq!(save(&mut w), Err(error.to_owned()));
+    assert_eq!(project.read("late.nfgraph"), "mine");
+}
+
+#[test]
 fn save_does_not_overwrite_a_change_by_others() {
     let project = Project::new("conflict");
     let mut w = project.open();

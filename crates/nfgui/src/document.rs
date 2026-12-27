@@ -214,6 +214,11 @@ impl Document {
         self.shown.as_ref()
     }
 
+    /// Returns whether the present texts load, so that commands apply to them.
+    pub fn is_editable(&self) -> bool {
+        self.workspace.load_errors().is_empty()
+    }
+
     /// Returns the paths of the own files with unsaved changes.
     pub fn unsaved(&self) -> Vec<String> {
         self.workspace.unsaved().map(ToString::to_string).collect()
@@ -262,7 +267,7 @@ impl Document {
     pub fn graph(&mut self, path: &str) -> Option<ShownGraph> {
         let shown = self.shown.as_ref()?;
         let (file, _) = shown.graph(path)?;
-        let access = if !self.workspace.load_errors().is_empty() {
+        let access = if !self.is_editable() {
             Access::Outdated
         } else if matches!(file.owner, GraphOwner::Library { .. }) {
             Access::Library

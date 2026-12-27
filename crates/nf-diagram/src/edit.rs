@@ -27,7 +27,7 @@ use egui_flowgraph::geom::{
     self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
 };
 use nf_app::command::{Command, NewBlockKind, Setting};
-use nf_app::{Copying, GraphCopy, Part, Revisions};
+use nf_app::{Copying, GraphCopy, Part, Revisions, Snapshot};
 use nf_core::Shown;
 use nf_core::model::{self, HierarchicalName, Name, Orientation, Side, Size, WireReference};
 
@@ -285,6 +285,16 @@ pub(crate) fn subsystem(picture: &Picture, blocks: &[Name], name: &Name) -> Edit
     let edit = picture.edit(format!("Create subsystem {name}"), vec![command]);
     let select = vec![ItemId::Block(name.as_str().into())];
     Edit { select, ..edit }
+}
+
+/// Adds the empty graph `name` to a project.
+pub(crate) fn new_graph(project: &Snapshot, name: Name) -> Edit {
+    Edit {
+        label: format!("Add graph {name}"),
+        commands: vec![Command::AddGraph { name, path: None }],
+        revisions: project.own_revisions(),
+        select: Vec::new(),
+    }
 }
 
 /// Module or graph that the user takes from a list to a canvas, with the files

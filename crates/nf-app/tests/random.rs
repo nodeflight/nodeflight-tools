@@ -35,7 +35,7 @@ struct Generator<'a> {
 }
 
 /// Number of the kinds of commands.
-const KINDS: usize = 50;
+const KINDS: usize = 51;
 /// Kinds of commands that keep the function.
 const NEUTRAL: [usize; 10] = [3, 5, 6, 8, 9, 25, 28, 29, 40, 41];
 
@@ -368,6 +368,10 @@ impl Generator<'_> {
                     )
                 }
             }
+            50 => {
+                let graph = format!("g{}", self.random.next(10_000));
+                format!("\"op\": \"add_graph\", \"name\": {graph:?}")
+            }
             _ => {
                 let mut chosen: BTreeSet<String> = BTreeSet::new();
                 for _ in 0..=self.random.next(4) {
@@ -430,6 +434,7 @@ fn keeps_function(command: &Command) -> bool {
             | Command::SetBlockDoc { .. }
             | Command::SetGraphDoc { .. }
             | Command::AddNote { .. }
+            | Command::AddGraph { .. }
             | Command::CreateSubsystem { .. }
     )
 }

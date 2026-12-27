@@ -28,7 +28,7 @@ projects. The editor has one project open at a time.
 | Part | Content |
 | - | - |
 | Button bar | Menu with every action, and buttons for the frequent ones. A disabled button gives the reason under the pointer |
-| Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab. `*` marks a file with unsaved changes |
+| Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
@@ -64,6 +64,7 @@ dark there.
 | Duplicate the selection | `Ctrl+D` |
 | Create a subsystem | Context menu, or the menu of the window |
 | Align, distribute | `Arrange` in the context menu, or in the menu of the window |
+| Add a graph to the project | `New graph` in the menu of the window or in the panel Project |
 | Connect | Drag from one port to another |
 | Move an end of a wire | Drag of the end to another port |
 | Disconnect | Drag of the end to an empty place |
@@ -132,6 +133,16 @@ change of the graph does not change the copy.
 `Align` puts the edges or the centres of at least two blocks, notes or ports on one line,
 and `Distribute` makes the gaps between at least three of them equal. All places are on
 the grid.
+
+### New graphs
+
+`New graph` adds an empty graph to the project, as the command
+[`add_graph`](commands.md#graphs) does, and opens it in a tab. A dialog asks for the
+name. The file is `<name>.nfgraph` beside the project file, and the next save writes it.
+A refused name stays in the dialog with the reason. When a file of the project has
+changed since the dialog opened, the action is refused.
+
+An undo takes the graph away and closes its tab.
 
 ### Subsystems
 

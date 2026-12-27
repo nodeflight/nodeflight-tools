@@ -198,6 +198,16 @@ impl Snapshot {
         paths.into_iter().filter_map(revision).collect()
     }
 
+    /// Returns the revisions of the project file and of the files that it lists, without
+    /// those of the catalog and of libraries.
+    pub fn own_revisions(&self) -> Revisions {
+        let file = self.project.project();
+        let own = edit::own_files(file.content()).map(|(path, _)| path.as_str());
+        let paths = own.chain([file.path()]);
+        let revision = |path: &str| Some((path.to_owned(), self.revision(path)?));
+        paths.filter_map(revision).collect()
+    }
+
     /// Returns the param of the project that `param` of an instance stands for. A
     /// bound one stands for the param that it is bound to. `instance` has the names
     /// of the blocks from the top graph down, joined by `/`, and is empty for the
