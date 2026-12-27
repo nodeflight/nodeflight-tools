@@ -2452,6 +2452,14 @@ name = "nf-record"
 version = "0.1.0"
 
 [[package]]
+name = "nf-sim"
+version = "0.1.0"
+dependencies = [
+ "nf-core",
+ "tempfile",
+]
+
+[[package]]
 name = "nf-watch"
 version = "0.1.0"
 dependencies = [

@@ -8,6 +8,7 @@ members = [
     "crates/nf-layout",
     "crates/nf-mcp",
     "crates/nf-record",
+    "crates/nf-sim",
     "crates/nf-watch",
     "crates/nfbuild",
     "crates/nfcp",
