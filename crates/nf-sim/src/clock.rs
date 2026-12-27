@@ -18,10 +18,12 @@
 
 use std::num::{NonZeroU32, NonZeroU64};
 
+use nf_core::model::simulation::MAX_SCHEDULE_RATE;
+
 use crate::value::{SimulatedTime, ValueError};
 
 /// Highest rate of a `sch_sim`, in Hz.
-pub(crate) const MAX_RATE: u32 = 1_000_000;
+pub(crate) const MAX_RATE: u32 = MAX_SCHEDULE_RATE.unsigned_abs();
 
 const MICROSECONDS: u128 = 1_000_000;
 

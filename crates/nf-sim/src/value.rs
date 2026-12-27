@@ -20,6 +20,8 @@ use std::error::Error;
 use std::fmt;
 use std::num::NonZeroU64;
 
+use nf_core::model::simulation::{MAX_DURATION, MIN_DURATION, MIN_FREQUENCY};
+
 /// Reason why a value is refused.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValueError {
@@ -71,7 +73,7 @@ impl fmt::Display for ValueError {
                 write!(
                     f,
                     "Invalid frequency {value} Hz, expected finite number from {}",
-                    Frequency::MIN_HERTZ
+                    MIN_FREQUENCY
                 )
             }
             Self::Rate(value) => write!(
@@ -134,11 +136,10 @@ impl SimulatedTime {
 
     /// Rounds to the nearest microsecond.
     pub fn from_seconds(seconds: f64) -> Result<Self, ValueError> {
-        // 2^64 as an f64, the first value that does not fit.
-        const LIMIT: f64 = 18_446_744_073_709_551_616.0;
-        let rounded = (seconds * 1e6).round();
-        // A conversion saturates, and gives 0 for NaN.
-        let microseconds = NonZeroU64::new(rounded as u64).filter(|_| rounded < LIMIT);
+        let is_valid = (MIN_DURATION..=MAX_DURATION).contains(&seconds);
+        // Every valid time has from 1 to 2^64 - 1 microseconds.
+        let microseconds = NonZeroU64::new((seconds * 1e6).round() as u64);
+        let microseconds = microseconds.filter(|_| is_valid);
         microseconds.map(Self).ok_or(ValueError::Duration(seconds))
     }
 
@@ -174,11 +175,8 @@ impl Level {
 pub struct Frequency(f64);
 
 impl Frequency {
-    /// Keeps the ratio of two frequencies of a chirp within the range of `exp`.
-    const MIN_HERTZ: f64 = 1e-9;
-
     pub fn from_hertz(hertz: f64) -> Result<Self, ValueError> {
-        if hertz.is_finite() && hertz >= Self::MIN_HERTZ {
+        if hertz.is_finite() && hertz >= MIN_FREQUENCY {
             Ok(Self(hertz))
         } else {
             Err(ValueError::Frequency(hertz))

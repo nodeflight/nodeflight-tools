@@ -25,6 +25,8 @@
 
 use std::f64::consts::TAU;
 
+use nf_core::model::simulation::is_finite_swing;
+
 use crate::playback::Playback;
 use crate::value::{Frequency, Level, SimulatedTime, Time, ValueError};
 
@@ -87,9 +89,10 @@ pub struct Swing {
 
 impl Swing {
     pub fn new(amplitude: f64, offset: f64) -> Result<Self, ValueError> {
-        match Level::new(amplitude.abs() + offset.abs()) {
-            Ok(_) => Ok(Self { amplitude, offset }),
-            Err(_) => Err(ValueError::Swing { amplitude, offset }),
+        if is_finite_swing(amplitude, offset) {
+            Ok(Self { amplitude, offset })
+        } else {
+            Err(ValueError::Swing { amplitude, offset })
         }
     }
 
