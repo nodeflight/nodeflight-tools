@@ -56,6 +56,7 @@ window depend on no GUI crate. The tests need neither a display nor a GPU.
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients | Without background tasks and file watching |
 | `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |
 | `nf-diagram` | Diagrams of graphs in the window of the GUI | Empty canvas, stripes of the schedules |
+| `nf-watch` | Signals when files of an open project may have changed on disk, for the GUI | Tested on Linux |
 
 ## Documentation
 

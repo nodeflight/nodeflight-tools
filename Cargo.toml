@@ -7,6 +7,7 @@ members = [
     "crates/nf-kdl",
     "crates/nf-layout",
     "crates/nf-mcp",
+    "crates/nf-watch",
     "crates/nfbuild",
     "crates/nfcp",
     "crates/nfdevice",
@@ -49,13 +50,16 @@ nf-diagram = { path = "crates/nf-diagram" }
 nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }
 nf-mcp = { path = "crates/nf-mcp" }
+nf-watch = { path = "crates/nf-watch" }
 nfcp = { path = "crates/nfcp" }
+notify = "9.0.1"
 rfd = "0.18.0"
 rmcp = { version = "3.13.0", default-features = false, features = ["macros", "server"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"
 serialport = { version = "4.10.1", default-features = false }
 sha2 = "0.11.0"
+tempfile = "3.27.0"
 tokio = { version = "1.54.2", default-features = false, features = ["io-std", "rt", "sync", "time"] }
 tower-lsp = "0.20.0"
 tower-service = "0.3.3"
