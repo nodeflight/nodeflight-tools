@@ -19,10 +19,10 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use nf_core::compile::compile;
+use nf_core::compile::{compile, scenario};
 use nf_core::diagnostic::{self, Diagnostic, Severity};
 use nf_core::format::{self, FileKind, Format};
-use nf_core::model::{self, LoadedProject};
+use nf_core::model::{self, LoadedProject, LoadedScenario};
 use nf_core::netlist;
 use serde_json::{Value, json};
 
@@ -58,6 +58,7 @@ pub fn run(arguments: &CheckArgs) -> Result<Status, Failure> {
                 diagnostics.extend(netlist::check(file, &map, catalog.as_ref()));
             }
             Some(FileKind::Kdl(Format::Project)) => diagnostics.extend(check_project(path)),
+            Some(FileKind::Kdl(Format::Scenario)) => diagnostics.extend(check_scenario(path)),
             Some(FileKind::Kdl(
                 Format::Modules
                 | Format::Units
@@ -93,6 +94,16 @@ fn check_project(path: &Path) -> Vec<Diagnostic> {
         Ok(compiled) => compiled.diagnostics,
         Err(diagnostics) => diagnostics,
     }
+}
+
+/// Resolves the names of a scenario in its project. The paths of the diagnostics
+/// are relative to the directory of the scenario file.
+fn check_scenario(path: &Path) -> Vec<Diagnostic> {
+    let loaded = LoadedScenario::open(path);
+    loaded
+        .and_then(|loaded| scenario::resolve(&loaded).map(drop))
+        .err()
+        .unwrap_or_default()
 }
 
 /// Prints diagnostics on stderr, one per line.

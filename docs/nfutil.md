@@ -47,7 +47,8 @@ several kinds.
 | - | - |
 | `.nfnet` | [Netlists](#netlists) |
 | `.nfproj` | [Projects](#projects) |
-| `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfman`, `.nfcat`, `.nfscen` | [Single project files](#single-project-files) |
+| `.nfscen` | [Scenarios](#scenarios) |
+| `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfman`, `.nfcat` | [Single project files](#single-project-files) |
 
 The description files of `nodeflight-fw` are an error, `Unsupported suffix`:
 `--catalog` reads them.
@@ -87,6 +88,22 @@ The checks are the errors, warnings and infos of the
 [formats](formats/README.md), within the [limits](nfbuild.md#limits) of the
 compiler. A project without errors compiles.
 
+### Scenarios
+
+Reads the [scenario](formats/nfscen.md), its project with the libraries and
+graphs, and its catalog. The names of graphs, blocks, signals, schedules and
+params have to exist, and so do the records to play back; every input needs a
+stimulus. `--map`, `--catalog` and `--target` do not apply. The paths in the
+diagnostics are relative to the directory of the scenario.
+
+```console
+$ nfutil check loop.nfscen
+loop.nfscen:2:1: error: [scenario error]: Missing stimulus setpoint
+```
+
+The check compiles nothing: rates, quantities and arguments of the blocks are
+not checked, and neither is the content of a record.
+
 ### Single project files
 
 Checks one file without the files that it names: the errors of every format,
@@ -99,8 +116,7 @@ and these rules.
 
 A `.nfproj` file gets the rules on suffixes, files listed twice, names, number
 and `include` nodes of stages, and locks of files with the level `edit`, in
-addition to those of its project. Of a `.nfscen` file, only the format node is
-checked.
+addition to those of its project.
 
 ### Catalog of a netlist
 
@@ -161,8 +177,8 @@ it is empty without diagnostics. Each element is an object:
 
 Rewrites KDL files in place, in the
 [canonical form](formats/common.md#canonical-form). Files in the formats of
-`nodeflight-fw` and `.nfscen` files take the layout-only form of the
-[last section](formats/common.md#formats-of-nodeflight-fw-and-scenarios).
+`nodeflight-fw` take the layout-only form of the
+[last section](formats/common.md#formats-of-nodeflight-fw).
 
 ```sh
 nfutil fmt .

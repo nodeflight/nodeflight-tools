@@ -249,9 +249,17 @@ fn check_takes_single_project_files() {
         "examples/bench/variables.nfvars",
         "examples/bench/build/main.nfman",
         "examples/bench/catalog/catalog.nfcat",
-        "examples/loop-sim/step.nfscen",
+        "examples/bench/scenarios/lowpass.nfscen",
     ];
     assert_eq!(run(&valid, ""), silent(0));
+    // The example has neither its catalog nor its library.
+    let (code, _, err) = run(&["check", "examples/loop-sim/step.nfscen"], "");
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        err,
+        "loop-sim.nfproj:11:14: error: [io error]: Cannot read lib/nf-wave\n\
+         step.nfscen:6:9: error: [io error]: Cannot read catalog\n"
+    );
 }
 
 #[test]
