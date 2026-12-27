@@ -34,7 +34,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use eframe::egui::{ScrollArea, Ui};
+use eframe::egui::{Id, ScrollArea, Ui};
 use nf_app::Version;
 use nf_app::command::Command;
 use nf_core::compile::Computed;
@@ -122,7 +122,33 @@ enum Field {
         is_drawn: bool,
     },
     /// The last change was refused.
-    Refused { refusal: Refusal, sight: Sight },
+    Refused {
+        refusal: Refusal,
+        sight: Sight,
+        focus: Focus,
+    },
+}
+
+/// Keyboard focus of a field whose text was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    /// The user has left the field.
+    Left,
+    /// `Enter` has taken the focus from the field, which gets it back.
+    Due(Id),
+    /// The field has the focus again, and the reason stays below it.
+    Kept,
+}
+
+/// How the entry of a text ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// With `Enter` in the field. The user goes on there when the text is refused.
+    Enter(Id),
+    /// With an action elsewhere, while the field is on the window.
+    Elsewhere,
+    /// The field is gone.
+    Gone,
 }
 
 /// Whether the user can have read a refusal.
@@ -142,6 +168,7 @@ pub struct Refusal {
     label: String,
     /// Text of the field; `None` for a list and a button.
     text: Option<String>,
+    end: End,
     reason: String,
 }
 
@@ -166,6 +193,7 @@ pub struct Outgoing {
     pub key: Key,
     label: String,
     text: Option<String>,
+    end: End,
     pub edit: Result<Edit, String>,
 }
 
@@ -176,6 +204,7 @@ impl Outgoing {
             key: self.key,
             label: self.label,
             text: self.text,
+            end: self.end,
             reason,
         }
     }
@@ -250,7 +279,7 @@ impl Inspector {
         match &mut self.field {
             Field::Typing { is_drawn, .. } => {
                 if !std::mem::take(is_drawn) {
-                    self.commit(false);
+                    self.commit(End::Gone);
                 }
             }
             Field::Refused {
@@ -268,7 +297,7 @@ impl Inspector {
     /// Puts another state in the place of the present one. A typed text does not vanish
     /// without a message.
     fn set_field(&mut self, field: Field) {
-        if let Field::Refused { refusal, sight } = std::mem::replace(&mut self.field, field)
+        if let Field::Refused { refusal, sight, .. } = std::mem::replace(&mut self.field, field)
             && (refusal.text.is_some() || sight == Sight::Unseen)
         {
             self.lost.push(refusal);
@@ -284,7 +313,7 @@ impl Inspector {
 
     /// Commits the text that the user is typing, before an action on the project.
     pub fn flush(&mut self) {
-        self.commit(true);
+        self.commit(End::Elsewhere);
     }
 
     /// Takes the changes since the last call, in their order.
@@ -309,11 +338,29 @@ impl Inspector {
             return Some(refusal);
         }
         self.answer(&refusal.key);
+        let focus = match refusal.end {
+            End::Enter(field) => Focus::Due(field),
+            End::Elsewhere | End::Gone => Focus::Left,
+        };
         self.set_field(Field::Refused {
             refusal,
             sight: Sight::Unseen,
+            focus,
         });
         None
+    }
+
+    /// Returns the field that gets the keyboard focus back after a refusal. Without
+    /// the focus, the next key would change the selection of the graph.
+    pub fn take_focus(&mut self) -> Option<Id> {
+        let Field::Refused { focus, .. } = &mut self.field else {
+            return None;
+        };
+        let Focus::Due(field) = *focus else {
+            return None;
+        };
+        *focus = Focus::Kept;
+        Some(field)
     }
 
     /// Follows a change of its own. A button that is pressed since the state `before`
@@ -342,9 +389,8 @@ impl Inspector {
         }
     }
 
-    /// Sends the text that the user is typing. `is_shown` tells whether its field is
-    /// on the window.
-    fn commit(&mut self, is_shown: bool) {
+    /// Sends the text that the user is typing.
+    fn commit(&mut self, end: End) {
         if !matches!(self.field, Field::Typing { .. }) {
             return;
         }
@@ -360,14 +406,14 @@ impl Inspector {
             if let Ok(Some(edit)) = &mut outcome {
                 // The name of an item that is not selected any more, or that is one of
                 // a list, selects nothing.
-                let is_selected = is_shown && matches!(key.subject, Subject::Item(_));
+                let is_selected = end != End::Gone && matches!(key.subject, Subject::Item(_));
                 edit.select = edit.select.take().filter(|_| is_selected);
             }
-            self.send(key, target.label(), Some(text), outcome);
+            self.send(key, target.label(), Some(text), end, outcome);
         }
     }
 
-    fn send(&mut self, key: Key, label: String, text: Option<String>, outcome: Outcome) {
+    fn send(&mut self, key: Key, label: String, text: Option<String>, end: End, outcome: Outcome) {
         let edit = match outcome {
             Ok(Some(edit)) => Ok(edit),
             // Nothing differs any more.
@@ -383,6 +429,7 @@ impl Inspector {
             key,
             label,
             text,
+            end,
             edit,
         });
     }

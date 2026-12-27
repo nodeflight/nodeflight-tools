@@ -19,15 +19,15 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, Button, ComboBox, Key as Press, Label, Layout, Response, RichText, Role, Sense,
-    Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, accesskit,
-    vec2,
+    Align, Align2, Button, ComboBox, Event, Key as Press, Label, Layout, Response, RichText, Role,
+    Sense, Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText,
+    accesskit, vec2,
 };
 use nf_core::compile::Computed;
 use nf_diagram::Picture;
 
 use super::entry::{Outcome, Target};
-use super::{Field, Held, Inspector, Key, Sight, Subject};
+use super::{End, Field, Focus, Held, Inspector, Key, Sight, Subject};
 use crate::bars::keyed;
 use crate::tabs::TabId;
 
@@ -135,10 +135,36 @@ impl Form<'_> {
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_label(key.name.as_str()));
 
+        let is_entered = response.lost_focus() && ui.input(|input| input.key_pressed(Press::Enter));
+        let is_repeated = ui.input(|input| {
+            let is_repeat = |event: &Event| {
+                matches!(
+                    event,
+                    Event::Key {
+                        key: Press::Enter,
+                        repeat: true,
+                        ..
+                    }
+                )
+            };
+            input.events.iter().any(is_repeat)
+        });
         // The user goes on with a refused text, for the state that is shown now.
-        let is_resumed = response.gained_focus()
-            && matches!(&self.inspector.field, Field::Refused { refusal, .. }
-                if refusal.key == *key && refusal.text.is_some());
+        let is_resumed = match &mut self.inspector.field {
+            Field::Refused { refusal, focus, .. }
+                if refusal.key == *key && refusal.text.is_some() =>
+            {
+                let has_returned = *focus == Focus::Left && response.gained_focus();
+                if is_entered && is_repeated {
+                    // The user holds the key, and has not seen the reason.
+                    *focus = Focus::Due(response.id);
+                } else if response.lost_focus() {
+                    *focus = Focus::Left;
+                }
+                has_returned || is_entered && !is_repeated
+            }
+            _ => false,
+        };
         if response.changed() || is_resumed {
             self.typed(key, target, text);
         }
@@ -157,7 +183,11 @@ impl Form<'_> {
                 input.pointer.any_pressed() && !position.is_some_and(|p| response.rect.contains(p))
             });
             if response.lost_focus() || is_pressed_elsewhere {
-                self.inspector.commit(true);
+                self.inspector.commit(if is_entered {
+                    End::Enter(response.id)
+                } else {
+                    End::Elsewhere
+                });
             }
         }
         response
@@ -171,7 +201,7 @@ impl Form<'_> {
             _ => {
                 // The entry in another field ends with the press or the key that leads
                 // here, so there is none to lose.
-                self.inspector.commit(true);
+                self.inspector.commit(End::Elsewhere);
                 self.inspector.answer(key);
                 self.inspector.set_field(Field::Typing {
                     key: key.clone(),
@@ -267,7 +297,8 @@ impl Form<'_> {
             Ok(Some(edit)) => edit.label.clone(),
             Ok(None) | Err(_) => key.name.clone(),
         };
-        self.inspector.send(key, label, None, outcome);
+        self.inspector
+            .send(key, label, None, End::Elsewhere, outcome);
     }
 
     /// Returns the picture in which the use of a widget began, which is the present
@@ -303,7 +334,7 @@ impl Form<'_> {
     }
 
     fn reason(&mut self, ui: &mut Ui, key: &Key) {
-        if let Field::Refused { refusal, sight } = &mut self.inspector.field
+        if let Field::Refused { refusal, sight, .. } = &mut self.inspector.field
             && refusal.key == *key
         {
             *sight = Sight::Now;

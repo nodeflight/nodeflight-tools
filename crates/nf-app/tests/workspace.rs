@@ -270,7 +270,7 @@ fn storage_errors_are_reported() {
 
 #[test]
 fn links_give_no_access() {
-    let read = "[access error]: Cannot change outer.nfgraph, level read, command 0";
+    let read = "[access error]: Cannot change outer.nfgraph, level read";
     let edit = r#"{"op": "set_graph_doc", "in": "outer.nfgraph", "doc": "New"}"#;
     // The project names a link to a file with a lower level.
     let project = Project::new("links");
@@ -300,17 +300,17 @@ fn links_give_no_access() {
     fs::create_dir(project.0.join("out")).expect("directory is new");
     symlink("../out", project.path("deep")).expect("link is new");
     let mut w = project.open_for_ai("ai default=edit");
-    let error = "[access error]: Cannot create deep/er/new.nfgraph, outside of project directory, command 0";
+    let error = "[access error]: Cannot create deep/er/new.nfgraph, outside of project directory";
     assert_eq!(apply(&mut w, Origin::Ai, SUBSYSTEM), Err(error.to_owned()));
 
     // A link that leads nowhere can lead anywhere.
     let project = Project::new("links-dangling");
     symlink("nowhere", project.path("deep")).expect("link is new");
     let mut w = project.open_for_ai("ai default=edit");
-    let error = "[access error]: Cannot apply command, hidden file involved, command 0";
+    let error = "[access error]: Cannot apply command, hidden file involved";
     assert_eq!(apply(&mut w, Origin::Ai, SUBSYSTEM), Err(error.to_owned()));
 
-    let error = "[edit error]: Cannot resolve deep/er/new.nfgraph, command 0";
+    let error = "[edit error]: Cannot resolve deep/er/new.nfgraph";
     assert_eq!(
         apply(&mut w, Origin::User, SUBSYSTEM),
         Err(error.to_owned())

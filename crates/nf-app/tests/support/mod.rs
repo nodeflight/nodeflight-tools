@@ -135,11 +135,7 @@ pub fn commands(json: &str) -> Vec<Command> {
 /// Applies one command in the JSON form.
 pub fn apply(workspace: &mut Memory, origin: Origin, json: &str) -> Result<Vec<String>, String> {
     let applied = workspace.apply(origin, "Test", &commands(&format!("[{json}]")));
-    let applied = applied.map_err(|error| {
-        let text = error.to_string();
-        let text = text.strip_suffix(", command 0").unwrap_or(&text);
-        text.to_owned()
-    })?;
+    let applied = applied.map_err(|error| error.to_string())?;
     Ok(applied.files.iter().map(ToString::to_string).collect())
 }
 

@@ -146,7 +146,8 @@ An entry belongs to the files as they were at its first change, a list to those 
 opening, and a button to those at the press. When one of these files has changed since,
 or the item is gone, the change is refused. It never goes to another item.
 
-A refused text stays in its field with the reason below it. The next change of the text
+A refused text stays in its field with the reason below it. After `Enter`, the field
+keeps the focus, so the next key changes the text. The next change of the text
 applies to the present files. A message names a refused change whose field is gone.
 
 The fields of a library graph and of a project with errors in its files are read-only.

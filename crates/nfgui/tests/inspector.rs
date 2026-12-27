@@ -937,14 +937,86 @@ fn a_refused_entry_can_be_repeated() {
     editor.select("const");
     editor.type_into("Argument count", "5");
     editor.apply(MOVE);
-    editor.key(Modifiers::NONE, Key::Enter);
+    // A key that is held down is no second try.
+    editor.harness.key_down(Key::Enter);
+    editor.steps(2);
     assert!(editor.has_part("[conflict error]"));
-    editor.push("Argument count");
-    assert!(!editor.has_part("[conflict error]"));
+    editor.harness.key_down(Key::Enter);
+    editor.steps(2);
+    editor.harness.key_up(Key::Enter);
+    editor.settle();
+    assert!(editor.has_part("[conflict error]"));
     editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    assert!(!editor.has_part("[conflict error]"));
     editor.save();
     let text = place.read(TOP);
     assert!(text.contains("arg count=5") && text.contains("at 400 260"));
+}
+
+/// The keys after a refused `Enter` belong to the field, not to the selected block.
+#[test]
+fn a_refused_text_keeps_the_focus() {
+    for (field, text, reason) in [
+        // The project refuses the first one, the field the second one.
+        ("Name", "time", "[edit error]: Duplicate block time"),
+        (
+            "Argument count",
+            "2.5",
+            "[type error]: Expected int for count, found 2.5",
+        ),
+    ] {
+        let place = place();
+        let mut editor = open(&place);
+        editor.select("const");
+        editor.type_into(field, text);
+        // Both keys can come before the next frame.
+        editor.harness.key_press(Key::Enter);
+        editor.harness.step();
+        editor.harness.key_press(Key::Backspace);
+        editor.steps(1);
+        assert_eq!(editor.value(field), text[..text.len() - 1], "{field}");
+        assert!(editor.has("const"));
+        editor
+            .harness
+            .event(eframe::egui::Event::Text("x".to_owned()));
+        editor.steps(2);
+        editor.key(Modifiers::NONE, Key::Delete);
+        assert_eq!(editor.value(field), format!("{}x", &text[..text.len() - 1]));
+        assert!(!editor.has_part(reason));
+        editor.write(text);
+        editor.key(Modifiers::NONE, Key::Enter);
+        editor.settle();
+        // The reason names no command, since the user knows of none.
+        assert!(editor.has(reason), "{field}");
+        assert_eq!(editor.value(field), text);
+        assert!(!editor.is_enabled("Undo"));
+
+        // Another selection ends the entry, and the focus stays with the graph.
+        editor.write("1 y");
+        editor.select("view");
+        assert!(editor.has_part("Not applied: "));
+        editor.key(Modifiers::NONE, Key::Delete);
+        editor.settle();
+        assert!(editor.has("const") && !editor.has("view"));
+    }
+}
+
+#[test]
+fn a_text_after_a_refused_one_goes_to_its_own_item() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.type_into("Name", "time");
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    editor
+        .harness
+        .event(eframe::egui::Event::Text("r".to_owned()));
+    editor.steps(2);
+    editor.select("view");
+    assert!(editor.has("timer") && editor.has("view") && !editor.has("const"));
+    assert_eq!(editor.value("Name"), "view");
 }
 
 #[test]

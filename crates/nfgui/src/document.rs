@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use nf_app::command::Command;
 use nf_app::{
-    Analysis, Basis, BatchError, Dependency, Error, GraphOwner, Origin, Recovery, Snapshot, StepId,
-    Storage, StorageChanges, Version, Workspace,
+    Analysis, Basis, Dependency, Error, GraphOwner, Origin, Recovery, Snapshot, StepId, Storage,
+    StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::diagnostic::Diagnostic;
@@ -289,18 +289,22 @@ impl Document {
     }
 
     /// Applies an edit that the user made in a picture. Fails when one of its files
-    /// has another revision by now.
-    pub fn edit(&mut self, edit: &Edit, now: f64) -> Result<(), BatchError> {
+    /// has another revision by now. The user made one change, so the error does not
+    /// name one of its commands.
+    pub fn edit(&mut self, edit: &Edit, now: f64) -> Result<(), Error> {
         let basis = Basis::Complete(&edit.revisions);
         self.workspace
-            .apply_from(Origin::User, &edit.label, &edit.commands, basis)?;
+            .apply_from(Origin::User, &edit.label, &edit.commands, basis)
+            .map_err(|error| error.error)?;
         self.changed(now);
         Ok(())
     }
 
     /// Applies commands that no picture is behind, as one step.
-    pub fn apply(&mut self, label: &str, commands: &[Command], now: f64) -> Result<(), BatchError> {
-        self.workspace.apply(Origin::User, label, commands)?;
+    pub fn apply(&mut self, label: &str, commands: &[Command], now: f64) -> Result<(), Error> {
+        self.workspace
+            .apply(Origin::User, label, commands)
+            .map_err(|error| error.error)?;
         self.changed(now);
         Ok(())
     }

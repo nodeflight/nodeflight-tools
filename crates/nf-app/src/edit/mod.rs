@@ -229,19 +229,17 @@ pub(crate) fn apply(
     let start = draft.sources.clone();
     check_paths(&draft).map_err(|refusal| draft.disclosed(refusal))?;
     if let Err(refusal) = draft.run_all(commands) {
-        return Err(BatchError {
-            command: Some(draft.command),
-            error: draft.disclosed(refusal),
-        });
+        let error = draft.disclosed(refusal);
+        return Err(BatchError::at(draft.command, commands.len(), error));
     }
     if let Some((index, refusal)) = draft.unresolved() {
-        return Err(BatchError {
-            command: Some(index),
-            error: draft.disclosed(refusal),
-        });
+        let error = draft.disclosed(refusal);
+        return Err(BatchError::at(index, commands.len(), error));
     }
     if let Basis::Complete(revisions) = basis {
-        draft.check_basis(revisions)?;
+        draft
+            .check_basis(revisions)
+            .map_err(|(index, error)| BatchError::at(index, commands.len(), error))?;
     }
     // The checks above keep every rule of the load, so this is the last resort.
     let loaded = draft.loaded.take();
@@ -318,18 +316,18 @@ impl<'w> Draft<'w> {
     }
 
     /// Checks that every file that a command addresses has a revision. One
-    /// that the batch adds has none.
-    fn check_basis(&self, revisions: &Revisions) -> Result<(), BatchError> {
+    /// that the batch adds has none. The error comes with the index of the command.
+    fn check_basis(&self, revisions: &Revisions) -> Result<(), (usize, Error)> {
         let addressed = self.addressed.borrow();
         let is_missing = |path: &str| {
             !revisions.contains_key(path) && self.base.inputs().any(|file| file.name == path)
         };
         let missing = addressed.iter().filter(|(path, _)| is_missing(path));
         match missing.min_by_key(|(_, command)| **command) {
-            Some((path, command)) => Err(BatchError {
-                command: Some(*command),
-                error: Error::new(EDIT, format!("Missing revision of {path}")),
-            }),
+            Some((path, command)) => {
+                let error = Error::new(EDIT, format!("Missing revision of {path}"));
+                Err((*command, error))
+            }
             None => Ok(()),
         }
     }

@@ -248,7 +248,6 @@ fn an_edit_beyond_the_access_changes_nothing() {
                 arguments["label"] = json!("Test");
             }
             let error = client.call(tool, &arguments).expect_err("edit is refused");
-            let error = error.strip_suffix(", command 0").unwrap_or(&error);
             assert_eq!(error, expected, "{ai} {batch}");
         }
         assert_eq!(project.tree(), before);
@@ -331,7 +330,7 @@ fn an_edit_from_an_outdated_view_changes_nothing() {
             .expect("revisions are a map")
             .remove(path);
         if path != NAME {
-            let error = format!("[edit error]: Missing revision of {path}, command 0");
+            let error = format!("[edit error]: Missing revision of {path}");
             assert_eq!(client.apply(&batch, &revision), Err(error));
         }
         assert_eq!(project.tree(), before);
@@ -522,7 +521,7 @@ fn wrong_requests_have_errors() {
         (
             "apply_commands",
             json!({"label": "x", "commands": move_lp(1), "revision": {}}),
-            "[edit error]: Missing revision of system.nfgraph, command 0",
+            "[edit error]: Missing revision of system.nfgraph",
         ),
         (
             "apply_commands",
@@ -532,7 +531,7 @@ fn wrong_requests_have_errors() {
         (
             "apply_commands",
             json!({"label": "x", "commands": [{"op": "move_block"}], "revision": {}}),
-            "[json error]: Missing field `in`, command 0",
+            "[json error]: Missing field `in`",
         ),
         (
             "apply_commands",

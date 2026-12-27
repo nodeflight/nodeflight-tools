@@ -17,8 +17,8 @@ A batch is a JSON array of commands:
 ]
 ```
 
-- Every command of a batch applies, or none does. The error names the index
-  of the command at fault, counted from 0.
+- Every command of a batch applies, or none does. The error of a batch with several
+  commands names the index of the one at fault, counted from 0.
 - The commands apply in their order. Wires and params are checked at the end of
   the batch, so a wire can come before the block that it starts at.
 - A batch is one step of the undo history. A batch without effect is no step.
@@ -385,7 +385,8 @@ lies below the directory of the project file.
 
 ## Errors
 
-A command that does not apply gives `[<code>]: <headline>, command <index>`.
+A command that does not apply gives `[<code>]: <headline>, command <index>`. In a
+batch of one command, the text ends with the headline.
 
 | Error | Condition |
 | - | - |

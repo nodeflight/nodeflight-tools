@@ -67,14 +67,24 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Reason why a batch does not apply. `Display` adds the command to the
+/// Reason why a batch does not apply. `Display` adds the index of the command to the
 /// error: `[edit error]: Unknown block a in b.nfgraph, command 2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchError {
     /// Index of the command at fault, counted from 0; `None` when the batch
-    /// as a whole does not apply.
+    /// as a whole does not apply, and in a batch of one command.
     pub command: Option<usize>,
     pub error: Error,
+}
+
+impl BatchError {
+    /// Builds the error of the command `index` in a batch of `count` commands.
+    pub(crate) fn at(index: usize, count: usize, error: Error) -> Self {
+        Self {
+            command: (count > 1).then_some(index),
+            error,
+        }
+    }
 }
 
 impl From<Error> for BatchError {

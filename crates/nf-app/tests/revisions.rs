@@ -117,7 +117,7 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
         let expected = format!("[conflict error]: Changed file {path}, read it again");
         assert_refused(&mut workspace, &revisions, &batch, &expected);
         revisions.remove(path);
-        let expected = format!("[edit error]: Missing revision of {path}, command 0");
+        let expected = format!("[edit error]: Missing revision of {path}");
         assert_refused(&mut workspace, &revisions, &batch, &expected);
         let present = workspace.view(Origin::Ai).revision(path);
         revisions.insert(path.to_owned(), present.expect("file is visible"));
@@ -191,7 +191,7 @@ fn a_name_that_moved_to_another_item_is_refused() {
     let mut variables = revisions(&workspace);
     variables.remove("top.nfgraph");
     let value = json!([{"op": "set_value", "name": "one/gain", "value": 8}]);
-    let expected = "[edit error]: Missing revision of top.nfgraph, command 0";
+    let expected = "[edit error]: Missing revision of top.nfgraph";
     assert_refused(&mut workspace, &variables, &value, expected);
 }
 

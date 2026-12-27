@@ -604,6 +604,11 @@ impl eframe::App for App {
         } else {
             self.apply_fields(now, &mut requests)
         };
+        if let Some(field) = self.inspector.take_focus()
+            && ctx.memory(|memory| memory.focused().is_none())
+        {
+            ctx.memory_mut(|memory| memory.request_focus(field));
+        }
         for request in requests {
             let needs_text = matches!(
                 request,

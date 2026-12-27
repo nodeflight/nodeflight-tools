@@ -617,13 +617,14 @@ pub fn from_json(text: &str) -> Result<Vec<Command>, Error> {
     serde_json::from_str(text).map_err(|error| Error::new("json error", capitalized(&error)))
 }
 
-/// Reads the commands of a batch, each parsed as JSON already. An error names
-/// the index of the command in place of a position in the text.
+/// Reads the commands of a batch, each parsed as JSON already. An error names the
+/// index of the command in place of a position in the text.
 pub fn from_values(values: Vec<serde_json::Value>) -> Result<Vec<Command>, BatchError> {
+    let count = values.len();
     let commands = values.into_iter().enumerate().map(|(index, value)| {
-        serde_json::from_value(value).map_err(|error| BatchError {
-            command: Some(index),
-            error: Error::new("json error", capitalized(&error)),
+        serde_json::from_value(value).map_err(|error| {
+            let error = Error::new("json error", capitalized(&error));
+            BatchError::at(index, count, error)
         })
     });
     commands.collect()
