@@ -425,6 +425,23 @@ pub(super) enum Digits {
 }
 
 impl Literal {
+    /// Reads a number as a file spells it; `None` for any other text.
+    pub fn parse(text: &str) -> Option<Self> {
+        let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.' | '_');
+        if !text.chars().all(is_part) {
+            return None;
+        }
+        let document = nf_kdl::parse(&format!("number {text}"))
+            .into_result()
+            .ok()?;
+        let [node] = document.nodes() else {
+            return None;
+        };
+        let mut arguments = node.args();
+        let number = Self::from_value(&arguments.next()?.value)?;
+        arguments.next().is_none().then_some(number)
+    }
+
     /// Returns the integer; `None` for a number with a fraction or an
     /// exponent, and outside the range of `int32_t`.
     pub fn to_i32(&self) -> Option<i32> {
@@ -613,6 +630,25 @@ impl Keyword for ParamType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_is_parsed_as_a_file_spells_it() {
+        for (text, canonical) in [
+            ("10", "10"),
+            ("-3", "-3"),
+            ("2.50", "2.5"),
+            ("1e3", "1000.0"),
+            ("0x10", "16"),
+        ] {
+            let number = Literal::parse(text).map(|number| number.to_string());
+            assert_eq!(number.as_deref(), Some(canonical), "{text}");
+        }
+        for text in [
+            "", "-", "1 2", "1;2", "1 // a", "a=1", "a", "true", "1\n", "\"1\"", "1,5",
+        ] {
+            assert_eq!(Literal::parse(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn paths_follow_the_component_rule() {
