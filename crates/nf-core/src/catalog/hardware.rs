@@ -57,6 +57,12 @@ impl Hardware {
         self.instances.get(name)
     }
 
+    /// Returns the instance `name` with the name as the catalog has it.
+    pub(crate) fn named_instance(&self, name: &str) -> Option<(&str, &Instance)> {
+        let (name, instance) = self.instances.get_key_value(name)?;
+        Some((name, instance))
+    }
+
     /// Returns the instances with their names, sorted.
     pub fn instances(&self) -> impl Iterator<Item = (&str, &Instance)> {
         let instances = self.instances.iter();

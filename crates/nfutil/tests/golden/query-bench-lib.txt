@@ -330,6 +330,13 @@ $ peripherals
     {"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}
   ],
   "board": [],
+  "computed": {"resource": [
+    {"name": "dma_1_4", "peripheral": "uart_st", "slot": "dma_tx"},
+    {"name": "pin_a05", "peripheral": "sdcard_spi", "slot": "pin_sck"},
+    {"name": "pin_a06", "peripheral": "sdcard_spi", "slot": "pin_miso"},
+    {"name": "pin_b05", "peripheral": "sdcard_spi", "slot": "pin_mosi"},
+    {"name": "pin_d08", "peripheral": "uart_st", "slot": "pin_tx"},
+    {"name": "pin_d14", "peripheral": "sdcard_cs", "slot": "pin"}]},
   "revision": {
     "bench.nfhw": "85285c275bff"
   }

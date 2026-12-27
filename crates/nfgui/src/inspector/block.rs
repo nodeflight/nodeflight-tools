@@ -183,7 +183,15 @@ fn argument(
                     .collect(),
             )
         }
-        ArgumentKind::Peripheral { accepts, .. } => picture.project().peripherals(*accepts),
+        ArgumentKind::Peripheral { .. } => {
+            let choices = picture.project().tag_choices(block.name(), name);
+            Some(
+                choices
+                    .iter()
+                    .map(|choice| choice.peripheral.tag.clone())
+                    .collect(),
+            )
+        }
         ArgumentKind::Const(Constant::Bool { .. }) => {
             Some(vec!["false".to_owned(), "true".to_owned()])
         }

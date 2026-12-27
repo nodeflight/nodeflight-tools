@@ -26,12 +26,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_kdl::Span;
 
 use super::graphs::{GraphId, Graphs, Source as GraphSource};
-use super::hardware::Peripherals;
+use super::hardware::{Peripherals, TagError};
 use super::value::{self, Constant, INTEGERS, Rejection, type_error};
 use super::variables;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, Constant as ConstantKind, Direction, Export, LinkType, Module,
-    Number, Omission,
+    self, ArgumentKind, Bounds, Constant as ConstantKind, Export, LinkType, Module, Number,
+    Omission,
 };
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
@@ -303,22 +303,13 @@ impl<'p> Resolver<'_, 'p> {
         if self.source.is_top() {
             return false;
         }
-        let has = |test: fn(&ArgumentKind) -> bool| module.arguments.iter().any(|a| test(&a.kind));
-        let is_hardware = has(|kind| matches!(kind, ArgumentKind::Peripheral { .. }));
-        let is_source = has(|kind| {
-            let direction = Direction::Out;
-            matches!(kind, ArgumentKind::Schedule { direction: own, .. } if *own == direction)
-        });
-        for (is_kind, kind) in [
-            (is_hardware, "hardware block"),
-            (is_source, "schedule source"),
-        ] {
-            if is_kind {
-                let headline = format!("Invalid {kind} {} in control loop", item.name.value);
-                diagnostics.push(self.error(item.name.span, GRAPH, headline));
-            }
+        let roles = module.top_roles();
+        let is_misplaced = !roles.is_empty();
+        for role in roles {
+            let headline = format!("Invalid {role} {} in control loop", item.name.value);
+            diagnostics.push(self.error(item.name.span, GRAPH, headline));
         }
-        is_hardware || is_source
+        is_misplaced
     }
 
     fn block(
@@ -818,18 +809,16 @@ impl<'p> Resolver<'_, 'p> {
             }
             ArgumentKind::Peripheral { accepts, .. } => {
                 let tag = text("name")?;
-                if !self.peripherals.contains(tag) {
-                    return unknown("peripheral");
+                match self.peripherals.check(tag, *accepts) {
+                    Ok(()) => Value::Peripheral(tag),
+                    Err(TagError::Unknown) => return unknown("peripheral"),
+                    Err(TagError::Type(found)) => {
+                        let headline = format!(
+                            "Expected peripheral type {accepts} for {name}, found {found} of {tag}"
+                        );
+                        return Err(Some(self.error(span, TYPE, headline)));
+                    }
                 }
-                if let Some(found) = self.peripherals.interface(tag)
-                    && !accepts.accepts(found)
-                {
-                    let headline = format!(
-                        "Expected peripheral type {accepts} for {name}, found {found} of {tag}"
-                    );
-                    return Err(Some(self.error(span, TYPE, headline)));
-                }
-                Value::Peripheral(tag)
             }
             ArgumentKind::Const(constant) => {
                 let checked = match constant {

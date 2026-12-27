@@ -19,10 +19,10 @@
 use std::collections::BTreeMap;
 
 use nf_core::catalog::ArgumentKind;
-use nf_core::compile::{self, Computed, Transfer, computed};
+use nf_core::compile::{self, Allocation, Computed, Transfer, computed};
 use nf_core::model::{
-    self, ArgumentValue, GraphReference, HierarchicalName, Name, Named, Orientation, Point,
-    ProjectPath, QuantityText, ScheduleRole, Side, Size, Source, WireReference,
+    self, ArgumentValue, GraphReference, HierarchicalName, LoadedProject, Name, Named, Orientation,
+    Point, ProjectPath, QuantityText, ScheduleRole, Side, Size, Source, WireReference,
 };
 use nf_layout::Shape;
 use serde::Serialize;
@@ -404,12 +404,24 @@ impl<S: Storage> Query<'_, '_, S> {
     /// Returns the path of the top graph and what the compiler computes; `None`
     /// when it can depend on a hidden file.
     pub(super) fn computed(&self) -> Option<(&str, Computed)> {
+        let project = self.visible_project()?;
+        Some((project.top().path(), computed(project)))
+    }
+
+    /// Returns the peripherals with their pins; `None` when they can depend on a hidden
+    /// file.
+    pub(super) fn allocation(&self) -> Option<Allocation> {
+        self.visible_project().map(Allocation::of)
+    }
+
+    /// Returns the project when each file is visible that the resolution of the top graph
+    /// reads.
+    fn visible_project(&self) -> Option<&LoadedProject> {
         let State::Loaded(project) = &self.view.workspace.state else {
             return None;
         };
         let top = project.top().path();
-        let is_visible = self.view.is_visible_below(project, top);
-        is_visible.then(|| (top, computed(project)))
+        self.view.is_visible_below(project, top).then_some(project)
     }
 
     /// Returns the computed values of a graph, or of one block of it; `None`

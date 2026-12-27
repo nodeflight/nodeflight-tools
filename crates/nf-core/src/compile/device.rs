@@ -60,6 +60,8 @@ pub(super) enum Definition {
 /// Instance of the chip with one resource per slot of its type.
 #[derive(Debug, Clone)]
 pub(super) struct Wiring<'p> {
+    /// Name of the instance.
+    pub(super) name: &'p str,
     pub(super) instance: &'p Instance,
     pub(super) resources: Vec<&'p Resource>,
 }
@@ -143,11 +145,11 @@ impl<'p> Internal<'p> {
         result
     }
 
-    /// Returns the resources that the modules of the files use, each with the
-    /// tag of its peripheral.
-    pub(super) fn claims(&self) -> Vec<(&'p Resource, String)> {
+    /// Returns the peripherals that the modules of the files use, each with its tag, in
+    /// the order of loading. One that two modules use is there twice.
+    pub(super) fn used_peripherals(&self) -> Vec<(String, Wiring<'p>)> {
         let mut peripherals = BTreeMap::new();
-        let mut claims = Vec::new();
+        let mut used = Vec::new();
         for instruction in self.files().flat_map(InternalFile::instructions) {
             self.apply_per(instruction, &mut peripherals);
             let Instruction::Mod {
@@ -163,12 +165,11 @@ impl<'p> Internal<'p> {
                 if matches!(argument.kind, ArgumentKind::Peripheral { .. })
                     && let Some(wiring) = peripherals.get(&word.value)
                 {
-                    let resources = wiring.claimed();
-                    claims.extend(resources.map(|resource| (resource, word.value.clone())));
+                    used.push((word.value.clone(), wiring.clone()));
                 }
             }
         }
-        claims
+        used
     }
 
     fn apply_per(
@@ -188,7 +189,7 @@ impl<'p> Internal<'p> {
     }
 
     fn wiring(&self, instance: &Word, words: &[Word]) -> Option<Wiring<'p>> {
-        let instance = self.export.hardware.instance(&instance.value)?;
+        let (name, instance) = self.export.hardware.named_instance(&instance.value)?;
         let slots = instance.slots();
         if slots.len() != words.len() {
             return None;
@@ -197,6 +198,7 @@ impl<'p> Internal<'p> {
             accepted.iter().find(|r| r.is_named(&word.value))
         };
         Some(Wiring {
+            name,
             instance,
             resources: slots.zip(words).map(find).collect::<Option<_>>()?,
         })
@@ -294,14 +296,6 @@ impl<'p> Internal<'p> {
 /// Returns the path on the device of a netlist of `/int`.
 fn device_path(name: &str) -> String {
     format!("/int/{name}")
-}
-
-impl<'p> Wiring<'p> {
-    /// Returns the resources that no other peripheral in use may have.
-    pub(super) fn claimed(&self) -> impl Iterator<Item = &'p Resource> {
-        let resources = self.resources.iter().copied();
-        resources.filter(|resource| matches!(resource, Resource::Claimed(_)))
-    }
 }
 
 /// Paths on the device of the netlists of a project, in the order of loading.

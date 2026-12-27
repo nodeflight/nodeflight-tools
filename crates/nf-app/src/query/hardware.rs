@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 
 use nf_core::catalog::{self, Bounds, Constant, Direction, Export, Number};
+use nf_core::compile::Allocation;
 use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
 use nf_core::netlist::{Instruction, Netlist};
 use serde::ser::SerializeMap;
@@ -27,6 +28,7 @@ use serde::{Serialize, Serializer};
 use super::{Query, is_false, shown, unknown};
 use crate::command::json::{self, Scalar};
 use crate::error::{Error, PROJECT};
+use crate::pins::natural;
 use crate::revision::Revisions;
 use crate::storage::Storage;
 
@@ -45,9 +47,31 @@ pub struct Peripherals {
     /// replaces; `None` when the catalog is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<Vec<Tag>>,
+    /// `None` when it can depend on a hidden file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computed: Option<TakenResources>,
     /// Revision of the hardware file.
     #[serde(skip_serializing_if = "Revisions::is_empty")]
     pub revision: Revisions,
+}
+
+/// Pins and DMA streams in use, as the compiler counts them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TakenResources {
+    /// Sorted by name. A resource with two items is an error.
+    pub resource: Vec<TakenResource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TakenResource {
+    pub name: String,
+    /// Tag of the peripheral that has it.
+    pub peripheral: String,
+    pub slot: String,
+    /// Blocks of the top graph that use the peripheral; empty for one of a module of an
+    /// `/int` file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub block: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -298,6 +322,9 @@ impl<S: Storage> Query<'_, '_, S> {
             doc: hardware.and_then(|hardware| hardware.doc.clone()),
             peripheral: peripherals,
             board,
+            computed: self
+                .allocation()
+                .map(|allocation| TakenResources::new(&allocation)),
             revision: sources.revisions(path.map(|path| &path.value)),
         }
     }
@@ -417,6 +444,26 @@ impl Flags {
             class: module.class.map(catalog::Class::as_str),
             warning: module.warning.clone(),
         }
+    }
+}
+
+impl TakenResources {
+    fn new(allocation: &Allocation) -> Self {
+        let claims = allocation.claims().map(|claim| TakenResource {
+            name: claim.resource.to_owned(),
+            peripheral: claim.peripheral.tag.clone(),
+            slot: claim.slot.to_owned(),
+            block: claim
+                .peripheral
+                .uses()
+                .iter()
+                .map(|found| found.block.clone())
+                .collect(),
+        });
+        let mut resource: Vec<_> = claims.collect();
+        // The first of two items is the one that has the resource by the compiler.
+        resource.sort_by(|a, b| natural(&a.name, &b.name));
+        Self { resource }
     }
 }
 

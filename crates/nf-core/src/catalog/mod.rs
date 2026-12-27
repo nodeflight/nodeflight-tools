@@ -70,7 +70,7 @@ pub use index::Index;
 pub use loose::Descriptions;
 pub use module::{
     Argument, ArgumentKind, Class, Constant, Direction, LinkType, Module, Modules, Numeric,
-    Omission, Output, PeripheralFilter, Signal, ValueType,
+    Omission, Output, PeripheralFilter, Signal, TopRole, ValueType,
 };
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};

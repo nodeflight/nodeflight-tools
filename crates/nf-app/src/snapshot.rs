@@ -17,10 +17,10 @@
 //! State of a project that a program keeps or hands to another thread.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use nf_core::catalog::{ArgumentKind, Direction, PeripheralFilter};
-use nf_core::compile::{Computed, Wiring, compile, computed};
+use nf_core::catalog::{ArgumentKind, Direction};
+use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
     ArgumentValue, BlockKind, Graph, GraphReference, HierarchicalName, LoadedProject, Name, Named,
@@ -31,7 +31,6 @@ use nf_layout::{Annotations, Connections, GraphDiagram, Interface};
 use crate::command::{Command, NewBlock, NewBlockKind};
 use crate::copy::free_name;
 use crate::edit;
-use crate::query::hardware::board_tags;
 use crate::revision::{Revision, Revisions};
 
 /// Number of a state of a [`Workspace`](crate::Workspace). Each change of the
@@ -52,6 +51,8 @@ impl Version {
 pub struct Snapshot {
     version: Version,
     project: Arc<LoadedProject>,
+    /// Follows from the project. The window asks for it in each frame.
+    allocation: Arc<OnceLock<Allocation>>,
 }
 
 /// Tells whether both are the same state of the same workspace.
@@ -108,7 +109,11 @@ pub(crate) struct ValuedNames {
 
 impl Snapshot {
     pub(crate) fn new(version: Version, project: Arc<LoadedProject>) -> Self {
-        Self { version, project }
+        Self {
+            version,
+            project,
+            allocation: Arc::default(),
+        }
     }
 
     pub fn version(&self) -> Version {
@@ -117,6 +122,12 @@ impl Snapshot {
 
     pub fn project(&self) -> &LoadedProject {
         &self.project
+    }
+
+    /// Returns the peripherals with the pins and DMA streams that they take.
+    pub fn allocation(&self) -> &Allocation {
+        self.allocation
+            .get_or_init(|| Allocation::of(&self.project))
     }
 
     /// Runs the compiler. For a thread beside the one of the window.
@@ -261,28 +272,6 @@ impl Snapshot {
         }
         let revision = |path: &str| Some((path.to_owned(), self.revision(path)?));
         paths.into_iter().filter_map(revision).collect()
-    }
-
-    /// Returns the tags of the peripherals of an accepted type, sorted: those of
-    /// the hardware file, and those that the board defines. `None` without a
-    /// hardware file.
-    pub fn peripherals(&self, accepts: PeripheralFilter) -> Option<Vec<String>> {
-        let own = &self.project.hardware()?.content().peripherals;
-        let catalog = self.project.catalog();
-        let own = own.iter().map(|peripheral| {
-            let instance = peripheral.instance.value.to_string();
-            (peripheral.name().to_owned(), instance)
-        });
-        // The hardware file replaces a peripheral of the board.
-        let mut instances = board_tags(catalog);
-        instances.extend(own);
-        let is_accepted = |instance: &str| {
-            let instance = catalog.hardware.instance(instance);
-            instance.is_some_and(|i| accepts.accepts(i.peripheral_type().interface))
-        };
-        let tags = instances.into_iter();
-        let tags = tags.filter(|(_, instance)| is_accepted(instance));
-        Some(tags.map(|(tag, _)| tag).collect())
     }
 
     /// Returns the revision of an input file.

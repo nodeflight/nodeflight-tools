@@ -186,7 +186,8 @@ Without `place`, a block of the project cannot be resolved: `delay` and
 ```json
 {"in": "bench.nfhw",
  "peripheral": [{"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}],
- "board": [{"name": "led", "instance": "gpio_b00", "type": "gpio"}]}
+ "board": [{"name": "led", "instance": "gpio_b00", "type": "gpio"}],
+ "computed": {"resource": [{"name": "pin_d02", "peripheral": "sdcard_cs", "slot": "pin"}]}}
 ```
 
 - `peripheral` has the fields of `add_peripheral`, with `slot` where the file
@@ -198,6 +199,12 @@ Without `place`, a block of the project cannot be resolved: `delay` and
   module.
 - `peripheral` is left out when the hardware file is not known, `board` when the
   catalog is not known.
+- `computed.resource` lists the pins and DMA streams in use, sorted by name, with
+  the tag and the slot that have each one. `block` lists the blocks of the top
+  graph that use the peripheral. It is left out for a peripheral that a module of
+  an `/int` file uses. Two items with one `name` are a conflict, which the
+  compiler reports. A peripheral without a block takes nothing, and neither does
+  one with an error in the hardware file.
 
 ## catalog
 

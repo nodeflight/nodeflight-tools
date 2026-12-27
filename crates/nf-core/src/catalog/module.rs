@@ -156,6 +156,24 @@ pub enum Constant {
     },
 }
 
+/// Reason why only the top graph can have a block of a module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopRole {
+    /// Has an argument of a peripheral.
+    Hardware,
+    /// Runs a schedule.
+    ScheduleSource,
+}
+
+impl fmt::Display for TopRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Hardware => "hardware block",
+            Self::ScheduleSource => "schedule source",
+        })
+    }
+}
+
 /// Effect of leaving out a constant in the source of a configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Omission<T> {
@@ -177,6 +195,18 @@ impl Module {
         Some(format!("{} uses {}: {text}", Shown(block), self.name))
     }
 
+    /// Returns the reasons why a control loop cannot have a block of the module; none for
+    /// a module that it can have.
+    pub fn top_roles(&self) -> Vec<TopRole> {
+        let has = |role| {
+            self.arguments
+                .iter()
+                .any(|a| a.kind.top_role() == Some(role))
+        };
+        let roles = [TopRole::Hardware, TopRole::ScheduleSource];
+        roles.into_iter().filter(|role| has(*role)).collect()
+    }
+
     /// Returns whether the quantity of an output of the module follows from
     /// what the output feeds only: it has a variable, and no argument has one of
     /// its variables.
@@ -192,6 +222,18 @@ impl Module {
 }
 
 impl ArgumentKind {
+    /// Returns the reason why only a block of the top graph can have the argument.
+    pub fn top_role(&self) -> Option<TopRole> {
+        match self {
+            Self::Peripheral { .. } => Some(TopRole::Hardware),
+            Self::Schedule {
+                direction: Direction::Out,
+                ..
+            } => Some(TopRole::ScheduleSource),
+            Self::Schedule { .. } | Self::Link { .. } | Self::Const(_) | Self::Text { .. } => None,
+        }
+    }
+
     /// Returns the quantity; `None` for a type and a kind without one.
     pub fn quantity(&self) -> Option<&Quantity> {
         match self {

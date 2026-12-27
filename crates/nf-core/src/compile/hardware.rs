@@ -19,11 +19,11 @@
 
 use std::collections::BTreeMap;
 
-use super::design::{Argument, Block, Draft};
+use super::allocation::{Allocation, PeripheralOwner, PeripheralUse};
 use super::device::{Internal, Wiring};
-use crate::catalog::{self, Export, InterfaceType, Resource};
+use crate::catalog::{Export, InterfaceType, PeripheralFilter, Resource};
 use crate::diagnostic::{Diagnostic, Severity};
-use crate::model::{self, File, LoadedProject};
+use crate::model::{self, File, LoadedProject, Named};
 use crate::reader::HARDWARE;
 
 /// Peripherals by tag.
@@ -52,11 +52,11 @@ impl<'p> Peripheral<'p> {
     }
 }
 
-/// Argument of a block that uses a peripheral.
-struct Use<'d, 'p> {
-    block: &'d Block<'p, Option<Argument<'p>>>,
-    argument: &'p catalog::Argument,
-    tag: &'p str,
+/// Reason why an argument cannot name a tag.
+pub(super) enum TagError {
+    Unknown,
+    /// The peripheral has another interface.
+    Type(InterfaceType),
 }
 
 impl<'p> Peripherals<'p> {
@@ -84,15 +84,15 @@ impl<'p> Peripherals<'p> {
         Self { file, tags }
     }
 
-    /// Returns whether a peripheral has the tag.
-    pub(super) fn contains(&self, tag: &str) -> bool {
-        self.tags.contains_key(tag)
-    }
-
-    /// Returns the interface of a peripheral; `None` when it is not known.
-    pub(super) fn interface(&self, tag: &str) -> Option<InterfaceType> {
-        let wiring = self.tags.get(tag)?.wiring()?;
-        Some(wiring.instance.peripheral_type().interface)
+    /// Checks that an argument which accepts `accepts` can name a tag. A peripheral with
+    /// an error passes, as its type is not known.
+    pub(super) fn check(&self, tag: &str, accepts: PeripheralFilter) -> Result<(), TagError> {
+        let peripheral = self.tags.get(tag).ok_or(TagError::Unknown)?;
+        let wiring = peripheral.wiring();
+        match wiring.map(|wiring| wiring.instance.peripheral_type().interface) {
+            Some(found) if !accepts.accepts(found) => Err(TagError::Type(found)),
+            _ => Ok(()),
+        }
     }
 
     /// Returns the node of the hardware file with its wiring for a tag; `None`
@@ -108,109 +108,96 @@ impl<'p> Peripherals<'p> {
         self.file
     }
 
-    /// Checks that one argument uses a tag, and one tag in use a resource.
-    pub(super) fn check_use(
+    /// Returns the peripherals of the board that the hardware file does not replace,
+    /// sorted by tag.
+    pub(super) fn of_board(&self) -> impl Iterator<Item = (&str, &Wiring<'p>)> {
+        self.tags.iter().filter_map(|(tag, found)| match found {
+            Peripheral::Board(wiring) => Some((tag.as_str(), wiring)),
+            Peripheral::Project { .. } => None,
+        })
+    }
+
+    /// Returns the nodes of the hardware file, each with its wiring; `None` for one with
+    /// an error.
+    pub(super) fn of_project(
         &self,
-        draft: &Draft<'p>,
-        internal: &Internal<'p>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let mut in_use: BTreeMap<&str, Use<'_, 'p>> = BTreeMap::new();
-        for found in uses(draft) {
-            match in_use.get(found.tag) {
-                Some(first) => {
-                    let headline =
-                        format!("Duplicate use of {}, also in {}", found.tag, first.name());
-                    diagnostics.push(found.error(headline));
-                }
-                None => drop(in_use.insert(found.tag, found)),
-            }
-        }
+    ) -> impl Iterator<Item = (&'p model::Peripheral, Option<&Wiring<'p>>)> {
+        self.tags.values().filter_map(|found| match found {
+            Peripheral::Project { item, wiring } => Some((*item, wiring.as_ref())),
+            Peripheral::Board(_) => None,
+        })
+    }
+}
 
-        let mut claims: BTreeMap<&Resource, String> = internal.claims().into_iter().collect();
-        // Errors are in the hardware file where possible: the tags of the
-        // board come first.
-        for (tag, found) in &in_use {
-            if let Some(Peripheral::Board(wiring)) = self.tags.get(*tag) {
-                for resource in wiring.claimed() {
-                    if let Some(other) = claims.get(resource) {
-                        diagnostics.push(found.error(duplicate_resource(resource, other)));
-                    } else {
-                        claims.insert(resource, (*tag).to_owned());
-                    }
-                }
-            }
-        }
-        let Some(file) = self.file else { return };
-        let peripherals = file.content().peripherals.iter();
-        let mut peripherals: Vec<_> = peripherals
-            .filter(|item| in_use.contains_key(item.name.value.as_str()))
-            .collect();
-        peripherals.sort_by_key(|item| item.node.span.map(|span| span.start));
-        for item in peripherals {
-            let Some((_, wiring)) = self.assigned(&item.name.value) else {
-                continue;
-            };
-            for resource in wiring.claimed() {
-                let Some(other) = claims.get(resource) else {
-                    claims.insert(resource, item.name.value.to_string());
-                    continue;
-                };
-                let mut slots = item.slots.iter();
-                let slot = slots.rfind(|slot| resource.is_named(&slot.resource.value));
-                let place = slot.map_or(item.name.span, |slot| slot.resource.span);
-                let headline = duplicate_resource(resource, other);
-                diagnostics.push(file.error(place, HARDWARE, headline));
-            }
-        }
+/// Checks that one argument uses a tag, and one tag in use a resource.
+pub(super) fn check_use(
+    project: &LoadedProject,
+    allocation: &Allocation,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let top = project.top();
+    let use_error = |found: &PeripheralUse, headline| {
+        let block = top.content().blocks.get(&found.block);
+        let argument = block.and_then(|block| block.arguments.get(&found.argument));
+        top.error(argument.and_then(|a| a.value.span), HARDWARE, headline)
+    };
+    for peripheral in allocation.peripherals() {
+        let Some((first, others)) = peripheral.uses().split_first() else {
+            continue;
+        };
+        let headline = format!(
+            "Duplicate use of {}, also in {}",
+            peripheral.tag, first.block
+        );
+        diagnostics.extend(
+            others
+                .iter()
+                .map(|found| use_error(found, headline.clone())),
+        );
     }
 
-    /// Reports the peripherals of the hardware file that no block uses. The
-    /// project has no errors.
-    pub(super) fn report_unused(&self, draft: &Draft<'p>, diagnostics: &mut Vec<Diagnostic>) {
-        let Some(file) = self.file else { return };
-        let uses = uses(draft);
-        for item in &file.content().peripherals {
-            let tag = &item.name.value;
-            if !uses.iter().any(|found| *tag == found.tag) {
-                let headline = format!("Unused peripheral {tag}");
-                let place = item.name.span;
-                diagnostics.push(file.diagnostic(place, Severity::Info, "hardware info", headline));
+    let mut holders: BTreeMap<&str, &str> = BTreeMap::new();
+    for claim in allocation.claims() {
+        let tag = claim.peripheral.tag.as_str();
+        let Some(holder) = holders.get(claim.resource) else {
+            holders.insert(claim.resource, tag);
+            continue;
+        };
+        let headline = format!("Duplicate resource {}, also in {holder}", claim.resource);
+        match &claim.peripheral.owner {
+            // The files of the device are not those of the project.
+            PeripheralOwner::Device => {}
+            PeripheralOwner::Board { uses } => {
+                diagnostics.extend(uses.first().map(|found| use_error(found, headline)));
             }
+            PeripheralOwner::Project { .. } => diagnostics.extend(project.hardware().map(|file| {
+                let item = file.content().peripherals.get(tag);
+                let slot = item.and_then(|item| item.slots.get(claim.slot));
+                let place = slot.and_then(|slot| slot.resource.span);
+                file.error(place, HARDWARE, headline)
+            })),
         }
     }
 }
 
-fn duplicate_resource(resource: &Resource, tag: &str) -> String {
-    format!("Duplicate resource {resource}, also in {tag}")
-}
-
-/// Returns the uses of peripherals in the order of the graph file.
-fn uses<'d, 'p>(draft: &'d Draft<'p>) -> Vec<Use<'d, 'p>> {
-    let mut uses = Vec::new();
-    for block in &draft.blocks {
-        for (argument, value) in block.given() {
-            if let Argument::Peripheral(tag) = value {
-                uses.push(Use {
-                    block,
-                    argument,
-                    tag,
-                });
-            }
+/// Reports the peripherals of the hardware file that no block uses. The project has no
+/// errors.
+pub(super) fn report_unused(
+    project: &LoadedProject,
+    allocation: &Allocation,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(file) = project.hardware() else {
+        return;
+    };
+    for item in &file.content().peripherals {
+        let tag = item.name();
+        let found = allocation.peripheral(tag);
+        if found.is_some_and(|peripheral| !peripheral.is_used()) {
+            let headline = format!("Unused peripheral {tag}");
+            let place = item.name.span;
+            diagnostics.push(file.diagnostic(place, Severity::Info, "hardware info", headline));
         }
-    }
-    uses.sort_by_key(|found| found.block.argument_span(found.argument).map(|s| s.start));
-    uses
-}
-
-impl Use<'_, '_> {
-    fn name(&self) -> &str {
-        &self.block.name
-    }
-
-    fn error(&self, headline: String) -> Diagnostic {
-        let place = self.block.argument_span(self.argument);
-        self.block.origin.graph.error(place, HARDWARE, headline)
     }
 }
 
@@ -218,13 +205,13 @@ impl Use<'_, '_> {
 /// target does not have.
 fn wiring<'p>(
     file: &File<model::Hardware>,
-    item: &model::Peripheral,
+    item: &'p model::Peripheral,
     catalog: &'p Export,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Wiring<'p>> {
     let name = &item.instance.value;
     let mut error = |span, headline| diagnostics.push(file.error(span, HARDWARE, headline));
-    let Some(instance) = catalog.hardware.instance(name) else {
+    let Some((name, instance)) = catalog.hardware.named_instance(name) else {
         error(item.instance.span, format!("Unknown instance {name}"));
         return None;
     };
@@ -261,6 +248,7 @@ fn wiring<'p>(
         }
     }
     Some(Wiring {
+        name,
         instance,
         resources,
     })

@@ -34,6 +34,7 @@
 //! The steps up to the sixth collect their errors; the others need a project
 //! without any.
 
+mod allocation;
 mod analysis;
 pub mod bench;
 mod design;
@@ -59,6 +60,10 @@ use crate::catalog::Catalog;
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::LoadedProject;
 use crate::reader::{INTERNAL, NAME};
+pub use allocation::{
+    AllocatedPeripheral, Allocation, Availability, Claim, PeripheralOwner, PeripheralParts,
+    PeripheralUse, SlotResource,
+};
 pub use analysis::{
     Computed, Instance, Placement, Transfer, computed, execution_order, param_quantities,
 };
@@ -134,9 +139,8 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let flat = resolution.flat(project, diagnostics);
     name_clashes(&flat.draft, internal, diagnostics);
     source::check(project, &flat.draft, diagnostics);
-    resolution
-        .peripherals
-        .check_use(&flat.draft, internal, diagnostics);
+    let allocation = Allocation::read(project, internal, &resolution.peripherals);
+    hardware::check_use(project, &allocation, diagnostics);
     stages.check_order(project, &flat, diagnostics);
     // Of a graph without instances, the project has no other flat netlist.
     let unused = resolution.graphs.unused();
@@ -155,7 +159,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     }
 
     let peripherals = &resolution.peripherals;
-    peripherals.report_unused(&flat.draft, diagnostics);
+    hardware::report_unused(project, &allocation, diagnostics);
     let Some(design) = flat.draft.complete() else {
         diagnostics.push(internal_error(project, "argument without value"));
         return None;

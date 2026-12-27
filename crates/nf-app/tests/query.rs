@@ -873,3 +873,30 @@ fn the_hardware_file_replaces_peripherals_of_the_board() {
     let own = json!([{"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}]);
     assert_eq!(found["peripheral"], own);
 }
+
+#[test]
+fn resources_in_use_have_their_blocks() {
+    let mut files = projects::servo_wave();
+    let found = user(&open(&files, "servo-wave.nfproj"), &["peripherals"]);
+    let find = |found: &Value, name: &str| {
+        let resources = list(&found["computed"], "resource").iter();
+        resources
+            .filter(|r| r["name"] == name)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let device = json!({"name": "pin_d02", "peripheral": "sdcard_cs", "slot": "pin"});
+    assert_eq!(find(&found, "pin_d02"), [device]);
+    let own = find(&found, "pin_a00");
+    assert_eq!((&own[0]["peripheral"], own.len()), (&json!("pwm1"), 1));
+    assert!(own[0]["block"].is_array());
+
+    projects::edit(
+        &mut files,
+        "servo-wave.nfhw",
+        "tim3_ch3 pin=pin_b00",
+        "tim2_ch1 pin=pin_a00",
+    );
+    let found = user(&open(&files, "servo-wave.nfproj"), &["peripherals"]);
+    assert_eq!(find(&found, "pin_a00").len(), 2);
+}

@@ -22,7 +22,6 @@ use std::collections::BTreeSet;
 
 use nf_app::command::{Command, NewBlockKind};
 use nf_app::{Basis, GraphOwner, Origin, Revisions, Snapshot};
-use nf_core::catalog::{InterfaceType, PeripheralFilter};
 use nf_core::model::{ArgumentValue, Name, ParamValue, Point};
 use nf_layout::{Interface, Shape};
 use support::{Memory, commands, flat, levels, nested, projects};
@@ -232,17 +231,4 @@ fn a_bound_param_stands_for_the_one_above() {
         }
     }
     assert!(count > 0);
-}
-
-#[test]
-fn an_argument_is_offered_the_peripherals_of_its_type() {
-    let files = projects::project("servo-wave");
-    let workspace = support::open(&files, "servo-wave.nfproj");
-    let project = snapshot(&workspace);
-    let tags = |filter| project.peripherals(filter).expect("hardware is known");
-    let pwm = tags(PeripheralFilter::Only(InterfaceType::Pwm));
-    assert!(pwm.contains(&"pwm1".to_owned()) && pwm.contains(&"pwm2".to_owned()));
-    assert!(!pwm.contains(&"motion_spi".to_owned()), "{pwm:?}");
-    let any = tags(PeripheralFilter::Any);
-    assert!(any.contains(&"motion_spi".to_owned()) && any.len() > pwm.len());
 }

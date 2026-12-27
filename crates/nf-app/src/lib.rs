@@ -85,6 +85,12 @@
 //! [`Snapshot::cut`] also names the wires that the removal of the blocks takes from other
 //! blocks. [`Workspace::restore_wires`] gives the commands that bring them back.
 //!
+//! # Pins
+//!
+//! [`Snapshot::allocation`] gives the peripherals with their pins and DMA streams, as the
+//! compiler counts them. [`Snapshot::choose_instance`] and its neighbours give the batches
+//! that change the peripheral of a block.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -100,6 +106,7 @@ mod edit;
 mod error;
 mod external;
 mod flagged;
+mod pins;
 mod policy;
 pub mod query;
 mod recovery;
@@ -120,6 +127,10 @@ pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
 pub use flagged::FlaggedBlock;
 pub use nf_core::model::Access;
+pub use pins::{
+    InstanceChoice, InstanceState, NamedPeripheral, PeripheralEdit, ResourceChoice,
+    ResourceFunction, SlotChange, TagChoice, TagState, natural,
+};
 pub use policy::Origin;
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};

@@ -26,7 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nf_core::catalog::{ArgumentKind, Direction};
+use nf_core::catalog::{ArgumentKind, TopRole};
 use nf_core::format::Format;
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, GraphReference, InnerPath, Literal, Name, Point,
@@ -240,13 +240,10 @@ impl Draft<'_> {
                 return Err(Refusal::from_project(headline));
             };
             for argument in &module.arguments {
-                let reason = match argument.kind {
-                    ArgumentKind::Peripheral { .. } => "hardware block",
-                    ArgumentKind::Schedule {
-                        direction: Direction::Out,
-                        ..
-                    } => "source of schedule",
-                    _ => continue,
+                let reason = match argument.kind.top_role() {
+                    Some(TopRole::Hardware) => "hardware block",
+                    Some(TopRole::ScheduleSource) => "source of schedule",
+                    None => continue,
                 };
                 let headline = format!("Cannot move block {name}, {reason}");
                 return Err(Refusal::from_project(headline));
