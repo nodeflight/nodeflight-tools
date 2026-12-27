@@ -72,6 +72,9 @@
 //! compiler runs on it in another thread, and its [`Analysis`] names the version
 //! that it belongs to.
 //!
+//! [`Snapshot::flagged_blocks`] lists the blocks in a graph, at any depth, whose modules
+//! have a warning or a class.
+//!
 //! # Copies
 //!
 //! [`Snapshot::copy`] gives blocks and notes of a graph as a [`GraphCopy`], whose text
@@ -96,6 +99,7 @@ mod copy;
 mod edit;
 mod error;
 mod external;
+mod flagged;
 mod policy;
 pub mod query;
 mod recovery;
@@ -114,6 +118,7 @@ pub use copy::{
 };
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
+pub use flagged::FlaggedBlock;
 pub use nf_core::model::Access;
 pub use policy::Origin;
 pub use recovery::Recovery;

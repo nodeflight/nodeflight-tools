@@ -55,8 +55,70 @@ fn snapshot(files: &Files) -> Snapshot {
     open(files, flat::NAME).snapshot().expect("project loads")
 }
 
+/// Lists module, warning and path of the flagged blocks of a graph.
+fn flagged(project: &Snapshot, path: &str) -> Vec<String> {
+    let found = project.flagged_blocks(path).into_iter();
+    let line = found.map(|block| {
+        let names: Vec<_> = block.path.iter().map(|name| name.as_str()).collect();
+        let class = block.module.class.map_or("-", |class| class.as_str());
+        let warning = block.module.warning.as_deref().unwrap_or("-");
+        format!(
+            "{} {} {class} {warning}",
+            names.join("/"),
+            block.module.name
+        )
+    });
+    line.collect()
+}
+
 #[test]
-fn a_type_in_a_graph_that_contains_itself_is_unknown() {
+fn flagged_blocks_are_found_at_any_depth() {
+    let project = snapshot(&files());
+    let always = "arming_always dangerous Permit without an arming sequence: motors and other outputs can start as soon as the netlist is loaded.";
+    assert_eq!(
+        flagged(&project, TOP),
+        [
+            "note notice - Needs a \"cooled\" board.".to_owned(),
+            "o/odd experiment dangerous -".to_owned(),
+            // One of the three instances of the file, with the shortest path.
+            format!("p/always {always}"),
+        ]
+    );
+    assert_eq!(
+        flagged(&project, "outer.nfgraph"),
+        [
+            "odd experiment dangerous -".to_owned(),
+            format!("a/always {always}")
+        ]
+    );
+    assert_eq!(flagged(&project, "none.nfgraph"), [""; 0]);
+    let harmless = snapshot(&support::common::arming::project(GATE, &[]));
+    assert_eq!(flagged(&harmless, TOP), [""; 0]);
+}
+
+#[test]
+fn a_graph_that_contains_itself_has_an_end() {
+    let ring = "schedule run
+block next graph=back { at 0 0; arg run=run; }
+block own graph=ring { at 0 0; arg run=run; }
+block odd module=experiment { at 0 0; }
+";
+    let back = "schedule run
+block next graph=ring { at 0 0; arg run=run; }
+block lost graph=none { at 0 0; }
+block gone module=none { at 0 0; }
+block note module=notice { at 0 0; }
+";
+    let graphs = [("ring", ring), ("back", back)];
+    let top = "block r graph=ring { at 0 0; arg run=fast; }\n";
+    let project = snapshot(&project(top, &graphs));
+    assert_eq!(
+        flagged(&project, TOP),
+        [
+            "r/odd experiment dangerous -",
+            "r/next/note notice - Needs a \"cooled\" board."
+        ]
+    );
     let loops = "inport i { at 0 0; }
 outport o from=\"next.o\" { at 0 0; }
 block next graph=ring { at 0 0; input i from=\"i\"; }
