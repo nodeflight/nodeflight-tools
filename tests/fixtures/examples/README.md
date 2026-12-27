@@ -10,7 +10,7 @@ format of `nodeflight-fw` defines.
 | `nf-wave/` | Library `wave`: `sine_gen`, and `lowpass1` with its feedback wire routed below the forward path |
 | `bench-lib/` | The bench from the library: two instances, names flattened to `gen/ph`, `lp/err` |
 | `servo-wave/` | NUCLEO-F722ZE: the same `sine_gen` on servo 1; another hardware patch and other variables; two stages (`sensors`, `wave`) |
-| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen` runs the top graph, `scenarios/loop.nfscen` a graph of its own beside it. The catalog lacks the modules `sch_sim`, `sim_in` and `sim_out` of the native firmware, and some of their arguments have other names there |
+| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen` runs the top graph, `scenarios/loop.nfscen` a graph of its own beside it. The catalog lacks the modules `sch_sim`, `sim_in` and `sim_out` of the native firmware |
 
 ## Files of a project
 

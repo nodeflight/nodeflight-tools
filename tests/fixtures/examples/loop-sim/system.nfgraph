@@ -30,7 +30,7 @@ block plant graph="wave/lowpass1" {
 block probe module=sim_out {
     at 760 70
     arg schedule=loop name=plant
-    input in from="plant.out"
+    input value from="plant.out"
 }
 // Measurement filter on the feedback path: faces left, its input on the right side
 block sensor graph="wave/lowpass1" {
