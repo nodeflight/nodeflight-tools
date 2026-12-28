@@ -57,6 +57,7 @@ use crate::error::{ACCESS, BatchError, EDIT, Error, Evidence, Refusal};
 use crate::policy::{Policy, hidden};
 use crate::revision::{Basis, Revisions};
 use crate::storage::Storage;
+pub(crate) use block::bare;
 use source::{Content, Kind, Source};
 
 type Outcome<T = ()> = Result<T, Refusal>;

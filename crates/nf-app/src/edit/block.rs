@@ -32,6 +32,28 @@ use super::{Draft, Interface, Outcome, Pending, Target};
 use crate::command::{NewBlock, NewBlockKind, NewInput, wire_reference};
 use crate::error::Refusal;
 
+/// Returns a block at the origin without arguments, bindings and wires.
+pub fn bare(name: &Name, kind: &NewBlockKind) -> Block {
+    Block {
+        node: ().into(),
+        name: name.clone().into(),
+        kind: match kind {
+            NewBlockKind::Module(module) => BlockKind::Module(module.clone().into()),
+            NewBlockKind::Graph { reference, .. } => BlockKind::Graph {
+                reference: reference.clone().into(),
+                bindings: nf_core::model::Items::default(),
+            },
+        },
+        arguments: nf_core::model::Items::default(),
+        inputs: nf_core::model::Items::default(),
+        moved_outputs: nf_core::model::Items::default(),
+        position: Point { x: 0, y: 0 },
+        orientation: Orientation::default(),
+        size: None,
+        doc: None,
+    }
+}
+
 /// Returns the properties of an `input` node in canonical order.
 const INPUT: &[&str] = &["from", "param", "side"];
 
@@ -215,22 +237,10 @@ impl Draft<'_> {
         }
 
         let block = Block {
-            node: ().into(),
-            name: new.name.clone().into(),
-            kind: match &new.kind {
-                NewBlockKind::Module(module) => BlockKind::Module(module.clone().into()),
-                NewBlockKind::Graph { reference, .. } => BlockKind::Graph {
-                    reference: reference.clone().into(),
-                    bindings: nf_core::model::Items::default(),
-                },
-            },
-            arguments: nf_core::model::Items::default(),
-            inputs: nf_core::model::Items::default(),
-            moved_outputs: nf_core::model::Items::default(),
             position: new.at,
             orientation: new.orient,
             size: new.size.map(Into::into),
-            doc: None,
+            ..bare(&new.name, &new.kind)
         };
         self.check_kind(&block)?;
         let interface = self.interface(&block);

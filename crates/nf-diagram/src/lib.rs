@@ -38,13 +38,18 @@ mod canvas;
 mod edit;
 mod menu;
 mod paint;
+mod part;
 mod picture;
 mod quantity;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 
 pub use egui_flowgraph::geom::{Alignment, Axis, Point};
 
 pub use act::{ARRANGE, Act, Copied, Missing, NewGraph, Pasted, Subsystem};
 pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
 pub use edit::{Addition, Edit, Refusal, Translated, free_name};
+pub use part::PartDrawing;
 pub use picture::{ItemId, Picture, PortId, WireId};
 pub use quantity::WireQuantity;

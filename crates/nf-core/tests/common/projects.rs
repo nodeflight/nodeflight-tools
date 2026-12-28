@@ -125,6 +125,25 @@ pub fn project(name: &str) -> Files {
     files
 }
 
+/// Returns the files of a project that has its catalog in its directory, such as `sim`.
+pub fn complete(name: &str) -> Files {
+    fn add(files: &mut Files, prefix: &str, directory: &Path) {
+        for entry in fs::read_dir(directory).expect("directory is readable") {
+            let path = entry.expect("entry is readable").path();
+            if path.is_dir() {
+                let name = path.file_name().and_then(|name| name.to_str());
+                let name = name.expect("fixture has a name");
+                add(files, &format!("{prefix}{name}/"), &path);
+            } else {
+                insert(files, prefix, &path);
+            }
+        }
+    }
+    let mut files = Files::new();
+    add(&mut files, "", &super::root().join(name));
+    files
+}
+
 /// Returns the project `servo-wave` of the examples with a catalog of the
 /// NUCLEO-F722ZE, assembled from the copies of the firmware sources. The
 /// arithmetic modules are those of the catalog of `bench`, whose input names the

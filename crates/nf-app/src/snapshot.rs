@@ -25,8 +25,8 @@ use nf_core::catalog::{ArgumentKind, Direction};
 use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
-    ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, LoadedProject, Name,
-    Named, Orientation, ParamValue, Point, Size,
+    ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, LoadedProject,
+    Name, Named, Orientation, ParamValue, Point, Size,
 };
 use nf_layout::{Annotations, Caution, Connections, GraphDiagram, Interface};
 
@@ -338,6 +338,21 @@ impl Snapshot {
             })
         });
         modules.chain(graphs).collect()
+    }
+
+    /// Returns a graph that has only a new block of a part, with the name of the part and
+    /// without a schedule. [`diagram_of`](Self::diagram_of) draws it for a list of parts.
+    pub fn sample(&self, part: &Part<'_>) -> Option<Graph> {
+        let block = edit::bare(&Name::new(part.name)?, &part.kind);
+        Some(Graph {
+            doc: None,
+            schedules: Items::default(),
+            params: Items::default(),
+            inports: Items::default(),
+            outports: Items::default(),
+            blocks: Items::new(vec![block])?,
+            notes: Vec::new(),
+        })
     }
 
     /// Returns the project paths of the graphs that contain an instance of the graph at

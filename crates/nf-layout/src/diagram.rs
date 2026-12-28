@@ -45,6 +45,15 @@ pub struct GraphDiagram<'a> {
     nodes: Vec<Node<'a>>,
     /// Sources of permits.
     arming: BTreeSet<&'a WireReference>,
+    pub(crate) header: Header,
+}
+
+/// Lines that name a block without a symbol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Header {
+    /// Name of the block, and what it instantiates.
+    NameAndKind,
+    Name,
 }
 
 /// Item of a graph that has a place.
@@ -116,7 +125,15 @@ impl<'a> GraphDiagram<'a> {
             graph,
             nodes: notes.chain(inports).chain(blocks).chain(outports).collect(),
             arming: BTreeSet::new(),
+            header: Header::NameAndKind,
         }
+    }
+
+    /// Leaves out what the blocks instantiate, for a list in which each block has the
+    /// name of its module or graph.
+    pub fn with_names_only(mut self) -> Self {
+        self.header = Header::Name;
+        self
     }
 
     /// Adds what a graph does not have by itself: `caution` returns what the user has to

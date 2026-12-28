@@ -22,7 +22,7 @@ use egui_flowgraph::egui::{
     Shape, Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
 };
 use egui_flowgraph::geom::WireOf;
-use egui_flowgraph::geom::{Anchor, Point, Rect, TextAlign, Vec2};
+use egui_flowgraph::geom::{Anchor, Diagram, Point, Rect, TextAlign, Vec2};
 use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter, WireStyle};
 use nf_layout::{
     Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure,
@@ -82,34 +82,7 @@ impl Appearance<Picture> for Look<'_> {
         if let Some(stage) = &block.stage {
             membership(painter, stage, self.stage == Some(stage));
         }
-        // The block follows the pointer during a drag.
-        let moved = painter.block.rect.min() - block.rect.min();
-        outline(painter, block);
-        let background = background(painter.visuals);
-        let (canvas, transform) = (painter.painter, &painter.transform);
-        match &block.schedules {
-            Schedules::Stripe(parts) => {
-                for part in parts {
-                    let rect = part.rect.translated(moved);
-                    stripe(canvas, transform, part.style, rect, background);
-                }
-            }
-            Schedules::Dot { style, center, .. } => {
-                dot(canvas, transform, *style, *center + moved, background);
-            }
-        }
-        for text in block.inside.iter().chain(&block.beside) {
-            let position = text.position + moved;
-            painter.text(position, alignment(text), text.size, &text.text);
-        }
-        if let Some(sign) = &block.sign {
-            let sign = shown_sign(sign, painter.transform.scale(), moved);
-            // Labels keep clear of texts only, so the sign covers one.
-            let (center, height) = (sign.rect().center(), sign.rect().size().y);
-            let position = center + Vec2::new(0.0, height * 0.2);
-            painter.text(position, Align2::CENTER_CENTER, height * 0.45, "m");
-            danger(painter.painter, &painter.transform, &sign);
-        }
+        paint_body(painter, block);
     }
 
     fn wire_style(&self, wire: &WireOf<'_, Picture>, visuals: &Visuals) -> WireStyle {
@@ -144,6 +117,38 @@ impl Appearance<Picture> for Look<'_> {
                 wire.visuals,
             );
         }
+    }
+}
+
+/// Paints an item apart from the names and the marks of its ports, which the widget adds.
+pub(crate) fn paint_body<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Block) {
+    // The block follows the pointer during a drag.
+    let moved = painter.block.rect.min() - block.rect.min();
+    outline(painter, block);
+    let background = background(painter.visuals);
+    let (canvas, transform) = (painter.painter, &painter.transform);
+    match &block.schedules {
+        Schedules::Stripe(parts) => {
+            for part in parts {
+                let rect = part.rect.translated(moved);
+                stripe(canvas, transform, part.style, rect, background);
+            }
+        }
+        Schedules::Dot { style, center, .. } => {
+            dot(canvas, transform, *style, *center + moved, background);
+        }
+    }
+    for text in block.inside.iter().chain(&block.beside) {
+        let position = text.position + moved;
+        painter.text(position, alignment(text), text.size, &text.text);
+    }
+    if let Some(sign) = &block.sign {
+        let sign = shown_sign(sign, painter.transform.scale(), moved);
+        // Labels keep clear of texts only, so the sign covers one.
+        let (center, height) = (sign.rect().center(), sign.rect().size().y);
+        let position = center + Vec2::new(0.0, height * 0.2);
+        painter.text(position, Align2::CENTER_CENTER, height * 0.45, "m");
+        danger(painter.painter, &painter.transform, &sign);
     }
 }
 
@@ -226,7 +231,7 @@ fn alignment(text: &Text) -> Align2 {
     }
 }
 
-fn outline(painter: &BlockPainter<'_, Picture>, block: &Block) {
+fn outline<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Block) {
     let rect = painter.rect();
     let scale = painter.transform.scale();
     let radius = block.outline.radius() * scale;
@@ -267,7 +272,7 @@ fn outline(painter: &BlockPainter<'_, Picture>, block: &Block) {
 
 /// Paints a symbol: the lines from the ports to its border, the border, which shows
 /// selection and hover, and the drawing in it.
-fn figure(painter: &BlockPainter<'_, Picture>, figure: &Figure, block: &Block) {
+fn figure<D: Diagram>(painter: &BlockPainter<'_, D>, figure: &Figure, block: &Block) {
     let (canvas, transform) = (painter.painter, &painter.transform);
     let moved = painter.block.rect.min() - block.rect.min();
     let place = |point: &Point| transform.to_screen(*point + moved);

@@ -26,7 +26,7 @@ use nf_core::model::{Block, BlockKind, Named, Source};
 
 use crate::annotations::{Annotations, Mark, MarkKind};
 use crate::caution::DangerSign;
-use crate::diagram::{GraphDiagram, Item, Node, note_lines};
+use crate::diagram::{GraphDiagram, Header, Item, Node, note_lines};
 use crate::dot::{self, ScheduleDot};
 use crate::figure::Figure;
 use crate::shape::Interface;
@@ -262,7 +262,7 @@ impl<'a> GraphDiagram<'a> {
             Some(caution) => format!("{}\n{title}", caution.text),
             None => title,
         };
-        let (inside, beside) = texts(block, node, &stripe);
+        let (inside, beside) = texts(block, node, &stripe, self.header);
         let is_dangerous = node.caution.as_ref().is_some_and(|own| own.is_dangerous);
         let sign = is_dangerous.then(|| DangerSign::place(block.rect, &beside));
         let schedules = match (&outline, styles(self.graph(), node).first()) {
@@ -369,6 +369,7 @@ fn texts<'a>(
     block: &BlockOf<'_, GraphDiagram<'a>>,
     node: &Node<'a>,
     stripe: &[StripePart<'_>],
+    names: Header,
 ) -> (Vec<Text>, Vec<Text>) {
     let rect = block.rect;
     match node.item {
@@ -389,7 +390,10 @@ fn texts<'a>(
         }
         Item::Block(item, _) => {
             let lines = [
-                header(item).to_vec(),
+                match names {
+                    Header::NameAndKind => header(item).to_vec(),
+                    Header::Name => vec![name_line(item)],
+                },
                 params(item).map(param_line).collect(),
             ];
             let lines = lines.concat();
@@ -423,10 +427,11 @@ fn port_texts(rect: Rect, name: &str, side: Side) -> (Vec<Text>, Vec<Text>) {
 
 /// Returns the name of a block and what it instantiates.
 fn header(block: &Block) -> [Line; 2] {
-    [
-        Line::new(block.name(), FONT),
-        Line::new(kind(block), SMALL_FONT),
-    ]
+    [name_line(block), Line::new(kind(block), SMALL_FONT)]
+}
+
+fn name_line(block: &Block) -> Line {
+    Line::new(block.name(), FONT)
 }
 
 /// Returns the inputs and params that follow a param of the graph, each with this
@@ -468,7 +473,7 @@ fn symbol_texts(
     let labels = node.labels(block, shown.map(|(_, param)| param), &taken);
     let (inside, has_param) = labels.map_or((Vec::new(), false), |l| (l.texts, l.has_param));
 
-    let [name, _] = header(item);
+    let name = name_line(item);
     let params = params(item).filter(|param| !has_param || Some(*param) != shown);
     let lines = std::iter::once(name).chain(params.map(param_line));
     let ports = block.ports.iter().map(|port| block.anchor(port));

@@ -27,8 +27,8 @@ use nf_app::{Revisions, Snapshot};
 use nf_core::catalog::symbol::Symbol;
 use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
-    Annotations, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId, Outline,
-    PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks,
+    Annotations, Body, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId,
+    Outline, PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks,
 };
 
 use crate::edit::reference;
@@ -201,6 +201,43 @@ impl Schedules {
 }
 
 impl Block {
+    /// Takes an item of a diagram, without a stage.
+    pub(crate) fn new(
+        block: BlockOf<'_, GraphDiagram<'_>>,
+        body: Body<'_>,
+        position: model::Point,
+    ) -> Self {
+        Self {
+            id: block.id.into(),
+            name: block.name.into_owned(),
+            position,
+            rect: block.rect,
+            orientation: block.orientation,
+            ports: block.ports.into_iter().map(owned_port).collect(),
+            port_names: block.port_names,
+            outline: body.outline,
+            title: body.title,
+            schedules: body.schedules.into(),
+            inside: body.inside,
+            beside: body.beside,
+            sign: body.sign,
+            stage: None,
+        }
+    }
+
+    /// Returns the item as the widget reads it.
+    pub(crate) fn drawn(&self) -> egui_flowgraph::geom::Block<'_, ItemId, PortId, ()> {
+        let ports = self.ports.iter().map(|port| Port {
+            id: port.id.clone(),
+            name: port.name.as_ref().into(),
+            text: port.text.as_deref().map(Into::into),
+            ..*port
+        });
+        let (id, name) = (self.id.clone(), self.name.as_str());
+        egui_flowgraph::geom::Block::new(id, name, self.rect, self.orientation, ports)
+            .with_port_names(self.port_names)
+    }
+
     /// Returns the shape of the symbol; `None` for an item without one.
     pub(crate) fn figure(&self) -> Option<&Figure> {
         match &self.outline {
@@ -249,24 +286,15 @@ impl Picture {
         let positions = positions(diagram.graph());
         let stages = stages(project, path);
         let items = diagram.blocks().zip(diagram.bodies()).zip(positions);
-        let blocks = items.map(|((block, body), position)| Block {
-            stage: match block.id {
+        let blocks = items.map(|((block, body), position)| {
+            let stage = match block.id {
                 NodeId::Block(name) => stages.get(name).map(|stage| (*stage).to_owned()),
                 NodeId::Note(_) | NodeId::Inport(_) | NodeId::Outport(_) => None,
-            },
-            id: block.id.into(),
-            name: block.name.into_owned(),
-            position,
-            rect: block.rect,
-            orientation: block.orientation,
-            ports: block.ports.into_iter().map(owned_port).collect(),
-            port_names: block.port_names,
-            outline: body.outline,
-            title: body.title,
-            schedules: body.schedules.into(),
-            inside: body.inside,
-            beside: body.beside,
-            sign: body.sign,
+            };
+            Block {
+                stage,
+                ..Block::new(block, body, position)
+            }
         });
         let blocks: Vec<Block> = blocks.collect();
         let scene = Scene::new(diagram);
@@ -503,18 +531,7 @@ impl Diagram for Picture {
     type PortType = ();
 
     fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
-        self.blocks.iter().map(|block| {
-            let ports = block.ports.iter().map(|port| Port {
-                id: port.id.clone(),
-                name: port.name.as_ref().into(),
-                text: port.text.as_deref().map(Into::into),
-                ..*port
-            });
-            let rect = block.rect;
-            let (id, name) = (block.id.clone(), block.name.as_str());
-            egui_flowgraph::geom::Block::new(id, name, rect, block.orientation, ports)
-                .with_port_names(block.port_names)
-        })
+        self.blocks.iter().map(Block::drawn)
     }
 
     fn wires(&self) -> impl Iterator<Item = WireOf<'_, Self>> {

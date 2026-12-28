@@ -18,10 +18,7 @@ use nf_app::command::from_json;
 
 use super::*;
 
-#[path = "../../tests/support/mod.rs"]
-mod support;
-
-use support::{Memory, PATH, apply, draw, open, open_with_symbols};
+use crate::support::{self, Memory, PATH, apply, draw, open, open_with_symbols};
 
 const TEXT: &str = r#"schedule s
 inport u {
