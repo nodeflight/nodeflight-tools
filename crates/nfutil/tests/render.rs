@@ -126,7 +126,7 @@ fn a_project_with_errors_is_drawn() {
     );
     assert_eq!(err.lines().count(), 3, "{err}");
     assert_eq!(svg.matches("<polygon").count(), 6);
-    assert_eq!(count(&svg, "setpoint: unknown module sim_in"), 1);
+    assert_eq!(count(&svg, "setpoint: unknown module sim_in_f"), 1);
     assert_eq!(count(&svg, "ctrl: graph pi, schedule loop"), 1);
 
     // A file that cannot be parsed does not hide the others.

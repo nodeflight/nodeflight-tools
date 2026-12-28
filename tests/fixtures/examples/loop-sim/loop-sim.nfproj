@@ -1,5 +1,5 @@
 // Sketch: a closed loop in simulation on the native target. Uses the simulation
-// modules sch_sim, sim_in and sim_out, which the catalog lacks.
+// modules sch_sim, sim_in_f and sim_out_f, which the catalog lacks.
 nodeflight-project version=1
 name loop_sim
 doc "PI control of a first-order plant, with a measurement filter on the feedback path."

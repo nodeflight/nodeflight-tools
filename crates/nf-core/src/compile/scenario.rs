@@ -36,9 +36,12 @@ use crate::model::{
 };
 use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
 
-/// Module of the simulation that takes its output from outside, and its
-/// argument with the name of the signal.
-pub(super) const INPUT_MODULE: (&str, &str) = ("sim_in", "name");
+/// Module of the simulation that takes a float from outside, and its argument
+/// with the name of the signal.
+pub(super) const INPUT_MODULE: (&str, &str) = ("sim_in_f", "name");
+/// Module like [`INPUT_MODULE`] for a bool. The names of both are unique
+/// together.
+const BOOL_INPUT_MODULE: &str = "sim_in_b";
 
 /// Scenario whose names all have a meaning.
 #[derive(Debug, Clone, PartialEq)]
@@ -327,7 +330,9 @@ impl<'s> Resolver<'_, 's> {
                             self.errors
                                 .push(source.error(module.span, REFERENCE, headline));
                         } else if module.value == INPUT_MODULE.0 {
-                            self.input_module(id, block, &mut signals);
+                            self.input_module(id, block, ValueType::Float, &mut signals);
+                        } else if module.value == BOOL_INPUT_MODULE {
+                            self.input_module(id, block, ValueType::Bool, &mut signals);
                         }
                     }
                 }
@@ -337,7 +342,13 @@ impl<'s> Resolver<'_, 's> {
     }
 
     /// Adds the signal of a module that takes its output from outside.
-    fn input_module(&mut self, graph: GraphId, block: &Block, signals: &mut Signals) {
+    fn input_module(
+        &mut self,
+        graph: GraphId,
+        block: &Block,
+        value_type: ValueType,
+        signals: &mut Signals,
+    ) {
         let Some(argument) = block.arguments.get(INPUT_MODULE.1) else {
             // The argument is missing, which the compiler reports.
             return;
@@ -355,7 +366,7 @@ impl<'s> Resolver<'_, 's> {
             self.errors.push(source.error(span, NAME, headline));
         } else {
             let origin = InputOrigin::Module;
-            let kind = Found::Type(ValueType::Float.into());
+            let kind = Found::Type(value_type.into());
             signals.insert(name.clone(), Needed { origin, kind });
         }
     }

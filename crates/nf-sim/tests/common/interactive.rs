@@ -157,7 +157,7 @@ impl Simulation {
         simulation
     }
 
-    /// Sets a `sim_in` for the runs from the current time on.
+    /// Sets a `sim_in_f` for the runs from the current time on.
     pub fn set_input(&mut self, name: &str, value: f32) {
         let payload = [&value.to_be_bytes(), name.as_bytes()].concat();
         self.request(SIM, SIM_SET_INPUT, &payload);

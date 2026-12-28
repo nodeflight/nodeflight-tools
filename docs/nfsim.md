@@ -55,22 +55,22 @@ compiles it as [`nfbuild`](nfbuild.md) does. No file of the project changes.
 
 | Item of the scenario | Block of the test bench |
 | - | - |
-| Inport | `sim_in` on the schedule that reads it. Of several schedules, the fastest one, then the one with the highest priority |
-| Output of a block in `cut` | `sim_in` in the place of the block, on its schedule |
-| `sim_in` of the graph | The block itself, by its `name` |
-| Recorded or checked signal | `sim_out` on the schedule that computes it |
+| Inport | `sim_in_f` on the schedule that reads it. Of several schedules, the fastest one, then the one with the highest priority |
+| Output of a block in `cut` | `sim_in_f` in the place of the block, on its schedule |
+| `sim_in_f` of the graph | The block itself, by its `name` |
+| Recorded or checked signal | `sim_out_f` on the schedule that computes it |
 | `frequency` of a `schedule` | `sch_sim`; with `override=#true` in place of the source of the project |
 
 A signal of an instance, such as `ctrl/i.out`, needs no outport in its graph.
 
 The blocks that run keep the execution order of the graph with all of its
-blocks, and the inputs with a feedback delay are the same. A `sim_in` for an
+blocks, and the inputs with a feedback delay are the same. A `sim_in_f` for an
 output of a `cut` block has the turn of that block: a reader before it gets the
 value of the run before, as on the device.
 
 Added blocks have names of their own. A signal gives its record channel its name.
 The report shows the name of the channel where it differs: the graph has a
-`sim_out` of the name, or the signal has more than 64 bytes.
+`sim_out_f` or `sim_out_b` of the name, or the signal has more than 64 bytes.
 
 Warnings and infos of the compiler go to stderr. They point to the files of the
 project, for an added block to the inport, block or schedule that it belongs to.
@@ -271,8 +271,8 @@ directory of the scenario.
 
 ## Limits
 
-- A scenario records at least one signal, or its graph has a `sim_out`: a run
-  without a record is an error.
+- A scenario records at least one signal, or its graph has a `sim_out_f` or
+  `sim_out_b`: a run without a record is an error.
 - The quantity of an inport of the graph that runs is not checked against what
   reads it.
 - The catalog of the scenario may lack the module of a `cut` block. The program

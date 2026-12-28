@@ -24,7 +24,7 @@ use crate::clock::{Clock, Run};
 use crate::signal::Signal;
 use crate::value::{SimulatedTime, ValueError};
 
-/// Signal for one input, a `sim_in`.
+/// Signal for one input, a `sim_in_f`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stimulus {
     input: Name,

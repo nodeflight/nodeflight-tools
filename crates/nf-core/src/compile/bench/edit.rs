@@ -108,7 +108,7 @@ pub(super) fn replace_in_stages(project: &mut LoadedProject, replaced: &BTreeMap
     });
 }
 
-/// Returns the wire that reads a `sim_in`.
+/// Returns the wire that reads a `sim_in_f`.
 pub(super) fn output_of(block: Name) -> WireReference {
     let output = Name::new(INPUT_OUTPUT).expect("output has a name");
     WireReference::Output { block, output }

@@ -129,13 +129,15 @@ These signals are inputs, and each needs a `stimulus`; there is no silent 0:
 
 - every inport of the graph that runs
 - every output of a block in `cut` that another block or an outport reads
-- the `name` of every module `sim_in`, also in an instance. A graph can thus
+- the `name` of every module `sim_in_f`, also in an instance. A graph can thus
   have the modules of the simulation itself
 
 A `stimulus` may also name an output of a `cut` block that nothing reads. `check`
 and `record` take inputs as well.
 
-Every signal is a `float`.
+Every signal is a `float`. A `sim_in_b` that runs is an input of the type
+`bool`, so no scenario can simulate a graph with one. A `sim_out_b` records its
+value beside the signals of the scenario.
 
 ### Blocks, schedules and params
 
@@ -159,10 +161,10 @@ Every signal is a `float`.
 | - | - | - |
 | `[schema error]: Expected one of constant, step, ramp, sine, chirp, playback` | E | A `stimulus` has no waveform, or a second one |
 | `[schema error]: Expected at least one of <list>` | E | A `schedule` without `frequency` and `priority`, a `range` without `min` and `max`, or a `check` without limits |
-| `[schema error]: Invalid signal <name>` | E | Also the `name` of a `sim_in` that is no signal |
+| `[schema error]: Invalid signal <name>` | E | Also the `name` of a `sim_in_f` that is no signal |
 | `[name error]: Duplicate record <signal>` | E | A signal is recorded twice; `Duplicate cut <name>` for a block |
 | `[name error]: Duplicate graph <name>, also <project file>` | E | The project has a graph of the name |
-| `[name error]: Duplicate signal <name>` | E | A `sim_in` has the name of another input |
+| `[name error]: Duplicate signal <name>` | E | A `sim_in_f` or `sim_in_b` has the name of another input |
 | `[path error]: Expected suffix <suffix>, found <path>` | E | `project`, `graph` or `playback` names another kind of file |
 | `[path error]: Duplicate file <path>` | E | Two `graph` nodes name one file |
 | `[range error]: Invalid value <value> of <key>, expected below duration <duration>` | E | `at`, `after` or `start` leaves no time for a sample |

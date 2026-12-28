@@ -265,6 +265,25 @@ fn completion_offers_nodes_properties_and_names() {
 }
 
 #[test]
+fn a_bool_input_module_has_an_error_and_no_suggestion() {
+    let mut memory = scenarios();
+    edit(
+        &mut memory,
+        "/w/system.nfgraph",
+        "module=sim_in_f",
+        "module=sim_in_b",
+    );
+    let (state, _) = opened(&memory, STEP, "duration 1.0", "duration 1.0");
+    let found = check(&state);
+    let found = found.iter().find(|(path, _)| *path == STEP);
+    let (_, found) = found.expect("scenario has findings");
+    let headlines: Vec<_> = found.iter().map(|f| f.headline.as_str()).collect();
+    assert_eq!(headlines, ["Expected float for setpoint, found bool"]);
+    let labels = labels(&memory, STEP, "record", "stimulus |\nrecord");
+    assert_eq!(labels, Vec::<String>::new());
+}
+
+#[test]
 fn a_scenario_is_formatted() {
     let memory = scenarios();
     let expected = text(&memory, LOOP);

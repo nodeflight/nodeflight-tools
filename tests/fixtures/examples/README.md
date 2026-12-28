@@ -10,7 +10,7 @@ format of `nodeflight-fw` defines.
 | `nf-wave/` | Library `wave`: `sine_gen`, and `lowpass1` with its feedback wire routed below the forward path |
 | `bench-lib/` | The bench from the library: two instances, names flattened to `gen/ph`, `lp/err` |
 | `servo-wave/` | NUCLEO-F722ZE: the same `sine_gen` on servo 1; another hardware patch and other variables; two stages (`sensors`, `wave`) |
-| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen` runs the top graph, `scenarios/loop.nfscen` a graph of its own beside it. The catalog lacks the modules `sch_sim`, `sim_in` and `sim_out` of the native firmware |
+| `loop-sim/` | Sketch: PI loop in simulation; the measurement filter faces left on the feedback path; a project graph (`pi`) beside library graphs; scenario `step.nfscen` runs the top graph, `scenarios/loop.nfscen` a graph of its own beside it. The catalog lacks the modules `sch_sim`, `sim_in_f` and `sim_out_f` of the native firmware |
 
 ## Files of a project
 
@@ -71,8 +71,8 @@ system.nfgraph:28:5: info: [rate info]: servo_1.value reads gen/add.out at unkno
 
 ```
 system.nfgraph:7:13: error: [reference error]: Unknown module sch_sim
-system.nfgraph:30:13: error: [reference error]: Unknown module sim_out
-system.nfgraph:44:16: error: [reference error]: Unknown module sim_in
+system.nfgraph:30:13: error: [reference error]: Unknown module sim_out_f
+system.nfgraph:44:16: error: [reference error]: Unknown module sim_in_f
 ```
 
 `nfutil check bench/scenarios/lowpass.nfscen` prints nothing. The scenarios of

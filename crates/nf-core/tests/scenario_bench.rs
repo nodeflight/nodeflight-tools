@@ -112,7 +112,7 @@ fn a_loop_gets_inputs_outputs_and_a_clock() {
                 "var plant/gain float 2 0 500",
                 "sch loop 4",
                 "mod clock_loop sch_sim loop 1000",
-                "mod setpoint sim_in loop setpoint",
+                "mod setpoint sim_in_f loop setpoint",
                 "#@ feedback neg plant/int.out",
                 "mod err sub_f loop setpoint.out plant/int.out",
                 "mod ctrl/i_gain mul_f loop err.out @ctrl/ki",
@@ -123,8 +123,8 @@ fn a_loop_gets_inputs_outputs_and_a_clock() {
                 "mod plant/err sub_f loop ctrl/sum.out plant/int.out",
                 "mod plant/rate mul_f loop plant/err.out @plant/gain",
                 "mod plant/int int_f loop plant/rate.out",
-                "mod out_y sim_out loop y plant/int.out",
-                "mod out_ctrl_u sim_out loop ctrl.u ctrl/sum.out",
+                "mod out_y sim_out_f loop y plant/int.out",
+                "mod out_ctrl_u sim_out_f loop ctrl.u ctrl/sum.out",
             ]
         );
         assert_eq!(
@@ -162,12 +162,12 @@ fn a_cut_project_keeps_its_other_blocks() {
                 "mod lp_rate mul_f fast lp_err.out @lp_gain",
                 "mod lp int_f fast lp_rate.out",
                 "mod slow_src sch_decim fast slow 10 100",
-                "mod out_lp_out sim_out fast lp.out lp.out",
-                "mod out_tf_out sim_out fast tf.out tf.out",
+                "mod out_lp_out sim_out_f fast lp.out lp.out",
+                "mod out_tf_out sim_out_f fast tf.out tf.out",
                 "mod gen_ph int_wrap_f slow @gen_omega -3.1415927 3.1415927",
                 "mod gen_sin sin_f slow gen_ph.out",
                 "mod gen_amp_m mul_f slow gen_sin.out @gen_amp",
-                "mod gen sim_in slow gen.out",
+                "mod gen sim_in_f slow gen.out",
                 "mod filt print_f slow lp.out 10",
                 "mod sine print_f slow gen.out 10",
             ]
@@ -452,18 +452,20 @@ fn signals_of_instances_are_recorded() {
         let lines = lines(bench);
         let (records, others): (Vec<_>, Vec<_>) = lines
             .into_iter()
-            .partition(|line| line.contains(" sim_out "));
-        let plain = plain.into_iter().filter(|line| !line.contains(" sim_out "));
+            .partition(|line| line.contains(" sim_out_f "));
+        let plain = plain
+            .into_iter()
+            .filter(|line| !line.contains(" sim_out_f "));
         assert_eq!(others, plain.collect::<Vec<_>>());
         assert_eq!(
             records,
             [
-                "mod out_y sim_out loop y plant/int.out",
-                "mod out_ctrl_u sim_out loop ctrl.u ctrl/sum.out",
-                "mod out_ctrl_i_out sim_out loop ctrl/i.out ctrl/i.out",
-                "mod out_ctrl_sum_out sim_out loop ctrl/sum.out ctrl/sum.out",
-                "mod out_plant_int_out sim_out loop plant/int.out plant/int.out",
-                "mod out_plant_rate_out sim_out loop plant/rate.out plant/rate.out",
+                "mod out_y sim_out_f loop y plant/int.out",
+                "mod out_ctrl_u sim_out_f loop ctrl.u ctrl/sum.out",
+                "mod out_ctrl_i_out sim_out_f loop ctrl/i.out ctrl/i.out",
+                "mod out_ctrl_sum_out sim_out_f loop ctrl/sum.out ctrl/sum.out",
+                "mod out_plant_int_out sim_out_f loop plant/int.out plant/int.out",
+                "mod out_plant_rate_out sim_out_f loop plant/rate.out plant/rate.out",
             ]
         );
     });
@@ -490,14 +492,14 @@ record out rate.out in
                 "var gain float 5 0 500",
                 "sch loop 3",
                 "mod clock_loop sch_sim loop 100",
-                "mod in sim_in loop in",
+                "mod in sim_in_f loop in",
                 "#@ feedback neg int.out",
                 "mod err sub_f loop in.out int.out",
                 "mod rate mul_f loop err.out @gain",
                 "mod int int_f loop rate.out",
-                "mod out_out sim_out loop out int.out",
-                "mod out_rate_out sim_out loop rate.out rate.out",
-                "mod out_in sim_out loop in in.out"
+                "mod out_out sim_out_f loop out int.out",
+                "mod out_rate_out sim_out_f loop rate.out rate.out",
+                "mod out_in sim_out_f loop in in.out"
             ]
         );
         assert_eq!(
@@ -520,7 +522,7 @@ fn added_names_differ_from_those_of_the_graph() {
 block far module=board_sum {{ at 0 0; arg s=slow; }}
 block out_clock_fast_out module=show {{ at 0 0; arg s=fast; input in from=\"clock_fast.out\"; }}
 block {long} module=board_sum {{ at 0 0; arg s=fast; }}
-block own module=sim_out {{ at 0 0; arg schedule=slow name=clock_fast.out; input value from=\"{long}.out\"; }}
+block own module=sim_out_f {{ at 0 0; arg schedule=slow name=clock_fast.out; input value from=\"{long}.out\"; }}
 "
     );
     let scenario = format!(
@@ -539,12 +541,12 @@ record clock_fast.out
             "sch slow 1",
             "mod clock_fast_2 sch_sim fast 1000",
             "mod clock_fast sum fast far.out - -",
-            "mod LONG sim_in fast LONG",
+            "mod LONG sim_in_f fast LONG",
             "mod out_clock_fast_out show fast clock_fast.out -",
             "mod divide sch_decim fast slow 10 100",
-            "mod out_clock_fast_out_2 sim_out fast clock_fast.out_2 clock_fast.out",
-            "mod far sim_in slow far.out",
-            "mod own sim_out slow clock_fast.out LONG.out",
+            "mod out_clock_fast_out_2 sim_out_f fast clock_fast.out_2 clock_fast.out",
+            "mod far sim_in_f slow far.out",
+            "mod own sim_out_f slow clock_fast.out LONG.out",
         ];
         assert_eq!(
             lines(bench),
@@ -774,8 +776,8 @@ fn a_catalog_needs_the_modules_of_the_simulation() {
     assert_eq!(
         findings(&files, "s.nfscen"),
         [
-            "s.nfscen:3:9: error: [scenario error]: Missing module sim_in in sim",
-            "s.nfscen:3:9: error: [scenario error]: Missing module sim_out in sim"
+            "s.nfscen:3:9: error: [scenario error]: Missing module sim_in_f in sim",
+            "s.nfscen:3:9: error: [scenario error]: Missing module sim_out_f in sim"
         ]
     );
 }
@@ -817,14 +819,14 @@ record out \"b/rate.out\"
                 "var b/gain float 10 0 500",
                 "sch loop 3",
                 "mod clock_loop sch_sim loop 100",
-                "mod in sim_in loop in",
-                "mod a sim_in loop a.out",
+                "mod in sim_in_f loop in",
+                "mod a sim_in_f loop a.out",
                 "#@ feedback neg b/int.out",
                 "mod b/err sub_f loop a.out b/int.out",
                 "mod b/rate mul_f loop b/err.out @b/gain",
                 "mod b/int int_f loop b/rate.out",
-                "mod out_out sim_out loop out b/int.out",
-                "mod out_b_rate_out sim_out loop b/rate.out b/rate.out"
+                "mod out_out sim_out_f loop out b/int.out",
+                "mod out_b_rate_out sim_out_f loop b/rate.out b/rate.out"
             ]
         );
     });
@@ -843,7 +845,7 @@ fn a_sim_in_of_an_instance_is_an_input() {
         &mut files,
         "pair.nfgraph",
         "block first",
-        "block given module=sim_in { at 0 0; arg schedule=two name=given; }\nblock first",
+        "block given module=sim_in_f { at 0 0; arg schedule=two name=given; }\nblock first",
     );
     with_bench(&files, "s.nfscen", |bench| {
         assert_eq!(
@@ -855,6 +857,67 @@ fn a_sim_in_of_an_instance_is_an_input() {
                 "p/first.out > fast p/first.out"
             ]
         );
+    });
+}
+
+#[test]
+fn a_bool_input_module_is_an_input_of_another_type() {
+    let block = "block arm module=sim_in_b { at 0 0; arg schedule=fast name=arm; }\n";
+    let top = DRIVEN.to_owned() + block;
+    let graph = files(&top, "", "record a.out");
+    assert_eq!(
+        findings(&graph, "s.nfscen"),
+        ["s.nfscen:1:1: error: [scenario error]: Missing stimulus arm"]
+    );
+    let stimulated = files(&top, "", "stimulus arm { constant 1.0; }\nrecord a.out arm");
+    assert_eq!(
+        findings(&stimulated, "s.nfscen"),
+        ["s.nfscen:5:10: error: [type error]: Expected float for arm, found bool"]
+    );
+    // The names of both types are unique together.
+    let float = block.replace("block arm module=sim_in_b", "block other module=sim_in_f");
+    let twice = files(
+        &(top + &float),
+        "",
+        "stimulus arm { constant 1.0; }\nrecord a.out",
+    );
+    let found = findings(&twice, "s.nfscen");
+    let duplicates = found
+        .iter()
+        .filter(|line| line.contains("[name error]: Duplicate signal arm"));
+    assert_eq!(duplicates.count(), 1, "{found:?}");
+}
+
+#[test]
+fn a_channel_differs_from_that_of_a_bool_of_the_graph() {
+    let mut files = Files::new();
+    add(&mut files, "sim", "..");
+    let graph = files.get_mut("../top.nfgraph").expect("fixture exists");
+    graph.extend(
+        b"block over module=threshold_f { at 0 600; arg schedule=fast level=0.5 hysteresis=0; input in from=\"u.out\"; }
+block out_over module=sim_out_b { at 200 600; arg schedule=fast name=scaled.out; input value from=\"over.out\"; }
+",
+    );
+    let scenario = "nodeflight-scenario version=1
+project \"../sim.nfproj\"
+catalog \"../catalog\"
+duration 1.0
+stimulus u { constant 1.0; }
+stimulus v { constant 1.0; }
+stimulus w { constant 1.0; }
+record \"scaled.out\"
+";
+    files.insert("s.nfscen".to_owned(), scenario.into());
+    with_bench(&files, "s.nfscen", |bench| {
+        let found = channels(bench);
+        let output = found.last().map(String::as_str);
+        assert_eq!(output, Some("scaled.out > fast scaled.out_2"));
+        // The compiler takes both.
+        let lines = lines(bench);
+        let recorders = lines
+            .iter()
+            .filter(|line| line.contains(" fast scaled.out"));
+        assert_eq!(recorders.count(), 2, "{lines:?}");
     });
 }
 

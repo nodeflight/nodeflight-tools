@@ -27,7 +27,7 @@ block plant graph="wave/lowpass1" {
     arg loop=loop
     input in from="ctrl.u"
 }
-block probe module=sim_out {
+block probe module=sim_out_f {
     at 760 67
     arg schedule=loop name=plant
     input value from="plant.out"
@@ -41,7 +41,7 @@ block sensor graph="wave/lowpass1" {
         via 720 200
     }
 }
-block setpoint module=sim_in {
+block setpoint module=sim_in_f {
     at 40 60
     arg schedule=loop name=setpoint
 }

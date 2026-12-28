@@ -771,12 +771,12 @@ impl Context<'_> {
             found.add(Form::Quoted, CompletionKind::Name, &name, "inport");
         }
         let blocks = top.nodes().iter();
-        let blocks = blocks.filter(|node| text_of(node, "module").as_deref() == Some("sim_in"));
+        let blocks = blocks.filter(|node| text_of(node, "module").as_deref() == Some("sim_in_f"));
         for name in blocks
             .flat_map(Node::children)
             .filter_map(|child| text_of(child, "name"))
         {
-            found.add(Form::Quoted, CompletionKind::Name, &name, "sim_in");
+            found.add(Form::Quoted, CompletionKind::Name, &name, "sim_in_f");
         }
         let nodes = self.document.nodes().iter();
         let cut = nodes.filter(|node| node.name().value.as_str() == "cut");

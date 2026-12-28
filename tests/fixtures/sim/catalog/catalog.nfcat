@@ -3,4 +3,4 @@ nodeflight-catalog version=1
 deployment native
 target native
 format "0.1"
-firmware commit="2d33d24d3ba3a5daabb97da126c400b6778efc91" build-id="71f5258e2e984c8e182f4a8da0641e77da590068"
+firmware commit="a33f8b2004332858ba7e0a0b205b9c618616ed22" build-id="70e364697c36f47b8d1989954e7875e782bc683b"

@@ -97,7 +97,11 @@ fn errors_of_the_project_are_returned() {
     assert!(copy.expect("cp starts").success());
     let graph = root.path().join("sim/top.nfgraph");
     let content = fs::read_to_string(&graph).expect("graph is readable");
-    fs::write(&graph, content.replace("module=sim_in", "module=sim_inn")).expect("graph");
+    fs::write(
+        &graph,
+        content.replace("module=sim_in_f", "module=sim_inn_f"),
+    )
+    .expect("graph");
     let project = nf_core::model::LoadedProject::open(&root.path().join("sim/sim.nfproj"));
     let error =
         Configuration::compile(project.expect("files load")).expect_err("module is missing");

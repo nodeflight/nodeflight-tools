@@ -169,7 +169,7 @@ const fn phase(name: &'static str, switches: Switches, end_ms: u64, armed: bool)
 fn run_gate(program: &Path, gate_hz: u64, phases: &[Phase], pause: Duration) -> Vec<Sample> {
     let inputs = ["pre_arm", "arm", "prohibit"].map(|name| {
         format!(
-            "mod {name} sim_in gate {name}\n\
+            "mod {name} sim_in_f gate {name}\n\
              mod is_{name} threshold_f gate {name}.out 0.5 0.0\n"
         )
     });

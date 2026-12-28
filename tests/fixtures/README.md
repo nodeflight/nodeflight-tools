@@ -4,7 +4,7 @@
 | - | - |
 | `examples/` | Example projects with their expected compiler output and diagnostics; see [examples/README.md](examples/README.md) |
 | `free/` | Project with a small catalog of its own, whose modules `feed` and `feed_rate` have outputs that take the quantity of what they feed |
-| `sim/` | Project for the native firmware with three schedules, each with a `sim_in` and a `sim_out`, and the catalog of that firmware |
+| `sim/` | Project for the native firmware with three schedules, each with a `sim_in_f` and a `sim_out_f`, and the catalog of that firmware |
 | `firmware/` | Copies of the description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`) and of `boot.nfnet` and `defaults.nfnet` of `nodeflight-fw`, at their paths in that repository |
 | `cards/` | The `/ext/nf/` netlists on the SD cards of the NUCLEO-F722ZE and NUCLEO-F746ZG test beds, as `<board>/ext/nf/<file>` |
 

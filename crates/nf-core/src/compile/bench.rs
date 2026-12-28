@@ -20,9 +20,9 @@
 //! takes the result like any other project. The graph that runs becomes the top
 //! graph. Three modules of the simulation join it:
 //!
-//! - `sim_in` for each inport and each output of a block that is left out.
+//! - `sim_in_f` for each inport and each output of a block that is left out.
 //! - `sch_sim` for each schedule that the scenario drives.
-//! - `sim_out` for each recorded signal. The graphs around a signal of an
+//! - `sim_out_f` for each recorded signal. The graphs around a signal of an
 //!   instance get an outport for it, which gives no line in a netlist.
 //!
 //! A block of these modules has the place of an item in the files of the user,
@@ -30,7 +30,8 @@
 //!
 //! The compiler orders the blocks of the graph before any of them is left out,
 //! and the bench keeps this order: the ones that run have the delays of the
-//! whole graph. A `sim_in` takes the turn of the block whose output it replaces.
+//! whole graph. A `sim_in_f` takes the turn of the block whose output it
+//! replaces.
 
 mod edit;
 mod unknown;
@@ -69,7 +70,10 @@ use crate::reader::SCENARIO;
 const INPUT_OUTPUT: &str = "out";
 /// Module that records its input, with the arguments for the name of the channel
 /// and the value.
-const OUTPUT_MODULE: (&str, &str, &str) = ("sim_out", "name", "value");
+const OUTPUT_MODULE: (&str, &str, &str) = ("sim_out_f", "name", "value");
+/// Module like [`OUTPUT_MODULE`] for a bool. The names of both are unique
+/// together.
+const BOOL_OUTPUT_MODULE: &str = "sim_out_b";
 /// Module that drives a schedule in simulated time, with the argument for the
 /// rate.
 const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
@@ -98,7 +102,7 @@ pub struct Bench<'s> {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// `sim_in` of a test bench.
+/// `sim_in_f` of a test bench.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchInput<'s> {
     pub stimulus: &'s Stimulus,
@@ -109,7 +113,7 @@ pub struct BenchInput<'s> {
     pub schedule: Name,
 }
 
-/// `sim_out` of a test bench.
+/// `sim_out_f` of a test bench.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchOutput<'s> {
     pub signal: &'s SignalReference,
@@ -252,7 +256,7 @@ struct StandIn<'s> {
 enum Feed {
     /// Block of the bench.
     Added(Name),
-    /// `sim_in` of a graph of the user.
+    /// `sim_in_f` of a graph of the user.
     Own(HierarchicalName),
 }
 
@@ -479,7 +483,7 @@ impl<'a, 's> Builder<'a, 's> {
         inputs
     }
 
-    /// Adds a `sim_in` with the first schedule.
+    /// Adds a `sim_in_f` with the first schedule.
     fn stand_in(
         &mut self,
         input: &ScenarioInput<'s>,
@@ -770,7 +774,11 @@ impl<'a, 's> Builder<'a, 's> {
     fn recorded(&self, draft: &Draft<'_>) -> BTreeSet<String> {
         let blocks = draft.blocks.iter();
         let blocks = blocks.filter(|block| !self.is_cut(&block.name));
-        let names = blocks.filter_map(|block| text(block, (OUTPUT_MODULE.0, OUTPUT_MODULE.1)));
+        let modules = [OUTPUT_MODULE.0, BOOL_OUTPUT_MODULE];
+        let names = blocks.flat_map(|block| {
+            let name = |module| text(block, (module, OUTPUT_MODULE.1));
+            modules.into_iter().filter_map(name)
+        });
         names.map(str::to_owned).collect()
     }
 
@@ -899,7 +907,7 @@ impl<'a, 's> Builder<'a, 's> {
         reached
     }
 
-    /// Removes the blocks that are left out, and puts a `sim_in` in the place of
+    /// Removes the blocks that are left out, and puts a `sim_in_f` in the place of
     /// each of their signals. Returns these with their signals.
     fn leave_out(
         &mut self,
@@ -1157,7 +1165,7 @@ fn read<R>(project: &LoadedProject, use_flat: impl FnOnce(&Flat<'_, '_>) -> R) -
     use_flat(&resolution.flat(project, &mut ignored))
 }
 
-/// Returns the names of the blocks of `sim_in` by their signal.
+/// Returns the names of the blocks of `sim_in_f` by their signal.
 fn own_inputs(draft: &Draft<'_>) -> BTreeMap<String, HierarchicalName> {
     let texts = draft.blocks.iter().filter_map(|block| {
         let text = text(block, INPUT_MODULE)?;

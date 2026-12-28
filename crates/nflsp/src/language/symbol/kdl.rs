@@ -481,7 +481,7 @@ impl Names<'_> {
         }
         let mut blocks = document.nodes().iter().filter(|node| {
             node.name().value.as_str() == "block"
-                && text_of(node, "module").as_deref() == Some("sim_in")
+                && text_of(node, "module").as_deref() == Some("sim_in_f")
         });
         let block = blocks.find(|node| {
             let mut lists = node.children().iter();

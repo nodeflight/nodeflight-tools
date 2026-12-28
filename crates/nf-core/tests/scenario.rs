@@ -822,7 +822,7 @@ fn a_graph_with_modules_of_the_simulation_resolves() {
             (
                 system,
                 "block setpoint",
-                "block again module=sim_in {\n    at 0 0\n    arg schedule=loop name=setpoint\n}\nblock setpoint",
+                "block again module=sim_in_f {\n    at 0 0\n    arg schedule=loop name=setpoint\n}\nblock setpoint",
                 &["system.nfgraph:50:23: [name error]: Duplicate signal setpoint"],
             ),
         ],

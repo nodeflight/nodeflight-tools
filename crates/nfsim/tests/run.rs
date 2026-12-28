@@ -54,7 +54,7 @@ const TEXT: &str = "s.nfscen: passed
 duration 0.02 s
 
 firmware and configuration
-  build ID 71f5258e2e984c8e182f4a8da0641e77da590068
+  build ID 70e364697c36f47b8d1989954e7875e782bc683b
 
 schedules
   fast: 1000 Hz, priority 3
@@ -83,7 +83,7 @@ const JSON: &str = r#"{
   "scenario": "s.nfscen",
   "result": "passed",
   "duration": 0.02,
-  "build_id": "71f5258e2e984c8e182f4a8da0641e77da590068",
+  "build_id": "70e364697c36f47b8d1989954e7875e782bc683b",
   "schedules": [
     {
       "name": "fast",
@@ -217,7 +217,7 @@ fn a_run_writes_reports_and_records() {
         assert!(read("out") == read("records"), "{name}");
     }
 
-    // The firmware gets the channels of the sim_in, with a sample at time 0.
+    // The firmware gets the channels of the sim_in_f, with a sample at time 0.
     let mut received = Vec::new();
     for name in bench.names("received") {
         let record = fs::read(bench.path("received").join(name)).expect("record is readable");

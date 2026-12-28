@@ -133,7 +133,7 @@ the quantity of what the output feeds. A module that stands in for a sensor of
 any kind uses it:
 
 ```kdl
-module sim_in {
+module sim_in_f {
     doc "Input of a simulation."
     arg schedule kind=scheduler dir=in { doc "Schedule."; }
     arg name kind=string { doc "Name of the channel."; }
