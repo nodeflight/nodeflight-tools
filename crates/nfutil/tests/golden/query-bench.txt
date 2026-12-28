@@ -391,6 +391,10 @@ $ catalog
 {
   "module": [
     {"name": "add_f", "doc": "Adds two float links on each run of a schedule."},
+    {
+      "name": "clamp_f",
+      "doc": "Limits a float link to the interval between two other links, on each run of a schedule."
+    },
     {"name": "div_f", "doc": "Divides one float link by another on each run of a schedule."},
     {
       "name": "fport",
@@ -407,6 +411,14 @@ $ catalog
     {
       "name": "map_f",
       "doc": "Maps a float link linearly from an input interval to an output interval and clips it to the output interval, on each run of a schedule."
+    },
+    {
+      "name": "max_f",
+      "doc": "Gives the larger of two float links on each run of a schedule."
+    },
+    {
+      "name": "min_f",
+      "doc": "Gives the smaller of two float links on each run of a schedule."
     },
     {
       "name": "motion_mpu6500",

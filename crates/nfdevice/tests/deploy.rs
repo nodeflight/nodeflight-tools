@@ -188,7 +188,7 @@ fn accepts_another_firmware_with_the_same_modules() {
     assert!(output.out.starts_with(&first), "{}", output.out);
     // The firmware still differs from the one of the build.
     let output = device.run(&["info", &project.out()]).expect(1);
-    assert!(output.out.contains("firmware of build: differs, 744a7209"));
+    assert!(output.out.contains("firmware of build: differs, bce90194"));
     assert!(
         output
             .out
@@ -245,7 +245,7 @@ fn refuses_another_firmware_with_descriptions_of_no_known_program() {
     let project = Project::new("deploy_unknown_modules");
     let device = Device::new(&project.root.join("catalog"));
     device.set_program_id([0xab; 20]);
-    let other = "Other firmware 744a7209 in /int/modules/build.id of device";
+    let other = "Other firmware bce90194 in /int/modules/build.id of device";
     refused_without_descriptions(&device, &project, other);
 
     let id = "ab".repeat(20);
