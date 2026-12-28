@@ -189,6 +189,12 @@ pub enum Omission<T> {
 }
 
 impl Module {
+    /// Returns the arguments that are inputs of a block.
+    pub fn links(&self) -> impl Iterator<Item = &Argument> {
+        let arguments = self.arguments.iter();
+        arguments.filter(|argument| matches!(argument.kind, ArgumentKind::Link { .. }))
+    }
+
     /// Returns the headline of the finding about a block of the module, whose name is
     /// `-` in a netlist when it has none; `None` for a module without a warning.
     pub(crate) fn finding(&self, block: &str) -> Option<String> {

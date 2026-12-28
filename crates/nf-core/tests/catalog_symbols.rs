@@ -628,6 +628,50 @@ fn a_block_has_the_symbol_of_its_params() {
     assert_eq!(findings(&files()), [""; 0]);
 }
 
+/// The inputs of the block decide, whatever its arguments are.
+#[test]
+fn a_block_has_the_symbol_of_its_inputs() {
+    let width = |inputs: &str| {
+        let mut files = files();
+        edit(
+            &mut files,
+            "top.nfgraph",
+            "input in from=\"time.t\"; input k param=level;",
+            inputs,
+        );
+        let project = open(&files);
+        let graph = project.top().content();
+        let block = graph.blocks.get("scaled").expect("graph has the block");
+        project
+            .catalog()
+            .symbol_of(block)
+            .map(|symbol| symbol.size().width)
+    };
+    assert_eq!(
+        width("input in from=\"time.t\"; input k param=level;"),
+        Some(80.0)
+    );
+    assert_eq!(width("input in param=level;"), Some(80.0));
+    assert_eq!(
+        width("input in param=level; input k param=level;"),
+        Some(40.0)
+    );
+    assert_eq!(
+        width("input in from=\"time.t\"; input k from=\"time.t\";"),
+        Some(40.0)
+    );
+    assert_eq!(width(""), Some(40.0));
+
+    let project = open(&files());
+    let graph = project.top().content();
+    let symbol = |name| {
+        project
+            .catalog()
+            .symbol_of(graph.blocks.get(name).expect("block"))
+    };
+    assert!(symbol("view").is_none());
+}
+
 #[test]
 fn a_missing_file_is_a_warning_per_name() {
     let mut files = files();

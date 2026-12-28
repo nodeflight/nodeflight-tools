@@ -29,10 +29,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::export::Export;
-use super::module::{ArgumentKind, Module, Modules};
+use super::module::{Module, Modules};
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::format::Format;
-use crate::model::{Orientation, Side};
+use crate::model::{Block, BlockKind, Orientation, Side, Source};
 use crate::netlist::SourceFile;
 use crate::reader::{Location, ParsedFile, SYMBOL_WARNING, diagnostic};
 
@@ -362,10 +362,7 @@ impl Symbol {
     /// Returns the reasons why a module cannot have the symbol, which it names
     /// with `named` for blocks with `links`.
     fn misfits(&self, module: &Module, named: &SymbolName, links: ParamLinks) -> Vec<Diagnostic> {
-        let is_link = |name: &str| {
-            let mut arguments = module.arguments.iter();
-            arguments.any(|a| a.name == name && matches!(a.kind, ArgumentKind::Link { .. }))
-        };
+        let is_link = |name: &str| module.links().any(|argument| argument.name == name);
         let unknown = self.ports().filter(|(name, _)| !is_link(name));
         let mut misfits: Vec<_> = unknown
             .map(|(name, port)| {
@@ -397,6 +394,16 @@ impl ParamLinks {
     /// Returns the case of a block with `count` such arguments.
     pub fn of_count(count: usize) -> Self {
         if count == 1 { Self::One } else { Self::Other }
+    }
+
+    /// Returns the case of a block of `module`. An input that the module does not
+    /// have does not count.
+    pub fn of_block(block: &Block, module: &Module) -> Self {
+        let reads_param = |name: &str| {
+            let input = block.inputs.get(name);
+            input.is_some_and(|input| matches!(input.source, Source::Param(_)))
+        };
+        Self::of_count(module.links().filter(|a| reads_param(&a.name)).count())
     }
 }
 
@@ -552,6 +559,17 @@ impl Export {
         let symbol = self.symbols.get(module, named)?;
         let fits = symbol.misfits(module, named, links).is_empty();
         fits.then_some(symbol)
+    }
+
+    /// Returns the symbol of `block`, by its module and the inputs that read a
+    /// param. `None` for a rectangle, as [`symbol`](Self::symbol), and for an
+    /// instance of a graph.
+    pub fn symbol_of(&self, block: &Block) -> Option<&Symbol> {
+        let BlockKind::Module(name) = &block.kind else {
+            return None;
+        };
+        let module = self.modules.get(&name.value)?;
+        self.symbol(&module.name, ParamLinks::of_block(block, module))
     }
 
     /// Returns the warnings about the symbols of the catalog, sorted.
