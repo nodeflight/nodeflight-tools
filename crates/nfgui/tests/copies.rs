@@ -19,7 +19,7 @@
 mod support;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, Pos2, ViewportCommand, vec2};
+use eframe::egui::{Event, Key, Modifiers, Pos2, ViewportCommand, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use support::{Editor, Place, TOP, changes, common::projects};
 
@@ -326,6 +326,37 @@ fn a_refused_cut_leaves_the_clipboard() {
     editor.select_more(&["a"]);
     assert!(editor.copy().is_some());
     assert!(editor.has("Copied 1 item without 1 port"));
+}
+
+/// The top graph has the source of a schedule, which no other graph can have.
+#[test]
+fn a_block_of_the_top_graph_stays_there() {
+    let (place, mut editor) = open_servo();
+    let before = place.read("system.nfgraph");
+    let source = before
+        .lines()
+        .find(|line| line.starts_with("block ") && line.contains("module=servo"))
+        .and_then(|line| line.split(' ').nth(1))
+        .expect("graph has a servo")
+        .to_owned();
+    editor.select(&source);
+    let text = editor.copy().expect("block is copied");
+    menu(&mut editor, "Create subsystem");
+    editor.press("Create");
+    editor.settle();
+    let reason = format!("[edit error]: Cannot move block {source}, hardware block");
+    assert!(editor.has_part(&reason));
+    editor.press("Cancel");
+
+    editor.apply(r#"[{"op": "add_graph", "name": "mine"}]"#);
+    editor.settle();
+    editor.click("Graph mine");
+    editor.settle();
+    editor.pointer(pos2(600.0, 400.0));
+    editor.paste(&text);
+    assert!(editor.has("[edit error]: Cannot paste blocks, top graph only: hardware block servo"));
+    editor.save();
+    assert!(!place.read("mine.nfgraph").contains("block "));
 }
 
 #[test]

@@ -147,8 +147,8 @@ impl CatalogPanel {
     }
 
     /// Shows the parts whose name or description has every word of the search. The user
-    /// drags one to the graph of `picture`; one with a double click is returned. A graph
-    /// that would make the graph contain itself is dimmed and has the reason.
+    /// drags one to the graph of `picture`; one with a double click is returned. A part
+    /// that the compiler refuses in the graph is dimmed and has the reason.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -249,7 +249,12 @@ fn groups<'a>(picture: &'a Picture, words: &[String]) -> Vec<Group<'a>> {
     for (index, part) in parts.filter(|(_, part)| is_match(part, words)) {
         let path = project.part_path(picture.path(), &part.kind);
         let state = match path.filter(|path| containers.contains(path)) {
-            None => Availability::Available,
+            None => match project.misplaced(picture.path(), &part.kind) {
+                None => Availability::Available,
+                Some(misplaced) => {
+                    Availability::Unavailable(format!("Not available: {}", misplaced.reason()))
+                }
+            },
             Some(path) if path == picture.path() => {
                 Availability::Unavailable("Not available: is the open graph".to_owned())
             }
@@ -345,21 +350,33 @@ fn list(ui: &mut Ui, picture: &Picture, offers: &[Offer<'_>]) -> Option<Addition
 }
 
 fn row(ui: &mut Ui, picture: &Picture, part: &Part<'_>) -> Option<Addition> {
+    let button = described(ui, part).sense(Sense::click_and_drag());
+    act(ui.add(button), picture, part)
+}
+
+/// Returns the line of a part with the begin of its description.
+fn described<'a>(ui: &Ui, part: &Part<'a>) -> Button<'a> {
     let first = part.doc.lines().next().unwrap_or_default();
     let texts = (
         part.name,
         sign(ui, part),
         RichText::new(first).weak().small().atom_shrink(true),
     );
-    let button = Button::new(texts)
+    Button::new(texts)
         .frame_when_inactive(false)
         .wrap_mode(TextWrapMode::Truncate)
-        .sense(Sense::click_and_drag());
-    act(ui.add(button), picture, part)
 }
 
-/// Shows the line of a part that the graph cannot have, with the reason below it.
+/// Shows the line of a part that the graph cannot have. The reason is below the name of a
+/// graph. That of a module is under the pointer, since many modules can have one.
 fn unavailable(ui: &mut Ui, part: &Part<'_>, reason: &str) {
+    if matches!(part.kind, NewBlockKind::Module(_)) {
+        let button = described(ui, part);
+        let response = ui.add_enabled(false, button);
+        refuse(&response, part, reason);
+        response.on_disabled_hover_text(reason);
+        return;
+    }
     let button = Button::new((part.name, sign(ui, part)))
         .frame_when_inactive(false)
         .wrap_mode(TextWrapMode::Truncate);

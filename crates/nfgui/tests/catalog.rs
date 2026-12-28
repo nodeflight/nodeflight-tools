@@ -164,6 +164,51 @@ fn a_block_that_the_graph_cannot_have_is_dimmed_with_the_reason() {
     assert!(!editor.is_enabled("Undo") && !editor.has_part("[access error]"));
 }
 
+/// The top graph can have the module, and a graph below it shows why it cannot.
+#[test]
+fn a_module_of_the_top_graph_is_dimmed_below_it_with_the_reason() {
+    for view in ["List", "Blocks"] {
+        let place = Place::new();
+        // A graph of the project, which can be edited.
+        let library = "library wave path";
+        let list = format!("graph mine \"mine.nfgraph\"\n{library}");
+        place.edit(support::PROJECT, library, &list);
+        let text = "nodeflight-graph version=1\nschedule loop\n";
+        fs::write(place.path("mine.nfgraph"), text).expect("file is writable");
+        let mut editor = open(&place);
+        editor.click(view);
+        assert!(!offers(&editor).iter().any(|(_, is_disabled)| *is_disabled));
+        editor.click("Project");
+        editor.click("Graph mine");
+        editor.settle();
+        editor.click("Catalog");
+        for (module, reason) in [
+            ("servo", "Not available: hardware block, top graph only"),
+            (
+                "sch_decim",
+                "Not available: schedule source, top graph only",
+            ),
+        ] {
+            search(&mut editor, module);
+            let name = format!("Block {module}, {reason}");
+            assert!(!editor.is_enabled(&name) && !editor.has(reason), "{view}");
+            editor.pointer(editor.center(&name));
+            editor.wait(1.0);
+            assert!(editor.has(reason), "{view}");
+            editor.double_click(&name);
+            editor.drag_at(editor.center(&name), pos2(700.0, 480.0));
+            let node = editor.harness.get_by_label(&name);
+            node.focus();
+            node.click_accesskit();
+            editor.key(Modifiers::NONE, Key::Enter);
+            assert!(!editor.is_enabled("Undo") && !editor.has_part("[edit error]"));
+        }
+        search(&mut editor, "mul_f");
+        editor.double_click("Block mul_f");
+        assert!(editor.is_enabled("Undo"));
+    }
+}
+
 #[test]
 fn the_description_of_a_block_is_under_the_pointer() {
     let place = Place::new();

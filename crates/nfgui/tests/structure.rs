@@ -423,7 +423,7 @@ fn the_catalog_dims_the_graphs_that_contain_the_open_one() {
         assert!(!editor.is_enabled("Undo"), "{entry}");
     }
     search(&mut editor, "other");
-    assert!(!editor.has_part("Not available"));
+    assert!(!editor.has_part("the open graph"));
     editor.double_click("Block other");
     assert!(editor.is_enabled("Undo"));
     // `far` can have further instances of `near`.

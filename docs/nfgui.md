@@ -70,7 +70,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | - | - |
 | Button bar | Menu with every action, and buttons for the frequent ones. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
-| Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason: a graph cannot contain itself. Two buttons at the search field choose the [view](#views-of-the-catalog). The panel is a tab behind the panel Project at first |
+| Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason: a graph cannot contain itself. So is what [only the top graph](#parts-for-the-top-graph) can have. Two buttons at the search field choose the [view](#views-of-the-catalog). The panel is a tab behind the panel Project at first |
 | Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
 | Panel Pins | [Pins](#pins) and DMA streams in use, and unused peripherals. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
@@ -106,12 +106,28 @@ The menu has the choice between a light and a dark theme. `System` is the defaul
 On Linux the window system does not report a theme to the editor, and `System` is
 dark there.
 
+### Parts for the top graph
+
+Only the top graph can have [hardware blocks and sources of schedules](formats/nfgraph.md#levels).
+The catalog dims a module or a graph that the compiler refuses in the open graph. It cannot
+be dragged or added:
+
+| Reason after `Not available:` | Condition |
+| - | - |
+| `hardware block, top graph only` | The open graph is below the top graph, and the module has an argument for a peripheral |
+| `schedule source, top graph only` | As above, and the module runs a schedule. A module with both has `hardware block and schedule source` |
+| `hardware block, top graph has instances` | The open graph is the top graph, a library lists its file as well, and a graph of the project has an instance of it. No command changes the file of a library |
+| `contains hardware block <module>, top graph only` | The graph has such a block, at any depth. No graph can take an instance of it, the top graph neither |
+
+A drop, a paste and `Duplicate` are refused for the same reasons, with a message at the
+place. The command [`add_block`](commands.md) adds such a block, and the compiler reports it.
+
 ### Views of the catalog
 
 | Button | View |
 | - | - |
-| `List`, the default | A line per module or graph with its name and the begin of its description. The reason of a dimmed graph is below its name |
-| `Blocks` | Each module or graph as a new block shows it in the graph area, with its symbol or rectangle, its ports and the sign of a dangerous block. The description, or the reason of a dimmed graph, appears under the pointer |
+| `List`, the default | A line per module or graph with its name and the begin of its description. The reason of a dimmed graph is below its name, and that of a dimmed module appears under the pointer |
+| `Blocks` | Each module or graph as a new block shows it in the graph area, with its symbol or rectangle, its ports and the sign of a dangerous block. The description, or the reason of a dimmed module or graph, appears under the pointer |
 
 Search, drag and double click work the same in both. A block in the view `Blocks` has the
 name of the module or graph once: below a symbol, and in a rectangle where the graph area
@@ -297,7 +313,8 @@ text. A later change of the graph does not change the copy.
   items do not have, and each param of the graph with another value than in the copy.
   It stays until it is dismissed.
 - A paste is refused as a whole when the project does not have a module or a graph of
-  it. The message names what is missing.
+  it. The message names what is missing. It is also refused when the graph cannot have one
+  of the blocks, such as a [hardware block](#parts-for-the-top-graph) below the top graph.
 - A cut is refused when an outport reads one of the blocks. The clipboard then keeps
   its text.
 - `Copy` works in read-only graphs too.
@@ -326,7 +343,8 @@ an instance in their place, as the command
 and the instance get. A refused name stays in the dialog with the reason. When the graph
 has changed since the dialog opened, the action is refused. The instance is selected
 afterwards. A [label](#labels) with flags or readers on both sides becomes a port with its
-name, and stays on each side where it has readers.
+name, and stays on each side where it has readers. Hardware blocks and sources of schedules
+stay in the top graph: the dialog names the first one, and moves nothing.
 
 ### Stages
 

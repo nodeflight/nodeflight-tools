@@ -30,8 +30,8 @@ use nf_app::command::{
     ChangedLabel, Command, LabelWire, NewBlockKind, NewLabel, Setting, WireChange,
 };
 use nf_app::{
-    Copying, GraphCopy, Part, PeripheralEdit, Revisions, Selection, SlotChange, Snapshot,
-    UnsetValue,
+    Copying, GraphCopy, Misplaced, Part, PeripheralEdit, Revisions, Selection, SlotChange,
+    Snapshot, UnsetValue,
 };
 use nf_core::Shown;
 use nf_core::compile::WireTarget;
@@ -96,6 +96,8 @@ pub enum Refusal {
     Part(String),
     /// The graph of the part contains the graph that would take it.
     Recursive(String),
+    /// The graph cannot have the module, or a module in the graph of the part.
+    Misplaced(Misplaced),
     /// The action needs something else to be selected.
     Selection(Missing),
     /// The project cannot give or take the copy.
@@ -129,6 +131,11 @@ impl fmt::Display for Refusal {
             Self::Part(name) => write!(f, "[edit error]: Unknown module or graph {name}"),
             Self::Recursive(name) => {
                 write!(f, "[edit error]: Cannot add block, recursive graph {name}")
+            }
+            Self::Misplaced(misplaced) => {
+                let rule = Misplaced::headline(std::slice::from_ref(misplaced));
+                let rule = rule.unwrap_or_default();
+                write!(f, "[edit error]: Cannot add block, {rule}")
             }
             Self::Selection(expected) => {
                 write!(f, "[edit error]: Expected {expected} in selection")
@@ -504,6 +511,9 @@ impl Addition {
         let part = project.part_path(&self.graph, &self.kind);
         if part.is_some_and(|part| project.containers(&self.graph).contains(part)) {
             return Err(Refusal::Recursive(self.name.clone()));
+        }
+        if let Some(misplaced) = project.misplaced(&self.graph, &self.kind) {
+            return Err(Refusal::Misplaced(misplaced));
         }
         let new = project.new_block(&self.graph, self.kind.clone(), origin);
         let (mut block, size) = new.ok_or_else(|| Refusal::Part(self.name.clone()))?;

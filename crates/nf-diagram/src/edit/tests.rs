@@ -592,6 +592,43 @@ fn a_part_that_contains_the_graph_is_refused() {
 }
 
 #[test]
+fn a_module_of_the_top_graph_is_refused_below_it() {
+    let workspace = open(TEXT);
+    let picture = draw(&workspace);
+    let place = |picture: &Picture, name| {
+        let placed = addition(picture, name).place(picture, Point::new(0.0, 0.0), 10.0);
+        placed.map(|_| ()).map_err(|refusal| refusal.to_string())
+    };
+    for (name, block) in [
+        ("send", "hardware block send"),
+        ("clock", "schedule source clock"),
+    ] {
+        let expected = format!("[edit error]: Cannot add block, top graph only: {block}");
+        assert_eq!(place(&picture, name), Err(expected));
+    }
+    let top = Picture::new(
+        picture.project(),
+        "top.nfgraph",
+        &nf_layout::Annotations::default(),
+    );
+    let top = top.expect("graph exists");
+    assert_eq!(place(&top, "send"), Ok(()));
+
+    // The file can have such a block already. It leaves the graph, and gets no copy there.
+    let text = format!("{TEXT}block port module=send {{\n    at 0 400\n}}\n");
+    let picture = draw(&open(&text));
+    let items = [block("port"), block("a")];
+    let expected = "[edit error]: Cannot paste blocks, top graph only: hardware block send";
+    let refusal = duplicate(&picture, &items).expect_err("graph is below the top graph");
+    assert_eq!(refusal.to_string(), expected);
+    let (_, copied) = cut(&picture, &items).expect("items are there");
+    let near = Point::new(0.0, 0.0);
+    let refusal = paste(&picture, &copied.text, near).expect_err("graph is below the top graph");
+    assert_eq!(refusal.to_string(), expected);
+    paste(&top, &copied.text, near).expect("top graph can have the block");
+}
+
+#[test]
 fn a_part_belongs_to_the_graph_that_it_was_taken_for() {
     let workspace = open(TEXT);
     let picture = draw(&workspace);
