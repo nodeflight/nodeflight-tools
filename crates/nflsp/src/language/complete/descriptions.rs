@@ -95,6 +95,13 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
     let is_bool = link_type == Some(LinkType::Value(ValueType::Bool));
     // An incomplete node without a type can become a number.
     let is_number = !is_bool && link_type != Some(LinkType::Arming);
+    // A vector has no limits and no `downsample`, so either excludes the other.
+    let is_vector = node.property("size").is_some();
+    let is_limited = ["min", "max", "downsample"]
+        .iter()
+        .any(|key| node.property(key).is_some());
+    let can_have_size =
+        !is_limited && matches!(link_type, None | Some(LinkType::Value(ValueType::Float)));
     let mut properties: Vec<Property> = match (format, parents, name) {
         (Format::Modules, ["module"], "arg") => match node.property("kind") {
             Some("peripheral") => vec![
@@ -126,6 +133,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
                 }
                 if kind == Some("link") {
                     all.push(("downsample", BOOL));
+                    all.push(("size", &[]));
                 }
                 all.push(("optional", BOOL));
                 all
@@ -134,6 +142,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         (Format::Modules, ["module"], "output") => {
             let mut all: Vec<Property> = vec![("type", &LinkType::WORDS)];
             all.extend(NUMBER);
+            all.push(("size", &[]));
             all
         }
         (Format::Modules, ["module"], "symbol") => vec![("when", &["param"])],
@@ -175,6 +184,13 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
     };
     if !is_number {
         properties.retain(|(key, _)| !matches!(*key, "quantity" | "min" | "max"));
+    }
+    if format == Format::Modules {
+        properties.retain(|(key, _)| match *key {
+            "size" => can_have_size,
+            "min" | "max" | "downsample" => !is_vector,
+            _ => true,
+        });
     }
     properties
 }
