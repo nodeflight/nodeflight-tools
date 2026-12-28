@@ -329,6 +329,8 @@ fn edits(editor: &mut Editor) {
     }
     report("Rename", times);
     let mut times = Vec::new();
+    // The list of modules is longer than the panel, and a click below the window has no effect.
+    editor.reveal("Block mul_f");
     for _ in 0..10 {
         let position = editor.center("Block mul_f");
         editor.pointer(position);
