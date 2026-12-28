@@ -31,6 +31,7 @@
 mod block;
 mod function;
 mod interface;
+mod label;
 mod lock;
 mod names;
 mod source;
@@ -53,7 +54,7 @@ use nf_core::model::{
 use nf_core::netlist::{Files, ReadError};
 use nf_kdl::Document;
 
-use crate::command::{Command, Setting, graph_reference};
+use crate::command::{Command, Setting, WireChange, graph_reference};
 use crate::error::{ACCESS, BatchError, EDIT, Error, Evidence, Refusal};
 use crate::policy::{Policy, hidden};
 use crate::revision::{Basis, Revisions};
@@ -105,6 +106,8 @@ enum Reading {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
     Source(WireReference),
+    /// Source of a label, which is no tag.
+    LabelSource(WireReference),
     Param(Name),
 }
 
@@ -174,7 +177,14 @@ fn check_paths(draft: &Draft<'_>) -> Outcome {
 /// do not read what another one of them writes.
 fn independent(commands: &[Command]) -> usize {
     let values = valuations(commands);
-    placements(commands).max(additions(commands)).max(values)
+    let labels = run_of(commands, |command| match command {
+        // Apart from blocks, since a name of both is an error of the project and not
+        // of the file.
+        Command::AddLabel(label) => Some(&label.graph),
+        _ => None,
+    });
+    let drawn = placements(commands).max(additions(commands));
+    drawn.max(values).max(labels)
 }
 
 /// Counts the first commands that add blocks, params and notes to one graph. The
@@ -204,7 +214,12 @@ fn placements(commands: &[Command]) -> usize {
         | Command::ResizeBlock { graph, .. }
         | Command::SetInputSide { graph, .. }
         | Command::SetShown { graph, .. }
+        | Command::ChangeTag { graph, .. }
         | Command::SetVia { graph, .. } => Some(graph),
+        Command::ChangeLabel(label) => {
+            let is_drawing = matches!(label.wire, WireChange::Keep | WireChange::Route(_));
+            (is_drawing && label.doc == Setting::Keep).then_some(&label.graph)
+        }
         Command::ChangeNote {
             graph, text: None, ..
         } => Some(graph),
@@ -643,6 +658,47 @@ impl<'w> Draft<'w> {
             }
             C::RemoveOutport { graph, name } => self.remove_item(graph, S::Outport, name),
             C::RenameOutport { graph, name, to } => self.rename_in(graph, S::Outport, name, to),
+            C::AddLabel(label) => self.add_label(label),
+            C::ChangeLabel(label) => self.change_label(label),
+            C::RenameLabel { graph, name, to } => self.rename_in(graph, S::Label, name, to),
+            C::RemoveLabel { graph, name } => self.remove_label(graph, name),
+            C::AddTag {
+                graph,
+                label,
+                name,
+                at,
+                orient,
+                reader,
+            } => self.add_tag(&label::TagRequest {
+                graph,
+                label,
+                name: name.as_ref(),
+                at: *at,
+                orient: *orient,
+                readers: reader,
+            }),
+            C::ChangeTag {
+                graph,
+                label,
+                name,
+                at,
+                orient,
+            } => self.change_tag(graph, label, name, *at, *orient),
+            C::RemoveTag { graph, label, name } => self.remove_tag(graph, label, name),
+            C::WiresToLabel {
+                graph,
+                from,
+                name,
+                at,
+                reader,
+            } => self.wires_to_label(&label::LabelRequest {
+                graph,
+                from,
+                name,
+                at: *at,
+                readers: reader.as_deref(),
+            }),
+            C::LabelToWires { graph, name } => self.label_to_wires(graph, name),
             C::AddNote {
                 graph,
                 text,
@@ -920,19 +976,7 @@ impl<'w> Draft<'w> {
     /// hidden file, so that neither an error nor the place of a new input
     /// discloses them.
     fn interface(&self, block: &Block) -> Option<Interface<'_>> {
-        let target = self.target(block)?;
-        let file: &str = match &target {
-            Target::Module(module) => &module.location.path,
-            Target::Own(path, _) => path,
-            Target::Library(path, _) => path,
-        };
-        if self.is_hidden(file) {
-            return None;
-        }
-        // Of a module, only an update of the catalog changes the names.
-        if !matches!(target, Target::Module(_)) {
-            self.address(file);
-        }
+        let target = self.visible_target(block)?;
         let shown = match &block.kind {
             BlockKind::Module(module) => module.value.to_string(),
             BlockKind::Graph { reference, .. } => reference.value.to_string(),
@@ -966,6 +1010,25 @@ impl<'w> Draft<'w> {
         })
     }
 
+    /// Returns what a block instantiates, and records that the present command reads
+    /// it; `None` when it is unknown or hidden.
+    fn visible_target(&self, block: &Block) -> Option<Target<'_>> {
+        let target = self.target(block)?;
+        let file: &str = match &target {
+            Target::Module(module) => &module.location.path,
+            Target::Own(path, _) => path,
+            Target::Library(path, _) => path,
+        };
+        if self.is_hidden(file) {
+            return None;
+        }
+        // Of a module, only an update of the catalog changes the names.
+        if !matches!(target, Target::Module(_)) {
+            self.address(file);
+        }
+        Some(target)
+    }
+
     /// Records the source of a wire for the end of the batch.
     fn expect_source(&mut self, graph: &str, from: &WireReference) -> Outcome {
         let path = self.graph_path(graph)?;
@@ -986,8 +1049,16 @@ impl<'w> Draft<'w> {
             let Ok(graph) = self.graph(&path) else {
                 continue;
             };
+            if let Pending::LabelSource(from) = &reference
+                && graph.label_of(from).is_some()
+                && let Some(label) = names::label_from(graph, from)
+            {
+                return Some((index, label::names_a_label(from, label)));
+            }
             let is_missing = match &reference {
-                Pending::Source(from) => names::reads(graph, from) && !self.has_source(graph, from),
+                Pending::Source(from) | Pending::LabelSource(from) => {
+                    names::reads(graph, from) && !self.has_source(graph, from)
+                }
                 Pending::Param(param) => {
                     names::reads_param(graph, param) && graph.params.get(param).is_none()
                 }
@@ -1001,6 +1072,9 @@ impl<'w> Draft<'w> {
 
     /// Returns whether a graph has the source of a wire, as far as is known.
     fn has_source(&self, graph: &Graph, from: &WireReference) -> bool {
+        if graph.label_of(from).is_some() {
+            return true;
+        }
         match from {
             WireReference::Inport(inport) => graph.inports.get(inport).is_some(),
             WireReference::Output { block, output } => graph.blocks.get(block).is_some_and(|b| {
@@ -1026,7 +1100,7 @@ impl<'w> Draft<'w> {
 
 fn unknown_reference(reference: &Pending) -> Refusal {
     Refusal::new(match reference {
-        Pending::Source(from) => format!("Unknown source {from}"),
+        Pending::Source(from) | Pending::LabelSource(from) => format!("Unknown source {from}"),
         Pending::Param(param) => format!("Unknown param {param}"),
     })
 }

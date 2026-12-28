@@ -24,11 +24,13 @@ use super::source::Content;
 use super::{Draft, Outcome, block, tree};
 use crate::command::wire_reference;
 use crate::error::Refusal;
+use crate::labels::names_label;
 
 /// Kind of a named item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
     Block,
+    Label,
     Param,
     Schedule,
     Inport,
@@ -42,6 +44,7 @@ impl Symbol {
     pub fn word(self) -> &'static str {
         match self {
             Self::Block => "block",
+            Self::Label => "label",
             Self::Param => "param",
             Self::Schedule => "schedule",
             Self::Inport => "inport",
@@ -83,6 +86,16 @@ pub enum Role {
 pub fn reads(graph: &Graph, from: &WireReference) -> bool {
     let mut wires = graph.read_references().chain(graph.label_references());
     wires.any(|wire| wire.value == *from)
+}
+
+/// Returns the name of a label that a source feeds.
+pub fn label_from<'g>(graph: &'g Graph, from: &WireReference) -> Option<&'g Name> {
+    let mut labels = graph.labels.iter();
+    let label = labels.find(|label| {
+        let source = label.source.as_ref();
+        source.is_some_and(|source| source.from.value == *from)
+    });
+    label.map(|label| &label.name.value)
 }
 
 /// Refuses the name of a label for a block: a wire could mean either of them.
@@ -147,11 +160,12 @@ impl Walk<'_> {
         }
     }
 
-    /// Visits the property `from` of a wire. `is_instance` tells whether a
+    /// Visits the property `from` of a wire of `graph`. `is_instance` tells whether a
     /// block is an instance of the graph of the item.
     fn wire(
         &mut self,
         node: &mut Node,
+        graph: &Graph,
         is_own: bool,
         is_instance: &dyn Fn(&str) -> bool,
         by: &str,
@@ -166,6 +180,14 @@ impl Walk<'_> {
             (Symbol::Block, Some(WireReference::Output { block, output }))
                 if is_own && *block == *name =>
             {
+                to.map(|to| format!("{to}.{output}"))
+            }
+            (Symbol::Label, Some(from @ WireReference::Output { .. }))
+                if is_own && names_label(graph, name, &from) =>
+            {
+                let WireReference::Output { output, .. } = from else {
+                    return Ok(());
+                };
                 to.map(|to| format!("{to}.{output}"))
             }
             (Symbol::Outport, Some(WireReference::Output { block, output }))
@@ -326,7 +348,7 @@ impl<'w> Draft<'w> {
         }
         let by = format!("{kind} {label}");
         if matches!(kind.as_str(), "outport" | "label") {
-            return walk.wire(node, is_own, &is_instance_of_scope, &by);
+            return walk.wire(node, graph, is_own, &is_instance_of_scope, &by);
         }
         let Some(block) = graph.blocks.get(&label).filter(|_| kind == "block") else {
             return Ok(());
@@ -338,7 +360,7 @@ impl<'w> Draft<'w> {
         for child in node.children_mut() {
             match tree::kind(child).to_owned().as_str() {
                 "input" => {
-                    walk.wire(child, is_own, &is_instance_of_scope, &by)?;
+                    walk.wire(child, graph, is_own, &is_instance_of_scope, &by)?;
                     if symbol == Symbol::Param && is_own {
                         walk.property(child, "param", &by)?;
                     }
@@ -428,6 +450,7 @@ impl<'w> Draft<'w> {
         };
         match item.symbol {
             Symbol::Block => graph.blocks.get(item.name).is_some(),
+            Symbol::Label => graph.labels.get(item.name).is_some(),
             Symbol::Param => graph.params.get(item.name).is_some(),
             Symbol::Schedule => graph.schedules.get(item.name).is_some(),
             Symbol::Inport => graph.inports.get(item.name).is_some(),
@@ -491,6 +514,9 @@ impl<'w> Draft<'w> {
         if symbol == Symbol::Block {
             expect_no_label(self.graph(scope)?, to)?;
         }
+        if symbol == Symbol::Label {
+            super::label::expect_free(self.graph(scope)?, to)?;
+        }
         // A reference to nothing would lead to the item.
         for path in self.own_paths() {
             let (uses, _) = self.uses(&path, renamed, None)?;
@@ -499,7 +525,11 @@ impl<'w> Draft<'w> {
                 return Err(Refusal::from_files(headline, vec![path]));
             }
         }
-        let before = self.function(&|_, text| text.to_owned()).ok();
+        // The netlist has no name of a label.
+        let before = match symbol {
+            Symbol::Label => None,
+            _ => self.function(&|_, text| text.to_owned()).ok(),
+        };
         for path in self.own_paths() {
             let (uses, document) = self.uses(&path, item, Some(to))?;
             if !uses.is_empty() {
@@ -525,21 +555,25 @@ impl<'w> Draft<'w> {
         let mut pending = std::mem::take(&mut self.pending);
         for (_, path, reference) in &mut pending {
             let is_own = path == item.scope;
+            let reference = match reference {
+                Pending::Source(from) | Pending::LabelSource(from) => from,
+                Pending::Param(param) => {
+                    if item.symbol == Symbol::Param && is_own && **param == *item.name {
+                        *param = to.clone();
+                    }
+                    continue;
+                }
+            };
             match (item.symbol, reference) {
-                (Symbol::Block, Pending::Source(WireReference::Output { block, .. }))
+                (Symbol::Block | Symbol::Label, WireReference::Output { block, .. })
                     if is_own && **block == *item.name =>
                 {
                     *block = to.clone();
                 }
-                (Symbol::Inport, Pending::Source(WireReference::Inport(port)))
-                    if is_own && **port == *item.name =>
-                {
+                (Symbol::Inport, WireReference::Inport(port)) if is_own && **port == *item.name => {
                     *port = to.clone();
                 }
-                (Symbol::Param, Pending::Param(param)) if is_own && **param == *item.name => {
-                    *param = to.clone();
-                }
-                (Symbol::Outport, Pending::Source(WireReference::Output { block, output }))
+                (Symbol::Outport, WireReference::Output { block, output })
                     if **output == *item.name =>
                 {
                     let graph = self.graph(path).ok();

@@ -95,8 +95,8 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cause {
     Commands {
-        /// Names that the batch gives to blocks and inports. An item that had one of them
-        /// before is another one.
+        /// Names that the batch gives to blocks, labels and inports. An item that had one
+        /// of them before is another one.
         names: BTreeSet<Name>,
         /// Stages that the batch renames, with the new name, or removes. A stage that
         /// went and came back in the batch is removed.
@@ -134,7 +134,11 @@ impl Cause {
         let names = commands.iter().filter_map(|command| match command {
             Command::AddBlock(block) => Some(&block.name),
             Command::CreateSubsystem { name, .. } | Command::AddInport { name, .. } => Some(name),
-            Command::RenameBlock { to, .. } | Command::RenameInport { to, .. } => Some(to),
+            Command::RenameBlock { to, .. }
+            | Command::RenameInport { to, .. }
+            | Command::RenameLabel { to, .. } => Some(to),
+            Command::AddLabel(label) => Some(&label.name),
+            Command::WiresToLabel { name, .. } => Some(name),
             _ => None,
         });
         Self::Commands {

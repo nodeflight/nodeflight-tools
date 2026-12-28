@@ -22,54 +22,10 @@ use nf_app::command::{Command, Setting};
 use nf_app::{BatchError, Origin};
 use nf_core::catalog::Export;
 use nf_core::model::{BlockKind, Graph, Name, Orientation, Point, Side, Size, Source};
-use support::{Files, Memory, apply, commands, flat, levels, nested, open, projects, text, texts};
-
-/// Applies a command and returns the changed lines per file: `-` removed, `+`
-/// added, each in their order.
-fn lines(workspace: &mut Memory, json: &str) -> Vec<String> {
-    let before = texts(workspace);
-    apply(workspace, Origin::User, json).unwrap_or_else(|error| panic!("{error}\n{json}"));
-    let after = texts(workspace);
-    let mut found = Vec::new();
-    for (path, new) in &after {
-        let old = before.get(path).map_or("", String::as_str);
-        if old == new {
-            continue;
-        }
-        found.push(path.clone());
-        found.extend(difference(old, new));
-    }
-    found
-}
-
-/// Returns the removed and the added lines, by the longest common subsequence.
-fn difference(old: &str, new: &str) -> Vec<String> {
-    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
-    let mut common = vec![vec![0; new.len() + 1]; old.len() + 1];
-    for (i, a) in old.iter().enumerate().rev() {
-        for (j, b) in new.iter().enumerate().rev() {
-            common[i][j] = if a == b {
-                common[i + 1][j + 1] + 1
-            } else {
-                common[i + 1][j].max(common[i][j + 1])
-            };
-        }
-    }
-    let (mut i, mut j) = (0, 0);
-    let (mut removed, mut added) = (Vec::new(), Vec::new());
-    while i < old.len() || j < new.len() {
-        if i < old.len() && j < new.len() && old[i] == new[j] {
-            (i, j) = (i + 1, j + 1);
-        } else if j == new.len() || (i < old.len() && common[i + 1][j] >= common[i][j + 1]) {
-            removed.push(format!("-{}", old[i]));
-            i += 1;
-        } else {
-            added.push(format!("+{}", new[j]));
-            j += 1;
-        }
-    }
-    removed.into_iter().chain(added).collect()
-}
+use support::{
+    Files, Memory, apply, assert_error, assert_lines, commands, flat, levels, lines, nested, open,
+    projects, text, texts,
+};
 
 fn bench() -> Memory {
     open(&projects::project("bench"), "bench.nfproj")
@@ -77,12 +33,6 @@ fn bench() -> Memory {
 
 fn three() -> Memory {
     open(&levels(), flat::NAME)
-}
-
-#[track_caller]
-fn assert_lines(workspace: &mut Memory, json: &str, expected: &[&str]) {
-    let found = lines(workspace, json);
-    assert_eq!(found, expected, "{json}\n{found:#?}");
 }
 
 #[test]
@@ -1254,15 +1204,6 @@ fn wires_can_come_before_their_source() {
     w.apply(Origin::User, "Test", &batch)
         .expect("wire follows the name");
     assert!(text(&w, "top.nfgraph").contains("from=\"early.out\""));
-}
-
-#[track_caller]
-fn assert_error(workspace: &mut Memory, json: &str, expected: &str) {
-    let before = texts(workspace);
-    let error = apply(workspace, Origin::User, json).expect_err(json);
-    assert_eq!(error, expected, "{json}");
-    assert_eq!(texts(workspace), before);
-    assert_eq!(workspace.undo_steps().count(), 0);
 }
 
 #[test]

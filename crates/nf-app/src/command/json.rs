@@ -22,6 +22,7 @@
 use std::fmt;
 
 use nf_core::Shown;
+use nf_core::compile::WireTarget;
 use nf_core::model::{
     ArgumentValue, GraphReference, HierarchicalName, InnerPath, Literal, Name, Orientation, Point,
     QuantityText, Real, Side, Size, WireReference,
@@ -29,7 +30,7 @@ use nf_core::model::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{Constant, NewBinding, NewInput, NewOutput, ParamType};
+use super::{Constant, NewBinding, NewInput, NewOutput, NewTag, ParamType};
 
 /// Type with a JSON form.
 pub trait Json: Sized {
@@ -64,6 +65,7 @@ string! {
     InnerPath, "path", InnerPath::new;
     QuantityText, "quantity", QuantityText::new;
     WireReference, "wire reference", wire_reference;
+    WireTarget, "reader", wire_target;
     GraphReference, "graph reference", graph_reference;
 }
 
@@ -78,6 +80,17 @@ pub fn wire_reference(text: &str) -> Option<WireReference> {
         Some((block, output)) => WireReference::Output {
             block: Name::new(block)?,
             output: Name::new(output)?,
+        },
+    })
+}
+
+/// Reads the name of an outport, or an input as `<block>.<input>`.
+pub fn wire_target(text: &str) -> Option<WireTarget> {
+    Some(match text.split_once('.') {
+        None => WireTarget::Outport(Name::new(text)?),
+        Some((block, input)) => WireTarget::Input {
+            block: Name::new(block)?,
+            input: Name::new(input)?,
         },
     })
 }
@@ -299,7 +312,7 @@ macro_rules! derived {
         })+
     };
 }
-derived!(NewBinding, NewOutput, NewInput);
+derived!(NewBinding, NewOutput, NewInput, NewTag);
 
 fn read<'de, T: Json, D: Deserializer<'de>>(raw: T::Raw) -> Result<T, D::Error> {
     T::from_raw(raw).map_err(serde::de::Error::custom)

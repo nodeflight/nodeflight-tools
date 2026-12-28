@@ -42,7 +42,8 @@ array, such as `{"system.nfgraph": "3b0c4d0a51f2"}`.
 - An AI client gives the revision of each file that its commands address:
   - the graph that `in` names;
   - for a block of a graph, this graph, when the command adds the block, wires
-    or binds one of its ports or params, or reads one of its outputs;
+    or binds one of its ports or params, reads one of its outputs, or puts a label or
+    a tag beside one of its ports;
   - each variables file for a value without `in`, else the one that `in` names,
     and the graphs that the name of the param leads through;
   - the hardware file for a command about a peripheral;
@@ -70,7 +71,7 @@ next one.
 | `in` | Graph: the project path of its file, or its name in the project file. A path wins over an equal name. The top graph has a path only. For a value, a variables file |
 | `name` | Name of the item that the command is about |
 | `at` | Top left corner, `[x, y]` in diagram units |
-| `from` | Source of a wire: `<block>.<output>`, or the name of an inport |
+| `from` | Source of a wire: `<block>.<output>`, the tag `<label>.<tag>` of a [label](#labels), or the name of an inport |
 | `index` | Place among the items of the kind in the file, counted from 0. An added item without `index` is the last one |
 
 - The other field names are the names of the properties and nodes of the
@@ -87,7 +88,7 @@ next one.
 | `op` | Effect |
 | - | - |
 | `add_block` | Adds a block of a `module` or a `graph` |
-| `remove_block` | Removes a block, the wires that start at it, the values of its params, and its name in `include`. A stage without another block goes as well. A [label](formats/nfgraph.md#labels) that reads the block stays without a source. Not for a block that an outport reads |
+| `remove_block` | Removes a block, the wires that start at it, the values of its params, and its name in `include`. A stage without another block goes as well. A [label](formats/nfgraph.md#labels) that reads the block stays without a source. Not for a block that an outport reads, directly or through a label |
 | `move_block` | Sets the place |
 | `resize_block` | Sets the size, `[width, height]`; `null` leaves it to the editor. A block with a [symbol](formats/nfsym.md#in-a-diagram) accepts `null` only |
 | `orient_block` | Sets the orientation: `right`, `left`, `up` or `down` |
@@ -308,6 +309,85 @@ A name in the `show` of an instance is no use:
   `int`; `bool` has none, and neither `min` nor `max`.
 - A schedule with `priority` belongs to the hardware patch, one without is a
   port of a control loop. `change_schedule` cannot turn one into the other.
+
+## Labels
+
+A [label](formats/nfgraph.md#labels) names a source. Inputs and outports read it by its
+tags: `<label>.<tag>` is a valid `from` of every command that wires an input or an
+outport, and stands for the source of the label. Labels and blocks share their names.
+
+| `op` | Effect |
+| - | - |
+| `add_label` | Adds a label with the source `from`, its bends `via`, and its tags `tag`. Without `from`, the label has no source yet |
+| `change_label` | Sets the source, the bends, the place, the direction or the description. `from` as `null` removes the source |
+| `rename_label` | Gives a label the name `to`, also in the wires that read it |
+| `remove_label` | Removes a label, its tags and the wires that read them. Not for a label that an outport reads |
+| `add_tag` | Adds a tag to the label `label`, and wires every input and outport of `reader` to it |
+| `change_tag` | Sets the place or the direction of a tag |
+| `remove_tag` | Removes a tag and the wires that read it. Not for a tag that an outport reads |
+| `wires_to_label` | Replaces the wires from `from` by the new label `name`, with a tag for each reader |
+| `label_to_wires` | Replaces a label by direct wires from its source |
+
+```json
+{"op": "add_label", "in": "system.nfgraph", "name": "filtered", "from": "lp.out", "via": [[900, 90]], "at": [920, 40],
+ "orient": "up", "doc": "Low-pass of the sine.", "tag": {"log": {"at": [1200, 300]}, "view": {"at": [1200, 400], "orient": "left"}}}
+```
+
+```json
+{"op": "change_label", "in": "system.nfgraph", "name": "filtered", "from": "gen.out", "at": [920, 60], "doc": null}
+```
+
+```json
+{"op": "rename_label", "in": "system.nfgraph", "name": "filtered", "to": "sine"}
+```
+
+```json
+{"op": "remove_label", "in": "system.nfgraph", "name": "sine"}
+```
+
+```json
+{"op": "add_tag", "in": "system.nfgraph", "label": "filtered", "reader": ["lp_err.neg"]}
+```
+
+```json
+{"op": "change_tag", "in": "system.nfgraph", "label": "filtered", "name": "log", "at": [1200, 320], "orient": "right"}
+```
+
+```json
+{"op": "remove_tag", "in": "system.nfgraph", "label": "filtered", "name": "log"}
+```
+
+```json
+{"op": "wires_to_label", "in": "system.nfgraph", "from": "lp.out", "name": "filtered", "reader": ["lp_err.neg"]}
+```
+
+```json
+{"op": "label_to_wires", "in": "system.nfgraph", "name": "filtered"}
+```
+
+- `at` of a label is the end of the wire to it, and `at` of a tag the start of the wires
+  from it. `orient` is the direction of the signal flow: `right`, `left`, `up` or `down`.
+- `reader` lists inputs as `<block>.<input>`, and outports by their names, each once.
+- `add_tag` without `name` takes the first free name of `t1`, `t2` and so on. A name that
+  a wire reads although the label has no such tag is not free.
+- `add_tag` without `at` puts the tag beside the port of its first reader, with the
+  direction into it. Without a reader, `at` is required.
+- A wire that `add_tag` replaces loses its bends and keeps its side, as with `connect`.
+- `wires_to_label` replaces the wires of every reader of the source, or of those in
+  `reader`. The label is beside the source unless `at` is given, and each tag beside its
+  reader. The tags are `t1`, `t2` and so on in the order of the blocks in the file, then of
+  the outports. Wires from other labels of the source stay.
+- `wires_to_label` and `label_to_wires` leave the netlist as it is. The wires lose their
+  bends and keep their sides.
+- `change_label` with `from` and without `via` removes the bends, which led to the old
+  source. `via` alone sets the bends of the present source.
+- A label feeds no label: its `from` is no tag.
+- An outport always has a source. No command takes it away, neither directly nor through
+  a label: `remove_block`, `remove_label`, `remove_tag` and `change_label` with `from` as
+  `null` are refused while an outport reads the item. Connect the outport to another
+  source first, in the same batch if wanted.
+- Inputs that read a removed label or tag have no source afterwards. A
+  [query](queries.md#graph) lists the readers of each tag before.
 
 ## Notes and description
 
@@ -550,7 +630,7 @@ batch of one command, the text ends with the headline.
 | `[json error]: <reason> at line <line> column <column>` | The JSON text is no batch |
 | `[edit error]: Missing command in batch` | The batch is empty |
 | `[confirmation error]: Unconfirmed <module> in block <path> of <graph>, confirm in editor` | The batch adds blocks of modules with a warning; see [Confirmation](#confirmation). `<path>` is `<instance>/<block>` for one in an instance. With several, `and <n> more` comes before the comma. No command index |
-| `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `stage`, `module`, `note`, `value` or `variables file` |
+| `[edit error]: Unknown <kind> <name>` | Nothing has the name; `<kind>` is `graph`, `block`, `label`, `param`, `schedule`, `inport`, `outport`, `peripheral`, `stage`, `module`, `note`, `value` or `variables file` |
 | `[conflict error]: Changed file <path>, read it again` | The file has another [revision](#revisions) than the one given. No command index |
 | `[edit error]: Missing revision of <path>` | An AI client; see [Revisions](#revisions) |
 | `[edit error]: Unexpected text of note <note>` | The text is not `expect` |
@@ -566,6 +646,16 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Unexpected param on block <block>` | `bind_param` of a block with a module |
 | `[edit error]: Duplicate <kind> <name>` | The name is taken, for `stage` also in another case; for `file`, a file exists at the path |
 | `[edit error]: Duplicate block <name>, also label` | A [label](formats/nfgraph.md#labels) of the graph has the name |
+| `[edit error]: Duplicate label <name>, also block` | A block of the graph has the name |
+| `[edit error]: Duplicate tag <tag> of label <label>` | The label has a tag of the name |
+| `[edit error]: Unknown tag <tag> of label <label>` | The label has no such tag |
+| `[edit error]: Invalid source <reference> of label <label>, names label` | The source of a label is a tag |
+| `[edit error]: Unexpected via on label <label>, missing source` | `via` without `from` for a label without a source |
+| `[edit error]: Missing place of tag in label <label>` | `add_tag` has neither `at` nor `reader` |
+| `[edit error]: Duplicate reader <reader>` | `reader` lists an input or an outport twice |
+| `[edit error]: Unexpected reader <reader>, not wired to <reference>` | `reader` of `wires_to_label` lists an input or an outport with another source |
+| `[edit error]: Missing wire of <reference>` | `wires_to_label` of a source that nothing reads directly |
+| `[edit error]: Cannot replace label <label> by wires, missing source` | `label_to_wires` of a label without a source |
 | `[edit error]: Duplicate block <name> in blocks`, `Duplicate block <name> in delete` | The command names a block twice |
 | `[edit error]: Missing block in blocks` | `create_subsystem` or `set_block_stage` names none |
 | `[edit error]: Missing block in stage <name>` | The stage would not be the first one and have no block. See [Stages](#stages) |
@@ -583,7 +673,8 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Expected suffix nfgraph, found <path>` | The new graph has another suffix |
 | `[edit error]: Invalid change of <path>, <reason>` | The file would break a rule of its format |
 | `[edit error]: Cannot remove <kind> <name>, used by <item>` | The item is in use, in another file with `in <path>` |
-| `[edit error]: Cannot remove block <name>, read by outport <outport>` | See `remove_block` |
+| `[edit error]: Cannot remove block <name>, read by outport <outport>` | See `remove_block`. With `through label <label>` at the end when the outport reads a tag |
+| `[edit error]: Cannot remove label <label>, read by outport <outport>`, `Cannot remove tag <tag> of label <label>, read by outport <outport>`, `Cannot clear source of label <label>, read by outport <outport>` | See [Labels](#labels) |
 | `[edit error]: Cannot rename <kind> <name>, <to> used by <item>` | A reference that leads nowhere has the new name |
 | `[edit error]: Uncertain use of <kind> <name>, unknown module <module> of block <block>` | The arguments of the block are unknown |
 | `[edit error]: Cannot move block <name>, <reason>` | `hardware block`, `source of schedule` or `unknown module <module>` |

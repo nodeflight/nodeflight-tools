@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_app::Origin;
 use nf_app::command::{Command, from_json, to_json};
 use nf_core::format::{FileKind, Format};
-use nf_core::model::{BlockKind, Graph, SourceFile, canonical};
+use nf_core::model::{BlockKind, Graph, Source, SourceFile, canonical};
 use support::common::Random;
 use support::shape::shape;
 use support::{Files, Memory, open, texts};
@@ -35,9 +35,9 @@ struct Generator<'a> {
 }
 
 /// Number of the kinds of commands.
-const KINDS: usize = 53;
+const KINDS: usize = 64;
 /// Kinds of commands that keep the function.
-const NEUTRAL: [usize; 10] = [3, 5, 6, 8, 9, 25, 28, 29, 40, 41];
+const NEUTRAL: [usize; 14] = [3, 5, 6, 8, 9, 25, 28, 29, 40, 41, 56, 60, 62, 63];
 
 const NAMES: [&str; 6] = ["a", "b", "k", "in", "x_1", "fast"];
 
@@ -161,6 +161,30 @@ impl Generator<'_> {
                 let outputs = module.outputs.iter();
                 wires.extend(outputs.map(|o| format!("{}.{}", block.name.value, o.name)));
             }
+        }
+        let labels = names(&graph.labels);
+        let label = self.pick(&labels).unwrap_or_default();
+        let label = graph.labels.get(&label);
+        let tags = label.map(|label| names(&label.tags)).unwrap_or_default();
+        let (tag, label) = (
+            self.name(&tags),
+            label.map_or_else(|| self.name(&[]), |label| Self::quoted(&label.name.value)),
+        );
+        for label in &graph.labels {
+            let tags = label.tags.iter();
+            wires.extend(tags.map(|tag| format!("{}.{}", label.name.value, tag.name.value)));
+        }
+        let mut readers: Vec<(String, String)> = Vec::new();
+        for block in &graph.blocks {
+            for input in &block.inputs {
+                if let Source::Wire { from, .. } = &input.source {
+                    let reader = format!("{}.{}", block.name.value, input.name.value);
+                    readers.push((reader, from.value.to_string()));
+                }
+            }
+        }
+        for port in &graph.outports {
+            readers.push((port.name.value.to_string(), port.from.value.to_string()));
         }
         let schedules = names(&graph.schedules);
         let (inports, outports) = (names(&graph.inports), names(&graph.outports));
@@ -382,6 +406,51 @@ impl Generator<'_> {
                     "\"op\": \"set_shown\", {into}, \"block\": {block_name}, \"name\": {shown}, \"shown\": {is_shown}"
                 )
             }
+            53 | 54 => {
+                let source = if self.is(80) {
+                    format!(", \"from\": {wire}, \"via\": [{at}]")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "\"op\": \"add_label\", {into}, \"name\": {to}{source}, \"at\": {at}, \"tag\": {{\"a\": {{\"at\": {at}}}}}"
+                )
+            }
+            55 => {
+                let change = match index {
+                    0 => format!("\"from\": {wire}"),
+                    1 => "\"from\": null".to_owned(),
+                    2 => "\"doc\": \"New\"".to_owned(),
+                    _ => format!("\"at\": {at}, \"via\": [{at}]"),
+                };
+                format!("\"op\": \"change_label\", {into}, \"name\": {label}, {change}")
+            }
+            56 => format!("\"op\": \"rename_label\", {into}, \"name\": {label}, \"to\": {to}"),
+            57 => format!("\"op\": \"remove_label\", {into}, \"name\": {label}"),
+            58 | 59 => {
+                let (reader, _) = self.pick(&readers)?;
+                format!(
+                    "\"op\": \"add_tag\", {into}, \"label\": {label}, \"reader\": [{}]",
+                    Self::quoted(&reader)
+                )
+            }
+            60 => format!(
+                "\"op\": \"change_tag\", {into}, \"label\": {label}, \"name\": {tag}, \"at\": {at}, \"orient\": \"left\""
+            ),
+            61 => format!("\"op\": \"remove_tag\", {into}, \"label\": {label}, \"name\": {tag}"),
+            62 => {
+                let (reader, from) = self.pick(&readers)?;
+                let reader = if self.is(50) {
+                    format!(", \"reader\": [{}]", Self::quoted(&reader))
+                } else {
+                    String::new()
+                };
+                let from = Self::quoted(&from);
+                format!(
+                    "\"op\": \"wires_to_label\", {into}, \"from\": {from}, \"name\": {to}{reader}"
+                )
+            }
+            63 => format!("\"op\": \"label_to_wires\", {into}, \"name\": {label}"),
             _ => {
                 let mut chosen: BTreeSet<String> = BTreeSet::new();
                 for _ in 0..=self.random.next(4) {
@@ -436,6 +505,10 @@ fn keeps_function(command: &Command) -> bool {
             | Command::RenameParam { .. }
             | Command::RenameInport { .. }
             | Command::RenameOutport { .. }
+            | Command::RenameLabel { .. }
+            | Command::ChangeTag { .. }
+            | Command::WiresToLabel { .. }
+            | Command::LabelToWires { .. }
             | Command::MoveBlock { .. }
             | Command::ResizeBlock { .. }
             | Command::OrientBlock { .. }
@@ -586,13 +659,16 @@ fn neutral_commands_keep_the_netlist() {
         }
     }
     assert!(
-        applied.len() == 8 && applied.values().all(|count| *count > 5),
+        applied.len() == 12 && applied.values().all(|count| *count > 5),
         "{applied:#?}"
     );
     let reasons = [
         "Unknown ",
         "Duplicate ",
         "hardware block",
+        "names label",
+        "missing source",
+        "size fixed by symbol",
         "source of schedule",
         "blocks of several stages",
         "Invalid hierarchical name",

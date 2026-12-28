@@ -1,0 +1,568 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Commands about labels and their tags.
+
+mod support;
+
+use std::collections::BTreeSet;
+
+use nf_app::Origin;
+use nf_core::model::{Graph, WireReference};
+use support::{
+    Files, Memory, apply, assert_error, assert_lines, commands, flat, nested, open, projects, text,
+    texts,
+};
+
+const SYSTEM: &str = "system.nfgraph";
+
+fn bench() -> Memory {
+    open(&projects::project("bench"), "bench.nfproj")
+}
+
+/// Applies a command with the graph `system.nfgraph`, checks the changed lines, and
+/// takes the command back and applies it again.
+#[track_caller]
+fn assert_step(workspace: &mut Memory, fields: &str, expected: &[&str]) {
+    let before = texts(workspace);
+    let steps = workspace.undo_steps().count();
+    let expected: Vec<&str> = [SYSTEM]
+        .into_iter()
+        .chain(expected.iter().copied())
+        .collect();
+    assert_lines(
+        workspace,
+        &format!(r#"{{"in": "{SYSTEM}", {fields}}}"#),
+        &expected,
+    );
+    let after = texts(workspace);
+    assert_eq!(workspace.undo_steps().count(), steps + 1);
+    workspace.undo(Origin::User).expect("step is there");
+    assert_eq!(texts(workspace), before);
+    workspace.redo(Origin::User).expect("step is there");
+    assert_eq!(texts(workspace), after);
+}
+
+#[test]
+fn each_command_is_one_step_with_exact_lines() {
+    let mut w = bench();
+    assert_step(
+        &mut w,
+        r#""op": "add_label", "name": "filtered", "from": "lp.out", "via": [[900, 90]], "at": [920, 40],
+           "orient": "up", "doc": "Low-pass.",
+           "tag": {"view": {"at": [1200, 400], "orient": "left"}, "log": {"at": [1200, 300]}}"#,
+        &[
+            "+label filtered from=\"lp.out\" {",
+            "+    at 920 40 orient=up",
+            "+    doc \"Low-pass.\"",
+            "+    via 900 90",
+            "+    tag log {",
+            "+        at 1200 300",
+            "+    }",
+            "+    tag view {",
+            "+        at 1200 400 orient=left",
+            "+    }",
+            "+}",
+            "+",
+        ],
+    );
+    // Beside the first reader. The bends led to the old source.
+    assert_step(
+        &mut w,
+        r#""op": "add_tag", "label": "filtered", "reader": ["lp_err.neg", "filt.in"]"#,
+        &[
+            "-    input in from=\"lp.out\"",
+            "-    input neg from=\"lp.out\" {",
+            "-        via 1200 87",
+            "-        via 1200 150",
+            "-        via 680 150",
+            "-        via 680 93",
+            "-    }",
+            "+    tag t1 {",
+            "+        at 700 93",
+            "+    }",
+            "+    input in from=\"filtered.t1\"",
+            "+    input neg from=\"filtered.t1\"",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "change_tag", "label": "filtered", "name": "log", "at": [1, 2], "orient": "up""#,
+        &["-        at 1200 300", "+        at 1 2 orient=up"],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "change_label", "name": "filtered", "from": "gen.out", "orient": "right", "doc": null"#,
+        &[
+            "-label filtered from=\"lp.out\" {",
+            "-    at 920 40 orient=up",
+            "-    doc \"Low-pass.\"",
+            "-    via 900 90",
+            "+label filtered from=\"gen.out\" {",
+            "+    at 920 40",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "change_label", "name": "filtered", "via": [[1, 2], [3, 4]], "doc": "Both.""#,
+        &["+    doc \"Both.\"", "+    via 1 2", "+    via 3 4"],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "rename_label", "name": "filtered", "to": "both""#,
+        &[
+            "-label filtered from=\"gen.out\" {",
+            "-    input in from=\"filtered.t1\"",
+            "-    input neg from=\"filtered.t1\"",
+            "+label both from=\"gen.out\" {",
+            "+    input in from=\"both.t1\"",
+            "+    input neg from=\"both.t1\"",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "remove_tag", "label": "both", "name": "t1""#,
+        &[
+            "-    tag t1 {",
+            "-        at 700 93",
+            "-    }",
+            "-    input in from=\"both.t1\"",
+            "-    input neg from=\"both.t1\"",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "connect", "block": "filt", "input": "in", "from": "both.view", "via": [[5, 6]]"#,
+        &[
+            "+    input in from=\"both.view\" {",
+            "+        via 5 6",
+            "+    }",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "change_label", "name": "both", "from": null"#,
+        &[
+            "-label both from=\"gen.out\" {",
+            "-    via 1 2",
+            "-    via 3 4",
+            "+label both {",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "remove_label", "name": "both""#,
+        &[
+            "-label both {",
+            "-    at 920 40",
+            "-    doc \"Both.\"",
+            "-    tag log {",
+            "-        at 1 2 orient=up",
+            "-    }",
+            "-    tag view {",
+            "-        at 1200 400 orient=left",
+            "-    }",
+            "-}",
+            "-",
+            "-    input in from=\"both.view\" {",
+            "-        via 5 6",
+            "-    }",
+        ],
+    );
+}
+
+#[test]
+fn wires_turn_into_a_label_and_back() {
+    let mut w = bench();
+    assert_step(
+        &mut w,
+        r#""op": "wires_to_label", "from": "gen.out", "name": "sine_gen""#,
+        &[
+            "-    input pos from=\"gen.out\"",
+            "-    input in from=\"gen.out\"",
+            "+label sine_gen from=\"gen.out\" {",
+            "+    at 580 80",
+            "+    tag t1 {",
+            "+        at 700 80",
+            "+    }",
+            "+    tag t2 {",
+            "+        at 700 220",
+            "+    }",
+            "+}",
+            "+",
+            "+    input pos from=\"sine_gen.t1\"",
+            "+    input in from=\"sine_gen.t2\"",
+        ],
+    );
+    assert_step(
+        &mut w,
+        r#""op": "label_to_wires", "name": "sine_gen""#,
+        &[
+            "-label sine_gen from=\"gen.out\" {",
+            "-    at 580 80",
+            "-    tag t1 {",
+            "-        at 700 80",
+            "-    }",
+            "-    tag t2 {",
+            "-        at 700 220",
+            "-    }",
+            "-}",
+            "-",
+            "-    input pos from=\"sine_gen.t1\"",
+            "-    input in from=\"sine_gen.t2\"",
+            "+    input pos from=\"gen.out\"",
+            "+    input in from=\"gen.out\"",
+        ],
+    );
+    // One wire of two.
+    assert_step(
+        &mut w,
+        r#""op": "wires_to_label", "from": "gen.out", "name": "one", "at": [600, 10], "reader": ["sine.in"]"#,
+        &[
+            "-    input in from=\"gen.out\"",
+            "+label one from=\"gen.out\" {",
+            "+    at 600 10",
+            "+    tag t1 {",
+            "+        at 700 220",
+            "+    }",
+            "+}",
+            "+",
+            "+    input in from=\"one.t1\"",
+        ],
+    );
+}
+
+const PART: &str = "schedule run
+inport u { at 0 0; }
+outport y from=\"out.t\" { at 400 0; }
+outport z from=\"s.out\" { at 400 100; }
+label out from=\"s.out\" { at 0 0; tag t { at 0 0; }; tag spare { at 0 0; }; }
+label open { at 0 0; tag t { at 0 0; }; }
+block s module=sum { at 100 0 orient=left; arg s=run; input a from=\"u\" side=top; }
+block w module=sum { at 200 0; arg s=run; input a from=\"open.t\"; input b from=\"out.gone\"; }
+";
+
+/// Project whose graph `part` has a label that an outport reads, and one without a
+/// source.
+fn part() -> Memory {
+    let top = "block part graph=part { at 0 0; arg run=fast; }\n";
+    open(&nested::project(top, &[("part", PART)]), flat::NAME)
+}
+
+#[test]
+fn no_command_takes_the_source_from_an_outport() {
+    let g = r#""in": "part""#;
+    for (fields, expected) in [
+        (
+            r#""op": "remove_block", "name": "s""#,
+            "Cannot remove block s, read by outport y through label out",
+        ),
+        (
+            r#""op": "remove_label", "name": "out""#,
+            "Cannot remove label out, read by outport y",
+        ),
+        (
+            r#""op": "remove_tag", "label": "out", "name": "t""#,
+            "Cannot remove tag t of label out, read by outport y",
+        ),
+        (
+            r#""op": "change_label", "name": "out", "from": null"#,
+            "Cannot clear source of label out, read by outport y",
+        ),
+    ] {
+        let mut w = part();
+        let json = format!("{{{g}, {fields}}}");
+        assert_error(&mut w, &json, &format!("[edit error]: {expected}"));
+        // The outports get another source first.
+        let batch = format!(
+            r#"[{{"op": "change_outport", {g}, "name": "y", "from": "u"}},
+                {{"op": "change_outport", {g}, "name": "z", "from": "u"}}, {json}]"#
+        );
+        w.apply(Origin::User, "Test", &commands(&batch))
+            .unwrap_or_else(|error| panic!("{error}: {json}"));
+    }
+}
+
+#[test]
+fn readers_can_be_outports_and_inputs_with_a_param() {
+    let mut w = part();
+    let part = "part.nfgraph";
+    assert_lines(
+        &mut w,
+        r#"{"op": "add_tag", "in": "part", "label": "out", "name": "all", "orient": "up", "reader": ["z", "w.c"]}"#,
+        &[
+            part,
+            "-outport z from=\"s.out\" { at 400 100; }",
+            "-label out from=\"s.out\" { at 0 0; tag t { at 0 0; }; tag spare { at 0 0; }; }",
+            "-block w module=sum { at 200 0; arg s=run; input a from=\"open.t\"; input b from=\"out.gone\"; }",
+            "+outport z from=\"out.all\" { at 400 100; }",
+            "+label out from=\"s.out\" { at 0 0; tag t { at 0 0; }; tag spare { at 0 0; };",
+            "+    tag all {",
+            "+        at 380 110 orient=up",
+            "+    }",
+            "+ }",
+            "+block w module=sum { at 200 0; arg s=run; input a from=\"open.t\"; input b from=\"out.gone\";",
+            "+    input c from=\"out.all\"",
+            "+ }",
+        ],
+    );
+    // The input `a` is at the top of its block.
+    assert_lines(
+        &mut w,
+        r#"{"op": "wires_to_label", "in": "part", "from": "u", "name": "input"}"#,
+        &[
+            part,
+            "-block s module=sum { at 100 0 orient=left; arg s=run; input a from=\"u\" side=top; }",
+            "+label input from=\"u\" {",
+            "+    at 50 10",
+            "+    tag t1 {",
+            "+        at 160 -20 orient=down",
+            "+    }",
+            "+}",
+            "+block s module=sum { at 100 0 orient=left; arg s=run; input a from=\"input.t1\" side=top; }",
+        ],
+    );
+}
+
+#[test]
+fn errors_name_the_label() {
+    for (fields, expected) in [
+        (
+            r#""op": "add_label", "name": "out", "at": [0, 0]"#,
+            "Duplicate label out",
+        ),
+        (
+            r#""op": "add_label", "name": "s", "at": [0, 0]"#,
+            "Duplicate label s, also block",
+        ),
+        (
+            r#""op": "add_label", "name": "x", "from": "s.none", "at": [0, 0]"#,
+            "Unknown source s.none",
+        ),
+        (
+            r#""op": "add_label", "name": "x", "from": "out.t", "at": [0, 0]"#,
+            "Invalid source out.t of label x, names label",
+        ),
+        (
+            r#""op": "change_label", "name": "open", "from": "out.t""#,
+            "Invalid source out.t of label open, names label",
+        ),
+        (
+            r#""op": "change_label", "name": "s", "at": [0, 0]"#,
+            "Unknown label s",
+        ),
+        (
+            r#""op": "change_label", "name": "open", "via": []"#,
+            "Unexpected via on label open, missing source",
+        ),
+        (
+            r#""op": "rename_label", "name": "x", "to": "z""#,
+            "Unknown label x",
+        ),
+        (
+            r#""op": "rename_label", "name": "out", "to": "open""#,
+            "Duplicate label open",
+        ),
+        (
+            r#""op": "rename_label", "name": "out", "to": "s""#,
+            "Duplicate label s, also block",
+        ),
+        (r#""op": "remove_label", "name": "s""#, "Unknown label s"),
+        (r#""op": "add_tag", "label": "x""#, "Unknown label x"),
+        (
+            r#""op": "add_tag", "label": "out", "name": "t", "at": [0, 0]"#,
+            "Duplicate tag t of label out",
+        ),
+        (
+            r#""op": "add_tag", "label": "out""#,
+            "Missing place of tag in label out",
+        ),
+        (
+            r#""op": "add_tag", "label": "out", "reader": ["w.a", "z", "w.a"]"#,
+            "Duplicate reader w.a",
+        ),
+        (
+            r#""op": "add_tag", "label": "out", "reader": ["x.a"]"#,
+            "Unknown block x",
+        ),
+        (
+            r#""op": "add_tag", "label": "out", "reader": ["x"]"#,
+            "Unknown outport x",
+        ),
+        (
+            r#""op": "add_tag", "label": "out", "reader": ["w.x"]"#,
+            "Unknown input x of sum",
+        ),
+        (
+            r#""op": "change_tag", "label": "out", "name": "gone", "at": [0, 0]"#,
+            "Unknown tag gone of label out",
+        ),
+        (
+            r#""op": "remove_tag", "label": "s", "name": "t""#,
+            "Unknown label s",
+        ),
+        (
+            r#""op": "connect", "block": "w", "input": "a", "from": "out.none""#,
+            "Unknown source out.none",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "u", "name": "w""#,
+            "Duplicate label w, also block",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "out.t", "name": "x""#,
+            "Invalid source out.t of label x, names label",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "s.no", "name": "x""#,
+            "Unknown source s.no",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "w.out", "name": "x""#,
+            "Missing wire of w.out",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "u", "name": "x", "reader": []"#,
+            "Missing wire of u",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "u", "name": "x", "reader": ["s.a", "s.a"]"#,
+            "Duplicate reader s.a",
+        ),
+        // It reads the source by a label.
+        (
+            r#""op": "wires_to_label", "from": "s.out", "name": "x", "reader": ["y"]"#,
+            "Unexpected reader y, not wired to s.out",
+        ),
+        (
+            r#""op": "label_to_wires", "name": "open""#,
+            "Cannot replace label open by wires, missing source",
+        ),
+    ] {
+        let json = format!(r#"{{"in": "part", {fields}}}"#);
+        assert_error(&mut part(), &json, &format!("[edit error]: {expected}"));
+    }
+}
+
+#[test]
+fn a_batch_can_use_a_label_before_and_after_its_other_changes() {
+    let mut w = bench();
+    let g = r#""in": "system.nfgraph""#;
+    let batch = format!(
+        r#"[{{"op": "connect", {g}, "block": "filt", "input": "in", "from": "new.t"}},
+            {{"op": "add_label", {g}, "name": "new", "from": "half.out", "at": [0, 0], "tag": {{"t": {{"at": [0, 0]}}}}}},
+            {{"op": "add_block", {g}, "name": "half", "module": "mul_f", "at": [0, 0], "arg": {{"schedule": "fast"}}}},
+            {{"op": "rename_label", {g}, "name": "new", "to": "newer"}},
+            {{"op": "rename_block", {g}, "name": "half", "to": "whole"}}]"#
+    );
+    w.apply(Origin::User, "Test", &commands(&batch))
+        .expect("references are complete at the end");
+    let system = text(&w, SYSTEM);
+    assert!(
+        system.contains("label newer from=\"whole.out\""),
+        "{system}"
+    );
+    assert!(system.contains("input in from=\"newer.t\""), "{system}");
+
+    // A name of both is an error of a single command, so also of two in one batch.
+    let add = r#"{"op": "add_label", "in": "system.nfgraph", "name": "x", "at": [0, 0]}"#;
+    let block = r#"{"op": "add_block", "in": "system.nfgraph", "name": "x", "module": "mul_f", "at": [0, 0]}"#;
+    for (batch, expected) in [
+        (
+            format!("[{add}, {block}]"),
+            "Duplicate block x, also label, command 1",
+        ),
+        (
+            format!("[{block}, {add}]"),
+            "Duplicate label x, also block, command 1",
+        ),
+        (format!("[{add}, {add}]"), "Duplicate label x, command 1"),
+    ] {
+        let error = w.apply(Origin::User, "Test", &commands(&batch));
+        let error = error.expect_err("name is taken").to_string();
+        assert_eq!(error, format!("[edit error]: {expected}"));
+    }
+}
+
+/// Returns the compiled files without the manifest, which has the digests of the inputs.
+fn output(workspace: &Memory) -> Vec<(String, Vec<u8>)> {
+    let compiled = workspace.compile().expect("project compiles");
+    let files = compiled.files.into_iter();
+    let files = files.filter(|file| file.name != nf_core::compile::MANIFEST_FILE);
+    files.map(|file| (file.name, file.bytes)).collect()
+}
+
+fn direct_sources(graph: &Graph) -> BTreeSet<WireReference> {
+    let read = graph.read_references().map(|from| &from.value);
+    read.filter(|from| graph.label_of(from).is_none())
+        .cloned()
+        .collect()
+}
+
+/// Replaces every wire of a project by labels and back, and compares the netlist after
+/// each command. Returns the number of the commands.
+fn there_and_back(name: &str, files: &Files) -> usize {
+    let mut w = open(files, name);
+    let expected = output(&w);
+    let project = w.loaded().expect("project loads");
+    let own = project.graphs().map(|(_, file)| file.path().to_owned());
+    let paths: Vec<String> = own.chain([project.top().path().to_owned()]).collect();
+    let mut count = 0;
+    for path in paths {
+        let sources = {
+            let snapshot = w.snapshot().expect("project loads");
+            direct_sources(snapshot.graph(&path).expect("graph exists").1)
+        };
+        for from in sources {
+            let name = format!("new_{count}");
+            let json = format!(
+                r#"{{"op": "wires_to_label", "in": "{path}", "from": "{from}", "name": "{name}"}}"#
+            );
+            apply(&mut w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+            assert_eq!(output(&w), expected, "{json}");
+            count += 1;
+        }
+        let snapshot = w.snapshot().expect("project loads");
+        let (_, graph) = snapshot.graph(&path).expect("graph exists");
+        assert_eq!(direct_sources(graph), BTreeSet::new());
+        for label in &graph.labels {
+            let name = &label.name.value;
+            let json = format!(r#"{{"op": "label_to_wires", "in": "{path}", "name": "{name}"}}"#);
+            apply(&mut w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+            assert_eq!(output(&w), expected, "{json}");
+            count += 1;
+        }
+        let snapshot = w.snapshot().expect("project loads");
+        assert!(
+            snapshot
+                .graph(&path)
+                .expect("graph exists")
+                .1
+                .labels
+                .is_empty()
+        );
+    }
+    count
+}
+
+#[test]
+fn labels_in_place_of_wires_keep_the_netlist() {
+    let all = support::all().into_iter().chain(support::labelled());
+    let counts: Vec<usize> = all
+        .map(|(name, files)| there_and_back(name, &files))
+        .collect();
+    assert!(counts.iter().sum::<usize>() > 60, "{counts:?}");
+}

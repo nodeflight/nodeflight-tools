@@ -42,6 +42,8 @@ pub const GRAPH: &[&str] = &[
 pub const ITEM: &[&str] = &[
     "at", "size", "doc", "arg", "show", "param", "input", "output",
 ];
+/// Nodes of a label in canonical order.
+pub const LABEL: &[&str] = &["at", "doc", "via", "tag"];
 pub const PROJECT: &[&str] = &[
     "nodeflight-project",
     "name",
@@ -342,16 +344,18 @@ pub fn set_shown(block: &mut Node, names: &[String]) -> Change {
     Ok(())
 }
 
-/// Replaces the bends of a wire.
-pub fn set_via(input: &mut Node, via: &[Point]) -> Change {
-    if input.children().is_empty() && via.is_empty() {
+/// Replaces the bends of the wire to an input, a label or an outport.
+pub fn set_via(reader: &mut Node, via: &[Point]) -> Change {
+    if reader.children().is_empty() && via.is_empty() {
         return Ok(());
     }
-    let children = input.children_mut();
+    let children = reader.children_mut();
     children.retain(|node| kind(node) != "via");
     for point in via {
-        children.push(pair("via", point.x, point.y)?);
+        let node = pair("via", point.x, point.y)?;
+        // An input has no other children.
+        insert(children, LABEL, node, Slot::Last)?;
     }
-    input.remove_empty_block();
+    reader.remove_empty_block();
     Ok(())
 }

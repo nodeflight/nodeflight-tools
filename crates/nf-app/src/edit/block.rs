@@ -26,6 +26,7 @@ use nf_core::model::{
 };
 use nf_kdl::Node;
 
+use super::label::disconnect_readers;
 use super::names::{Symbol, expect_no_label};
 use super::tree::{self, Slot};
 use super::{Draft, Interface, Outcome, Pending, Target};
@@ -359,9 +360,12 @@ impl Draft<'_> {
             WireReference::Inport(_) => false,
         };
         let mut outports = content.outports.iter();
-        if let Some(port) = outports.find(|port| is_read(&port.from.value)) {
+        if let Some(port) = outports.find(|port| is_read(content.direct(&port.from.value))) {
+            let label = content.label_of(&port.from.value);
+            let label = label.map(|label| format!(" through label {}", label.name.value));
+            let label = label.unwrap_or_default();
             let port = &port.name.value;
-            let headline = format!("Cannot remove block {name}, read by outport {port}");
+            let headline = format!("Cannot remove block {name}, read by outport {port}{label}");
             return Err(Refusal::new(headline));
         }
         self.remove_values(&path, Symbol::Block, name)?;
@@ -373,24 +377,13 @@ impl Draft<'_> {
             nodes.retain(|node| {
                 tree::kind(node) != "block" || tree::label(node).as_deref() != Some(name)
             });
-            let is_fed = |node: &Node| {
-                let from = tree::text(node, "from");
-                let from = from.and_then(|from| wire_reference(&from));
-                from.is_some_and(|from| is_read(&from))
-            };
-            for node in nodes.iter_mut() {
-                match tree::kind(node) {
-                    "block" if !node.children().is_empty() => {
-                        let children = node.children_mut();
-                        children.retain(|child| tree::kind(child) != "input" || !is_fed(child));
-                    }
-                    // The label stays with its readers, and gets its new source from
-                    // the user.
-                    "label" if is_fed(node) => {
-                        node.remove_prop("from");
-                        tree::set_via(node, &[])?;
-                    }
-                    _ => {}
+            disconnect_readers(nodes, &is_read);
+            // A label stays with its readers, and gets its new source from the user.
+            for node in nodes.iter_mut().filter(|node| tree::kind(node) == "label") {
+                let from = tree::text(node, "from").and_then(|from| wire_reference(&from));
+                if from.is_some_and(|from| is_read(&from)) {
+                    node.remove_prop("from");
+                    tree::set_via(node, &[])?;
                 }
             }
             Ok(())

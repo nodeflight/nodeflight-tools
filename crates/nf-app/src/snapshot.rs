@@ -22,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 
 use nf_core::catalog::symbol::ParamLinks;
 use nf_core::catalog::{Direction, Units};
-use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
+use nf_core::compile::{Allocation, Computed, WireTarget, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, LoadedProject,
@@ -34,6 +34,7 @@ use crate::command::{Command, NewBlock, NewBlockKind};
 use crate::contents::{self, Content, Contents};
 use crate::copy::free_name;
 use crate::edit;
+use crate::labels;
 use crate::revision::{Revision, Revisions};
 use crate::shown::{self, Given, Project, Scope};
 
@@ -488,6 +489,26 @@ impl Snapshot {
             kind,
         };
         Some((block, interface.default_size()))
+    }
+
+    /// Returns a name for a new label of the graph at `path` that no block and no label
+    /// has: `base`, or `base` with a number.
+    pub fn free_label(&self, path: &str, base: &str) -> Option<Name> {
+        let (_, graph) = self.graph(path)?;
+        let taken = self.taken_names(path, graph);
+        free_name(base, "label", |name| !taken.contains(name))
+    }
+
+    /// Returns the readers of each tag of a label that has one, in the order of the
+    /// tags. A removal of the tag or of the label leaves these inputs without a source.
+    pub fn label_readers(&self, path: &str, label: &str) -> Vec<(&Name, Vec<WireTarget>)> {
+        let Some((_, graph)) = self.graph(path) else {
+            return Vec::new();
+        };
+        let label = graph.labels.get(label).into_iter();
+        label
+            .flat_map(|label| labels::tag_readers(graph, label))
+            .collect()
     }
 
     /// Returns the names that a new block of the graph at `path` cannot have, those of

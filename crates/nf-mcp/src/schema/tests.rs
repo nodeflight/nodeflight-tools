@@ -169,6 +169,18 @@ fn samples(kind: Kind) -> (Vec<Value>, Vec<Value>) {
                 json!({"a": {"from": "b", "x": 1}}),
             ],
         ),
+        Kind::Tags => (
+            vec![
+                json!({"a": {"at": [1, 2]}}),
+                json!({"a": {"at": [1, 2], "orient": "up"}, "b": {"at": [3, 4]}}),
+            ],
+            vec![
+                json!({"a": {}}),
+                json!({"a": [1, 2]}),
+                json!({"a": {"at": [1, 2], "orient": null}}),
+                json!({"a": {"at": [1, 2], "x": 1}}),
+            ],
+        ),
         Kind::Flag => (
             vec![json!(true), json!(false)],
             vec![json!(1), json!("true")],
@@ -278,6 +290,19 @@ fn schema_and_parser_accept_the_same_commands() {
                     both.insert(name.to_owned(), samples(kind).0.swap_remove(0));
                 }
                 assert_agree(&schema, &both, false);
+            }
+            if let Rule::Needs(first, second) = command.rule
+                && field.name == first
+            {
+                let sample = |name: &str| {
+                    let field = command.fields.iter().find(|field| field.name == name);
+                    samples(field.expect("rule names a field").kind)
+                        .0
+                        .swap_remove(0)
+                };
+                json.insert(first.to_owned(), sample(first));
+                assert_agree(&schema, &json, false);
+                json.insert(second.to_owned(), sample(second));
             }
             // The number follows the type, which the schema does not say.
             if command.op == "add_param" && matches!(field.kind, Kind::Number) {

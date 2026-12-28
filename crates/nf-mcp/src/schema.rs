@@ -56,6 +56,8 @@ enum Rule {
     Together(&'static [&'static str]),
     /// At most one of the two fields is there.
     NotBoth(&'static str, &'static str),
+    /// The first field needs the second one.
+    Needs(&'static str, &'static str),
 }
 
 /// Type of a field.
@@ -82,6 +84,7 @@ enum Kind {
     Arguments,
     Inputs,
     Outputs,
+    Tags,
     Bindings,
     Slots,
     SlotChanges,
@@ -137,6 +140,15 @@ impl Kind {
                 },
             ]})),
             Self::Outputs => map(object("side", Self::Side.schema())),
+            Self::Tags => map(json!({
+                "type": "object",
+                "properties": {
+                    "at": Self::Point.schema(),
+                    "orient": Self::Orientation.schema(),
+                },
+                "required": ["at"],
+                "additionalProperties": false,
+            })),
             Self::Bindings => map(object("from", Self::Name.schema())),
             Self::Slots => map(Self::Name.schema()),
             Self::SlotChanges => map(json!({"type": ["string", "null"]})),
@@ -195,6 +207,9 @@ impl Command {
             Rule::NotBoth(first, second) => {
                 schema["not"] = json!({"required": [first, second]});
             }
+            Rule::Needs(first, second) => {
+                schema["dependentRequired"] = json!({first: [second]});
+            }
             Rule::Together(names) => {
                 let others = names.iter().map(|name| {
                     let others = names.iter().filter(|other| *other != name);
@@ -242,9 +257,12 @@ pub(crate) fn outline() -> Value {
     })
 }
 
-const SOURCE: &str = "Source: <block>.<output>, or the name of an inport";
+const SOURCE: &str = "Source: <block>.<output>, <label>.<tag>, or the name of an inport";
+const DIRECT: &str = "Source: <block>.<output>, or the name of an inport; no tag";
+const FLOW: &str = "Direction of the signal flow";
 const PLACE: &str = "Top left corner, [x, y]";
 const BENDS: &str = "Bends of the wire from the source on; none for an automatic route";
+const READERS: &str = "Readers to wire, <block>.<input> or outports";
 const LAST: &str = "Place among the items of the kind, counted from 0; default last";
 const KEPT: &str = "New place among the items of the kind, counted from 0";
 
@@ -309,6 +327,7 @@ const TO: Field = required("to", Kind::Name, "New name");
 const BLOCK: Field = required("block", Kind::Name, "");
 const INPUT: Field = required("input", Kind::Name, "");
 const AT: Field = required("at", Kind::Point, PLACE);
+const LABEL: Field = required("label", Kind::Name, "");
 const DOC: Field = optional("doc", Kind::Text, "Description");
 const NOTE: Field = required(
     "note",
@@ -350,7 +369,7 @@ const COMMANDS: &[Command] = &[
     },
     command(
         "remove_block",
-        "Removes a block, the wires that start at it, and the values of its params. Not for a block that an outport reads.",
+        "Removes a block, the wires that start at it, and the values of its params. Its labels stay without a source. Not for a block that an outport reads, also through a label.",
         &[GRAPH, NAME],
     ),
     command(
@@ -600,6 +619,100 @@ const COMMANDS: &[Command] = &[
         "rename_outport",
         "Renames an outport and every use of the name.",
         &[GRAPH, NAME, TO],
+    ),
+    Command {
+        op: "add_label",
+        about: "Adds a label: a name for a source, read by its tags as <label>.<tag>. Blocks and labels share their names.",
+        fields: &[
+            GRAPH,
+            NAME,
+            optional("from", Kind::Wire, DIRECT),
+            optional("via", Kind::Points, BENDS),
+            required("at", Kind::Point, "End of the wire to the label"),
+            optional("orient", Kind::Orientation, "Default right"),
+            DOC,
+            optional(
+                "tag",
+                Kind::Tags,
+                "Places where wires leave the label, by tag",
+            ),
+        ],
+        rule: Rule::Needs("via", "from"),
+    },
+    command(
+        "change_label",
+        "Changes the given fields of a label; null removes one. A new source without via has no bends. No null source while an outport reads the label.",
+        &[
+            GRAPH,
+            NAME,
+            setting("from", Kind::Wire, DIRECT),
+            optional("via", Kind::Points, BENDS),
+            optional("at", Kind::Point, "End of the wire to the label"),
+            optional("orient", Kind::Orientation, FLOW),
+            setting("doc", Kind::Text, ""),
+        ],
+    ),
+    command(
+        "rename_label",
+        "Renames a label in every wire that reads it.",
+        &[GRAPH, NAME, TO],
+    ),
+    command(
+        "remove_label",
+        "Removes a label, its tags and the wires that read them. Not for a label that an outport reads.",
+        &[GRAPH, NAME],
+    ),
+    command(
+        "add_tag",
+        "Adds a tag to a label, and wires readers to it in place of their source.",
+        &[
+            GRAPH,
+            LABEL,
+            optional("name", Kind::Name, "Default the next free of t1, t2, ..."),
+            optional(
+                "at",
+                Kind::Point,
+                "Start of the wires; default beside the first reader",
+            ),
+            optional("orient", Kind::Orientation, "Default into the reader"),
+            optional("reader", Kind::Names, READERS),
+        ],
+    ),
+    command(
+        "change_tag",
+        "Sets the place or the direction of a tag.",
+        &[
+            GRAPH,
+            LABEL,
+            NAME,
+            optional("at", Kind::Point, "Start of the wires"),
+            optional("orient", Kind::Orientation, FLOW),
+        ],
+    ),
+    command(
+        "remove_tag",
+        "Removes a tag and the wires that read it. Not for a tag that an outport reads.",
+        &[GRAPH, LABEL, NAME],
+    ),
+    command(
+        "wires_to_label",
+        "Replaces the wires from a source by a new label with a tag for each reader.",
+        &[
+            GRAPH,
+            required("from", Kind::Wire, DIRECT),
+            required("name", Kind::Name, "Name of the label"),
+            optional("at", Kind::Point, "Default beside the source"),
+            optional(
+                "reader",
+                Kind::Names,
+                "Readers to replace, <block>.<input> or outports; default all",
+            ),
+        ],
+    ),
+    command(
+        "label_to_wires",
+        "Replaces a label by direct wires from its source.",
+        &[GRAPH, NAME],
     ),
     command(
         "add_note",

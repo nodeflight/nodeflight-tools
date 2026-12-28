@@ -32,11 +32,13 @@
 //! ```
 
 pub(crate) mod json;
+mod label;
 mod param;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use nf_core::compile::WireTarget;
 use nf_core::model::{
     ArgumentValue, GraphReference, HierarchicalName, InnerPath, Literal, Name, Orientation, Point,
     QuantityText, Side, Size, WireReference,
@@ -44,6 +46,7 @@ use nf_core::model::{
 use serde::{Deserialize, Serialize};
 
 pub(crate) use json::{graph_reference, wire_reference};
+pub use label::{ChangedLabel, LabelWire, NewLabel, NewTag, WireChange};
 pub use param::NewParam;
 
 use crate::error::{BatchError, Error};
@@ -475,6 +478,120 @@ pub enum Command {
         to: Name,
     },
 
+    /// Adds a label, with its tags.
+    AddLabel(NewLabel),
+    /// Sets the source, the bends of its wire, the place, the direction or the
+    /// description of a label. The bends go with the source that they led to.
+    ChangeLabel(ChangedLabel),
+    /// Gives a label another name, also in the wires that read it.
+    RenameLabel {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        name: Name,
+        #[serde(with = "json::one")]
+        to: Name,
+    },
+    /// Removes a label with its tags and the wires that read them.
+    RemoveLabel {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        name: Name,
+    },
+    /// Adds a tag to a label, and lets inputs and outports read it.
+    AddTag {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        label: Name,
+        /// `None` for the next free name, `t1` first.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        name: Option<Name>,
+        /// `None` for the place beside the input of the first reader.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        at: Option<Point>,
+        /// `None` for the direction into the first reader, or to the right.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        orient: Option<Orientation>,
+        /// Inputs and outports whose wires start at the tag from now on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty", with = "json::many")]
+        reader: Vec<WireTarget>,
+    },
+    ChangeTag {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        label: Name,
+        #[serde(with = "json::one")]
+        name: Name,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        at: Option<Point>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        orient: Option<Orientation>,
+    },
+    /// Removes a tag with the wires that read it.
+    RemoveTag {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        label: Name,
+        #[serde(with = "json::one")]
+        name: Name,
+    },
+    /// Replaces wires from one source by a new label at the source, with a tag at
+    /// each reader.
+    WiresToLabel {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        from: WireReference,
+        /// Name of the new label.
+        #[serde(with = "json::one")]
+        name: Name,
+        /// Place of the label; `None` for the place beside the source.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        at: Option<Point>,
+        /// Readers of the wires; `None` for every reader of the source.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        reader: Option<Vec<WireTarget>>,
+    },
+    /// Replaces a label by direct wires from its source.
+    LabelToWires {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        name: Name,
+    },
+
     AddNote {
         #[serde(rename = "in")]
         graph: String,
@@ -716,6 +833,11 @@ pub enum Setting<T> {
     /// Removes the value.
     Clear,
     Set(T),
+}
+
+/// Returns whether an orientation is the default, which the JSON form leaves out.
+pub(crate) fn is_right(orientation: &Orientation) -> bool {
+    *orientation == Orientation::default()
 }
 
 impl<T> Setting<T> {

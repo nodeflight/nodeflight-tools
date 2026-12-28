@@ -119,6 +119,7 @@ mod edit;
 mod error;
 mod external;
 mod flagged;
+mod labels;
 mod pins;
 mod policy;
 pub mod query;

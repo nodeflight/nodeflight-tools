@@ -79,6 +79,19 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
             "sub/inner.nfgraph",
             json!({"op": "connect", "in": "outer", "block": "j", "input": "u", "from": "x"}),
         ),
+        // The graph with the port beside a new label or tag.
+        (
+            "outer.nfgraph",
+            json!({"op": "wires_to_label", "in": "outer", "from": "x", "name": "input"}),
+        ),
+        (
+            "sub/inner.nfgraph",
+            json!({"op": "wires_to_label", "in": "outer", "from": "i.y", "name": "both"}),
+        ),
+        (
+            "outer.nfgraph",
+            json!({"op": "add_label", "in": "outer", "name": "input", "from": "x", "at": [0, 0]}),
+        ),
         // The files that decide on the place of a value, and on its param.
         (
             "a.nfvars",
