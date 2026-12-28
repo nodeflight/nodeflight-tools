@@ -486,6 +486,32 @@ fn a_new_label_has_a_free_place() {
     assert_eq!(first.position, expected);
 }
 
+/// Between blocks that are close, the tag moves off the label and keeps a distance.
+#[test]
+fn flags_between_close_blocks_do_not_touch() {
+    let text = "schedule s
+block a module=every {
+    at 0 0
+    arg count=3
+}
+block b module=every {
+    at 200 0
+    arg count=3
+    input on from=\"a.high\"
+}
+";
+    let mut workspace = open(text);
+    let wires = Labelled::Wires(output("a", "high"));
+    let edit = named(&draw(&workspace), wires, "signal").expect("edit has an effect");
+    apply(&mut workspace, &edit).expect("edit applies");
+    let rects = rects(&workspace);
+    let mut flags = rects.iter().filter(|(id, _)| id.label().is_some());
+    let (one, two) = (flags.next().expect("label"), flags.next().expect("tag"));
+    let (one, two) = (one.1, two.1);
+    let apart = (one.center().y - two.center().y).abs() - one.size().y;
+    assert!(apart >= 8.0, "{one:?} {two:?}");
+}
+
 #[test]
 fn an_input_gets_a_tag_beside_it() {
     let mut workspace = open(TEXT);

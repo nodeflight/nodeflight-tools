@@ -536,6 +536,8 @@ const CLEARANCE: f32 = 20.0;
 const BESIDE: f32 = 100.0;
 /// Distance of a new label or tag from its port.
 const FLAG_GAP: f32 = 20.0;
+/// Smallest distance of a flag that moves off another item.
+const FLAG_CLEARANCE: f32 = 8.0;
 /// Text of a new note.
 const NEW_NOTE: &str = "Note";
 
@@ -621,9 +623,14 @@ impl Writer<'_> {
             let nowhere = Point::new(f32::NAN, f32::NAN);
             scene.set_rect(node, Rect::from_min_size(nowhere, Vec2::default()));
         }
-        // A flag at two ports beside each other touches the other one only.
+        // Flags at two ports beside each other touch, and stay there. One that moves keeps
+        // a distance.
         let offset = |scene: &Scene<'_, _>, rect: Rect| {
-            let offset = scene.free_offset(&[rect], rect.center(), 0.0, None);
+            let covered = scene.free_offset(&[rect], rect.center(), 0.0, None);
+            if covered == Vec2::default() {
+                return model::Point { x: 0, y: 0 };
+            }
+            let offset = scene.free_offset(&[rect], rect.center(), FLAG_CLEARANCE, Some(GRID));
             whole(Point::new(offset.x, offset.y))
         };
         let origin = model::Point { x: 0, y: 0 };
