@@ -22,7 +22,7 @@ use super::design::{Design, Link, ScheduleId, Slot};
 use super::device::{Definition, Internal};
 use super::flatten::{Flat, WireNode};
 use crate::catalog::Direction;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Detail, Diagnostic};
 use crate::model::{At, HierarchicalName, LoadedProject, Name};
 use crate::reader::STAGE;
 
@@ -133,8 +133,12 @@ impl<'p> Stages<'p> {
         let schedules = self.of_schedules(draft);
         // Stages divide the blocks of the top graph, so a wire between two of
         // them passes through it.
-        let mut error =
-            |span, headline| diagnostics.push(project.top().error(span, STAGE, headline));
+        let mut error = |span, headline| {
+            diagnostics.push(Diagnostic {
+                detail: Detail::LaterStage,
+                ..project.top().error(span, STAGE, headline)
+            });
+        };
         for block in &draft.blocks {
             let own = self.of(&block.name);
             for (argument, link) in block.links() {

@@ -24,7 +24,7 @@ use super::{
     Graph, Hardware, Library, Manifest, Place, Project, Scenario, SourceFile, Variables, rules,
 };
 use crate::catalog::{Index, symbol};
-use crate::diagnostic::{self, Diagnostic, Severity};
+use crate::diagnostic::{self, Detail, Diagnostic, Severity};
 use crate::format::Format;
 use crate::reader::{self, FORMAT, Location, ParsedFile};
 use crate::schema::{self, Model, Schema};
@@ -131,6 +131,7 @@ impl<T> File<T> {
             severity,
             code,
             headline,
+            detail: Detail::None,
         }
     }
 

@@ -21,7 +21,7 @@ use std::fmt;
 use nf_kdl::{LineIndex, Shown, Span};
 
 use super::{MAX_LINE_BYTES, MAX_VARS, MAX_WORDS, PRIORITY_COUNT, Version};
-use crate::diagnostic::{Diagnostic, Severity};
+use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::reader::MODULE_WARNING;
 
 /// Error or warning in a netlist. `Display` writes `[<code>]: <headline>`.
@@ -215,6 +215,10 @@ impl Fault {
             severity: self.kind.severity(),
             code: self.kind.code(),
             headline: self.kind.to_string(),
+            detail: match self.kind {
+                FaultKind::ModuleWarning(_) => Detail::ModuleWarning,
+                _ => Detail::None,
+            },
         }
     }
 }

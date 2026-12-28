@@ -22,7 +22,7 @@ use std::sync::Arc;
 use nf_kdl::{Document, LineIndex, Node, Position, Shown, Span, Spanned, Value, Word};
 
 use crate::catalog::Number;
-use crate::diagnostic::{Diagnostic, Severity};
+use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::format::Format;
 use crate::netlist::SourceFile;
 
@@ -87,6 +87,7 @@ impl<'s> ParsedFile<'s> {
                     _ => "kdl error",
                 },
                 headline: headline.to_owned(),
+                detail: Detail::None,
             }
         };
         let text = nf_kdl::decode(&file.bytes).map_err(fail)?;
@@ -480,6 +481,7 @@ pub(crate) fn diagnostic(place: &Location, code: &'static str, headline: String)
         severity: Severity::Error,
         code,
         headline,
+        detail: Detail::None,
     }
 }
 

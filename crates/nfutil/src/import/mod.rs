@@ -27,7 +27,7 @@ use std::path::Path;
 use nf_core::Shown;
 use nf_core::catalog::Export;
 use nf_core::compile::{compile, execution_order, param_quantities};
-use nf_core::diagnostic::{self, Diagnostic, Severity};
+use nf_core::diagnostic::{self, Detail, Diagnostic, Severity};
 use nf_core::format::{FileKind, unknown_suffix, unsupported_suffix};
 use nf_core::model::{Block, BlockKind, Graph, LoadedProject, Name, SourceFile};
 use nf_core::netlist::{self, DeviceDirectory, Instruction, Load, Loaded, PathMap};
@@ -150,6 +150,7 @@ fn missing(loaded: &Loaded, path: &str) -> Diagnostic {
                     severity: Severity::Error,
                     code: "io error",
                     headline,
+                    detail: Detail::None,
                 };
             }
         }

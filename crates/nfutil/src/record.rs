@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 
-use nf_core::diagnostic::{Diagnostic, Severity};
+use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::{Position, Shown};
 use nf_record::csv::{TableError, TableReader, TableWriter, float_text};
 use nf_record::{Header, Name, Problem, ReadError, Reader, Type, WriteError, Writer, missing};
@@ -215,6 +215,7 @@ fn in_table(path: &Path, error: &TableError) -> Stop {
             severity: Severity::Error,
             code: "format error",
             headline: problem.to_string(),
+            detail: Detail::None,
         },
     };
     Stop::Input(diagnostic.to_string())

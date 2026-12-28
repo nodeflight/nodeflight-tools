@@ -33,7 +33,7 @@ use crate::catalog::{
     self, ArgumentKind, Bounds, Constant as ConstantKind, Export, LinkType, Module, Number,
     Omission,
 };
-use crate::diagnostic::{Diagnostic, Severity};
+use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::model::{
     self, ArgumentValue, Binding, BlockKind, Input, Named, ParamKind, ScheduleRole, Source,
     WireReference,
@@ -169,8 +169,10 @@ pub(super) fn resolve<'p>(
                 }
                 if let Some(headline) = module.and_then(|m| m.finding(&item.name.value)) {
                     let (span, severity) = (item.name.span, Severity::Warning);
-                    let warning = source.diagnostic(span, severity, MODULE_WARNING, headline);
-                    diagnostics.push(warning);
+                    diagnostics.push(Diagnostic {
+                        detail: Detail::ModuleWarning,
+                        ..source.diagnostic(span, severity, MODULE_WARNING, headline)
+                    });
                 }
                 if let Some(size) = &item.size
                     && catalog.symbol_of(item).is_some()

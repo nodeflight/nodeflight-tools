@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use nf_kdl::LineIndex;
 
 use crate::catalog::{ArgumentKind, Catalog, Export, Instance, Resource, components};
-use crate::diagnostic::{Diagnostic, Severity};
+use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::model::LoadedProject;
 use crate::netlist::{
     self, DeviceDirectory, Files, Instruction, Load, Netlist, PathMap, ReadError, SourceFile, Word,
@@ -285,6 +285,7 @@ impl<'p> Internal<'p> {
                             nf_kdl::Shown(&path.value),
                             file.path
                         ),
+                        detail: Detail::None,
                     });
                 }
             }

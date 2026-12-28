@@ -23,8 +23,8 @@ use nf_kdl::{Position, Shown};
 
 use crate::reader::SYMBOL_WARNING;
 
-/// Weight of a [`Diagnostic`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Weight of a [`Diagnostic`]. The order starts with the greatest one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Error,
     Warning,
@@ -48,6 +48,17 @@ impl fmt::Display for Severity {
     }
 }
 
+/// What a program can tell about a [`Diagnostic`] beside its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Detail {
+    /// Nothing more.
+    None,
+    /// A block reads a value or uses a schedule that a later stage defines.
+    LaterStage,
+    /// The warning that the description of a module gives for each of its blocks.
+    ModuleWarning,
+}
+
 /// Finding in a file. `Display` writes
 /// `<path>:<line>:<column>: <severity>: [<code>]: <headline>`, on one line.
 ///
@@ -61,6 +72,8 @@ pub struct Diagnostic {
     /// Error code without brackets, such as `config error`.
     pub code: &'static str,
     pub headline: String,
+    /// Not in the text form.
+    pub detail: Detail,
 }
 
 impl fmt::Display for Diagnostic {
@@ -71,6 +84,7 @@ impl fmt::Display for Diagnostic {
             severity,
             code,
             headline,
+            detail: _,
         } = self;
         let path = Shown(path);
         write!(
@@ -89,6 +103,7 @@ impl Ord for Diagnostic {
             .cmp(&other.path)
             .then_with(|| key(self).cmp(&key(other)))
             .then_with(|| self.headline.cmp(&other.headline))
+            .then_with(|| self.detail.cmp(&other.detail))
     }
 }
 
@@ -114,6 +129,7 @@ pub fn at_start(path: String, code: &'static str, headline: String) -> Diagnosti
         severity: Severity::Error,
         code,
         headline,
+        detail: Detail::None,
     }
 }
 
@@ -125,7 +141,7 @@ pub fn sort(diagnostics: &mut Vec<Diagnostic>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Diagnostic, Position, Severity, sort};
+    use super::{Detail, Diagnostic, Position, Severity, sort};
 
     fn at(path: &str, line: usize, column: usize, headline: &str) -> Diagnostic {
         Diagnostic {
@@ -134,6 +150,7 @@ mod tests {
             severity: Severity::Error,
             code: "config error",
             headline: headline.to_owned(),
+            detail: Detail::None,
         }
     }
 

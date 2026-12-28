@@ -21,7 +21,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use nf_core::Position;
-use nf_core::diagnostic::{Diagnostic, Severity};
+use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::netlist::{Directory, PathMap, SourceFile};
 
 use crate::Failure;
@@ -61,6 +61,7 @@ pub fn unreadable(name: String) -> Diagnostic {
         code: "io error",
         headline: format!("Cannot read {name}"),
         path: name,
+        detail: Detail::None,
     }
 }
 

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use nf_core::catalog::{
     Argument as Declaration, ArgumentKind, Constant, Direction, Export, Location, Module,
 };
-use nf_core::diagnostic::{Diagnostic, Severity};
+use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::model::{ArgumentValue, Name, Real};
 use nf_core::netlist::{Instruction, Loaded, LoadedFile, Statement, VarValue, Word};
 use nf_core::{LineIndex, Shown};
@@ -471,6 +471,7 @@ pub fn diagnostic(
         severity,
         code,
         headline,
+        detail: Detail::None,
     }
 }
 
