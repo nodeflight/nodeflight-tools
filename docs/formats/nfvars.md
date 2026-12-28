@@ -27,6 +27,9 @@ Groups of the canonical form: `nodeflight-vars`; `value`.
 - A param that an instance [binds](nfgraph.md#params) has no value of its own;
   its name is unknown here.
 - The file does not repeat type, range or quantity.
+- A value is in the unit of the quantity, and has no unit in the file. A value with the
+  quantity `angle/time` is always in rad/s, also when the param has the
+  [`unit`](descriptions.md#units-of-angular-velocities) `Hz` or `rpm`.
 
 ## Errors
 

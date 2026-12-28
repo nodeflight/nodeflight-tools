@@ -22,8 +22,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_core::model::{
-    ArgumentValue, Block, BlockKind, Graph, NumericParam, ParamKind, Point, ScheduleRole, Source,
-    SourceFile,
+    ArgumentValue, Block, BlockKind, Graph, ParamKind, Point, ScheduleRole, Source, SourceFile,
 };
 use support::common::projects::{model_text, project};
 use support::{Editor, Place, TOP};
@@ -124,20 +123,16 @@ fn settings(editor: &mut Editor, graph: &Graph) {
     }
     for param in &graph.params {
         let name: &str = &param.name.value;
-        fn texts<T: ToString>(param: &NumericParam<T>) -> [String; 3] {
-            let range = param.limits.as_ref().map(|limits| {
-                let (min, max) = (&limits.min.value, &limits.max.value);
-                format!("{} to {}", min.to_string(), max.to_string())
-            });
-            [
-                param.quantity.value.to_string(),
-                param.default.value.to_string(),
-                range.unwrap_or_default(),
-            ]
-        }
         let ParamKind::Float(numbers) = &param.kind else {
             panic!("example has only numbers");
         };
+        let quantity = numbers.quantity.text().value.to_string();
+        let default = numbers.default.value.to_string();
+        let range = numbers.limits.as_ref().map(|limits| {
+            let (min, max) = (&limits.min.value, &limits.max.value);
+            format!("{min} to {max}")
+        });
+        let range = range.unwrap_or_default();
         // The variables file of an example has a value for some.
         if editor.has("Add param of value") {
             editor.reveal("Add param of value");
@@ -150,7 +145,6 @@ fn settings(editor: &mut Editor, graph: &Graph) {
             editor.key(Modifiers::NONE, Key::Escape);
             add(editor, "param", name);
         }
-        let [quantity, default, range] = texts(numbers);
         fill(editor, &format!("Quantity of param {name}"), &quantity);
         fill(editor, &format!("Default of param {name}"), &default);
         fill(editor, &format!("Range of param {name}"), &range);

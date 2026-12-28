@@ -95,7 +95,7 @@ fn modules_have_typed_arguments() {
     else {
         panic!("min is a float");
     };
-    assert_eq!(numeric.quantity.to_string(), "x*time");
+    assert_eq!(numeric.quantity.quantity().to_string(), "x*time");
     assert_eq!(
         numeric.range,
         Bounds {
@@ -107,7 +107,10 @@ fn modules_have_typed_arguments() {
     let Signal::Float(output) = &module.outputs[0].signal else {
         panic!("out is a float");
     };
-    assert_eq!(Quantity::parse("time*x"), Some(output.quantity.clone()));
+    assert_eq!(
+        Quantity::parse("time*x"),
+        Some(output.quantity.quantity().clone())
+    );
 
     let port = modules.get("nfcp").expect("module exists");
     assert!(matches!(

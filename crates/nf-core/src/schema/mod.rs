@@ -29,6 +29,7 @@ pub mod vocabulary;
 
 use nf_kdl::{Node, Order, TextForm, Value};
 
+use crate::catalog::{ANGULAR_VELOCITY, DisplayUnit};
 use crate::digest::Digest;
 use crate::format::Format;
 use crate::netlist::Version;
@@ -132,7 +133,7 @@ enum DefaultValue {
 }
 
 /// Condition on the properties and children of one node.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Constraint {
     /// The node has exactly one of the properties.
     OneOf(&'static [&'static str]),
@@ -154,6 +155,8 @@ pub(crate) enum Constraint {
     },
     /// The first property needs the second one.
     PropertyNeeds(&'static str, &'static str),
+    /// The property `unit` needs a `quantity` that has a choice of units.
+    UnitFits,
 }
 
 /// Row of the type table.
@@ -198,6 +201,7 @@ pub(crate) enum Type {
     Orientation,
     Side,
     ParamKeyword,
+    DisplayUnit,
 }
 
 impl Schema {
@@ -486,7 +490,11 @@ impl Type {
             Self::FloatOrBool => "float or bool",
             Self::ParamValue => "int, float or bool",
             Self::ArgumentValue => "argument value",
-            Self::Access | Self::Orientation | Self::Side | Self::ParamKeyword => "keyword",
+            Self::Access
+            | Self::Orientation
+            | Self::Side
+            | Self::ParamKeyword
+            | Self::DisplayUnit => "keyword",
         }
     }
 
@@ -500,6 +508,7 @@ impl Type {
             Self::Orientation => words::<Orientation>(),
             Self::Side => words::<Side>(),
             Self::ParamKeyword => words::<ParamType>(),
+            Self::DisplayUnit => words::<DisplayUnit>(),
             _ => None,
         }
     }
@@ -540,6 +549,7 @@ impl Type {
             Self::Orientation => is::<Orientation>(value),
             Self::Side => is::<Side>(value),
             Self::ParamKeyword => is::<ParamType>(value),
+            Self::DisplayUnit => is::<DisplayUnit>(value),
         }
     }
 

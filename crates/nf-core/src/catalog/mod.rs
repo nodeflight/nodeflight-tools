@@ -51,6 +51,7 @@ mod family;
 mod hardware;
 mod index;
 mod loose;
+mod measure;
 mod memory;
 mod module;
 mod peripheral;
@@ -69,6 +70,8 @@ pub(crate) use export::{Origin, Sources};
 pub use hardware::{Hardware, Instance, Resource};
 pub use index::Index;
 pub use loose::Descriptions;
+pub(crate) use measure::ANGULAR_VELOCITY;
+pub use measure::{DisplayUnit, EntryError, Measure};
 pub use memory::Flash;
 pub use module::{
     Argument, ArgumentKind, Class, Constant, Direction, LinkType, Module, Modules, Numeric,

@@ -130,6 +130,7 @@ impl Display for GraphChange<'_> {
                     ParamChange::Removed(param) => write!(f, ": removed {}", declaration(param)),
                     ParamChange::Type(change) => write!(f, " type: {change}"),
                     ParamChange::Quantity(edit) => write!(f, " quantity: {edit}"),
+                    ParamChange::Unit(edit) => write!(f, " unit: {edit}"),
                     ParamChange::Default(change) => write!(f, " default: {change}"),
                     ParamChange::Range(edit) => write!(f, " range: {edit}"),
                     ParamChange::Doc(edit) => write!(f, " doc: {edit}"),
@@ -216,6 +217,9 @@ fn declaration(param: &Param) -> String {
     let mut text = kind.to_string();
     if let Some(quantity) = quantity(kind) {
         text.push_str(&format!(", quantity {quantity}"));
+    }
+    if let Some(unit) = kind.unit() {
+        text.push_str(&format!(", unit {unit}"));
     }
     text.push_str(&format!(", default {}", default(kind)));
     if let Some(range) = range(kind) {

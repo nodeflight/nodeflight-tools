@@ -52,8 +52,8 @@ impl Modules {
     ///
     /// A module must have the same arguments and outputs in the same order:
     /// name, kind, type, direction and whether `-` is valid. Documentation,
-    /// class, warning, symbols, quantities, ranges and defaults do not count, since
-    /// a firmware does not contain them. The diagnostics are at the descriptions of
+    /// class, warning, symbols, quantities, units, ranges and defaults do not count,
+    /// since a firmware does not contain them. The diagnostics are at the descriptions of
     /// these modules, sorted for output.
     pub fn check_compatible<'n>(
         &self,
@@ -77,7 +77,8 @@ impl Modules {
     /// Checks that the module types `names` of these modules measure their
     /// arguments and outputs in the same quantities as those of `found`: a
     /// module that takes milliseconds in place of seconds has the same
-    /// interface and another function.
+    /// interface and another function. The unit that a tool shows does not count: the
+    /// values are the same.
     ///
     /// Compares the items with the same name; [`check_compatible`] reports the
     /// others. The diagnostics are at the descriptions of these modules, sorted

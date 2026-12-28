@@ -41,6 +41,7 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `schedule` | `priority` | int, 0 to 7 | by level | Priority of a schedule; a schedule port has none |
 | `param` | `type` | keyword `float`, `int` or `bool` | yes | Type of the value |
 | `param` | `quantity` | quantity | by type | Quantity; none for `bool` |
+| `param` | `unit` | string `"Hz"` or `"rpm"` | no | [Unit](descriptions.md#units-of-angular-velocities) in which tools show and read the values; only for `type=float` with the quantity `angle/time` |
 | `param` | `default` | `type` | yes | Value without a `.nfvars` file |
 | `param` | `min` | `type` | no | Lower limit, inclusive; none for `bool` |
 | `param` | `max` | `type` | no | Upper limit, inclusive; none for `bool` |
@@ -93,6 +94,9 @@ the hardware patch may hold primitives and params.
 - `min` and `max` are both given or both left out, `min` is at most `max`, and
   `default` is within them. Without them the range is the one of the type.
 - A `float` param takes integers as values. Comparisons use binary32 values.
+- `default`, `min` and `max` are in the unit of the quantity, whatever the `unit`:
+  `param cutoff type=float quantity="angle/time" unit="Hz" default=628.31854` has the
+  default 100 Hz. A param and its readers can have different units.
 - The integer `-2147483648` has no spelling in a netlist. Values, defaults and
   limits of params and `const` arguments start at `-2147483647`.
 - Every param of an instance is a param of the project, with the hierarchical
@@ -400,7 +404,9 @@ nothing. A block that no such block reaches is furthest.
 | `[schema error]: Unexpected via on input <input>` | E | `via` without `from` |
 | `[schema error]: Unexpected via on label <label>` | E | As above, for a `label` node |
 | `[schema error]: Unexpected param on block <block>` | E | `param` in a block without `graph` |
-| `[schema error]: Unexpected <property> on bool parameter <param>` | E | `quantity`, `min` or `max` on `type=bool` |
+| `[schema error]: Unexpected <property> on bool parameter <param>` | E | `quantity`, `unit`, `min` or `max` on `type=bool` |
+| `[schema error]: Unexpected unit on int parameter <param>` | E | `unit` on `type=int` |
+| `[schema error]: Unexpected unit beside quantity <quantity> on param <param>, expected angle/time` | E | The quantity has no choice of units, or has a variable; at `unit` |
 | `[schema error]: Expected both min and max` | E | `param` has one of them |
 | `[graph error]: Invalid <node> <name> in hardware patch` | E | `inport`, `outport`, or `schedule` without `priority`, in the top graph |
 | `[graph error]: Invalid hardware block <block> in control loop` | E | A block with a peripheral argument below the top graph; at the name of the block |

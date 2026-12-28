@@ -17,8 +17,8 @@
 //! Documentation of the items of a catalog, as Markdown.
 
 use nf_core::catalog::{
-    Argument, ArgumentKind, Bounds, Catalog, Constant, Factor, Module, Number, Numeric, Omission,
-    Output, PeripheralType, Quantity, SchedulePort, Signal, Units,
+    Argument, ArgumentKind, Bounds, Catalog, Constant, Factor, Module, Number, Omission, Output,
+    PeripheralType, Quantity, SchedulePort, Signal, Units,
 };
 
 /// Returns the unit of a quantity, such as `rad/s²`; `None` for one without
@@ -77,19 +77,28 @@ fn range<T: Number>(bounds: &Bounds<T>) -> Option<String> {
     (bounds.min.is_some() || bounds.max.is_some()).then(|| format!("range {bounds}"))
 }
 
-fn numeric<T: Number>(kind: &str, numeric: &Numeric<T>, units: Option<&Units>) -> Vec<String> {
-    let mut parts = vec![format!("{kind} {}", quantity(&numeric.quantity, units))];
-    parts.extend(range(&numeric.range));
+fn numeric<T: Number>(
+    kind: &str,
+    of: &Quantity,
+    bounds: &Bounds<T>,
+    units: Option<&Units>,
+) -> Vec<String> {
+    let mut parts = vec![format!("{kind} {}", quantity(of, units))];
+    parts.extend(range(bounds));
     parts
 }
 
 fn signal(signal: &Signal, units: Option<&Units>) -> Vec<String> {
     match signal {
-        Signal::Float(number) => numeric("float", number, units),
+        Signal::Float(n) => numeric("float", n.quantity.quantity(), &n.range, units),
         Signal::Floats { quantity: own, .. } => {
-            vec![format!("{} {}", signal.link_type(), quantity(own, units))]
+            vec![format!(
+                "{} {}",
+                signal.link_type(),
+                quantity(own.quantity(), units)
+            )]
         }
-        Signal::Int(number) => numeric("int", number, units),
+        Signal::Int(n) => numeric("int", &n.quantity, &n.range, units),
         Signal::Bool => vec!["bool".to_owned()],
         Signal::Arming => vec!["arming".to_owned()],
     }
@@ -130,11 +139,14 @@ pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
                 Constant::Float {
                     numeric: n,
                     omission: o,
-                } => (numeric("float", n, units), omission(o)),
+                } => (
+                    numeric("float", n.quantity.quantity(), &n.range, units),
+                    omission(o),
+                ),
                 Constant::Int {
                     numeric: n,
                     omission: o,
-                } => (numeric("int", n, units), omission(o)),
+                } => (numeric("int", &n.quantity, &n.range, units), omission(o)),
                 Constant::Bool { omission: o } => (vec!["bool".to_owned()], omission(o)),
             };
             ("const", parts, last)

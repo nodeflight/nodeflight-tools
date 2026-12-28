@@ -18,6 +18,7 @@
 //! place of a file can have, for tools that suggest text.
 
 use super::{Arguments, Constraint, NodeRule, Presence, Properties, PropertyRule, Schema, Type};
+use crate::catalog::{DisplayUnit, Quantity};
 use crate::format::Format;
 
 /// Node that a parent can have.
@@ -122,7 +123,8 @@ pub fn takes_child(
         | Constraint::OneChild(_)
         | Constraint::AnyChild(_)
         | Constraint::Both(..)
-        | Constraint::PropertyNeeds(..) => true,
+        | Constraint::PropertyNeeds(..)
+        | Constraint::UnitFits => true,
     })
 }
 
@@ -186,7 +188,12 @@ fn is_excluded(rule: &NodeRule, key: &str, value: &impl Fn(&str) -> Option<Strin
         Constraint::PropertyNeeds(own, needed) => *own == key && has_other(needed),
         _ => false,
     });
-    has_other(key) || needs_excluded
+    let has_no_unit = key == "unit"
+        && rule.constraints.contains(&Constraint::UnitFits)
+        && value("quantity")
+            .and_then(|text| Quantity::parse(&text))
+            .is_some_and(|quantity| !DisplayUnit::fits(&quantity));
+    has_other(key) || needs_excluded || has_no_unit
 }
 
 impl ValueEntry {
@@ -238,14 +245,29 @@ mod tests {
     #[test]
     fn the_type_of_a_param_selects_its_properties() {
         let keys = |word: Option<&str>| -> Vec<_> {
-            let value = |_: &str| word.map(str::to_owned);
+            let value = |key: &str| word.filter(|_| key == "type").map(str::to_owned);
             let found = properties(Format::Graph, &[], "param", value);
             found.iter().map(|p| p.key).collect()
         };
         assert_eq!(keys(Some("bool")), ["type", "default"]);
         let all = ["type", "quantity", "default", "min", "max"];
         assert_eq!(keys(Some("int")), all);
+        let all = ["type", "quantity", "unit", "default", "min", "max"];
+        assert_eq!(keys(Some("float")), all);
         assert_eq!(keys(None), all);
+        let number = |quantity: &'static str| {
+            let value = move |key: &str| match key {
+                "type" => Some("float".to_owned()),
+                "quantity" => Some(quantity.to_owned()),
+                _ => None,
+            };
+            properties(Format::Graph, &[], "param", value)
+        };
+        let is_unit = |entry: &&super::PropertyEntry| entry.key == "unit";
+        assert_eq!(number("1/time").iter().find(is_unit), None);
+        let entries = number("angle/time");
+        let unit = &entries.iter().find(is_unit).expect("unit is offered").value;
+        assert!(unit.is_quoted && unit.words == ["Hz", "rpm"]);
         let orient = properties(Format::Graph, &["block"], "at", |_| None);
         assert_eq!(orient[0].value.words, ["right", "left", "up", "down"]);
         let from = properties(Format::Graph, &["block"], "input", |_| None);

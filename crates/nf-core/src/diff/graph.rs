@@ -20,6 +20,7 @@ use super::label::GraphVersion;
 use super::layout::{self, LayoutChange};
 use super::rename::{self, Renames};
 use super::{Constant, ContentEdit, Edit, Pair, by_name};
+use crate::catalog::DisplayUnit;
 use crate::model::{
     Binding, Block, BlockKind, Graph, Inport, Items, Label, Literal, Name, Outport, Param,
     ParamKind, QuantityText, Schedule, ScheduleRole, Source, WireReference,
@@ -90,6 +91,8 @@ pub enum ParamChange<'a> {
     /// The types differ.
     Type(Pair<&'a ParamKind>),
     Quantity(Edit<&'a QuantityText>),
+    /// Unit that tools show the values in.
+    Unit(Edit<DisplayUnit>),
     Default(Pair<Constant<'a>>),
     Range(Edit<Range>),
     Doc(ContentEdit),
@@ -266,7 +269,7 @@ fn params<'a>([old, new]: [&'a [Param]; 2], changes: &mut Vec<GraphChange<'a>>) 
     }
 }
 
-/// Compares type, quantity, default and range of a param.
+/// Compares type, quantity, unit, default and range of a param.
 fn declaration<'a>(old: &'a ParamKind, new: &'a ParamKind) -> Vec<ParamChange<'a>> {
     // The type of a param is known, so that two integers are one binary32
     // value where they round to it.
@@ -288,6 +291,8 @@ fn declaration<'a>(old: &'a ParamKind, new: &'a ParamKind) -> Vec<ParamChange<'a
     }
     let quantity = Edit::between(quantity(old), quantity(new), is_same_quantity);
     changes.extend(quantity.map(ParamChange::Quantity));
+    let unit = Edit::of(old.unit(), new.unit());
+    changes.extend(unit.map(ParamChange::Unit));
     let (old_default, new_default) = (default(old), default(new));
     if !is_same(&old_default, &new_default) {
         changes.push(ParamChange::Default(Pair {
@@ -302,7 +307,7 @@ fn declaration<'a>(old: &'a ParamKind, new: &'a ParamKind) -> Vec<ParamChange<'a
 
 pub(super) fn quantity(kind: &ParamKind) -> Option<&QuantityText> {
     match kind {
-        ParamKind::Float(number) => Some(&number.quantity.value),
+        ParamKind::Float(number) => Some(&number.quantity.text().value),
         ParamKind::Int(number) => Some(&number.quantity.value),
         ParamKind::Bool { .. } => None,
     }

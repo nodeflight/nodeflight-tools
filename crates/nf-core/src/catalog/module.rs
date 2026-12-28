@@ -21,6 +21,7 @@ use std::fmt;
 
 use nf_kdl::{Node, Shown, Span, Spanned, Value};
 
+use super::measure::{ANGULAR_VELOCITY, DisplayUnit, Measure};
 use super::peripheral::InterfaceType;
 use super::quantity::{Factor, Quantity, factors};
 use super::range::{Bounds, Number};
@@ -31,6 +32,7 @@ use crate::format::Format;
 use crate::reader::{
     Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, integer, property,
 };
+use crate::schema::field::Keyword;
 
 /// Module type.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,21 +167,22 @@ pub struct VectorSize(u8);
 /// Value of a link or an output.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Signal {
-    Float(Numeric<f32>),
+    Float(Numeric<f32, Measure>),
     /// Vector, whose values all have the quantity.
     Floats {
         size: VectorSize,
-        quantity: Quantity,
+        quantity: Measure,
     },
     Int(Numeric<i32>),
     Bool,
     Arming,
 }
 
-/// Quantity and range of a number.
+/// Quantity and range of a number. The quantity of a float is a [`Measure`], since
+/// only a float can have a unit of its own.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Numeric<T> {
-    pub quantity: Quantity,
+pub struct Numeric<T, Q = Quantity> {
+    pub quantity: Q,
     pub range: Bounds<T>,
 }
 
@@ -187,7 +190,7 @@ pub struct Numeric<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constant {
     Float {
-        numeric: Numeric<f32>,
+        numeric: Numeric<f32, Measure>,
         omission: Omission<f32>,
     },
     Int {
@@ -329,6 +332,16 @@ impl ArgumentKind {
         }
     }
 
+    /// Returns the quantity of a float with its unit; `None` for another type and for
+    /// a kind without a type.
+    pub fn measure(&self) -> Option<&Measure> {
+        match self {
+            Self::Link { signal, .. } => signal.measure(),
+            Self::Const(constant) => constant.measure(),
+            Self::Peripheral { .. } | Self::Schedule { .. } | Self::Text { .. } => None,
+        }
+    }
+
     /// Returns the relation to a schedule; `None` for another kind.
     pub fn direction(&self) -> Option<Direction> {
         match self {
@@ -408,10 +421,20 @@ impl Signal {
     /// Returns the quantity; `None` for a type that has none.
     pub fn quantity(&self) -> Option<&Quantity> {
         match self {
-            Self::Float(numeric) => Some(&numeric.quantity),
-            Self::Floats { quantity, .. } => Some(quantity),
+            Self::Float(numeric) => Some(numeric.quantity.quantity()),
+            Self::Floats { quantity, .. } => Some(quantity.quantity()),
             Self::Int(numeric) => Some(&numeric.quantity),
             Self::Bool | Self::Arming => None,
+        }
+    }
+
+    /// Returns the quantity of a float or a vector with its unit; `None` for another
+    /// type.
+    pub fn measure(&self) -> Option<&Measure> {
+        match self {
+            Self::Float(numeric) => Some(&numeric.quantity),
+            Self::Floats { quantity, .. } => Some(quantity),
+            Self::Int(_) | Self::Bool | Self::Arming => None,
         }
     }
 }
@@ -429,9 +452,17 @@ impl Constant {
     /// Returns the quantity; `None` for a bool, which has none.
     pub fn quantity(&self) -> Option<&Quantity> {
         match self {
-            Self::Float { numeric, .. } => Some(&numeric.quantity),
+            Self::Float { numeric, .. } => Some(numeric.quantity.quantity()),
             Self::Int { numeric, .. } => Some(&numeric.quantity),
             Self::Bool { .. } => None,
+        }
+    }
+
+    /// Returns the quantity of a float with its unit; `None` for another type.
+    pub fn measure(&self) -> Option<&Measure> {
+        match self {
+            Self::Float { numeric, .. } => Some(&numeric.quantity),
+            Self::Int { .. } | Self::Bool { .. } => None,
         }
     }
 }
@@ -647,8 +678,8 @@ impl Modules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Version {
     One,
-    /// Adds the type `arming`, the property `size` and the nodes `class`,
-    /// `warning` and `symbol`.
+    /// Adds the type `arming`, the properties `size` and `unit`, and the nodes
+    /// `class`, `warning` and `symbol`.
     Two,
 }
 
@@ -934,7 +965,8 @@ impl<'n> Item<'n> {
 
     fn output(&mut self, reader: &mut Reader<'_>) -> Option<Output> {
         let (name, doc) = self.head(reader);
-        reader.properties(self.node, &["type", "size", "quantity", "min", "max"]);
+        let allowed = ["type", "size", "quantity", "unit", "min", "max"];
+        reader.properties(self.node, &allowed);
         let signal = self.signal(reader);
         let name = name?;
         Some(Output {
@@ -998,6 +1030,7 @@ impl<'n> Item<'n> {
                     "type",
                     "size",
                     "quantity",
+                    "unit",
                     "min",
                     "max",
                     "downsample",
@@ -1023,7 +1056,7 @@ impl<'n> Item<'n> {
             }
             Kind::Const => {
                 let allowed = [
-                    "kind", "type", "quantity", "min", "max", "default", "optional",
+                    "kind", "type", "quantity", "unit", "min", "max", "default", "optional",
                 ];
                 reader.properties(node, &allowed);
                 ArgumentKind::Const(self.constant(reader, optional)?)
@@ -1073,8 +1106,7 @@ impl<'n> Item<'n> {
         }
         let size = vector_size(reader, &size);
         let is_plain = self.has_none_beside_size(reader, &["min", "max"]);
-        let quantity = reader.required(self.node, "quantity");
-        let quantity = quantity.and_then(|value| self.quantity(reader, &value));
+        let quantity = self.measure(reader);
         let (size, quantity) = (size?, quantity?);
         is_plain.then_some(Signal::Floats { size, quantity })
     }
@@ -1097,8 +1129,12 @@ impl<'n> Item<'n> {
     /// Reads quantity and range of a value of a type without a size.
     fn single(&mut self, reader: &mut Reader<'_>, link_type: LinkType) -> Option<Signal> {
         match link_type {
-            LinkType::Value(ValueType::Float) => self.numeric(reader).map(Signal::Float),
-            LinkType::Value(ValueType::Int) => self.numeric(reader).map(Signal::Int),
+            LinkType::Value(ValueType::Float) => {
+                self.numeric(reader, Self::measure).map(Signal::Float)
+            }
+            LinkType::Value(ValueType::Int) => {
+                self.numeric(reader, Self::int_quantity).map(Signal::Int)
+            }
             LinkType::Value(ValueType::Bool) => {
                 self.has_no_quantity(reader, "bool").then_some(Signal::Bool)
             }
@@ -1119,7 +1155,7 @@ impl<'n> Item<'n> {
         let mut is_valid = true;
         for (key, _) in self.node.props() {
             let key_text = key.value.as_str();
-            if matches!(key_text, "quantity" | "min" | "max") {
+            if matches!(key_text, "quantity" | "unit" | "min" | "max") {
                 let headline = format!("Unexpected {key_text} on {kind} {}", self.shown());
                 reader.error(key.span, SCHEMA, headline);
                 is_valid = false;
@@ -1128,9 +1164,13 @@ impl<'n> Item<'n> {
         is_valid
     }
 
-    fn numeric<T: Number>(&mut self, reader: &mut Reader<'_>) -> Option<Numeric<T>> {
-        let quantity = reader.required(self.node, "quantity");
-        let quantity = quantity.and_then(|value| self.quantity(reader, &value));
+    /// Reads the quantity with `read`, and the range.
+    fn numeric<T: Number, Q>(
+        &mut self,
+        reader: &mut Reader<'_>,
+        read: impl FnOnce(&mut Self, &mut Reader<'_>) -> Option<Q>,
+    ) -> Option<Numeric<T, Q>> {
+        let quantity = read(self, reader);
         let range = self.range(reader);
         Some(Numeric {
             quantity: quantity?,
@@ -1138,7 +1178,50 @@ impl<'n> Item<'n> {
         })
     }
 
-    fn quantity(&mut self, reader: &mut Reader<'_>, value: &Spanned<Value>) -> Option<Quantity> {
+    /// Returns the place of the property `unit`.
+    fn unit_key(&self) -> Option<Option<Span>> {
+        let mut keys = self.node.props().map(|(key, _)| key);
+        let key = keys.find(|key| key.value.as_str() == "unit");
+        key.map(|key| key.span)
+    }
+
+    /// Reads the quantity of a float and its unit.
+    fn measure(&mut self, reader: &mut Reader<'_>) -> Option<Measure> {
+        let quantity = self.quantity(reader);
+        let Some(key) = self.unit_key() else {
+            return quantity.map(Measure::Quantity);
+        };
+        if !self.version.has(reader, key, "unit") {
+            return None;
+        }
+        let unit = property(self.node, "unit");
+        let unit = unit.and_then(|value| reader.keyword(&value, DisplayUnit::TABLE));
+        let (quantity, unit) = (quantity?, unit?);
+        let shown = quantity.to_string();
+        let measure = Measure::new(quantity, Some(unit));
+        if measure.is_none() {
+            let item = self.shown();
+            let headline = format!(
+                "Unexpected unit beside quantity {shown} of {item}, expected {ANGULAR_VELOCITY}"
+            );
+            reader.error(key, SCHEMA, headline);
+        }
+        measure
+    }
+
+    /// Reads the quantity of an int, which has no unit of its own.
+    fn int_quantity(&mut self, reader: &mut Reader<'_>) -> Option<Quantity> {
+        let quantity = self.quantity(reader);
+        if let Some(key) = self.unit_key() {
+            let headline = format!("Unexpected unit on int {}", self.shown());
+            reader.error(key, SCHEMA, headline);
+            return None;
+        }
+        quantity
+    }
+
+    fn quantity(&mut self, reader: &mut Reader<'_>) -> Option<Quantity> {
+        let value = &reader.required(self.node, "quantity")?;
         let factors = reader.parse("quantity", value, |v| factors(&v.as_text()?))?;
         let mut is_known = true;
         for (factor, _) in &factors {
@@ -1183,7 +1266,7 @@ impl<'n> Item<'n> {
         let types = ValueType::ALL.map(|value_type| (value_type.as_str(), value_type));
         Some(match self.property(reader, "type", &types)? {
             ValueType::Float => {
-                let numeric = self.numeric(reader)?;
+                let numeric = self.numeric(reader, Self::measure)?;
                 Constant::Float {
                     omission: self.omission(reader, optional?, |item, reader, value| {
                         item.default(reader, value, &numeric)
@@ -1192,7 +1275,7 @@ impl<'n> Item<'n> {
                 }
             }
             ValueType::Int => {
-                let numeric = self.numeric(reader)?;
+                let numeric = self.numeric(reader, Self::int_quantity)?;
                 Constant::Int {
                     omission: self.omission(reader, optional?, |item, reader, value| {
                         item.default(reader, value, &numeric)
@@ -1232,11 +1315,11 @@ impl<'n> Item<'n> {
     }
 
     /// Reads the default of a number.
-    fn default<T: Number>(
+    fn default<T: Number, Q>(
         &self,
         reader: &mut Reader<'_>,
         value: &Spanned<Value>,
-        numeric: &Numeric<T>,
+        numeric: &Numeric<T, Q>,
     ) -> Option<T> {
         let number = reader.number(value)?;
         if !numeric.range.contains(number) {

@@ -29,7 +29,7 @@ fn quantity(quantity: &Quantity) -> Option<String> {
     (!quantity.is_dimensionless()).then(|| quantity.to_string())
 }
 
-fn range<T: Number>(numeric: &Numeric<T>) -> Option<String> {
+fn range<T: Number, Q>(numeric: &Numeric<T, Q>) -> Option<String> {
     let range = numeric.range;
     let has_limit = range.min.is_some() || range.max.is_some();
     has_limit.then(|| format!("{range}"))
@@ -38,10 +38,15 @@ fn range<T: Number>(numeric: &Numeric<T>) -> Option<String> {
 /// Returns type, quantity and range.
 pub(super) fn signal(signal: &Signal) -> String {
     match signal {
-        Signal::Float(n) => list([Some("float".to_owned()), quantity(&n.quantity), range(n)]),
-        Signal::Floats { quantity: own, .. } => {
-            list([Some(signal.link_type().to_string()), quantity(own)])
-        }
+        Signal::Float(n) => list([
+            Some("float".to_owned()),
+            quantity(n.quantity.quantity()),
+            range(n),
+        ]),
+        Signal::Floats { quantity: own, .. } => list([
+            Some(signal.link_type().to_string()),
+            quantity(own.quantity()),
+        ]),
         Signal::Int(n) => list([Some("int".to_owned()), quantity(&n.quantity), range(n)]),
         Signal::Bool => "bool".to_owned(),
         Signal::Arming => "arming".to_owned(),
@@ -83,7 +88,7 @@ pub(super) fn argument(kind: &ArgumentKind) -> String {
                     omission: o,
                 } => list([
                     Some("float".to_owned()),
-                    quantity(&n.quantity),
+                    quantity(n.quantity.quantity()),
                     range(n),
                     omission(o),
                 ]),

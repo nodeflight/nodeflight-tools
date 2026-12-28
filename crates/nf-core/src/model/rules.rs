@@ -329,10 +329,10 @@ fn labels(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
 }
 
 /// Checks the limits and the default of a param, compared by `value`.
-fn range<T: std::fmt::Display, N: Number>(
+fn range<T: std::fmt::Display, Q, N: Number>(
     file: &File<Graph>,
     param: &Param,
-    number: &NumericParam<T>,
+    number: &NumericParam<T, Q>,
     bounds: Bounds<N>,
     value: impl Fn(&T) -> N,
     errors: &mut Vec<Diagnostic>,

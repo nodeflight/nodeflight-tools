@@ -263,12 +263,12 @@ pub fn graph(
     }
 }
 
-fn numeric<T, U>(
+fn numeric<T, U, Q: From<QuantityText>>(
     quantity: QuantityText,
     value: T,
     range: Option<Range<T>>,
     convert: impl Fn(T) -> U,
-) -> NumericParam<U> {
+) -> NumericParam<U, Q> {
     NumericParam {
         quantity: quantity.into(),
         default: convert(value).into(),

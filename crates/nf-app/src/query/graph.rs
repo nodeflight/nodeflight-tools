@@ -649,20 +649,30 @@ impl GraphHead {
 
 impl ParamKind {
     pub(super) fn new(kind: &model::ParamKind) -> Self {
-        fn number<T, U>(param: &model::NumericParam<T>, get: impl Fn(&T) -> U) -> Number<U> {
+        fn number<T, U, Q>(
+            param: &model::NumericParam<T, Q>,
+            quantity: &QuantityText,
+            get: impl Fn(&T) -> U,
+        ) -> Number<U> {
             let limits = param.limits.as_ref().map(|limits| Limits {
                 min: get(&limits.min.value),
                 max: get(&limits.max.value),
             });
             Number {
-                quantity: param.quantity.value.clone(),
+                quantity: quantity.clone(),
                 default: get(&param.default.value),
                 limits,
             }
         }
         match kind {
-            model::ParamKind::Float(param) => Self::Float(number(param, model::Real::get)),
-            model::ParamKind::Int(param) => Self::Int(number(param, |value| *value)),
+            model::ParamKind::Float(param) => Self::Float(number(
+                param,
+                &param.quantity.text().value,
+                model::Real::get,
+            )),
+            model::ParamKind::Int(param) => {
+                Self::Int(number(param, &param.quantity.value, |value| *value))
+            }
             model::ParamKind::Bool { default } => Self::Bool {
                 default: default.value,
             },

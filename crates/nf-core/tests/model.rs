@@ -113,7 +113,7 @@ param b type=bool default=#true",
     let ParamKind::Float(float) = kind("f") else {
         panic!("f is a float");
     };
-    assert_eq!(float.quantity.value.quantity().to_string(), "1/time");
+    assert_eq!(float.quantity.text().value.quantity().to_string(), "1/time");
     assert_eq!(float.default.value.get(), 1.0);
     assert_eq!(float.bounds().to_string(), "-10 to 10");
     let limits = float.limits.as_ref().expect("f has limits");

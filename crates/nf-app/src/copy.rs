@@ -913,11 +913,11 @@ fn params_of<'c>(
 }
 
 /// Compares two declarations by their values, whatever the spelling of the
-/// numbers. The description does not count.
+/// numbers. The description and the unit do not count: the blocks get the same values.
 fn is_same_kind(a: &ParamKind, b: &ParamKind) -> bool {
     match (a, b) {
         (ParamKind::Float(a), ParamKind::Float(b)) => {
-            a.quantity == b.quantity
+            a.quantity.text() == b.quantity.text()
                 && a.default.value.get() == b.default.value.get()
                 && a.bounds() == b.bounds()
         }

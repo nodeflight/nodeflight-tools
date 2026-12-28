@@ -128,7 +128,7 @@ pub(super) fn quantity_names(source: Source<'_>, units: &Units, diagnostics: &mu
 /// Returns the quantity of a param; `None` for a bool.
 pub(super) fn quantity(kind: &ParamKind) -> Option<&At<QuantityText>> {
     match kind {
-        ParamKind::Float(param) => Some(&param.quantity),
+        ParamKind::Float(param) => Some(param.quantity.text()),
         ParamKind::Int(param) => Some(&param.quantity),
         ParamKind::Bool { .. } => None,
     }

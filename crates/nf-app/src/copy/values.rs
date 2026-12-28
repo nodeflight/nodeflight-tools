@@ -129,7 +129,7 @@ pub(super) struct Pasted {
 impl Kind {
     fn of(kind: &ParamKind) -> Self {
         match kind {
-            ParamKind::Float(param) => Self::Float(param.quantity.value.clone()),
+            ParamKind::Float(param) => Self::Float(param.quantity.text().value.clone()),
             ParamKind::Int(param) => Self::Int(param.quantity.value.clone()),
             ParamKind::Bool { .. } => Self::Bool,
         }

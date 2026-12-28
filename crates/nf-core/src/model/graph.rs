@@ -25,7 +25,7 @@ use super::{
     ArgumentValue, At, GraphReference, Items, Key, Name, Named, Orientation, ParamValue, Place,
     QuantityText, Real, Side, WireReference,
 };
-use crate::catalog::{Bounds, ValueType};
+use crate::catalog::{Bounds, DisplayUnit, Measure, ValueType};
 use crate::schema::field::{Field, Keyword};
 use crate::schema::types::ParamType;
 use crate::schema::{Build, Model, Schema, View, doc_node, tables};
@@ -80,15 +80,24 @@ pub struct Param {
 /// Type of a [`Param`] with the values that depend on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParamKind {
-    Float(NumericParam<Real>),
+    Float(NumericParam<Real, FloatQuantity>),
     Int(NumericParam<i32>),
     Bool { default: At<bool> },
 }
 
-/// Declaration of a param that is a number.
+/// Quantity of a float param as it is written, with the unit that tools show the
+/// values in. [`new`](Self::new) keeps out a unit that the quantity does not have.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NumericParam<T> {
-    pub quantity: At<QuantityText>,
+pub struct FloatQuantity {
+    text: At<QuantityText>,
+    unit: Option<At<DisplayUnit>>,
+}
+
+/// Declaration of a param that is a number. The quantity of a float is a
+/// [`FloatQuantity`], since only a float can have a unit of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumericParam<T, Q = At<QuantityText>> {
+    pub quantity: Q,
     /// Value without a variables file.
     pub default: At<T>,
     /// `None` for the range of the type.
@@ -309,7 +318,42 @@ impl MovedOutput {
     }
 }
 
-impl NumericParam<Real> {
+impl FloatQuantity {
+    /// Joins a quantity and a unit; `None` when the quantity does not have the unit.
+    pub fn new(text: At<QuantityText>, unit: Option<At<DisplayUnit>>) -> Option<Self> {
+        let is_valid = unit.is_none() || DisplayUnit::fits(&text.value.quantity());
+        is_valid.then_some(Self { text, unit })
+    }
+
+    /// Returns the quantity as it is written.
+    pub fn text(&self) -> &At<QuantityText> {
+        &self.text
+    }
+
+    /// Returns the unit that the declaration chooses; `None` without a choice.
+    pub fn unit(&self) -> Option<DisplayUnit> {
+        self.unit.map(|unit| unit.value)
+    }
+
+    /// Returns the quantity that the expression means, with the unit.
+    pub fn measure(&self) -> Measure {
+        match self.unit() {
+            Some(unit) => Measure::AngularVelocity(unit),
+            None => Measure::Quantity(self.text.value.quantity()),
+        }
+    }
+}
+
+impl From<QuantityText> for FloatQuantity {
+    fn from(text: QuantityText) -> Self {
+        Self {
+            text: text.into(),
+            unit: None,
+        }
+    }
+}
+
+impl<Q> NumericParam<Real, Q> {
     /// Returns the range of the binary32 values.
     pub fn bounds(&self) -> Bounds<f32> {
         let limits = self.limits.as_ref();
@@ -360,9 +404,18 @@ impl ParamKind {
     /// Returns the quantity of a number; `None` for a bool.
     pub fn quantity(&self) -> Option<&QuantityText> {
         match self {
-            Self::Float(param) => Some(&param.quantity.value),
+            Self::Float(param) => Some(&param.quantity.text.value),
             Self::Int(param) => Some(&param.quantity.value),
             Self::Bool { .. } => None,
+        }
+    }
+
+    /// Returns the unit that the declaration of a float chooses; `None` without a
+    /// choice and for another type.
+    pub fn unit(&self) -> Option<DisplayUnit> {
+        match self {
+            Self::Float(param) => param.quantity.unit(),
+            Self::Int(_) | Self::Bool { .. } => None,
         }
     }
 
@@ -377,8 +430,12 @@ impl ParamKind {
     fn read(node: &View<'_>) -> Option<Self> {
         let kind: At<ParamType> = node.property("type")?;
         Some(match kind.value {
-            ParamType::Float => Self::Float(NumericParam::read(node)?),
-            ParamType::Int => Self::Int(NumericParam::read(node)?),
+            ParamType::Float => {
+                let quantity =
+                    FloatQuantity::new(node.property("quantity")?, node.property("unit"));
+                Self::Float(NumericParam::read(node, quantity?)?)
+            }
+            ParamType::Int => Self::Int(NumericParam::read(node, node.property("quantity")?)?),
             ParamType::Bool => Self::Bool {
                 default: node.property("default")?,
             },
@@ -388,15 +445,21 @@ impl ParamKind {
     fn write(&self, node: Node) -> Node {
         let node = node.with("type", &self.param_type());
         match self {
-            Self::Float(number) => number.write(node),
-            Self::Int(number) => number.write(node),
+            Self::Float(number) => {
+                let FloatQuantity { text, unit } = &number.quantity;
+                let unit = unit.as_ref().map(|unit| &unit.value);
+                let node = node.with("quantity", &text.value);
+                number.write(node.with_optional("unit", unit))
+            }
+            Self::Int(number) => number.write(node.with("quantity", &number.quantity.value)),
             Self::Bool { default } => node.with("default", &default.value),
         }
     }
 }
 
-impl<T> NumericParam<T> {
-    fn read(node: &View<'_>) -> Option<Self>
+impl<T, Q> NumericParam<T, Q> {
+    /// Reads default and range.
+    fn read(node: &View<'_>, quantity: Q) -> Option<Self>
     where
         T: Field,
     {
@@ -405,19 +468,19 @@ impl<T> NumericParam<T> {
             _ => None,
         };
         Some(Self {
-            quantity: node.property("quantity")?,
+            quantity,
             default: node.property("default")?,
             limits,
         })
     }
 
+    /// Adds default and range.
     fn write(&self, node: Node) -> Node
     where
         T: Field,
     {
         let limits = self.limits.as_ref();
-        node.with("quantity", &self.quantity.value)
-            .with("default", &self.default.value)
+        node.with("default", &self.default.value)
             .with_optional("min", limits.map(|limits| &limits.min.value))
             .with_optional("max", limits.map(|limits| &limits.max.value))
     }

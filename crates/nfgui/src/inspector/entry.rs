@@ -137,7 +137,7 @@ fn int(of: &str, text: &str, range: &Bounds<i32>) -> Result<Literal, String> {
 
 /// Returns the range of a param; empty without one.
 pub(super) fn range(kind: &ParamKind) -> String {
-    fn text<T>(param: &NumericParam<T>, show: impl Fn(&T) -> String) -> String {
+    fn text<T, Q>(param: &NumericParam<T, Q>, show: impl Fn(&T) -> String) -> String {
         let limits = param.limits.as_ref();
         let text = limits.map(|l| format!("{} to {}", show(&l.min.value), show(&l.max.value)));
         text.unwrap_or_default()

@@ -114,11 +114,11 @@ fn mismatch(kind: &str, field: &str, value: &dyn std::fmt::Display) -> String {
     format!("Expected {kind} for {field}, found {value}")
 }
 
-fn number<T>(
+fn number<T, Q: From<QuantityText>>(
     fields: &Fields,
     kind: &str,
     parse: impl Fn(&Literal) -> Option<T>,
-) -> Result<NumericParam<T>, String> {
+) -> Result<NumericParam<T, Q>, String> {
     let read = |field: &str, literal: &Literal| {
         parse(literal).ok_or_else(|| mismatch(kind, field, literal))
     };
@@ -153,7 +153,12 @@ impl From<NewParam> for Fields {
                 let limits = number.limits.as_ref();
                 let limits = limits.map(|l| [real(&l.min.value), real(&l.max.value)]);
                 let default = Constant::Number(real(&number.default.value));
-                (ParamType::Float, Some(&number.quantity), default, limits)
+                (
+                    ParamType::Float,
+                    Some(number.quantity.text()),
+                    default,
+                    limits,
+                )
             }
             ParamKind::Int(number) => {
                 let limits = number.limits.as_ref();

@@ -606,11 +606,11 @@ impl ArgumentKind {
             catalog::ArgumentKind::Const(constant) => {
                 let (value, omission) = match constant {
                     Constant::Float { numeric, omission } => (
-                        ValueType::Float(Numeric::new(numeric)),
+                        ValueType::Float(Numeric::new(numeric.quantity.quantity(), &numeric.range)),
                         Omission::new(omission, Scalar::Float),
                     ),
                     Constant::Int { numeric, omission } => (
-                        ValueType::Int(Numeric::new(numeric)),
+                        ValueType::Int(Numeric::new(&numeric.quantity, &numeric.range)),
                         Omission::new(omission, |value| Scalar::Integer(value.into())),
                     ),
                     Constant::Bool { omission } => {
@@ -639,12 +639,16 @@ impl Omission {
 impl Signal {
     fn new(signal: &catalog::Signal) -> Self {
         match signal {
-            catalog::Signal::Float(numeric) => Self::Float(Numeric::new(numeric)),
+            catalog::Signal::Float(numeric) => {
+                Self::Float(Numeric::new(numeric.quantity.quantity(), &numeric.range))
+            }
             catalog::Signal::Floats { size, quantity } => Self::Floats {
                 size: size.get(),
-                quantity: quantity.to_string(),
+                quantity: quantity.quantity().to_string(),
             },
-            catalog::Signal::Int(numeric) => Self::Int(Numeric::new(numeric)),
+            catalog::Signal::Int(numeric) => {
+                Self::Int(Numeric::new(&numeric.quantity, &numeric.range))
+            }
             catalog::Signal::Bool => Self::Bool,
             catalog::Signal::Arming => Self::Arming,
         }
@@ -652,10 +656,10 @@ impl Signal {
 }
 
 impl<T: Number> Numeric<T> {
-    fn new(numeric: &catalog::Numeric<T>) -> Self {
-        let Bounds { min, max } = numeric.range;
+    fn new(quantity: &catalog::Quantity, range: &Bounds<T>) -> Self {
+        let Bounds { min, max } = *range;
         Self {
-            quantity: numeric.quantity.to_string(),
+            quantity: quantity.to_string(),
             min,
             max,
         }

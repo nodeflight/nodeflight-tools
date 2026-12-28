@@ -258,7 +258,7 @@ documentation and layout.
 | - | - |
 | Documentation | `doc: changed`, `block gen doc: added`, `label armed doc: changed` |
 | Schedule | `schedule fast priority: 4 -> 5` |
-| Param | `param gain default: 10.0 -> 12.5`; also `type`, `quantity`, `range` |
+| Param | `param gain default: 10.0 -> 12.5`; also `type`, `quantity`, `unit`, `range` |
 | Inport, outport | `inport in quantity: x -> length`, `outport out: int.out -> lim.out` |
 | Block | `block gen module: add_f -> sub_f`, `block gen: add_f -> graph wave/sine_gen` |
 | Argument of a block | `block filt arg every: 10 -> 20` |
@@ -489,9 +489,9 @@ bytes, other than `main` and `vars`.
 
 ### Quantities
 
-A netlist has no quantities. The value of a `var` line becomes the `default` of
-the param, and its quantity follows from the inputs that read it. A quantity
-that they leave open is `"1"`.
+A netlist has no quantities and no units. The value of a `var` line becomes the
+`default` of the param, and its quantity follows from the inputs that read it. A
+quantity that they leave open is `"1"`. The params get no `unit`.
 
 Wires can connect different quantities, which the firmware accepts and the
 compiler does not. The project is then written, the errors of the compiler are

@@ -21,8 +21,11 @@ use std::collections::BTreeSet;
 use nf_kdl::{Node, Shown, Spanned, Value};
 
 use super::field::Field;
-use super::types::Real;
-use super::{Arguments, Constraint, NodeRule, Presence, Properties, PropertyRule, Schema, Type};
+use super::types::{QuantityText, Real};
+use super::{
+    ANGULAR_VELOCITY, Arguments, Constraint, DisplayUnit, NodeRule, Presence, Properties,
+    PropertyRule, Schema, Type,
+};
 use crate::reader::{Reader, SCHEMA, property, show};
 
 impl Schema {
@@ -294,6 +297,22 @@ fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constrain
             };
             reader.error(found.span, SCHEMA, unexpected(key));
             false
+        }
+        Constraint::UnitFits => {
+            let mut keys = node.props().map(|(key, _)| key);
+            let found = keys.find(|word| word.value.as_str() == "unit");
+            let quantity = node.prop("quantity").map(|value| &value.value);
+            let quantity = quantity.and_then(QuantityText::from_value);
+            let (Some(found), Some(quantity)) = (found, quantity) else {
+                return true;
+            };
+            let holds = DisplayUnit::fits(&quantity.quantity());
+            if !holds {
+                let unexpected = unexpected(&format!("unit beside quantity {quantity}"));
+                let headline = format!("{unexpected}, expected {ANGULAR_VELOCITY}");
+                reader.error(found.span, SCHEMA, headline);
+            }
+            holds
         }
     }
 }

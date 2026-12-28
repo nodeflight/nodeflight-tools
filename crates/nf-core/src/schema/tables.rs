@@ -144,6 +144,7 @@ pub(crate) static GRAPH: Schema = Schema {
                         &[
                             PARAM_TYPE,
                             PARAM_QUANTITY,
+                            optional("unit", Type::DisplayUnit),
                             required("default", Type::Float),
                             optional("min", Type::Float),
                             optional("max", Type::Float),
@@ -162,7 +163,7 @@ pub(crate) static GRAPH: Schema = Schema {
                     ("bool", &[PARAM_TYPE, required("default", Type::Bool)]),
                 ],
             )
-            .constraints(&[Constraint::Both("min", "max")])
+            .constraints(&[Constraint::Both("min", "max"), Constraint::UnitFits])
             .children(&[DOC]),
         node("inport", &[Type::Name])
             .repeated()

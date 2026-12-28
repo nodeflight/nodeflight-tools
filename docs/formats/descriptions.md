@@ -28,8 +28,9 @@ or `sectors`.
 
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
 format has version 1 only. Version 2 adds the type `arming`, the property
-[`size`](#vectors) and the nodes `class`, `warning` and `symbol`; they are errors in
-a file of version 1. A catalog can have files of both versions.
+[`size`](#vectors), the property [`unit`](#units-of-angular-velocities) and the nodes
+`class`, `warning` and `symbol`; they are errors in a file of version 1. A catalog can
+have files of both versions.
 
 ```kdl
 nodeflight-modules version=2
@@ -144,6 +145,56 @@ module notch_apply_f {
 - The [monitor](../nfcp.md) of a device, records and [scenarios](nfscen.md#signals)
   have no vectors.
 
+## Units of angular velocities
+
+Values with the quantity `angle/time` are in rad/s in every file, netlist and device.
+`unit` chooses another unit in which tools show and read them:
+
+```kdl
+module osc_f {
+    // Documentation and other arguments
+    arg f_max kind=const type=float quantity="angle/time" unit="Hz" default=628.31854 { doc "Upper limit."; }
+    output speed type=float quantity="angle/time" unit="rpm" { doc "Speed."; }
+}
+```
+
+| Property | Valid on | Value | Meaning |
+| - | - | - | - |
+| `unit` | `kind=const`, `kind=link` and `output`, with `type=float` and `quantity="angle/time"` | `"Hz"` or `"rpm"` | Unit of the values for people. Without it, rad/s |
+
+- 1 Hz is 2π rad/s, and 1 rpm is 2π/60 rad/s. `default`, `min` and `max` stay in rad/s:
+  the default above is shown as `100 Hz`.
+- Another spelling of the quantity, such as `1/time*angle`, is the same quantity. An
+  expression with a variable is another one.
+- `unit` is valid beside `size`, for all values of the vector.
+- A converted number has the fewest digits that give the stored binary32 value back. A
+  number with up to 6 digits comes back as the same number. A value that was not entered in
+  the unit can need up to 9 digits: 10 rad/s is `1.5915494 Hz`.
+- The unit has no effect on a netlist, on the check of the [wires](nfgraph.md#wires) or on
+  the [compatibility](#compatibility-of-modules).
+
+### Entries
+
+An entry of a value is a number, or a number and a unit:
+
+| Entry | Meaning |
+| - | - |
+| `100` | Unit of the field: the `unit` of the argument or the param, rad/s without one |
+| `100 Hz`, `6000 rpm`, `628.3 rad/s` | The named unit. Valid for every value with the quantity `angle/time`, whatever its `unit` |
+
+- Spaces between number and unit are optional. The letter case counts: `hz` and `RPM` are
+  unknown.
+- A value without a conversion keeps its digits. A converted one is written with the
+  fewest digits: `100 Hz` is `628.31854`.
+- The limits are compared in rad/s.
+
+| Error | Condition |
+| - | - |
+| `[type error]: Expected float for <name>, found <entry>` | The entry has no valid number, or the value is beyond binary32 |
+| `[quantity error]: Unknown unit <unit> of <name>, expected rad/s, Hz, rpm` | Another unit at a value with the quantity `angle/time` |
+| `[quantity error]: Unexpected unit <unit> of <name>` | A unit at a value with another quantity |
+| `[range error]: Invalid value <number> <unit> of <name>, range <min> to <max> <unit>` | The value is outside the range, which has the unit of the field |
+
 ## Optional properties of `.nfchip`
 
 | Node | Property | Value | Without it |
@@ -226,9 +277,12 @@ module sim_in_f {
 | `[range error]: Invalid size <n>, expected 2 to 16` | E | The `size` of a vector is out of range. The code is `[schema error]` for a value that is no integer |
 | `[schema error]: Unexpected size on <type> <item>` | E | Only a `float` has a size |
 | `[schema error]: Unexpected <property> beside size of <item>` | E | `min`, `max` or `downsample=#true` of a vector |
+| `[schema error]: Unexpected unit on <type> <item>` | E | Only a `float` has a [unit](#units-of-angular-velocities) |
+| `[schema error]: Unexpected unit beside quantity <quantity> of <item>, expected angle/time` | E | The quantity has no choice of units, or has a variable |
+| `[schema error]: Invalid keyword <word>, expected Hz, rpm` | E | The unit is not known |
 | `[schema error]: Unexpected rate on dir=in <item>` | E | The schedule has its rate from its source |
 | `[range error]: Invalid value <value> of rate, expected above 0` | E | The rate is 0 or negative |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size` or `type arming` |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `unit` or `type arming` |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
 | `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |
@@ -288,7 +342,7 @@ Two catalogs are compatible for a configuration when every module type that it
 uses has the same arguments and outputs in both, in the same order: name,
 kind, type with its [size](#vectors), direction of a schedule, and whether the
 argument is optional.
-Documentation, `class`, `warning`, `symbol`, quantities, ranges, defaults, `rate`
+Documentation, `class`, `warning`, `symbol`, quantities, units, ranges, defaults, `rate`
 and `downsample` do not count, since the firmware does not contain them.
 
 | Error | Severity | Condition |

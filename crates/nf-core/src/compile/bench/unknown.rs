@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use super::Builder;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, LinkType, Module, Numeric, Quantity, SchedulePort, Signal,
+    self, ArgumentKind, Bounds, LinkType, Measure, Module, Numeric, Quantity, SchedulePort, Signal,
     ValueType,
 };
 use crate::compile::scenario::ScheduleFrequency;
@@ -208,15 +208,18 @@ impl<'a> Types<'a> {
 fn signal(link_type: LinkType) -> Signal {
     let quantity = Quantity::parse("1").expect("1 is a quantity");
     match link_type {
-        LinkType::Value(ValueType::Float) => Signal::Float(unlimited(quantity)),
-        LinkType::Floats(size) => Signal::Floats { size, quantity },
+        LinkType::Value(ValueType::Float) => Signal::Float(unlimited(Measure::Quantity(quantity))),
+        LinkType::Floats(size) => Signal::Floats {
+            size,
+            quantity: Measure::Quantity(quantity),
+        },
         LinkType::Value(ValueType::Int) => Signal::Int(unlimited(quantity)),
         LinkType::Value(ValueType::Bool) => Signal::Bool,
         LinkType::Arming => Signal::Arming,
     }
 }
 
-fn unlimited<T>(quantity: Quantity) -> Numeric<T> {
+fn unlimited<T, Q>(quantity: Q) -> Numeric<T, Q> {
     let range = Bounds {
         min: None,
         max: None,

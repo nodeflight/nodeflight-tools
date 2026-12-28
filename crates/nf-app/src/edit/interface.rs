@@ -96,7 +96,12 @@ pub fn set_kind(node: &mut Node, kind: &ParamKind) -> Outcome {
             let limits =
                 limits.map(|l| Ok::<_, Refusal>([real(&l.min.value)?, real(&l.max.value)?]));
             let default = real(&param.default.value)?;
-            ("float", Some(&param.quantity), default, limits.transpose()?)
+            (
+                "float",
+                Some(param.quantity.text()),
+                default,
+                limits.transpose()?,
+            )
         }
         ParamKind::Int(param) => {
             let limits = param.limits.as_ref();
