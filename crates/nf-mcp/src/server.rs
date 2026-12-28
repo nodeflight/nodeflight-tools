@@ -162,7 +162,7 @@ impl<H: Host> Server<H> {
     }
 
     #[tool(
-        description = "Describes a module of the catalog: arguments, inputs and outputs.",
+        description = "Describes a module of the catalog: arguments, inputs and outputs. An edit with its revision is refused after a change of the module.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn get_module(&self, Parameters(arguments): Parameters<ModuleArguments>) -> CallToolResult {

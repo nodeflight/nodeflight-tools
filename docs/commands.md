@@ -50,6 +50,12 @@ array, such as `{"system.nfgraph": "3b0c4d0a51f2"}`.
     command names blocks or has `into`.
 - Other files that a rename or a subsystem changes need no revision, nor does a
   file that the batch adds, or the project file that lists a new graph.
+- The revision of a module file, from the answer about a
+  [module](queries.md#module), is optional. With it, a batch does not apply after a
+  change of the description that it relies on, such as the order of the arguments.
+- The name of a peripheral as an argument of a block needs no revision of the
+  hardware file. A name that does not exist is an error of the build, in the
+  diagnostics after the edit.
 - For [`nfutil edit`](nfutil.md#edit), each revision is optional.
 
 A step of the undo history has an identifier of the same form. An AI client names

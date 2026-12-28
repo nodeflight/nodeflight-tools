@@ -151,7 +151,7 @@ fn an_answer_has_type_class_and_warning() {
     let query = view.query().expect("project is readable");
     let module = |name| {
         let answer = query.module(name).expect("module exists");
-        serde_json::to_value(answer).expect("answer has a JSON form")
+        serde_json::to_value(answer.module).expect("answer has a JSON form")
     };
     assert_eq!(
         module("arming_from_bool"),

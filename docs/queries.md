@@ -51,8 +51,9 @@ them to AI clients.
   | `block` | The graph, and the graph of the block |
   | `params` | The variables files, and the graphs with the params |
   | `peripherals` | The hardware file |
+  | `module` | The [module file](formats/descriptions.md) of the catalog, when the project loads |
 
-  `catalog`, `module`, `chip` and `diagnostics` have none.
+  `catalog`, `chip` and `diagnostics` have none.
 - The same files give the same bytes. The keys of a map are sorted.
 
 The files are described one by one, so an error in one of them leaves the
@@ -162,8 +163,8 @@ Without `place`, a block of the project cannot be resolved: `delay` and
  "computed": [{"rate": {"fast": 1000, "slow": 100}, "place": {"fast": {"lp": 6}}, "quantity": {"lp.in": "1/time"}}]}
 ```
 
-- `interface` is the answer of [`module`](#module), or for a block of a graph the
-  fields `in`, `doc`, `schedule`, `param`, `inport` and `outport` of
+- `interface` is the answer of [`module`](#module) without `revision`, or for a block
+  of a graph the fields `in`, `doc`, `schedule`, `param`, `inport` and `outport` of
   [`graph`](#graph). It is left out when the module or graph is not known.
 - `reader` has the inputs, `<block>.<input>`, and the outports that read each
   output. An output without reader is left out.
@@ -245,6 +246,10 @@ and `bind_input`; the others are for `set_arg`. `output` lists the outputs.
 `class`, such as `dangerous`, and `warning` come after `doc`. Each is left out for a
 module without it. [Class and warning](formats/descriptions.md#class-and-warning) has
 their meaning.
+
+`revision` belongs to the file with the module, such as
+`catalog/modules/arithmetic.nfmod`. A change of another module in the same file changes
+it as well; a change of another file of the catalog does not.
 
 | `kind` | Further fields |
 | - | - |

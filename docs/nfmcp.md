@@ -77,7 +77,9 @@ ignore this, so the access is what limits it.
   edit is dropped, and the project is the one on the disk.
 - Each edit is a step. `undo` takes back the last one and `redo` applies it again;
   both save the files. A change of the files by others is a step as well, which
-  keeps a client from undoing the steps before it.
+  keeps a client from undoing the steps before it. This also holds for a step that
+  changed other files than the ones changed on the disk. The client takes such a step
+  back with a new edit.
 - The steps end with the server.
 - Calls run one after another. Several servers can work on one project: a
   [revision](commands.md#revisions) tells each one when a file has changed.
@@ -99,7 +101,7 @@ The tools that read:
 | `get_diagnostics` | `path`, `severity` | [`diagnostics`](queries.md#diagnostics) |
 | `get_steps` | | `undo` and `redo`, at most 50 steps of AI clients each, the next one first, with `step`, `label` and `changed` |
 | `read_file` | `path`; `line`, the first one, by default 1; `count` | Two blocks: `path`, `revision`, `line` and the number of `lines` of the file as JSON, then the text |
-| `render_graph` | `graph`, by default the top graph | The SVG of [`nfutil render`](nfutil.md#render) |
+| `render_graph` | `graph`, by default the top graph | The SVG of [`nfutil render`](nfutil.md#render) as text |
 | `check_build` | | `output` with `name`, `size` and `sha256` of each file that [`nfbuild`](nfbuild.md) writes, and the diagnostics. A project with errors has no `output`. Nothing is written |
 | `get_command_schema` | `op`, a list of commands, by default all | JSON Schema of a batch with these commands |
 | `preview_commands` | `commands`, `revision` | `file` with `path` and `change`, the lines of [`nfutil edit --dry-run`](nfutil.md#edit), and the diagnostics afterwards |
@@ -118,6 +120,8 @@ The tools that change the project:
   [revision](commands.md#revisions). It is required. In the answer, it has the
   given files with their new revisions, for the next edit. The client has not
   seen what the edit changes in other files, so it reads them first.
+- The revision from `get_module` can be among them. A change of the module in the
+  catalog then refuses the edit.
 - An edit without effect has neither `step` nor `label` nor `changed`.
 - The diagnostics beside another answer are at most 50, errors first. `omitted`
   counts the others.

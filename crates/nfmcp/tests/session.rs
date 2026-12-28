@@ -410,6 +410,94 @@ fn an_edit_from_an_outdated_view_changes_nothing() {
     }
 }
 
+/// An edit relies on the description of a module, such as the order of its
+/// arguments.
+#[test]
+fn an_edit_from_an_outdated_module_changes_nothing() {
+    let project = Project::new("module", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let batch = json!([
+        {"op": "move_block", "in": GRAPH, "name": "lp", "at": [1, 50]},
+        {"op": "add_block", "in": GRAPH, "name": "sub", "module": "sub_f", "at": [0, 0]},
+    ]);
+    let module = client.ask("get_module", &json!({"module": "sub_f"}));
+    let files = module["revision"].as_object().expect("module has a file");
+    let [path] = &files.keys().collect::<Vec<_>>()[..] else {
+        panic!("{module}");
+    };
+    let with = |mut revisions: Value, module: &Value| {
+        revisions[path.as_str()] = module["revision"][path.as_str()].clone();
+        revisions
+    };
+
+    // Another file of the catalog is no part of the description.
+    let units = "catalog/units.nfunits";
+    let text = project.read(units);
+    fs::write(project.path(units), format!("{text}// Changed\n")).expect("file is writable");
+    let revision = with(client.revisions(), &module);
+    let arguments = json!({"commands": batch, "revision": revision});
+    client
+        .call("preview_commands", &arguments)
+        .expect("module is the same");
+
+    project.edit(path, "module sub_f {", "module sub_f { // Changed");
+    let before = project.tree();
+    let error = format!("[conflict error]: Changed file {path}, read it again");
+    assert_eq!(client.apply(&batch, &revision), Err(error.clone()));
+    assert_eq!(client.call("preview_commands", &arguments), Err(error));
+    assert_eq!(project.tree(), before);
+
+    let module = client.ask("get_module", &json!({"module": "sub_f"}));
+    let revision = with(client.revisions(), &module);
+    let answer = client
+        .apply(&batch, &revision)
+        .expect("module is read again");
+    assert_eq!(answer["revision"][path.as_str()], revision[path.as_str()]);
+}
+
+/// The hardware file needs no revision for the name of a peripheral. The build
+/// has the error.
+#[test]
+fn a_wrong_peripheral_is_an_error_of_the_build() {
+    let project = Project::new("peripheral", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let mut revision = client.revisions();
+    let files = revision.as_object_mut().expect("revisions are a map");
+    files
+        .remove("bench.nfhw")
+        .expect("client has read the file");
+    let batch = json!([{"op": "set_arg", "in": GRAPH, "block": "fast_src", "arg": "timer", "value": "none"}]);
+    let answer = client
+        .apply(&batch, &revision)
+        .expect("name is not checked");
+    assert_eq!(answer["changed"], json!([GRAPH]));
+    let diagnostics = answer["diagnostic"].as_array().expect("answer has a list");
+    assert!(
+        diagnostics.iter().any(|d| d["severity"] == "error"),
+        "{answer}"
+    );
+    assert!(
+        client
+            .ask("check_build", &json!({}))
+            .get("output")
+            .is_none()
+    );
+}
+
+/// A change on the disk is a step of the user, whichever files it has.
+#[test]
+fn a_change_of_another_file_keeps_a_client_from_undoing() {
+    let project = Project::new("undo-other", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let step = client.apply(&move_lp(1), &revision).expect("level is edit");
+    let text = project.read("bench.nfhw");
+    fs::write(project.path("bench.nfhw"), format!("{text}// Changed\n")).expect("file is writable");
+    let id = step["step"].as_str().expect("edit is a step");
+    let error = format!("[history error]: Cannot undo step {id}, other step first");
+    assert_eq!(client.call("undo", &json!({"step": id})), Err(error));
+}
+
 /// The user or another client gives the name to another block.
 #[test]
 fn a_name_that_moved_is_not_edited() {

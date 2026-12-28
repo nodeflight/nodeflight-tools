@@ -543,6 +543,11 @@ fn a_project_that_does_not_load_is_answered() {
         json!(["one/i", "one/j", "solo", "two/i", "two/j"])
     );
     assert_eq!(user(&workspace, &["catalog"]), user(&whole, &["catalog"]));
+    // A batch cannot name a file of the catalog now.
+    let mut module = user(&whole, &["module", "clock"]);
+    let revision = module.as_object_mut().and_then(|m| m.remove("revision"));
+    assert!(revision.is_some_and(|r| r.get("catalog/modules/m.nfmod").is_some()));
+    assert_eq!(user(&workspace, &["module", "clock"]), module);
     assert_eq!(
         list(&user(&workspace, &["diagnostics"]), "diagnostic").len(),
         1

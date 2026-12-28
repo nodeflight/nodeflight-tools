@@ -149,6 +149,17 @@ pub struct Flags {
     pub warning: Option<String>,
 }
 
+/// Module type of the catalog with the file that describes it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CatalogModule {
+    #[serde(flatten)]
+    pub module: Module,
+    /// Revision of the file. It is left out while the project does not load,
+    /// since a batch then cannot name a file of the catalog.
+    #[serde(skip_serializing_if = "Revisions::is_empty")]
+    pub revision: Revisions,
+}
+
 /// Module type.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Module {
@@ -409,11 +420,18 @@ impl<S: Storage> Query<'_, '_, S> {
     }
 
     /// Returns the module type `name`.
-    pub fn module(&self, name: &str) -> Result<Module, Error> {
+    pub fn module(&self, name: &str) -> Result<CatalogModule, Error> {
         let module = self.known_catalog()?.modules.get(name);
-        module
-            .map(Module::new)
-            .ok_or_else(|| unknown("module", name))
+        let module = module.ok_or_else(|| unknown("module", name))?;
+        let path = &module.location.path;
+        let revision = self.view.revision(path).ok();
+        Ok(CatalogModule {
+            module: Module::new(module),
+            revision: revision
+                .map(|r| (path.to_string(), r))
+                .into_iter()
+                .collect(),
+        })
     }
 
     /// Returns the peripheral instance `name` of the chip.

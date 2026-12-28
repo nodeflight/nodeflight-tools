@@ -753,7 +753,10 @@ $ module sch_timer
       "min": 1,
       "doc": "Rate of the schedule in Hz. Sets the nominal period of the schedule to 1/frequency."
     }
-  ]
+  ],
+  "revision": {
+    "catalog/modules/sch_timer.nfmod": "0ed61238cf9f"
+  }
 }
 $ chip spi1
 {
