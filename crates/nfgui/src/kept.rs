@@ -24,8 +24,12 @@ use nf_core::digest::Digest;
 use nf_core::netlist::Directory;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::CatalogView;
+
 /// File with the recent projects.
 const RECENT: &str = "recent.json";
+/// File with the choices of the user for the window.
+const SETTINGS: &str = "settings.json";
 /// Directory with one file per project that has unsaved texts.
 const RECOVERY: &str = "recovery";
 /// Recent projects that the program remembers.
@@ -61,6 +65,11 @@ pub enum LeftTexts {
 }
 
 #[derive(Serialize, Deserialize)]
+struct SettingsFile {
+    catalog: CatalogView,
+}
+
+#[derive(Serialize, Deserialize)]
 struct RecoveryFile {
     /// For a person who looks at the file.
     project: String,
@@ -93,6 +102,20 @@ impl Kept {
         paths.insert(0, project.to_owned());
         paths.truncate(MAX_RECENT);
         self.write(RECENT, &json(&paths))
+    }
+
+    /// Returns the view of the catalog that the user has chosen, else the default.
+    pub fn catalog_view(&self) -> CatalogView {
+        let Some(directory) = &self.0 else {
+            return CatalogView::default();
+        };
+        let text = fs::read_to_string(directory.join(SETTINGS)).unwrap_or_default();
+        let settings = serde_json::from_str(&text).ok();
+        settings.map_or_else(CatalogView::default, |own: SettingsFile| own.catalog)
+    }
+
+    pub fn write_catalog_view(&self, catalog: CatalogView) -> Result<(), KeepError> {
+        self.write(SETTINGS, &json(&SettingsFile { catalog }))
     }
 
     /// Writes the unsaved texts of a project in place of the last ones.
@@ -214,6 +237,32 @@ mod tests {
     }
 
     #[test]
+    fn the_view_of_the_catalog_is_kept() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().join("new")));
+        let path = directory.path().join("new").join(SETTINGS);
+        assert_eq!(kept.catalog_view(), CatalogView::List);
+        assert!(!path.exists());
+        for view in [CatalogView::Blocks, CatalogView::List, CatalogView::Blocks] {
+            kept.write_catalog_view(view)
+                .expect("directory is writable");
+            assert_eq!(kept.catalog_view(), view);
+        }
+        for damaged in ["", "{", "[]", r#"{"catalog": "tiles"}"#] {
+            fs::write(&path, damaged).expect("file is writable");
+            assert_eq!(kept.catalog_view(), CatalogView::List, "{damaged}");
+        }
+        kept.write_catalog_view(CatalogView::Blocks)
+            .expect("a damaged file gives way");
+        assert_eq!(kept.catalog_view(), CatalogView::Blocks);
+        // A file stands where the directory has to be.
+        let kept = Kept::new(Some(path));
+        let error = kept.write_catalog_view(CatalogView::List);
+        let error = error.expect_err("directory cannot exist").to_string();
+        assert!(error.starts_with("[state error]: Cannot write "), "{error}");
+    }
+
+    #[test]
     fn texts_belong_to_their_project() {
         let directory = tempfile::tempdir().expect("directory is new");
         let kept = Kept::new(Some(directory.path().to_owned()));
@@ -250,6 +299,8 @@ mod tests {
         let kept = Kept::new(None);
         let project = Path::new("/none/a.nfproj");
         assert_eq!(kept.add_recent(project), Ok(()));
+        assert_eq!(kept.write_catalog_view(CatalogView::Blocks), Ok(()));
+        assert_eq!(kept.catalog_view(), CatalogView::List);
         assert_eq!(kept.write_texts(project, texts("one")), Ok(()));
         assert_eq!(kept.left_texts(project), LeftTexts::None);
     }

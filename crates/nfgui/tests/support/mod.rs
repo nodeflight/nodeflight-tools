@@ -255,6 +255,13 @@ impl Editor {
             .click_accesskit();
     }
 
+    /// Chooses one of several options in the next frame.
+    pub fn press_radio(&mut self, name: &str) {
+        self.harness
+            .get_by_role_and_label(Role::RadioButton, name)
+            .click_accesskit();
+    }
+
     pub fn is_enabled(&self, button: &str) -> bool {
         let node = self.harness.get_by_role_and_label(Role::Button, button);
         !node.accesskit_node().is_disabled()

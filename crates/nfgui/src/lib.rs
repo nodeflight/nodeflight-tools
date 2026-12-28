@@ -47,6 +47,7 @@ use std::path::Path;
 use eframe::egui::ViewportBuilder;
 
 pub use app::App;
+pub use catalog::CatalogView;
 pub use command::{Action, Request, ViewCommand};
 pub use dock::PanelKind;
 pub use host::{FileChoice, Host, System, Wake};

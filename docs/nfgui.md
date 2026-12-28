@@ -29,7 +29,7 @@ projects. The editor has one project open at a time.
 | - | - |
 | Button bar | Menu with every action, and buttons for the frequent ones. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
-| Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason below it: a graph cannot contain itself. The panel is a tab behind the panel Project at first |
+| Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason: a graph cannot contain itself. Two buttons at the search field choose the [view](#views-of-the-catalog). The panel is a tab behind the panel Project at first |
 | Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
 | Panel Pins | [Pins](#pins) and DMA streams in use, and unused peripherals. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
@@ -61,6 +61,23 @@ same source, and `unknown` without such a wire.
 The menu has the choice between a light and a dark theme. `System` is the default.
 On Linux the window system does not report a theme to the editor, and `System` is
 dark there.
+
+### Views of the catalog
+
+| Button | View |
+| - | - |
+| `List`, the default | A line per module or graph with its name and the begin of its description. The reason of a dimmed graph is below its name |
+| `Blocks` | Each module or graph as a new block shows it in the graph area, with its symbol or rectangle, its ports and the sign of a dangerous block. The description, or the reason of a dimmed graph, appears under the pointer |
+
+Search, drag and double click work the same in both. A block in the view `Blocks` has the
+name of the module or graph once: below a symbol, and in a rectangle where the graph area
+has the name of a block, which is below it when there is no room inside. It has no
+schedule. The blocks have 85 % of their size at the zoom 100 %, and one that is wider than
+the panel is scaled down to its width.
+
+The editor keeps the choice for the next run, for all projects, in the file
+`settings.json` of its [state directory](#recovery). Without the file, or with a damaged
+one, the panel shows the list.
 
 ## Actions
 
@@ -140,7 +157,7 @@ A triangle with an exclamation mark is the sign of the class `dangerous`:
 
 | Place | Sign |
 | - | - |
-| Panel Catalog | Beside the name of a dangerous module, and of a graph that contains one at any depth |
+| Panel Catalog | Beside the name or the block of a dangerous module, and of a graph that contains one at any depth |
 | Graph area | At a corner of the block or the instance, with a least size at a small zoom |
 | Panel Inspector | Before the warning at the top |
 
@@ -423,8 +440,8 @@ file, which a save and a discard remove. After a crash, the editor offers the
 texts when the project opens again, and names the files that others have changed
 since. `Restore` is one step of the undo history and writes no project file.
 
-The recovery files, the recent projects and the settings of the window are in the
-state directory of the user:
+The recovery files, the recent projects, the view of the catalog and the settings of the
+window are in the state directory of the user:
 
 | System | Directory |
 | - | - |

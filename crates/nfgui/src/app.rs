@@ -29,6 +29,7 @@ use nf_app::{
 use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
+use crate::catalog::CatalogPanel;
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, ConflictAnswer, LeftAnswer, NameAnswer, NameField,
@@ -51,8 +52,7 @@ pub struct App {
     wake: Wake,
     kept: Kept,
     recent: Vec<PathBuf>,
-    /// Text in the search field of the catalog.
-    search: String,
+    catalog: CatalogPanel,
     inspector: Inspector,
     stages: StagePanel,
     pins: PinPanel,
@@ -193,8 +193,8 @@ impl App {
             host,
             wake: Arc::new(move || frame.request_repaint()),
             recent: kept.recent(),
+            catalog: CatalogPanel::new(kept.catalog_view()),
             kept,
-            search: String::new(),
             inspector: Inspector::default(),
             stages: StagePanel::default(),
             pins: PinPanel::default(),
@@ -265,6 +265,15 @@ impl App {
             }
             ViewCommand::ClosePanel(kind) => {
                 self.dock.close(kind);
+                true
+            }
+            ViewCommand::ShowCatalog(view) => {
+                if view != self.catalog.view() {
+                    self.catalog.set_view(view);
+                    if let Err(error) = self.kept.write_catalog_view(view) {
+                        self.toasts.error(error);
+                    }
+                }
                 true
             }
         };
@@ -1081,7 +1090,7 @@ impl eframe::App for App {
             document: self.document.as_mut(),
             tabs: &mut self.tabs,
             recent: &self.recent,
-            search: &mut self.search,
+            catalog: &mut self.catalog,
             inspector: &mut self.inspector,
             stages: &mut self.stages,
             pins: &mut self.pins,

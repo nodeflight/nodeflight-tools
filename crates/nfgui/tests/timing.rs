@@ -24,7 +24,8 @@ mod support;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Key, Modifiers, vec2};
-use support::{Editor, Place, TOP, common::large};
+use support::common::{large, projects::complete};
+use support::{Editor, Place, TOP};
 
 const FRAMES: usize = 300;
 /// Longest time of a frame without a change.
@@ -130,6 +131,44 @@ fn frames_with_150_blocks() {
     }
     drag_of_a_wire(&mut editor);
     edits(&mut editor);
+}
+
+#[test]
+#[ignore = "measures time"]
+fn frames_with_the_catalog() {
+    let place = Place::with(&large::files());
+    let mut editor = place.open();
+    let large = catalog(&mut editor, "150 blocks, 40 modules");
+    // The largest catalog of the fixtures.
+    let place = Place::with(&complete("sim"));
+    let mut editor = place.start(Some(&place.path("sim.nfproj")));
+    let sim = catalog(&mut editor, "42 modules");
+    for time in large.into_iter().chain(sim) {
+        assert!(time < BUDGET, "{time:?}");
+    }
+}
+
+/// Measures frames without a change with each view, and the first one with the blocks,
+/// which computes their drawings.
+fn catalog(editor: &mut Editor, name: &str) -> [Duration; 2] {
+    editor.click("Catalog");
+    let mut first = Vec::new();
+    let times = ["List", "Blocks"].map(|view| {
+        for _ in 0..10 {
+            editor.click("List");
+            editor.press_radio(view);
+            // The click takes one frame, and the next one has the other view.
+            frame(editor);
+            first.push(frame(editor));
+        }
+        let times = (0..FRAMES).map(|_| frame(editor)).collect();
+        report(&format!("{name}: frame with {view}"), times)
+    });
+    report(
+        &format!("{name}: first frame with Blocks"),
+        first.split_off(10),
+    );
+    times
 }
 
 fn drag_of_a_wire(editor: &mut Editor) {

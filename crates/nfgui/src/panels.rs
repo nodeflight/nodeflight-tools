@@ -23,7 +23,7 @@ use nf_core::diagnostic::Severity;
 use nf_diagram::{CanvasEvent, ItemId, Picture};
 
 use crate::bars::keyed;
-use crate::catalog;
+use crate::catalog::CatalogPanel;
 use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Question, ShownGraph};
@@ -40,8 +40,7 @@ pub struct Panels<'a> {
     pub document: Option<&'a mut Document>,
     pub tabs: &'a mut Tabs,
     pub recent: &'a [std::path::PathBuf],
-    /// Text in the search field of the catalog.
-    pub search: &'a mut String,
+    pub catalog: &'a mut CatalogPanel,
     pub inspector: &'a mut Inspector,
     pub stages: &'a mut StagePanel,
     pub pins: &'a mut PinPanel,
@@ -103,7 +102,7 @@ impl Content for Panels<'_> {
             return;
         };
         if kind == PanelKind::Catalog {
-            return parts(ui, document, self.tabs, self.search, self.requests);
+            return parts(ui, document, self.tabs, self.catalog, self.requests);
         }
         if kind == PanelKind::Inspector {
             return inspect(ui, document, self.tabs, self.inspector);
@@ -185,7 +184,7 @@ fn parts(
     ui: &mut Ui,
     document: &mut Document,
     tabs: &mut Tabs,
-    search: &mut String,
+    panel: &mut CatalogPanel,
     requests: &mut Vec<Request>,
 ) {
     let tab = tabs.active_mut();
@@ -197,7 +196,7 @@ fn parts(
         ui.weak("No open graph");
         return;
     };
-    if let Some(addition) = catalog::show(ui, &picture, search) {
+    if let Some(addition) = panel.show(ui, &picture, requests) {
         let event = tab.canvas().add(&picture, access.mode(), &addition);
         requests.extend(event.and_then(|event| request(tab, &picture, access, event)));
     }

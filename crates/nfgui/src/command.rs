@@ -23,6 +23,7 @@ use egui_phosphor::regular as icon;
 use nf_app::{Snapshot, StepId, Version};
 use nf_diagram::{Act, Alignment, Axis, Copied, Edit, ItemId, Missing, Pasted, Point, Subsystem};
 
+use crate::catalog::CatalogView;
 use crate::dock::PanelKind;
 use crate::stages::StageAct;
 use crate::tabs::TabId;
@@ -57,6 +58,8 @@ pub enum ViewCommand {
     Fit,
     OpenPanel(PanelKind),
     ClosePanel(PanelKind),
+    /// Shows the catalog in this way, also in later runs.
+    ShowCatalog(CatalogView),
 }
 
 /// What a widget of the window asks for. The window carries it out after the frame
