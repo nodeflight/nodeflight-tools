@@ -86,8 +86,8 @@ impl WireQuantity {
     }
 }
 
-/// Returns the type of the wire from the output or inport `source` to `target`; `None` when no known module
-/// gives it.
+/// Returns the type of the wire from the output or inport `source` to `target`; `None`
+/// when no known module gives it.
 pub(crate) fn type_of(
     project: &Snapshot,
     path: &str,

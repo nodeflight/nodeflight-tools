@@ -439,8 +439,8 @@ impl Picture {
 
     /// Returns the type of a wire that carries a vector; `None` for another wire.
     pub fn vector(&self, wire: &WireId) -> Option<LinkType> {
-        let source = self.source(wire)?;
-        let link_type = quantity::type_of(&self.project, &self.path, source, wire);
+        let source = direct(self.graph()?, borrowed_end(self.source(wire)?));
+        let link_type = quantity::type_of(&self.project, &self.path, &source, wire);
         link_type.filter(|link_type| link_type.size().is_some())
     }
 

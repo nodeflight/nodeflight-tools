@@ -273,6 +273,19 @@ fn both_ends_have_one_schedule() {
     assert!(compiles, "{texts:#?}");
 }
 
+#[test]
+fn a_label_passes_a_vector() {
+    let label = "label l from=\"nc.coef\" { at 0 0; tag t { at 0 0; }; }\n";
+    let nodes = |schedule| format!("{label}{}", notch("n", schedule, "l.t"));
+    assert_eq!(found(&nodes("fast")), (true, vec![]));
+    let (compiles, texts) = found(&nodes("slow"));
+    assert!(!compiles);
+    assert_eq!(texts.len(), 1, "{texts:#?}");
+    let reason =
+        "[schedule error]: Invalid vector between schedules, n.coef on slow reads nc.coef on fast";
+    assert!(texts[0].ends_with(reason), "{texts:#?}");
+}
+
 /// The error of the argument stands alone.
 #[test]
 fn an_unknown_schedule_gives_no_second_error() {

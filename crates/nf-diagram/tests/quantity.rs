@@ -166,6 +166,9 @@ fn a_wire_with_a_vector_has_its_type() {
         filters::TIME,
         &filters::notch("n", "fast", "p.same"),
         "block p graph=pass { at 0 0; input coef from=\"nc.coef\"; }\n",
+        "label l from=\"nc.coef\" { at 0 0; tag t { at 0 0; }; }\n",
+        "outport out from=\"l.t\" { at 0 0; }\n",
+        &filters::notch("m", "fast", "l.t"),
     ]
     .concat();
     let pass = "inport coef { at 0 0; }\noutport same from=\"coef\" { at 0 0; }\n";
@@ -189,8 +192,12 @@ fn a_wire_with_a_vector_has_its_type() {
     assert_eq!(
         wires,
         [
+            ("label l".to_owned(), coef(), vector),
+            ("m.coef".to_owned(), coef(), vector),
+            ("m.in".to_owned(), "time".to_owned(), None),
             ("n.coef".to_owned(), coef(), vector),
             ("n.in".to_owned(), "time".to_owned(), None),
+            ("outport out".to_owned(), coef(), vector),
             ("p.coef".to_owned(), coef(), vector),
         ]
     );
