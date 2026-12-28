@@ -18,7 +18,7 @@
 
 use nf_core::catalog::{
     Argument, ArgumentKind, Bounds, Catalog, Constant, Factor, Module, Number, Numeric, Omission,
-    Output, PeripheralType, Quantity, Signal, Units,
+    Output, PeripheralType, Quantity, SchedulePort, Signal, Units,
 };
 
 /// Returns the unit of a quantity, such as `rad/s²`; `None` for one without
@@ -100,14 +100,28 @@ fn omission<T: ToString>(omission: &Omission<T>) -> Option<String> {
     }
 }
 
-/// Returns kind, type, quantity, range and default of an argument in one line.
+/// Returns kind, type, quantity, range, marks and default of an argument in one line.
 pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
     let (word, mut parts, last) = match kind {
         ArgumentKind::Peripheral { accepts, .. } => ("peripheral", vec![accepts.to_string()], None),
         ArgumentKind::Schedule { port, .. } => {
-            ("schedule", vec![port.direction().to_string()], None)
+            let mut parts = vec![port.direction().to_string()];
+            if let SchedulePort::Out { rate: Some(rate) } = port {
+                parts.push(format!("{rate} Hz"));
+            }
+            ("schedule", parts, None)
         }
-        ArgumentKind::Link { signal: s, .. } => ("link", signal(s, units), None),
+        ArgumentKind::Link {
+            signal: s,
+            downsample,
+            ..
+        } => {
+            let mut parts = signal(s, units);
+            if *downsample {
+                parts.push("downsample".to_owned());
+            }
+            ("link", parts, None)
+        }
         ArgumentKind::Const(constant) => {
             let (parts, last) = match constant {
                 Constant::Float {

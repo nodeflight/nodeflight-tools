@@ -215,6 +215,40 @@ fn a_hover_in_a_netlist_tells_the_argument() {
 }
 
 #[test]
+fn a_hover_has_the_marks_of_a_module() {
+    let path = "/w/catalog/modules/m.nfmod";
+    let mut memory = flat();
+    let mut change = |path: &str, from: &str, to: &str| {
+        let changed = text(&memory, path).replace(from, to);
+        memory.insert(path.to_owned(), changed.into_bytes());
+    };
+    change(
+        path,
+        "kind=link type=float quantity=\"x\" {",
+        "kind=link type=float quantity=\"x\" downsample=#true {",
+    );
+    change(path, "dir=out {", "dir=out rate=111.1 {");
+    let graph = "/w/top.nfgraph";
+    for (pattern, part) in [
+        ("module=clo|ck", "`s`: schedule out, 111.1 Hz"),
+        ("module=sh|ow", "`in`: link float x, downsample"),
+        // The constant of `clock` is no longer the rate.
+        ("schedule fa|st", "rate 111.1 Hz"),
+    ] {
+        let found = hovered(&memory, graph, pattern);
+        assert!(found.contains(part), "{pattern}: {part} in {found}");
+    }
+
+    let mut memory = example("bench");
+    add(&mut memory, "/w/build", tree("examples/bench/build"));
+    let (path, timer) = ("/w/catalog/modules/sch_timer.nfmod", "dir=out");
+    let changed = text(&memory, path).replace(timer, "dir=out rate=8000");
+    memory.insert(path.to_owned(), changed.into_bytes());
+    let found = hovered(&memory, "/w/build/bench.nfnet", "sch fa|st");
+    assert!(found.contains("rate 8000 Hz"), "{found}");
+}
+
+#[test]
 fn a_name_leads_to_its_definition() {
     let mut memory = example("bench-lib");
     add(&mut memory, "/fw", tree("firmware"));

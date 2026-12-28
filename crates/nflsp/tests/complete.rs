@@ -446,7 +446,11 @@ fn description_files_suggest_their_words() {
             &["float", "int", "bool", "arming"],
         ),
         ("arg a kind=const type=|", &["float", "int", "bool"]),
-        ("arg a kind=link type=arming |", &["optional"]),
+        ("arg a kind=link type=arming |", &["downsample", "optional"]),
+        (
+            "arg a kind=link type=bool downsample=|",
+            &["#true", "#false"],
+        ),
         ("output o type=arming |", &[]),
         (
             "arg a |",
@@ -456,7 +460,9 @@ fn description_files_suggest_their_words() {
             "arg a kind=|",
             &["peripheral", "scheduler", "link", "const", "string"],
         ),
-        ("arg a kind=scheduler |", &["dir", "optional"]),
+        ("arg a kind=scheduler |", &["dir", "rate", "optional"]),
+        ("arg a kind=scheduler dir=out |", &["rate", "optional"]),
+        ("arg a kind=scheduler dir=in |", &["optional"]),
         ("arg a kind=scheduler dir=|", &["in", "out"]),
         ("arg a kind=const type=bool |", &["default", "optional"]),
         ("output o type=|", &["float", "int", "bool", "arming"]),

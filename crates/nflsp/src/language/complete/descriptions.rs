@@ -103,7 +103,13 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
                 ("optional", BOOL),
             ],
             Some("scheduler") => {
-                vec![("kind", KINDS), ("dir", &["in", "out"]), ("optional", BOOL)]
+                let mut all: Vec<Property> = vec![("kind", KINDS), ("dir", &["in", "out"])];
+                // An incomplete node without a direction can become a source.
+                if node.property("dir") != Some("in") {
+                    all.push(("rate", &[]));
+                }
+                all.push(("optional", BOOL));
+                all
             }
             Some("string") => vec![("kind", KINDS), ("optional", BOOL)],
             kind => {
@@ -117,6 +123,9 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
                 all.extend(NUMBER);
                 if is_const {
                     all.push(("default", if is_bool { BOOL } else { &[] }));
+                }
+                if kind == Some("link") {
+                    all.push(("downsample", BOOL));
                 }
                 all.push(("optional", BOOL));
                 all
