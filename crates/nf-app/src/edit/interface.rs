@@ -16,6 +16,7 @@
 
 //! Params, schedules, ports and notes of a graph.
 
+use nf_core::catalog::DisplayUnit;
 use nf_core::model::{Literal, Name, ParamKind, Point, ProjectPath, QuantityText, Real};
 use nf_kdl::{Node, Value};
 
@@ -26,7 +27,7 @@ use crate::command::{Constant, NewParam, ParamType, Setting};
 use crate::error::Refusal;
 
 /// Properties of a `param` node in canonical order.
-const PARAM: &[&str] = &["type", "quantity", "default", "min", "max"];
+const PARAM: &[&str] = &["type", "quantity", "unit", "default", "min", "max"];
 
 pub fn set_priority(schedule: &mut Node, priority: Option<u8>) -> Outcome {
     if let Some(priority) = priority {
@@ -59,6 +60,7 @@ pub fn change_note(note: &mut Node, text: Option<&str>, at: Option<Point>) -> Ou
 pub struct ParamChange<'a> {
     pub kind: Option<ParamType>,
     pub quantity: &'a Setting<QuantityText>,
+    pub unit: &'a Setting<DisplayUnit>,
     pub default: Option<&'a Constant>,
     /// `min` and `max`.
     pub limits: [&'a Setting<Literal>; 2],
@@ -70,6 +72,13 @@ impl ParamChange<'_> {
             tree::set_property(node, PARAM, "type", tree::bare(&kind.to_string()))?;
         }
         set_quantity(node, self.quantity)?;
+        match self.unit {
+            Setting::Keep => {}
+            Setting::Clear => drop(node.remove_prop("unit")),
+            Setting::Set(unit) => {
+                tree::set_property(node, PARAM, "unit", tree::quoted(&unit.to_string()))?;
+            }
+        }
         if let Some(default) = self.default {
             tree::set_property(node, PARAM, "default", tree::constant(default)?)?;
         }
@@ -115,6 +124,9 @@ pub fn set_kind(node: &mut Node, kind: &ParamKind) -> Outcome {
     node.set_prop(tree::word("type")?, tree::bare(word));
     if let Some(quantity) = quantity {
         node.set_prop(tree::word("quantity")?, tree::quoted(&quantity.value));
+    }
+    if let Some(unit) = kind.unit() {
+        node.set_prop(tree::word("unit")?, tree::quoted(&unit.to_string()));
     }
     node.set_prop(tree::word("default")?, default);
     for (key, value) in ["min", "max"].into_iter().zip(limits.into_iter().flatten()) {

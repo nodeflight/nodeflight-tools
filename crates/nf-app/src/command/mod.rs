@@ -38,6 +38,7 @@ mod param;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use nf_core::catalog::DisplayUnit;
 use nf_core::compile::WireTarget;
 use nf_core::model::{
     ArgumentValue, GraphReference, HierarchicalName, InnerPath, Literal, Name, Orientation, Point,
@@ -259,6 +260,13 @@ pub enum Command {
             with = "json::setting"
         )]
         quantity: Setting<QuantityText>,
+        /// Unit that tools show the values in.
+        #[serde(
+            default,
+            skip_serializing_if = "Setting::is_keep",
+            with = "json::setting"
+        )]
+        unit: Setting<DisplayUnit>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",

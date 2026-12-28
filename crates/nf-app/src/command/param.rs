@@ -16,7 +16,10 @@
 
 //! Param to add.
 
-use nf_core::model::{Limits, Literal, Name, NumericParam, ParamKind, QuantityText, Real};
+use nf_core::catalog::DisplayUnit;
+use nf_core::model::{
+    FloatQuantity, Limits, Literal, Name, NumericParam, ParamKind, QuantityText, Real,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{Constant, ParamType, json};
@@ -50,6 +53,12 @@ struct Fields {
         with = "json::optional"
     )]
     quantity: Option<QuantityText>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "json::optional"
+    )]
+    unit: Option<DisplayUnit>,
     #[serde(with = "json::one")]
     default: Constant,
     #[serde(
@@ -79,13 +88,23 @@ impl TryFrom<Fields> for NewParam {
 
     fn try_from(fields: Fields) -> Result<Self, String> {
         let kind = match fields.kind {
-            ParamType::Float => ParamKind::Float(number(&fields, "float", |literal| {
-                literal.to_f32().and_then(Real::new)
-            })?),
-            ParamType::Int => ParamKind::Int(number(&fields, "int", Literal::to_i32)?),
+            ParamType::Float => {
+                let real = |literal: &Literal| literal.to_f32().and_then(Real::new);
+                ParamKind::Float(number(&fields, "float", real, float_quantity)?)
+            }
+            ParamType::Int => ParamKind::Int(number(
+                &fields,
+                "int",
+                Literal::to_i32,
+                |text, unit| match unit {
+                    None => Ok(text.into()),
+                    Some(_) => Err("Unexpected unit beside type int".to_owned()),
+                },
+            )?),
             ParamType::Bool => {
                 let unexpected = [
                     ("quantity", fields.quantity.is_some()),
+                    ("unit", fields.unit.is_some()),
                     ("min", fields.min.is_some()),
                     ("max", fields.max.is_some()),
                 ];
@@ -114,10 +133,17 @@ fn mismatch(kind: &str, field: &str, value: &dyn std::fmt::Display) -> String {
     format!("Expected {kind} for {field}, found {value}")
 }
 
-fn number<T, Q: From<QuantityText>>(
+fn float_quantity(text: QuantityText, unit: Option<DisplayUnit>) -> Result<FloatQuantity, String> {
+    let error = format!("Unexpected unit beside quantity {text}, expected angle/time");
+    FloatQuantity::new(text.into(), unit.map(Into::into)).ok_or(error)
+}
+
+/// Reads a number whose quantity and unit `join` joins.
+fn number<T, Q>(
     fields: &Fields,
     kind: &str,
     parse: impl Fn(&Literal) -> Option<T>,
+    join: impl FnOnce(QuantityText, Option<DisplayUnit>) -> Result<Q, String>,
 ) -> Result<NumericParam<T, Q>, String> {
     let read = |field: &str, literal: &Literal| {
         parse(literal).ok_or_else(|| mismatch(kind, field, literal))
@@ -138,7 +164,7 @@ fn number<T, Q: From<QuantityText>>(
         _ => return Err("Expected both min and max".to_owned()),
     };
     Ok(NumericParam {
-        quantity: quantity.clone().into(),
+        quantity: join(quantity.clone(), fields.unit)?,
         default: default.into(),
         limits,
     })
@@ -147,6 +173,7 @@ fn number<T, Q: From<QuantityText>>(
 impl From<NewParam> for Fields {
     fn from(param: NewParam) -> Self {
         let real = |value: &Real| value.literal().clone();
+        let unit = param.kind.unit();
         let int = |value: &i32| Literal::from(*value);
         let (kind, quantity, default, limits) = match &param.kind {
             ParamKind::Float(number) => {
@@ -177,6 +204,7 @@ impl From<NewParam> for Fields {
             name: param.name,
             kind,
             quantity,
+            unit,
             default,
             min,
             max,

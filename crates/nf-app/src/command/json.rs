@@ -22,6 +22,7 @@
 use std::fmt;
 
 use nf_core::Shown;
+use nf_core::catalog::DisplayUnit;
 use nf_core::compile::WireTarget;
 use nf_core::model::{
     ArgumentValue, GraphReference, HierarchicalName, InnerPath, Literal, Name, Orientation, Point,
@@ -128,6 +129,7 @@ keyword! {
     Side, Side::parse, "left, right, top, bottom";
     Orientation, Orientation::parse, "right, left, up, down";
     ParamType, ParamType::parse, "float, int, bool";
+    DisplayUnit, DisplayUnit::parse, "Hz, rpm";
 }
 
 impl Json for String {

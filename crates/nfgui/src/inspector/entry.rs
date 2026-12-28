@@ -18,7 +18,7 @@
 
 use nf_app::command::{Command, Constant, Setting};
 use nf_core::Shown;
-use nf_core::catalog::{self, ArgumentKind, Bounds, Number, ValueType};
+use nf_core::catalog::{self, ArgumentKind, Bounds, DisplayUnit, Number, ValueType};
 use nf_core::model::{
     ArgumentValue, BlockKind, Graph, HierarchicalName, Literal, Name, NumericParam, ParamKind,
     ParamValue, QuantityText, ScheduleRole, WireReference,
@@ -227,6 +227,7 @@ fn param_change(picture: &Picture, param: &str) -> Result<Change, String> {
         name: name(param)?,
         kind: None,
         quantity: Setting::Keep,
+        unit: Setting::Keep,
         default: None,
         limits: [Setting::Keep, Setting::Keep],
         doc: Setting::Keep,
@@ -240,6 +241,7 @@ struct Change {
     name: Name,
     kind: Option<nf_app::command::ParamType>,
     quantity: Setting<QuantityText>,
+    unit: Setting<DisplayUnit>,
     default: Option<Constant>,
     /// Least and greatest value.
     limits: [Setting<Literal>; 2],
@@ -255,6 +257,7 @@ impl Change {
             name: self.name,
             kind: self.kind,
             quantity: self.quantity,
+            unit: self.unit,
             default: self.default,
             min,
             max,

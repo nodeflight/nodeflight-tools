@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use nf_core::catalog::ArgumentKind;
+use nf_core::catalog::{ArgumentKind, DisplayUnit};
 use nf_core::compile::{self, Allocation, Computed, Transfer, computed};
 use nf_core::model::{
     self, ArgumentValue, GraphReference, HierarchicalName, LoadedProject, Name, Named, Orientation,
@@ -110,9 +110,17 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ParamKind {
-    Float(Number<f32>),
+    Float {
+        #[serde(flatten)]
+        number: Number<f32>,
+        /// Unit that tools show the values in, which are in rad/s here.
+        #[serde(skip_serializing_if = "Option::is_none", with = "json::optional")]
+        unit: Option<DisplayUnit>,
+    },
     Int(Number<i32>),
-    Bool { default: bool },
+    Bool {
+        default: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -665,11 +673,10 @@ impl ParamKind {
             }
         }
         match kind {
-            model::ParamKind::Float(param) => Self::Float(number(
-                param,
-                &param.quantity.text().value,
-                model::Real::get,
-            )),
+            model::ParamKind::Float(param) => Self::Float {
+                number: number(param, &param.quantity.text().value, model::Real::get),
+                unit: param.quantity.unit(),
+            },
             model::ParamKind::Int(param) => {
                 Self::Int(number(param, &param.quantity.value, |value| *value))
             }
@@ -681,7 +688,7 @@ impl ParamKind {
 
     pub(super) fn default(&self) -> Scalar {
         match self {
-            Self::Float(number) => Scalar::Float(number.default),
+            Self::Float { number, .. } => Scalar::Float(number.default),
             Self::Int(number) => Scalar::Integer(number.default.into()),
             Self::Bool { default } => Scalar::Bool(*default),
         }

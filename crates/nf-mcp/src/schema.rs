@@ -76,6 +76,7 @@ enum Kind {
     Side,
     Orientation,
     ParamType,
+    DisplayUnit,
     Number,
     Constant,
     Argument,
@@ -113,6 +114,7 @@ impl Kind {
             Self::Side => json!({"enum": ["left", "right", "top", "bottom"]}),
             Self::Orientation => json!({"enum": ["right", "left", "up", "down"]}),
             Self::ParamType => json!({"enum": ["float", "int", "bool"]}),
+            Self::DisplayUnit => json!({"enum": ["Hz", "rpm"]}),
             Self::Number => json!({"type": "number"}),
             Self::Constant => json!({"type": ["number", "boolean"]}),
             Self::Argument => json!({"type": ["string", "number", "boolean"]}),
@@ -258,13 +260,14 @@ pub(crate) fn outline() -> Value {
 }
 
 const SOURCE: &str = "Source: <block>.<output>, <label>.<tag>, or the name of an inport";
-const DIRECT: &str = "Source: <block>.<output>, or the name of an inport; no tag";
+const DIRECT: &str = "Source: <block>.<output>, or an inport; no tag";
 const FLOW: &str = "Direction of the signal flow";
 const PLACE: &str = "Top left corner, [x, y]";
-const BENDS: &str = "Bends of the wire from the source on; none for an automatic route";
+const BENDS: &str = "Bends from the source on; none for an automatic route";
 const READERS: &str = "Readers to wire, <block>.<input> or outports";
-const LAST: &str = "Place among the items of the kind, counted from 0; default last";
-const KEPT: &str = "New place among the items of the kind, counted from 0";
+const LAST: &str = "Place in its list, counted from 0; default last";
+const KEPT: &str = "New place in its list, counted from 0";
+const UNIT: &str = "Display unit for quantity angle/time; numbers stay in rad/s";
 
 const fn required(name: &'static str, kind: Kind, about: &'static str) -> Field {
     Field {
@@ -481,12 +484,13 @@ const COMMANDS: &[Command] = &[
     ),
     Command {
         op: "add_param",
-        about: "Adds a param to a graph. A bool has no quantity, min and max; the other types need a quantity.",
+        about: "Adds a param to a graph. A bool has no quantity, unit, min and max; the other types need a quantity.",
         fields: &[
             GRAPH,
             NAME,
             required("type", Kind::ParamType, ""),
             optional("quantity", Kind::Quantity, "Such as 1, time or angle/time"),
+            optional("unit", Kind::DisplayUnit, UNIT),
             required("default", Kind::Constant, ""),
             optional("min", Kind::Number, ""),
             optional("max", Kind::Number, ""),
@@ -503,6 +507,7 @@ const COMMANDS: &[Command] = &[
             NAME,
             optional("type", Kind::ParamType, ""),
             setting("quantity", Kind::Quantity, ""),
+            setting("unit", Kind::DisplayUnit, UNIT),
             optional("default", Kind::Constant, ""),
             setting("min", Kind::Number, ""),
             setting("max", Kind::Number, ""),

@@ -125,6 +125,10 @@ fn samples(kind: Kind) -> (Vec<Value>, Vec<Value>) {
             vec![json!("float"), json!("int")],
             vec![json!("string"), json!(1)],
         ),
+        Kind::DisplayUnit => (
+            vec![json!("Hz"), json!("rpm")],
+            vec![json!("hz"), json!("rad/s"), json!(1)],
+        ),
         Kind::Number => (vec![json!(1), json!(1.5)], vec![json!("1"), json!(true)]),
         Kind::Constant => (vec![json!(1)], vec![json!("1"), json!([1])]),
         Kind::Argument => (
@@ -214,9 +218,9 @@ fn minimal(command: &Command) -> Map<String, Value> {
             json.insert(field.name.to_owned(), value);
         }
     }
-    // A number needs one.
+    // A number needs one, and a unit needs this one.
     if command.op == "add_param" {
-        json.insert("quantity".to_owned(), json!("1"));
+        json.insert("quantity".to_owned(), json!("angle/time"));
     }
     json
 }

@@ -19,7 +19,8 @@
 use std::collections::BTreeMap;
 
 use nf_core::catalog::{
-    self, Bounds, Constant, Direction, Export, Number, Resource, ResourceKind, SchedulePort,
+    self, Bounds, Constant, Direction, DisplayUnit, Export, Number, Resource, ResourceKind,
+    SchedulePort,
 };
 use nf_core::compile::Allocation;
 use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
@@ -228,12 +229,20 @@ pub enum ArgumentKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Signal {
-    Float(Numeric<f32>),
+    Float {
+        #[serde(flatten)]
+        number: Numeric<f32>,
+        /// Unit that tools show the values in, which are in rad/s here.
+        #[serde(skip_serializing_if = "Option::is_none", with = "json::optional")]
+        unit: Option<DisplayUnit>,
+    },
     /// Vector: a `float` with the number of its values.
     #[serde(rename = "float")]
     Floats {
         size: u8,
         quantity: String,
+        #[serde(skip_serializing_if = "Option::is_none", with = "json::optional")]
+        unit: Option<DisplayUnit>,
     },
     Int(Numeric<i32>),
     Bool,
@@ -244,7 +253,13 @@ pub enum Signal {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ValueType {
-    Float(Numeric<f32>),
+    Float {
+        #[serde(flatten)]
+        number: Numeric<f32>,
+        /// As in [`Signal::Float`].
+        #[serde(skip_serializing_if = "Option::is_none", with = "json::optional")]
+        unit: Option<DisplayUnit>,
+    },
     Int(Numeric<i32>),
     Bool,
 }
@@ -606,7 +621,10 @@ impl ArgumentKind {
             catalog::ArgumentKind::Const(constant) => {
                 let (value, omission) = match constant {
                     Constant::Float { numeric, omission } => (
-                        ValueType::Float(Numeric::new(numeric.quantity.quantity(), &numeric.range)),
+                        ValueType::Float {
+                            number: Numeric::new(numeric.quantity.quantity(), &numeric.range),
+                            unit: numeric.quantity.unit(),
+                        },
                         Omission::new(omission, Scalar::Float),
                     ),
                     Constant::Int { numeric, omission } => (
@@ -639,12 +657,14 @@ impl Omission {
 impl Signal {
     fn new(signal: &catalog::Signal) -> Self {
         match signal {
-            catalog::Signal::Float(numeric) => {
-                Self::Float(Numeric::new(numeric.quantity.quantity(), &numeric.range))
-            }
+            catalog::Signal::Float(numeric) => Self::Float {
+                number: Numeric::new(numeric.quantity.quantity(), &numeric.range),
+                unit: numeric.quantity.unit(),
+            },
             catalog::Signal::Floats { size, quantity } => Self::Floats {
                 size: size.get(),
                 quantity: quantity.quantity().to_string(),
+                unit: quantity.unit(),
             },
             catalog::Signal::Int(numeric) => {
                 Self::Int(Numeric::new(&numeric.quantity, &numeric.range))

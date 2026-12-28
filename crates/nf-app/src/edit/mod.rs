@@ -560,6 +560,7 @@ impl<'w> Draft<'w> {
                 name,
                 kind,
                 quantity,
+                unit,
                 default,
                 min,
                 max,
@@ -569,6 +570,7 @@ impl<'w> Draft<'w> {
                 let change = interface::ParamChange {
                     kind: *kind,
                     quantity,
+                    unit,
                     default: default.as_ref(),
                     limits: [min, max],
                 };

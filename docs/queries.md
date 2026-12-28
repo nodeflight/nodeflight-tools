@@ -188,6 +188,9 @@ Without `place`, a block of the project cannot be resolved: `delay` and
 - `name`, `value` and `in` are the fields of
   [`set_value`](commands.md#values). The list is sorted by the name. A param that an instance
   binds to one of its graph has no entry of its own.
+- `unit` is there beside `quantity` for a param that has a
+  [unit](formats/descriptions.md#units-of-angular-velocities), here and in
+  [`graph`](#graph). All numbers stay in rad/s.
 - `value` is the one that applies. `in` is the variables file that gives it;
   without `in` it is the default. `value` is left out when a variables file that
   is not known can have another one.
@@ -261,11 +264,15 @@ it as well; a change of another file of the catalog does not.
 | - | - |
 | `peripheral` | `type` that it accepts |
 | `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of, then with the `rate` in Hz if the module fixes it |
-| `link` | `type`: `float`, `int`, `bool` or `arming`. For a number `quantity`, `min` and `max`. `size` for a [vector](formats/descriptions.md#vectors) of floats: the number of its values, without `min` and `max`. `"downsample": true` for an input that is meant to read single samples of a faster source |
-| `const` | `type`: `float`, `int` or `bool`. For a number `quantity`, `min` and `max`. `default` |
+| `link` | `type`: `float`, `int`, `bool` or `arming`. For a number `quantity`, `min` and `max`. `size` for a [vector](formats/descriptions.md#vectors) of floats: the number of its values, without `min` and `max`. `unit`, see below. `"downsample": true` for an input that is meant to read single samples of a faster source |
+| `const` | `type`: `float`, `int` or `bool`. For a number `quantity`, `min` and `max`. `unit`, see below. `default` |
 | `string` | |
 
 An `output` has the `type` with the same fields, without `downsample`.
+
+`unit` is `Hz` or `rpm` for a `float` whose description chooses the
+[unit](formats/descriptions.md#units-of-angular-velocities) in which tools show the
+values. It is left out otherwise. The numbers of the answer are in rad/s in both cases.
 
 `"optional": true` marks an argument that can be left out. A `const` can be left
 out with `default` as well. [Rates](formats/descriptions.md#rates) has the meaning of

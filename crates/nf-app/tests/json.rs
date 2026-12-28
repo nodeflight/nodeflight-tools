@@ -154,6 +154,22 @@ fn errors_name_the_field() {
             "Expected both min and max",
         ),
         (
+            r#"[{"op": "add_param", "in": "a", "name": "b", "type": "bool", "default": true, "unit": "Hz"}]"#,
+            "Unexpected unit beside type bool",
+        ),
+        (
+            r#"[{"op": "add_param", "in": "a", "name": "b", "type": "int", "quantity": "angle/time", "default": 1, "unit": "Hz"}]"#,
+            "Unexpected unit beside type int",
+        ),
+        (
+            r#"[{"op": "add_param", "in": "a", "name": "b", "type": "float", "quantity": "1/time", "default": 1, "unit": "Hz"}]"#,
+            "Unexpected unit beside quantity 1/time, expected angle/time",
+        ),
+        (
+            r#"[{"op": "change_param", "in": "a", "name": "b", "unit": "rad/s"}]"#,
+            "Invalid keyword rad/s, expected Hz, rpm",
+        ),
+        (
             r#"[{"op": "create_subsystem", "in": "a", "blocks": ["b"], "name": "c", "graph": "d", "path": "../d.nfgraph"}]"#,
             "Invalid path ../d.nfgraph",
         ),

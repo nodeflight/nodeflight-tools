@@ -250,6 +250,14 @@ A name in the `show` of an instance is no use:
 ```
 
 ```json
+{"op": "add_param", "in": "system.nfgraph", "name": "cutoff", "type": "float", "quantity": "angle/time", "unit": "Hz", "default": 628.31854}
+```
+
+```json
+{"op": "change_param", "in": "system.nfgraph", "name": "cutoff", "unit": "rpm"}
+```
+
+```json
 {"op": "remove_param", "in": "system.nfgraph", "name": "half"}
 ```
 
@@ -306,7 +314,11 @@ A name in the `show` of an instance is no use:
 ```
 
 - `type` is `float`, `int` or `bool`. `quantity` is required for `float` and
-  `int`; `bool` has none, and neither `min` nor `max`.
+  `int`; `bool` has none, and neither `unit`, `min` nor `max`.
+- `unit` is `Hz` or `rpm`, for a `float` with the quantity `angle/time`. It is the
+  [unit](formats/descriptions.md#units-of-angular-velocities) in which tools show the
+  values. The numbers of a command stay in rad/s, here and in `set_value` and `set_arg`.
+  `null` in `change_param` removes it, which a change to another type or quantity needs.
 - A schedule with `priority` belongs to the hardware patch, one without is a
   port of a control loop. `change_schedule` cannot turn one into the other.
 

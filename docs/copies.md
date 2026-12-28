@@ -132,8 +132,8 @@ them. All of them are added, or none is.
 | Name of a label | As for a block. Blocks and labels share their names. The wires that read its tags follow, and the tags keep their names |
 | Tag without its label | In the graph of the copy, one more tag of the label. It keeps its name when that is free, and else gets the next free name `t1`, `t2` and so on. The new blocks that read it follow. In every other graph, also in one with a label of the same name, the tag is left out and its inputs stay open |
 | Wire from another item | Stays when the copy comes from this graph, by the names of the project and the graph, and the graph still has the source under its name. It gets an automatic route. In every other case the input stays open, and a label has no source |
-| Param with the same declaration in the graph | Shared. The type, the quantity, the default and the limits count, and the description does not |
-| Param that the graph does not have | Added, with its description |
+| Param with the same declaration in the graph | Shared. The type, the quantity, the default and the limits count, and the unit and the description do not |
+| Param that the graph does not have | Added, with its unit and its description |
 | Param with another declaration in the graph | The declaration of the graph stays. The copy gets a param of its own with the next free number |
 | Param that the text does not declare | The param of the graph with this name. Without one, the input stays open |
 | Schedule | Its name stays. The compiler reports a schedule that the graph does not have |
