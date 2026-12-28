@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 pub mod disk;
+pub mod interactive;
 
 use std::env;
 use std::io::{self, Write};
