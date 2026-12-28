@@ -572,10 +572,13 @@ system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz fr
 - `--revision <path>=<revision>` applies the batch only while the file has this
   [revision](commands.md#revisions), as `query` gives it. The option can occur
   several times.
+- Without `--revision`, a batch applies to the files as they are at the moment of the
+  edit. A script that has read the project before gives the revisions, and is refused
+  after a change.
 - A batch that is refused writes nothing. The error is one of those of the
   [edit commands](commands.md#errors), with the exit code 1.
 - An edit can leave a project with errors, which a later edit mends. The files
-  are written, and the exit code is 1.
+  are written, and the exit code is 1, so that a CI job sees the errors.
 - When a file to write has changed since the command read it, nothing is written:
   `[save error]: Cannot save <path>, changed in storage`, with the exit code 2.
   Each file is replaced as a whole; several files are replaced one after another.
