@@ -104,6 +104,18 @@ impl LoadedLibrary {
     pub fn graphs(&self) -> impl Iterator<Item = (&Name, &File<Graph>)> {
         self.graphs.iter()
     }
+
+    /// Returns the path that annotations of a netlist have for the file of the library at
+    /// a project path: the last component of the library path and the path below it.
+    pub fn annotation_path(&self, path: &str) -> String {
+        let entry = self.entry.path.value.as_str();
+        let name = entry.rsplit('/').next().unwrap_or(entry);
+        // The library file is directly in the directory.
+        let file = self.file.path();
+        let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
+        let inner = path.strip_prefix(directory).unwrap_or(path);
+        format!("{name}/{}", inner.trim_start_matches('/'))
+    }
 }
 
 impl LoadedProject {

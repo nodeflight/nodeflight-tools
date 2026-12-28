@@ -98,19 +98,13 @@ impl<'p> Source<'p> {
     }
 
     /// Returns the path in annotations: the project path, or for a file of a
-    /// library the last component of the library path and the path below it.
+    /// library the [`annotation_path`](LoadedLibrary::annotation_path).
     pub(super) fn label(&self) -> String {
         let path = self.file.path();
-        let Scope::Library(library) = self.scope else {
-            return path.to_owned();
-        };
-        let entry = library.entry().path.value.as_str();
-        let name = entry.rsplit('/').next().unwrap_or(entry);
-        // The library file is directly in the directory.
-        let file = library.file().path();
-        let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
-        let inner = path.strip_prefix(directory).unwrap_or(path);
-        format!("{name}/{}", inner.trim_start_matches('/'))
+        match self.scope {
+            Scope::Top | Scope::Project => path.to_owned(),
+            Scope::Library(library) => library.annotation_path(path),
+        }
     }
 }
 

@@ -204,6 +204,36 @@ impl Snapshot {
         find(&self.project, path)
     }
 
+    /// Returns the project paths of the graphs that `file` means in an annotation
+    /// `#@ origin` of a netlist, or as a project path. The graph with that project path
+    /// comes first. Files of two libraries can have the same name in annotations.
+    pub fn graphs_of(&self, file: &str) -> Vec<&str> {
+        let own = self.graph(file).map(|(own, _)| own.path);
+        let mut paths: Vec<&str> = own.into_iter().collect();
+        for library in self.project.libraries() {
+            for (_, graph) in library.graphs() {
+                let path = graph.path();
+                // A library can list a file under two names.
+                if library.annotation_path(path) == file && !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+        paths
+    }
+
+    /// Returns the instances on the way from the top graph to `instance`, a hierarchical
+    /// name: the name of each block with the project path of its graph. `None` when the
+    /// project has no such instance.
+    pub fn instances_to<'a>(&'a self, instance: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
+        let mut path = self.project.top().path();
+        let blocks = instance.split('/').map(|block| {
+            path = self.target(path, block)?;
+            Some((block, path))
+        });
+        blocks.collect()
+    }
+
     /// Returns the path of the graph that `block` of the graph at `path`
     /// instantiates; `None` for a module.
     pub fn target(&self, path: &str, block: &str) -> Option<&str> {

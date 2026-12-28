@@ -237,3 +237,62 @@ fn a_bound_param_stands_for_the_one_above() {
     }
     assert!(count > 0);
 }
+
+/// Every `#@ origin` of a compiled project leads to a graph with the block, through the
+/// instance that it names.
+#[test]
+fn an_origin_leads_to_its_graph() {
+    let mut counts = [0; 2];
+    for (name, files) in support::all() {
+        let workspace = support::open(&files, name);
+        let project = snapshot(&workspace);
+        let compiled = nf_core::compile::compile(project.project());
+        let Ok(compiled) = compiled else { continue };
+        let texts = compiled.files.iter().map(|file| &file.bytes);
+        for text in texts.filter_map(|bytes| std::str::from_utf8(bytes).ok()) {
+            let origins = text.lines().filter_map(|l| l.strip_prefix("#@ origin "));
+            for origin in origins {
+                let mut words = origin.split(' ');
+                let graphs = project.graphs_of(words.next().expect("origin has a file"));
+                let mut values = words.filter_map(|word| word.split_once('='));
+                let Some(("block", block)) = values.next() else {
+                    continue;
+                };
+                let graph = match values.next() {
+                    Some((_, instance)) => {
+                        let instances = project.instances_to(instance);
+                        let instances = instances.expect("instance is there");
+                        assert_eq!(instances.len(), instance.split('/').count());
+                        counts[1] += 1;
+                        instances.last().expect("instance has a graph").1
+                    }
+                    None => project.project().top().path(),
+                };
+                assert!(graphs.contains(&graph), "{name}: {origin}");
+                let (_, content) = project.graph(graph).expect("graph is there");
+                assert!(content.blocks.get(block).is_some(), "{name}: {origin}");
+                counts[0] += 1;
+            }
+        }
+    }
+    assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
+}
+
+#[test]
+fn a_graph_has_its_project_path_and_the_one_of_annotations() {
+    let files = projects::project("bench-lib");
+    let workspace = support::open(&files, "bench-lib.nfproj");
+    let project = snapshot(&workspace);
+    let library = "lib/nf-wave/lowpass1.nfgraph";
+    for file in [library, "nf-wave/lowpass1.nfgraph"] {
+        assert_eq!(project.graphs_of(file), [library]);
+    }
+    assert_eq!(project.graphs_of("system.nfgraph"), ["system.nfgraph"]);
+    for file in ["lowpass1.nfgraph", "wave/lowpass1", "nf-wave", ""] {
+        assert!(project.graphs_of(file).is_empty(), "{file}");
+    }
+    assert_eq!(project.instances_to("lp"), Some(vec![("lp", library)]));
+    for instance in ["none", "filt", "lp/err", "lp/", ""] {
+        assert_eq!(project.instances_to(instance), None, "{instance}");
+    }
+}
