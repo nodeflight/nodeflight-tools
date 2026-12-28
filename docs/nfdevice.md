@@ -443,9 +443,9 @@ unless `--int` replaces all of them with those of the deployment.
 3. Checks the `/int` that the board has afterwards: `boot.nfnet` with the files
    that it includes from `/int` has to load with the new firmware, and to have the
    module `nfcp` on a USB port. Without that, the next update would need the boot
-   button. Files of other disks do not count; errors in them are a warning. Files
-   of a kept `/int` that differ from the deployment are listed, without
-   `/int/modules`.
+   button. Files of other disks do not count: errors in them are a warning, and so
+   is a card that is missing or cannot be read. Files of a kept `/int` that differ
+   from the deployment are listed, without `/int/modules`.
 4. Checks that the port is the USB port of the device: its serial number is made of
    the chip ID.
 5. Requests the boot loader once, when no other device is in it, and waits up to
@@ -605,6 +605,7 @@ device: reset or power cycle starts firmware
 | `[boot loader error]: Not supported by device`, `Unknown request` | The firmware has no request for the boot loader: use the boot button |
 | `[boot loader error]: Request without effect` | The request was lost. It is never sent twice: repeat the command |
 | `[boot loader error]: Read protection active` | The chip gives no access to its flash. Removing the protection erases the whole flash, which this command does not do |
+| `[update warning]: Cannot read ..., not checked with new firmware` | The card is missing or damaged. The update goes on, and the configuration on the card can fail to load afterwards |
 | `[usb error]: Unexpected device in boot loader` | A second board could not be told from the first: disconnect it |
 | `[usb error]: Several devices in boot loader` | Same |
 | `[usb error]: Missing device in boot loader` | The boot loader did not appear |

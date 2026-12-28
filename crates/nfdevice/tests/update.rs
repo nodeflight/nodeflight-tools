@@ -96,6 +96,11 @@ impl Case {
 /// Line of the board metadata with the name.
 const NAME: &str = "name \"NUCLEO-F746ZG test bed\"";
 
+/// Class and operation of `FILE OPEN`, and the status code of a storage error.
+const FILE: u8 = 2;
+const OPEN: u8 = 2;
+const IO_ERROR: u8 = 11;
+
 const RESTARTED: &str = "device: flash not changed, old firmware started\n";
 
 #[test]
@@ -430,6 +435,51 @@ fn files_on_the_card_that_no_longer_load_are_a_warning() {
     let warning = "[update warning]: Files on card do not load with new firmware\n\
                    /ext/nf/main.nfnet:2:";
     assert!(output.err.contains(warning), "{}", output.err);
+}
+
+/// `FILE OPEN` of the first file outside `/int`: the update opens the files of
+/// `/int` before, of the module descriptions `build.id` alone.
+fn first_open_on_card(build: &Build) -> Trigger {
+    let files = build.internal.keys();
+    let own = files.filter(|path| !path.starts_with("modules/")).count();
+    Trigger::on(FILE, OPEN).after(own as u32 + 1)
+}
+
+#[test]
+fn a_card_that_cannot_be_read_is_a_warning() {
+    let warning = "[update warning]: Cannot read /ext/nf/main.nfnet, \
+                   not checked with new firmware: Storage error\n";
+    for (index, options) in [&[][..], &["--int"]].into_iter().enumerate() {
+        let case = Case::new(&format!("update_no_card_{index}"));
+        let trigger = first_open_on_card(&case.old);
+        case.board.nfcp().inject(Fault::Fail(IO_ERROR), trigger);
+        let output = case.update(options).expect(0);
+        assert!(output.err.contains(warning), "{}", output.err);
+        assert!(!output.err.contains("do not load"), "{}", output.err);
+        let flash = case.board.flash();
+        assert!(flash[..SPLIT] == case.new.flash()[..SPLIT], "old program");
+    }
+}
+
+#[test]
+fn a_file_of_int_that_cannot_be_read_is_an_error() {
+    let case = Case::new("update_unreadable_int");
+    let open = Trigger::on(FILE, OPEN);
+    case.board.nfcp().inject(Fault::Fail(IO_ERROR), open);
+    let message = "[device error]: FILE OPEN: Storage error\n";
+    case.assert_refused_before(case.update(&[]), message);
+}
+
+/// A device without an answer cannot be asked for the boot loader either.
+#[test]
+fn a_device_that_stops_answering_at_the_card_is_an_error() {
+    let case = Case::new("update_silent_card");
+    let trigger = first_open_on_card(&case.old).times(u32::MAX);
+    case.board.nfcp().inject(Fault::LoseRequest, trigger);
+    let output = case.update(&[]).expect(2);
+    assert!(!output.err.contains("[update warning]"), "{}", output.err);
+    assert_eq!(case.board.boot_loader_requests(), 0);
+    case.assert_unchanged();
 }
 
 #[test]

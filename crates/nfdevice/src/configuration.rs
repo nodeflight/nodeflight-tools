@@ -26,7 +26,7 @@ use nfcp::file::{DevicePath, Directory, EntryName, Kind};
 use nfcp::{Clock, Error, Session, Transport};
 
 use crate::build::Build;
-use crate::failure::Failure;
+use crate::failure::{Failure, is_silent};
 
 /// File that the load of a device starts from.
 pub const BOOT: &str = "/int/boot.nfnet";
@@ -46,7 +46,13 @@ struct Volume<'v, 's, 'c, T, C> {
     path: String,
     session: &'v RefCell<&'s mut Session<'c, T, C>>,
     /// First failure other than a missing file, after which no file is read.
-    failure: &'v RefCell<Option<Error>>,
+    failure: &'v RefCell<Option<Unreadable>>,
+}
+
+/// Failure to read a file of a device, other than a missing one.
+pub struct Unreadable {
+    pub path: DevicePath,
+    pub error: Error,
 }
 
 impl<T: Transport, C: Clock> Files for Volume<'_, '_, '_, T, C> {
@@ -66,7 +72,7 @@ impl<T: Transport, C: Clock> Files for Volume<'_, '_, '_, T, C> {
             Err(error) => match error.failure() {
                 Some(Refusal::NotFound | Refusal::Denied) => Err(ReadError::Missing),
                 _ => {
-                    *failure = Some(error);
+                    *failure = Some(Unreadable { path, error });
                     Err(ReadError::Unreadable)
                 }
             },
@@ -91,12 +97,13 @@ impl Files for BuildVolume<'_> {
 }
 
 /// Calls `inspect` with the disks of the device, and `internal` in place of its
-/// `/int`.
+/// `/int`. A file that the device cannot read takes the place of the result. A
+/// device that does not answer is a failure.
 pub fn with_disks<T: Transport, C: Clock, R>(
     session: &mut Session<'_, T, C>,
     internal: impl Files,
     inspect: impl FnOnce(&PathMap<'_>) -> R,
-) -> Result<R, Failure> {
+) -> Result<Result<R, Unreadable>, Failure> {
     let volumes = session.list(Directory::Root)?;
     let session = RefCell::new(session);
     let failure = RefCell::new(None);
@@ -120,8 +127,9 @@ pub fn with_disks<T: Transport, C: Clock, R>(
     let result = inspect(&map);
     drop(map);
     match failure.into_inner() {
-        Some(error) => Err(error.into()),
-        None => Ok(result),
+        Some(Unreadable { error, .. }) if is_silent(&error) => Err(error.into()),
+        Some(unreadable) => Ok(Err(unreadable)),
+        None => Ok(Ok(result)),
     }
 }
 
@@ -165,7 +173,7 @@ pub fn load_from<T: Transport, C: Clock>(
     });
     drop(map);
     match (failure.into_inner(), result) {
-        (Some(error), _) => Err(error.into()),
+        (Some(Unreadable { error, .. }), _) => Err(error.into()),
         (None, Ok(load)) => Ok(load),
         (None, Err(_)) => Err(Failure::refused(format!(
             "[compatibility error]: Missing {BOOT} on device"

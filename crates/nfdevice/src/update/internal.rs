@@ -29,7 +29,7 @@ use nfcp::file::{DevicePath, EntryName, Kind};
 use nfcp::{Clock, Session, Transport};
 
 use super::disk;
-use crate::configuration;
+use crate::configuration::{self, Unreadable};
 use crate::descriptions::parse_build_id;
 use crate::failure::Failure;
 
@@ -158,20 +158,24 @@ impl Internal {
     }
 
     /// Checks the files of the other disks of a device, such as its card, that
-    /// these files include. Returns the errors.
+    /// these files include. Returns the errors, or the first file that the device
+    /// cannot read, such as without a card.
     pub fn check_disks<T: Transport, C: Clock>(
         &self,
         session: &mut Session<'_, T, C>,
         catalog: &Catalog,
-    ) -> Result<Vec<String>, Failure> {
+    ) -> Result<Result<Vec<String>, Unreadable>, Failure> {
         let inspection =
-            configuration::with_disks(session, self, |map| self.inspect(map, catalog))?;
+            match configuration::with_disks(session, self, |map| self.inspect(map, catalog))? {
+                Ok(inspection) => inspection,
+                Err(unreadable) => return Ok(Err(unreadable)),
+            };
         let diagnostics = inspection.map(|inspection| inspection.diagnostics);
         let diagnostics = diagnostics.unwrap_or_default().into_iter();
         // `check` covers those of `/int`. A missing file is one of them.
         let errors = diagnostics
             .filter(|found| found.severity == Severity::Error && !found.path.starts_with("/int/"));
-        Ok(errors.map(|found| found.to_string()).collect())
+        Ok(Ok(errors.map(|found| found.to_string()).collect()))
     }
 
     /// Compares the files, without the module descriptions, with those of

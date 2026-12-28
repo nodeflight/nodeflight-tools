@@ -33,6 +33,7 @@ use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use crate::cli::UpdateArgs;
+use crate::configuration::Unreadable;
 use crate::connect::{self, Connector, Port};
 use crate::console::Console;
 use crate::failure::Failure;
@@ -447,12 +448,26 @@ impl<C: Connector> Job<'_, C> {
                 InternalFiles::Keep => &internal,
                 InternalFiles::Replace => &deployment.internal,
             };
-            let errors = internal.check_disks(session, deployment.catalog())?;
-            if !errors.is_empty() {
-                console.message("[update warning]: Files on card do not load with new firmware");
-            }
-            for error in errors {
-                console.message(error);
+            // A bad or missing card must not block the firmware that may be the
+            // remedy. The boot button would be the only other way.
+            match internal.check_disks(session, deployment.catalog())? {
+                Ok(errors) => {
+                    if !errors.is_empty() {
+                        console.message(
+                            "[update warning]: Files on card do not load with new firmware",
+                        );
+                    }
+                    for error in errors {
+                        console.message(error);
+                    }
+                }
+                Err(Unreadable { path, error }) => {
+                    let cause = error.failure();
+                    let cause = cause.map_or_else(|| error.to_string(), |cause| cause.to_string());
+                    console.message(format!(
+                        "[update warning]: Cannot read {path}, not checked with new firmware: {cause}"
+                    ));
+                }
             }
         }
         if !self.connector.bus().devices()?.is_empty() {
