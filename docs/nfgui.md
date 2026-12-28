@@ -77,6 +77,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
 | Panel Problems | [Diagnostics](#problems) of the project, as in `nfutil check`, and the number of each kind. A click on one shows the item that it is about |
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
+| Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, and the numbers of errors and warnings |
 
 A drag of its tab moves a panel. A closed panel opens at its default place. The
@@ -147,6 +148,7 @@ one, the panel shows the list.
 | Open project | `Ctrl+O` |
 | Save | `Ctrl+S` |
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
+| List the [unsaved changes](#unsaved-changes) | `Show changes` in the menu of the window, or the panel Changes |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Graph above | `Alt+Up` |
 | Fit graph | `Home` |
@@ -533,7 +535,7 @@ the reason:
 | `The project does not have the param` | A variables file has a value for an unknown name |
 | `The check of the last change is not done` | The list is the one of an earlier state |
 
-`[conflict error]: Changed project, problem not shown` tells that the project has changed
+`[conflict error]: Changed project, item not shown` tells that the project has changed
 since the click.
 
 A block with an error has a red disc with a cross at a corner, and one with a warning but no
@@ -687,6 +689,27 @@ A reload of project files is one step of the undo history.
 A project file with a text error does not load. The window then shows the last
 state without the error, read-only, and the error in the panel [Problems](#problems).
 Editing goes on after a reload of the repaired file.
+
+### Unsaved changes
+
+The panel Changes lists the differences between the saved files and the present state.
+`Show changes` in the menu opens it, and is dimmed without unsaved changes. The list
+follows each change, undo and save.
+
+Each file has a line with its role and its path, and below it the lines that
+[`nfutil diff`](nfutil.md#diff) prints for the file, with those of `--layout`:
+
+| Line | Click |
+| - | - |
+| Something in a graph, value of a param, peripheral | Shows the item, as by a click on a [problem](#problems) of it |
+| Note | Selects the note in its graph |
+| Stage | Opens the panel Stages |
+| Something that is removed, dimmed | None. The present state does not have it, and the tooltip says so |
+| Other line of the project file | None |
+
+`Text changed, no item` stands for a file with another text and the same items, such as one
+with another comment. `Text changed, errors in file` stands for a file that cannot be read
+as its format.
 
 ## Build
 

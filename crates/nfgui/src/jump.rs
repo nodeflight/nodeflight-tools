@@ -26,7 +26,7 @@ use crate::pins::PinPanel;
 use crate::tabs::Tabs;
 
 /// Returns an item of a graph with its kind.
-pub fn named(item: &GraphItem) -> String {
+fn named(item: &GraphItem) -> String {
     match item {
         GraphItem::Graph => "graph".to_owned(),
         GraphItem::Schedule(name) => format!("schedule {name}"),
@@ -38,6 +38,18 @@ pub fn named(item: &GraphItem) -> String {
         GraphItem::Block(name) => format!("block {name}"),
         GraphItem::Input { block, input } => format!("input {input} of block {block}"),
         GraphItem::Note { .. } => "note".to_owned(),
+    }
+}
+
+/// Returns what a click on a line about an item does.
+pub fn description(site: &Site) -> String {
+    match site {
+        Site::Graph { graph, item } => match item {
+            GraphItem::Graph => format!("Show graph {graph}"),
+            item => format!("Show {} in {graph}", named(item)),
+        },
+        Site::Peripheral(tag) => format!("Show peripheral {tag}"),
+        Site::Value(param) => format!("Show param {param}"),
     }
 }
 

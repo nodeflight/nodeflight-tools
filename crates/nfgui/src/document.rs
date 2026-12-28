@@ -34,6 +34,7 @@ use nf_diagram::{Edit, Mode, Picture};
 use nf_watch::{Status, Target, Watch};
 
 use crate::analyst::Analyst;
+use crate::changes::{Changes, Comparison};
 use crate::claim::Lease;
 use crate::host::{Host, Wake};
 use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
@@ -56,6 +57,7 @@ pub struct Document {
     /// Last result of the compiler, which can belong to an earlier state.
     analysis: Option<Analysis>,
     analyst: Analyst,
+    comparison: Comparison,
     watcher: Box<dyn Watch>,
     disk: Disk,
     backup: Backup,
@@ -210,6 +212,7 @@ impl Document {
             load_problems: Vec::new(),
             analysis: None,
             analyst: Analyst::new(wake.clone()),
+            comparison: Comparison::new(wake.clone()),
             watcher: host.watcher(wake),
             disk: Disk::Unchanged,
             backup,
@@ -253,6 +256,13 @@ impl Document {
     /// Returns the paths of the own files with unsaved changes.
     pub fn unsaved(&self) -> Vec<String> {
         self.workspace.unsaved().map(ToString::to_string).collect()
+    }
+
+    /// Returns the differences between the saved files and the present texts, as far as
+    /// they are known.
+    pub fn changes(&mut self) -> Changes {
+        let workspace = &self.workspace;
+        self.comparison.changes(|| workspace.unsaved_files())
     }
 
     /// Returns the step that an undo takes back, with its label.
@@ -409,6 +419,7 @@ impl Document {
             return Err(SaveError::Conflict);
         }
         let saved = self.workspace.save(Origin::User);
+        self.comparison.outdate();
         self.update_backup(now);
         saved.map(|files| files.len()).map_err(SaveError::Failed)
     }
@@ -425,6 +436,7 @@ impl Document {
     /// Lets the next save overwrite the files that others have changed, as `seen`.
     pub fn keep_mine(&mut self, seen: &StorageChanges, now: f64) -> Result<(), Error> {
         let result = self.workspace.keep_present(seen);
+        self.comparison.outdate();
         self.compare_with_disk();
         result?;
         self.update_backup(now);
@@ -511,6 +523,7 @@ impl Document {
 
     /// Adapts everything to a new state of the texts.
     fn changed(&mut self, now: f64) {
+        self.comparison.outdate();
         self.follow();
         self.update_backup(now);
     }

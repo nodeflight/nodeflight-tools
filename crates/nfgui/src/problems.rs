@@ -18,13 +18,13 @@
 
 use eframe::egui::{Button, Color32, Label, RichText, ScrollArea, TextWrapMode, Ui};
 use egui_phosphor::regular as icon;
-use nf_app::{GraphItem, Problem, Site};
+use nf_app::Problem;
 use nf_core::diagnostic::Severity;
 
 use crate::bars::{counted, keyed};
 use crate::command::{Request, ViewCommand};
 use crate::document::{Document, Problems};
-use crate::jump::named;
+use crate::jump::description;
 
 /// Reason why no line leads anywhere while the compiler runs.
 const CHECKING: &str = "The check of the last change is not done";
@@ -108,16 +108,4 @@ fn line(
             }
         }
     });
-}
-
-/// Returns what a click on a finding does.
-fn description(site: &Site) -> String {
-    match site {
-        Site::Graph { graph, item } => match item {
-            GraphItem::Graph => format!("Show graph {graph}"),
-            item => format!("Show {} in {graph}", named(item)),
-        },
-        Site::Peripheral(tag) => format!("Show peripheral {tag}"),
-        Site::Value(param) => format!("Show param {param}"),
-    }
 }

@@ -297,7 +297,7 @@ fn a_problem_of_another_state_is_refused() {
     };
     let command = ViewCommand::ShowSite { version, site };
     let refused = editor.harness.state_mut().view(command);
-    let error = "[conflict error]: Changed project, problem not shown";
+    let error = "[conflict error]: Changed project, item not shown";
     assert_eq!(refused, Err(error.to_owned()));
     editor.settle();
     assert!(!editor.has("Name"), "nothing is selected");

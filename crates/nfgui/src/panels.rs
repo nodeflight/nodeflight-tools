@@ -23,6 +23,7 @@ use nf_diagram::{CanvasEvent, ItemId, Picture};
 
 use crate::bars::keyed;
 use crate::catalog::CatalogPanel;
+use crate::changes;
 use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Place, Question, ShownGraph};
@@ -123,6 +124,9 @@ impl Content for Panels<'_> {
         }
         if kind == PanelKind::Problems {
             return problems::show(ui, document, self.requests);
+        }
+        if kind == PanelKind::Changes {
+            return changes::show(ui, document, self.requests);
         }
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             files(ui, document, self.tabs, self.requests);

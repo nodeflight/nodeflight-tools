@@ -52,8 +52,8 @@ pub enum ViewCommand {
     /// Shows a param of the netlist by its hierarchical name in the panel Inspector: one of
     /// the top graph among the params of the graph, any other one at its instance.
     ShowParam(String),
-    /// Shows the item that a finding is about. It is refused when the project has another
-    /// version by now.
+    /// Shows the item that a finding or an unsaved change is about. It is refused when the
+    /// project has another version by now.
     ShowSite {
         version: Version,
         site: Site,
@@ -148,6 +148,7 @@ pub enum Action {
     Open,
     Save,
     Build,
+    ShowChanges,
     Undo,
     Redo,
     /// The keys belong to the graph under the pointer, and to a text field with the
@@ -199,10 +200,11 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Open,
         Self::Save,
         Self::Build,
+        Self::ShowChanges,
         Self::Undo,
         Self::Redo,
         Self::Act(Act::Cut),
@@ -228,6 +230,7 @@ impl Action {
         Self::Panel(PanelKind::Inspector),
         Self::Panel(PanelKind::Problems),
         Self::Panel(PanelKind::Variables),
+        Self::Panel(PanelKind::Changes),
     ];
 
     pub fn label(self) -> &'static str {
@@ -235,6 +238,7 @@ impl Action {
             Self::Open => "Open project",
             Self::Save => "Save",
             Self::Build => "Build",
+            Self::ShowChanges => "Show changes",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Act(act) => act.label(),
@@ -248,6 +252,7 @@ impl Action {
             Self::Panel(PanelKind::Inspector) => "Panel Inspector",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
             Self::Panel(PanelKind::Variables) => "Panel Variables",
+            Self::Panel(PanelKind::Changes) => "Panel Changes",
         }
     }
 
@@ -256,6 +261,7 @@ impl Action {
             Self::Open => icon::FOLDER_OPEN,
             Self::Save => icon::FLOPPY_DISK,
             Self::Build => icon::HAMMER,
+            Self::ShowChanges | Self::Panel(PanelKind::Changes) => icon::GIT_DIFF,
             Self::Undo => icon::ARROW_COUNTER_CLOCKWISE,
             Self::Redo => icon::ARROW_CLOCKWISE,
             Self::Act(Act::Copy) => icon::COPY,
@@ -306,7 +312,7 @@ impl Action {
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
-            Self::Build | Self::NewGraph | Self::Panel(_) => Vec::new(),
+            Self::Build | Self::ShowChanges | Self::NewGraph | Self::Panel(_) => Vec::new(),
         }
     }
 
@@ -330,6 +336,8 @@ impl Action {
                 Some(reason) => return Err(reason),
                 None => Request::Build,
             },
+            Self::ShowChanges if !situation.has_unsaved => return Err("No unsaved changes"),
+            Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
             Self::Undo => match &situation.undo {
                 Some((step, _)) => Request::Undo(*step),
                 None => return Err("No step to undo"),

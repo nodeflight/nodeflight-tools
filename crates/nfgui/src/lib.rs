@@ -29,6 +29,7 @@ mod app;
 mod bars;
 mod build;
 mod catalog;
+mod changes;
 mod channel;
 mod claim;
 mod command;

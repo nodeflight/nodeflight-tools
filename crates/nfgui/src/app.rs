@@ -352,7 +352,7 @@ impl App {
             ViewCommand::ShowSite { version, site } => {
                 return self.jump(|parts, document| {
                     if document.shown().map(Snapshot::version) != Some(version) {
-                        return Err("[conflict error]: Changed project, problem not shown".into());
+                        return Err("[conflict error]: Changed project, item not shown".into());
                     }
                     parts.show(document, &site)
                 });

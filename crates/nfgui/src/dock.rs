@@ -40,11 +40,13 @@ pub enum PanelKind {
     Problems,
     /// Values of all params.
     Variables,
+    /// Unsaved changes.
+    Changes,
 }
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Project,
         Self::Catalog,
         Self::Stages,
@@ -52,6 +54,7 @@ impl PanelKind {
         Self::Inspector,
         Self::Problems,
         Self::Variables,
+        Self::Changes,
     ];
 
     /// Returns the text of the tab.
@@ -64,6 +67,7 @@ impl PanelKind {
             Self::Inspector => "Inspector",
             Self::Problems => "Problems",
             Self::Variables => "Variables",
+            Self::Changes => "Changes",
         }
     }
 }
@@ -77,7 +81,11 @@ const LEFT: [PanelKind; 4] = [
 ];
 
 /// Panels of the group below the graphs, which has the width for a table.
-const BELOW: [PanelKind; 2] = [PanelKind::Problems, PanelKind::Variables];
+const BELOW: [PanelKind; 3] = [
+    PanelKind::Problems,
+    PanelKind::Variables,
+    PanelKind::Changes,
+];
 
 /// Content of the window beside its bars.
 pub trait Content {
@@ -147,8 +155,9 @@ impl Dock {
     }
 
     /// Adds a panel at its place in the default arrangement: the files, the catalog,
-    /// the stages and the pins as tabs at the left of the window, the diagnostics and the
-    /// variables as tabs below the graphs, the inspector at the right of both. Its tab comes to the front.
+    /// the stages and the pins as tabs at the left of the window, the diagnostics, the
+    /// variables and the unsaved changes as tabs below the graphs, the inspector at the
+    /// right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
@@ -201,7 +210,7 @@ impl Dock {
                 let split = Linear::new_binary(LinearDir::Horizontal, [group, root], 0.24);
                 self.tree.root = Some(tiles.insert_container(split));
             }
-            PanelKind::Problems | PanelKind::Variables => {
+            PanelKind::Problems | PanelKind::Variables | PanelKind::Changes => {
                 if let Some(graphs) = graphs_group(tiles) {
                     self.split(graphs, group, LinearDir::Vertical, 0.8);
                 }
@@ -365,18 +374,17 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str =
-        "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables) Inspector)";
+    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes) Inspector)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
         for order in [
-            [0, 1, 2, 3, 4, 5, 6],
-            [6, 5, 4, 3, 2, 1, 0],
-            [1, 2, 0, 3, 4, 6, 5],
-            [3, 0, 6, 4, 1, 5, 2],
-            [4, 2, 5, 0, 3, 6, 1],
+            [0, 1, 2, 3, 4, 5, 6, 7],
+            [7, 6, 5, 4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 4, 7, 6, 5],
+            [3, 0, 6, 4, 1, 5, 7, 2],
+            [4, 7, 2, 5, 0, 3, 6, 1],
         ] {
             let mut dock = Dock::default();
             for index in order {
