@@ -491,6 +491,7 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
         is_missing: false,
         mark: param.and_then(|_| Mark::of(form.picture, block, name)),
     };
+    form.reveal(ui, name);
     form.choice(
         ui,
         &format!("Param {name}"),

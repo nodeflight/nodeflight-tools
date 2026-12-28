@@ -171,6 +171,67 @@ fn catalog(editor: &mut Editor, name: &str) -> [Duration; 2] {
     times
 }
 
+/// Measures the panel Variables with 2000 params, whose rows are laid out in view only.
+#[test]
+#[ignore = "measures time"]
+fn frames_with_2000_variables() {
+    let mut files = large::files();
+    let mut graph = String::from_utf8(files[TOP].clone()).expect("file is UTF-8");
+    let mut values = "nodeflight-vars version=1\n".to_owned();
+    for index in 0..2000 {
+        graph += &format!(
+            "param p{index} type=float quantity=\"angle/time\" unit=\"Hz\" default={index}.0 \
+             min=0 max=10000 {{ doc \"Rate {index}.\"; }}\n"
+        );
+        if index % 2 == 0 {
+            values += &format!("value p{index} {index}.5\n");
+        }
+    }
+    files.insert(TOP.to_owned(), graph.into_bytes());
+    files.insert("variables.nfvars".to_owned(), values.into_bytes());
+    let place = Place::with(&files);
+    let mut editor = place.open();
+    // The panel Inspector would list all params as well.
+    editor.select("sum3_3");
+    let measure = |name: &str, editor: &mut Editor| {
+        let times = (0..FRAMES).map(|_| frame(editor)).collect();
+        report(name, times)
+    };
+    let without = measure("frame without the panel", &mut editor);
+    editor.click("Variables");
+    assert!(editor.has("Variable p0"));
+    let still = measure("frame with 2000 variables", &mut editor);
+    let mut sorted = Vec::new();
+    for _ in 0..10 {
+        for column in ["name", "value"] {
+            editor.press_later(&format!("Sort by {column}"));
+            sorted.push(frame(&mut editor) + frame(&mut editor));
+        }
+    }
+    report("two frames of a click on a title", sorted);
+    editor.click("Search variables");
+    let mut typed = Vec::new();
+    for _ in 0..20 {
+        for event in ["1", "9"] {
+            let event = eframe::egui::Event::Text(event.to_owned());
+            editor.harness.event(event);
+            typed.push(frame(&mut editor));
+        }
+        editor.write(" ");
+    }
+    report("frame of a key in the search", typed);
+    editor.write("rate 0.");
+    let mut entries = Vec::new();
+    for round in 0..10 {
+        editor.type_into("Variable p0", &format!("{}", round + 1));
+        editor.harness.key_press(Key::Tab);
+        entries.push(frame(&mut editor) + frame(&mut editor));
+        editor.settle();
+    }
+    report("two frames of the end of an entry", entries);
+    assert!(still < without + BUDGET, "{still:?}");
+}
+
 fn drag_of_a_wire(editor: &mut Editor) {
     // The other end feeds most of the graph, so that many ports are no targets.
     let start = editor.center("gen0: out");

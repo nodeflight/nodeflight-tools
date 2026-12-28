@@ -49,6 +49,9 @@ pub enum ViewCommand {
     ShowHardware {
         block: String,
     },
+    /// Shows a param of the netlist by its hierarchical name in the panel Inspector: one of
+    /// the top graph among the params of the graph, any other one at its instance.
+    ShowParam(String),
     /// Goes back to the graph below the first `depth` instances of a tab.
     Ascend {
         tab: TabId,
@@ -185,7 +188,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Open,
         Self::Save,
         Self::Undo,
@@ -212,6 +215,7 @@ impl Action {
         Self::Panel(PanelKind::Pins),
         Self::Panel(PanelKind::Inspector),
         Self::Panel(PanelKind::Problems),
+        Self::Panel(PanelKind::Variables),
     ];
 
     pub fn label(self) -> &'static str {
@@ -230,6 +234,7 @@ impl Action {
             Self::Panel(PanelKind::Pins) => "Panel Pins",
             Self::Panel(PanelKind::Inspector) => "Panel Inspector",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
+            Self::Panel(PanelKind::Variables) => "Panel Variables",
         }
     }
 
@@ -261,6 +266,7 @@ impl Action {
             Self::Panel(PanelKind::Pins) => icon::CPU,
             Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
+            Self::Panel(PanelKind::Variables) => icon::TABLE,
         }
     }
 

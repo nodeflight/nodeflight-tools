@@ -27,7 +27,7 @@ use crate::catalog::CatalogPanel;
 use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Place, Question, ShownGraph};
-use crate::inspector::{Inspector, View};
+use crate::inspector::{Inspector, VariablePanel, View};
 use crate::pins::{self, PinPanel};
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
@@ -44,6 +44,7 @@ pub struct Panels<'a> {
     pub inspector: &'a mut Inspector,
     pub stages: &'a mut StagePanel,
     pub pins: &'a mut PinPanel,
+    pub variables: &'a mut VariablePanel,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
@@ -117,13 +118,19 @@ impl Content for Panels<'_> {
         if kind == PanelKind::Pins {
             return pins(ui, document, self.tabs, self.pins, self.requests);
         }
+        if kind == PanelKind::Variables {
+            return variables(ui, document, self.inspector, self.variables, self.requests);
+        }
         ScrollArea::both()
             .auto_shrink(false)
             .show(ui, |ui| match kind {
                 PanelKind::Project => files(ui, document, self.tabs, self.requests),
                 PanelKind::Problems => problems(ui, document),
-                PanelKind::Catalog | PanelKind::Stages | PanelKind::Pins | PanelKind::Inspector => {
-                }
+                PanelKind::Catalog
+                | PanelKind::Stages
+                | PanelKind::Pins
+                | PanelKind::Inspector
+                | PanelKind::Variables => {}
             });
     }
 }
@@ -276,6 +283,23 @@ fn pins(
         selected,
     };
     panel.show(ui, &view, requests);
+}
+
+/// Shows the values of all params. Their edits are those of the inspector.
+fn variables(
+    ui: &mut Ui,
+    document: &mut Document,
+    inspector: &mut Inspector,
+    panel: &mut VariablePanel,
+    requests: &mut Vec<Request>,
+) {
+    let top = document.shown().map(|project| project.project().top());
+    let top = top.map(|top| top.path().to_owned());
+    let Some(ShownGraph { picture, access }) = top.and_then(|top| document.graph(&top)) else {
+        ui.weak("The project has errors");
+        return;
+    };
+    panel.show(ui, inspector, &picture, access, requests);
 }
 
 /// Returns the reason why the project cannot be changed, if there is one.

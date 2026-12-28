@@ -29,9 +29,8 @@ use nf_diagram::Picture;
 use super::dropdown::{self, Lines};
 use super::entry::{Outcome, Target};
 use super::shown::{self, Mark};
-use super::{End, Field, Focus, Held, Inspector, Key, Sight, Subject};
+use super::{Area, End, Field, Focus, Held, Inspector, Key, Sight};
 use crate::bars::keyed;
-use crate::tabs::TabId;
 
 /// Width of the names beside the fields.
 const CAPTION: f32 = 92.0;
@@ -40,8 +39,7 @@ const CAPTION: f32 = 92.0;
 pub(super) struct Form<'a> {
     pub(super) inspector: &'a mut Inspector,
     pub(super) picture: &'a Arc<Picture>,
-    pub(super) tab: TabId,
-    pub(super) subject: Subject,
+    pub(super) area: Area,
     pub(super) is_editable: bool,
     pub(super) computed: Option<&'a Computed>,
     /// Instances of the graph with values to show. The top graph is the empty name.
@@ -91,15 +89,26 @@ impl Form<'_> {
 
     fn key(&self, name: &str) -> Key {
         Key {
-            tab: self.tab,
-            graph: self.picture.path().to_owned(),
-            subject: self.subject.clone(),
+            area: self.area.clone(),
             name: name.to_owned(),
         }
     }
 
     /// Shows a field for a text with its caption. `name` is the accessible name.
     pub(super) fn text(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        target: Target,
+        shape: Shape,
+        hints: Hints<'_>,
+    ) {
+        self.text_alone(ui, name, target, shape, hints);
+        self.refusal(ui, name);
+    }
+
+    /// Shows a field as [`text`](Self::text) does, without the reason of a refusal.
+    pub(super) fn text_alone(
         &mut self,
         ui: &mut Ui,
         name: &str,
@@ -117,7 +126,6 @@ impl Form<'_> {
             }
         });
         self.marked(ui, &hints, mark);
-        self.reason(ui, &key);
     }
 
     fn field(
@@ -245,6 +253,20 @@ impl Form<'_> {
         options: impl FnOnce(&Picture) -> Vec<(String, T)>,
         edit: impl FnOnce(&Picture, T) -> Outcome,
     ) {
+        self.choice_alone(ui, name, present, hints, options, edit);
+        self.refusal(ui, name);
+    }
+
+    /// Shows a list as [`choice`](Self::choice) does, without the reason of a refusal.
+    pub(super) fn choice_alone<T>(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        present: &str,
+        hints: Hints<'_>,
+        options: impl FnOnce(&Picture) -> Vec<(String, T)>,
+        edit: impl FnOnce(&Picture, T) -> Outcome,
+    ) {
         let entries = |picture: &Picture| {
             let entry = |(text, value)| Entry {
                 text,
@@ -253,12 +275,25 @@ impl Form<'_> {
             };
             options(picture).into_iter().map(entry).collect()
         };
-        self.list(ui, name, present, hints, entries, edit);
+        self.list_alone(ui, name, present, hints, entries, edit);
     }
 
     /// Shows a list as [`choice`](Self::choice) does, whose entries can be unavailable. A
     /// long one has a field that filters it.
     pub(super) fn list<T>(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        present: &str,
+        hints: Hints<'_>,
+        options: impl FnOnce(&Picture) -> Vec<Entry<T>>,
+        edit: impl FnOnce(&Picture, T) -> Outcome,
+    ) {
+        self.list_alone(ui, name, present, hints, options, edit);
+        self.refusal(ui, name);
+    }
+
+    fn list_alone<T>(
         &mut self,
         ui: &mut Ui,
         name: &str,
@@ -311,11 +346,10 @@ impl Form<'_> {
             shown.response
         });
         self.marked(ui, &hints, mark);
-        self.reason(ui, &key);
     }
 
     /// Shows a button. `edit` makes the edit in the picture that the button was
-    /// pressed in. [`reason`](Self::refusal) shows a refusal.
+    /// pressed in. [`refusal`](Self::refusal) shows a refusal.
     pub(super) fn button(
         &mut self,
         ui: &mut Ui,
@@ -323,7 +357,7 @@ impl Form<'_> {
         name: &str,
         is_possible: bool,
         edit: impl FnOnce(&Picture) -> Outcome,
-    ) {
+    ) -> Response {
         let key = self.key(name);
         let is_enabled = self.is_editable && is_possible;
         let button = Button::new(text).frame_when_inactive(text == name);
@@ -331,6 +365,7 @@ impl Form<'_> {
         let response = response.on_hover_text(name);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, is_enabled, name));
         self.press(key, &response, edit);
+        response
     }
 
     /// Shows a box with the name of its value in a line of its own.
@@ -405,17 +440,30 @@ impl Form<'_> {
 
     /// Shows why the change of a button was refused.
     pub(super) fn refusal(&mut self, ui: &mut Ui, name: &str) {
-        let key = self.key(name);
-        self.reason(ui, &key);
+        if let Some((reason, _)) = self.reason(name) {
+            let text = RichText::new(reason).color(ui.visuals().error_fg_color);
+            ui.add(Label::new(text).wrap());
+        }
     }
 
-    fn reason(&mut self, ui: &mut Ui, key: &Key) {
-        if let Field::Refused { refusal, sight, .. } = &mut self.inspector.field
-            && refusal.key == *key
-        {
-            *sight = Sight::Now;
-            let text = RichText::new(&refusal.reason).color(ui.visuals().error_fg_color);
-            ui.add(Label::new(text).wrap());
+    /// Returns the reason why the change of a widget was refused, for a text in this
+    /// frame, and whether it is the first one.
+    pub(super) fn reason(&mut self, name: &str) -> Option<(&str, bool)> {
+        let key = self.key(name);
+        match &mut self.inspector.field {
+            Field::Refused { refusal, sight, .. } if refusal.key == key => {
+                let is_first = std::mem::replace(sight, Sight::Now) == Sight::Unseen;
+                Some((&refusal.reason, is_first))
+            }
+            _ => None,
+        }
+    }
+
+    /// Scrolls to the place of the next widget when the window seeks this param.
+    pub(super) fn reveal(&mut self, ui: &Ui, param: &str) {
+        if self.inspector.sought.as_deref() == Some(param) {
+            self.inspector.sought = None;
+            ui.scroll_to_cursor(Some(Align::TOP));
         }
     }
 }

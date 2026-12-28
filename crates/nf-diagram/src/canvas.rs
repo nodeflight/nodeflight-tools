@@ -223,6 +223,12 @@ impl Canvas {
         self.sought = Some(item);
     }
 
+    /// Selects nothing.
+    pub fn deselect(&mut self) {
+        self.awaited = Vec::new();
+        self.state.selection = Selection::default();
+    }
+
     /// Moves the view to an item that a widget of the size `size` does not show as a whole.
     fn reveal(&mut self, picture: &Picture, item: &ItemId, size: egui::Vec2) {
         let Viewport::View(view) = self.state.viewport else {

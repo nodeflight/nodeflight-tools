@@ -21,6 +21,9 @@
 //! the button. The edit names the files of this picture, so it is refused when they
 //! have changed. A [`Key`] names the item, so a text that is not finished when the
 //! selection changes goes to the item that it was typed for, or nowhere.
+//!
+//! The panel Variables has the same fields for the values of the params, so an entry there
+//! and one here follow each other as two entries in one panel do.
 
 mod block;
 mod describe;
@@ -33,6 +36,7 @@ mod peripheral;
 mod shown;
 mod stage;
 mod values;
+mod variables;
 mod wire;
 
 use std::collections::BTreeSet;
@@ -45,11 +49,12 @@ use nf_app::command::Command;
 use nf_core::compile::Computed;
 use nf_diagram::{Edit, ItemId, Picture, WireId};
 
-use crate::document::Access;
+use crate::document::{Access, Document};
 use crate::tabs::TabId;
 use entry::{Outcome, Target};
 use form::Form;
 pub(crate) use peripheral::user;
+pub use variables::VariablePanel;
 
 /// Instances whose values a graph shows that the tab has not entered from the top
 /// graph. A graph can have thousands.
@@ -81,14 +86,24 @@ pub(crate) enum Subject {
     Several,
 }
 
+/// Part of the window with fields.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Area {
+    Inspector {
+        tab: TabId,
+        /// Project path of the graph.
+        graph: String,
+        subject: Subject,
+    },
+    /// Table with the values of all params.
+    Variables,
+}
+
 /// Place of a widget, for as long as its item has its name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Key {
-    pub tab: TabId,
-    /// Project path of the graph.
-    pub graph: String,
-    subject: Subject,
-    /// Accessible name, unique for the subject.
+    pub(crate) area: Area,
+    /// Accessible name, unique for the area.
     name: String,
 }
 
@@ -108,6 +123,8 @@ pub struct Inspector {
     held: Option<Held>,
     /// Items of the lists that show their fields, by project path of the graph.
     expanded: BTreeSet<(String, Section, String)>,
+    /// Param of the selection that the next frame brings into view.
+    sought: Option<String>,
     outgoing: Vec<Outgoing>,
     /// Refusals whose field is gone, for a message.
     lost: Vec<Refusal>,
@@ -255,8 +272,11 @@ impl Inspector {
         let mut form = Form {
             inspector: self,
             picture,
-            tab: view.tab,
-            subject: subject.clone(),
+            area: Area::Inspector {
+                tab: view.tab,
+                graph: picture.path().to_owned(),
+                subject: subject.clone(),
+            },
             is_editable: view.access == Access::Edit,
             computed: view.computed,
             scopes,
@@ -296,6 +316,7 @@ impl Inspector {
     /// its text is committed. Returns the refusals whose field is gone, when the user
     /// has not seen them or loses a text.
     pub fn finish(&mut self) -> Vec<Refusal> {
+        self.sought = None;
         match &mut self.field {
             Field::Typing { is_drawn, .. } => {
                 if !std::mem::take(is_drawn) {
@@ -328,6 +349,26 @@ impl Inspector {
     fn answer(&mut self, own: &Key) {
         if matches!(&self.field, Field::Refused { refusal, .. } if refusal.key == *own) {
             self.field = Field::None;
+        }
+    }
+
+    /// Brings a param of the graph at a project path into view, with its fields.
+    pub fn seek_param(&mut self, graph: &str, param: &str) {
+        let place = (graph.to_owned(), Section::Param, param.to_owned());
+        self.expanded.insert(place);
+        self.sought = Some(param.to_owned());
+    }
+
+    /// Brings a param of the selected instance into view.
+    pub fn seek_binding(&mut self, param: &str) {
+        self.sought = Some(param.to_owned());
+    }
+
+    /// Returns the name of the widget of an area whose change was refused.
+    fn refused_in(&self, area: &Area) -> Option<&str> {
+        match &self.field {
+            Field::Refused { refusal, .. } if refusal.key.area == *area => Some(&refusal.key.name),
+            _ => None,
         }
     }
 
@@ -385,13 +426,23 @@ impl Inspector {
 
     /// Follows a change of its own. A button that is pressed since the state `before`
     /// belongs to the new picture: the user pressed it to end the entry of a text.
-    pub fn applied(&mut self, edit: &Edit, before: Version, picture: &Arc<Picture>) {
+    pub(crate) fn applied(
+        &mut self,
+        area: &Area,
+        edit: &Edit,
+        before: Version,
+        document: &mut Document,
+    ) {
+        // The button can be in the other panel, whose picture is one of another graph.
         if let Some(held) = &mut self.held
-            && held.picture.path() == picture.path()
             && held.picture.project().version() == before
+            && let Some(shown) = document.graph(held.picture.path())
         {
-            held.picture = picture.clone();
+            held.picture = shown.picture;
         }
+        let Area::Inspector { graph, .. } = area else {
+            return;
+        };
         // A new item shows its fields, and one with a new name still does.
         let open = match edit.commands.as_slice() {
             [Command::AddParam(param)] => Some((Section::Param, &param.name)),
@@ -404,8 +455,8 @@ impl Inspector {
             _ => None,
         };
         if let Some((section, name)) = open {
-            let graph = picture.path().to_owned();
-            self.expanded.insert((graph, section, name.to_string()));
+            self.expanded
+                .insert((graph.clone(), section, name.to_string()));
         }
     }
 
@@ -426,7 +477,14 @@ impl Inspector {
             if let Ok(Some(edit)) = &mut outcome {
                 // The name of an item that is not selected any more, or that is one of
                 // a list, selects nothing.
-                let is_selected = end != End::Gone && matches!(key.subject, Subject::Item(_));
+                let is_item = matches!(
+                    key.area,
+                    Area::Inspector {
+                        subject: Subject::Item(_),
+                        ..
+                    }
+                );
+                let is_selected = end != End::Gone && is_item;
                 if !is_selected {
                     edit.select.clear();
                 }

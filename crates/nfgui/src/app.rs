@@ -28,7 +28,8 @@ use eframe::egui::{
 };
 use nf_app::command::Command;
 use nf_app::{
-    BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
+    BatchError, Confirmation, LeftWire, LostStage, ParamPlace, Recovery, Revisions, Snapshot,
+    Version,
 };
 use nf_core::Shown;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
@@ -45,7 +46,7 @@ use crate::dialogs::{
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{FileChoice, Host, Wake};
-use crate::inspector::{Entry, Inspector, Outgoing};
+use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
@@ -65,6 +66,7 @@ pub struct App {
     inspector: Inspector,
     stages: StagePanel,
     pins: PinPanel,
+    variables: VariablePanel,
     /// Reads of a later stage before a change of the stages, whose result of the
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
@@ -259,6 +261,7 @@ impl App {
             inspector: Inspector::default(),
             stages: StagePanel::default(),
             pins: PinPanel::default(),
+            variables: VariablePanel::default(),
             late_reads: None,
             document: None,
             sought: None,
@@ -315,6 +318,32 @@ impl App {
                 if let Some(tab) = self.tabs.active_mut() {
                     tab.canvas().select(ItemId::Block(block.into()));
                 }
+                true
+            }
+            ViewCommand::ShowParam(param) => {
+                let place = shown.and_then(|project| project.param_place(&param));
+                let (Some(project), Some(place)) = (shown, place) else {
+                    return error(format!("Unknown param {param}"));
+                };
+                let top = project.project().top().path();
+                let outer = match &place {
+                    ParamPlace::Top { .. } => &[][..],
+                    ParamPlace::Instance { outer, .. } => outer,
+                };
+                self.tabs.open_instance(top, outer);
+                if let Some(tab) = self.tabs.active_mut() {
+                    match place {
+                        ParamPlace::Top { param } => {
+                            tab.canvas().deselect();
+                            self.inspector.seek_param(top, param);
+                        }
+                        ParamPlace::Instance { block, param, .. } => {
+                            tab.canvas().select(ItemId::Block(block.into()));
+                            self.inspector.seek_binding(param);
+                        }
+                    }
+                }
+                self.dock.open(PanelKind::Inspector);
                 true
             }
             ViewCommand::Ascend { tab, depth } => self.tabs.ascend(tab, depth),
@@ -380,6 +409,7 @@ impl App {
         self.tabs_version = None;
         self.stages = StagePanel::default();
         self.pins = PinPanel::default();
+        self.variables = VariablePanel::default();
         self.late_reads = None;
         self.dialog = match left {
             LeftTexts::None => None,
@@ -876,12 +906,20 @@ impl App {
                 self.toasts.pasted(&pasted, edit, &left, &lost, now);
             }
             Sequel::Field(entry) => {
-                let (tab, graph) = (entry.key.tab, &entry.key.graph);
-                self.show_result(tab, graph, edit);
-                if let Some(document) = &mut self.document {
-                    if let Some(shown) = document.graph(graph) {
-                        self.inspector.applied(edit, before, &shown.picture);
+                let area = &entry.key.area;
+                let drawing = match area {
+                    Area::Inspector { tab, graph, .. } => Some((*tab, graph.clone())),
+                    // A press on the drawing can end the entry.
+                    Area::Variables => {
+                        let tab = self.tabs.active();
+                        tab.map(|tab| (tab.id(), tab.graph().to_owned()))
                     }
+                };
+                if let Some((tab, graph)) = drawing {
+                    self.show_result(tab, &graph, edit);
+                }
+                if let Some(document) = &mut self.document {
+                    self.inspector.applied(area, edit, before, document);
                     if let Some(shown) = document.shown() {
                         self.stages.applied(before, shown);
                         self.pins.applied(before, shown);
@@ -1359,6 +1397,7 @@ impl eframe::App for App {
             inspector: &mut self.inspector,
             stages: &mut self.stages,
             pins: &mut self.pins,
+            variables: &mut self.variables,
             requests: &mut requests,
             answer: &mut answer,
         };

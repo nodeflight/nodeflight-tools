@@ -16,7 +16,7 @@
 
 //! Values of the params of the project.
 
-use eframe::egui::Ui;
+use eframe::egui::{Response, Ui};
 use nf_app::command::Constant;
 use nf_core::model::{HierarchicalName, ParamKind};
 use nf_diagram::Picture;
@@ -73,7 +73,6 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
     }
     let project = form.picture.project();
     let file = project.value(param).map(|(file, _)| file.to_owned());
-    let has_files = !project.project().variables().is_empty();
     let name = format!("Value of {param}");
     let unit = unit(form.picture, kind);
     let hints = Hints {
@@ -87,14 +86,34 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
         is_missing: false,
         mark: None,
     };
+    field(form, ui, &name, param, kind, hints);
+    form.refusal(ui, &name);
+    if file.is_some() {
+        let name = format!("Remove value of {param}");
+        use_default(form, ui, "Use default", &name, param, true);
+        form.refusal(ui, &name);
+    }
+}
+
+/// Shows the field for the value of a param of the project, without the reason of a
+/// refusal. `name` is the accessible name.
+pub(super) fn field(
+    form: &mut Form<'_>,
+    ui: &mut Ui,
+    name: &str,
+    param: &HierarchicalName,
+    kind: &ParamKind,
+    hints: Hints<'_>,
+) {
+    let has_files = !form.picture.project().project().variables().is_empty();
     let target = Target::Value(param.clone());
     match kind {
-        _ if !has_files => fact(ui, "Value", &name, &target.present(form.picture)),
+        _ if !has_files => fact(ui, hints.caption, name, &target.present(form.picture)),
         ParamKind::Bool { .. } => {
             let present = target.present(form.picture);
-            form.choice(
+            form.choice_alone(
                 ui,
-                &name,
+                name,
                 &present,
                 hints,
                 |_| {
@@ -106,14 +125,22 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
             );
         }
         ParamKind::Float(_) | ParamKind::Int(_) => {
-            form.text(ui, &name, target, Shape::Line, hints);
+            form.text_alone(ui, name, target, Shape::Line, hints);
         }
     }
-    if file.is_some() {
-        let name = format!("Remove value of {param}");
-        form.button(ui, "Use default", &name, true, |picture| {
-            entry::set_value(picture, param, None)
-        });
-        form.refusal(ui, &name);
-    }
+}
+
+/// Shows the button that takes the value of a param, or one without a param, out of its
+/// file. `name` is the accessible name.
+pub(super) fn use_default(
+    form: &mut Form<'_>,
+    ui: &mut Ui,
+    text: &str,
+    name: &str,
+    param: &HierarchicalName,
+    is_possible: bool,
+) -> Response {
+    form.button(ui, text, name, is_possible, |picture| {
+        entry::set_value(picture, param, None)
+    })
 }

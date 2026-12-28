@@ -76,6 +76,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
 | Panel Problems | Diagnostics of the project, as in `nfutil check` |
+| Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, and the numbers of errors and warnings |
 
 A drag of its tab moves a panel. A closed panel opens at its default place. The
@@ -164,6 +165,7 @@ one, the panel shows the list.
 | Move blocks to another stage | `Stage` in the panel Inspector |
 | Give a hardware block other pins | Fields below its argument in the panel Inspector |
 | Find the block of a pin | Click on the pin in the panel Pins |
+| Find a param and its fields | Click on its name in the panel [Variables](#variables) |
 | Remove an unused peripheral | Button in the panel Pins |
 | Connect | Drag from one port to another |
 | Move an end of a wire | Drag of the end to another port |
@@ -456,6 +458,52 @@ pointer leaves the place of the click, since another peripheral is there now.
 
 The editor does not know every limit of the chip. Two channels of a timer share its
 frequency, and two pins with the same number on different ports share an external interrupt.
+
+### Variables
+
+The panel Variables has a row for each param of the netlist, by its hierarchical name:
+`gen_omega` for a param of the top graph, `lp/cutoff` for one of the instance `lp`. A param
+that follows a param of the graph above has no value of its own and no row.
+
+| Column | Content |
+| - | - |
+| Name | A click opens the param in the panel Inspector: one of the top graph among the params of the graph, any other one at its instance |
+| Value | Field with the value in the [unit](#units) of the param, and the unit behind it |
+| Default | Default of the declaration, in the same unit |
+| Type, range | Such as `float, 0 to 500` |
+| File | Variables file with the value, or `default` |
+
+A field takes the entries of the value field in the panel Inspector, with the same errors,
+steps of the undo history and [ends of an entry](#changes-of-a-field). The button at the end
+of a row takes the value out of its file, as `Use default` does there. A new value goes to the
+file that has one already, or else to the last variables file. Without a variables file, and
+while the files have errors, the values are read-only.
+
+- The search keeps the rows that have every word of it in the name or the description of the
+  param. `Changed only` keeps those with a value in a file.
+- A click on a title sorts by the column, a second one reverses the order, and a third one
+  brings back the order of the graph: the params in their order, then those of the instances
+  by the name of the block. Names have the order of their numbers, `p2` before `p10`. Values
+  and defaults have the order of the shown numbers, whatever their units.
+- Rows that are equal in the column keep the order of the graph.
+- The reason of a refused entry has a line below the row. The pointer over a row shows its
+  texts as a whole.
+- An entry belongs to its param when the order changes. When the row leaves the view, by a
+  scroll or a change of the project, the text is applied to that param, or a message tells why
+  not.
+- After a click on the button of a row, these buttons are dimmed until the pointer leaves the
+  place of the click, since another row can be there now.
+
+A value in a file that no param takes has a row in the warning color, before the params in
+every order. The project loads with such a value, and the netlist does not have it:
+
+| Text | Meaning | Button |
+| - | - | - |
+| `no param` | No param has the name | Removes the value |
+| `follows <param>` | The param has the value of another one | Removes the value |
+| `graph not known` | The graph of an instance in the name is missing, so the param can exist | None |
+
+The compiler reports the first two as `[variables warning]: Unknown parameter <name>`.
 
 ## Inspector
 

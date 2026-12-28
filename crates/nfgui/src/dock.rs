@@ -38,17 +38,20 @@ pub enum PanelKind {
     Inspector,
     /// Diagnostics.
     Problems,
+    /// Values of all params.
+    Variables,
 }
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Project,
         Self::Catalog,
         Self::Stages,
         Self::Pins,
         Self::Inspector,
         Self::Problems,
+        Self::Variables,
     ];
 
     /// Returns the text of the tab.
@@ -60,6 +63,7 @@ impl PanelKind {
             Self::Pins => "Pins",
             Self::Inspector => "Inspector",
             Self::Problems => "Problems",
+            Self::Variables => "Variables",
         }
     }
 }
@@ -71,6 +75,9 @@ const LEFT: [PanelKind; 4] = [
     PanelKind::Stages,
     PanelKind::Pins,
 ];
+
+/// Panels of the group below the graphs, which has the width for a table.
+const BELOW: [PanelKind; 2] = [PanelKind::Problems, PanelKind::Variables];
 
 /// Content of the window beside its bars.
 pub trait Content {
@@ -140,8 +147,8 @@ impl Dock {
     }
 
     /// Adds a panel at its place in the default arrangement: the files, the catalog,
-    /// the stages and the pins as tabs at the left of the window, the diagnostics below the graphs, the
-    /// inspector at the right of both. Its tab comes to the front.
+    /// the stages and the pins as tabs at the left of the window, the diagnostics and the
+    /// variables as tabs below the graphs, the inspector at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
@@ -149,10 +156,13 @@ impl Dock {
             return;
         }
         // Behind the last open panel before it in the group, else before the next one.
-        let place = LEFT.iter().position(|left| *left == kind);
-        let neighbours = place.into_iter().flat_map(|place| {
-            let before = LEFT[..place].iter().rev().map(|other| (*other, 1));
-            before.chain(LEFT[place + 1..].iter().map(|other| (*other, 0)))
+        let groups: [&[PanelKind]; 2] = [&LEFT, &BELOW];
+        let neighbours = groups.into_iter().flat_map(|group| {
+            let place = group.iter().position(|own| *own == kind);
+            place.into_iter().flat_map(move |place| {
+                let before = group[..place].iter().rev().map(|other| (*other, 1));
+                before.chain(group[place + 1..].iter().map(|other| (*other, 0)))
+            })
         });
         let neighbour = { neighbours }.find_map(|(other, side)| {
             let tiles = &self.tree.tiles;
@@ -191,7 +201,7 @@ impl Dock {
                 let split = Linear::new_binary(LinearDir::Horizontal, [group, root], 0.24);
                 self.tree.root = Some(tiles.insert_container(split));
             }
-            PanelKind::Problems => {
+            PanelKind::Problems | PanelKind::Variables => {
                 if let Some(graphs) = graphs_group(tiles) {
                     self.split(graphs, group, LinearDir::Vertical, 0.8);
                 }
@@ -200,16 +210,16 @@ impl Dock {
                 let Some(graphs) = graphs_group(tiles) else {
                     return;
                 };
-                // The diagnostics have the width of the graphs.
-                let problems = tiles.find_pane(&Pane::Panel(PanelKind::Problems));
-                let below = problems.and_then(|pane| tiles.parent_of(pane));
-                let column = below
-                    .and_then(|below| tiles.parent_of(below))
-                    .filter(|column| tiles.parent_of(graphs) == Some(*column))
-                    .filter(|column| {
-                        matches!(tiles.get_container(*column), Some(Container::Linear(linear))
+                // The panels below the graphs have their width.
+                let below = BELOW.iter().filter_map(|kind| {
+                    let pane = tiles.find_pane(&Pane::Panel(*kind))?;
+                    tiles.parent_of(tiles.parent_of(pane)?)
+                });
+                let column = { below }.find(|column| {
+                    tiles.parent_of(graphs) == Some(*column)
+                        && matches!(tiles.get_container(*column), Some(Container::Linear(linear))
                             if linear.dir == LinearDir::Vertical)
-                    });
+                });
                 self.split(column.unwrap_or(graphs), group, LinearDir::Horizontal, 0.7);
             }
         }
@@ -356,17 +366,17 @@ mod tests {
     }
 
     const DEFAULT: &str =
-        "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems) Inspector)";
+        "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables) Inspector)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
         for order in [
-            [0, 1, 2, 3, 4, 5],
-            [5, 4, 3, 2, 1, 0],
-            [1, 2, 0, 3, 4, 5],
-            [3, 0, 4, 1, 5, 2],
-            [4, 2, 5, 0, 3, 1],
+            [0, 1, 2, 3, 4, 5, 6],
+            [6, 5, 4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 4, 6, 5],
+            [3, 0, 6, 4, 1, 5, 2],
+            [4, 2, 5, 0, 3, 6, 1],
         ] {
             let mut dock = Dock::default();
             for index in order {

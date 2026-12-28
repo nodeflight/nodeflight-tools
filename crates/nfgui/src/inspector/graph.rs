@@ -147,6 +147,9 @@ fn list(form: &mut Form<'_>, ui: &mut Ui, kind: Section, title: &str, names: &[&
     section(ui, title);
     let word = kind.word();
     for (index, name) in names.iter().enumerate() {
+        if kind == Section::Param {
+            form.reveal(ui, name);
+        }
         let place = (form.picture.path().to_owned(), kind, (*name).to_owned());
         let mut is_open = form.inspector.expanded.contains(&place);
         let buttons = [
