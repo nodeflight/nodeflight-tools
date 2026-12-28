@@ -191,13 +191,13 @@ impl EntryUnit {
         }
     }
 
-    /// Returns a range in the unit, as `Bounds` writes it, with the unit.
+    /// Returns a range in the unit, as `Bounds` writes it.
     fn range(self, range: &Bounds<f32>) -> String {
         let limit = |limit: Option<f32>, none: &str| {
             limit.map_or_else(|| none.to_owned(), |value| self.text(value))
         };
         let (min, max) = (limit(range.min, "-inf"), limit(range.max, "inf"));
-        format!("{min} to {max} {}", self.word())
+        format!("{min} to {max}")
     }
 }
 
@@ -246,6 +246,41 @@ impl Measure {
         }
     }
 
+    /// Returns the text of a stored value as [`text`](Self::text) does.
+    pub fn number(&self, value: f32) -> String {
+        match self {
+            Self::Quantity(_) => value.to_string(),
+            Self::AngularVelocity(unit) => unit.text(value),
+        }
+    }
+
+    /// Returns a range of stored values, without the unit.
+    pub fn range(&self, range: &Bounds<f32>) -> String {
+        match self {
+            Self::Quantity(_) => range.to_string(),
+            Self::AngularVelocity(unit) => EntryUnit::Display(*unit).range(range),
+        }
+    }
+
+    /// Reads the limits of a range as [`read`](Self::read) reads a value. A unit behind
+    /// `max` alone belongs to both numbers.
+    pub fn read_limits(
+        &self,
+        name: &str,
+        [min, max]: [&str; 2],
+    ) -> Result<[Literal; 2], EntryError> {
+        let all = Bounds {
+            min: None,
+            max: None,
+        };
+        let limit = |text: &str| self.read(name, text, &all);
+        let min = match (split(min.trim()), split(max.trim())) {
+            ((number, None), (_, Some(unit))) => limit(&format!("{number} {unit}")),
+            _ => limit(min),
+        };
+        Ok([min?, limit(max)?])
+    }
+
     /// Reads an entered text as a value for a file, and checks the range, whose
     /// limits are stored values. `name` names the item in an error.
     ///
@@ -278,8 +313,8 @@ impl Measure {
         let literal = unit.read(number);
         let literal = literal.ok_or_else(|| EntryError::no_float(name, text))?;
         if !literal.to_f32().is_some_and(|value| range.contains(value)) {
-            let (unit, range) = (unit.word(), own.range(range));
-            let headline = format!("Invalid value {number} {unit} of {name}, range {range}");
+            let (unit, own, range) = (unit.word(), own.word(), own.range(range));
+            let headline = format!("Invalid value {number} {unit} of {name}, range {range} {own}");
             return Err(EntryError::new(RANGE, headline));
         }
         Ok(literal)
@@ -511,6 +546,27 @@ mod tests {
         }
         assert_eq!(DisplayUnit::Hertz.text(10.0), "1.5915494");
         assert_eq!(EntryUnit::RadiansPerSecond.text(10.0), "10");
+    }
+
+    #[test]
+    fn a_unit_behind_a_range_belongs_to_both_limits() {
+        let rpm = Measure::AngularVelocity(DisplayUnit::Rpm);
+        let limits = |min, max| {
+            let limits = rpm.read_limits("range", [min, max]).ok()?;
+            Some(limits.map(|limit| limit.to_string()))
+        };
+        let expected = |min: &str, max: &str| Some([min, max].map(str::to_owned));
+        assert_eq!(limits("1", "2 Hz"), expected("6.2831855", "12.566371"));
+        assert_eq!(limits("60", "120"), expected("6.2831855", "12.566371"));
+        assert_eq!(limits("1 Hz", "120"), expected("6.2831855", "12.566371"));
+        assert_eq!(limits("5 rad/s", "2 Hz"), expected("5", "12.566371"));
+        assert_eq!(limits("x", "2 Hz"), None);
+
+        let range = Bounds {
+            min: Some(std::f32::consts::TAU),
+            max: None,
+        };
+        assert_eq!(rpm.range(&range), "60 to inf");
     }
 
     #[test]

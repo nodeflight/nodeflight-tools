@@ -419,6 +419,17 @@ impl ParamKind {
         }
     }
 
+    /// Returns the text of a stored value in the unit of the declaration, without the
+    /// unit.
+    pub fn text(&self, value: &ParamValue) -> String {
+        match (self, value) {
+            (Self::Float(param), ParamValue::Number(number)) => {
+                param.quantity.measure().text(number.literal())
+            }
+            _ => value.to_string(),
+        }
+    }
+
     fn param_type(&self) -> ParamType {
         match self {
             Self::Float(_) => ParamType::Float,

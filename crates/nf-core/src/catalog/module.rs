@@ -33,6 +33,7 @@ use crate::reader::{
     Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, integer, property,
 };
 use crate::schema::field::Keyword;
+use crate::schema::types::ArgumentValue;
 
 /// Module type.
 #[derive(Debug, Clone, PartialEq)]
@@ -339,6 +340,15 @@ impl ArgumentKind {
             Self::Link { signal, .. } => signal.measure(),
             Self::Const(constant) => constant.measure(),
             Self::Peripheral { .. } | Self::Schedule { .. } | Self::Text { .. } => None,
+        }
+    }
+
+    /// Returns the text of a stored value in the unit of the description, without the
+    /// unit.
+    pub fn text(&self, value: &ArgumentValue) -> String {
+        match (self.measure(), value) {
+            (Some(measure), ArgumentValue::Number(number)) => measure.text(number),
+            _ => value.to_string(),
         }
     }
 
