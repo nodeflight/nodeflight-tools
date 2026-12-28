@@ -72,7 +72,10 @@ With a catalog, every `mod` line of a module with a
 [`warning`](formats/descriptions.md#class-and-warning) gives the warning
 `[module warning]: <instance> uses <module>: <warning>`. An `arming` input takes the
 output of an `arming` only: `[link error]: Bad type <link>, need arming_gate` for a
-`bool`. An `arming` on a `bool` input ends with `need arming_to_bool`.
+`bool`. An `arming` on a `bool` input ends with `need arming_to_bool`. A
+[vector](formats/descriptions.md#vectors) goes to an input of the same size only. The
+schedules of its two ends are not checked in a netlist, only in a project and by
+[`import`](#import).
 
 ```console
 $ nfutil check boot.nfnet --map /ext=card/ext
