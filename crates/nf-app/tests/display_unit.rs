@@ -20,7 +20,7 @@
 mod support;
 
 use nf_app::{Basis, Origin};
-use nf_core::model::Point;
+use nf_core::model::{Name, Point};
 use serde_json::{Value, json};
 use support::common::{flat, nested};
 use support::{Files, Memory, apply, assert_error, assert_lines, open, selection, text};
@@ -249,6 +249,38 @@ fn a_copy_has_the_unit() {
     let text = text(&source, TOP);
     assert!(text.contains(&PARAM.replace("Hz", "rpm")), "{text}");
     assert_eq!(text.matches("param p").count(), 1, "{text}");
+}
+
+#[test]
+fn a_message_about_a_value_has_the_unit() {
+    let mut files = files();
+    let inner = String::from_utf8(files["inner.nfgraph"].clone()).expect("file is UTF-8");
+    let inner = inner.replace("default=5", "default=5 min=0 max=10");
+    files.insert("inner.nfgraph".to_owned(), inner.into());
+    let project = open(&files, flat::NAME).snapshot();
+    let project = project.expect("project loads");
+    let [block, param] = ["i", "k"].map(|name| Name::new(name).expect("name is valid"));
+    let unbinding = project.unbind(TOP, &block, &param);
+    let unset = unbinding.unset.iter();
+    let unset: Vec<_> = unset.map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    assert_eq!(unset, [("i/k", "6000 rpm")]);
+
+    let mut tuned = |value: &str| {
+        let values = format!("nodeflight-vars version=1\nvalue p {value}\n");
+        files.insert("b.nfvars".to_owned(), values.into());
+        let project = open(&files, flat::NAME).snapshot();
+        let graph = String::from_utf8(files[TOP].clone()).expect("file is UTF-8");
+        files.insert(TOP.to_owned(), graph.replace("\"Hz\"", "\"rpm\"").into());
+        project.expect("project loads")
+    };
+    let copy = tuned("62.831853").copy(TOP, &selection(["t"], []));
+    let copy = copy.expect("block exists").copy;
+    // The graph has another unit by then, which the message uses.
+    let project = tuned("314.15927");
+    let paste = project.paste(TOP, &copy, Point { x: 0, y: 0 });
+    let kept = paste.expect("copy fits").kept.into_iter();
+    let kept: Vec<_> = kept.map(|v| [v.name, v.present, v.copied]).collect();
+    assert_eq!(kept, [["p", "3000 rpm", "600 rpm"].map(str::to_owned)]);
 }
 
 #[test]

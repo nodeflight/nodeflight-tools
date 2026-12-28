@@ -19,10 +19,10 @@
 //! A bound param of an instance follows a param of the graph that holds the instance.
 //! Without the binding it is a param of the project of its own, with its own default.
 
-use nf_core::model::{BlockKind, Name, ParamValue};
+use nf_core::model::{BlockKind, Name};
 
 use crate::command::Command;
-use crate::copy::values::{UnsetReason, UnsetValue, is_equal, misfit};
+use crate::copy::values::{UnsetReason, UnsetValue, is_equal, misfit, told};
 use crate::revision::Revisions;
 use crate::snapshot::Snapshot;
 
@@ -39,8 +39,8 @@ pub struct Unbinding {
 /// Param of an instance whose value differs without the binding.
 struct Unbound {
     name: String,
-    /// Value with the binding.
-    value: ParamValue,
+    /// Value with the binding, for a message.
+    value: String,
     /// Command that keeps the value.
     kept: Result<Command, UnsetReason>,
 }
@@ -67,7 +67,7 @@ impl Snapshot {
                 Ok(command) => unbinding.commands.push(command),
                 Err(reason) => unbinding.unset.push(UnsetValue {
                     name,
-                    value: value.to_string(),
+                    value,
                     reason,
                 }),
             }
@@ -91,7 +91,7 @@ impl Snapshot {
             let is_lost = !is_equal(&value, &declared.default_value());
             let lost = is_lost.then(|| Unbound {
                 name: format!("{block}/{param}"),
-                value,
+                value: told(declared, &value),
                 kept: Err(UnsetReason::NoInstance),
             });
             return Some(lost.into_iter().collect());
@@ -110,7 +110,11 @@ impl Snapshot {
                 Some(reason) => Err(reason),
                 None => self.set(&name, &value),
             };
-            Some(Unbound { name, value, kept })
+            Some(Unbound {
+                name,
+                value: told(declared, &value),
+                kept,
+            })
         });
         Some(values.collect())
     }

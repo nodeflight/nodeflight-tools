@@ -266,6 +266,15 @@ pub(crate) fn is_equal(a: &ParamValue, b: &ParamValue) -> bool {
     }
 }
 
+/// Returns the text of a value for a message. A chosen unit stands behind the number.
+pub(crate) fn told(kind: &ParamKind, value: &ParamValue) -> String {
+    let text = kind.text(value);
+    match (kind.unit(), value) {
+        (Some(unit), ParamValue::Number(_)) => format!("{text} {unit}"),
+        _ => text,
+    }
+}
+
 /// Returns why a param does not take a value; `None` when it does.
 pub(crate) fn misfit(kind: &ParamKind, value: &ParamValue) -> Option<UnsetReason> {
     let is_within = match (kind, value) {
@@ -514,7 +523,7 @@ impl Pasting<'_> {
                     Some(reason) => Err(reason),
                     None => self.set(&instances, &param.name, value),
                 };
-                pasted.add(&param.name, value, result);
+                pasted.add(&param.name, told(&declared.kind, value), result);
             }
         }
         for declared in &self.copy.params {
@@ -533,6 +542,12 @@ impl Pasting<'_> {
             let new = self.blocks.get(block.name()).unwrap_or(&block.name.value);
             let new = format!("{new}/{}", rest.join("/"));
             let site = self.project.site(self.path, block, &rest, &mut graphs);
+            let text = match site {
+                Site::Param(param) if inner.kind == Some(Kind::of(&param.kind)) => {
+                    told(&param.kind, &inner.value)
+                }
+                _ => inner.value.to_string(),
+            };
             let result = match site {
                 Site::Unknown => Err(UnsetReason::Unknown),
                 Site::Bound => Err(UnsetReason::Bound),
@@ -544,7 +559,7 @@ impl Pasting<'_> {
                     None => self.set(&instances, &new, &inner.value),
                 },
             };
-            pasted.add(&new, &inner.value, result);
+            pasted.add(&new, text, result);
         }
         pasted.revisions = self.project.value_sources(self.path);
         let graphs = self.project.revisions_of(graphs);
@@ -586,7 +601,8 @@ impl Pasting<'_> {
         let default = declared.kind.default_value();
         let copied = given.unwrap_or(&default);
         if instances.is_empty() && !is_equal(copied, &default) {
-            pasted.add(name, copied, Err(UnsetReason::NoInstance));
+            let text = told(&declared.kind, copied);
+            pasted.add(name, text, Err(UnsetReason::NoInstance));
         }
         for instance in instances {
             let instance = instance.trim_end_matches('/');
@@ -597,10 +613,14 @@ impl Pasting<'_> {
             let Some(present) = present.filter(|present| !is_equal(present, copied)) else {
                 continue;
             };
+            // The graph can have chosen another unit than the copy.
+            let graph = self.project.graph(self.path).map(|(_, graph)| graph);
+            let own = graph.and_then(|graph| graph.params.get(name));
+            let kind = &own.unwrap_or(declared).kind;
             let kept = KeptValue {
                 name: source.to_string(),
-                present: present.to_string(),
-                copied: copied.to_string(),
+                present: told(kind, &present),
+                copied: told(kind, copied),
             };
             if !pasted.kept.contains(&kept) {
                 pasted.kept.push(kept);
@@ -610,12 +630,12 @@ impl Pasting<'_> {
 }
 
 impl Pasted {
-    fn add(&mut self, name: &str, value: &ParamValue, result: Result<Vec<Command>, UnsetReason>) {
+    fn add(&mut self, name: &str, value: String, result: Result<Vec<Command>, UnsetReason>) {
         match result {
             Ok(commands) => self.commands.extend(commands),
             Err(reason) => self.unset.push(UnsetValue {
                 name: name.to_owned(),
-                value: value.to_string(),
+                value,
                 reason,
             }),
         }
