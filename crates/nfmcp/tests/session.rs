@@ -38,6 +38,7 @@ fn readers() -> Vec<(&'static str, Value)> {
         ("get_catalog", json!({})),
         ("get_module", json!({"module": "sub_f"})),
         ("get_chip", json!({"instance": "spi1"})),
+        ("get_chip", json!({})),
         ("get_diagnostics", json!({})),
         ("get_steps", json!({})),
         ("read_file", json!({"path": GRAPH})),
@@ -62,6 +63,7 @@ fn the_tools_are_listed_with_schemas_and_annotations() {
     let mut expected: Vec<&str> = readers().iter().map(|(name, _)| *name).collect();
     expected.extend(["apply_commands", "undo", "redo"]);
     expected.sort_unstable();
+    expected.dedup();
     assert_eq!(names, expected);
     for tool in &tools {
         let name = tool["name"].as_str().expect("tool has a name");

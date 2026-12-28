@@ -7,14 +7,14 @@ them to AI clients.
 
 | Subject | Answer |
 | - | - |
-| [`project`](#project) | Project file, libraries with their graphs, access to each file |
+| [`project`](#project) | Project file, firmware build of the catalog, libraries with their graphs, access of AI clients, access to each file |
 | [`graph [GRAPH]`](#graph) | One graph with what the compiler computes for it, by default the top graph |
 | [`block <GRAPH> <BLOCK>`](#block) | One block with the description of its module or graph |
 | [`params`](#params) | Params of the netlist with their values |
 | [`peripherals`](#peripherals) | Peripherals of the hardware file and of the board |
 | [`catalog`](#catalog) | Names of the modules, the quantities and the peripheral instances of the chip |
 | [`module <MODULE>`](#module) | One module of the catalog |
-| [`chip <INSTANCE>`](#chip) | One peripheral instance of the chip with the resources of its slots |
+| [`chip [INSTANCE]`](#chip) | Pins and DMA streams of the chip with the slots that accept them, or one peripheral instance with the resources of its slots |
 | [`diagnostics`](#diagnostics) | Errors, warnings and infos |
 
 `GRAPH` is the path of a file, the name of a graph of the project, or
@@ -63,23 +63,27 @@ every file is readable, and the references between files are right.
 
 ```json
 {"name": "bench_lib", "doc": "Sine generator and low-pass.",
- "catalog": {"path": "catalog", "deployment": "nucleo-f746zg", "target": "stm32f746xg", "format": "0.1"},
+ "catalog": {"path": "catalog", "deployment": "nucleo-f746zg", "target": "stm32f746xg", "format": "0.1",
+             "firmware": {"commit": "a33f8b2004332858ba7e0a0b205b9c618616ed22", "build-id": "bce90194a144b26661264aeb2731de4a3e092039"}},
  "top": "system.nfgraph", "hardware": "bench.nfhw", "variables": ["variables.nfvars"],
  "library": [{"name": "wave", "path": "lib/nf-wave", "version": "0.1", "found": "0.1.0", "doc": "Signal generators and filters.",
               "graph": [{"name": "wave/lowpass1", "path": "lib/nf-wave/lowpass1.nfgraph"}]}],
  "output": {"dir": "/ext/nf"},
+ "ai": {"default": "read", "level": [{"path": "system.nfgraph", "access": "edit"}],
+        "file": {"bench-lib.nfproj": "read", "lib/nf-wave/wave.nflib": "read", "system.nfgraph": "edit"}},
  "file": {"bench-lib.nfproj": "edit", "lib/nf-wave/wave.nflib": "read", "system.nfgraph": "edit"}}
 ```
 
 | Field | Value |
 | - | - |
-| `catalog` | `path` is the directory. The others come from the catalog, and are left out when it is not known |
+| `catalog` | `path` is the directory. The others come from the [index](formats/nfcat.md) of the catalog, and are left out when it is not known. `firmware` is the build, with `commit` and `build-id` as the firmware reports them |
 | `top` | Path of the top graph |
 | `variables` | Paths in the order in which the files apply |
 | `library` | `version` is the lowest accepted one, `found` the one that the library has. `graph` has the names that a block of the project gives as `graph`. `found`, `doc` and `graph` are left out when the library is not known |
 | `graph` | Graphs of the project beside the top graph, each with `name` and `path` |
 | `output` | `dir` on the device, and each `stage` with `name` and `include`, the blocks that it names |
-| `file` | Files of the project without those of the catalog. `edit`: a command can change the file; `read`: it cannot, as for each file of a library |
+| `ai` | The [`ai` node](formats/nfproj.md#ai-access): `default`, each `level` with `path` and `access`, and each `lock` with `path` and `sha256`. `file` has what a command of an AI client can do with each file, by the levels, the locks and the libraries: `off`, `read` or `edit`. It is left out when a path of the node cannot be resolved. Without `ai`, AI clients have no access |
+| `file` | Files of the project without those of the catalog. `edit`: a command can change the file; `read`: it cannot, as for each file of a library. For an AI client, `ai` and the consent of the user limit it |
 
 A block of the top graph belongs to the `stage` that includes it, else to the first
 one. Without `stage`, every block belongs to one stage with the name of the project.
@@ -255,6 +259,8 @@ out with `default` as well.
 
 ## chip
 
+With `INSTANCE`, one peripheral instance:
+
 ```json
 {"instance": "spi1", "peripheral": "spi", "type": "spi",
  "slot": [{"name": "pin_sck", "doc": "Clock pin.", "resource": ["pin_a05", "pin_b03"]}]}
@@ -262,6 +268,19 @@ out with `default` as well.
 
 `slot` has the slots of `add_peripheral` with the resources that each one
 accepts. `pin_none` and `dma_none` stand for a slot that is left out.
+
+Without `INSTANCE`, the pins and DMA streams of the chip:
+
+```json
+{"target": "stm32f746xg",
+ "pin": [{"name": "pin_a00", "slot": {"gpio_a00": ["pin"], "tim2_ch1": ["pin"], "tim5_ch1": ["pin"], "uart4": ["pin_tx"]}}],
+ "dma": [{"name": "dma_1_0", "slot": {"spi3": ["dma_rx"], "tim4_ch1": ["dma"], "uart8": ["dma_tx"]}}]}
+```
+
+- `slot` has the slots that accept the resource, by the `instance` for `add_peripheral`.
+- `target` is the name of the chip. A resource that no peripheral takes is left out.
+- The answer describes the chip and not the project. The resources in use are those in
+  `computed.resource` of [`peripherals`](#peripherals).
 
 ## diagnostics
 
@@ -288,6 +307,8 @@ exist:
   hardware file or the catalog. A hidden variables file has no effect on it.
 - The `value` of a param is left out when a hidden variables file can replace
   it.
+- `ai` of `project` has the levels and locks of the project file. Its `file` has the
+  files that are not hidden, without the limit by the consent of the user.
 - With a hidden project file, `graph` and `block` find graphs by path, and
   `project` has only `file`.
 - `revision` has no hidden file.

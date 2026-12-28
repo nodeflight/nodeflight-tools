@@ -154,8 +154,9 @@ pub(crate) struct ModuleArguments {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChipArguments {
-    /// Name of a peripheral instance, from get_catalog.
-    pub(crate) instance: String,
+    /// Name of a peripheral instance, from get_catalog. Default: the pins and
+    /// DMA streams of the whole chip.
+    pub(crate) instance: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

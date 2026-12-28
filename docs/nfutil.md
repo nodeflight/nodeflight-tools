@@ -645,6 +645,7 @@ nfutil query bench/bench.nfproj params
 nfutil query bench/bench.nfproj peripherals
 nfutil query bench/bench.nfproj catalog
 nfutil query bench/bench.nfproj module sch_timer
+nfutil query bench/bench.nfproj chip
 nfutil query bench/bench.nfproj chip spi1
 nfutil query bench/bench.nfproj diagnostics
 ```

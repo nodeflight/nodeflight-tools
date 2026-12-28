@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //! Tools of the server.
 
+use nf_app::View;
 use nf_app::query::Diagnostics;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
@@ -70,7 +71,7 @@ impl<H: Host> Server<H> {
 #[tool_router]
 impl<H: Host> Server<H> {
     #[tool(
-        description = "Describes the project file: name, top graph, graphs, libraries, variables files, output, and what you can do with each file (read or edit).",
+        description = "Describes the project file: name, catalog, top graph, graphs, libraries, variables files, output, access of AI clients, and what you can do with each file (read or edit).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn get_project(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
@@ -174,11 +175,15 @@ impl<H: Host> Server<H> {
     }
 
     #[tool(
-        description = "Describes a peripheral instance of the chip with the resources that each slot accepts, for add_peripheral.",
+        description = "Describes a peripheral instance of the chip with the resources that each slot accepts, for add_peripheral. Without instance, lists the pins and DMA streams with the slots that accept them.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn get_chip(&self, Parameters(arguments): Parameters<ChipArguments>) -> CallToolResult {
         result(arguments.and_then(|ChipArguments { instance }| {
+            let Some(instance) = instance else {
+                let read = |view: &View<'_, H::Storage>| Ok(view.query()?.chip_resources()?);
+                return Answer::json(&self.project.read(read)?)?.limited("name an instance");
+            };
             let answer = self
                 .project
                 .read(|view| Ok(view.query()?.chip(&instance)?))?;

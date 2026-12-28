@@ -6,7 +6,11 @@ $ project
     "path": "catalog",
     "deployment": "nucleo-f746zg",
     "target": "stm32f746xg",
-    "format": "0.1"
+    "format": "0.1",
+    "firmware": {
+      "commit": "a33f8b2004332858ba7e0a0b205b9c618616ed22",
+      "build-id": "bce90194a144b26661264aeb2731de4a3e092039"
+    }
   },
   "top": "system.nfgraph",
   "hardware": "bench.nfhw",
@@ -25,6 +29,19 @@ $ project
     }
   ],
   "output": {"dir": "/ext/nf"},
+  "ai": {
+    "default": "read",
+    "level": [{"path": "system.nfgraph", "access": "edit"}],
+    "file": {
+      "bench-lib.nfproj": "read",
+      "bench.nfhw": "read",
+      "lib/nf-wave/lowpass1.nfgraph": "read",
+      "lib/nf-wave/sine_gen.nfgraph": "read",
+      "lib/nf-wave/wave.nflib": "read",
+      "system.nfgraph": "edit",
+      "variables.nfvars": "read"
+    }
+  },
   "file": {
     "bench-lib.nfproj": "edit",
     "bench.nfhw": "edit",

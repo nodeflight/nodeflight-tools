@@ -95,7 +95,7 @@ The tools that read:
 | `get_peripherals` | | [`peripherals`](queries.md#peripherals) |
 | `get_catalog` | | [`catalog`](queries.md#catalog) |
 | `get_module` | `module` | [`module`](queries.md#module) |
-| `get_chip` | `instance` | [`chip`](queries.md#chip) |
+| `get_chip` | `instance`, by default the pins and DMA streams of the whole chip | [`chip`](queries.md#chip) |
 | `get_diagnostics` | `path`, `severity` | [`diagnostics`](queries.md#diagnostics) |
 | `get_steps` | | `undo` and `redo`, at most 50 steps of AI clients each, the next one first, with `step`, `label` and `changed` |
 | `read_file` | `path`; `line`, the first one, by default 1; `count` | Two blocks: `path`, `revision`, `line` and the number of `lines` of the file as JSON, then the text |

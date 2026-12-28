@@ -288,7 +288,7 @@ pub struct QueryArgs {
 /// of the project, or `<library>/<graph>`.
 #[derive(Debug, Subcommand)]
 pub enum Subject {
-    /// Project file, libraries, and the access to each file.
+    /// Project file, libraries, catalog, and the access to each file.
     Project,
     /// One graph, by default the top graph.
     Graph {
@@ -313,10 +313,11 @@ pub enum Subject {
         #[arg(value_name = "MODULE")]
         module: String,
     },
-    /// One peripheral instance of the chip with the resources of its slots.
+    /// Pins and DMA streams of the chip with the peripheral slots that accept them, or
+    /// one peripheral instance with the resources of its slots.
     Chip {
         #[arg(value_name = "INSTANCE")]
-        instance: String,
+        instance: Option<String>,
     },
     /// Errors, warnings and infos of the project.
     Diagnostics,

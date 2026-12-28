@@ -70,7 +70,10 @@ fn answer<S: Storage>(
         Subject::Peripherals => json(&query.peripherals()),
         Subject::Catalog => json(&query.catalog()?),
         Subject::Module { module } => json(&query.module(module)?),
-        Subject::Chip { instance } => json(&query.chip(instance)?),
+        Subject::Chip { instance: None } => json(&query.chip_resources()?),
+        Subject::Chip {
+            instance: Some(instance),
+        } => json(&query.chip(instance)?),
         Subject::Diagnostics => json(&query.diagnostics()),
     })
 }

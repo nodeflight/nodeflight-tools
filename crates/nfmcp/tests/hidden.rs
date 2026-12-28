@@ -97,6 +97,7 @@ fn calls(revision: &Value) -> Vec<(&'static str, Value)> {
         ("get_module", json!({"module": "none"})),
         ("get_chip", json!({"instance": "gpio_b00"})),
         ("get_chip", json!({"instance": "none"})),
+        ("get_chip", json!({})),
         ("get_diagnostics", json!({})),
         ("get_diagnostics", json!({"path": "extra.nfvars"})),
         ("get_steps", json!({})),

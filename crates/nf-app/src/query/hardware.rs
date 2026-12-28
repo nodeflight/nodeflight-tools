@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use nf_core::catalog::{self, Bounds, Constant, Direction, Export, Number};
+use nf_core::catalog::{self, Bounds, Constant, Direction, Export, Number, Resource, ResourceKind};
 use nf_core::compile::Allocation;
 use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
 use nf_core::netlist::{Instruction, Netlist};
@@ -283,6 +283,25 @@ pub struct ChipSlot {
     pub resource: Vec<String>,
 }
 
+/// Pins and DMA streams of the chip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChipResources {
+    /// Name of the chip.
+    pub target: String,
+    /// Sorted by name, as `dma`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pin: Vec<ChipResource>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dma: Vec<ChipResource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChipResource {
+    pub name: String,
+    /// Slots that accept the resource, by peripheral instance.
+    pub slot: BTreeMap<String, Vec<String>>,
+}
+
 impl<S: Storage> Query<'_, '_, S> {
     /// Returns the peripherals that a block of the top graph can use.
     pub fn peripherals(&self) -> Peripherals {
@@ -412,6 +431,44 @@ impl<S: Storage> Query<'_, '_, S> {
             peripheral: kind.name.clone(),
             interface: kind.interface.to_string(),
             slot: slots.collect(),
+        })
+    }
+
+    /// Returns the pins and DMA streams of the chip that a peripheral can take.
+    pub fn chip_resources(&self) -> Result<ChipResources, Error> {
+        let hardware = &self.known_catalog()?.hardware;
+        let mut pins = BTreeMap::new();
+        let mut streams = BTreeMap::new();
+        for (instance, found) in hardware.instances() {
+            for (slot, accepted) in found.slots() {
+                let resources = match slot.kind {
+                    ResourceKind::Pin => &mut pins,
+                    ResourceKind::Dma => &mut streams,
+                };
+                for resource in accepted {
+                    let Resource::Claimed(name) = resource else {
+                        continue;
+                    };
+                    let slots: &mut BTreeMap<String, Vec<String>> =
+                        resources.entry(name.as_str()).or_default();
+                    let slots = slots.entry(instance.to_owned()).or_default();
+                    slots.push(slot.name.clone());
+                }
+            }
+        }
+        let list = |resources: BTreeMap<&str, BTreeMap<String, Vec<String>>>| {
+            let resources = resources.into_iter().map(|(name, slot)| ChipResource {
+                name: name.to_owned(),
+                slot,
+            });
+            let mut resources: Vec<_> = resources.collect();
+            resources.sort_by(|a, b| natural(&a.name, &b.name));
+            resources
+        };
+        Ok(ChipResources {
+            target: hardware.target().to_owned(),
+            pin: list(pins),
+            dma: list(streams),
         })
     }
 

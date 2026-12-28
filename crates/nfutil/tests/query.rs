@@ -120,6 +120,26 @@ fn a_project_with_errors_has_an_answer_and_the_errors() {
 }
 
 #[test]
+fn a_chip_is_described_as_a_whole_or_by_instance() {
+    let path = project("query-chip", "bench").join("bench.nfproj");
+    let (code, out, err) = ask(&path, &["chip"]);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let answer: Value = serde_json::from_str(&out).expect("answer is JSON");
+    assert_eq!(answer["target"], "stm32f746xg");
+    let mut pins = answer["pin"].as_array().expect("chip has pins").iter();
+    let pin = pins.find(|pin| pin["name"] == "pin_a05");
+    let slots = &pin.expect("chip has the pin")["slot"];
+    assert_eq!(slots["spi1"], serde_json::json!(["pin_sck"]));
+    // The answer about the instance has the same slot.
+    let (_, out, _) = ask(&path, &["chip", "spi1"]);
+    let answer: Value = serde_json::from_str(&out).expect("answer is JSON");
+    let mut slots = answer["slot"].as_array().expect("spi1 has slots").iter();
+    let slot = slots.find(|slot| slot["name"] == "pin_sck");
+    let resources = slot.expect("spi1 has the slot")["resource"].as_array();
+    assert!(resources.is_some_and(|names| names.contains(&"pin_a05".into())));
+}
+
+#[test]
 fn unknown_names_are_usage_errors() {
     let path = project("query-unknown", "bench").join("bench.nfproj");
     for (subject, expected) in [

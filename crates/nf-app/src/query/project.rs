@@ -18,11 +18,13 @@
 
 use std::collections::BTreeMap;
 
+use nf_core::digest::Digest;
 use nf_core::model::{self, DevicePath, Name, ProjectPath, Release, Requirement};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use super::{Query, shown};
 use crate::command::json;
+use crate::policy::{Origin, Policy};
 use crate::revision::Revisions;
 use crate::storage::Storage;
 
@@ -69,6 +71,60 @@ pub struct Declaration {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub graph: Vec<GraphEntry>,
     pub output: Output,
+    /// `None` without an `ai` node, which gives AI clients no access.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai: Option<Ai>,
+}
+
+/// Access of AI clients, before the consent of the user limits it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ai {
+    #[serde(serialize_with = "level")]
+    pub default: model::Access,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub level: Vec<LevelEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lock: Vec<LockEntry>,
+    /// What commands of an AI client can do with each file, by the levels, the locks and
+    /// the owner of the file. `None` when a path of the node cannot be resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<BTreeMap<String, AiAccess>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LevelEntry {
+    /// File, or directory with every file below it.
+    #[serde(serialize_with = "shown")]
+    pub path: ProjectPath,
+    #[serde(serialize_with = "level")]
+    pub access: model::Access,
+}
+
+/// File whose content the user has accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LockEntry {
+    #[serde(serialize_with = "shown")]
+    pub path: ProjectPath,
+    #[serde(serialize_with = "shown")]
+    pub sha256: Digest,
+}
+
+/// What commands of an AI client can do with a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiAccess {
+    Off,
+    #[serde(untagged)]
+    On(Access),
+}
+
+/// Writes a level as the word of the file.
+fn level<S: Serializer>(access: &model::Access, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(match access {
+        model::Access::Off => "off",
+        model::Access::Read => "read",
+        model::Access::Edit => "edit",
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,6 +145,16 @@ pub struct Firmware {
     pub target: String,
     /// Newest version of a netlist that the firmware accepts.
     pub format: String,
+    #[serde(rename = "firmware")]
+    pub build: FirmwareBuild,
+}
+
+/// Build as the firmware reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FirmwareBuild {
+    pub commit: String,
+    #[serde(rename = "build-id")]
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -200,6 +266,10 @@ impl<S: Storage> Query<'_, '_, S> {
                     deployment: catalog.index.deployment.to_string(),
                     target: catalog.index.target.to_string(),
                     format: catalog.index.format.to_string(),
+                    build: FirmwareBuild {
+                        commit: catalog.index.commit.to_string(),
+                        id: catalog.index.build_id.to_string(),
+                    },
                 }),
             },
             top: project.top.value.clone(),
@@ -215,36 +285,78 @@ impl<S: Storage> Query<'_, '_, S> {
                 dir: project.output.directory.value.clone(),
                 stage: stages.collect(),
             },
+            ai: project.ai.as_ref().map(|ai| self.ai(project, ai)),
+        }
+    }
+
+    fn ai(&self, project: &model::Project, ai: &model::Ai) -> Ai {
+        let storage = &self.view.workspace.storage;
+        let policy = Policy::new(Origin::Ai, Some(project), model::Access::Edit, storage);
+        let files = || {
+            let access = |(path, is_own)| {
+                let access = self.access(&policy, path, is_own);
+                (path.to_string(), access.map_or(AiAccess::Off, AiAccess::On))
+            };
+            self.files().into_iter().map(access).collect()
+        };
+        let levels = ai.levels.iter().map(|level| LevelEntry {
+            path: level.path.value.clone(),
+            access: level.access,
+        });
+        let locks = ai.locks.iter().map(|lock| LockEntry {
+            path: lock.path.value.clone(),
+            sha256: lock.sha256.value,
+        });
+        Ai {
+            default: ai.default,
+            level: levels.collect(),
+            lock: locks.collect(),
+            file: policy.check_open().is_ok().then(files),
         }
     }
 
     /// Returns what commands can do with each file outside of the catalog.
     fn accesses(&self) -> BTreeMap<String, Access> {
+        let files = self.files().into_iter();
+        let accesses = files.filter_map(|(path, is_own)| {
+            let access = self.access(&self.view.policy, path, is_own)?;
+            Some((path.to_string(), access))
+        });
+        accesses.collect()
+    }
+
+    /// Returns what commands can do with a file under `policy`; `None` for a hidden one.
+    fn access(&self, policy: &Policy, path: &ProjectPath, is_own: bool) -> Option<Access> {
+        let storage = &self.view.workspace.storage;
+        if policy.is_hidden(path, storage) {
+            return None;
+        }
+        Some(if is_own && policy.check_edit(path, storage).is_ok() {
+            Access::Edit
+        } else {
+            Access::Read
+        })
+    }
+
+    /// Returns the files outside of the catalog that the viewer may read, and whether
+    /// each one belongs to the project and not to a library.
+    fn files(&self) -> BTreeMap<&ProjectPath, bool> {
         let view = self.view;
-        let workspace = view.workspace;
         let project = self.sources.project.as_ref();
         let is_library = |path: &ProjectPath| {
             let libraries = project.into_iter().flat_map(|project| &project.libraries);
             let mut directories = libraries.map(|library| &library.path.value);
             directories.any(|directory| path.is_within(directory))
         };
-        let own = workspace.files.keys();
-        let own = own.filter(|path| !view.is_hidden(path)).map(|path| {
-            let can_edit = view.policy.check_edit(path, &workspace.storage).is_ok();
-            let access = if can_edit && !is_library(path) {
-                Access::Edit
-            } else {
-                Access::Read
-            };
-            (path.to_string(), access)
-        });
-        let mut files: BTreeMap<_, _> = own.collect();
+        let own = view.workspace.files.keys();
+        let own = own.filter(|path| !view.is_hidden(path));
+        let mut files: BTreeMap<_, _> = own.map(|path| (path, !is_library(path))).collect();
         for path in self
             .sources
             .library_files()
             .chain(self.sources.graph_paths())
         {
-            files.entry(path.to_string()).or_insert(Access::Read);
+            files.entry(path).or_insert(false);
         }
         files
     }

@@ -41,6 +41,7 @@ fn answer(query: &Query<Files>, subject: &[&str]) -> Result<Value, String> {
         ["peripherals"] => Ok(value(&query.peripherals())),
         ["catalog"] => query.catalog().map(|a| value(&a)),
         ["module", module] => query.module(module).map(|a| value(&a)),
+        ["chip"] => query.chip_resources().map(|a| value(&a)),
         ["chip", instance] => query.chip(instance).map(|a| value(&a)),
         ["diagnostics"] => Ok(value(&query.diagnostics())),
         ["drawing"] => query.drawing(None).map(Value::String),
@@ -83,6 +84,7 @@ fn subjects(workspace: &Memory) -> Vec<Vec<String>> {
         "params",
         "peripherals",
         "catalog",
+        "chip",
         "diagnostics",
         "drawing",
     ] {
@@ -430,6 +432,58 @@ fn unknown_names_are_errors() {
     }
 }
 
+/// Both answers are the same relation, by resource and by instance.
+#[test]
+fn the_resources_of_a_chip_have_the_slots_that_accept_them() {
+    for (name, files) in all() {
+        let workspace = open(&files, name);
+        let chip = user(&workspace, &["chip"]);
+        let project = user(&workspace, &["project"]);
+        assert_eq!(chip["target"], project["catalog"]["target"]);
+        let mut found = BTreeSet::new();
+        for kind in ["pin", "dma"] {
+            for resource in list(&chip, kind) {
+                let resource_name = text(&resource["name"]);
+                assert!(resource_name.starts_with(kind), "{resource_name}");
+                for (instance, slots) in resource["slot"].as_object().expect("slots are a map") {
+                    for slot in slots.as_array().expect("slots are a list") {
+                        let is_new =
+                            found.insert((instance.clone(), text(slot), resource_name.clone()));
+                        assert!(is_new, "{instance} {slot} {resource_name}");
+                    }
+                }
+            }
+        }
+        let mut expected = BTreeSet::new();
+        for kind in list(&user(&workspace, &["catalog"]), "peripheral") {
+            for instance in list(kind, "instance") {
+                let instance = text(instance);
+                for slot in list(&user(&workspace, &["chip", &instance]), "slot") {
+                    let resources = list(slot, "resource").iter().map(text);
+                    let claimed = resources.filter(|resource| !resource.ends_with("_none"));
+                    let slot = &slot["name"];
+                    expected.extend(claimed.map(|r| (instance.clone(), text(slot), r)));
+                }
+            }
+        }
+        assert!(!expected.is_empty());
+        assert_eq!(found, expected, "{name}");
+    }
+
+    let workspace = open(&projects::project("bench"), "bench.nfproj");
+    let chip = user(&workspace, &["chip"]);
+    let names: Vec<String> = list(&chip, "pin")
+        .iter()
+        .map(|p| text(&p["name"]))
+        .collect();
+    assert_eq!(names[..3], ["pin_a00", "pin_a01", "pin_a02"]);
+    let mut pins = list(&chip, "pin").iter();
+    let pin = pins.find(|pin| pin["name"] == "pin_a00");
+    let slots =
+        json!({"gpio_a00": ["pin"], "tim2_ch1": ["pin"], "tim5_ch1": ["pin"], "uart4": ["pin_tx"]});
+    assert_eq!(pin.expect("chip has the pin")["slot"], slots);
+}
+
 /// The family has the pins, the chip does not.
 #[test]
 fn a_chip_offers_its_own_members() {
@@ -591,6 +645,64 @@ fn a_library_and_a_lock_only_allow_reading() {
         "\ngraph own \"lib/nf-wave/sine_gen.nfgraph\"\nlibrary wave",
     );
     assert_eq!(access(&open(&files, "bench-lib.nfproj"), Origin::User), own);
+}
+
+#[test]
+fn a_project_shows_the_access_of_ai_clients() {
+    let name = "bench-lib.nfproj";
+    let mut files = projects::project("bench-lib");
+    let digest = nf_core::digest::Digest::of(&files["variables.nfvars"]).to_string();
+    let node = format!(
+        "ai default=edit {{ level \"bench.nfhw\" off; level \"lib\" edit; lock \"variables.nfvars\" sha256=\"{digest}\"; }}"
+    );
+    files.insert(name.to_owned(), {
+        let workspace = open_for_ai(&files, name, "");
+        let project = support::text(&workspace, name);
+        format!("{project}{node}\n").into_bytes()
+    });
+    // `variables.nfvars` has an invalid lock beside the level `edit`, and is still locked.
+    let mut workspace = open(&files, name);
+    let ai = json!({
+        "default": "edit",
+        "level": [{"path": "bench.nfhw", "access": "off"}, {"path": "lib", "access": "edit"}],
+        "lock": [{"path": "variables.nfvars", "sha256": digest}],
+        "file": {
+            "bench-lib.nfproj": "edit",
+            "bench.nfhw": "off",
+            "lib/nf-wave/lowpass1.nfgraph": "read",
+            "lib/nf-wave/sine_gen.nfgraph": "read",
+            "lib/nf-wave/wave.nflib": "read",
+            "system.nfgraph": "edit",
+            "variables.nfvars": "read",
+        },
+    });
+    assert_eq!(user(&workspace, &["project"])["ai"], ai);
+    // The consent limits `file` of the answer, and is no part of the project.
+    workspace.set_ai_consent(Access::Read);
+    let answer = self::ai(&workspace, &["project"]);
+    assert_eq!(answer["file"]["system.nfgraph"], "read");
+    let mut expected = ai;
+    let files = expected["file"].as_object_mut();
+    files.expect("files are a map").remove("bench.nfhw");
+    assert_eq!(answer["ai"], expected);
+
+    let without = open(&projects::project("bench"), "bench.nfproj");
+    assert_eq!(user(&without, &["project"]).get("ai"), None);
+}
+
+#[test]
+fn a_project_shows_the_firmware_build_of_the_catalog() {
+    let files = projects::project("bench");
+    let index = String::from_utf8_lossy(&files["catalog/catalog.nfcat"]).into_owned();
+    let value = |key: &str| {
+        let (_, rest) = index
+            .split_once(&format!("{key}=\""))
+            .expect("index has the key");
+        rest.split('"').next().expect("value has an end").to_owned()
+    };
+    let project = user(&open(&files, "bench.nfproj"), &["project"]);
+    let build = json!({"commit": value("commit"), "build-id": value("build-id")});
+    assert_eq!(project["catalog"]["firmware"], build);
 }
 
 #[test]
