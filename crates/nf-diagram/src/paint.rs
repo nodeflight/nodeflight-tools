@@ -99,6 +99,12 @@ impl Appearance<Picture> for Look<'_> {
             relation(painter, flag, block);
         }
         paint_body(painter, block);
+        if let Some(mark) = &block.fault {
+            let moved = painter.block.rect.min() - block.rect.min();
+            let rect = mark.rect(painter.transform.scale(), moved);
+            cover(painter, rect);
+            mark.paint(painter.painter, &painter.transform, moved, painter.visuals);
+        }
     }
 
     fn wire_style(&self, wire: &WireOf<'_, Picture>, visuals: &Visuals) -> WireStyle {
@@ -169,10 +175,7 @@ pub(crate) fn paint_body<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Bloc
     }
     if let Some(sign) = &block.sign {
         let sign = shown_sign(sign, painter.transform.scale(), moved);
-        // Labels keep clear of texts only, so the sign covers one.
-        let (center, height) = (sign.rect().center(), sign.rect().size().y);
-        let position = center + Vec2::new(0.0, height * 0.2);
-        painter.text(position, Align2::CENTER_CENTER, height * 0.45, "m");
+        cover(painter, sign.rect());
         danger(painter.painter, &painter.transform, &sign);
     }
 }
@@ -220,6 +223,14 @@ pub(crate) fn shown_sign(sign: &DangerSign, scale: f32, moved: Vec2) -> DangerSi
     sign.scaled((MIN_SIGN / height).max(1.0), moved)
 }
 
+/// Puts a text below the sign that is painted in an area next. The labels of the wires keep
+/// clear of texts only.
+fn cover<D: Diagram>(painter: &BlockPainter<'_, D>, area: Rect) {
+    let height = area.size().y;
+    let position = area.center() + Vec2::new(0.0, height * 0.2);
+    painter.text(position, Align2::CENTER_CENTER, height * 0.45, "m");
+}
+
 /// Paints the sign of a dangerous block.
 fn danger(painter: &Painter, transform: &Transform, sign: &DangerSign) {
     let [fill, ink] = [DANGER, DANGER_INK].map(|[r, g, b]| Color32::from_rgb(r, g, b));
@@ -230,6 +241,16 @@ fn danger(painter: &Painter, transform: &Transform, sign: &DangerSign) {
     for part in sign.exclamation() {
         painter.rect_filled(transform.rect_to_screen(part), CornerRadius::ZERO, ink);
     }
+}
+
+/// Returns about the area of the name of a stage at a block.
+pub(crate) fn stage_area(name: &str, block: Rect) -> Rect {
+    let width = name.chars().count() as f32 * TAG * 0.6;
+    let middle = block.min().y - TAG_DISTANCE;
+    Rect::from_corners(
+        Point::new(block.min().x, middle - TAG / 2.0),
+        Point::new(block.min().x + width, middle + TAG / 2.0),
+    )
 }
 
 /// Shows the stage of a block: its name above the block, and a frame around the blocks

@@ -27,7 +27,9 @@ use egui_flowgraph::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use nf_diagram::{ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, Point};
+use nf_diagram::{
+    ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, Point, PortId, WireId,
+};
 use nf_layout::{ArmingWire, Background, Ink};
 use support::{Memory, draw, open, open_with_arming, open_with_symbols, text};
 
@@ -1303,4 +1305,68 @@ block m module=motor { at 380 80; arg schedule=a; input armed from=\"permit.t\";
         test.click(flags(&test, "plain")[1]);
         assert_eq!(frames(&test), 2, "{theme:?}");
     }
+}
+
+/// The mark has the form of the severity, a least size, and no part in a drag of its own.
+#[test]
+fn a_block_with_an_error_has_a_mark() {
+    let nodes = WIRES.replace("arg count=3", "arg count=3 zz=1");
+    let mut test = Test::of(open(&nodes), Mode::Edit);
+    let red = Color32::from_rgb(0xd3, 0x2f, 0x2f);
+    let marks = |test: &Test| {
+        let shapes = test.0.output().shapes.iter();
+        let circles = shapes.filter_map(|shape| match &shape.shape {
+            Shape::Circle(circle) if circle.fill == red => Some((circle.center, circle.radius)),
+            _ => None,
+        });
+        circles.collect::<Vec<_>>()
+    };
+    assert_eq!(marks(&test), []);
+    let window = test.window();
+    let project = window.workspace.snapshot().expect("project loads");
+    let faults = project.analyse().faults;
+    let picture = Picture::new(&project, support::PATH, &Default::default());
+    let picture = picture.expect("graph exists").with_faults(&faults);
+    window.picture = Arc::new(picture);
+    test.0.run();
+    let [(center, radius)] = marks(&test)[..] else {
+        panic!("one block has a mark");
+    };
+    let block = test.0.get_by_label("e").rect();
+    assert!(!block.contains(center) && block.right_top().distance(center) < 20.0);
+    assert!(radius >= 5.5);
+    test.pointer(center);
+    test.0.run_steps(60);
+    assert!(test.has_part("error: Unknown argument zz"));
+
+    // The mark stays at its block during a drag.
+    test.button(block.center(), PointerButton::Primary, true);
+    test.pointer(block.center() + vec2(-60.0, -30.0));
+    test.0.step();
+    let moved = test.0.get_by_label("e").rect();
+    assert!(moved.center().distance(block.center()) > 20.0);
+    let offset = marks(&test)[0].0 - center;
+    assert!((offset - (moved.right_top() - block.right_top())).length() < 0.5);
+}
+
+#[test]
+fn a_wire_is_selected_from_outside() {
+    let mut test = Test::new(WIRES);
+    let wire = {
+        let picture = &test.window().picture;
+        let wire = ItemId::Block("w".into());
+        let wire = WireId::new(wire, PortId::Input("t".into()));
+        assert!(picture.source(&wire).is_some());
+        wire
+    };
+    test.window().canvas.select(ItemId::Block("e".into()));
+    test.window().canvas.select_wire(wire.clone());
+    test.0.run();
+    let canvas = &test.window().canvas;
+    assert_eq!(
+        (canvas.selected(), canvas.selected_wires()),
+        (vec![], vec![&wire])
+    );
+    test.window().canvas.deselect();
+    assert!(test.window().canvas.selected_wires().is_empty());
 }

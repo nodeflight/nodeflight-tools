@@ -23,7 +23,7 @@ use egui_flowgraph::egui::{
     PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, ScrollArea, Stroke,
     StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
-use egui_flowgraph::geom::{Hit, Point, Vec2};
+use egui_flowgraph::geom::{self, Hit, Point, Scene, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
 use nf_app::Revisions;
 
@@ -64,8 +64,8 @@ pub struct Canvas {
     own: Option<Revisions>,
     /// Stage whose blocks have a frame.
     stage: Option<String>,
-    /// Item that the next frame brings into view.
-    sought: Option<ItemId>,
+    /// Item or wire that the next frame brings into view.
+    sought: Option<Sought>,
 }
 
 /// Paste from a menu. The text arrives as an input of a later frame.
@@ -150,6 +150,16 @@ pub enum CanvasEvent {
     OpenCatalog,
 }
 
+/// Item or wire with its place in the graph.
+#[derive(Debug)]
+enum Sought {
+    Item(ItemId),
+    Wire(WireId),
+}
+
+/// Least distance between the end of a long wire and the edge of the view.
+const WIRE_END: f32 = 30.0;
+
 impl Canvas {
     /// Shows the graph in the available space, and returns the actions of the user.
     ///
@@ -158,8 +168,8 @@ impl Canvas {
     /// menu or field stays, and its edit names the earlier files.
     pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
         self.follow(picture);
-        if let Some(item) = self.sought.take() {
-            self.reveal(picture, &item, ui.available_size());
+        if let Some(sought) = self.sought.take() {
+            self.reveal(picture, &sought, ui.available_size());
         }
         let pasted = self.receive(ui, mode);
         let labels = self.state.selection.blocks().filter_map(ItemId::label);
@@ -220,7 +230,14 @@ impl Canvas {
     pub fn select(&mut self, item: ItemId) {
         self.awaited = Vec::new();
         self.state.selection = Selection::new([item.clone()], []);
-        self.sought = Some(item);
+        self.sought = Some(Sought::Item(item));
+    }
+
+    /// Selects a wire, and brings it into view with the next frame.
+    pub fn select_wire(&mut self, wire: WireId) {
+        self.awaited = Vec::new();
+        self.sought = Some(Sought::Wire(wire.clone()));
+        self.state.selection = Selection::new([], [wire]);
     }
 
     /// Selects nothing.
@@ -229,16 +246,30 @@ impl Canvas {
         self.state.selection = Selection::default();
     }
 
-    /// Moves the view to an item that a widget of the size `size` does not show as a whole.
-    fn reveal(&mut self, picture: &Picture, item: &ItemId, size: egui::Vec2) {
+    /// Moves the view to what a widget of the size `size` does not show as a whole.
+    fn reveal(&mut self, picture: &Picture, sought: &Sought, size: egui::Vec2) {
         let Viewport::View(view) = self.state.viewport else {
             // The whole graph is on the window.
             return;
         };
-        let Some(rect) = picture.block(item).map(|block| block.rect) else {
+        let rect = |item: &ItemId| picture.block(item).map(|block| block.rect);
+        let size = size / view.zoom();
+        let half = size / 2.0;
+        let area = match sought {
+            Sought::Item(item) => rect(item),
+            Sought::Wire(wire) => rect(&wire.block).map(|target| {
+                let source = picture.source(wire).and_then(|source| rect(&source.block));
+                let both = source.map(|source| target.union(&source));
+                let both = both.filter(|both| both.size().x <= size.x && both.size().y <= size.y);
+                // Of a long wire, the end is shown.
+                let place = || Some(Scene::new(picture).anchor(wire).ok()?.position);
+                let end = || place().map(|at| geom::Rect::from_corners(at, at).expanded(WIRE_END));
+                both.or_else(end).unwrap_or(target)
+            }),
+        };
+        let Some(rect) = area else {
             return;
         };
-        let half = size / (2.0 * view.zoom());
         let distance = rect.center() - view.center();
         let is_shown = distance.x.abs() + rect.size().x / 2.0 <= half.x
             && distance.y.abs() + rect.size().y / 2.0 <= half.y;
@@ -877,6 +908,12 @@ fn describe(
         response.on_hover_text_at_pointer(&block.title);
         return;
     }
+    let faults = picture.blocks.iter().rev();
+    let mut faults = faults.filter_map(|block| block.fault.as_ref());
+    if let Some(fault) = faults.find(|f| f.rect(scale, Vec2::default()).contains(point)) {
+        response.on_hover_text_at_pointer(&fault.text);
+        return;
+    }
     let mut marks = picture.placed_marks();
     if let Some(mark) = marks.find(|mark| mark.rect().contains(point)) {
         response.on_hover_text_at_pointer(&mark.text);
@@ -910,7 +947,10 @@ fn describe(
     let Some(block) = picture.block(id) else {
         return;
     };
-    if !block.title.is_empty() {
-        response.on_hover_text_at_pointer(&block.title);
+    let fault = block.fault.as_ref().map(|fault| fault.text.as_str());
+    let texts = [Some(block.title.as_str()), fault].into_iter().flatten();
+    let texts: Vec<&str> = texts.filter(|text| !text.is_empty()).collect();
+    if !texts.is_empty() {
+        response.on_hover_text_at_pointer(texts.join("\n"));
     }
 }

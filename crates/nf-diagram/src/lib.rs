@@ -36,6 +36,7 @@ extern crate self as nf_diagram;
 mod act;
 mod canvas;
 mod edit;
+mod fault;
 mod menu;
 mod paint;
 mod part;

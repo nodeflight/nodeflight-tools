@@ -23,7 +23,7 @@ use egui_flowgraph::geom::{
     Anchor, BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect,
     Route, Scene, Vec2, WireOf,
 };
-use nf_app::{Revisions, Scope, Snapshot};
+use nf_app::{Faults, Revisions, Scope, Snapshot};
 use nf_core::catalog::LinkType;
 use nf_core::catalog::symbol::Symbol;
 use nf_core::compile::WireTarget;
@@ -34,6 +34,8 @@ use nf_layout::{
 };
 
 use crate::edit::reference;
+use crate::fault::FaultMark;
+use crate::paint;
 use crate::quantity::{self, WireQuantity};
 
 /// Item of a graph that has a place.
@@ -148,6 +150,8 @@ pub(crate) struct Block {
     pub(crate) sign: Option<DangerSign>,
     /// Stage of a block of the top graph; `None` when the project has one stage only.
     pub(crate) stage: Option<String>,
+    /// Mark of a block with errors or warnings.
+    pub(crate) fault: Option<FaultMark>,
 }
 
 /// What shows the schedules of an item.
@@ -246,7 +250,23 @@ impl Block {
             beside: body.beside,
             sign: body.sign,
             stage: None,
+            fault: None,
         }
+    }
+
+    /// Returns the areas of the texts and signs beside the item.
+    fn surroundings(&self) -> Vec<Rect> {
+        let mut areas: Vec<Rect> = self.beside.iter().map(Text::rect).collect();
+        areas.extend(self.sign.map(|sign| sign.rect()));
+        areas.extend(
+            self.stage
+                .as_deref()
+                .map(|name| paint::stage_area(name, self.rect)),
+        );
+        if let Schedules::Dot { area, .. } = &self.schedules {
+            areas.push(*area);
+        }
+        areas
     }
 
     /// Returns the item as the widget reads it.
@@ -390,6 +410,22 @@ impl Picture {
         }
     }
 
+    /// Marks the blocks that have errors or warnings.
+    #[must_use]
+    pub fn with_faults(mut self, faults: &Faults) -> Self {
+        for block in &mut self.blocks {
+            let ItemId::Block(name) = &block.id else {
+                continue;
+            };
+            let fault = faults.of(&self.path, name);
+            block.fault = fault.map(|fault| {
+                let others = block.surroundings();
+                FaultMark::place(fault.severity(), fault.text(), block.rect, &others)
+            });
+        }
+        self
+    }
+
     /// Returns the state of the project that the picture shows.
     pub fn project(&self) -> &Snapshot {
         &self.project
@@ -430,6 +466,15 @@ impl Picture {
     /// Returns the start of the wire that feeds a port.
     pub fn source(&self, target: &WireId) -> Option<&WireId> {
         self.wire(target).map(|(source, _)| source)
+    }
+
+    /// Returns whether the graph shows a wire: both of its ends exist.
+    pub fn is_drawn(&self, wire: &WireId) -> bool {
+        let has_end = |end: &WireId| {
+            let block = self.block(&end.block);
+            block.is_some_and(|block| block.ports.iter().any(|port| port.id == end.port))
+        };
+        self.source(wire).is_some_and(has_end) && has_end(wire)
     }
 
     /// Returns what the compiler has found about the quantity of a wire.
