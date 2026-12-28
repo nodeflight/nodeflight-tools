@@ -64,6 +64,19 @@ fn second(editor: &mut Editor, place: &Place, arguments: &[&str]) {
 
 #[track_caller]
 fn run_second(editor: &mut Editor, home: &Path, project: &Path, arguments: &[&str]) {
+    let output = output_of(editor, home, project, arguments);
+    assert_eq!(output, (Some(0), String::new()));
+    editor.settle();
+}
+
+/// Returns the exit code and the error output of the program. Without a display, a window
+/// of it is an error there.
+fn output_of(
+    editor: &mut Editor,
+    home: &Path,
+    project: &Path,
+    arguments: &[&str],
+) -> (Option<i32>, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_nfgui"))
         .arg(project)
         .args(arguments)
@@ -80,8 +93,7 @@ fn run_second(editor: &mut Editor, home: &Path, project: &Path, arguments: &[&st
     }
     let output = child.wait_with_output().expect("program has ended");
     let text = String::from_utf8_lossy(&output.stderr);
-    assert_eq!((output.status.code(), &*text), (Some(0), ""));
-    editor.settle();
+    (output.status.code(), text.into_owned())
 }
 
 /// Returns whether the inspector shows a block.
@@ -112,6 +124,34 @@ fn a_start_shows_a_block() {
         assert!(editor.has("Close wave/lowpass1"));
         assert!(!editor.has_part("error]:"));
     }
+}
+
+#[test]
+fn a_jump_behind_other_windows_opens_no_window() {
+    let place = Place::new();
+    let mut editor = open(&place);
+    editor.harness.input_mut().focused = false;
+    let home = place.state.path();
+    let project = place.path(PROJECT);
+    let process = std::process::id();
+    let line = format!("[project info]: Already open in other editor, process {process}\n");
+    let jump = output_of(
+        &mut editor,
+        home,
+        &project,
+        &["--graph", TOP, "--block", "lp"],
+    );
+    assert_eq!(jump, (Some(0), line.clone()));
+    editor.settle();
+    assert!(is_selected(&editor, "lp"));
+
+    let (code, text) = output_of(&mut editor, home, &project, &[]);
+    let rest = text.strip_prefix(&line).expect("message comes first");
+    assert_eq!(code, Some(0));
+    assert!(
+        rest.starts_with("[gui error]: Cannot open window"),
+        "{rest}"
+    );
 }
 
 #[test]

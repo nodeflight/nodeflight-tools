@@ -44,9 +44,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let is_jump = start
+        .as_ref()
+        .is_some_and(|start| start.destination.is_some());
     match nfgui::run(start) {
         Ok(End::Closed) => ExitCode::SUCCESS,
-        Ok(End::Elsewhere(elsewhere)) => report(elsewhere),
+        Ok(End::Elsewhere(elsewhere)) => report(elsewhere, is_jump),
         Err(error) => {
             eprintln!("[gui error]: Cannot open window, {error}");
             ExitCode::FAILURE
@@ -54,16 +57,21 @@ fn main() -> ExitCode {
     }
 }
 
-/// Tells what has come of a project that another editor has open.
-fn report(elsewhere: Elsewhere) -> ExitCode {
+/// Tells what has come of a project that another editor has open. `is_jump` is for a start
+/// that names a graph.
+fn report(elsewhere: Elsewhere, is_jump: bool) -> ExitCode {
     let code = match elsewhere {
         Elsewhere::InFront => return ExitCode::SUCCESS,
-        Elsewhere::Behind { .. } => ExitCode::SUCCESS,
+        Elsewhere::Behind { .. } | Elsewhere::Unasked { .. } => ExitCode::SUCCESS,
         Elsewhere::Silent { .. } => ExitCode::FAILURE,
     };
     eprintln!("{elsewhere}");
+    // A text editor can jump often, and the running editor shows the graph and asks for
+    // attention.
+    let is_shown = is_jump && matches!(elsewhere, Elsewhere::Behind { .. });
     // A start from a file manager has nobody who reads the line.
-    if !std::io::stderr().is_terminal()
+    if !is_shown
+        && !std::io::stderr().is_terminal()
         && let Err(error) = nfgui::show_message(&elsewhere.to_string())
     {
         eprintln!("[gui error]: Cannot open window, {error}");

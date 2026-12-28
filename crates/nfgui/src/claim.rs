@@ -83,8 +83,12 @@ pub struct Holder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Elsewhere {
     InFront,
-    /// The window has not come to the front.
+    /// The editor has the request, and its window has not come to the front.
     Behind {
+        process: u32,
+    },
+    /// The system has no way to ask the editor.
+    Unasked {
         /// `None` when it is unknown.
         process: Option<u32>,
     },
@@ -99,6 +103,10 @@ impl fmt::Display for Elsewhere {
         let process = match self {
             Self::InFront => return f.write_str("[project info]: Shown in other editor"),
             Self::Behind { process } => {
+                f.write_str("[project info]: Already open in other editor")?;
+                &Some(*process)
+            }
+            Self::Unasked { process } => {
                 f.write_str("[project info]: Already open in other editor")?;
                 process
             }
@@ -203,13 +211,10 @@ impl Holder {
         loop {
             match self.request(destination, end) {
                 Ok(Answer::Front) => return Err(Elsewhere::InFront),
-                Ok(Answer::Behind(process)) => {
-                    let process = Some(process);
-                    return Err(Elsewhere::Behind { process });
-                }
+                Ok(Answer::Behind(process)) => return Err(Elsewhere::Behind { process }),
                 Err(error) if error.kind() == io::ErrorKind::Unsupported => {
                     let process = self.process();
-                    return Err(Elsewhere::Behind { process });
+                    return Err(Elsewhere::Unasked { process });
                 }
                 Ok(Answer::Gone) | Err(_) => {}
             }
@@ -332,7 +337,7 @@ mod tests {
         let visit = visits.recv_timeout(PATIENCE).expect("request comes");
         assert!(visit.is_about(lease.key()));
         visit.answer(Answer::Behind(7));
-        let behind = Elsewhere::Behind { process: Some(7) };
+        let behind = Elsewhere::Behind { process: 7 };
         let answer = asked.join().expect("thread ends");
         assert_eq!(answer.expect_err("lock is held"), behind);
     }
@@ -380,7 +385,7 @@ mod tests {
     fn messages_name_a_known_process() {
         let text = |elsewhere: Elsewhere| elsewhere.to_string();
         assert_eq!(
-            text(Elsewhere::Behind { process: Some(12) }),
+            text(Elsewhere::Behind { process: 12 }),
             "[project info]: Already open in other editor, process 12"
         );
         assert_eq!(
@@ -388,7 +393,7 @@ mod tests {
             "[project error]: Already open in other editor without answer, process 12"
         );
         assert_eq!(
-            text(Elsewhere::Behind { process: None }),
+            text(Elsewhere::Unasked { process: None }),
             "[project info]: Already open in other editor"
         );
     }

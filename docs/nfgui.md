@@ -630,8 +630,9 @@ depend on them.
 | The running editor does not answer within 2 s | `[project error]: Already open in other editor without answer, process <id>` | 1 |
 
 The message goes to the error output. When that is no terminal, as after a start from a file
-manager, a small window shows the message as well. The process ID is left out when it is
-unknown.
+manager, a small window shows the message as well. A start with `--graph` shows no such window
+when the running editor has answered, since that editor shows the graph and asks for attention.
+The process ID is left out when it is unknown.
 
 The menu, the recent projects and the dialog for a project file do the same in an editor that
 runs. That editor keeps the project that it has open, and shows the message in its window.

@@ -525,7 +525,7 @@ impl App {
             Err(TryRecvError::Empty) => self.asking = Some(asking),
             Err(TryRecvError::Disconnected) | Ok(Err(Elsewhere::InFront)) => {}
             Ok(Ok(lease)) => self.take_lease(ctx, asking.start, lease),
-            Ok(Err(behind @ Elsewhere::Behind { .. })) => {
+            Ok(Err(behind @ (Elsewhere::Behind { .. } | Elsewhere::Unasked { .. }))) => {
                 self.toasts.result(behind.to_string(), now);
             }
             Ok(Err(silent @ Elsewhere::Silent { .. })) => self.toasts.error(silent),
