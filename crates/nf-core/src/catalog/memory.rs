@@ -16,7 +16,9 @@
 
 //! Memory of a chip: the `flash` and `ram` nodes of `.nfchip` files.
 //!
-//! The nodes are checked only: the tools have no use for the memory map.
+//! The `ram` nodes are checked only: the tools have no use for them.
+
+use std::ops::Range;
 
 use nf_kdl::{Node, Span};
 
@@ -37,8 +39,46 @@ struct Region {
     span: Option<Span>,
 }
 
-/// Checks the memory nodes of the chip `name`.
-pub(super) fn check(reader: &mut Reader<'_>, chip: &Node, name: &str, kind: MemoryKind) {
+/// Flash of a chip: the program, and the disk `/int` in the sectors at the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flash {
+    start: u64,
+    sectors: Sectors,
+    /// Bytes of the sectors of `/int`.
+    internal: u64,
+}
+
+impl Flash {
+    /// Returns the addresses of the flash.
+    pub fn range(&self) -> Range<u64> {
+        self.start..self.start + self.sectors.total()
+    }
+
+    /// Returns the addresses of the sectors before those of `/int`.
+    pub fn program(&self) -> Range<u64> {
+        self.start..self.internal().start
+    }
+
+    /// Returns the addresses of the sectors of `/int`.
+    pub fn internal(&self) -> Range<u64> {
+        let end = self.range().end;
+        end - self.internal..end
+    }
+
+    /// Returns size and number of equal sectors in a row, in address order.
+    pub fn sectors(&self) -> impl Iterator<Item = (u64, u64)> {
+        self.sectors.0.iter().map(|run| (run.size, run.count))
+    }
+}
+
+/// Checks the memory nodes of the chip `name`. Returns the flash; `None` for a
+/// chip without one, or after an error.
+pub(super) fn read(
+    reader: &mut Reader<'_>,
+    chip: &Node,
+    name: &str,
+    kind: MemoryKind,
+) -> Option<Flash> {
     let named = |word| {
         let children = chip.children().iter();
         children.filter(move |child| child.name().value.as_str() == word)
@@ -49,21 +89,33 @@ pub(super) fn check(reader: &mut Reader<'_>, chip: &Node, name: &str, kind: Memo
             let headline = format!("Unexpected {word} in chip {name} with memory=host");
             reader.node_error(node, HARDWARE, headline);
         }
-        return;
+        return None;
     }
     let errors = reader.error_count();
+    let node = reader.single(chip, "flash");
+    let flash = node.and_then(|node| Some((flash(reader, node)?, node.name().span)));
     let mut regions = Vec::new();
-    if let Some(node) = reader.single(chip, "flash") {
-        regions.extend(flash(reader, node).into_iter().flatten());
+    if let Some((flash, span)) = &flash {
+        let areas = [
+            ("FLASH_APP", flash.program()),
+            ("FLASH_L1CONF", flash.internal()),
+        ];
+        regions.extend(areas.map(|(name, area)| Region {
+            name: name.to_owned(),
+            start: area.start,
+            end: area.end,
+            span: *span,
+        }));
     }
     regions.extend(named("ram").filter_map(|node| ram(reader, node)));
     if reader.error_count() > errors {
-        return;
+        return None;
     }
     if !regions.iter().any(|region| region.name == MAIN_RAM) {
         reader.missing_node(chip, "ram ram");
     }
     check_regions(reader, &mut regions);
+    flash.map(|(flash, _)| flash)
 }
 
 fn check_regions(reader: &mut Reader<'_>, regions: &mut [Region]) {
@@ -91,9 +143,8 @@ fn check_regions(reader: &mut Reader<'_>, regions: &mut [Region]) {
     }
 }
 
-/// Reads a `flash` node: the region of the program and, in the sectors at the
-/// end, the one of the files of `/int`.
-fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<[Region; 2]> {
+/// Reads a `flash` node.
+fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<Flash> {
     const PROPERTIES: [&str; 4] = ["origin", "size", "sectors", "l1conf"];
     reader.arguments::<0>(node);
     reader.properties(node, &PROPERTIES);
@@ -118,7 +169,7 @@ fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<[Region; 2]> {
         reader.error(value?.span, HARDWARE, headline);
         return None;
     }
-    let disk = match l1conf {
+    let internal = match l1conf {
         None => sectors.last(),
         Some((disk, span)) => {
             let expected = match sectors.tail(disk) {
@@ -134,17 +185,11 @@ fn flash(reader: &mut Reader<'_>, node: &Node) -> Option<[Region; 2]> {
             disk
         }
     };
-    let split = start + (total - disk);
-    let region = |name: &str, start, end| Region {
-        name: name.to_owned(),
+    Some(Flash {
         start,
-        end,
-        span: node.name().span,
-    };
-    Some([
-        region("FLASH_APP", start, split),
-        region("FLASH_L1CONF", split, split + disk),
-    ])
+        sectors,
+        internal,
+    })
 }
 
 fn ram(reader: &mut Reader<'_>, node: &Node) -> Option<Region> {
@@ -198,11 +243,11 @@ fn parse_size(text: &str) -> Option<u64> {
 
 /// Sectors of a flash in address order, as runs of one size. A count can be
 /// billions, so the runs are not expanded.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Sectors(Vec<Run>);
 
 /// `count` sectors of `size` bytes, neither zero.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
     size: u64,
     count: u64,

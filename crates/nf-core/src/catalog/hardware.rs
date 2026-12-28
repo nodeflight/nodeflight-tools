@@ -20,13 +20,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use super::memory::Flash;
 use super::peripheral::{PeripheralType, ResourceKind, Slot};
 
-/// Peripheral instances of a chip, by name.
+/// Peripheral instances of a chip, by name, and its flash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hardware {
     pub(super) target: String,
     pub(super) instances: BTreeMap<String, Instance>,
+    pub(super) flash: Option<Flash>,
 }
 
 /// Peripheral instance: `uart3`, `gpio_a00`.
@@ -50,6 +52,11 @@ impl Hardware {
     /// Returns the name of the chip.
     pub fn target(&self) -> &str {
         &self.target
+    }
+
+    /// Returns the flash; `None` when the firmware runs as a process of the host.
+    pub fn flash(&self) -> Option<&Flash> {
+        self.flash.as_ref()
     }
 
     /// Returns the instance `name`.

@@ -69,6 +69,7 @@ pub(crate) use export::{Origin, Sources};
 pub use hardware::{Hardware, Instance, Resource};
 pub use index::Index;
 pub use loose::Descriptions;
+pub use memory::Flash;
 pub use module::{
     Argument, ArgumentKind, Class, Constant, Direction, LinkType, Module, Modules, Numeric,
     Omission, Output, PeripheralFilter, Signal, TopRole, ValueType,

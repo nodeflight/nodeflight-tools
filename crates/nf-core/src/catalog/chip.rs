@@ -22,7 +22,7 @@ use nf_kdl::{Node, Span, Spanned, Value};
 
 use super::family::{self, Declared, Family, Options, resource_kind};
 use super::hardware::{Hardware, Instance, Resource};
-use super::memory;
+use super::memory::{self, Flash};
 use super::peripheral::{Declarations, ResourceKind};
 use super::resource::{self, Members, Place};
 use crate::diagnostic::Diagnostic;
@@ -52,6 +52,7 @@ struct Chip {
     groups: BTreeMap<String, Vec<(usize, Option<Span>)>>,
     /// Names of the other instances, each with its variant.
     instances: BTreeMap<String, Option<String>>,
+    flash: Option<Flash>,
 }
 
 /// Relation of a resource of the family to a chip.
@@ -157,6 +158,7 @@ impl ChipFile {
         Some(Hardware {
             target: target.to_owned(),
             instances,
+            flash: chip.flash.clone(),
         })
     }
 }
@@ -192,7 +194,7 @@ fn chip(
     if reader.error_count() == errors {
         chip.check(reader, node, name, family);
     }
-    memory::check(reader, node, name, family.memory);
+    chip.flash = memory::read(reader, node, name, family.memory);
     chip
 }
 

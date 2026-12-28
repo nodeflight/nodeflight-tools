@@ -621,6 +621,21 @@ fn invalid_memory_maps_are_errors() {
     check("fam.nfchip", FLASH, cases);
 }
 
+#[test]
+fn the_flash_has_a_program_and_the_internal_disk() {
+    let sectors = [(16 << 10, 4), (64 << 10, 1), (128 << 10, 3)];
+    for (property, internal) in [("", 128 << 10), (" l1conf=\"256K\"", 256 << 10)] {
+        let text = replace(FLASH, ONE_FLASH, &format!("{ONE_FLASH}{property}"));
+        let hardware = hardware(&text, "one");
+        let flash = hardware.flash().expect("chip has a flash");
+        assert_eq!(flash.range(), 0x0800_0000..0x0808_0000);
+        let split = 0x0808_0000 - internal;
+        assert_eq!(flash.program(), 0x0800_0000..split);
+        assert_eq!(flash.internal(), split..0x0808_0000);
+        assert_eq!(flash.sectors().collect::<Vec<_>>(), sectors);
+    }
+}
+
 /// Line of the flash of the chip `one` of [`FLASH`].
 const ONE_FLASH: &str = r#"flash origin=0x08000000 size="512K" sectors="16K*4 64K 128K*3""#;
 
