@@ -461,7 +461,7 @@ frequency, and two pins with the same number on different ports share an externa
 
 | Selection | Content |
 | - | - |
-| Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note |
+| Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note. The top graph has no ports, so `Add inport` and `Add outport` are dimmed there with the reason below them. Ports that its file has all the same are listed, and can be removed |
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Port, note | Its fields |
 | Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers, and `none` |

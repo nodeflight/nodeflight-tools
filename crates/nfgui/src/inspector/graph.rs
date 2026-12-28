@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    Align, AtomExt as _, Button, Layout, Response, RichText, Role, TextStyle, TextWrapMode, Ui,
-    WidgetInfo, WidgetText,
+    Align, AtomExt as _, Button, Label, Layout, Response, RichText, Role, TextStyle, TextWrapMode,
+    Ui, WidgetInfo, WidgetText,
 };
 use egui_phosphor::regular as icon;
 use nf_app::GraphOwner;
@@ -90,35 +90,47 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui) {
         );
     }
 
-    // The top graph has no instance that could wire a port.
-    if !is_top || !graph.inports.is_empty() || !graph.outports.is_empty() {
-        list(form, ui, Section::Inport, "Inports", &names(&graph.inports));
-        let name = "Add inport";
+    // An invalid file can have ports in the top graph. They are listed to be removed.
+    list(form, ui, Section::Inport, "Inports", &names(&graph.inports));
+    let name = "Add inport";
+    if is_top {
+        no_port(form, ui, name);
+    } else {
         form.button(ui, name, name, true, |picture| Ok(picture.add_inport()));
         form.refusal(ui, name);
+    }
 
-        list(
-            form,
+    list(
+        form,
+        ui,
+        Section::Outport,
+        "Outports",
+        &names(&graph.outports),
+    );
+    let name = "Add outport";
+    if is_top {
+        no_port(form, ui, name);
+    } else if form.is_editable {
+        form.choice(
             ui,
-            Section::Outport,
-            "Outports",
-            &names(&graph.outports),
+            name,
+            "Add outport from",
+            Hints::default(),
+            starts,
+            |picture, from| Ok(picture.add_outport(from)),
         );
-        if form.is_editable {
-            form.choice(
-                ui,
-                "Add outport",
-                "Add outport from",
-                Hints::default(),
-                starts,
-                |picture, from| Ok(picture.add_outport(from)),
-            );
-        }
     }
     section(ui, "Notes");
     let name = "Add note";
     form.button(ui, name, name, true, |picture| Ok(picture.add_note(None)));
     form.refusal(ui, name);
+}
+
+/// Shows the dimmed button for a new port of the top graph, with the reason below it.
+fn no_port(form: &mut Form<'_>, ui: &mut Ui, name: &str) {
+    form.button(ui, name, name, false, |_| Ok(None));
+    let reason = "Not available: only graphs below the top graph have ports";
+    ui.add(Label::new(RichText::new(reason).small()).wrap());
 }
 
 fn names<T: Named>(items: &nf_core::model::Items<T>) -> Vec<&str> {

@@ -657,6 +657,42 @@ fn open_part(editor: &mut Editor) {
     editor.settle();
 }
 
+/// The compiler refuses ports of the top graph, and the panel can take them away.
+#[test]
+fn the_top_graph_shows_why_it_has_no_ports() {
+    const REASON: &str = "Not available: only graphs below the top graph have ports";
+    let reasons = |editor: &Editor| editor.harness.query_all_by_label(REASON).count();
+    let mut files = files();
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    for name in ["Inports", "Add inport", "Outports", "Add outport"] {
+        assert!(editor.has(name), "{name}");
+    }
+    assert!(!editor.is_enabled("Add inport") && !editor.is_enabled("Add outport"));
+    assert_eq!(reasons(&editor), 2);
+    editor.push("Add inport");
+    editor.push("Add outport");
+    assert!(!editor.is_enabled("Undo"));
+    open_part(&mut editor);
+    assert!(editor.is_enabled("Add inport"));
+    assert_eq!(reasons(&editor), 0);
+    drop(editor);
+
+    let ports = "inport in { at 0 300; }\noutport out from=\"time.t\" { at 0 400; }\n";
+    files.insert(TOP.to_owned(), canonical(TOP, &format!("{GRAPH}{ports}")));
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    assert!(!editor.is_enabled("Add inport") && !editor.is_enabled("Add outport"));
+    editor.push("Remove inport in");
+    editor.push("Remove outport out");
+    editor.save();
+    let text = place.read(TOP);
+    assert!(
+        !text.contains("inport") && !text.contains("outport"),
+        "{text}"
+    );
+}
+
 #[test]
 fn ports_are_added_and_changed() {
     let part = |action: fn(&mut Editor)| {
