@@ -242,6 +242,7 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
 #[test]
 fn the_examples_accept_the_wires_that_compile() {
     let mut all = support::all();
+    all.extend(support::labelled());
     all.push(("loop-sim.nfproj", projects::project("loop-sim")));
     all.push((support::flat::NAME, passes()));
     all.push(("vectors", vectors()));

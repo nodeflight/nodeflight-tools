@@ -26,6 +26,7 @@
 //! is 1, and the type of an inport is a variable like its quantity.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use super::Resolution;
 use super::design::{BlockId, ScheduleId};
@@ -36,7 +37,7 @@ use super::resolve::MemberKind;
 use super::stages::{StageId, Stages};
 use super::vectors;
 use crate::catalog::{Argument, ArgumentKind, LinkType, Units};
-use crate::model::{LoadedProject, Name, Source, WireReference};
+use crate::model::{LoadedProject, Name, Source, Tag, WireReference};
 
 /// End of a wire in a graph that reads a value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +46,16 @@ pub enum WireTarget {
     Input { block: Name, input: Name },
     /// Outport of the graph.
     Outport(Name),
+}
+
+/// Writes `<block>.<input>`, or the name of the outport.
+impl fmt::Display for WireTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input { block, input } => write!(f, "{block}.{input}"),
+            Self::Outport(name) => name.fmt(f),
+        }
+    }
 }
 
 /// Ends of the wires of one graph, with the rules that a new wire has to meet
@@ -148,6 +159,18 @@ impl Wiring {
             };
             sources.extend(outputs.into_iter().map(output));
             targets.extend(inputs.into_iter().map(input));
+        }
+        // A tag takes the place of the source of its label.
+        for label in &content.labels {
+            let tag = |tag: &Tag| WireReference::Output {
+                block: label.name.value.clone(),
+                output: tag.name.value.clone(),
+            };
+            let has_source = label
+                .source
+                .as_ref()
+                .is_some_and(|source| sources.contains(&source.from.value));
+            sources.extend(label.tags.iter().filter(|_| has_source).map(tag));
         }
 
         let units = &project.catalog().units;
