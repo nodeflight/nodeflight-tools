@@ -263,11 +263,13 @@ records are not checked with the scenario.
 
 ## Examples
 
-`scenarios/loop.nfscen` of `loop-sim` tests a controller with a plant that is a
-graph beside the scenario:
+`scenarios/loop.nfscen` of `loop-sim` tests a controller. Its graph beside the
+scenario has the controller and the plant, each on a schedule of its own. The plant has
+the lower priority, so it runs after the controller, as [`nfsim`](../nfsim.md#plant)
+describes:
 
 ```kdl
-// Tests a control loop by itself: the graph of the scenario has the controller and the plant
+// Tests a control loop by itself: the graph of the scenario has the controller and the plant, which runs after it
 nodeflight-scenario version=1
 doc "The loop settles within 2 % in 0.5 s, with an overshoot below 10 %."
 
@@ -278,6 +280,7 @@ test "loop_test"
 duration 1.0
 
 schedule loop frequency=1000 priority=4
+schedule plant frequency=1000 priority=3
 param "ctrl/ki" 20.0
 param "ctrl/kp" 10.0
 param "plant/gain" 2.0

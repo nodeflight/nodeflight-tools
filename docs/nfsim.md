@@ -25,18 +25,19 @@ loop.nfscen: passed
 duration 1 s
 
 firmware and configuration
-  build ID eb3ca79cb5c156744000be673fc2e15e53fa725f
-  config digest 150cbd0f8faf477db428bf76dba9961cb75c798f328c6bd7640c4a34976dc9b6
+  build ID 4438976d814bc11c6cbc9a6f8e09da46a6a5a5bf
+  config digest 914b8204ec2c35915794dfb51efc061eb1d8216c855f2b5f480145bc7075376a
   parameter digest 62599676d98ba8e83dee69e52e75d71b22d0271786e675f64f6a3afa5ad93d21
 
 schedules
   loop: 1000 Hz, priority 4
+  plant: 1000 Hz, priority 3
 
 inputs
   setpoint: schedule loop
 
 records
-  y: loop.nfrec
+  y: plant.nfrec
   ctrl.u: loop.nfrec
 
 checks
@@ -75,6 +76,29 @@ The report shows the name of the channel where it differs: the graph has a
 
 Warnings and infos of the compiler go to stderr. They point to the files of the
 project, for an added block to the inport, block or schedule that it belongs to.
+
+### Plant
+
+A control loop in simulation has its plant in the graph. A block runs once in a run of
+its schedule, so with the controller and the plant on one schedule, an input of the loop
+reads the value of the run before. The rules of the
+[execution order](formats/nfgraph.md#execution-order) choose it, and it can be an input
+inside the controller. On a device, the plant is outside of the graph, and the
+controller has no such delay.
+
+A schedule of its own for the plant keeps the delay out of the controller:
+
+```kdl
+schedule loop frequency=1000 priority=4
+schedule plant frequency=1000 priority=3
+```
+
+Both schedules have the same rate, and that of the plant the lower number, which is the
+lower priority. Of two runs that are due at the same time, the one of the controller
+comes first. The controller thus reads what the plant computed in the period before, and
+the plant reads the output of the controller of the same period. Neither input counts as
+a delay: the wires between the schedules are rate transitions.
+`scenarios/loop.nfscen` of the example `loop-sim` has these schedules.
 
 ### Rates
 

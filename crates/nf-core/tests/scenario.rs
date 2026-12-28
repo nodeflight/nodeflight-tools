@@ -1032,11 +1032,18 @@ fn a_loop_resolves() {
             ("ctrl.u", OutputOrigin::Block, true)
         ]
     );
-    let [schedule] = &resolved.schedules[..] else {
-        panic!("{:?}", resolved.schedules);
-    };
-    assert_eq!(schedule.frequency, ScheduleFrequency::Scenario(1000));
-    assert_eq!(schedule.priority, SchedulePriority::Scenario(4));
+    let schedules = resolved.schedules.iter();
+    let schedules: Vec<_> = schedules
+        .map(|s| (s.name, s.frequency, s.priority))
+        .collect();
+    let rate = ScheduleFrequency::Scenario(1000);
+    assert_eq!(
+        schedules,
+        [
+            ("loop", rate, SchedulePriority::Scenario(4)),
+            ("plant", rate, SchedulePriority::Scenario(3)),
+        ]
+    );
     assert_eq!(resolved.params.len(), 3);
 }
 
@@ -1181,7 +1188,7 @@ fn files_of_a_scenario_are_loaded() {
                 scenario,
                 "step at=0.1 to=1.0",
                 "playback \"../a.nfrec\" channel=x",
-                &["loop.nfscen:17:14: [io error]: Cannot read ../a.nfrec"],
+                &["loop.nfscen:18:14: [io error]: Cannot read ../a.nfrec"],
             ),
             (
                 "../loop-sim.nfproj",
@@ -1213,7 +1220,7 @@ fn files_of_a_scenario_are_loaded() {
                 "loop.nfgraph",
                 "\"ctrl.u\"",
                 "\"no.u\"",
-                &["loop.nfgraph:27:14: [reference error]: Unknown source no.u"],
+                &["loop.nfgraph:28:14: [reference error]: Unknown source no.u"],
             ),
             // The catalog and the access of the project play no part.
             (
@@ -1296,7 +1303,7 @@ fn names_of_a_loop_are_checked() {
                 "stimulus \"sp\"",
                 &[
                     "loop.nfscen:2:1: [scenario error]: Missing stimulus setpoint",
-                    "loop.nfscen:16:10: [reference error]: Unknown signal sp",
+                    "loop.nfscen:17:10: [reference error]: Unknown signal sp",
                 ],
             ),
             (
@@ -1316,45 +1323,45 @@ fn names_of_a_loop_are_checked() {
             ),
             (
                 scenario,
-                "frequency=1000 ",
-                "",
+                "loop frequency=1000 ",
+                "loop ",
                 &["loop.nfscen:11:10: [scenario error]: Missing frequency of schedule loop"],
             ),
             (
                 scenario,
                 "param \"ctrl/ki\"",
                 "schedule fast priority=1\nparam \"ctrl/ki\"",
-                &["loop.nfscen:12:10: [reference error]: Unknown schedule fast"],
+                &["loop.nfscen:13:10: [reference error]: Unknown schedule fast"],
             ),
             (
                 scenario,
                 "ctrl/ki",
                 "ctrl/kd",
-                &["loop.nfscen:12:7: [reference error]: Unknown parameter ctrl/kd"],
+                &["loop.nfscen:13:7: [reference error]: Unknown parameter ctrl/kd"],
             ),
             (
                 scenario,
                 "ctrl/ki",
                 "no/ki",
-                &["loop.nfscen:12:7: [reference error]: Unknown parameter no/ki"],
+                &["loop.nfscen:13:7: [reference error]: Unknown parameter no/ki"],
             ),
             (
                 scenario,
                 "ctrl/ki",
                 "ki",
-                &["loop.nfscen:12:7: [reference error]: Unknown parameter ki"],
+                &["loop.nfscen:13:7: [reference error]: Unknown parameter ki"],
             ),
             (
                 scenario,
                 "20.0",
                 "-1",
-                &["loop.nfscen:12:17: [range error]: Invalid value -1 of ctrl/ki, range 0 to 1000"],
+                &["loop.nfscen:13:17: [range error]: Invalid value -1 of ctrl/ki, range 0 to 1000"],
             ),
             (
                 scenario,
                 "20.0",
                 "#true",
-                &["loop.nfscen:12:17: [type error]: Expected float for ctrl/ki, found #true"],
+                &["loop.nfscen:13:17: [type error]: Expected float for ctrl/ki, found #true"],
             ),
             // A param that follows one of the graph has its value there.
             (
@@ -1362,15 +1369,15 @@ fn names_of_a_loop_are_checked() {
                 "    input e from",
                 "    param ki from=k\n    input e from",
                 &[
-                    "loop.nfgraph:16:14: [reference error]: Unknown parameter k",
-                    "loop.nfscen:12:7: [reference error]: Unknown parameter ctrl/ki",
+                    "loop.nfgraph:17:14: [reference error]: Unknown parameter k",
+                    "loop.nfscen:13:7: [reference error]: Unknown parameter ctrl/ki",
                 ],
             ),
             (
                 scenario,
                 "record \"ctrl.u\"",
                 "record \"ctrl.no\"",
-                &["loop.nfscen:19:8: [reference error]: Unknown signal ctrl.no"],
+                &["loop.nfscen:20:8: [reference error]: Unknown signal ctrl.no"],
             ),
             (
                 scenario,
@@ -1382,25 +1389,25 @@ fn names_of_a_loop_are_checked() {
                 scenario,
                 "record \"ctrl.u\"",
                 "record \"ctrl/no.out\"",
-                &["loop.nfscen:19:8: [reference error]: Unknown signal ctrl/no.out"],
+                &["loop.nfscen:20:8: [reference error]: Unknown signal ctrl/no.out"],
             ),
             (
                 scenario,
                 "record \"ctrl.u\"",
                 "record \"err/a.out\"",
-                &["loop.nfscen:19:8: [reference error]: Unknown signal err/a.out"],
+                &["loop.nfscen:20:8: [reference error]: Unknown signal err/a.out"],
             ),
             (
                 scenario,
                 "check \"y\"",
                 "check \"z\"",
-                &["loop.nfscen:21:7: [reference error]: Unknown signal z"],
+                &["loop.nfscen:22:7: [reference error]: Unknown signal z"],
             ),
             (
                 graph,
                 "module=sub_f",
                 "module=mpu_9",
-                &["loop.nfgraph:18:11: [reference error]: Unknown module mpu_9 of block err"],
+                &["loop.nfgraph:19:11: [reference error]: Unknown module mpu_9 of block err"],
             ),
             (
                 "../pi.nfgraph",
@@ -1412,7 +1419,7 @@ fn names_of_a_loop_are_checked() {
                 "../pi.nfgraph",
                 "module=int_f",
                 "graph=loop_test",
-                &["loop.nfgraph:13:12: [graph error]: Recursive graph pi"],
+                &["loop.nfgraph:14:12: [graph error]: Recursive graph pi"],
             ),
         ],
     );
@@ -1577,7 +1584,7 @@ fn the_types_of_a_scenario_are_those_of_its_signals() {
                 "constant #true",
                 "constant 1",
                 &[
-                    "loop.nfscen:19:10: [type error]: Expected bool for armed, found float of constant",
+                    "loop.nfscen:20:10: [type error]: Expected bool for armed, found float of constant",
                 ],
             ),
             (
@@ -1585,7 +1592,7 @@ fn the_types_of_a_scenario_are_those_of_its_signals() {
                 "step at=0.1 to=1.0",
                 "switch 0.1 from=#false",
                 &[
-                    "loop.nfscen:16:10: [type error]: Expected float for setpoint, found bool of switch",
+                    "loop.nfscen:17:10: [type error]: Expected float for setpoint, found bool of switch",
                 ],
             ),
             (
@@ -1598,20 +1605,20 @@ fn the_types_of_a_scenario_are_those_of_its_signals() {
                 scenario,
                 "    settle",
                 "    holds #true\n    settle",
-                &["loop.nfscen:22:7: [type error]: Expected float for y, found bool of holds"],
+                &["loop.nfscen:23:7: [type error]: Expected float for y, found bool of holds"],
             ),
             (
                 scenario,
                 "check \"y\"",
                 "check armed { range max=1; }\ncheck \"y\"",
-                &["loop.nfscen:22:7: [type error]: Expected bool for armed, found float of range"],
+                &["loop.nfscen:23:7: [type error]: Expected bool for armed, found float of range"],
             ),
             (
                 scenario,
                 "check \"y\"",
                 "check \"rx.failsafe\" { holds #true; settle to=1 tolerance=0 after=0; }\ncheck \"y\"",
                 &[
-                    "loop.nfscen:22:7: [type error]: Expected bool for rx.failsafe, found float of settle",
+                    "loop.nfscen:23:7: [type error]: Expected bool for rx.failsafe, found float of settle",
                 ],
             ),
         ],
@@ -1641,7 +1648,7 @@ fn a_stimulus_or_limit_tells_an_unknown_type() {
             "loop.nfscen",
             "holds #true",
             "range max=1",
-            &["loop.nfscen:21:7: [type error]: Expected bool for unread, found float of range"],
+            &["loop.nfscen:22:7: [type error]: Expected bool for unread, found float of range"],
         )],
     );
     let loaded = load(&files, "loop.nfscen").expect("scenario loads");
@@ -1676,7 +1683,7 @@ fn a_reader_tells_the_type_of_an_unknown_output() {
             scenario,
             "constant #true",
             "constant 1.0",
-            &["loop.nfscen:20:10: [type error]: Expected bool for rx.any, found float of constant"],
+            &["loop.nfscen:21:10: [type error]: Expected bool for rx.any, found float of constant"],
         )],
     );
 }

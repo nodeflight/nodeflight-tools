@@ -149,18 +149,18 @@ fn names_lead_to_their_definitions() {
             "schedule lo|op",
             "/w/scenarios/loop.nfgraph:5:10 loop",
         ),
-        (LOOP, "\"ct|rl/ki", "/w/scenarios/loop.nfgraph:13:7 ctrl"),
+        (LOOP, "\"ct|rl/ki", "/w/scenarios/loop.nfgraph:14:7 ctrl"),
         (LOOP, "ctrl/k|i", "/w/pi.nfgraph:9:7 ki"),
         (
             LOOP,
             "stimulus \"set|point",
-            "/w/scenarios/loop.nfgraph:6:8 setpoint",
+            "/w/scenarios/loop.nfgraph:7:8 setpoint",
         ),
-        (LOOP, "check \"|y", "/w/scenarios/loop.nfgraph:9:9 y"),
+        (LOOP, "check \"|y", "/w/scenarios/loop.nfgraph:10:9 y"),
         (
             LOOP,
             "record \"ct|rl.u",
-            "/w/scenarios/loop.nfgraph:13:7 ctrl",
+            "/w/scenarios/loop.nfgraph:14:7 ctrl",
         ),
         (LOOP, "record \"ctrl.|u", "/w/pi.nfgraph:16:9 u"),
         // The signal is the name that a block of the simulation has.
@@ -191,7 +191,7 @@ fn names_lead_to_their_definitions() {
         "cut plant\nrecord \"ctrl/sum.out\"",
     );
     for (pattern, expected) in [
-        ("cut pl|ant", "/w/scenarios/loop.nfgraph:24:7 plant"),
+        ("cut pl|ant", "/w/scenarios/loop.nfgraph:25:7 plant"),
         ("ctrl/s|um.out", "/w/pi.nfgraph:38:7 sum"),
         ("sum.o|ut", "/w/catalog/modules/arithmetic.nfmod"),
     ] {
@@ -257,7 +257,7 @@ fn completion_offers_nodes_properties_and_names() {
         ("stimulus x { switch 0.1 |", &["from"]),
         ("check x { holds #true |", &["after", "until"]),
         ("check x { changes 0.1 |", &["from", "within"]),
-        ("schedule |", &["loop"]),
+        ("schedule |", &["loop", "plant"]),
         ("schedule loop |", &["frequency", "override", "priority"]),
         ("schedule loop { |", &["pause"]),
         ("schedule loop { pause after=0 until=0.1; |", &["pause"]),

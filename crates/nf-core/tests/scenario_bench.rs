@@ -117,31 +117,38 @@ fn a_loop_gets_inputs_outputs_and_a_clock() {
                 "var ctrl/kp float 10 0 100",
                 "var plant/gain float 2 0 500",
                 "sch loop 4",
+                "sch plant 3",
                 "mod clock_loop sch_sim loop 1000",
+                "mod clock_plant sch_sim plant 1000",
                 "mod setpoint sim_in_f loop setpoint",
-                "#@ feedback neg plant/int.out",
                 "mod err sub_f loop setpoint.out plant/int.out",
                 "mod ctrl/i_gain mul_f loop err.out @ctrl/ki",
                 "mod ctrl/i int_f loop ctrl/i_gain.out",
                 "mod ctrl/p mul_f loop err.out @ctrl/kp",
                 "mod ctrl/sum add_f loop ctrl/p.out ctrl/i.out",
-                "#@ feedback neg plant/int.out",
-                "mod plant/err sub_f loop ctrl/sum.out plant/int.out",
-                "mod plant/rate mul_f loop plant/err.out @plant/gain",
-                "mod plant/int int_f loop plant/rate.out",
-                "mod out_y sim_out_f loop y plant/int.out",
                 "mod out_ctrl_u sim_out_f loop ctrl.u ctrl/sum.out",
+                "#@ feedback neg plant/int.out",
+                "mod plant/err sub_f plant ctrl/sum.out plant/int.out",
+                "mod plant/rate mul_f plant plant/err.out @plant/gain",
+                "mod plant/int int_f plant plant/rate.out",
+                "mod out_y sim_out_f plant y plant/int.out",
             ]
         );
         assert_eq!(
             channels(bench),
             [
                 "setpoint < loop setpoint",
-                "y > loop y",
+                "y > plant y",
                 "ctrl.u > loop ctrl.u"
             ]
         );
-        assert_eq!(schedules(bench), ["loop 1000/[]=1000 Scenario Scenario(4)"]);
+        assert_eq!(
+            schedules(bench),
+            [
+                "loop 1000/[]=1000 Scenario Scenario(4)",
+                "plant 1000/[]=1000 Scenario Scenario(3)"
+            ]
+        );
     });
 }
 
@@ -506,12 +513,12 @@ fn signals_of_instances_are_recorded() {
         assert_eq!(
             records,
             [
-                "mod out_y sim_out_f loop y plant/int.out",
                 "mod out_ctrl_u sim_out_f loop ctrl.u ctrl/sum.out",
                 "mod out_ctrl_i_out sim_out_f loop ctrl/i.out ctrl/i.out",
                 "mod out_ctrl_sum_out sim_out_f loop ctrl/sum.out ctrl/sum.out",
-                "mod out_plant_int_out sim_out_f loop plant/int.out plant/int.out",
-                "mod out_plant_rate_out sim_out_f loop plant/rate.out plant/rate.out",
+                "mod out_y sim_out_f plant y plant/int.out",
+                "mod out_plant_int_out sim_out_f plant plant/int.out plant/int.out",
+                "mod out_plant_rate_out sim_out_f plant plant/rate.out plant/rate.out",
             ]
         );
     });
@@ -1264,9 +1271,10 @@ fn errors_of_added_blocks_are_at_the_items_that_they_stand_for() {
         [
             "../loop-sim.nfproj:14:8: warning: [output warning]: Missing inc /ext/nf/main.nfnet in int/boot.nfnet",
             "loop.nfgraph:5:10: error: [argument error]: Missing argument more of clock_loop",
-            "loop.nfgraph:6:8: error: [argument error]: Missing argument more of setpoint",
-            "loop.nfgraph:9:9: error: [argument error]: Missing argument more of out_y",
-            "loop.nfgraph:13:7: error: [argument error]: Missing argument more of out_ctrl_u"
+            "loop.nfgraph:6:10: error: [argument error]: Missing argument more of clock_plant",
+            "loop.nfgraph:7:8: error: [argument error]: Missing argument more of setpoint",
+            "loop.nfgraph:10:9: error: [argument error]: Missing argument more of out_y",
+            "loop.nfgraph:14:7: error: [argument error]: Missing argument more of out_ctrl_u"
         ]
     );
 }

@@ -177,7 +177,7 @@ fn the_scenarios_of_the_examples_pass() {
     // The zero of the controller cancels the pole of the plant, so the loop is of
     // first order with 20/s. The step is at sample 100, the integrators advance
     // by 1 ms.
-    let output = values(&root.join("loop/loop.nfrec"), "y");
+    let output = values(&root.join("loop/plant.nfrec"), "y");
     assert_eq!(output[99], 0.0);
     for index in [150, 200, 400] {
         let expected = 1.0 - (-20.0 * (index - 100) as f64 / 1000.0).exp();
@@ -197,11 +197,11 @@ fn the_scenarios_of_the_examples_pass() {
     assert_ne!(text, more);
     fs::write(&scenario, more).expect("scenario is written");
     run(&program, &scenario, &root.join("more"));
-    let record = root.join("more/loop.nfrec");
+    let record = root.join("more/plant.nfrec");
     assert_eq!(values(&record, "y"), output);
     assert_eq!(values(&record, "plant/int.out"), output);
     // The integrator of the controller holds the command at the end: 1.
-    let last = values(&record, "ctrl/i.out")
+    let last = values(&root.join("more/loop.nfrec"), "ctrl/i.out")
         .pop()
         .expect("record has samples");
     assert!((last - 1.0).abs() < 0.01, "{last}");
