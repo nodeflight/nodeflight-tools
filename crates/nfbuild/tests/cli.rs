@@ -49,6 +49,15 @@ fn write_project(root: &Path, from: &str, to: &str) {
     }
 }
 
+/// Removes the mark of the input of `print_f`, so that `bench` has a rate
+/// warning.
+fn unmark(root: &Path) {
+    let path = root.join("catalog/modules/monitor.nfmod");
+    let text = fs::read_to_string(&path).expect("file is readable");
+    assert!(text.contains(" downsample=#true"));
+    fs::write(path, text.replace(" downsample=#true", "")).expect("file is written");
+}
+
 /// Runs `nfbuild` in a directory. Returns the exit code, stdout and stderr.
 fn run(directory: &Path, arguments: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_nfbuild"))
@@ -84,6 +93,8 @@ fn two_directories_give_the_same_bytes() {
     let second = scratch("build-second/with a longer name");
     write_project(&first, "", "");
     write_project(&second, "", "");
+    unmark(&first);
+    unmark(&second);
     let (code, out, err) = run(&first, &["bench.nfproj", "--out", "build"]);
     // Warnings and infos do not fail.
     assert_eq!((code, out.as_str()), (Some(0), ""), "{err}");

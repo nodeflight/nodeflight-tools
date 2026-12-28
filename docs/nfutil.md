@@ -87,7 +87,7 @@ are relative to the directory of the project file.
 
 ```console
 $ nfutil check bench/bench.nfproj
-system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass
+system.nfgraph:36:5: info: [rate info]: filt.in reads lp.out at 100 Hz from 1000 Hz
 system.nfgraph:69:5: info: [rate info]: lp_err.pos reads gen.out at 1000 Hz from 100 Hz
 system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previous run
 ```
@@ -558,7 +558,7 @@ $ nfutil edit bench/bench.nfproj - <<'EOF'
 EOF
 system.nfgraph
 variables.nfvars
-system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz from 1000 Hz without low-pass
+system.nfgraph:36:5: info: [rate info]: filt.in reads low.out at 100 Hz from 1000 Hz
 ...
 ```
 

@@ -48,7 +48,7 @@ format of `nodeflight-fw` defines.
 `nfutil check bench/bench.nfproj`:
 
 ```
-system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass
+system.nfgraph:36:5: info: [rate info]: filt.in reads lp.out at 100 Hz from 1000 Hz
 system.nfgraph:69:5: info: [rate info]: lp_err.pos reads gen.out at 1000 Hz from 100 Hz
 system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previous run
 ```
@@ -58,7 +58,7 @@ system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previ
 ```
 lib/nf-wave/lowpass1.nfgraph:23:5: info: [rate info]: lp/err.pos reads gen/add.out at 1000 Hz from 100 Hz
 lib/nf-wave/lowpass1.nfgraph:25:5: info: [feedback info]: lp/err.neg reads lp/int.out of the previous run
-system.nfgraph:15:5: warning: [rate warning]: filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass
+system.nfgraph:15:5: info: [rate info]: filt.in reads lp/int.out at 100 Hz from 1000 Hz
 ```
 
 `nfutil check servo-wave/servo-wave.nfproj`:

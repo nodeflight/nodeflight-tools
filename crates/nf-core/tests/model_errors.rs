@@ -303,7 +303,7 @@ fn manifests_and_indexes_have_checked_identities() {
     let root = common::root().join("examples/bench");
     let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("fixture");
     let manifest = read("build/main.nfman");
-    let commit = "a33f8b2004332858ba7e0a0b205b9c618616ed22";
+    let commit = "82c84b5895c389c1e0c59c3bacf104f50ae45e21";
     check_cases(
         "m.nfman",
         &manifest,
@@ -344,9 +344,9 @@ fn manifests_and_indexes_have_checked_identities() {
                 &["5:8: [schema error]: Invalid version 0.1.0"],
             ),
             (
-                "bce9",
+                "1b47",
                 "",
-                &["6:60: [schema error]: Invalid hex 0194a144b26661264aeb2731de4a3e092039"],
+                &["6:60: [schema error]: Invalid hex 7265ed75637bcef5fc917911a7baf21b9d98"],
             ),
         ],
     );

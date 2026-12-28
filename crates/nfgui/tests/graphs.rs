@@ -24,7 +24,7 @@ use egui_kittest::kittest::Queryable;
 use nf_app::Workspace;
 use nf_core::diagnostic::Severity;
 use nf_core::netlist::Directory;
-use support::{Editor, PROJECT, Place, TOP};
+use support::{Editor, PROJECT, Place, TOP, common};
 
 const HEADER: &str = "nodeflight-graph version=1\n";
 
@@ -43,7 +43,11 @@ fn ask(editor: &mut Editor) {
 /// From the menu to a saved project that compiles.
 #[test]
 fn a_new_graph_is_filled_and_saved() {
-    let place = Place::new();
+    // Without the mark of `print_f`, `system` has a rate warning.
+    let mut files = common::projects::project("bench-lib");
+    let monitor = "catalog/modules/monitor.nfmod";
+    common::projects::edit(&mut files, monitor, " downsample=#true", "");
+    let place = Place::with(&files);
     let before = place.read(PROJECT);
     let mut editor = place.open();
     editor.select("sine");

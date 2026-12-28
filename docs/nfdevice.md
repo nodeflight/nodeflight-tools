@@ -43,8 +43,8 @@ Prints what the device runs.
 ```console
 $ nfdevice --port <port> info build
 target: nodeflight-stm32f746xg
-build: bce90194a144b26661264aeb2731de4a3e092039
-commit: a33f8b2004332858ba7e0a0b205b9c618616ed22
+build: 1b477265ed75637bcef5fc917911a7baf21b9d98
+commit: 82c84b5895c389c1e0c59c3bacf104f50ae45e21
 load: complete
 config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
@@ -146,7 +146,7 @@ firmware:
 
 ```console
 $ nfdevice --port <port> deploy build
-[compatibility error]: Other firmware bce90194 in /int/modules/build.id of device, needs nfdevice update --int or build of running firmware
+[compatibility error]: Other firmware 1b477265 in /int/modules/build.id of device, needs nfdevice update --int or build of running firmware
 device: no file written
 ```
 
@@ -410,7 +410,7 @@ $ nfdevice --port <port> update out/nucleo-f746zg
 [update info]: Kept /int/modules, descriptions of another firmware, --int replaces them
 target: stm32f746xg
 board: NUCLEO-F746ZG test bed
-build: bce90194a144b26661264aeb2731de4a3e092039
+build: 1b477265ed75637bcef5fc917911a7baf21b9d98
 boot loader: found
 flash: reading 1024 KiB
 backup: <current directory>/nodeflight-stm32f746xg-0ccda4f1ac54.nfbackup
@@ -487,7 +487,7 @@ A backup has a text header, an empty line, and the bytes of the flash:
 nodeflight-backup 1
 target stm32f746xg
 board NUCLEO-F746ZG test bed
-build-id bce90194a144b26661264aeb2731de4a3e092039
+build-id 1b477265ed75637bcef5fc917911a7baf21b9d98
 chip-id <24 digits>
 layout 0x08000000 32K*4 128K 256K*3
 sha256 <64 digits>

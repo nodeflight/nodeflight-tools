@@ -65,7 +65,7 @@ every file is readable, and the references between files are right.
 ```json
 {"name": "bench_lib", "doc": "Sine generator and low-pass.",
  "catalog": {"path": "catalog", "deployment": "nucleo-f746zg", "target": "stm32f746xg", "format": "0.1",
-             "firmware": {"commit": "a33f8b2004332858ba7e0a0b205b9c618616ed22", "build-id": "bce90194a144b26661264aeb2731de4a3e092039"}},
+             "firmware": {"commit": "82c84b5895c389c1e0c59c3bacf104f50ae45e21", "build-id": "1b477265ed75637bcef5fc917911a7baf21b9d98"}},
  "top": "system.nfgraph", "hardware": "bench.nfhw", "variables": ["variables.nfvars"],
  "library": [{"name": "wave", "path": "lib/nf-wave", "version": "0.1", "found": "0.1.0", "doc": "Signal generators and filters.",
               "graph": [{"name": "wave/lowpass1", "path": "lib/nf-wave/lowpass1.nfgraph"}]}],
