@@ -403,7 +403,9 @@ Replaces the firmware of a board with an STM32 chip over its USB port. The boot
 loader in the ROM of the chip (USB ID 0483:df11) writes the flash; the device
 starts it on a request over NFCP, without the boot button.
 
-**The command has run against simulated devices only, not on a board yet.**
+The command is tested on the NUCLEO-F746ZG and the NUCLEO-F722ZE, on Linux. Not tested
+are other boards and chips, a loss of power during the erase of a sector, and Windows
+and macOS.
 
 ```console
 $ nfdevice --port <port> update out/nucleo-f746zg
@@ -607,10 +609,10 @@ sudo udevadm control --reload
 On Windows, the device needs the driver WinUSB, which programs such as Zadig
 install.
 
-The rule and the driver are not tested yet. This command tests the access with a
-board that the boot button brought into the boot loader. It reads the flash and
-always ends with an error, since no target has the name `none`; it writes neither
-the flash nor a backup:
+The rule is tested on Linux, the driver on Windows is not. This command tests the
+access with a board that the boot button brought into the boot loader. It reads the
+flash and always ends with an error, since no target has the name `none`; it writes
+neither the flash nor a backup:
 
 ```console
 $ nfdevice update <deployment directory> --dfu --target none
@@ -687,7 +689,7 @@ Diagnostics of project files and netlists have the
 - `deploy` creates the directory of the build, and removes no file but its own
   temporary ones.
 - `pull` does not add or remove parameters of the graph.
-- `update` serves STM32 chips only, and has not run on a board yet.
+- `update` serves STM32 chips only.
 - A device without [descriptions of its running
   program](#descriptions-of-the-running-program) takes builds of its own firmware
   only.
