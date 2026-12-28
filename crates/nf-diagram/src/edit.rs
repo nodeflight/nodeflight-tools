@@ -31,7 +31,7 @@ use nf_app::{
     Copying, GraphCopy, Part, PeripheralEdit, Revisions, SlotChange, Snapshot, UnsetValue,
 };
 use nf_core::Shown;
-use nf_core::model::{self, HierarchicalName, Name, Orientation, Side, Size, WireReference};
+use nf_core::model::{self, At, HierarchicalName, Name, Orientation, Side, Size, WireReference};
 
 use crate::act::{Act, Copied, Missing, Pasted, is_copied};
 use crate::canvas::GRID;
@@ -752,8 +752,10 @@ impl Writer<'_> {
                     commands.push(self.place(&id, name, at)?);
                 }
                 commands.push(orient(orientation.rotated()));
-                // The default size follows the orientation, a stored one does not.
-                if let Some(size) = block.size {
+                // The default size and the one of a symbol follow the orientation, a
+                // stored one does not.
+                let size = block.size.filter(|_| drawn.figure().is_none());
+                if let Some(At { value: size, .. }) = size {
                     commands.push(Command::ResizeBlock {
                         graph: self.graph(),
                         name: block.name.value.clone(),

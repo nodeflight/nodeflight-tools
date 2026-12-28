@@ -21,7 +21,7 @@ use super::*;
 #[path = "../../tests/support/mod.rs"]
 mod support;
 
-use support::{Memory, PATH, apply, draw, open};
+use support::{Memory, PATH, apply, draw, open, open_with_symbols};
 
 const TEXT: &str = r#"schedule s
 inport u {
@@ -370,6 +370,25 @@ fn a_new_wire_goes_to_an_input_or_an_outport() {
     assert!(lines.contains(&"-via 250 7".to_owned()), "{lines:?}");
     let same = connect(output("a", "out"), input("b", "in"));
     assert_eq!(translate(&draw(&open(TEXT)), &same), Ok(None));
+}
+
+/// The symbol has a size for each direction.
+#[test]
+fn a_rotation_of_a_symbol_writes_no_size() {
+    let text = format!("param p type=float quantity=\"1\" default=1.0\n{TEXT}")
+        .replace("input k from=\"u\" side=bottom", "input k param=p");
+    let mut workspace = open_with_symbols(&text);
+    let blocks = vec![block("b")];
+    let edit = translate(&draw(&workspace), &Event::Rotate { blocks });
+    let edit = edit.expect("action is possible").expect("block turns");
+    let lines = apply(&mut workspace, &edit).expect("edit applies");
+    // About the centre of 80 by 40.
+    assert_eq!(lines[..2], ["-at 300 -20", "-size 100 60"]);
+    assert_eq!(lines[2], "+at 320 -40 orient=down");
+    assert!(
+        !lines.iter().any(|line| line.starts_with("+size")),
+        "{lines:?}"
+    );
 }
 
 #[test]

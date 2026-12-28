@@ -391,7 +391,7 @@ impl Draft<'_> {
         let blocks = moved.iter().filter_map(|name| graph.blocks.get(name));
         let right = blocks.map(|block| {
             // The default width depends on the ports; 120 is the least one.
-            let width = block.size.map_or(120, nf_core::model::Size::width);
+            let width = block.size.map_or(120, |size| size.value.width());
             block.position.x.saturating_add(width)
         });
         let right = right.max().unwrap_or(corner.x).saturating_add(PORT_MARGIN);

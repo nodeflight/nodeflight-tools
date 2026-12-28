@@ -55,6 +55,7 @@ pub(crate) const OUTPUT: &str = "output error";
 pub(crate) const INTERNAL: &str = "internal error";
 pub(crate) const MODULE_WARNING: &str = "module warning";
 pub(crate) const SYMBOL_WARNING: &str = "symbol warning";
+pub(crate) const SYMBOL_INFO: &str = "symbol info";
 
 /// Parsed file of a KDL format.
 #[derive(Debug)]

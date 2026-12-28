@@ -278,7 +278,7 @@ impl Shape {
         let outputs = interface.outputs(block);
         let size = match (interface.symbol(), &block.size) {
             (Some(symbol), _) => symbol_size(symbol, block.orientation),
-            (None, Some(stored)) => *stored,
+            (None, Some(stored)) => stored.value,
             (None, None) => {
                 let (width, height) = default_size(&inputs, &outputs);
                 match block.orientation {

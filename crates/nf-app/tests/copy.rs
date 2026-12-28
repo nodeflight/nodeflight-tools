@@ -194,7 +194,8 @@ fn check_pasted(copy: &GraphCopy, paste: &Paste, graph: &Graph) {
         assert_eq!(new.position.x, old.position.x + OFFSET.x);
         assert_eq!(new.position.y, old.position.y + OFFSET.y);
         assert_eq!((&new.kind, &new.arguments), (&old.kind, &old.arguments));
-        assert_eq!((new.size, &new.doc), (old.size, &old.doc));
+        let size = |block: &nf_core::model::Block| block.size.map(|size| size.value);
+        assert_eq!((size(new), &new.doc), (size(old), &old.doc));
         let sources = |block: &nf_core::model::Block| {
             let inputs = block.inputs.iter().map(|input| match &input.source {
                 nf_core::model::Source::Wire { from, side, via } => {

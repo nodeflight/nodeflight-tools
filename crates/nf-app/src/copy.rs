@@ -579,7 +579,7 @@ impl Pasting<'_> {
             kind,
             at: shifted(block.position, self.offset),
             orient: block.orientation,
-            size: block.size,
+            size: block.size.map(|size| size.value),
             doc: block.doc.clone(),
             arguments: arguments.collect(),
             inputs,

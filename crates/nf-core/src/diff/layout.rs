@@ -109,7 +109,7 @@ fn block<'a>(name: &'a str, old: &'a Block, new: &'a Block, changes: &mut Vec<La
         item: Placed::Block(name),
         change,
     }));
-    let size = Edit::of(old.size, new.size);
+    let size = Edit::of(old.size.map(|s| s.value), new.size.map(|s| s.value));
     changes.extend(size.map(|edit| LayoutChange::Size { block: name, edit }));
     let orientation = Pair::of(old.orientation, new.orientation);
     changes.extend(orientation.map(|change| LayoutChange::Orientation {

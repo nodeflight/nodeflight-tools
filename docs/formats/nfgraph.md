@@ -179,7 +179,8 @@ wires, and types of ports.
   20*(n+1), at least 40, with n of the left and the right side. For `up` and
   `down`, width and height are swapped. Inports and outports are 30 by 20.
 - A block of a module with a [symbol](nfsym.md#in-a-diagram) has the size of the
-  symbol. A `size` in the file has no meaning then.
+  symbol. A `size` in the file has no meaning then, which `[symbol info]` reports, and
+  the next edit of the block removes it.
 - `<name>` of `output` is an output of the module, or an outport of the
   instantiated graph. The canonical form leaves out an `output` node on the
   default side, unless a comment belongs to it. Such a node has no meaning,
@@ -320,6 +321,7 @@ nothing. A block that no such block reaches is furthest.
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |
 | `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
+| `[symbol info]: Unused size of <block>, fixed by symbol of <module>` | I | The block has a [symbol](nfsym.md#in-a-diagram); at the `size` node. Once per block of a graph file, as the module warning |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
 | `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
 

@@ -701,7 +701,7 @@ impl Block {
             kind,
             at: block.position,
             orient: block.orientation,
-            size: block.size,
+            size: block.size.map(|size| size.value),
             doc: block.doc.clone(),
             arg: arguments.collect(),
             input: inputs.collect(),

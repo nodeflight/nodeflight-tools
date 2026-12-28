@@ -456,9 +456,7 @@ impl<'w> Draft<'w> {
             C::MoveBlock { graph, name, at } => {
                 self.edit_block(graph, name, |node| tree::set_at(node, *at))
             }
-            C::ResizeBlock { graph, name, size } => {
-                self.edit_block(graph, name, |node| tree::set_size(node, *size))
-            }
+            C::ResizeBlock { graph, name, size } => self.resize_block(graph, name, *size),
             C::OrientBlock {
                 graph,
                 name,
@@ -467,7 +465,10 @@ impl<'w> Draft<'w> {
             C::SetBlockDoc { graph, name, doc } => self.edit_block(graph, name, |node| {
                 tree::set_doc(node.children_mut(), tree::ITEM, doc.as_deref())
             }),
-            C::RenameBlock { graph, name, to } => self.rename_in(graph, S::Block, name, to),
+            C::RenameBlock { graph, name, to } => {
+                self.rename_in(graph, S::Block, name, to)?;
+                self.edit_block(graph, to, |_| Ok(()))
+            }
             C::Connect {
                 graph,
                 block,

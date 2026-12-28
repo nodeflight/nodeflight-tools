@@ -18,8 +18,10 @@
 
 use std::collections::BTreeMap;
 
+use nf_core::catalog::symbol::ParamLinks;
+use nf_core::catalog::{Export, Module};
 use nf_core::model::{
-    ArgumentValue, Block, BlockKind, Graph, Name, Orientation, Point, ProjectPath, Side,
+    ArgumentValue, Block, BlockKind, Graph, Name, Orientation, Point, ProjectPath, Side, Size,
     WireReference,
 };
 use nf_kdl::Node;
@@ -157,17 +159,37 @@ impl Draft<'_> {
         name: &Name,
         change: impl FnOnce(&mut Node) -> Outcome,
     ) -> Outcome {
-        self.block(self.graph(path)?, name)?;
+        let base = self.base;
+        let module = match &self.block(self.graph(path)?, name)?.kind {
+            BlockKind::Module(module) => base.catalog().modules.get(&module.value),
+            BlockKind::Graph { .. } => None,
+        };
         self.edit(path, |document| {
             match tree::find(document.nodes_mut(), "block", name) {
                 Some(node) => {
                     change(node)?;
+                    if module.is_some_and(|module| has_symbol(base.catalog(), node, module)) {
+                        tree::set_size(node, None)?;
+                    }
                     node.remove_empty_block();
                     Ok(())
                 }
                 None => Ok(()),
             }
         })
+    }
+
+    /// Sets the size of a block, which a symbol fixes.
+    pub(super) fn resize_block(&mut self, graph: &str, name: &Name, size: Option<Size>) -> Outcome {
+        let path = self.graph_path(graph)?;
+        let block = self.block(self.graph(&path)?, name)?;
+        let symbol = self.base.catalog().symbol_of(block);
+        if let Some(symbol) = symbol.filter(|_| size.is_some()) {
+            let headline = format!("Cannot resize block {name}, size fixed by symbol");
+            let file = ProjectPath::new(&symbol.location().path);
+            return Err(Refusal::from_files(headline, file.into_iter().collect()));
+        }
+        self.edit_block_at(&path, name, |node| tree::set_size(node, size))
     }
 
     pub(super) fn add_block(&mut self, new: &NewBlock) -> Outcome {
@@ -207,7 +229,7 @@ impl Draft<'_> {
             moved_outputs: nf_core::model::Items::default(),
             position: new.at,
             orientation: new.orient,
-            size: new.size,
+            size: new.size.map(Into::into),
             doc: None,
         };
         self.check_kind(&block)?;
@@ -250,6 +272,9 @@ impl Draft<'_> {
             }
         }
 
+        if self.base.catalog().symbol_of(&block).is_some() {
+            tree::set_size(&mut node, None)?;
+        }
         for binding in bindings.values() {
             self.expect(path.clone(), Pending::Param(binding.from.clone()));
         }
@@ -541,6 +566,22 @@ impl Draft<'_> {
             Ok(())
         })
     }
+}
+
+/// Tells whether a block has a symbol with the inputs that its node has now, which the
+/// model of the graph does not know yet.
+fn has_symbol(catalog: &Export, block: &Node, module: &Module) -> bool {
+    let reads_param = |input: &str| {
+        let mut children = block.children().iter();
+        children.any(|node| {
+            tree::kind(node) == "input"
+                && tree::label(node).as_deref() == Some(input)
+                && tree::text(node, "param").is_some()
+        })
+    };
+    let count = module.links().filter(|a| reads_param(&a.name)).count();
+    let links = ParamLinks::of_count(count);
+    catalog.symbol(&module.name, links).is_some()
 }
 
 /// Copies the names of an interface, to change the draft while they are used.

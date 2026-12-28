@@ -20,6 +20,7 @@ mod support;
 
 use nf_app::command::{Command, Setting};
 use nf_app::{BatchError, Origin};
+use nf_core::catalog::Export;
 use nf_core::model::{Graph, Orientation, Point, Side, Size, Source};
 use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
 
@@ -131,7 +132,6 @@ fn blocks_change_at_their_place() {
             system,
             "+block half module=mul_f {",
             "+    at 880 200 orient=left",
-            "+    size 120 60",
             "+    doc \"Half.\"",
             "+    arg schedule=fast",
             "+    input a from=\"lp.out\" side=right {",
@@ -145,6 +145,58 @@ fn blocks_change_at_their_place() {
     let text = text(&w, system);
     let order: Vec<_> = text.lines().filter(|l| l.starts_with("block ")).collect();
     assert!(order.is_sorted(), "{order:?}");
+}
+
+/// The symbol gives the size, so a stored one goes with the next edit of its block.
+#[test]
+fn a_block_with_a_symbol_loses_its_size() {
+    let system = "system.nfgraph";
+    let mut files = projects::project("bench");
+    let graph = String::from_utf8(files[system].clone()).expect("graph is a text");
+    let mut sized = String::new();
+    for line in graph.lines() {
+        let is_place = sized.ends_with("block lp_err module=sub_f {\n")
+            || sized.ends_with("block tf module=time_diff_f {\n");
+        sized += line;
+        sized += if is_place {
+            "\n    size 120 60\n"
+        } else {
+            "\n"
+        };
+    }
+    assert_eq!(sized.matches("size 120 60").count(), 2);
+    files.insert(system.to_owned(), sized.into_bytes());
+
+    let g = r#""in": "system.nfgraph""#;
+    for command in [
+        r#""op": "move_block", "name": "lp_err", "at": [720, 80]"#,
+        r#""op": "orient_block", "name": "lp_err", "orient": "left""#,
+        r#""op": "resize_block", "name": "lp_err", "size": null"#,
+        r#""op": "set_block_doc", "name": "lp_err", "doc": "Error.""#,
+        r#""op": "rename_block", "name": "lp_err", "to": "lp_error""#,
+        r#""op": "connect", "block": "lp_err", "input": "pos", "from": "tf.out""#,
+        r#""op": "bind_input", "block": "lp_err", "input": "pos", "param": "gen_amp""#,
+        r#""op": "disconnect", "block": "lp_err", "input": "pos""#,
+        r#""op": "set_via", "block": "lp_err", "input": "neg", "via": []"#,
+        r#""op": "set_arg", "block": "lp_err", "arg": "schedule", "value": "slow""#,
+    ] {
+        let mut w = open(&files, "bench.nfproj");
+        apply(&mut w, Origin::User, &format!("{{{command}, {g}}}"))
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+        let text = text(&w, system);
+        assert_eq!(text.matches("size 120 60").count(), 1, "{command}");
+    }
+
+    // A block without a symbol, and one that only feeds the changed one, keep it.
+    let mut w = open(&files, "bench.nfproj");
+    let command = format!(r#"{{"op": "move_block", {g}, "name": "tf", "at": [0, 0]}}"#);
+    let found = lines(&mut w, &command);
+    assert_eq!(found, [system, "-    at 40 280", "+    at 0 0"]);
+
+    let command = format!(r#"{{"op": "resize_block", {g}, "name": "lp_err", "size": [80, 80]}}"#);
+    let error = apply(&mut w, Origin::User, &command).expect_err("size is fixed");
+    let expected = "[edit error]: Cannot resize block lp_err, size fixed by symbol";
+    assert!(error.contains(expected), "{error}");
 }
 
 #[test]
@@ -1332,7 +1384,7 @@ fn names_keep_their_meaning_in_the_text() {
 /// Returns commands that set the place of every item of a graph and the bends
 /// of every wire, and turn and resize blocks. Some wires lose their bends, and some
 /// items move twice.
-fn placements(path: &str, graph: &Graph) -> Vec<Command> {
+fn placements(path: &str, graph: &Graph, catalog: &Export) -> Vec<Command> {
     let at = |index: usize| Point {
         x: index as i32 * 37 - 50,
         y: index as i32 * -11,
@@ -1355,7 +1407,10 @@ fn placements(path: &str, graph: &Graph) -> Vec<Command> {
             1 => Command::ResizeBlock {
                 graph,
                 name,
-                size: Size::new(80, 40 + index as i32),
+                size: match catalog.symbol_of(block) {
+                    Some(_) => None,
+                    None => Size::new(80, 40 + index as i32),
+                },
             },
             _ => Command::ResizeBlock {
                 graph,
@@ -1420,7 +1475,7 @@ fn places_set_in_one_batch_equal_places_set_one_by_one() {
         let project = together.loaded().expect("project loads").clone();
         let graphs = [project.top()].into_iter();
         for graph in graphs.chain(project.graphs().map(|(_, file)| file)) {
-            let commands = placements(graph.path(), graph.content());
+            let commands = placements(graph.path(), graph.content(), project.catalog());
             count += commands.len();
             let applied = together.apply(Origin::User, "Move", &commands);
             applied.unwrap_or_else(|error| panic!("{name}: {error}"));

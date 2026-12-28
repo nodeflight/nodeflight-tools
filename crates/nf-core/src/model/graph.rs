@@ -136,7 +136,7 @@ pub struct Block {
     pub position: Point,
     pub orientation: Orientation,
     /// `None` leaves the size to the editor.
-    pub size: Option<Size>,
+    pub size: Option<At<Size>>,
     pub doc: Option<String>,
 }
 
@@ -510,7 +510,10 @@ impl Block {
         let size = match node.child("size") {
             Some(node) => {
                 let (width, height) = (node.argument(0)?, node.argument(1)?);
-                Some(Size::new(width.value, height.value)?)
+                Some(At {
+                    value: Size::new(width.value, height.value)?,
+                    span: node.place().span,
+                })
             }
             None => None,
         };
@@ -554,8 +557,8 @@ impl Block {
         let at = self.position.write("at").with("orient", &self.orientation);
         let size = self.size.map(|size| {
             Node::build("size")
-                .argument(&size.width)
-                .argument(&size.height)
+                .argument(&size.value.width)
+                .argument(&size.value.height)
         });
         let arguments = (!self.arguments.is_empty()).then(|| {
             let arguments = self.arguments.iter();

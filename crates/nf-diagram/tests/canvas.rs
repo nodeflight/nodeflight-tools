@@ -912,6 +912,7 @@ fn a_block_with_a_symbol_has_no_handles() {
     let end = test.drag("mul", vec2(30.0, 30.0));
     test.press(end, false);
     assert_eq!(test.labels(), ["Move mul"]);
+    assert_eq!(test.text().matches("size 160 80").count(), 1);
 }
 
 /// A param at an input changes the outline at once.

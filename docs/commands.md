@@ -83,14 +83,14 @@ next one.
 | `add_block` | Adds a block of a `module` or a `graph` |
 | `remove_block` | Removes a block, the wires that start at it, the values of its params, and its name in `include`. A stage without another block goes as well. Not for a block that an outport reads |
 | `move_block` | Sets the place |
-| `resize_block` | Sets the size, `[width, height]`; `null` leaves it to the editor |
+| `resize_block` | Sets the size, `[width, height]`; `null` leaves it to the editor. A block with a [symbol](formats/nfsym.md#in-a-diagram) accepts `null` only |
 | `orient_block` | Sets the orientation: `right`, `left`, `up` or `down` |
 | `set_block_doc` | Sets the description; `null` removes it |
 | `rename_block` | See [Renames](#renames) |
 
 ```json
 {"op": "add_block", "in": "system.nfgraph", "name": "half", "module": "mul_f", "at": [880, 200],
- "orient": "left", "size": [120, 60], "doc": "Half of the filtered value.",
+ "orient": "left", "doc": "Half of the filtered value.",
  "arg": {"schedule": "fast"},
  "input": {"a": {"from": "lp.out", "side": "right", "via": [[1100, 90], [1100, 230]]}, "b": {"param": "half"}},
  "output": {"out": {"side": "bottom"}}}
@@ -131,6 +131,9 @@ next one.
   `graph` only.
 - An `input` has exactly one of `from` and `param`. `side` and `via` are valid
   with `from` only.
+- The size of a block with a [symbol](formats/nfsym.md#in-a-diagram) is fixed.
+  `add_block` leaves out its `size`, and every command for such a block, `connect` and
+  `bind_input` included, removes a `size` from the file.
 
 ## Wires
 
@@ -532,6 +535,7 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Unconnected input <input> of block <block>` | The command needs a source of the input |
 | `[edit error]: Unbound param <param> in block <block>` | `unbind_param` without a binding |
 | `[edit error]: Unexpected <field> on input <input>, reads param` | `via` or `side` of an input that reads a param |
+| `[edit error]: Cannot resize block <name>, size fixed by symbol` | `resize_block` with a size for a block with a symbol |
 | `[edit error]: Unexpected param on block <block>` | `bind_param` of a block with a module |
 | `[edit error]: Duplicate <kind> <name>` | The name is taken, for `stage` also in another case; for `file`, a file exists at the path |
 | `[edit error]: Duplicate block <name> in blocks`, `Duplicate block <name> in delete` | The command names a block twice |

@@ -37,7 +37,7 @@ use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
     self, ArgumentValue, Binding, BlockKind, Input, ParamKind, ScheduleRole, Source, WireReference,
 };
-use crate::reader::{ARGUMENT, GRAPH, MODULE_WARNING, RANGE, REFERENCE, TYPE, show};
+use crate::reader::{ARGUMENT, GRAPH, MODULE_WARNING, RANGE, REFERENCE, SYMBOL_INFO, TYPE, show};
 use crate::schema::field::Field;
 
 /// Graph whose names are resolved within the graph.
@@ -123,8 +123,8 @@ impl<'p> Unit<'p> {
 }
 
 /// Resolves every graph and reports its errors, and each block whose module has a
-/// warning, once however many instances the graph has. The result has the order
-/// of the indices of the graphs.
+/// warning or whose size its symbol fixes, once however many instances the graph
+/// has. The result has the order of the indices of the graphs.
 ///
 /// Of a library graph that the project does not use, only the errors that do
 /// not depend on the catalog are reported.
@@ -165,6 +165,14 @@ pub(super) fn resolve<'p>(
                     let (span, severity) = (item.name.span, Severity::Warning);
                     let warning = source.diagnostic(span, severity, MODULE_WARNING, headline);
                     diagnostics.push(warning);
+                }
+                if let Some(size) = &item.size
+                    && catalog.symbol_of(item).is_some()
+                {
+                    let (name, module) = (&item.name.value, &name.value);
+                    let headline = format!("Unused size of {name}, fixed by symbol of {module}");
+                    let info = source.diagnostic(size.span, Severity::Info, SYMBOL_INFO, headline);
+                    diagnostics.push(info);
                 }
                 module.map_or(Target::Unknown, Target::Module)
             }

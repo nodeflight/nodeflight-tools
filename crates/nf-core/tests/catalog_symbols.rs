@@ -672,6 +672,29 @@ fn a_block_has_the_symbol_of_its_inputs() {
     assert!(symbol("view").is_none());
 }
 
+/// The size stays without a meaning and changes nothing in the netlist.
+#[test]
+fn a_size_beside_a_symbol_is_an_info() {
+    let sized = |mut files: Files| {
+        for module in ["gain", "show"] {
+            let from = format!("module={module} {{ at 0 0;");
+            edit(
+                &mut files,
+                "top.nfgraph",
+                &from,
+                &format!("{from} size 120 60;"),
+            );
+        }
+        files
+    };
+    assert_eq!(
+        findings(&sized(files())),
+        ["top.nfgraph:6:36: info: [symbol info]: Unused size of scaled, fixed by symbol of gain"]
+    );
+    // Without a symbol, the size counts.
+    assert_eq!(findings(&sized(flat::files())), [""; 0]);
+}
+
 #[test]
 fn a_missing_file_is_a_warning_per_name() {
     let mut files = files();

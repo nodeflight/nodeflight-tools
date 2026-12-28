@@ -194,7 +194,10 @@ impl Generator<'_> {
             2 => format!("\"op\": \"remove_block\", {into}, \"name\": {name}"),
             3 | 4 => format!("\"op\": \"move_block\", {into}, \"name\": {name}, \"at\": {at}"),
             5 => {
-                let size = if self.is(30) { "null" } else { "[150, 60]" };
+                let is_fixed =
+                    block.is_some_and(|block| project.catalog().symbol_of(block).is_some());
+                let is_default = self.is(30) || is_fixed;
+                let size = if is_default { "null" } else { "[150, 60]" };
                 format!("\"op\": \"resize_block\", {into}, \"name\": {name}, \"size\": {size}")
             }
             6 => {
