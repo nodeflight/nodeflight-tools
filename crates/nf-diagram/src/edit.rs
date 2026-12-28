@@ -624,7 +624,7 @@ impl Writer<'_> {
             .and_then(|graph| project.diagram_of(path, graph));
         let new: HashSet<&ItemId> = items.iter().collect();
         let blocks = diagram.iter().flat_map(|diagram| diagram.blocks());
-        let rects = blocks.filter(|block| new.contains(&ItemId::from(block.id)));
+        let rects = blocks.filter(|block| ItemId::of(block.id).is_some_and(|id| new.contains(&id)));
         let rects: Vec<Rect> = rects.map(|block| block.rect).collect();
         let offset = Scene::new(self.0).free_offset(&rects, near, CLEARANCE, Some(GRID));
         let offset = whole(Point::new(offset.x, offset.y));
@@ -1015,7 +1015,7 @@ impl Writer<'_> {
             .and_then(|graph| project.diagram_of(path, graph));
         let rect = diagram.and_then(|diagram| {
             let mut blocks = diagram.blocks();
-            let block = blocks.find(|block| ItemId::from(block.id) == id)?;
+            let block = blocks.find(|block| ItemId::of(block.id).as_ref() == Some(&id))?;
             Some(block.rect)
         });
         let command = match rect {

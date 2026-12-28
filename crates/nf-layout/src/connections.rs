@@ -132,11 +132,11 @@ fn reference(end: WireId<'_>) -> Option<WireReference> {
     };
     match end.block {
         NodeId::Inport(name) => Some(WireReference::Inport(Name::new(name)?)),
-        NodeId::Block(block) => Some(WireReference::Output {
+        NodeId::Block(block) | NodeId::Tag { label: block, .. } => Some(WireReference::Output {
             block: Name::new(block)?,
             output: Name::new(output)?,
         }),
-        NodeId::Note(_) | NodeId::Outport(_) => None,
+        NodeId::Note(_) | NodeId::Label(_) | NodeId::Outport(_) => None,
     }
 }
 
@@ -150,6 +150,7 @@ fn target(end: WireId<'_>) -> Option<WireTarget> {
             block: Name::new(block)?,
             input: Name::new(input)?,
         }),
-        NodeId::Note(_) | NodeId::Inport(_) => None,
+        // No check knows labels as the end of a wire.
+        NodeId::Note(_) | NodeId::Inport(_) | NodeId::Label(_) | NodeId::Tag { .. } => None,
     }
 }

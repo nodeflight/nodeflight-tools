@@ -258,6 +258,23 @@ fn outline<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Block) {
             canvas.rect(rect, radius, fill, stroke, StrokeKind::Middle);
         }
         Outline::Symbol(own) => figure(painter, own, block),
+        Outline::Flag(flag) => {
+            let moved = painter.block.rect.min() - block.rect.min();
+            let place = |corner: Point| painter.transform.to_screen(corner + moved);
+            let corners = flag.corners().map(place).to_vec();
+            if flag.is_arming() {
+                if !painter.state.selected && !painter.state.hovered {
+                    stroke.color = arming(painter.visuals).color;
+                }
+                canvas.add(Shape::convex_polygon(corners, fill, Stroke::NONE));
+                let dashes = flag.dashes().into_iter();
+                canvas.extend(
+                    dashes.map(|dash| Shape::line(dash.into_iter().map(place).collect(), stroke)),
+                );
+            } else {
+                canvas.add(Shape::convex_polygon(corners, fill, stroke));
+            }
+        }
         Outline::Unknown => {
             canvas.rect_filled(rect, radius, fill);
             let corners = [

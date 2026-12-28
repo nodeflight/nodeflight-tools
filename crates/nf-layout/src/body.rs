@@ -22,13 +22,14 @@ use egui_flowgraph_geom::{
     Anchor, BlockOf, Diagram as _, Point, Rect, Scene, Side, TextAlign, Vec2, svg_port_names,
 };
 use nf_core::catalog::Module;
-use nf_core::model::{Block, BlockKind, Named};
+use nf_core::model::{Block, BlockKind, Label, Named};
 
 use crate::annotations::{Annotations, Mark, MarkKind};
 use crate::caution::DangerSign;
 use crate::diagram::{GraphDiagram, Header, Item, Node, note_lines};
 use crate::dot::{self, ScheduleDot};
 use crate::figure::Figure;
+use crate::flag::{self, Flag};
 use crate::shape::Interface;
 use crate::shown::ValueLine;
 use crate::stripe::{ScheduleStyle, StripePart, largest_gap, stripe, styles};
@@ -57,7 +58,8 @@ const MARK_GAP: f32 = 2.0;
 pub struct Body<'a> {
     pub outline: Outline,
     /// Description of a block: what the user has to know before using it, what it
-    /// instantiates, and its schedules. Empty for the other nodes.
+    /// instantiates, and its schedules. Of a label or a tag: the name with the source.
+    /// Empty for the other nodes.
     pub title: String,
     pub schedules: ScheduleMark<'a>,
     /// Texts inside the rectangle of the node.
@@ -92,6 +94,8 @@ pub enum Outline {
     Unknown,
     /// Module with a symbol.
     Symbol(Figure),
+    /// Label or tag.
+    Flag(Flag),
 }
 
 impl Outline {
@@ -111,13 +115,15 @@ impl Outline {
             Self::Note => 0.0,
             Self::Interface | Self::Module | Self::Unknown | Self::Symbol(_) => 1.5,
             Self::Graph => 3.0,
+            Self::Flag(flag) => flag.width(),
         }
     }
 
-    /// Returns the radius of the corners of a rectangle. A symbol has its own.
+    /// Returns the radius of the corners of a rectangle. A symbol has its own, and a
+    /// flag has none.
     pub fn radius(&self) -> f32 {
         match self {
-            Self::Note | Self::Symbol(_) => 0.0,
+            Self::Note | Self::Symbol(_) | Self::Flag(_) => 0.0,
             Self::Interface => 10.0,
             Self::Module | Self::Graph | Self::Unknown => 4.0,
         }
@@ -253,6 +259,10 @@ impl<'a> GraphDiagram<'a> {
         let (outline, title) = match node.item {
             Item::Note(_) => (Outline::Note, String::new()),
             Item::Inport | Item::Outport => (Outline::Interface, String::new()),
+            Item::Label(label) | Item::Tag(label) => {
+                let flag = self.flag(node, label, block.rect);
+                (Outline::Flag(flag), label_title(label))
+            }
             Item::Block(item, interface) => {
                 let symbol = node.figure(block).map(Outline::Symbol);
                 let outline = symbol.unwrap_or_else(|| Outline::of(interface));
@@ -365,6 +375,15 @@ fn title(block: &Block, interface: Interface<'_>) -> String {
     format!("{name}: {prefix}{kind}{schedules}")
 }
 
+/// Describes a label for the flags of the label and of its tags.
+fn label_title(label: &Label) -> String {
+    let name = label.name();
+    match &label.source {
+        Some(source) => format!("{name}: label of {}", source.from.value),
+        None => format!("{name}: label without source"),
+    }
+}
+
 /// Places the texts of a node: those inside its rectangle, and those beside it.
 fn texts<'a>(
     block: &BlockOf<'_, GraphDiagram<'a>>,
@@ -385,6 +404,10 @@ fn texts<'a>(
             (lines.collect(), Vec::new())
         }
         Item::Inport => port_texts(rect, &block.name, Side::Left),
+        Item::Label(label) | Item::Tag(label) => {
+            let name = flag::name(label.name(), rect, node.orientation);
+            (vec![name], Vec::new())
+        }
         Item::Outport => port_texts(rect, &block.name, Side::Right),
         Item::Block(item, Interface::Module(module, Some(_))) => {
             symbol_texts(block, node, item, module, stripe)

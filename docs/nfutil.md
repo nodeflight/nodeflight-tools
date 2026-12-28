@@ -781,11 +781,11 @@ graph.
 | Block of a graph | The rectangle with thick outline; also `<param> = <param>` per binding |
 | Unknown module or graph | Dashed outline, with the ports that the graph shows: inputs of the block, outputs that it places on a side, outputs that a wire reads |
 | Inport, outport | Rounded shape with its name |
+| [Label](formats/nfgraph.md#labels), tag of a label | Flag with the name of the label, pointed in the direction of the signal. The title has the source of the label |
 | Note | Grey text; automatic wires go around it |
 | Port | Name inside the block. An open arrowhead marks a port without a wire |
 | Wire with `via` | Through its bends |
 | Wire without `via` | Routed around the blocks |
-| Wire from a tag of a [label](formats/nfgraph.md#labels) | Wire without `via` from the source of the label. The label has no drawing of its own |
 | Wires of one output | Share their first part and split at a dot |
 
 - The lines of a block keep a distance to each other and to the names of the ports.
@@ -818,7 +818,8 @@ graph.
   [class](formats/descriptions.md#class-and-warning) `dangerous`, or of an instance that
   contains one at any depth. The title of the block begins with the warning, also for a
   module without the class.
-- A wire of the type `arming` is magenta, wider than the others and dashed.
+- A wire of the type `arming` is magenta, wider than the others and dashed. The outline
+  of a label with such a source, and of its tags, has the same look.
 - A wire whose source or input does not exist is left out.
 - A wire without `via` can have a simple shape, which can cross blocks, when it
   shares its output with wires of about 1000 bends or more.

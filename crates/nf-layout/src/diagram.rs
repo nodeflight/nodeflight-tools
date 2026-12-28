@@ -16,7 +16,7 @@
 
 //! Graph as the diagram that the router and the widget read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use egui_flowgraph_geom as geom;
 use egui_flowgraph_geom::{
@@ -24,28 +24,29 @@ use egui_flowgraph_geom::{
 };
 use nf_core::catalog::symbol::{self, Symbol};
 use nf_core::model::{
-    Block, Graph, Inport, Input, Named, Note, Orientation, Outport, Point, Side, Source,
-    WireReference,
+    Block, Graph, Inport, Input, Label, Named, Note, Orientation, Outport, Point, Side, Source,
+    Tag, WireReference,
 };
 
 use crate::caution::Caution;
 use crate::figure::{self, Figure, Labels};
+use crate::flag::Flag;
 use crate::shape::{Interface, Rectangle, Shape};
 use crate::shown::{self, Alone, ValueLine, Values};
 use crate::text::{FONT, Line};
 
 /// Graph with the descriptions of what its blocks instantiate.
 ///
-/// Inports, outports and notes are blocks of the diagram: an inport has one
-/// output, an outport one input, and a note no port, so that the router leads
-/// wires around its text.
+/// Inports, outports, labels, tags and notes are blocks of the diagram: an inport and a
+/// tag have one output, an outport and a label one input, and a note no port, so that
+/// the router leads wires around its text.
 #[derive(Debug, Clone)]
 pub struct GraphDiagram<'a> {
     graph: &'a Graph,
     /// In drawing order.
     nodes: Vec<Node<'a>>,
-    /// Sources of permits.
-    arming: BTreeSet<&'a WireReference>,
+    /// Starts of the wires that carry a permit.
+    arming: HashSet<Endpoint<NodeId<'a>, PortId<'a>>>,
     pub(crate) header: Header,
 }
 
@@ -63,6 +64,11 @@ pub enum NodeId<'a> {
     /// Index in the notes of the graph.
     Note(usize),
     Inport(&'a str),
+    Label(&'a str),
+    Tag {
+        label: &'a str,
+        tag: &'a str,
+    },
     Block(&'a str),
     Outport(&'a str),
 }
@@ -90,7 +96,7 @@ pub(crate) struct Node<'a> {
     pub(crate) id: NodeId<'a>,
     pub(crate) item: Item<'a>,
     rect: Rect,
-    orientation: Orientation,
+    pub(crate) orientation: Orientation,
     ports: Vec<Port<'a>>,
     pub(crate) caution: Option<Caution>,
     /// Lines below the name of a block.
@@ -101,6 +107,9 @@ pub(crate) struct Node<'a> {
 pub(crate) enum Item<'a> {
     Note(&'a Note),
     Inport,
+    Label(&'a Label),
+    /// Tag with its label.
+    Tag(&'a Label),
     Block(&'a Block, Interface<'a>),
     Outport,
 }
@@ -121,13 +130,22 @@ impl<'a> GraphDiagram<'a> {
         let notes = graph.notes.iter().enumerate();
         let notes = notes.map(|(index, note)| Node::of_note(index, note));
         let inports = graph.inports.iter().map(Node::of_inport);
+        let labels = graph.labels.iter().flat_map(|label| {
+            let tags = label.tags.iter().map(move |tag| Node::of_tag(label, tag));
+            std::iter::once(Node::of_label(label)).chain(tags)
+        });
         let blocks = graph.blocks.iter();
         let blocks = blocks.map(|block| Node::of_block(graph, block, interface(block)));
         let outports = graph.outports.iter().map(Node::of_outport);
         Self {
             graph,
-            nodes: notes.chain(inports).chain(blocks).chain(outports).collect(),
-            arming: BTreeSet::new(),
+            nodes: notes
+                .chain(inports)
+                .chain(labels)
+                .chain(blocks)
+                .chain(outports)
+                .collect(),
+            arming: HashSet::new(),
             header: Header::NameAndKind,
         }
     }
@@ -151,9 +169,13 @@ impl<'a> GraphDiagram<'a> {
                 node.caution = caution(block);
             }
         }
-        let read = self.graph.read_references();
-        let sources: BTreeSet<_> = read.map(|from| self.graph.direct(&from.value)).collect();
-        self.arming = sources.into_iter().filter(|own| is_arming(own)).collect();
+        let graph = self.graph;
+        let read = graph.read_references().chain(graph.label_references());
+        // A wire from a tag carries what the source of the label gives.
+        let read: BTreeSet<_> = read.map(|from| &from.value).collect();
+        let read = read.into_iter();
+        let starts = read.filter(|from| is_arming(graph.direct(from)));
+        self.arming = starts.map(|from| start(graph, from)).collect();
         self
     }
 
@@ -172,7 +194,15 @@ impl<'a> GraphDiagram<'a> {
 
     /// Returns whether a wire carries a permit.
     pub fn is_arming(&self, wire: &WireOf<'_, Self>) -> bool {
-        self.arming.iter().any(|own| source(own) == wire.source)
+        self.arming.contains(&wire.source)
+    }
+
+    /// Returns the flag of a label or of one of its tags, at a place.
+    pub(crate) fn flag(&self, node: &Node<'a>, label: &'a Label, rect: Rect) -> Flag {
+        let source = label.source.as_ref();
+        let start = source.map(|source| start(self.graph, &source.from.value));
+        let is_arming = start.is_some_and(|start| self.arming.contains(&start));
+        Flag::new(rect, node.orientation, is_arming)
     }
 
     pub fn graph(&self) -> &'a Graph {
@@ -213,6 +243,24 @@ impl<'a> Node<'a> {
         let ports = [(PortId::Input(port.name()), Side::INPUT)];
         let shape = Shape::of_outport(port);
         Self::new(id, Item::Outport, &shape, Orientation::Right, ports)
+    }
+
+    fn of_label(label: &'a Label) -> Self {
+        let name = label.name();
+        let ports = [(PortId::Input(name), Side::INPUT)];
+        let shape = Shape::of_label(label);
+        let (id, item) = (NodeId::Label(name), Item::Label(label));
+        Self::new(id, item, &shape, label.orientation, ports)
+    }
+
+    fn of_tag(label: &'a Label, tag: &'a Tag) -> Self {
+        let id = NodeId::Tag {
+            label: label.name(),
+            tag: tag.name(),
+        };
+        let ports = [(PortId::Output(tag.name()), Side::OUTPUT)];
+        let shape = Shape::of_tag(label, tag);
+        Self::new(id, Item::Tag(label), &shape, tag.orientation, ports)
     }
 
     fn of_block(graph: &'a Graph, block: &'a Block, interface: Interface<'a>) -> Self {
@@ -315,15 +363,17 @@ impl<'a> Node<'a> {
     pub(crate) fn symbol(&self) -> Option<&'a Symbol> {
         match self.item {
             Item::Block(_, interface) => interface.symbol(),
-            Item::Note(_) | Item::Inport | Item::Outport => None,
+            Item::Note(_) | Item::Inport | Item::Label(_) | Item::Tag(_) | Item::Outport => None,
         }
     }
 
     fn name(&self) -> &'a str {
         match (self.id, self.item) {
             (_, Item::Note(note)) => &note.text,
+            // A tag shows the name of its label.
+            (_, Item::Label(label) | Item::Tag(label)) => label.name(),
             (NodeId::Inport(name) | NodeId::Block(name) | NodeId::Outport(name), _) => name,
-            (NodeId::Note(_), _) => "",
+            (NodeId::Note(_) | NodeId::Label(_) | NodeId::Tag { .. }, _) => "",
         }
     }
 }
@@ -352,10 +402,12 @@ impl<'a> Diagram for GraphDiagram<'a> {
             });
             let orientation = orientation(node.orientation);
             let block = geom::Block::new(node.id, node.name(), node.rect, orientation, ports);
-            // The only port of an inport or outport has the name of the node.
+            // The only port of the other nodes needs no name beside the one of the node.
             block.with_port_names(match node.item {
                 Item::Block(..) => PortNames::All,
-                Item::Note(_) | Item::Inport | Item::Outport => PortNames::Several,
+                Item::Note(_) | Item::Inport | Item::Label(_) | Item::Tag(_) | Item::Outport => {
+                    PortNames::Several
+                }
             })
         })
     }
@@ -366,10 +418,17 @@ impl<'a> Diagram for GraphDiagram<'a> {
         let inputs = inputs.filter_map(|(block, input)| wire_of_input(self.graph, block, input));
         let outports = self.graph.outports.iter().map(|port| {
             let target = Endpoint::new(NodeId::Outport(port.name()), PortId::Input(port.name()));
-            let from = self.graph.direct(&port.from.value);
-            geom::Wire::new(target, source(from), target, Route::Automatic)
+            let source = start(self.graph, &port.from.value);
+            geom::Wire::new(target, source, target, Route::Automatic)
         });
-        inputs.chain(outports)
+        let labels = self.graph.labels.iter().filter_map(|label| {
+            let name = label.name();
+            let target = Endpoint::new(NodeId::Label(name), PortId::Input(name));
+            let wire = label.source.as_ref()?;
+            let source = start(self.graph, &wire.from.value);
+            Some(geom::Wire::new(target, source, target, route(&wire.via)))
+        });
+        inputs.chain(outports).chain(labels)
     }
 
     /// Allows nothing: a drawing takes no new wires.
@@ -392,7 +451,7 @@ fn sign<'a>(symbol: &'a Symbol, port: PortId<'_>) -> &'a str {
     port.and_then(symbol::Port::sign).unwrap_or_default()
 }
 
-/// Returns the wire to an input, from the source of the label that it reads.
+/// Returns the wire to an input.
 fn wire_of_input<'a>(
     graph: &'a Graph,
     block: &'a Block,
@@ -402,17 +461,22 @@ fn wire_of_input<'a>(
         return None;
     };
     let target = Endpoint::new(NodeId::Block(block.name()), PortId::Input(input.name()));
-    // The bends lead from the tag, not from the source of the label.
-    let route = match graph.label_of(&from.value) {
-        Some(_) => Route::Automatic,
-        None => Route::from_bends(via.iter().copied().map(point).collect::<Vec<_>>()),
-    };
-    let from = graph.direct(&from.value);
-    Some(geom::Wire::new(target, source(from), target, route))
+    let source = start(graph, &from.value);
+    Some(geom::Wire::new(target, source, target, route(via)))
 }
 
-fn source(reference: &WireReference) -> Endpoint<NodeId<'_>, PortId<'_>> {
-    match reference {
+fn route(via: &[Point]) -> Route<'static> {
+    Route::from_bends(via.iter().copied().map(point).collect::<Vec<_>>())
+}
+
+/// Returns the port at which a wire starts: the one of the tag, or of the output, that
+/// it names.
+fn start<'a>(graph: &'a Graph, from: &'a WireReference) -> Endpoint<NodeId<'a>, PortId<'a>> {
+    match from {
+        WireReference::Output { block, output } if graph.label_of(from).is_some() => {
+            let (label, tag) = (block.as_str(), output.as_str());
+            Endpoint::new(NodeId::Tag { label, tag }, PortId::Output(tag))
+        }
         WireReference::Inport(name) => Endpoint::new(NodeId::Inport(name), PortId::Output(name)),
         WireReference::Output { block, output } => {
             Endpoint::new(NodeId::Block(block), PortId::Output(output))

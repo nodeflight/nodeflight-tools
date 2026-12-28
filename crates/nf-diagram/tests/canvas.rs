@@ -26,7 +26,9 @@ use egui_flowgraph::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use nf_diagram::{ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture};
+use nf_diagram::{
+    ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, PortId, WireId,
+};
 use nf_layout::{Background, Ink};
 use support::{Memory, draw, open, open_with_symbols, text};
 
@@ -987,4 +989,20 @@ fn a_dot_names_its_schedule() {
         "{:?}",
         painted(&test)
     );
+}
+
+/// The items after the labels in the diagram keep their places.
+#[test]
+fn a_picture_shows_the_wires_of_labels_as_direct_ones() {
+    let picture = draw(&open(
+        "inport u { at 0 0; }
+label l from=\"u\" { at 60 10; tag t { at 150 10; }; }
+block b module=neg_f { at 200 0; input in from=\"l.t\" { via 170 10; }; }",
+    ));
+    let end = |item, port| WireId::new(item, port);
+    let input = end(block("b"), PortId::Input("in".into()));
+    let output = end(ItemId::Inport("u".into()), PortId::Output("u".into()));
+    assert_eq!(picture.source(&input), Some(&output));
+    // The tag is no start of a wire. No catalog gives the block an output.
+    assert_eq!(picture.starts().count(), 1);
 }

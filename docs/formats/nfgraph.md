@@ -251,6 +251,19 @@ wires, and types of ports.
 - `at` of a label is the end of the wire to it, and `at` of a tag the start of the
   wires from it. With `orient=right` the wire enters the label from the left and leaves
   the tag to the right.
+- Labels and tags are flags with the name of the label inside: a rectangle whose end in
+  the direction of the signal is a point. `at` is the middle of the straight end of a
+  label, and the tip of a tag. The size is never in the file:
+
+  | Size with `orient=right` | Units |
+  | - | - |
+  | Width, for a name of n characters | 6.5*n + 7, rounded up to a multiple of 10 |
+  | Height | 12 |
+  | Part of the width that the point takes | 6 |
+
+  A name of 1 character gives a width of 20, 5 give 40, 12 give 90, 30 give 210 and 64
+  give 430. For `up` and `down`, width and height are swapped, and the name reads from
+  bottom to top. For `left`, it reads from left to right as for `right`.
 - `via` nodes are in the order from the source to the input or the label, and valid only
   with `from`. Those of an input that reads a tag start at the tag. The router connects
   them with horizontal and vertical segments. A wire without `via` is routed

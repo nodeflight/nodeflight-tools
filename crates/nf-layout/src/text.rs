@@ -88,6 +88,7 @@ impl Line {
             ink,
             position,
             align,
+            direction: TextDirection::Level,
         }
     }
 }
@@ -102,6 +103,8 @@ pub struct Text {
     /// Point of the text that `align` names, at half the height.
     pub position: Point,
     pub align: TextAlign,
+    /// An upright text turns about `position`.
+    pub direction: TextDirection,
 }
 
 impl Text {
@@ -110,7 +113,7 @@ impl Text {
         let place = TextPlace {
             position: self.position,
             align: self.align,
-            direction: TextDirection::Level,
+            direction: self.direction,
             size: self.size,
             width: width(&self.text, self.size),
         };
@@ -128,9 +131,18 @@ impl Text {
         let fill = colour.map_or_else(String::new, |[red, green, blue]| {
             format!(r##" fill="#{red:02x}{green:02x}{blue:02x}""##)
         });
+        let x = number(self.position.x);
+        let transform = match self.direction {
+            TextDirection::Level => String::new(),
+            TextDirection::Upright => {
+                format!(
+                    r#" transform="rotate(-90 {x} {})""#,
+                    number(self.position.y)
+                )
+            }
+        };
         format!(
-            r#"<text x="{}" y="{}" font-size="{}" text-anchor="{anchor}"{fill}{attributes}>{}</text>"#,
-            number(self.position.x),
+            r#"<text x="{x}" y="{}" font-size="{}" text-anchor="{anchor}"{transform}{fill}{attributes}>{}</text>"#,
             // Renderers differ in their support of `dominant-baseline`.
             number(self.position.y + self.size * BASELINE),
             number(self.size),

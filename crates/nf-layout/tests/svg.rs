@@ -560,3 +560,35 @@ block e module=sin_f {{ at 2000 1600; input in from=\"d.out\" {{ {via} }}; }}"
         assert_eq!(way(bends), route);
     }
 }
+
+#[test]
+fn flags_have_the_name_of_the_label_in_the_look_of_its_wires() {
+    let world = World::new();
+    let nodes = "block a module=and_b { at 0 0; }
+label up from=\"a.out\" { at 200 20 orient=up; tag t { at 300 20; }; }
+label open { at 200 120 orient=left; }";
+    let graph = graph(nodes);
+    let plain = draw(&world, &graph);
+    let count = |svg: &str, name: &str| texts(svg).iter().filter(|text| **text == name).count();
+    assert_eq!((count(&plain, "up"), count(&plain, "open")), (2, 1));
+    // Only the name in the flag that faces up is upright.
+    assert_eq!(plain.matches("rotate(-90").count(), 1);
+    let titles = ["up: label of a.out", "open: label without source"];
+    for (title, expected) in titles.into_iter().zip([2, 1]) {
+        let title = format!("<title>{title}</title>");
+        assert_eq!(plain.matches(&title).count(), expected, "{plain}");
+    }
+    assert!(
+        plain.contains(r#"d="M280 14L294 14L300 20L294 26L280 26Z""#),
+        "{plain}"
+    );
+    let magenta = r##"stroke="#c80a9a" stroke-width="2.5""##;
+    assert!(!plain.contains(magenta));
+
+    let diagram = GraphDiagram::new(&graph, |block| world.interface(&graph, block));
+    let diagram = diagram.marked(|_| None, |from| from.to_string() == "a.out");
+    let svg = render_svg(&diagram, &Annotations::default());
+    assert_well_formed(&svg);
+    // Two lines per flag, the wire to the label, and the entry of the legend.
+    assert_eq!(svg.matches(magenta).count(), 6, "{svg}");
+}

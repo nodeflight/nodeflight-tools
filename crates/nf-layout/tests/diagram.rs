@@ -20,8 +20,8 @@ mod common;
 
 use common::{World, graph};
 use egui_flowgraph_geom::{Diagram, Direction, Endpoint, PortNames, Route, Scene};
-use nf_core::model::{Graph, Side};
-use nf_layout::{GraphDiagram, NodeId, Port, PortId, Shape};
+use nf_core::model::{Graph, Side, Size};
+use nf_layout::{GraphDiagram, NodeId, Outline, Port, PortId, Shape};
 
 fn diagram<'a>(world: &'a World, graph: &'a Graph) -> GraphDiagram<'a> {
     GraphDiagram::new(graph, |block| world.interface(graph, block))
@@ -216,36 +216,86 @@ note \"text\" { at 0 200; }";
 }
 
 #[test]
-fn a_wire_through_a_label_starts_at_the_source_of_the_label() {
+fn labels_and_tags_have_a_port_at_their_position() {
     let world = World::new();
-    let nodes = |label: &str, from: &str, via: &str| {
+    for orientation in ["right", "left", "up", "down"] {
+        let nodes = format!(
+            "label armed {{ at 90 40 orient={orientation}; tag t {{ at 300 -7 orient={orientation}; }}; }}"
+        );
+        let graph = graph(&nodes);
+        let label = &graph.labels.as_slice()[0];
+        let tag = &label.tags.as_slice()[0];
+        let (at_label, at_tag) = (Shape::of_label(label), Shape::of_tag(label, tag));
+        assert_eq!(at_label.inputs[0].position, label.position, "{nodes}");
+        assert_eq!(at_tag.outputs[0].position, tag.position, "{nodes}");
+        let expected = match orientation {
+            "right" | "left" => Size::new(40, 12),
+            _ => Size::new(12, 40),
+        };
+        assert_eq!(Some(at_label.rectangle.size), expected);
+        assert_eq!(Some(at_tag.rectangle.size), expected);
+        let tag = NodeId::Tag {
+            label: "armed",
+            tag: "t",
+        };
+        let diagram = diagram(&world, &graph);
+        for (id, shape) in [(NodeId::Label("armed"), &at_label), (tag, &at_tag)] {
+            assert_eq!(assert_same_ports(&diagram, id, shape, &nodes), 1);
+        }
+    }
+}
+
+#[test]
+fn wires_lead_to_a_label_and_from_its_tags() {
+    let world = World::new();
+    let nodes = |label: &str| {
         graph(&format!(
-            "outport o from=\"{from}\" {{ at 400 0; }}
+            "outport o from=\"l.t\" {{ at 400 0; }}
 {label}block a module=u_mystery {{ at 0 0; }}
-block b module=sub_f {{ at 200 0; input pos from=\"{from}\" {via}; }}
+block b module=sub_f {{ at 200 0; input pos from=\"l.t\" {{ via 170 5; }}; }}
 "
         ))
     };
-    let label = "label l from=\"a.out\" { at 90 0; via 80 5; tag t { at 150 0; }; }\n";
-    let labelled = nodes(label, "l.t", "{ via 170 5; }");
-    let direct = nodes("", "a.out", "");
-    let wires = |graph: &Graph| {
-        let diagram = diagram(&world, graph);
-        let wires = diagram.wires().map(|wire| format!("{wire:?}"));
-        wires.collect::<Vec<_>>()
+    let labelled = nodes(
+        "label l from=\"a.out\" { at 90 0; via 80 5; tag t { at 150 0; }; tag u { at 150 90; }; }\n",
+    );
+    let diagram = diagram(&world, &labelled);
+    let tag = NodeId::Tag {
+        label: "l",
+        tag: "t",
     };
+    let wires = diagram.wires().map(|wire| {
+        let bends = match wire.route {
+            Route::Automatic => 0,
+            Route::Manual(bends) => bends.points().len(),
+        };
+        (wire.source.block, wire.target.block, bends)
+    });
+    let wires: Vec<_> = wires.collect();
     // The unknown module has the output that the label names.
-    assert_eq!(wires(&labelled), wires(&direct));
-    let blocks = |graph: &Graph| {
-        let diagram = diagram(&world, graph);
-        let blocks = diagram.blocks().map(|block| format!("{block:?}"));
-        blocks.collect::<Vec<_>>()
-    };
-    assert_eq!(blocks(&labelled), blocks(&direct));
-    let marked = diagram(&world, &labelled).marked(|_| None, |from| from.to_string() == "a.out");
+    let expected = [
+        (tag, NodeId::Block("b"), 1),
+        (tag, NodeId::Outport("o"), 0),
+        (NodeId::Block("a"), NodeId::Label("l"), 1),
+    ];
+    assert_eq!(wires, expected);
+    let scene = Scene::new(&diagram);
+    for wire in diagram.wires() {
+        let ends = [scene.anchor(&wire.source), scene.anchor(&wire.target)];
+        assert!(ends.iter().all(Result::is_ok), "{wire:?}");
+    }
+    let marked = diagram.marked(|_| None, |from| from.to_string() == "a.out");
     assert!(marked.wires().all(|wire| marked.is_arming(&wire)));
+    let flags = marked
+        .bodies()
+        .into_iter()
+        .filter_map(|body| match body.outline {
+            Outline::Flag(flag) => Some(flag.is_arming()),
+            _ => None,
+        });
+    assert_eq!(flags.collect::<Vec<_>>(), [true; 3]);
 
-    // A label without a source leads nowhere.
-    let open = nodes("label l { at 90 0; tag t { at 150 0; }; }\n", "l.t", "");
-    assert_eq!(diagram(&world, &open).wires().count(), 2);
+    let open = nodes("label l { at 90 0; tag t { at 150 0; }; }\n");
+    let diagram = GraphDiagram::new(&open, |block| world.interface(&open, block));
+    assert_eq!(diagram.wires().count(), 2);
 }

@@ -30,12 +30,13 @@ use crate::caution::{ArmingWire, DANGER, DANGER_INK, DangerSign};
 use crate::diagram::{GraphDiagram, Node, NodeId};
 use crate::dot::DotPart;
 use crate::figure::{Area, Drawn, Figure};
+use crate::flag::Flag;
 use crate::stripe::{Background, ScheduleStyle};
 use crate::text::{FONT, Line, SMALL_FONT, Text, number};
 
 /// Blocks.
 const NEUTRAL: Colour = Colour::new("#333333", "#ffffff");
-/// Inports and outports.
+/// Inports, outports, labels and tags.
 const INTERFACE: Colour = Colour::new("#333333", "#eeeeee");
 
 /// Outline around texts that wires may cross.
@@ -197,6 +198,7 @@ fn outline(block: &BlockOf<'_, GraphDiagram<'_>>, body: &Body<'_>) -> Vec<String
         Outline::Interface => INTERFACE,
         Outline::Module | Outline::Graph | Outline::Unknown => NEUTRAL,
         Outline::Symbol(figure) => return figure_elements(figure, block, &body.title),
+        Outline::Flag(flag) => return flag_elements(flag, body),
     };
     let dash = match body.outline {
         Outline::Unknown => r#" stroke-dasharray="4 3""#,
@@ -205,6 +207,23 @@ fn outline(block: &BlockOf<'_, GraphDiagram<'_>>, body: &Body<'_>) -> Vec<String
     let [radius, width] = [body.outline.radius(), body.outline.width()].map(number);
     let attributes = format!(r#" rx="{radius}" stroke-width="{width}"{dash}"#);
     vec![rectangle(block.rect, colour, &attributes, &body.title)]
+}
+
+/// Returns the elements of a flag, with the line of the wires of the label.
+fn flag_elements(flag: &Flag, body: &Body<'_>) -> Vec<String> {
+    let area = Area::Polygon(flag.corners().to_vec());
+    let (fill, width) = (INTERFACE.fill, number(body.outline.width()));
+    if !flag.is_arming() {
+        let line = INTERFACE.line;
+        let look = format!(r#" fill="{fill}" stroke="{line}" stroke-width="{width}""#);
+        return vec![area_element(&area, &look, &body.title)];
+    }
+    let filled = area_element(&area, &format!(r#" fill="{fill}""#), &body.title);
+    let line = arming().color;
+    let look = format!(r#" fill="none" stroke="{line}" stroke-width="{width}""#);
+    let dashes = flag.dashes().into_iter();
+    let dashes = dashes.map(|dash| shape_element("path", &path_data(&dash), &look, ""));
+    std::iter::once(filled).chain(dashes).collect()
 }
 
 /// Returns the elements of a symbol: the lines from the ports to its border, the

@@ -89,7 +89,11 @@ impl Annotations {
     pub fn marks_of(&self, wire: &WireId<'_>) -> impl Iterator<Item = &Mark> {
         let marks = match wire.block {
             NodeId::Block(block) => Some(self.marks(block, wire.port.name())),
-            NodeId::Note(_) | NodeId::Inport(_) | NodeId::Outport(_) => None,
+            NodeId::Note(_)
+            | NodeId::Inport(_)
+            | NodeId::Label(_)
+            | NodeId::Tag { .. }
+            | NodeId::Outport(_) => None,
         };
         marks.into_iter().flatten()
     }

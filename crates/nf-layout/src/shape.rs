@@ -21,9 +21,11 @@ use std::collections::BTreeSet;
 use nf_core::catalog::symbol::{self, Symbol};
 use nf_core::catalog::{Direction, Module};
 use nf_core::model::{
-    Argument, ArgumentValue, Block, Graph, Inport, MovedOutput, Named, Orientation, Outport, Point,
-    Side, Size, Source, WireReference,
+    Argument, ArgumentValue, Block, Graph, Inport, Label, MovedOutput, Named, Orientation, Outport,
+    Point, Side, Size, Source, Tag, WireReference,
 };
+
+use crate::flag;
 
 /// Distance of two ports of a block with the default size.
 const PORT_PITCH: i32 = 20;
@@ -48,7 +50,7 @@ pub struct Port {
     pub position: Point,
 }
 
-/// Block, inport or outport as the diagram shows it.
+/// Block, inport, outport, label or tag as the diagram shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
     pub rectangle: Rectangle,
@@ -313,6 +315,18 @@ impl Shape {
             &[(port.name(), Side::INPUT)],
             &[],
         )
+    }
+
+    /// Returns the shape of a label, whose port is an input at its position.
+    pub fn of_label(label: &Label) -> Self {
+        let input = (label.name(), Side::INPUT);
+        Self::new(flag::of_label(label), label.orientation, &[input], &[])
+    }
+
+    /// Returns the shape of a tag of `label`, whose port is an output at its position.
+    pub fn of_tag(label: &Label, tag: &Tag) -> Self {
+        let output = (tag.name(), Side::OUTPUT);
+        Self::new(flag::of_tag(label, tag), tag.orientation, &[], &[output])
     }
 
     /// Returns the shape moved to the origin of the diagram.
