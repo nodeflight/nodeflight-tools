@@ -100,7 +100,7 @@ impl Build {
         let id = build.id();
         build.edit_catalog(
             "catalog.nfcat",
-            "b1aadf124c835d0e778935d305683970e9231c63",
+            "744a7209b991cf269fef8e51b1520e9775684dbd",
             &id,
         );
         build.pack();

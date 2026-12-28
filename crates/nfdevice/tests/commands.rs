@@ -55,7 +55,7 @@ fn info_shows_the_device_and_compares() {
     let device = device();
     let head = "\
 target: nodeflight-stm32f746xg
-build: b1aadf124c835d0e778935d305683970e9231c63
+build: 744a7209b991cf269fef8e51b1520e9775684dbd
 commit: abababababababababababababababababababab
 load: complete
 config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
