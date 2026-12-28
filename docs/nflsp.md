@@ -28,11 +28,11 @@ several files of a project count together.
 | Feature | Netlists (`.nfnet`) | Project files (`.nfproj`, `.nflib`, `.nfgraph`, `.nfhw`, `.nfvars`, `.nfscen`) | Description files (`.nfmod`, `.nfsym`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`, `.nfcat`) |
 | - | - | - | - |
 | Diagnostics | Load of the netlist, with the catalog | Every project that contains the file; for a scenario, the scenario with its project | File, and the catalog that contains it |
-| Inlay hints | Names of the arguments of `mod` and of the slots of `per` | Quantity of each input that the wires determine, place of each block in the execution order; see [Instances](#instances) | – |
+| Inlay hints | Names of the arguments of `mod` and of the slots of `per` | Quantity of each input and label that the wires determine, place of each block in the execution order; see [Instances](#instances) | – |
 | Hover | Modules, arguments, outputs, instances, variables, schedules, peripherals, resources | Same, with ranges, quantities and rates of schedules | Items of the catalog |
 | Definition, references, highlights | Links, variables, tags, included files, module types | Across the files of a project and its libraries, and into the catalog | Items of the catalog and their uses |
 | Completion | Instructions, module types, links, variables, tags, resources, paths | Nodes, properties and their values, names, module types, arguments, resources | Nodes, properties and their values; in a `.nfmod` file, the symbols of the `.nfsym` file beside it |
-| Rename | – | Blocks, params, schedules, inports, outports, peripherals, stages | – |
+| Rename | – | Blocks, labels, tags, params, schedules, inports, outports, peripherals, stages | – |
 | Formatting | – | As `nfutil fmt` | As `nfutil fmt` |
 | Semantic tokens, document symbols | Yes | Yes | Yes |
 
@@ -68,7 +68,7 @@ Definition, references, rename and completion follow these uses through any
 number of levels, also into the graphs of a library. In a hierarchical name, each part leads to its block or param.
 
 A graph with several instances has values per instance: the quantity of an
-input, the place in the execution order, the value of a param, the rate of a
+input or a label, the place in the execution order, the value of a param, the rate of a
 schedule port. An inlay hint shows a value that all instances in all projects
 have, and is left out otherwise. A hover lists the values per instance where
 they differ, up to 20 of them:
@@ -82,6 +82,23 @@ Execution order per instance:
 
 The hover of an `input` shows its computed quantity. The hover of a module starts with its
 `warning`, and so does its description in a completion.
+
+A [label](formats/nfgraph.md#labels) and its tags have uses in their graph only. In
+`"armed.front"`, the first part leads to the label and the second one to the tag. The
+hover of both shows the source of the label, its type with the size of a vector, its
+quantity and the description:
+
+```text
+**label** `armed`
+
+from `gate.out`, arming
+
+Permit of all motors.
+```
+
+After `from=` of an input or an outport, a completion has the outputs, the inports and
+the tags of the labels with a source; after `from=` of a label, no tags. It does not
+compare types, neither for outputs nor for tags.
 
 Completion offers the values of `.nfvars` by hierarchical name. It leaves out
 params that a graph binds, graphs that would contain themselves, and, in a
@@ -100,7 +117,7 @@ reasons for a refusal:
 | Reason | Example |
 | - | - |
 | Name is not an identifier, or is too long | `[rename error]: Invalid name` |
-| Name is taken in the same graph | `[rename error]: Duplicate block` |
+| Name is taken in the same graph; blocks and labels share their names | `[rename error]: Duplicate block` |
 | Item belongs to the catalog or to a library of the project | `[rename error]: Cannot rename module` |
 | File of the project has a syntax error, which can hide a use | `[rename error]: Cannot rename block` |
 | Block has an unknown module or graph, whose interface may use the name | `[rename error]: Cannot rename schedule` |
@@ -110,6 +127,9 @@ A library that a project of the workspace uses cannot change through a rename:
 other projects may depend on its names. Without such a project, the names of a
 library change in the files that its `.nflib` lists, without the comparison of
 a compiled project.
+
+The name of a label or a tag has no use in another file, so an error there does not
+prevent its rename.
 
 A rename does not move nodes. The canonical form sorts blocks and other nodes by
 name, so `nfutil fmt --check` can report a file after a rename until it is
@@ -227,7 +247,7 @@ Positions count UTF-16 code units. Changes arrive as ranges or as the whole
 text.
 
 Semantic tokens have the standard types `comment`, `keyword`, `number`,
-`string`, `enumMember`, `property`, `type`, `variable` (blocks and instances),
+`string`, `enumMember`, `property`, `type`, `variable` (blocks, labels and instances),
 `parameter` (params), `event` (schedules), `interface` (peripherals and
 resources) and `namespace` (stages and files), with the modifier `definition`.
 

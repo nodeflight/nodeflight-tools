@@ -84,6 +84,7 @@ pub fn definitions(snapshot: &Snapshot, path: &str, symbol: &Symbol) -> Vec<Plac
             load.files().into_iter().map(str::to_owned).collect()
         }
         Symbol::Local(local) => vec![local.scope.clone()],
+        Symbol::Tag(tag) => vec![tag.scope.clone()],
         _ => {
             let catalog = snapshot.catalog_of(path);
             catalog.map_or_else(Vec::new, |c| c.paths().map(str::to_owned).collect())

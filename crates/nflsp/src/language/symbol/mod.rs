@@ -57,6 +57,7 @@ pub enum Symbol {
     /// File at an absolute path.
     File(String),
     Local(Local),
+    Tag(Tag),
 }
 
 /// Name of a configuration.
@@ -70,11 +71,23 @@ pub struct Local {
     pub name: String,
 }
 
-/// Kind of a [`Local`]. The names of each kind are separate.
+/// Tag of a label of a graph.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tag {
+    /// Path of the graph file.
+    pub scope: String,
+    pub label: String,
+    pub name: String,
+}
+
+/// Kind of a [`Local`]. The names of each kind are separate, apart from those of the
+/// blocks and labels of a graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LocalKind {
     /// Block of a graph, or instance of a netlist.
     Block,
+    /// Label of a graph.
+    Label,
     /// Param of a graph, or `var` of a netlist.
     Param,
     Schedule,
@@ -174,6 +187,15 @@ impl Local {
 /// Builds the symbol of a name of a configuration.
 fn local(scope: &str, kind: LocalKind, name: &str) -> Symbol {
     Symbol::Local(Local::new(scope, kind, name))
+}
+
+/// Builds the symbol of a tag of a label.
+fn tag(scope: &str, label: &str, name: &str) -> Symbol {
+    Symbol::Tag(Tag {
+        scope: scope.to_owned(),
+        label: label.to_owned(),
+        name: name.to_owned(),
+    })
 }
 
 /// Returns the letters-and-digits words of a quantity expression that name a

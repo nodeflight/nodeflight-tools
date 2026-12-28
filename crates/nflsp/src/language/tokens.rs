@@ -35,11 +35,11 @@ pub enum WordKind {
     String,
     /// Boolean, or bare word that no table gives a meaning.
     Constant,
-    /// Key of a property, name of an argument, an output, a slot or a port.
+    /// Key of a property, name of an argument, an output, a slot, a port or a tag.
     Property,
     /// Module type, peripheral type, quantity or target.
     Type,
-    /// Block or instance.
+    /// Block, label or instance.
     Block,
     Param,
     Schedule,
@@ -110,11 +110,13 @@ fn of_symbol(symbol: &Symbol) -> WordKind {
         Symbol::Module(_) | Symbol::PeripheralType(_) | Symbol::Quantity(_) | Symbol::Target(_) => {
             WordKind::Type
         }
-        Symbol::Argument { .. } | Symbol::Output { .. } | Symbol::Slot { .. } => WordKind::Property,
+        Symbol::Argument { .. } | Symbol::Output { .. } | Symbol::Slot { .. } | Symbol::Tag(_) => {
+            WordKind::Property
+        }
         Symbol::Instance(_) | Symbol::Resource(_) => WordKind::Peripheral,
         Symbol::File(_) => WordKind::File,
         Symbol::Local(Local { kind, .. }) => match kind {
-            LocalKind::Block => WordKind::Block,
+            LocalKind::Block | LocalKind::Label => WordKind::Block,
             LocalKind::Param => WordKind::Param,
             LocalKind::Schedule => WordKind::Schedule,
             LocalKind::Inport | LocalKind::Outport => WordKind::Property,

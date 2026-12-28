@@ -25,9 +25,10 @@ use nf_core::compile::scenario::SignalType;
 use nf_core::format::Format;
 use nf_kdl::{Node, Spanned, Value, Word};
 
-use super::{Collector, LocalKind, Occurrence, Role, Symbol, local, quantity_names};
+use super::{Collector, LocalKind, Occurrence, Role, Symbol, local, quantity_names, tag};
 use crate::language::catalog::CatalogSet;
 use crate::language::document::{Document, span};
+use crate::language::label::Labels;
 use crate::language::path;
 use crate::language::project::{ProjectView, Scope, first_text, text_of};
 use crate::language::snapshot::Snapshot;
@@ -518,6 +519,7 @@ impl Names<'_> {
         let document = self.document;
         let scope = document.path();
         let types = block_types(document, self.scope);
+        let labels = Labels::of(document);
         for node in document.nodes() {
             let kind = match node.name().value.as_str() {
                 "schedule" => LocalKind::Schedule,
@@ -525,29 +527,46 @@ impl Names<'_> {
                 "inport" => LocalKind::Inport,
                 "outport" => LocalKind::Outport,
                 "block" => LocalKind::Block,
-                // A label is no symbol, but its source is a use of the block or inport.
-                "label" => {
-                    if let Some(from) = node.prop("from") {
-                        self.wire(from, &types);
-                    }
-                    continue;
-                }
+                "label" => LocalKind::Label,
                 _ => continue,
             };
             self.first(node, Role::Definition, |name| local(scope, kind, &name));
             self.quantity(node);
             if let Some(from) = node.prop("from") {
-                self.wire(from, &types);
+                self.wire(from, &types, &labels);
             }
-            if kind == LocalKind::Block {
-                let own = first_text(node).and_then(|name| types.get(&name));
-                self.block(node, own, &types);
+            match kind {
+                LocalKind::Block => {
+                    let own = first_text(node).and_then(|name| types.get(&name));
+                    self.block(node, own, &types, &labels);
+                }
+                LocalKind::Label => self.tags(node),
+                _ => {}
             }
         }
     }
 
-    /// Adds the names of a wire source, `<block>.<output>` or `<inport>`.
-    fn wire(&mut self, value: &Spanned<Value>, types: &BTreeMap<String, BlockType>) {
+    /// Adds the tags of a label.
+    fn tags(&mut self, node: &Node) {
+        let Some(label) = first_text(node) else {
+            return;
+        };
+        for child in node.children() {
+            if child.name().value.as_str() == "tag" {
+                let scope = self.document.path();
+                self.first(child, Role::Definition, |name| tag(scope, &label, &name));
+            }
+        }
+    }
+
+    /// Adds the names of a wire source: `<block>.<output>`, `<label>.<tag>` or
+    /// `<inport>`.
+    fn wire(
+        &mut self,
+        value: &Spanned<Value>,
+        types: &BTreeMap<String, BlockType>,
+        labels: &Labels,
+    ) {
         let scope = self.document.path();
         let Some((text, place)) = self.document.string(value) else {
             return;
@@ -557,13 +576,20 @@ impl Names<'_> {
             self.found.add(place, symbol, Role::Reference);
             return;
         };
-        let is_label = |node: &Node| {
-            node.name().value.as_str() == "label" && first_text(node).as_deref() == Some(block)
-        };
-        if !types.contains_key(block) && self.document.nodes().iter().any(is_label) {
+        let split = place.start + block.len();
+        // Of a label and a block with one name, which is an error, the compiler takes the
+        // label when it has the tag.
+        let is_label = labels.of_reference(&text).is_some()
+            || !types.contains_key(block) && labels.get(block).is_some();
+        if is_label {
+            let label = local(scope, LocalKind::Label, block);
+            self.found
+                .add(span(place.start, split), label, Role::Reference);
+            let tag = tag(scope, block, output);
+            self.found
+                .add(span(split + 1, place.end), tag, Role::Reference);
             return;
         }
-        let split = place.start + block.len();
         let symbol = local(scope, LocalKind::Block, block);
         self.found
             .add(span(place.start, split), symbol, Role::Reference);
@@ -574,7 +600,13 @@ impl Names<'_> {
             .add(span(split + 1, place.end), symbol, Role::Reference);
     }
 
-    fn block(&mut self, node: &Node, own: Option<&BlockType>, types: &BTreeMap<String, BlockType>) {
+    fn block(
+        &mut self,
+        node: &Node,
+        own: Option<&BlockType>,
+        types: &BTreeMap<String, BlockType>,
+        labels: &Labels,
+    ) {
         let scope = self.document.path();
         if let Some(module) = node.prop("module") {
             self.text(module, Role::Reference, Symbol::Module);
@@ -620,7 +652,7 @@ impl Names<'_> {
                         }
                     }
                     if let Some(from) = child.prop("from") {
-                        self.wire(from, types);
+                        self.wire(from, types, labels);
                     }
                     if let Some(param) = child.prop("param") {
                         self.text(param, Role::Reference, |name| {

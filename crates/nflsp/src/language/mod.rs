@@ -28,6 +28,7 @@ pub mod document;
 pub mod edit;
 pub mod hint;
 pub mod hover;
+mod label;
 pub mod load;
 mod memo;
 pub mod navigate;

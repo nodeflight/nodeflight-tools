@@ -32,6 +32,7 @@ use super::{Completion, CompletionKind, Form, Suggestions, descriptions};
 use crate::language::catalog::{CatalogSet, CatalogSource};
 use crate::language::describe;
 use crate::language::document::Document;
+use crate::language::label::Labels;
 use crate::language::path;
 use crate::language::project::{ProjectView, Scope, first_text, text_of};
 use crate::language::snapshot::Snapshot;
@@ -675,7 +676,12 @@ impl Context<'_> {
             }
             (Format::Graph, "block", "graph") => self.graphs(found),
             (Format::Graph, _, "quantity") => self.quantities(found),
-            (Format::Graph, "input" | "outport", "from") => self.sources(found),
+            (Format::Graph, "input" | "outport", "from") => {
+                self.sources(found);
+                self.tags(found);
+            }
+            // A label feeds no label.
+            (Format::Graph, "label", "from") => self.sources(found),
             (Format::Graph, "input", "param") | (Format::Graph, "param", "from") => {
                 self.own_names(Item::Param, found);
             }
@@ -830,7 +836,27 @@ impl Context<'_> {
         self.outputs(&top, |block| cut.contains(block), found);
     }
 
-    /// Suggests what a wire can start from.
+    /// Suggests the tags of the labels that have a source.
+    fn tags(&self, found: &mut Suggestions) {
+        for (name, label) in Labels::of(self.document).iter() {
+            let Some(source) = &label.source else {
+                continue;
+            };
+            for tag in &label.tags {
+                let detail = format!("label from {source}");
+                let kind = CompletionKind::Name;
+                found.add_with(
+                    Form::Quoted,
+                    kind,
+                    &format!("{name}.{tag}"),
+                    &detail,
+                    &label.doc,
+                );
+            }
+        }
+    }
+
+    /// Suggests the outputs and inports that a wire can start from.
     fn sources(&self, found: &mut Suggestions) {
         for name in names(self.document, Item::Inport) {
             found.add(Form::Quoted, CompletionKind::Name, &name, "inport");

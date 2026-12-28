@@ -338,12 +338,8 @@ fn a_rename_reaches_the_source_of_a_label() {
     );
     assert_eq!(found, replaced(&before, "time", "elapsed_time"));
     // A label has the name already.
-    assert!(renamed(&memory, top, "block ti|me ", "now").is_err());
-    // The names of labels do not change here.
-    for pattern in ["label n|ow", "from=\"n|ow.a"] {
-        assert!(
-            renamed(&memory, top, pattern, "other").is_err(),
-            "{pattern}"
-        );
-    }
+    assert_eq!(
+        renamed(&memory, top, "block ti|me ", "now").expect_err("name is taken"),
+        "[rename error]: Duplicate label now"
+    );
 }

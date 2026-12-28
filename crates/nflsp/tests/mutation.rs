@@ -105,7 +105,7 @@ fn run(memory: &Memory, folder: &str, paths: &[&str], pieces: &[&str], runs: u64
     }
 }
 
-const KDL: [&str; 27] = [
+const KDL: [&str; 30] = [
     "{",
     "}",
     ";",
@@ -120,6 +120,9 @@ const KDL: [&str; 27] = [
     "block x module=gain {\n",
     "arg s=fast",
     "input in from=\"time.t\"",
+    "label now from=\"time.t\" { at 0 0; tag a { at 0 0; }; }\n",
+    "label time",
+    "from=\"now.a\"",
     "param=level",
     "output out side=top\n",
     " side=bottom",

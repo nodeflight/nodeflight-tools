@@ -32,7 +32,7 @@ use super::navigate::{places, related_files};
 use super::path;
 use super::project::{first_text, text_of};
 use super::snapshot::Snapshot;
-use super::symbol::{self, BlockType, Instances, Local, LocalKind, Role, Symbol, block_types};
+use super::symbol::{self, BlockType, Instances, Local, LocalKind, Role, Symbol, Tag, block_types};
 
 /// Reason why a name cannot change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +50,79 @@ fn refuse<T>(headline: String) -> Result<T, Refusal> {
     Err(Refusal(headline))
 }
 
-/// Returns the word that stands for a kind in messages, for the kinds that a
-/// rename supports.
+/// Item that a rename supports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Item {
+    Local(Local),
+    Tag(Tag),
+}
+
+impl Item {
+    /// Returns the path of the file that defines the name.
+    fn scope(&self) -> &str {
+        match self {
+            Self::Local(local) => &local.scope,
+            Self::Tag(tag) => &tag.scope,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Local(local) => &local.name,
+            Self::Tag(tag) => &tag.name,
+        }
+    }
+
+    /// Returns the word that stands for the kind in messages.
+    fn word(&self) -> &'static str {
+        match self {
+            Self::Local(local) => word(local.kind),
+            Self::Tag(_) => "tag",
+        }
+    }
+
+    fn symbol(&self) -> Symbol {
+        match self.clone() {
+            Self::Local(local) => Symbol::Local(local),
+            Self::Tag(tag) => Symbol::Tag(tag),
+        }
+    }
+
+    /// Returns the items that must not exist when this one gets the name `new`. Blocks
+    /// and labels share their names.
+    fn rivals(&self, new: &str) -> Vec<Self> {
+        match self {
+            Self::Local(Local { scope, kind, .. }) => {
+                let kinds = match kind {
+                    LocalKind::Block => &[LocalKind::Block, LocalKind::Label][..],
+                    LocalKind::Label => &[LocalKind::Label, LocalKind::Block],
+                    _ => std::slice::from_ref(kind),
+                };
+                let rivals = kinds.iter().map(|kind| Local::new(scope, *kind, new));
+                rivals.map(Self::Local).collect()
+            }
+            Self::Tag(tag) => vec![Self::Tag(Tag {
+                name: new.to_owned(),
+                ..tag.clone()
+            })],
+        }
+    }
+
+    /// Returns the name when other files can use it; those of labels and tags have no
+    /// meaning outside of their graph.
+    fn shared(&self) -> Option<&Local> {
+        match self {
+            Self::Local(local) if local.kind != LocalKind::Label => Some(local),
+            Self::Local(_) | Self::Tag(_) => None,
+        }
+    }
+}
+
+/// Returns the word that stands for a kind in messages.
 fn word(kind: LocalKind) -> &'static str {
     match kind {
         LocalKind::Block => "block",
+        LocalKind::Label => "label",
         LocalKind::Param => "param",
         LocalKind::Schedule => "schedule",
         LocalKind::Inport => "inport",
@@ -66,11 +134,11 @@ fn word(kind: LocalKind) -> &'static str {
 
 /// Returns the range of the name at `offset` when it can change.
 pub fn prepare(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, String), Refusal> {
-    let (span, local) = target(snapshot, path, offset)?;
-    Ok((span, local.name))
+    let (span, item) = target(snapshot, path, offset)?;
+    Ok((span, item.name().to_owned()))
 }
 
-fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Local), Refusal> {
+fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Item), Refusal> {
     if FileKind::of_path(path) == Some(FileKind::Netlist) {
         return refuse("Unsupported rename in netlist".to_owned());
     }
@@ -81,7 +149,8 @@ fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Local
         .collect();
     // Of the meanings in several projects, one with a definition.
     let known = names.iter().position(|name| match &name.symbol {
-        Symbol::Local(local) => is_defined(snapshot, local),
+        Symbol::Local(local) => is_defined(snapshot, &Item::Local(local.clone())),
+        Symbol::Tag(tag) => is_defined(snapshot, &Item::Tag(tag.clone())),
         _ => true,
     });
     let Some(name) = (!names.is_empty()).then(|| names.swap_remove(known.unwrap_or(0))) else {
@@ -93,8 +162,9 @@ fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Local
             Shown(name)
         ))
     };
-    let local = match name.symbol {
-        Symbol::Local(local) => local,
+    let item = match name.symbol {
+        Symbol::Local(local) => Item::Local(local),
+        Symbol::Tag(tag) => Item::Tag(tag),
         Symbol::Module(name) => return of_catalog("module", &name),
         Symbol::Argument { name, .. } => return of_catalog("argument", &name),
         Symbol::Output { name, .. } => return of_catalog("output", &name),
@@ -109,29 +179,30 @@ fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Local
             return refuse(format!("Unsupported rename of file {}", Shown(name)));
         }
     };
-    let kind = word(local.kind);
-    let shown = Shown(&local.name);
+    let kind = item.word();
+    let shown = Shown(item.name());
     // A library belongs to its own repository, also when the workspace holds
     // it as a submodule.
-    for project in snapshot.projects_of(&local.scope).iter() {
-        let is_own = project.own_files().any(|file| *file == local.scope);
+    for project in snapshot.projects_of(item.scope()).iter() {
+        let is_own = project.own_files().any(|file| file == item.scope());
         if !is_own {
-            let file = path::relative(&project.directory, &local.scope);
+            let file = path::relative(&project.directory, item.scope());
             return refuse(format!(
                 "Cannot rename {kind} {shown}, defined in library, {file}"
             ));
         }
     }
-    if !is_defined(snapshot, &local) {
+    if !is_defined(snapshot, &item) {
         return refuse(format!("Unknown {kind} {shown}"));
     }
-    Ok((name.span, local))
+    Ok((name.span, item))
 }
 
-fn is_defined(snapshot: &Snapshot, local: &Local) -> bool {
-    let scope = [local.scope.clone()];
-    let symbol = Symbol::Local(local.clone());
-    let definitions = places(snapshot, &scope, &symbol, |role| role == Role::Definition);
+fn is_defined(snapshot: &Snapshot, item: &Item) -> bool {
+    let scope = [item.scope().to_owned()];
+    let definitions = places(snapshot, &scope, &item.symbol(), |role| {
+        role == Role::Definition
+    });
     !definitions.is_empty()
 }
 
@@ -174,8 +245,8 @@ pub fn rename(
     offset: usize,
     new: &str,
 ) -> Result<Renamed, Refusal> {
-    let (_, local) = target(snapshot, path, offset)?;
-    if new == local.name {
+    let (_, item) = target(snapshot, path, offset)?;
+    if new == item.name() {
         return Ok(Renamed::default());
     }
     if new.is_empty() {
@@ -188,16 +259,19 @@ pub fn rename(
         );
         return refuse(headline);
     }
-    let kind = word(local.kind);
-    if is_defined(snapshot, &Local::new(&local.scope, local.kind, new)) {
-        return refuse(format!("Duplicate {kind} {new}"));
+    let kind = item.word();
+    let mut rivals = item.rivals(new).into_iter();
+    if let Some(rival) = rivals.find(|rival| is_defined(snapshot, rival)) {
+        return refuse(format!("Duplicate {} {new}", rival.word()));
     }
 
-    let name = &local.name;
+    let name = item.name();
     // A file with a syntax error can hide a use of the name.
-    let mut files: BTreeSet<String> = [local.scope.clone()].into();
-    for scope in snapshot.scopes_of(&local.scope) {
-        files.extend(scope.own_files().into_iter().cloned());
+    let mut files: BTreeSet<String> = [item.scope().to_owned()].into();
+    if item.shared().is_some() {
+        for scope in snapshot.scopes_of(item.scope()) {
+            files.extend(scope.own_files().into_iter().cloned());
+        }
     }
     for file in &files {
         if let Ok(document) = snapshot.document(file) {
@@ -207,16 +281,17 @@ pub fn rename(
                     "Cannot rename {kind} {name}, syntax error in {shown}"
                 ));
             }
-            if let Some(reason) = uncertain_use(snapshot, &document, &local) {
+            let shared = item.shared();
+            if let Some(reason) = shared.and_then(|local| uncertain_use(snapshot, &document, local))
+            {
                 return refuse(format!("Cannot rename {kind} {name}, {reason} in {shown}"));
             }
         }
     }
 
     let mut edits: BTreeMap<String, Vec<TextEdit>> = BTreeMap::new();
-    let files = related_files(snapshot, &local.scope);
-    let symbol = Symbol::Local(local.clone());
-    for place in places(snapshot, &files, &symbol, |role| role != Role::Value) {
+    let files = related_files(snapshot, item.scope());
+    for place in places(snapshot, &files, &item.symbol(), |role| role != Role::Value) {
         edits.entry(place.path.clone()).or_default().push(TextEdit {
             span: place.range(),
             text: new.to_owned(),
@@ -253,7 +328,7 @@ pub fn rename(
     for path in &projects {
         let before = snapshot.analysis(path);
         let after = renamed.analysis(path);
-        if local.kind == LocalKind::Block
+        if matches!(&item, Item::Local(local) if local.kind == LocalKind::Block)
             && let (Some(before), Some(after)) = (before.computed(), after.computed())
         {
             warnings.extend(reordered(path::name(path), before, after));

@@ -285,10 +285,10 @@ pub fn symbols(document: &Document, items: Vec<Item>) -> Vec<lsp::DocumentSymbol
 fn symbol(positions: &mut Positions<'_>, item: Item) -> lsp::DocumentSymbol {
     let kind = match item.kind.as_str() {
         "module" | "begin" | "family" | "chip" => lsp::SymbolKind::MODULE,
-        "block" | "mod" => lsp::SymbolKind::OBJECT,
+        "block" | "label" | "mod" => lsp::SymbolKind::OBJECT,
         "param" | "var" | "value" | "arg" => lsp::SymbolKind::VARIABLE,
         "schedule" | "sch" => lsp::SymbolKind::EVENT,
-        "inport" | "outport" | "input" | "output" => lsp::SymbolKind::FIELD,
+        "inport" | "outport" | "input" | "output" | "tag" => lsp::SymbolKind::FIELD,
         "peripheral" | "per" => lsp::SymbolKind::INTERFACE,
         "graph" | "library" | "inc" | "top" | "hardware" | "variables" => lsp::SymbolKind::FILE,
         _ => lsp::SymbolKind::PROPERTY,
@@ -339,7 +339,25 @@ pub fn workspace_edit(
 mod tests {
     use tower_lsp::lsp_types as lsp;
 
-    use super::{changed, to_path, to_uri};
+    use super::{changed, symbols, to_path, to_uri};
+    use crate::language::document::Document;
+    use crate::language::outline::outline;
+
+    #[test]
+    fn labels_have_the_kinds_of_blocks_and_ports() {
+        let text = "nodeflight-graph version=1\nlabel l from=\"a.out\" { at 0 0; tag t { at 0 0; }; }\nblock a module=m { at 0 0; }\n";
+        let document = Document::new("/w/g.nfgraph", text.into());
+        let found = symbols(&document, outline(&document));
+        let [label, block] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(label.kind, block.kind);
+        let tags = label.children.as_ref().expect("label has a tag");
+        assert_eq!(
+            (tags[0].name.as_str(), tags[0].kind),
+            ("t", lsp::SymbolKind::FIELD)
+        );
+    }
 
     #[test]
     fn changes_count_utf16_units() {

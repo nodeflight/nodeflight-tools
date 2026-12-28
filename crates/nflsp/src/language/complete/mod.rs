@@ -53,7 +53,7 @@ pub enum CompletionKind {
     /// Word of a fixed set.
     Word,
     Module,
-    /// Block, param, schedule, port, tag or parameter.
+    /// Block, param, schedule, port, tag of a peripheral or a label, or parameter.
     Name,
     /// Output of a block.
     Output,

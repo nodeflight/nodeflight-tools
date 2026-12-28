@@ -17,7 +17,7 @@
 //! Documentation of the name at a position.
 
 use nf_core::Span;
-use nf_core::catalog::{Direction, Quantity, RateSource, Units};
+use nf_core::catalog::{Direction, LinkType, Quantity, RateSource, Units, ValueType};
 use nf_core::format::Format;
 use nf_core::model::{Orientation, Side};
 use nf_core::netlist::Keyword;
@@ -25,9 +25,10 @@ use nf_kdl::Node;
 
 use super::describe::{self, section};
 use super::document::Document;
+use super::label::{Labels, Source, doc};
 use super::project::{first_text, text_of};
 use super::snapshot::Snapshot;
-use super::symbol::{self, BlockType, Local, LocalKind, Symbol, block_types};
+use super::symbol::{self, BlockType, Local, LocalKind, Symbol, Tag, block_types};
 use super::uses::{Uses, Values};
 
 /// Text for a name.
@@ -228,6 +229,7 @@ pub fn describe(snapshot: &Snapshot, path: &str, symbol: &Symbol) -> Option<Stri
                 project_name(snapshot, path, local)
             }
         }
+        Symbol::Tag(tag) => tag_name(snapshot, tag),
     }
 }
 
@@ -246,11 +248,58 @@ impl FileOf {
     }
 }
 
-/// Returns the text of the `doc` node of a node.
-fn doc(node: &Node) -> String {
-    let mut children = node.children().iter();
-    let doc = children.find(|child| child.name().value.as_str() == "doc");
-    doc.and_then(first_text).unwrap_or_default()
+/// Describes a tag as its label, whose source it stands for.
+fn tag_name(snapshot: &Snapshot, tag: &Tag) -> Option<String> {
+    let document = snapshot.document(&tag.scope).ok()?;
+    let labels = Labels::of(&document);
+    let name = format!("{}.{}", tag.label, tag.name);
+    let label = labels.of_reference(&name)?;
+    let mut facts = vec![format!("of label `{}`", tag.label)];
+    let mut lists = String::new();
+    add_source(
+        snapshot,
+        &document,
+        label.source.as_deref(),
+        &mut facts,
+        &mut lists,
+    );
+    Some(section("tag", &name, &facts.join(", "), &label.doc) + &lists)
+}
+
+/// Adds the source of a label with its type and its quantity.
+fn add_source(
+    snapshot: &Snapshot,
+    document: &Document,
+    reference: Option<&str>,
+    facts: &mut Vec<String>,
+    lists: &mut String,
+) {
+    let Some(reference) = reference else {
+        facts.push("without source".to_owned());
+        return;
+    };
+    facts.push(format!("from `{reference}`"));
+    let source = Source::of(snapshot, document, reference);
+    let link_type = source.link_type();
+    facts.extend(link_type.map(|link_type| link_type.to_string()));
+    if matches!(
+        link_type,
+        Some(LinkType::Arming | LinkType::Value(ValueType::Bool))
+    ) {
+        return;
+    }
+    let catalog = snapshot.catalog_of(document.path());
+    let units = catalog
+        .as_ref()
+        .and_then(|catalog| catalog.known()?.units());
+    let uses = Uses::of(snapshot, document.path());
+    let mut values = uses.values(|of| Some(describe::quantity(source.quantity(of)?, units)));
+    if values == Values::None
+        && let Some(quantity) = source.declared()
+    {
+        values = Values::Common(describe::quantity(quantity, units));
+    }
+    add_values("Quantity", values, facts, lists);
 }
 
 /// Describes a name of a graph or a hardware file.
@@ -258,6 +307,7 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
     let document = snapshot.document(&local.scope).ok()?;
     let word = match local.kind {
         LocalKind::Block => "block",
+        LocalKind::Label => "label",
         LocalKind::Param => "param",
         LocalKind::Schedule => "schedule",
         LocalKind::Inport => "inport",
@@ -336,6 +386,10 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
         LocalKind::Outport => {
             facts.extend(text_of(node, "from").map(|from| format!("from `{from}`")));
         }
+        LocalKind::Label => {
+            let from = text_of(node, "from");
+            add_source(snapshot, &document, from.as_deref(), &mut facts, &mut lists);
+        }
         LocalKind::Block => {
             for key in ["module", "graph"] {
                 facts.extend(text_of(node, key).map(|name| format!("{key} `{name}`")));
@@ -393,7 +447,9 @@ fn netlist_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
         LocalKind::Param => Keyword::Var,
         LocalKind::Schedule => Keyword::Sch,
         LocalKind::Peripheral => Keyword::Per,
-        LocalKind::Stage | LocalKind::Inport | LocalKind::Outport => return None,
+        LocalKind::Stage | LocalKind::Label | LocalKind::Inport | LocalKind::Outport => {
+            return None;
+        }
     };
     let lines = snapshot.statements(&load.files(), |_, statement| {
         let words: Vec<String> = statement.words().map(|word| word.value.clone()).collect();

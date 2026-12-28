@@ -22,7 +22,8 @@ use nf_core::netlist::Keyword;
 
 use super::describe;
 use super::document::Document;
-use super::project::first_text;
+use super::label::Source;
+use super::project::{first_text, text_of};
 use super::snapshot::Snapshot;
 use super::uses::Uses;
 
@@ -47,7 +48,7 @@ pub enum Side {
 ///
 /// - in a netlist, the names of the arguments of `mod` and of the slots of
 ///   `per`
-/// - in a graph, the quantity of each input that the wires determine, and the
+/// - in a graph, the quantity of each input and label that the wires determine, and the
 ///   place of each block in the execution order, where all projects and
 ///   instances that use the graph agree
 pub fn hints(snapshot: &Snapshot, path: &str, range: Span) -> Vec<Hint> {
@@ -110,6 +111,21 @@ fn graph(snapshot: &Snapshot, document: &Document) -> Vec<Hint> {
     let units = catalog
         .as_ref()
         .and_then(|catalog| catalog.known()?.units());
+    let labels = document.nodes().iter();
+    for node in labels.filter(|node| node.name().value.as_str() == "label") {
+        let (Some(reference), Some(from)) = (text_of(node, "from"), node.prop("from")) else {
+            continue;
+        };
+        let source = Source::of(snapshot, document, &reference);
+        let quantity = uses.common(|of| source.quantity(of));
+        if let (Some(quantity), Some(span)) = (quantity, from.span) {
+            hints.push(Hint {
+                offset: span.end,
+                label: describe::quantity(quantity, units),
+                side: Side::After,
+            });
+        }
+    }
     let blocks = document.nodes().iter();
     for node in blocks.filter(|node| node.name().value.as_str() == "block") {
         let Some(block) = first_text(node) else {
