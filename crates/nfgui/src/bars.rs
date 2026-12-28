@@ -61,7 +61,7 @@ pub fn top(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mu
         name(&menu, MENU);
         egui::Popup::menu(&menu).show(|ui| self::menu(ui, situation, recent, requests));
         for group in [
-            &[Action::Open, Action::Save][..],
+            &[Action::Open, Action::Save, Action::Build][..],
             &[Action::Undo, Action::Redo],
             &[Action::Up, Action::Fit],
         ] {

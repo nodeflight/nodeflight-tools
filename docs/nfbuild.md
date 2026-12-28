@@ -46,6 +46,9 @@ program removes the files that it wrote, and the directory if it created it. The
 manifest is the last file: a directory without it, such as after a loss of
 power, holds no complete output.
 
+[`nfgui`](nfgui.md#build) writes the same files. It replaces the output of an earlier build
+after a question.
+
 Before writing, the compiler checks the netlists together with the `/int` files
 of the catalog, as the loader of the firmware does. A finding is an
 `[internal error]`, and nothing is written.

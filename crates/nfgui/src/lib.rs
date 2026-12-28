@@ -27,6 +27,7 @@
 mod analyst;
 mod app;
 mod bars;
+mod build;
 mod catalog;
 mod channel;
 mod claim;

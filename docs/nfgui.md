@@ -146,6 +146,7 @@ one, the panel shows the list.
 | - | - |
 | Open project | `Ctrl+O` |
 | Save | `Ctrl+S` |
+| [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Graph above | `Alt+Up` |
 | Fit graph | `Home` |
@@ -651,7 +652,7 @@ all instances have, `several values` when they differ, and the default without a
 | - | - |
 | `Enter`, `Tab`, a press elsewhere | Applies the text as one step of the undo history. `Enter` starts a line in a description and in a note |
 | Another selection, another graph, a closed panel | Applies the text to the item that it was typed for |
-| Save, another project, a closed window | Applies the text first. A refused text stops the action |
+| Save, build, another project, a closed window | Applies the text first. A refused text stops the action |
 | `Escape` | Drops the text |
 
 An entry belongs to the files as they were at its first change, a list to those at its
@@ -687,6 +688,55 @@ A project file with a text error does not load. The window then shows the last
 state without the error, read-only, and the error in the panel [Problems](#problems).
 Editing goes on after a reload of the repaired file.
 
+## Build
+
+`Build` writes the netlists and the manifest of the project into a directory, with the
+compiler of [`nfbuild`](nfbuild.md) and the same bytes. It is dimmed while the project has
+errors and while another build runs. The window stays usable during a build.
+
+A build takes the saved files:
+
+- With unsaved changes, a dialog offers `Save and build` and `Cancel`.
+- When others have changed files on disk, the question of [Files](#files) comes first, and
+  nothing is built.
+- A file that changes after the start of the build, and before the compiler has read it, stops
+  the build. So does a file of a library or of the catalog that differs from
+  the one that the window has read, also after `Keep mine`.
+
+A dialog shows the directory, and `Other directory...` chooses another one. The first
+proposal is the directory of the last build of the project. Without one it is `build` beside
+the project file, or `build-<name>` when the directory has several project files.
+
+| Content of the directory | Offer |
+| - | - |
+| None, or the directory is missing and its parent exists | `Build here` |
+| Output of an earlier build and nothing else | `Replace`, after a list of the files that go |
+| Anything else | None. The dialog gives the reason, and the directory stays as it is |
+
+An earlier output is a manifest, the netlists that it lists, and what an interrupted
+replacement of them has left. Any other file, also a netlist that the manifest does not list,
+makes the directory one that no build touches. The editor reads the directory again at the
+press and asks again when it has changed.
+
+The new files are complete under names with the suffix `.new` before the first old one goes.
+The manifest gets its name last, so a directory whose files are of two builds has no
+`main.nfman`. After an interruption, the next build into the directory replaces what is left.
+
+At the end, a message has the directory, the number of files with the manifest, and the
+config digest in the form of [`nfutil digest`](nfutil.md#digest). `Copy digest` puts it on
+the clipboard. The message says when the project has changed since the build began, and stays
+until it is dismissed or another build ends.
+
+| Error | Condition |
+| - | - |
+| `[build error]: Cannot build, files changed on disk` | Others have changed files, and the user has not answered |
+| `[build error]: Cannot build <project>, <n> errors` | The saved files have errors. The first one follows, and the panel Problems opens |
+| `[build error]: Cannot build <project>, changed file on disk <file>` | The file is not the one that the window has read |
+| `[output error]: Changed files in <directory>, not replaced` | The earlier output has changed since the question |
+| `[output error]`, `[io error]` | The directory or a file cannot be written, see [nfbuild](nfbuild.md#diagnostics) |
+
+A build does not send anything to a device.
+
 ## Recovery
 
 A few seconds after a change, the editor writes the unsaved texts to a recovery
@@ -694,8 +744,8 @@ file, which a save and a discard remove. After a crash, the editor offers the
 texts when the project opens again, and names the files that others have changed
 since. `Restore` is one step of the undo history and writes no project file.
 
-The recovery files, the recent projects, the view of the catalog and the settings of the
-window are in the state directory of the user:
+The recovery files, the recent projects, the directory of the last build of each project,
+the view of the catalog and the settings of the window are in the state directory of the user:
 
 | System | Directory |
 | - | - |

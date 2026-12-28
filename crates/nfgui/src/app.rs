@@ -31,23 +31,26 @@ use nf_app::{
     BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
 };
 use nf_core::Shown;
+use nf_core::diagnostic::Severity;
+use nf_core::output::BuildDirectory;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
+use crate::build::{self, Build, BuildAnswer, BuildError, BuildQuestion, Subject};
 use crate::catalog::CatalogPanel;
 use crate::channel::{Answer, Visit};
 use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
-    self, AdditionAnswer, AdditionQuestion, ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion,
-    NameAnswer, NameField, RemovalAnswer, RemovalQuestion, UnsavedAnswer,
+    self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ConflictAnswer, LeftAnswer,
+    LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer, RemovalQuestion, UnsavedAnswer,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
 use crate::jump::Parts;
-use crate::kept::{Kept, LeftTexts};
+use crate::kept::{Kept, LeftTexts, ProjectKey};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
@@ -79,8 +82,10 @@ pub struct App {
     tabs_version: Option<Version>,
     dock: Dock,
     toasts: Toasts,
-    /// Dialog of the system for a project file.
-    choice: Option<FileChoice>,
+    /// Dialog of the system, one at a time.
+    choice: Option<Choice>,
+    /// Build that runs, which can be for a project that is no longer open.
+    build: Option<Build>,
     /// Project that another editor has open.
     asking: Option<Asking>,
     /// Requests of other editors come from every lease of this one.
@@ -94,6 +99,22 @@ pub struct App {
     /// The user has decided about unsaved changes, and the window closes.
     is_closing: bool,
     title: String,
+}
+
+/// Dialog of the system.
+struct Choice {
+    purpose: Purpose,
+    answer: FileChoice,
+}
+
+/// What a dialog of the system is for.
+enum Purpose {
+    Project,
+    /// Another directory than `last` for the build of a project.
+    Build {
+        project: ProjectKey,
+        last: PathBuf,
+    },
 }
 
 /// Project that this editor may open.
@@ -113,6 +134,10 @@ struct Asking {
 enum Dialog {
     /// Unsaved changes are in the way.
     Unsaved(Next),
+    /// Unsaved changes are in the way of a build, into this directory if it is chosen.
+    SaveToBuild(Option<PathBuf>),
+    /// A build waits for its directory.
+    Build(BuildQuestion),
     /// An earlier run has left unsaved texts.
     Left {
         texts: Recovery,
@@ -270,6 +295,7 @@ impl App {
             dock: Dock::default(),
             toasts: Toasts::default(),
             choice: None,
+            build: None,
             asking: None,
             inbox,
             visits,
@@ -625,6 +651,9 @@ impl App {
         match next {
             Next::Open(opening) => self.open(opening),
             Next::Close => {
+                if let Some(build) = self.build.take() {
+                    build.finish();
+                }
                 self.end_document();
                 self.is_closing = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -661,14 +690,104 @@ impl App {
             document.compare_with_disk();
         }
         self.had_focus = has_focus;
-        if let Some(choice) = &mut self.choice {
-            let waker = Waker::from(Arc::new(FrameWaker(self.wake.clone())));
-            let answer = choice.as_mut().poll(&mut TaskContext::from_waker(&waker));
-            if let Poll::Ready(path) = answer {
-                self.choice = None;
-                if let Some(path) = path {
-                    self.choose(ctx, Start::of(path), now);
+        self.poll_build();
+        self.poll_choice(ctx, now);
+    }
+
+    /// Takes the answer of a dialog of the system.
+    fn poll_choice(&mut self, ctx: &Context, now: f64) {
+        // The question about a build waits for its turn.
+        let is_for_build = |choice: &mut Choice| matches!(choice.purpose, Purpose::Build { .. });
+        if self.choice.as_mut().is_some_and(is_for_build) && self.has_dialog() {
+            return;
+        }
+        let Some(mut choice) = self.choice.take() else {
+            return;
+        };
+        let waker = Waker::from(Arc::new(FrameWaker(self.wake.clone())));
+        let mut context = TaskContext::from_waker(&waker);
+        let Poll::Ready(path) = choice.answer.as_mut().poll(&mut context) else {
+            self.choice = Some(choice);
+            return;
+        };
+        match (choice.purpose, path) {
+            (Purpose::Project, None) => {}
+            (Purpose::Project, Some(path)) => self.choose(ctx, Start::of(path), now),
+            (Purpose::Build { project, last }, path) => {
+                let document = self.document.as_ref();
+                if document.is_some_and(|document| *document.key() == project) {
+                    self.ask_directory(Some(path.unwrap_or(last)));
                 }
+            }
+        }
+    }
+
+    /// Compares the files on the disk with those of the window. Returns whether a build of
+    /// them is one of the state that the user sees, and leads the user to the obstacle
+    /// otherwise.
+    fn is_saved(&mut self, directory: Option<&PathBuf>) -> bool {
+        let Some(document) = &mut self.document else {
+            return false;
+        };
+        document.compare_with_disk();
+        if document.question().is_some() {
+            document.ask_again();
+            let error = "[build error]: Cannot build, files changed on disk";
+            self.toasts.error(error);
+            return false;
+        }
+        if !document.unsaved().is_empty() {
+            self.dialog = Some(Dialog::SaveToBuild(directory.cloned()));
+            return false;
+        }
+        true
+    }
+
+    /// Asks where the output of a build goes. Without `directory`, the one of the last
+    /// build is offered.
+    fn ask_directory(&mut self, directory: Option<PathBuf>) {
+        if self.dialog.is_some() || !self.is_saved(directory.as_ref()) {
+            return;
+        }
+        let Some(document) = &self.document else {
+            return;
+        };
+        let directory = directory.or_else(|| self.kept.build_directory(document.key()));
+        let directory = directory.unwrap_or_else(|| build::default_directory(document.path()));
+        let question = BuildQuestion::new(document.name(), directory);
+        self.dialog = Some(Dialog::Build(question));
+    }
+
+    /// Tells how a build has ended.
+    fn poll_build(&mut self) {
+        let Some(result) = self.build.as_ref().and_then(Build::poll) else {
+            return;
+        };
+        let Some(build) = self.build.take() else {
+            return;
+        };
+        let document = self.document.as_ref();
+        let document = document.filter(|document| *document.key() == build.key);
+        match result {
+            Ok(built) => {
+                let kept = &self.kept;
+                if let Err(error) = kept.write_build_directory(&build.key, &build.directory) {
+                    self.toasts.error(error);
+                }
+                let files = bars::counted(built.files, "file");
+                let (name, directory) = (&build.name, build.directory.display());
+                let mut text = format!("Built {name}: {files} in {directory}");
+                let shown = document.map(|document| document.shown().map(Snapshot::version));
+                if shown.is_some_and(|version| version != Some(build.version)) {
+                    text += "\nThe project has changed since the build began";
+                }
+                self.toasts.digest(&text, built.digest);
+            }
+            Err(error) => {
+                if document.is_some() && matches!(error, BuildError::Project(_)) {
+                    self.dock.open(PanelKind::Problems);
+                }
+                self.toasts.error(error.text(&build.name));
             }
         }
     }
@@ -709,6 +828,11 @@ impl App {
     fn situation(&mut self) -> Situation {
         let graph = self.active_graph();
         let document = self.document.as_ref();
+        let has_errors = document.is_some_and(|document| {
+            let problems = document.problems();
+            let mut severities = problems.list.iter().map(|found| found.diagnostic.severity);
+            problems.is_current && severities.any(|severity| severity == Severity::Error)
+        });
         let owned = |(step, label): (_, &str)| (step, label.to_owned());
         let kinds = PanelKind::ALL.into_iter();
         let tab = self.tabs.active();
@@ -721,6 +845,11 @@ impl App {
             // A save takes the text of a field along.
             has_unsaved: self.inspector.is_typing()
                 || document.is_some_and(|document| !document.unsaved().is_empty()),
+            build_barrier: if self.build.is_some() {
+                Some("Build is running")
+            } else {
+                has_errors.then_some("The project has errors")
+            },
             undo: document.and_then(Document::undo_step).map(owned),
             redo: document.and_then(Document::redo_step).map(owned),
             tab: tab.map(|tab| (tab.id(), tab.instances().len())),
@@ -735,13 +864,17 @@ impl App {
                 // One dialog of the system at a time.
                 if self.choice.is_none() {
                     let directory = bars::start_directory(self.document.as_ref(), &self.recent);
-                    self.choice = Some(self.host.choose_project(directory.as_deref()));
+                    self.choice = Some(Choice {
+                        purpose: Purpose::Project,
+                        answer: self.host.choose_project(directory.as_deref()),
+                    });
                 }
             }
             Request::OpenProject(path) => self.choose(ctx, Start::of(path), now),
             Request::Save => {
                 self.save(now);
             }
+            Request::Build => self.ask_directory(None),
             Request::View(command) => {
                 if let Err(error) = self.view(command) {
                     self.toasts.error(error);
@@ -1197,6 +1330,8 @@ impl App {
     fn show_dialog(&mut self, ctx: &Context, now: f64) {
         match self.dialog.take() {
             Some(Dialog::Unsaved(next)) => self.ask_unsaved(ctx, next, now),
+            Some(Dialog::SaveToBuild(directory)) => self.ask_save_to_build(ctx, directory, now),
+            Some(Dialog::Build(question)) => self.ask_build(ctx, question),
             Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
             Some(Dialog::Name { subject, name }) => self.ask_name(ctx, subject, name, now),
             Some(Dialog::Remove(question)) => self.ask_removal(ctx, question, now),
@@ -1220,6 +1355,72 @@ impl App {
                 }
             }
         }
+    }
+
+    fn ask_save_to_build(&mut self, ctx: &Context, directory: Option<PathBuf>, now: f64) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        match dialogs::save_to_build(ctx, &document.name(), &document.unsaved()) {
+            None => self.dialog = Some(Dialog::SaveToBuild(directory)),
+            Some(BuildSaveAnswer::Cancel) => {}
+            Some(BuildSaveAnswer::Save) => {
+                if self.save(now) {
+                    self.ask_directory(directory);
+                }
+            }
+        }
+    }
+
+    fn ask_build(&mut self, ctx: &Context, mut question: BuildQuestion) {
+        match question.ask(ctx) {
+            None => {}
+            Some(BuildAnswer::Cancel) => return,
+            Some(BuildAnswer::Choose) => {
+                if let (None, Some(document)) = (&self.choice, &self.document) {
+                    // The dialog cannot start in a directory that a build has yet to make.
+                    let mut existing = question.path.ancestors();
+                    let start = existing.find(|path| path.is_dir());
+                    self.choice = Some(Choice {
+                        answer: self.host.choose_directory(start),
+                        purpose: Purpose::Build {
+                            project: document.key().clone(),
+                            last: question.path,
+                        },
+                    });
+                    return;
+                }
+            }
+            Some(BuildAnswer::Build) => {
+                if !self.is_saved(Some(&question.path)) {
+                    return;
+                }
+                // The user agrees to what the question shows, which can be old by now.
+                if question.refresh() {
+                    if let Ok(directory) = question.directory {
+                        self.start_build(directory);
+                    }
+                    return;
+                }
+            }
+        }
+        self.dialog = Some(Dialog::Build(question));
+    }
+
+    fn start_build(&mut self, directory: BuildDirectory) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let Some(shown) = document.shown() else {
+            return;
+        };
+        let subject = Subject {
+            key: document.key().clone(),
+            path: document.path().to_owned(),
+            name: document.name(),
+            shown: shown.clone(),
+        };
+        self.build = Some(Build::start(subject, directory, self.wake.clone()));
     }
 
     fn ask_left(&mut self, ctx: &Context, texts: Recovery, changed: Vec<String>, now: f64) {
@@ -1432,6 +1633,7 @@ impl eframe::App for App {
             let needs_text = matches!(
                 request,
                 Request::Save
+                    | Request::Build
                     | Request::OpenProject(_)
                     | Request::ChooseProject
                     | Request::Act { .. }

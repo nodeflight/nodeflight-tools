@@ -72,7 +72,7 @@ pub struct Place {
 struct TestHost {
     state: PathBuf,
     watcher: ManualWatcher,
-    /// Answer of the dialog for a project file.
+    /// Answer of a dialog of the system.
     choice: Rc<RefCell<Option<PathBuf>>>,
 }
 
@@ -88,6 +88,10 @@ impl Host for TestHost {
     fn choose_project(&self, _directory: Option<&Path>) -> FileChoice {
         let choice = self.choice.borrow_mut().take();
         Box::pin(async { choice })
+    }
+
+    fn choose_directory(&self, directory: Option<&Path>) -> FileChoice {
+        self.choose_project(directory)
     }
 
     fn state_directory(&self) -> Option<PathBuf> {

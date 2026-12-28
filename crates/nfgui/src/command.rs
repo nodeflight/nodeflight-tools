@@ -80,6 +80,8 @@ pub enum Request {
     ChooseProject,
     OpenProject(PathBuf),
     Save,
+    /// Asks for the directory of a build.
+    Build,
     Undo(StepId),
     Redo(StepId),
     /// Edit of the graph at a project path. When it does not apply, the reason
@@ -145,6 +147,7 @@ pub enum Request {
 pub enum Action {
     Open,
     Save,
+    Build,
     Undo,
     Redo,
     /// The keys belong to the graph under the pointer, and to a text field with the
@@ -183,6 +186,8 @@ pub struct ActiveGraph {
 pub struct Situation {
     pub project: ProjectState,
     pub has_unsaved: bool,
+    /// Reason why the project cannot be built.
+    pub build_barrier: Option<&'static str>,
     /// Steps with their labels.
     pub undo: Option<(StepId, String)>,
     pub redo: Option<(StepId, String)>,
@@ -194,9 +199,10 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Open,
         Self::Save,
+        Self::Build,
         Self::Undo,
         Self::Redo,
         Self::Act(Act::Cut),
@@ -228,6 +234,7 @@ impl Action {
         match self {
             Self::Open => "Open project",
             Self::Save => "Save",
+            Self::Build => "Build",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Act(act) => act.label(),
@@ -248,6 +255,7 @@ impl Action {
         match self {
             Self::Open => icon::FOLDER_OPEN,
             Self::Save => icon::FLOPPY_DISK,
+            Self::Build => icon::HAMMER,
             Self::Undo => icon::ARROW_COUNTER_CLOCKWISE,
             Self::Redo => icon::ARROW_CLOCKWISE,
             Self::Act(Act::Copy) => icon::COPY,
@@ -298,7 +306,7 @@ impl Action {
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
-            Self::NewGraph | Self::Panel(_) => Vec::new(),
+            Self::Build | Self::NewGraph | Self::Panel(_) => Vec::new(),
         }
     }
 
@@ -318,6 +326,10 @@ impl Action {
             Self::Open => Request::ChooseProject,
             Self::Save if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::Save => Request::Save,
+            Self::Build => match situation.build_barrier {
+                Some(reason) => return Err(reason),
+                None => Request::Build,
+            },
             Self::Undo => match &situation.undo {
                 Some((step, _)) => Request::Undo(*step),
                 None => return Err("No step to undo"),

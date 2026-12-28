@@ -21,6 +21,7 @@ use std::time::Duration;
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
 use nf_app::{LeftWire, LostStage, SlotChange, UnsetValue};
+use nf_core::digest::Digest;
 use nf_core::model::HierarchicalName;
 use nf_diagram::{Copied, Edit, Pasted};
 
@@ -34,6 +35,8 @@ const WIDTH: f32 = 420.0;
 
 /// Accessible name of the button that takes a message away.
 pub const DISMISS: &str = "Dismiss";
+/// Button that puts the digest of a message on the clipboard.
+const COPY: &str = "Copy digest";
 
 #[derive(Debug, Clone, PartialEq)]
 struct Toast {
@@ -48,6 +51,8 @@ enum End {
     At(f64),
     /// An error, or a value that is lost, stays until the user has read it.
     Dismissed,
+    /// A result with a digest stays, so that the user can copy it.
+    Digest(Digest),
 }
 
 /// Messages of the window, the oldest first.
@@ -58,6 +63,16 @@ impl Toasts {
     /// Shows a result for a few seconds.
     pub fn result(&mut self, text: impl Into<String>, now: f64) {
         self.push(text.into(), End::At(now + LIFETIME));
+    }
+
+    /// Shows a result with a digest, which has a line of its own, in place of an earlier
+    /// one.
+    pub fn digest(&mut self, text: &str, digest: Digest) {
+        self.0.retain(|toast| !matches!(toast.end, End::Digest(_)));
+        self.push(
+            format!("{text}\nConfig digest {digest}"),
+            End::Digest(digest),
+        );
     }
 
     /// Shows an error, with its code.
@@ -139,7 +154,7 @@ impl Toasts {
     fn expire(&mut self, now: f64) -> Option<f64> {
         let left = |toast: &Toast| match toast.end {
             End::At(time) => Some(time - now),
-            End::Dismissed => None,
+            End::Dismissed | End::Digest(_) => None,
         };
         self.0
             .retain(|toast| left(toast).is_none_or(|left| left > 0.0));
@@ -275,12 +290,19 @@ fn show(ui: &mut Ui, toast: &Toast) -> bool {
         ui.set_max_width(WIDTH);
         ui.horizontal(|ui| {
             match toast.end {
-                End::At(_) => ui.label(icon::CHECK),
+                End::At(_) | End::Digest(_) => ui.label(icon::CHECK),
                 End::Dismissed => ui.label(RichText::new(icon::WARNING_CIRCLE).color(colour)),
             };
             let button = ui.small_button(icon::X).on_hover_text(DISMISS);
             crate::bars::name(&button, DISMISS);
-            ui.add(eframe::egui::Label::new(&toast.text).wrap());
+            ui.vertical(|ui| {
+                ui.add(eframe::egui::Label::new(&toast.text).wrap());
+                if let End::Digest(digest) = toast.end
+                    && ui.button(COPY).clicked()
+                {
+                    ui.ctx().copy_text(digest.to_string());
+                }
+            });
             button.clicked()
         })
     });

@@ -30,11 +30,13 @@ use crate::catalog::CatalogView;
 const RECENT: &str = "recent.json";
 /// File with the choices of the user for the window.
 const SETTINGS: &str = "settings.json";
-/// Directory with the files per project: the unsaved texts and what keeps a second
-/// editor away.
+/// Directory with the files per project: the unsaved texts, the directory of the last
+/// build and what keeps a second editor away.
 const RECOVERY: &str = "recovery";
 /// Suffix of the file with the unsaved texts of a project.
 const TEXTS: &str = "json";
+/// Suffix of the file with the directory of the last build of a project.
+const BUILD: &str = "build";
 /// Recent projects that the program remembers.
 const MAX_RECENT: usize = 10;
 
@@ -99,6 +101,13 @@ struct SettingsFile {
 }
 
 #[derive(Serialize, Deserialize)]
+struct BuildFile {
+    /// For a person who looks at the file.
+    project: String,
+    directory: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
 struct RecoveryFile {
     /// For a person who looks at the file.
     project: String,
@@ -145,6 +154,29 @@ impl Kept {
 
     pub fn write_catalog_view(&self, catalog: CatalogView) -> Result<(), KeepError> {
         self.write(SETTINGS, &json(&SettingsFile { catalog }))
+    }
+
+    /// Returns the directory of the last build of a project.
+    pub fn build_directory(&self, project: &ProjectKey) -> Option<PathBuf> {
+        let path = self.0.as_ref()?.join(project.file(BUILD));
+        let file: BuildFile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        Some(file.directory)
+    }
+
+    /// Remembers the directory of a build. A path that is no Unicode text is not kept.
+    pub fn write_build_directory(
+        &self,
+        project: &ProjectKey,
+        directory: &Path,
+    ) -> Result<(), KeepError> {
+        if directory.to_str().is_none() {
+            return Ok(());
+        }
+        let file = BuildFile {
+            project: project.path().display().to_string(),
+            directory: directory.to_owned(),
+        };
+        self.write(&project.file(BUILD), &json(&file))
     }
 
     /// Writes the unsaved texts of a project in place of the last ones.
@@ -306,6 +338,24 @@ mod tests {
         kept.remove_texts(a).expect("file can go");
         kept.remove_texts(a).expect("missing file is no error");
         assert_eq!(kept.left_texts(a), LeftTexts::None);
+    }
+
+    #[test]
+    fn the_directory_of_a_build_belongs_to_its_project() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().to_owned()));
+        let key = |path| ProjectKey::of(Path::new(path));
+        let (a, b) = (&key("/none/a.nfproj"), &key("/none/b.nfproj"));
+        for target in ["/none/build", "/none/other"] {
+            kept.write_build_directory(a, Path::new(target))
+                .expect("directory is writable");
+            assert_eq!(kept.build_directory(a), Some(PathBuf::from(target)));
+        }
+        assert_eq!(kept.build_directory(b), None);
+        assert_eq!(kept.left_texts(a), LeftTexts::None);
+        fs::write(directory.path().join(a.file(BUILD)), "{").expect("file is writable");
+        assert_eq!(kept.build_directory(a), None);
+        assert_eq!(Kept::new(None).build_directory(a), None);
     }
 
     #[test]

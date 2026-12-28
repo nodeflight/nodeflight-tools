@@ -35,6 +35,13 @@ pub enum UnsavedAnswer {
     Cancel,
 }
 
+/// Answer to the question about unsaved changes before a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildSaveAnswer {
+    Save,
+    Cancel,
+}
+
 /// Answer to the question about files that others have changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictAnswer {
@@ -139,6 +146,27 @@ pub fn unsaved(ctx: &Context, project: &str, unsaved: &[String]) -> Option<Unsav
             ("Cancel", "Continue to edit", UnsavedAnswer::Cancel),
         ],
         Some(UnsavedAnswer::Cancel),
+    )
+}
+
+/// Asks whether the project is saved before a build.
+pub fn save_to_build(ctx: &Context, project: &str, unsaved: &[String]) -> Option<BuildSaveAnswer> {
+    ask(
+        ctx,
+        &format!("Save changes of {project} to build?"),
+        |ui| {
+            ui.label("A build uses the saved files. These have unsaved changes:");
+            files(ui, unsaved);
+        },
+        &[
+            (
+                "Save and build",
+                "Write the files first",
+                BuildSaveAnswer::Save,
+            ),
+            ("Cancel", "Escape", BuildSaveAnswer::Cancel),
+        ],
+        Some(BuildSaveAnswer::Cancel),
     )
 }
 
