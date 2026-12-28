@@ -294,6 +294,8 @@ documentation and layout.
   `x*time/time` and `x`.
 - A default that is written out equals one that is left out: `pin_none`, the
   third number of a required version, the level `off` without an `ai` node.
+- A wire through a [label](formats/nfgraph.md#labels) counts as the direct wire from the
+  source of the label. The labels themselves give no line, not even with `--layout`.
 - The layout is `at`, `size`, `orient`, `side`, `via`, `show` and
   `note`. One line reports it: `layout: also changed`, or `layout: only layout changed` when
   nothing else differs. `--layout` lists the changes in its place:

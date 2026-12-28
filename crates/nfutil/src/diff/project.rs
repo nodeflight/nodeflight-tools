@@ -131,7 +131,10 @@ fn graph(
     layout: Layout,
 ) -> Result<Option<Report>, Vec<Diagnostic>> {
     let files = read_both(sides, paths, Graph::parse)?;
-    Ok(files.map(|[old, new]| {
+    Ok(files.map(|mut versions| {
+        // A label has no meaning apart from its wires.
+        versions.iter_mut().for_each(Graph::connect_labels);
+        let [old, new] = versions;
         let changes = diff::graph(Some(&old), Some(&new));
         Report::of_file(FileDiff::from(&changes), layout)
     }))

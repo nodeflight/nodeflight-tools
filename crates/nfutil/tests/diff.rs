@@ -493,3 +493,33 @@ fn git_difftool_runs_the_command() {
         assert_eq!(git_output(&root, &arguments).as_deref(), Some(expected));
     }
 }
+
+/// Wires through a label count as direct ones, in a file and in a project.
+#[test]
+fn a_label_is_no_difference() {
+    let root = scratch("diff-label");
+    let (old_root, new_root) = (root.join("old"), root.join("new"));
+    let (old, new) = (project(&old_root, "0.1"), project(&new_root, "0.1"));
+    let label = "\nlabel cut from=\"rate.out\" {\n    at 0 0\n    tag t {\n        at 0 0\n    }\n}\nblock int ";
+    let graph = "lib/wave/lowpass1.nfgraph";
+    change(&new_root, graph, "\nblock int ", label);
+    change(
+        &new_root,
+        graph,
+        "in from=\"rate.out\"",
+        "in from=\"cut.t\"",
+    );
+    let files = [&old_root, &new_root].map(|root| text(&root.join(graph)).to_owned());
+    assert_diff(&[&files[0], &files[1]], 0, &[]);
+    assert_diff(&[&old, &new], 0, &[]);
+    change(
+        &new_root,
+        graph,
+        "cut from=\"rate.out\"",
+        "cut from=\"err.out\"",
+    );
+    let line = "int.in: rate.out -> err.out";
+    assert_diff(&[&files[0], &files[1]], 1, &[line]);
+    let line = format!("library wave graph lowpass1: {line}");
+    assert_diff(&[&old, &new], 1, &[&line]);
+}

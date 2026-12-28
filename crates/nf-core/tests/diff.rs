@@ -20,7 +20,8 @@ mod common;
 
 use common::read_model;
 use nf_core::diff;
-use nf_core::model::{Graph, Hardware, Library, Manifest, Project, Variables};
+use nf_core::format::{FileKind, Format};
+use nf_core::model::{Graph, Hardware, Library, Manifest, Project, SourceFile, Variables};
 use nf_core::netlist::Netlist;
 
 fn text(changes: &[impl ToString]) -> Vec<String> {
@@ -387,6 +388,32 @@ fn ring(names: [&str; 3]) -> String {
         format!("outport o from=\"{b}.out\" {{ at 0 0; }}\n"),
     ]
     .concat()
+}
+
+#[test]
+fn wires_through_a_label_count_as_direct_ones() {
+    let file = |nodes: &str| SourceFile {
+        name: "g.nfgraph".to_owned(),
+        bytes: format!("nodeflight-graph version=1\n{nodes}").into_bytes(),
+    };
+    let lines = |old: &str, new: &str| {
+        let (old, new) = (file(old), file(new));
+        let kind = FileKind::Kdl(Format::Graph);
+        let diff = diff::file(kind, [Some(&old), Some(&new)]);
+        diff.expect("files are valid").lines()
+    };
+    let sources = block("a", "module=m", "doc A") + &block("b", "module=m", "doc B");
+    let reader = |from: &str| {
+        sources.clone() + &block("r", "module=r", &format!("input in from=\"{from}\""))
+    };
+    let label =
+        |from: &str| format!("label l from=\"{from}\" {{ at 0 0; tag t {{ at 0 0; }}; }}\n");
+    let labelled = |from: &str| label(from) + &reader("l.t");
+    assert_eq!(lines(&reader("a.out"), &labelled("a.out")), [""; 0]);
+    assert_eq!(
+        lines(&labelled("a.out"), &labelled("b.out")),
+        ["r.in: a.out -> b.out"]
+    );
 }
 
 #[test]

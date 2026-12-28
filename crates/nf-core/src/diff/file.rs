@@ -91,7 +91,13 @@ pub fn file(
             FileDiff::of(&library(old.as_ref(), new.as_ref()))
         }
         Format::Graph => {
-            let [old, new] = parse(files, Graph::parse)?;
+            let mut versions = parse(files, Graph::parse)?;
+            // A label has no meaning apart from its wires.
+            versions
+                .iter_mut()
+                .flatten()
+                .for_each(Graph::connect_labels);
+            let [old, new] = versions;
             FileDiff::from(&graph(old.as_ref(), new.as_ref()))
         }
         Format::Hardware => {
