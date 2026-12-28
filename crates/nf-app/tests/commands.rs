@@ -1040,8 +1040,8 @@ fn a_label_crosses_the_border_of_a_subsystem() {
     // The bends led to the old source.
     let top = text(&w, "top.nfgraph");
     for part in [
-        "\nlabel sum_label from=\"total.sum\" { at 0 0; tag t { at 0 0; }; }\n",
-        "\n    input y_label from=\"y_label.t\"\n    input sum_label from=\"sum_label.t\"\n",
+        "\nlabel sum_label from=\"total.sum_label\" { at 0 0; tag t { at 0 0; }; }\n",
+        "\n    input y_label from=\"y_label.t\"\n}\n",
     ] {
         assert!(top.contains(part), "{top}");
     }

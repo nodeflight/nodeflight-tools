@@ -563,6 +563,15 @@ of the instance, by default the top left corner of the blocks.
 - All blocks are of one stage. Hardware blocks and sources of schedules stay
   in the hardware patch.
 - A wire that crosses the border loses its bends.
+- A [label](#labels) goes to each side that reads it. One whose source and readers
+  move goes with them, also without readers. A label with an end on the other side
+  is in both graphs when both read it, with the tags that are read there, and the
+  one port of its source has its name:
+  - With the source inside, the outer label reads the instance.
+  - With the source outside, or without a source, the inner label reads the inport
+    and lies beside it. The instance reads the outer label, which keeps one tag
+    for it.
+- `name` can be the name of a label that leaves the graph.
 
 ## Renames
 

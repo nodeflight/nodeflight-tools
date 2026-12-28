@@ -566,3 +566,196 @@ fn labels_in_place_of_wires_keep_the_netlist() {
         .collect();
     assert!(counts.iter().sum::<usize>() > 60, "{counts:?}");
 }
+
+/// Blocks `p` and `q`, which move, with labels from each side to each side.
+const CROSSING: &str = "// Read on both sides
+label both from=\"x.out\" { at 10 0 orient=up; via 1 2; tag a { at 0 0; }; tag b { at 0 1; }; tag spare { at 0 2; }; }
+label into from=\"x.out\" { at 20 0; tag t { at 5 5; }; }
+label inside from=\"p.out\" { at 30 0; via 3 4; tag t { at 6 6; }; tag spare { at 7 7; }; }
+label mid from=\"p.out\" { at 40 0; via 5 6; doc \"Middle.\"; tag in { at 8 8; }; tag out { at 9 9; }; }
+label open { at 50 0; tag t { at 0 0; }; }
+label unread from=\"p.out\" { at 60 0; }
+block p module=sum { at 100 100; arg s=fast; input a from=\"both.a\"; input b from=\"into.t\"; input c from=\"x.out\"; }
+block q module=sum { at 100 200; arg s=fast; input a from=\"mid.in\"; input b from=\"inside.t\"; }
+block r module=sum { at 300 0; arg s=fast; input a from=\"both.b\"; input b from=\"mid.out\"; input c from=\"p.out\"; }
+block x module=sum { at 0 0; arg s=fast; }
+";
+
+#[test]
+fn a_label_is_on_each_side_of_a_subsystem_that_reads_it() {
+    let mut w = open(&nested::project(CROSSING, &[]), flat::NAME);
+    let before = texts(&w);
+    let steps = w.undo_steps().count();
+    let json = r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["p", "q"], "name": "pq", "graph": "pq"}"#;
+    apply(&mut w, Origin::User, json).expect("blocks can move");
+    assert_eq!(w.undo_steps().count(), steps + 1);
+    let top = text(&w, "top.nfgraph");
+    let labels = top.find("// Read").expect("label is there");
+    assert_eq!(&top[labels..], TOP_AFTER);
+    assert_eq!(text(&w, "pq.nfgraph"), INNER);
+    w.undo(Origin::User).expect("step is there");
+    assert_eq!(texts(&w), before);
+    w.redo(Origin::User).expect("step is there");
+    assert_eq!(text(&w, "top.nfgraph"), top);
+}
+
+const TOP_AFTER: &str = "// Read on both sides
+label both from=\"x.out\" { at 10 0 orient=up; via 1 2; tag a { at 0 0; }; tag b { at 0 1; }; tag spare { at 0 2; }; }
+label mid from=\"pq.mid\" { at 40 0; doc \"Middle.\"; tag out { at 9 9; }; }
+label open { at 50 0; tag t { at 0 0; }; }
+block pq graph=\"pq\" {
+    at 100 100
+    arg fast=fast
+    input both from=\"both.a\"
+}
+block r module=sum { at 300 0; arg s=fast; input a from=\"both.b\"; input b from=\"mid.out\"; input c from=\"pq.mid\"; }
+block x module=sum { at 0 0; arg s=fast; }
+";
+const INNER: &str = "nodeflight-graph version=1
+
+schedule fast
+inport both {
+    at -20 100
+}
+outport mid from=\"p.out\" {
+    at 340 100
+}
+
+label both from=\"both\" {
+    at 30 110
+    tag a {
+        at 0 0
+    }
+}
+label inside from=\"p.out\" {
+    at 30 0
+    via 3 4
+    tag t {
+        at 6 6
+    }
+    tag spare {
+        at 7 7
+    }
+}
+label into from=\"both\" {
+    at 30 120
+    tag t {
+        at 5 5
+    }
+}
+label mid from=\"p.out\" {
+    at 40 0
+    doc \"Middle.\"
+    via 5 6
+    tag in {
+        at 8 8
+    }
+}
+label unread from=\"p.out\" {
+    at 60 0
+}
+
+block p module=sum {
+    at 100 100
+    arg s=fast
+    input a from=\"both.a\"
+    input b from=\"into.t\"
+    input c from=\"both\"
+}
+block q module=sum {
+    at 100 200
+    arg s=fast
+    input a from=\"mid.in\"
+    input b from=\"inside.t\"
+}
+";
+
+#[test]
+fn the_name_of_an_instance_can_be_the_one_of_a_label_that_leaves() {
+    let json = |name| {
+        format!(
+            r#"{{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["p", "q"], "name": "{name}", "graph": "pq"}}"#
+        )
+    };
+    let mut w = open(&nested::project(CROSSING, &[]), flat::NAME);
+    for name in ["both", "mid", "open"] {
+        let expected = format!("[edit error]: Duplicate block {name}, also label");
+        assert_error(&mut w, &json(name), &expected);
+    }
+    apply(&mut w, Origin::User, &json("inside")).expect("label moves");
+}
+
+#[test]
+fn a_label_without_a_source_gets_an_inport() {
+    let mut w = part();
+    let json = r#"{"op": "create_subsystem", "in": "part.nfgraph", "blocks": ["w"], "name": "sub", "graph": "sub"}"#;
+    apply(&mut w, Origin::User, json).expect("block can move");
+    let sub = text(&w, "sub.nfgraph");
+    assert_eq!(sub, OPEN_INNER);
+}
+
+/// A command that changes the netlist is refused, so each accepted one keeps it.
+#[test]
+fn every_block_with_labels_can_move_into_a_subsystem() {
+    let mut count = 0;
+    for (name, files) in support::all().into_iter().chain(support::labelled()) {
+        let mut w = open(&files, name);
+        let top = {
+            let project = w.loaded().expect("project loads");
+            project.top().path().to_owned()
+        };
+        let graph = |w: &Memory| {
+            let snapshot = w.snapshot().expect("project loads");
+            snapshot.graph(&top).expect("graph exists").1.clone()
+        };
+        for (index, from) in direct_sources(&graph(&w)).into_iter().enumerate() {
+            let json = format!(
+                r#"{{"op": "wires_to_label", "in": "{top}", "from": "{from}", "name": "new_{index}"}}"#
+            );
+            apply(&mut w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+        }
+        for block in &graph(&w).blocks {
+            let block = &block.name.value;
+            let json = format!(
+                r#"{{"op": "create_subsystem", "in": "{top}", "blocks": ["{block}"], "name": "{block}", "graph": "moved_{block}"}}"#
+            );
+            match apply(&mut w, Origin::User, &json) {
+                Ok(_) => {
+                    w.compile().unwrap_or_else(|_| panic!("compiles: {json}"));
+                    w.undo(Origin::User).expect("step is there");
+                    count += 1;
+                }
+                Err(error) => {
+                    let expected = [", hardware block", ", source of schedule"];
+                    assert!(expected.iter().any(|end| error.ends_with(end)), "{error}");
+                }
+            }
+        }
+    }
+    assert!(count > 20, "{count}");
+}
+
+const OPEN_INNER: &str = "nodeflight-graph version=1
+
+schedule run
+inport open {
+    at 80 0
+}
+inport out {
+    at 80 40
+}
+
+label open from=\"open\" {
+    at 130 10
+    tag t {
+        at 0 0
+    }
+}
+
+block w module=sum {
+    at 200 0
+    arg s=run
+    input a from=\"open.t\"
+    input b from=\"out\"
+}
+";
