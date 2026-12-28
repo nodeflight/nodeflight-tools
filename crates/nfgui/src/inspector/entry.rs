@@ -34,7 +34,8 @@ pub(super) type Outcome = Result<Option<Edit>, String>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Target {
     GraphDoc,
-    /// Name of a block or a port, or text of a note.
+    /// Name of a block, a port or a label, or text of a note. A tag has the name of its
+    /// label.
     Item(ItemId),
     BlockDoc(String),
     /// Argument of a block that is no wire.
@@ -347,6 +348,7 @@ impl Target {
             Self::Item(ItemId::Block(name) | ItemId::Inport(name) | ItemId::Outport(name)) => {
                 name.to_string()
             }
+            Self::Item(ItemId::Label(label) | ItemId::Tag { label, .. }) => label.to_string(),
             Self::BlockDoc(block) => graph.blocks.get(block)?.doc.clone()?,
             Self::Argument { block, argument } => {
                 let argument = graph.blocks.get(block)?.arguments.get(argument)?;
@@ -394,6 +396,9 @@ impl Target {
             Self::Item(ItemId::Note(_)) => "Edit note".to_owned(),
             Self::Item(ItemId::Block(name) | ItemId::Inport(name) | ItemId::Outport(name)) => {
                 format!("Rename {name}")
+            }
+            Self::Item(ItemId::Label(label) | ItemId::Tag { label, .. }) => {
+                format!("Rename label {label}")
             }
             Self::Schedule(name, SchedulePart::Name) | Self::Param(name, ParamPart::Name) => {
                 format!("Rename {name}")

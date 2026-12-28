@@ -33,6 +33,7 @@ fn end(end: &WireId) -> String {
         ItemId::Block(block) => format!("{block}.{port}"),
         ItemId::Inport(name) => format!("inport {name}"),
         ItemId::Outport(name) => format!("outport {name}"),
+        ItemId::Label(label) | ItemId::Tag { label, .. } => format!("label {label}"),
         ItemId::Note(_) => port.to_string(),
     }
 }
@@ -100,6 +101,8 @@ pub(super) fn several(ui: &mut Ui, picture: &Picture, items: &[ItemId], wires: &
         ("block", count(|item| matches!(item, ItemId::Block(_)))),
         ("inport", count(|item| matches!(item, ItemId::Inport(_)))),
         ("outport", count(|item| matches!(item, ItemId::Outport(_)))),
+        ("label", count(|item| matches!(item, ItemId::Label(_)))),
+        ("tag", count(|item| matches!(item, ItemId::Tag { .. }))),
         ("note", count(|item| matches!(item, ItemId::Note(_)))),
         ("wire", wires.len()),
     ];

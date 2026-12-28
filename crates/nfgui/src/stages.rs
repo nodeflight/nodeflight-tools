@@ -499,7 +499,7 @@ impl StagePanel {
         let blocks = view.selected.as_ref().map(|items| {
             let blocks = items.iter().filter_map(|item| match item {
                 ItemId::Block(name) => Name::new(name),
-                ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => None,
+                _ => None,
             });
             blocks.collect::<Vec<Name>>()
         });

@@ -80,7 +80,10 @@ fn name(end: &WireId) -> String {
     match &end.block {
         ItemId::Block(name) => format!("{name}.{port}"),
         ItemId::Outport(name) => format!("outport {name}"),
-        ItemId::Inport(_) | ItemId::Note(_) => unreachable!("a wire ends at an input"),
+        ItemId::Label(name) => format!("label {name}"),
+        ItemId::Inport(_) | ItemId::Tag { .. } | ItemId::Note(_) => {
+            unreachable!("a wire ends at an input")
+        }
     }
 }
 

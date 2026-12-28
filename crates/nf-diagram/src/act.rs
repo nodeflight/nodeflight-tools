@@ -20,12 +20,12 @@
 use std::fmt;
 use std::sync::Arc;
 
-use egui_flowgraph::geom::{Alignment, Axis};
+use egui_flowgraph::geom::{Alignment, Axis, Point};
 use nf_app::{GraphOwner, KeptValue, PastedCut, PastedParam, Snapshot};
 use nf_core::model::{HierarchicalName, Name};
 
-use crate::edit::{self, Edit, Refusal};
-use crate::picture::{ItemId, Picture};
+use crate::edit::{self, Edit, Refusal, shown_end};
+use crate::picture::{ItemId, Picture, PortId, WireId};
 
 /// Line of a menu that has the actions on the places of items.
 pub const ARRANGE: &str = "Arrange";
@@ -128,7 +128,7 @@ impl Act {
 /// What a selection lacks for an [`Act`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Missing {
-    /// Block or note, the items that a copy has.
+    /// Block, label, tag or note, the items that a copy has.
     Content,
     Block,
     /// Second item.
@@ -140,7 +140,7 @@ pub enum Missing {
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Content => "block or note",
+            Self::Content => "block, label or note",
             Self::Block => "block",
             Self::Two => "two items",
             Self::Three => "three items",
@@ -152,7 +152,7 @@ impl fmt::Display for Missing {
 /// graph and stays.
 pub(crate) fn is_copied(item: &ItemId) -> bool {
     match item {
-        ItemId::Block(_) | ItemId::Note(_) => true,
+        ItemId::Block(_) | ItemId::Label(_) | ItemId::Tag { .. } | ItemId::Note(_) => true,
         ItemId::Inport(_) | ItemId::Outport(_) => false,
     }
 }
@@ -161,7 +161,7 @@ pub(crate) fn is_copied(item: &ItemId) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Copied {
     pub text: String,
-    /// Number of blocks and notes in the text.
+    /// Number of blocks, labels, tags and notes in the text.
     pub count: usize,
     /// Number of selected ports, which are not in the text.
     pub ports: usize,
@@ -173,12 +173,14 @@ pub struct Copied {
 /// What a paste changes about the items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pasted {
-    /// Number of new blocks and notes.
+    /// Number of new blocks, labels, tags and notes.
     pub count: usize,
     /// Params that the graph gets.
     pub params: Vec<PastedParam>,
     /// Inputs and params of the new blocks without a source, as `<block>.<input>`.
     pub open: Vec<String>,
+    /// Tags as `<label>.<tag>` that the graph does not get, since it has no label for them.
+    pub left_tags: Vec<String>,
     /// Params in the original of a duplicate whose values differ between the instances of
     /// the graph. The new blocks have the defaults.
     pub omitted: Vec<HierarchicalName>,
@@ -207,7 +209,7 @@ impl Subsystem {
     pub(crate) fn new(picture: &Arc<Picture>, items: &[ItemId]) -> Self {
         let blocks = items.iter().filter_map(|item| match item {
             ItemId::Block(name) => Name::new(name),
-            ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => None,
+            _ => None,
         });
         Self {
             picture: picture.clone(),
@@ -224,13 +226,15 @@ impl Subsystem {
         &self.blocks
     }
 
-    /// Returns a name that neither a graph of the project nor a block has.
+    /// Returns a name that no graph of the project, no block and no label has.
     pub fn free_name(&self) -> String {
         let project = self.picture.project().project();
         let graph = self.picture.graph();
         let is_used = |name: &str| {
             project.graphs().any(|(own, _)| **own == *name)
-                || graph.is_some_and(|graph| graph.blocks.get(name).is_some())
+                || graph.is_some_and(|graph| {
+                    graph.blocks.get(name).is_some() || graph.labels.get(name).is_some()
+                })
         };
         let name = edit::free_name("subsystem", is_used);
         name.map_or(String::new(), |name| name.to_string())
@@ -241,6 +245,114 @@ impl Subsystem {
     pub fn edit(&self, name: &str) -> Result<Edit, Refusal> {
         let name = Name::new(name).ok_or_else(|| Refusal::Name(name.to_owned()))?;
         Ok(edit::subsystem(&self.picture, &self.blocks, &name))
+    }
+}
+
+/// Label that a graph gets as soon as it has a name. The graph is the one of the picture
+/// in which the user asked for the label.
+#[derive(Debug, Clone)]
+pub struct Labelling {
+    picture: Arc<Picture>,
+    subject: Labelled,
+}
+
+/// What a new label is for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Labelled {
+    /// Nothing yet: a label without a source near a place.
+    Place(Point),
+    /// Output or inport that feeds the label.
+    Output(WireId),
+    /// Every direct wire of an output or an inport, which the label replaces.
+    Wires(WireId),
+    /// One direct wire of `source`.
+    Wire { source: WireId, target: WireId },
+}
+
+impl PartialEq for Labelling {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.picture, &other.picture) && self.subject == other.subject
+    }
+}
+
+impl Labelling {
+    pub(crate) fn new(picture: &Arc<Picture>, subject: Labelled) -> Self {
+        Self {
+            picture: picture.clone(),
+            subject,
+        }
+    }
+
+    /// Returns the project path of the graph that gets the label.
+    pub fn graph(&self) -> &str {
+        self.picture.path()
+    }
+
+    /// Returns what the user does, as the title of the question.
+    pub fn title(&self) -> &'static str {
+        match self.subject {
+            Labelled::Place(_) | Labelled::Output(_) => "Add label",
+            Labelled::Wires(_) => "Replace wires by label",
+            Labelled::Wire { .. } => "Replace wire by label",
+        }
+    }
+
+    /// Returns what the label is for, as a sentence.
+    pub fn description(&self) -> String {
+        match &self.subject {
+            Labelled::Place(_) => "The label has no source yet.".to_owned(),
+            Labelled::Output(source) => format!("The label reads {}.", shown_end(source)),
+            Labelled::Wires(source) => format!(
+                "The label takes the place of the direct wires from {}.",
+                shown_end(source)
+            ),
+            Labelled::Wire { source, target } => format!(
+                "The label takes the place of the wire from {} to {}.",
+                shown_end(source),
+                shown_end(target)
+            ),
+        }
+    }
+
+    /// Returns a free name after the source of the label.
+    pub fn free_name(&self) -> String {
+        let source = match &self.subject {
+            Labelled::Place(_) => None,
+            Labelled::Output(source) | Labelled::Wires(source) => Some(source),
+            Labelled::Wire { source, .. } => Some(source),
+        };
+        let base = source.map_or_else(|| "label".to_owned(), |source| self.name_of(source));
+        let (project, path) = (self.picture.project(), self.picture.path());
+        let name = project.free_label(path, &base);
+        name.map_or(String::new(), |name| name.to_string())
+    }
+
+    /// Returns the name of an output, with its block when that has no other output.
+    fn name_of(&self, source: &WireId) -> String {
+        let (PortId::Input(port) | PortId::Output(port)) = &source.port;
+        let block = self.picture.block(&source.block);
+        let is_output = |port: &PortId| matches!(port, PortId::Output(_));
+        let outputs = block.map_or(0, |block| {
+            block.ports.iter().filter(|p| is_output(&p.id)).count()
+        });
+        match &source.block {
+            ItemId::Block(name) if outputs == 1 => format!("{name}_{port}"),
+            _ => port.to_string(),
+        }
+    }
+
+    /// Returns the edit that adds the label `name` and selects it.
+    pub fn edit(&self, name: &str) -> Result<Option<Edit>, Refusal> {
+        let name = Name::new(name).ok_or_else(|| Refusal::Name(name.to_owned()))?;
+        let picture = &self.picture;
+        Ok(match &self.subject {
+            Labelled::Place(near) => edit::add_label(picture, &name, *near),
+            Labelled::Output(source) => edit::label_output(picture, source, &name),
+            Labelled::Wires(source) => edit::wires_to_label(picture, source, None, &name),
+            Labelled::Wire { source, target } => {
+                edit::wires_to_label(picture, source, Some(target), &name)
+            }
+        })
     }
 }
 

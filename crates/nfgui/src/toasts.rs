@@ -243,13 +243,21 @@ fn changes(pasted: &Pasted, left: &[LeftWire], lost: &[LostStage]) -> Vec<String
         .iter()
         .map(|param| format!("{} as {}", param.original, param.name))
         .collect();
+    // A label is named alone, an input with its block.
+    let (inputs, labels): (Vec<_>, Vec<_>) = pasted
+        .open
+        .iter()
+        .cloned()
+        .partition(|open| open.contains('.'));
     let left: Vec<String> = left.iter().map(ToString::to_string).collect();
     let lost: Vec<String> = lost.iter().map(ToString::to_string).collect();
     let mut lines = Vec::new();
     for (title, names) in [
         ("New params", &new),
         ("New params, names in use", &numbered),
-        ("Inputs without source", &pasted.open),
+        ("Inputs without source", &inputs),
+        ("Labels without source", &labels),
+        ("Tags left out, no such label", &pasted.left_tags),
         ("Wires not restored", &left),
         ("Stages not restored, blocks in first stage", &lost),
     ] {

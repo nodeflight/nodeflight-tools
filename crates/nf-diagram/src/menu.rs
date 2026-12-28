@@ -16,20 +16,30 @@
 
 //! Entries of the context menus.
 
-use egui_flowgraph::geom::Hit;
-use egui_flowgraph::{Action as Verb, Selection};
-use nf_core::model::Side;
+use std::sync::Arc;
 
-use crate::act::Act;
+use egui_flowgraph::geom::{Hit, Point};
+use egui_flowgraph::{Action as Verb, Selection};
+use nf_core::model::{Named, Side};
+
+use crate::act::{ARRANGE, Act, Labelled, is_copied};
 use crate::edit::{Action, shown, shown_end};
-use crate::picture::{ItemId, Picture, PortId, WireId};
+use crate::picture::{ItemId, Picture, PortId, WireId, label_end, start};
 
 /// Part of a context menu.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Line {
     Entry(Entry),
-    /// Alignment and distribution, behind one line.
-    Arrange(Vec<Entry>),
+    /// Entries behind one line.
+    Group {
+        label: &'static str,
+        entries: Vec<Entry>,
+    },
+    /// Entry that is not possible now, with the reason.
+    Dimmed {
+        label: String,
+        reason: String,
+    },
 }
 
 /// Line of a context menu that does something.
@@ -64,30 +74,65 @@ pub(crate) enum Choice {
     Fit,
     /// Adds a note at the place of the menu.
     Note,
+    /// Asks for the name of a new label.
+    Label(Labelled),
+    /// Lets an input or an outport read a label.
+    Connect {
+        label: Arc<str>,
+        target: WireId,
+    },
+    /// Replaces a label by direct wires.
+    Wires(Arc<str>),
+    /// Selects an item and brings it into view.
+    Show(ItemId),
     /// Shows the list of modules and graphs.
     Catalog,
 }
 
-/// Returns the entries for what is under the pointer. The widget has selected it.
+/// Returns the entries for what is under the pointer. The widget has selected it. `at` is
+/// the place of the menu.
 pub(crate) fn lines(
     picture: &Picture,
     target: Option<&Hit<ItemId, PortId, WireId>>,
     selection: &Selection<ItemId, WireId>,
+    at: Point,
 ) -> Vec<Line> {
-    let entries = match target {
+    match target {
         None => vec![
-            entry("Add block from catalog", None, Choice::Catalog),
-            entry("Add note", None, Choice::Note),
-            of_items(Act::Paste, &[]),
-            entry("Fit graph", Some("Home"), Choice::Fit),
+            line("Add block from catalog", None, Choice::Catalog),
+            line("Add label", None, Choice::Label(Labelled::Place(at))),
+            line("Add note", None, Choice::Note),
+            Line::Entry(of_items(Act::Paste, &[])),
+            line("Fit graph", Some("Home"), Choice::Fit),
         ],
         Some(Hit::Block(id) | Hit::ResizeCorner { block: id, .. }) => {
-            return of_item(picture, id, selection);
+            of_item(picture, id, selection)
         }
         Some(Hit::Wire { wire, .. }) => of_wire(picture, wire),
+        // The port of a flag is a part of the flag for the user.
+        Some(Hit::Port(port)) if port.block.label().is_some() => {
+            let own = Selection::new([port.block.clone()], []);
+            let is_selected = selection.blocks().any(|id| *id == port.block);
+            let selection = if is_selected { selection } else { &own };
+            let mut lines = of_item(picture, &port.block, selection);
+            if picture.wire(port).is_some() {
+                lines.push(Line::Entry(disconnect(port)));
+            }
+            lines
+        }
         Some(Hit::Port(port)) => of_port(picture, port),
-    };
-    entries.into_iter().map(Line::Entry).collect()
+    }
+}
+
+fn line(label: impl Into<String>, key: Option<&'static str>, choice: Choice) -> Line {
+    Line::Entry(entry(label, key, choice))
+}
+
+fn dimmed(label: impl Into<String>, reason: impl Into<String>) -> Line {
+    Line::Dimmed {
+        label: label.into(),
+        reason: reason.into(),
+    }
 }
 
 fn entry(label: impl Into<String>, key: Option<&'static str>, choice: Choice) -> Entry {
@@ -101,47 +146,145 @@ fn entry(label: impl Into<String>, key: Option<&'static str>, choice: Choice) ->
 fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>) -> Vec<Line> {
     let act = |label: &str, key, verb: Verb| {
         let action = verb.event(picture, selection)?;
-        Some(entry(label, Some(key), Choice::Do(action)))
+        Some(line(label, Some(key), Choice::Do(action)))
     };
-    let mut entries = Vec::new();
+    let rename = |label| line(label, Some("F2"), Choice::Rename(id.clone()));
     // These are about one item, whatever else is selected.
-    match id {
-        ItemId::Note(_) => entries.push(entry("Edit text", Some("F2"), Choice::Rename(id.clone()))),
-        ItemId::Inport(_) | ItemId::Block(_) | ItemId::Outport(_) => {
-            entries.push(entry("Rename", Some("F2"), Choice::Rename(id.clone())));
+    let mut lines = match id {
+        ItemId::Note(_) => vec![rename("Edit text")],
+        ItemId::Inport(_) | ItemId::Outport(_) => vec![rename("Rename")],
+        ItemId::Block(name) => {
+            let mut lines = Vec::new();
+            if picture.project().target(picture.path(), name).is_some() {
+                lines.push(line("Open graph", None, Choice::Open(name.to_string())));
+            }
+            lines.push(rename("Rename"));
+            let block = picture.graph().and_then(|graph| graph.blocks.get(name));
+            let is_sized = block.is_some_and(|block| block.size.is_some());
+            if is_sized && picture.symbol(name).is_none() {
+                let choice = Choice::DefaultSize(name.to_string());
+                lines.push(line("Default size", None, choice));
+            }
+            lines
         }
-    }
-    if let ItemId::Block(name) = id {
-        if picture.project().target(picture.path(), name).is_some() {
-            entries.insert(0, entry("Open graph", None, Choice::Open(name.to_string())));
+        ItemId::Label(name) => {
+            vec![
+                rename("Rename"),
+                readers(picture, name),
+                to_wires(picture, name),
+            ]
         }
-        let block = picture.graph().and_then(|graph| graph.blocks.get(name));
-        let is_sized = block.is_some_and(|block| block.size.is_some());
-        if is_sized && picture.symbol(name).is_none() {
-            let choice = Choice::DefaultSize(name.to_string());
-            entries.push(entry("Default size", None, choice));
+        ItemId::Tag { label, .. } => {
+            let show = Choice::Show(ItemId::Label(label.clone()));
+            vec![line("Go to label", None, show), rename("Rename label")]
         }
-        entries.extend(act("Rotate", "R", Verb::Rotate));
-        entries.extend(act("Flip", "F", Verb::Flip));
+    };
+    if matches!(id, ItemId::Block(_)) || id.label().is_some() {
+        lines.extend(act("Rotate", "R", Verb::Rotate));
+        lines.extend(act("Flip", "F", Verb::Flip));
     }
     let mut items: Vec<ItemId> = selection.blocks().cloned().collect();
     items.sort_unstable();
     let acts = Act::ALL.into_iter().filter(|act| *act != Act::Paste);
     let acts = acts.filter(|act| act.missing(&items).is_none());
     let (arrange, acts): (Vec<Act>, Vec<Act>) = acts.partition(|act| act.is_arrangement());
-    entries.extend(acts.into_iter().map(|act| of_items(act, &items)));
-    let mut lines: Vec<Line> = entries.into_iter().map(Line::Entry).collect();
+    lines.extend(acts.into_iter().map(|act| {
+        let removed: Vec<ItemId> = match act {
+            Act::Cut => items.iter().filter(|i| is_copied(i)).cloned().collect(),
+            _ => Vec::new(),
+        };
+        match picture.dependent_outport(&removed) {
+            Some(outport) => dimmed(act.label(), read_by(outport)),
+            None => Line::Entry(of_items(act, &items)),
+        }
+    }));
     if !arrange.is_empty() {
         let arrange = arrange.into_iter().map(|act| of_items(act, &items));
-        lines.push(Line::Arrange(arrange.collect()));
+        lines.push(Line::Group {
+            label: ARRANGE,
+            entries: arrange.collect(),
+        });
     }
     let count = selection.blocks().len() + selection.wires().len();
     let label = match count {
         0 | 1 => format!("Delete {}", shown(std::slice::from_ref(id))),
         count => format!("Delete {count} items"),
     };
-    lines.extend(act(&label, "Delete", Verb::Delete).map(Line::Entry));
+    match picture.dependent_outport(&items) {
+        Some(outport) => lines.push(dimmed(label, read_by(outport))),
+        None => lines.extend(act(&label, "Delete", Verb::Delete)),
+    }
     lines
+}
+
+/// Returns why an item cannot be removed.
+fn read_by(outport: &str) -> String {
+    format!("Read by outport {outport}")
+}
+
+/// Returns the line with the readers of a label, which leads to their tags.
+fn readers(picture: &Picture, label: &str) -> Line {
+    const LABEL: &str = "Readers";
+    let tags = picture.readers(label).into_iter();
+    let entries = tags.flat_map(|(tag, readers)| {
+        let readers = readers.into_iter();
+        readers.map(move |reader| entry(reader.to_string(), None, Choice::Show(tag.clone())))
+    });
+    let entries: Vec<Entry> = entries.collect();
+    if entries.is_empty() {
+        return dimmed(LABEL, "No reader");
+    }
+    Line::Group {
+        label: LABEL,
+        entries,
+    }
+}
+
+fn to_wires(picture: &Picture, label: &Arc<str>) -> Line {
+    const LABEL: &str = "Replace by wires";
+    match picture.wire(&label_end(label)) {
+        Some(_) => line(LABEL, None, Choice::Wires(label.clone())),
+        None => dimmed(LABEL, "Missing source"),
+    }
+}
+
+/// Returns the line with the labels that an input or an outport can read.
+fn connect(picture: &Picture, target: &WireId) -> Line {
+    const LABEL: &str = "Connect to label";
+    let labels = picture.graph().into_iter().flat_map(|graph| &graph.labels);
+    let present = picture
+        .source(target)
+        .and_then(|source| source.block.label());
+    let labels = labels.filter(|label| present.is_none_or(|own| **own != *label.name()));
+    let mut is_any = false;
+    let fitting = labels.filter(|label| {
+        is_any = true;
+        match &label.source {
+            Some(source) => picture.can_wire(&start(&source.from.value), target),
+            // The source comes later. An outport needs one at once.
+            None => matches!(target.block, ItemId::Block(_)),
+        }
+    });
+    let mut names: Vec<Arc<str>> = fitting.map(|label| label.name().into()).collect();
+    names.sort_unstable();
+    if names.is_empty() {
+        let reason = match is_any {
+            true => "No label of fitting type",
+            false => "No other label in graph",
+        };
+        return dimmed(LABEL, reason);
+    }
+    let entries = names.into_iter().map(|label| {
+        let choice = Choice::Connect {
+            label: label.clone(),
+            target: target.clone(),
+        };
+        entry(&*label, None, choice)
+    });
+    Line::Group {
+        label: LABEL,
+        entries: entries.collect(),
+    }
 }
 
 fn of_items(act: Act, items: &[ItemId]) -> Entry {
@@ -152,15 +295,29 @@ fn of_items(act: Act, items: &[ItemId]) -> Entry {
     }
 }
 
-fn of_wire(picture: &Picture, wire: &WireId) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    let bends = picture.wire(wire).map(|(_, bends)| bends);
-    if bends.is_some_and(|bends| !bends.is_empty()) {
+/// Entry of a wire that puts a label in its place.
+const REPLACE_WIRE: &str = "Replace by label";
+
+fn of_wire(picture: &Picture, wire: &WireId) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let Some((source, bends)) = picture.wire(wire) else {
+        return lines;
+    };
+    if !bends.is_empty() {
         let action = Action::ClearRoute { wire: wire.clone() };
-        entries.push(entry("Route automatically", None, Choice::Do(action)));
+        lines.push(line("Route automatically", None, Choice::Do(action)));
     }
-    entries.push(disconnect(wire));
-    entries
+    let label = source.block.label().or(wire.block.label());
+    lines.push(match label {
+        Some(label) => dimmed(REPLACE_WIRE, format!("Wire of label {label}")),
+        None => {
+            let (source, target) = (source.clone(), wire.clone());
+            let choice = Choice::Label(Labelled::Wire { source, target });
+            line(REPLACE_WIRE, None, choice)
+        }
+    });
+    lines.push(Line::Entry(disconnect(wire)));
+    lines
 }
 
 fn disconnect(wire: &WireId) -> Entry {
@@ -169,11 +326,26 @@ fn disconnect(wire: &WireId) -> Entry {
     entry(label, None, Choice::Do(action))
 }
 
-/// Returns the sides of a port, as the user sees them, and the end of its wire.
-/// An input without a wire has no side of its own in the file.
-fn of_port(picture: &Picture, port: &WireId) -> Vec<Entry> {
-    let mut entries = Vec::new();
+/// Returns the labels of a port, its sides, as the user sees them, and the end of its
+/// wire. An input without a wire has no side of its own in the file.
+fn of_port(picture: &Picture, port: &WireId) -> Vec<Line> {
+    let mut lines = Vec::new();
     let has_wire = picture.wire(port).is_some();
+    match &port.port {
+        PortId::Input(_) => lines.push(connect(picture, port)),
+        PortId::Output(_) => {
+            let choice = Choice::Label(Labelled::Output(port.clone()));
+            lines.push(line("Add label", None, choice));
+            let mut wires = picture.wires();
+            let is_direct =
+                wires.any(|(target, source)| source == port && target.block.label().is_none());
+            let label = "Replace wires by label";
+            lines.push(match is_direct {
+                true => line(label, None, Choice::Label(Labelled::Wires(port.clone()))),
+                false => dimmed(label, "No direct wire"),
+            });
+        }
+    }
     if let ItemId::Block(name) = &port.block
         && let Some(block) = picture.graph().and_then(|graph| graph.blocks.get(name))
     {
@@ -202,12 +374,12 @@ fn of_port(picture: &Picture, port: &WireId) -> Vec<Entry> {
                     side,
                     is_present: side == present,
                 };
-                entries.push(entry(format!("Port on side {shown}"), None, choice));
+                lines.push(line(format!("Port on side {shown}"), None, choice));
             }
         }
     }
     if has_wire {
-        entries.push(disconnect(port));
+        lines.push(Line::Entry(disconnect(port)));
     }
-    entries
+    lines
 }

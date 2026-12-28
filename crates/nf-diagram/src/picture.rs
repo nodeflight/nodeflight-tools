@@ -26,7 +26,8 @@ use egui_flowgraph::geom::{
 use nf_app::{Revisions, Scope, Snapshot};
 use nf_core::catalog::LinkType;
 use nf_core::catalog::symbol::Symbol;
-use nf_core::model::{self, Graph, WireReference};
+use nf_core::compile::WireTarget;
+use nf_core::model::{self, Graph, Named, WireReference};
 use nf_layout::{
     Annotations, Body, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId,
     Outline, PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks,
@@ -45,6 +46,12 @@ pub enum ItemId {
     /// another note takes the place.
     Note(usize),
     Inport(Arc<str>),
+    Label(Arc<str>),
+    /// Tag of a label. Its drawing shows the name of the label.
+    Tag {
+        label: Arc<str>,
+        tag: Arc<str>,
+    },
     Block(Arc<str>),
     Outport(Arc<str>),
 }
@@ -59,16 +66,29 @@ pub enum PortId {
 /// A wire is identified by the input that it feeds.
 pub type WireId = Endpoint<ItemId, PortId>;
 
-impl ItemId {
-    /// Returns the item of a node; `None` for a label or a tag, which a picture leaves
-    /// out.
-    pub(crate) fn of(id: NodeId<'_>) -> Option<Self> {
+impl From<NodeId<'_>> for ItemId {
+    fn from(id: NodeId<'_>) -> Self {
         match id {
-            NodeId::Note(index) => Some(Self::Note(index)),
-            NodeId::Inport(name) => Some(Self::Inport(name.into())),
-            NodeId::Label(_) | NodeId::Tag { .. } => None,
-            NodeId::Block(name) => Some(Self::Block(name.into())),
-            NodeId::Outport(name) => Some(Self::Outport(name.into())),
+            NodeId::Note(index) => Self::Note(index),
+            NodeId::Inport(name) => Self::Inport(name.into()),
+            NodeId::Label(name) => Self::Label(name.into()),
+            NodeId::Tag { label, tag } => Self::Tag {
+                label: label.into(),
+                tag: tag.into(),
+            },
+            NodeId::Block(name) => Self::Block(name.into()),
+            NodeId::Outport(name) => Self::Outport(name.into()),
+        }
+    }
+}
+
+impl ItemId {
+    /// Returns the name of the label that the item belongs to; `None` for another item
+    /// than a label or a tag.
+    pub fn label(&self) -> Option<&Arc<str>> {
+        match self {
+            Self::Label(label) | Self::Tag { label, .. } => Some(label),
+            Self::Note(_) | Self::Inport(_) | Self::Block(_) | Self::Outport(_) => None,
         }
     }
 }
@@ -111,12 +131,12 @@ pub struct Picture {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Block {
     pub(crate) id: ItemId,
-    /// Name of the item, or the text of a note.
+    /// Name of the item, or the text of a note. A tag has the name of its label.
     pub(crate) name: String,
     /// Place in the file.
     pub(crate) position: model::Point,
     pub(crate) rect: Rect,
-    orientation: Orientation,
+    pub(crate) orientation: Orientation,
     pub(crate) ports: Vec<Port<'static, PortId, ()>>,
     port_names: PortNames,
     pub(crate) outline: Outline,
@@ -205,14 +225,14 @@ impl Schedules {
 }
 
 impl Block {
-    /// Takes an item of a diagram, without a stage; `None` for a label or a tag.
+    /// Takes an item of a diagram, without a stage.
     pub(crate) fn new(
         block: BlockOf<'_, GraphDiagram<'_>>,
         body: Body<'_>,
         position: model::Point,
-    ) -> Option<Self> {
-        Some(Self {
-            id: ItemId::of(block.id)?,
+    ) -> Self {
+        Self {
+            id: block.id.into(),
             name: block.name.into_owned(),
             position,
             rect: block.rect,
@@ -226,7 +246,7 @@ impl Block {
             beside: body.beside,
             sign: body.sign,
             stage: None,
-        })
+        }
     }
 
     /// Returns the item as the widget reads it.
@@ -305,35 +325,31 @@ impl Picture {
     ) -> Self {
         let positions = positions(diagram.graph());
         let stages = stages(project, path);
-        let items = diagram.blocks().zip(diagram.bodies());
-        // The places are those of the shown items.
-        let items = items.filter(|(block, _)| ItemId::of(block.id).is_some());
-        let blocks = items
-            .zip(positions)
-            .filter_map(|((block, body), position)| {
-                let stage = match block.id {
-                    NodeId::Block(name) => stages.get(name).map(|stage| (*stage).to_owned()),
-                    _ => None,
-                };
-                Some(Block {
-                    stage,
-                    ..Block::new(block, body, position)?
-                })
-            });
+        let items = diagram.blocks().zip(diagram.bodies()).zip(positions);
+        let blocks = items.map(|((block, body), position)| {
+            let stage = match block.id {
+                NodeId::Block(name) => stages.get(name).map(|stage| (*stage).to_owned()),
+                _ => None,
+            };
+            Block {
+                stage,
+                ..Block::new(block, body, position)
+            }
+        });
         let blocks: Vec<Block> = blocks.collect();
         let scene = Scene::new(diagram);
-        // An output has one quantity, also at an outport, which has no input.
+        // An output has one quantity, also at an outport or a label, which has no input.
         let mut of_sources: HashMap<WireId, BTreeSet<String>> = HashMap::new();
         for wire in diagram.wires() {
-            let start = start(diagram.graph(), wire.source);
-            if let Some((texts, start)) = annotations.quantities_of(&wire.id).zip(start) {
+            if let Some(texts) = annotations.quantities_of(&wire.id) {
+                let start = direct(diagram.graph(), wire.source);
                 let found = of_sources.entry(start).or_default();
                 found.extend(texts.iter().cloned());
             }
         }
-        let wires = diagram.wires().filter_map(|wire| {
-            let id = owned_end(wire.id)?;
-            let source = start(diagram.graph(), wire.source)?;
+        let wires = diagram.wires().map(|wire| {
+            let id = owned_end(wire.id);
+            let start = direct(diagram.graph(), wire.source);
             let is_arming = diagram.is_arming(&wire);
             let marks: Vec<Mark> = annotations.marks_of(&wire.id).cloned().collect();
             let placed = match scene.anchor(&wire.target) {
@@ -341,23 +357,22 @@ impl Picture {
                 Err(_) => Vec::new(),
             };
             let quantities = annotations.quantities_of(&wire.id);
-            let quantities = quantities.or_else(|| of_sources.get(&source));
+            let quantities = quantities.or_else(|| of_sources.get(&start));
             let quantities = quantities.unwrap_or(const { &BTreeSet::new() });
-            let link_type = || quantity::type_of(project, path, &source, &id);
+            let link_type = || quantity::type_of(project, path, &start, &id);
             let quantity = WireQuantity::new(quantities, link_type);
-            Some(Wire {
+            Wire {
                 id,
-                source,
-                bends: match (&wire.route, wire.source.block) {
-                    // The bends lead from the tag, not from the source of the label.
-                    (Route::Automatic, _) | (_, NodeId::Tag { .. }) => Vec::new(),
-                    (Route::Manual(bends), _) => bends.points().to_vec(),
+                source: owned_end(wire.source),
+                bends: match &wire.route {
+                    Route::Automatic => Vec::new(),
+                    Route::Manual(bends) => bends.points().to_vec(),
                 },
                 marks,
                 placed,
                 quantity,
                 is_arming,
-            })
+            }
         });
         let wires: Vec<Wire> = wires.collect();
         let blocks_by_id = blocks.iter().enumerate();
@@ -435,12 +450,66 @@ impl Picture {
         index.is_some_and(|index| self.wires[*index].is_arming)
     }
 
-    /// Returns what a wire of the graph can start at, in the order of the items.
+    /// Returns what a wire of the graph can start at, in the order of the items. A tag
+    /// is left out, which stands for the source of its label.
     pub fn starts(&self) -> impl Iterator<Item = WireReference> {
-        self.blocks.iter().flat_map(|block| {
+        let blocks = self.blocks.iter();
+        let blocks = blocks.filter(|block| !matches!(block.id, ItemId::Tag { .. }));
+        blocks.flat_map(|block| {
             let ports = block.ports.iter();
             ports.filter_map(|port| reference(&Endpoint::new(block.id.clone(), port.id.clone())))
         })
+    }
+
+    /// Returns whether a wire from a port to another one adds no error. It replaces the
+    /// present wire of the target.
+    pub(crate) fn can_wire(&self, source: &WireId, target: &WireId) -> bool {
+        self.allows(source, target, None)
+    }
+
+    fn allows(&self, source: &WireId, target: &WireId, replaced: Option<&WireId>) -> bool {
+        let compute = || self.project.connections(&self.path);
+        let connections = self.connections.get_or_init(compute).as_ref();
+        connections.is_some_and(|connections| {
+            let replaced = replaced.map(borrowed_end);
+            connections.can_connect(borrowed_end(source), borrowed_end(target), replaced)
+        })
+    }
+
+    /// Returns the tags of a label that inputs or outports read, each with these.
+    pub fn readers(&self, label: &str) -> Vec<(ItemId, Vec<WireTarget>)> {
+        let readers = self.project.label_readers(&self.path, label).into_iter();
+        let item = |tag: &str| ItemId::Tag {
+            label: label.into(),
+            tag: tag.into(),
+        };
+        readers.map(|(tag, readers)| (item(tag), readers)).collect()
+    }
+
+    /// Returns an outport that keeps the items from being removed, because it would
+    /// lose its source.
+    pub(crate) fn dependent_outport(&self, items: &[ItemId]) -> Option<&str> {
+        let graph = self.graph()?;
+        let mut outports = graph.outports.iter();
+        let is_removed = |from: &WireReference| {
+            items.iter().any(|item| match (item, from) {
+                (ItemId::Inport(own), WireReference::Inport(name)) => **own == **name,
+                (ItemId::Block(own), WireReference::Output { block, .. }) => **own == **block,
+                (ItemId::Label(own), WireReference::Output { block, .. }) => {
+                    **own == **block && graph.label_of(from).is_some()
+                }
+                (ItemId::Tag { label, tag }, WireReference::Output { block, output }) => {
+                    **label == **block && **tag == **output && graph.label_of(from).is_some()
+                }
+                _ => false,
+            })
+        };
+        let found = outports.find(|port| {
+            let from = &port.from.value;
+            let is_reader = is_removed(from) || is_removed(graph.direct(from));
+            is_reader && !items.contains(&ItemId::Outport(port.name().into()))
+        });
+        found.map(|port| port.name())
     }
 
     /// Returns whether the graph has an item.
@@ -518,13 +587,19 @@ fn stages<'a>(project: &'a Snapshot, path: &str) -> HashMap<&'a str, &'a str> {
     blocks.collect()
 }
 
-/// Returns the places of the items in the order of the diagram.
-fn positions(graph: &Graph) -> impl Iterator<Item = model::Point> {
+/// Returns the places of the items in the order of the diagram. The place of a label or a
+/// tag is the end of its wires.
+pub(crate) fn positions(graph: &Graph) -> impl Iterator<Item = model::Point> {
     let notes = graph.notes.iter().map(|note| note.position);
     let inports = graph.inports.iter().map(|port| port.position);
+    let labels = graph.labels.iter().flat_map(|label| {
+        let tags = label.tags.iter().map(|tag| tag.position);
+        std::iter::once(label.position).chain(tags)
+    });
     let blocks = graph.blocks.iter().map(|block| block.position);
     let outports = graph.outports.iter().map(|port| port.position);
-    notes.chain(inports).chain(blocks).chain(outports)
+    let ports = inports.chain(labels).chain(blocks).chain(outports);
+    notes.chain(ports)
 }
 
 fn owned_port(port: Port<'_, nf_layout::PortId<'_>, ()>) -> Port<'static, PortId, ()> {
@@ -544,6 +619,8 @@ fn borrowed_end(end: &WireId) -> nf_layout::WireId<'_> {
     let block = match &end.block {
         ItemId::Note(index) => NodeId::Note(*index),
         ItemId::Inport(name) => NodeId::Inport(name),
+        ItemId::Label(name) => NodeId::Label(name),
+        ItemId::Tag { label, tag } => NodeId::Tag { label, tag },
         ItemId::Block(name) => NodeId::Block(name),
         ItemId::Outport(name) => NodeId::Outport(name),
     };
@@ -554,32 +631,41 @@ fn borrowed_end(end: &WireId) -> nf_layout::WireId<'_> {
     Endpoint::new(block, port)
 }
 
-/// Returns an end with owned names; `None` for one at a label or a tag.
-fn owned_end(end: nf_layout::WireId<'_>) -> Option<WireId> {
-    Some(Endpoint::new(ItemId::of(end.block)?, end.port.into()))
+fn owned_end(end: nf_layout::WireId<'_>) -> WireId {
+    Endpoint::new(end.block.into(), end.port.into())
 }
 
 /// Returns the start of a direct wire, which is the source of the label for one from a
-/// tag. The tag of a label without a source stands for an unknown output.
-fn start(graph: &Graph, source: nf_layout::WireId<'_>) -> Option<WireId> {
-    let NodeId::Tag { label, tag } = source.block else {
-        return owned_end(source);
+/// tag. The tag of a label without a source stands for itself.
+fn direct(graph: &Graph, source: nf_layout::WireId<'_>) -> WireId {
+    let label = match source.block {
+        NodeId::Tag { label, .. } => graph.labels.get(label),
+        _ => None,
     };
-    let output = |block: &str, output: &str| {
-        Endpoint::new(ItemId::Block(block.into()), PortId::Output(output.into()))
-    };
-    let from = graph.labels.get(label)?.source.as_ref();
-    Some(match from.map(|source| &source.from.value) {
-        Some(WireReference::Inport(name)) => {
+    match label.and_then(|label| label.source.as_ref()) {
+        Some(from) => start(&from.from.value),
+        None => owned_end(source),
+    }
+}
+
+/// Returns the port that a reference to an inport or to the output of a block names.
+pub(crate) fn start(from: &WireReference) -> WireId {
+    match from {
+        WireReference::Inport(name) => {
             let name: Arc<str> = name.as_str().into();
             Endpoint::new(ItemId::Inport(name.clone()), PortId::Output(name))
         }
-        Some(WireReference::Output {
-            block,
-            output: port,
-        }) => output(block, port),
-        None => output(label, tag),
-    })
+        WireReference::Output { block, output } => Endpoint::new(
+            ItemId::Block(block.as_str().into()),
+            PortId::Output(output.as_str().into()),
+        ),
+    }
+}
+
+/// Returns the end of the wires to a label.
+pub(crate) fn label_end(label: &str) -> WireId {
+    let name: Arc<str> = label.into();
+    Endpoint::new(ItemId::Label(name.clone()), PortId::Input(name))
 }
 
 impl Diagram for Picture {
@@ -599,7 +685,8 @@ impl Diagram for Picture {
             let drawn = egui_flowgraph::geom::Wire::new(id.clone(), source, id, route);
             match (&wire.id.block, wire.quantity.label()) {
                 (ItemId::Block(_), Some(quantity)) => drawn.with_label(quantity),
-                // The label of a wire to an outport stands at the other wires of its source.
+                // The quantity of a wire to an outport or a label stands at the other wires
+                // of its source.
                 _ => drawn,
             }
         })
@@ -612,15 +699,7 @@ impl Diagram for Picture {
         target: PortRefOf<'_, Self>,
         replaced: Option<&Self::WireId>,
     ) -> bool {
-        let compute = || self.project.connections(&self.path);
-        let connections = self.connections.get_or_init(compute).as_ref();
-        connections.is_some_and(|connections| {
-            connections.can_connect(
-                borrowed_end(&source.endpoint()),
-                borrowed_end(&target.endpoint()),
-                replaced.map(borrowed_end),
-            )
-        })
+        self.allows(&source.endpoint(), &target.endpoint(), replaced)
     }
 
     /// Allows another size for blocks without a symbol, which has its own. The other

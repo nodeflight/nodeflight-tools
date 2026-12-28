@@ -163,6 +163,10 @@ pub fn request(
             tab: tab.id(),
             subsystem,
         }),
+        CanvasEvent::Label(labelling) => Some(Request::Label {
+            tab: tab.id(),
+            labelling,
+        }),
         CanvasEvent::Refused { at } => {
             tab.canvas().report(refusal(access, &graph), at);
             None

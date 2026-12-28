@@ -21,7 +21,9 @@ use std::path::PathBuf;
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icon;
 use nf_app::{Snapshot, StepId, Version};
-use nf_diagram::{Act, Alignment, Axis, Copied, Edit, ItemId, Missing, Pasted, Point, Subsystem};
+use nf_diagram::{
+    Act, Alignment, Axis, Copied, Edit, ItemId, Labelling, Missing, Pasted, Point, Subsystem,
+};
 
 use crate::catalog::CatalogView;
 use crate::dock::PanelKind;
@@ -103,12 +105,17 @@ pub enum Request {
         graph: String,
         at: Point,
         edit: Edit,
-        pasted: Pasted,
+        pasted: Box<Pasted>,
     },
     /// Asks for the name of a graph that takes blocks of the graph in the tab.
     Subsystem {
         tab: TabId,
         subsystem: Subsystem,
+    },
+    /// Asks for the name of a label for the graph in the tab.
+    Label {
+        tab: TabId,
+        labelling: Labelling,
     },
     /// Asks for the name of a new graph of the project.
     NewGraph,
@@ -316,7 +323,7 @@ impl Action {
                     return Err("Read-only graph");
                 }
                 match act.missing(&graph.selected) {
-                    Some(Missing::Content) => return Err("No selected block or note"),
+                    Some(Missing::Content) => return Err("No selected block, label or note"),
                     Some(Missing::Two) => return Err("Fewer than two selected items"),
                     Some(Missing::Three) => return Err("Fewer than three selected items"),
                     Some(Missing::Block) => return Err("No selected block"),

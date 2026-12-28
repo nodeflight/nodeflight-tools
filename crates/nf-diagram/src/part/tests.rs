@@ -64,9 +64,9 @@ fn every_part_looks_as_the_block_that_a_user_adds() {
             let graph = graph.expect("edit applies");
             let diagram = project.diagram_of(path, &graph).expect("graph exists");
             let mut items = diagram.blocks().zip(diagram.bodies());
-            let new = items.find(|(block, _)| edit.select.first() == ItemId::of(block.id).as_ref());
+            let new = items.find(|(block, _)| edit.select.first() == Some(&block.id.into()));
             let (block, body) = new.expect("graph has the block");
-            let added = Block::new(block, body, own.position).expect("part is a block");
+            let added = Block::new(block, body, own.position);
 
             assert_eq!(own.rect, added.rect, "{name}");
             assert_eq!(own.rect.size(), rect.size(), "{name}");

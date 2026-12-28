@@ -16,16 +16,20 @@
 
 //! Painting of the items of a graph, as the SVG drawings of `nf-layout` do.
 
-use egui_flowgraph::egui::epaint::{CircleShape, CubicBezierShape, RectShape};
+use std::collections::BTreeSet;
+use std::f32::consts::FRAC_PI_2;
+use std::sync::Arc;
+
+use egui_flowgraph::egui::epaint::{CircleShape, CubicBezierShape, RectShape, TextShape};
 use egui_flowgraph::egui::{
     self, Align, Align2, Color32, CornerRadius, Label, Layout, Painter, Pos2, RichText, Sense,
     Shape, Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
 };
 use egui_flowgraph::geom::WireOf;
-use egui_flowgraph::geom::{Anchor, Diagram, Point, Rect, TextAlign, Vec2};
+use egui_flowgraph::geom::{Anchor, Diagram, Point, Rect, TextAlign, TextDirection, Vec2};
 use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter, WireStyle};
 use nf_layout::{
-    Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure,
+    Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure, Flag,
     LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks,
 };
 
@@ -46,6 +50,8 @@ const TAG: f32 = 9.0;
 const TAG_DISTANCE: f32 = 12.0;
 /// Width of the frame around the blocks of a stage.
 const FRAME: f32 = 6.0;
+/// Width of the line around the flags of the selected label.
+const RELATION: f32 = 3.0;
 
 /// Sample of the legend: its size, and the size of a stripe in it.
 const SAMPLE: egui::Vec2 = vec2(36.0, 14.0);
@@ -72,6 +78,8 @@ pub(crate) struct Look<'a> {
     pub(crate) picture: &'a Picture,
     /// Stage whose blocks have a frame.
     pub(crate) stage: Option<&'a str>,
+    /// Labels whose flags all have a frame, because one of them is selected.
+    pub(crate) labels: BTreeSet<Arc<str>>,
 }
 
 impl Appearance<Picture> for Look<'_> {
@@ -81,6 +89,14 @@ impl Appearance<Picture> for Look<'_> {
         };
         if let Some(stage) = &block.stage {
             membership(painter, stage, self.stage == Some(stage));
+        }
+        if let Outline::Flag(flag) = &block.outline
+            && block
+                .id
+                .label()
+                .is_some_and(|label| self.labels.contains(label))
+        {
+            relation(painter, flag, block);
         }
         paint_body(painter, block);
     }
@@ -144,7 +160,12 @@ pub(crate) fn paint_body<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Bloc
             Some([red, green, blue]) => Color32::from_rgb(red, green, blue),
             None => painter.text_color(),
         };
-        painter.colored_text(position, alignment(text), text.size, &text.text, color);
+        match text.direction {
+            TextDirection::Level => {
+                painter.colored_text(position, alignment(text), text.size, &text.text, color);
+            }
+            TextDirection::Upright => upright(canvas, transform, text, position, color),
+        }
     }
     if let Some(sign) = &block.sign {
         let sign = shown_sign(sign, painter.transform.scale(), moved);
@@ -225,6 +246,38 @@ fn membership(painter: &BlockPainter<'_, Picture>, stage: &str, is_marked: bool)
     }
     let position = Point::new(rect.min().x, rect.min().y - TAG_DISTANCE);
     painter.text(position, Align2::LEFT_CENTER, TAG, stage);
+}
+
+/// Shows a flag of the label that is selected: a wide line around it in the colour of the
+/// selection, weaker than the one of the selected flag itself.
+fn relation(painter: &BlockPainter<'_, Picture>, flag: &Flag, block: &Block) {
+    let moved = painter.block.rect.min() - block.rect.min();
+    let corners = flag
+        .corners()
+        .map(|c| painter.transform.to_screen(c + moved));
+    let width = 2.0 * RELATION * painter.transform.scale();
+    let color = painter.visuals.hyperlink_color.gamma_multiply(0.4);
+    let line = Stroke::new(width.max(4.0), color);
+    painter
+        .painter
+        .add(Shape::closed_line(corners.to_vec(), line));
+}
+
+/// Paints a text that reads upwards, beside the texts of the widget, which are level.
+fn upright(painter: &Painter, transform: &Transform, text: &Text, at: Point, color: Color32) {
+    let size = text.size * transform.scale();
+    // Smaller texts are not legible.
+    if size < 3.0 {
+        return;
+    }
+    let font = egui::FontId::proportional(size);
+    let galley = painter.layout_no_wrap(text.text.clone(), font, color);
+    let align = alignment(text);
+    let corner = align
+        .anchor_size(transform.to_screen(at), galley.size())
+        .min;
+    let shape = TextShape::new(corner, galley, color);
+    painter.add(shape.with_angle_and_anchor(-FRAC_PI_2, align));
 }
 
 fn alignment(text: &Text) -> Align2 {

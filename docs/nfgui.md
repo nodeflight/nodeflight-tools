@@ -2,7 +2,7 @@
 
 Graphical editor for the graphs of a NodeFlight project. It shows graphs as
 [`nfutil render`](nfutil.md) draws them, and edits their wires, blocks, ports,
-notes, schedules and params, the stages of the netlist, and the pins of hardware blocks.
+notes, labels, schedules and params, the stages of the netlist, and the pins of hardware blocks.
 Every change is a batch of [edit commands](commands.md), and one step of the undo history.
 
 ```sh
@@ -44,7 +44,7 @@ arrangement is not stored.
 The compiler runs in the background after each change. Until it has a result, the
 marks and quantities on the wires are those of the state before.
 
-A wire has its quantity as a label. The label is left out for the quantity `1`, for a
+A wire has its quantity as a text. The text is left out for the quantity `1`, for a
 bool or a permit, for a quantity that the compiler does not report, and where the instances of the
 graph differ in it. The tooltip of the wire and the inspector tell which one it is:
 
@@ -59,8 +59,8 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as in
 `quantity notch_coef, float size 4`, and the inspector has it as `Type`.
 
-A wire to an outport has no label. Its quantity is the one of another wire from the
-same source, and `unknown` without such a wire.
+A wire to an outport or to a [label](#labels) has no text. Its quantity is the one of
+another wire from the same source, and `unknown` without such a wire.
 
 The menu has the choice between a light and a dark theme. `System` is the default.
 On Linux the window system does not report a theme to the editor, and `System` is
@@ -95,7 +95,7 @@ one, the panel shows the list.
 | Select several blocks | Click with `Shift`, or a drag of a frame |
 | Move the selected blocks | Drag |
 | Delete the selection | `Delete` or `Backspace` |
-| Rename a block or a port, edit a note | `F2`, or a double click on a port or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
+| Rename a block, a port or a label, edit a note | `F2`, or a double click on a port, a label or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
 | Resize a block | Drag of a corner of the selected block. Not for a block with a symbol |
 | Turn the selected blocks | `R` rotates, `F` flips |
 | Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` |
@@ -114,6 +114,9 @@ one, the panel shows the list.
 | Disconnect | Drag of the end to an empty place |
 | Draw the route of a wire | Drag of a segment |
 | Add a block | Drag from the catalog, or a double click there |
+| Go from a tag to its [label](#labels) | Double click on the tag |
+| Add a label, replace a wire by a label | Context menu of an empty place, an output or a wire |
+| Connect an input to a label | Context menu of the input, or drag from a tag of the label |
 | Add a note | Context menu of an empty place, or the panel Inspector |
 | Context menu | Right click on a block, a wire, a port or an empty place |
 
@@ -183,10 +186,43 @@ dashed. A bool is no permit: the module `arming_gate` makes one from switches.
 An outport always has a source, so its wire moves to another source and is not taken
 away. Its route is always automatic.
 
+### Labels
+
+A [label](formats/nfgraph.md#labels) gives a signal a name, and its tags give the signal
+to inputs elsewhere in the graph without a wire across it. Label and tag are flags with the
+name, which point in the direction of the signal and have the colour of its type. Flags of
+the type `arming` have the dashed line of the arming wires. Flags are selected, moved,
+rotated, flipped, copied and deleted like blocks. All flags with the name of a selected one
+have a wide line around them.
+
+| Menu of | Entry | Effect |
+| - | - | - |
+| Empty place | `Add label` | Adds a label without a source |
+| Output, inport | `Add label` | Adds a label that reads the output |
+| Output, inport | `Replace wires by label` | Adds a label that reads the output, and a tag in place of each direct wire to an input |
+| Wire | `Replace by label` | The same for one wire |
+| Input, outport | `Connect to label` | Lists the labels whose type and quantity fit. The chosen one gets a tag beside the input, which takes the place of the present wire |
+| Label | `Readers` | Lists the inputs that read the label. A choice goes to the tag |
+| Label | `Replace by wires` | Removes the label and connects its readers to its source |
+| Label, tag | `Rename`, `Rename label` | Renames the label for all its readers |
+| Tag | `Go to label` | Selects the label |
+
+- A dialog asks for the name of a new label. Blocks, inports and labels share their names. A
+  refused name stays in the dialog with the reason.
+- An entry that cannot be used is dimmed, and the text under the pointer has the reason:
+  `Replace by wires` for a label without a source, `Connect to label` without a fitting
+  label, and `Cut` and `Delete` for an item that an outport reads.
+- A wire that is drawn to a label becomes its source, and a wire from a tag gives the
+  signal to one more input. A label is marked as a target when the output fits every reader.
+- A deleted tag takes its wires along, and a deleted label also its tags. When inputs lose
+  their source by that, a question lists them. `Cancel` and `Escape` change nothing. When
+  the project has changed since the question opened, only `Cancel` is possible.
+- A label stays without a source when its source block is deleted. That opens no question.
+
 ### New blocks
 
 A new block has a free name, made from the name of its module or graph, and a free
-place near the pointer. When the graph has one schedule, the block takes it for each
+place near the pointer, clear of blocks, notes and labels. When the graph has one schedule, the block takes it for each
 argument that needs one. The other arguments and the inputs are empty. The project
 stays editable with such a block and can be saved, and the panel Problems names what
 is missing.
@@ -195,16 +231,20 @@ A deletion takes the wires of the deleted items along.
 
 ### Copy and paste
 
-The clipboard has blocks and notes as a [text](copies.md). It goes to another graph,
+The clipboard has blocks, notes, labels and tags as a [text](copies.md). It goes to another graph,
 to another project in another window, and to any program that takes a text. A later
 change of the graph does not change the copy.
 
-- `Copy` and `Cut` take the selected blocks and notes. Ports are part of the interface
+- `Copy` and `Cut` take the selected blocks, notes, labels and tags. Ports are part of the interface
   of the graph and stay out. A message tells their number. A cut leaves them in place.
 - `Paste` puts the items at the pointer. `Paste` of the menu of the window, and
   `Duplicate`, put them beside other items, at a free place.
 - The new items are selected. [Copies](copies.md#paste) has the rules for their names,
   wires and params. A message names new params and inputs without a source.
+- A pasted label gets a free name, and the tags that were copied with it follow. A tag
+  without its label is one more tag of the label in the same graph. In another graph it is
+  left out, its inputs stay open, and a message names the label.
+- A label that is cut and pasted in the same graph keeps its name and its readers.
 - A paste of a cut in the same graph also reconnects the blocks that read the cut ones,
   as far as their inputs are still [the same and open](copies.md#restored-wires). A
   message names each wire that stays away, with the reason. A paste of a copy reconnects
@@ -244,7 +284,8 @@ an instance in their place, as the command
 [`create_subsystem`](commands.md#subsystems) does. A dialog asks for the name, which the graph
 and the instance get. A refused name stays in the dialog with the reason. When the graph
 has changed since the dialog opened, the action is refused. The instance is selected
-afterwards.
+afterwards. A [label](#labels) with flags or readers on both sides becomes a port with its
+name, and stays on each side where it has readers.
 
 ### Stages
 

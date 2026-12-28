@@ -20,14 +20,14 @@ use std::sync::Arc;
 
 use egui_flowgraph::egui::{
     self, Align, Area, Button, Context, Id, Key, Label, LayerId, Layout, Order, Popup, PopupAnchor,
-    PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, Stroke, StrokeKind,
-    TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
+    PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, ScrollArea, Stroke,
+    StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use egui_flowgraph::geom::{Hit, Point, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
 use nf_app::Revisions;
 
-use crate::act::{ARRANGE, Act, Copied, Pasted, Subsystem};
+use crate::act::{Act, Copied, Labelling, Pasted, Subsystem};
 use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
 use crate::menu::{self, Choice, Entry, Line};
 use crate::paint;
@@ -41,6 +41,8 @@ pub const DISMISS: &str = "Dismiss";
 /// Width of a message, and the least width of a field for a name.
 const MESSAGE_WIDTH: f32 = 360.0;
 const FIELD_WIDTH: f32 = 120.0;
+/// Greatest height of the entries behind one line of a menu.
+const GROUP_HEIGHT: f32 = 320.0;
 
 type State = FlowgraphState<ItemId, PortId, WireId>;
 
@@ -133,11 +135,13 @@ pub enum CanvasEvent {
     /// The user pasted or duplicated items.
     Paste {
         edit: Edit,
-        pasted: Pasted,
+        pasted: Box<Pasted>,
         at: Point,
     },
     /// The user asked for a graph from the selected blocks, which needs a name.
     Subsystem(Subsystem),
+    /// The user asked for a label, which needs a name.
+    Label(Labelling),
     /// The user tried to change a graph in [`Mode::ReadOnly`].
     Refused { at: Point },
     /// The user opened a block by its name.
@@ -158,9 +162,11 @@ impl Canvas {
             self.reveal(picture, &item, ui.available_size());
         }
         let pasted = self.receive(ui, mode);
+        let labels = self.state.selection.blocks().filter_map(ItemId::label);
         let look = paint::Look {
             picture,
             stage: self.stage.as_deref(),
+            labels: labels.cloned().collect(),
         };
         let shown = Flowgraph::new(&**picture, &mut self.state)
             .appearance(&look)
@@ -332,8 +338,13 @@ impl Canvas {
                 copied,
                 at,
             }),
-            Act::Duplicate => edit::duplicate(picture, items)
-                .map(|(edit, pasted)| CanvasEvent::Paste { edit, pasted, at }),
+            Act::Duplicate => {
+                edit::duplicate(picture, items).map(|(edit, pasted)| CanvasEvent::Paste {
+                    edit,
+                    pasted: Box::new(pasted),
+                    at,
+                })
+            }
             Act::Subsystem => Ok(CanvasEvent::Subsystem(Subsystem::new(picture, items))),
             Act::Align(_) | Act::Distribute(_) => {
                 return self.answer(Ok(edit::arrange(picture, items, act)), at);
@@ -393,7 +404,11 @@ impl Canvas {
             return Some(CanvasEvent::Refused { at });
         }
         let pasted = edit::paste(picture, text, at);
-        let event = pasted.map(|(edit, pasted)| CanvasEvent::Paste { edit, pasted, at });
+        let event = pasted.map(|(edit, pasted)| CanvasEvent::Paste {
+            edit,
+            pasted: Box::new(pasted),
+            at,
+        });
         self.conclude(event, at)
     }
 
@@ -531,12 +546,19 @@ impl Canvas {
             Event::Open {
                 block: ItemId::Block(name),
             } => events.push(CanvasEvent::Open(name.to_string())),
+            // A tag leads to its label, which can be out of the view.
+            Event::Open {
+                block: ItemId::Tag { label, .. },
+            } => {
+                self.select(ItemId::Label(label));
+                ctx.request_repaint();
+            }
             Event::Open { block: item } => self.open_rename(picture, mode, item, at, events),
             Event::ContextMenu { target, position } => {
                 self.overlay = Overlay::Menu {
                     at: position,
                     picture: picture.clone(),
-                    lines: menu::lines(picture, target.as_ref(), &self.state.selection),
+                    lines: menu::lines(picture, target.as_ref(), &self.state.selection, position),
                 };
             }
             _ => {}
@@ -645,9 +667,21 @@ impl Canvas {
             Choice::Rename(item) => return self.open_rename(picture, mode, item, at, events),
             Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
             Choice::Fit => return self.fit(),
-            Choice::Note if mode == Mode::ReadOnly => {
+            Choice::Show(item) => {
+                self.select(item);
+                return ctx.request_repaint();
+            }
+            Choice::Note | Choice::Label(_) | Choice::Connect { .. } | Choice::Wires(_)
+                if mode == Mode::ReadOnly =>
+            {
                 return events.push(CanvasEvent::Refused { at });
             }
+            Choice::Label(subject) => {
+                let labelling = Labelling::new(picture, subject);
+                return events.push(CanvasEvent::Label(labelling));
+            }
+            Choice::Connect { label, target } => edit::connect_label(picture, &label, &target),
+            Choice::Wires(label) => edit::label_to_wires(picture, &label),
             Choice::Note => picture.add_note(Some(at)),
             Choice::Catalog => return events.push(CanvasEvent::OpenCatalog),
             Choice::DefaultSize(_) | Choice::Side { .. } if mode == Mode::ReadOnly => {
@@ -718,16 +752,23 @@ fn show_menu(ui: &mut Ui, lines: &[Line]) -> Option<Choice> {
     for line in lines {
         let of_line = match line {
             Line::Entry(entry) => show_entry(ui, entry),
-            Line::Arrange(entries) => {
-                let shown = ui.menu_button(ARRANGE, |ui| {
+            Line::Group { label, entries } => {
+                let shown = ui.menu_button(*label, |ui| {
                     ui.set_width(200.0);
-                    let mut chosen = None;
-                    for entry in entries {
-                        chosen = chosen.or(show_entry(ui, entry));
-                    }
-                    chosen
+                    let list = ScrollArea::vertical().max_height(GROUP_HEIGHT);
+                    let shown = list.show(ui, |ui| {
+                        let shown = entries.iter().map(|entry| show_entry(ui, entry));
+                        shown.fold(None, Option::or)
+                    });
+                    shown.inner
                 });
                 shown.inner.flatten()
+            }
+            Line::Dimmed { label, reason } => {
+                let button = ui.add_enabled(false, Button::selectable(false, label));
+                button.widget_info(|| WidgetInfo::labeled(Role::Button, false, label));
+                button.on_disabled_hover_text(reason);
+                None
             }
         };
         chosen = chosen.or(of_line);
@@ -791,7 +832,7 @@ fn show_rename(ui: &Ui, canvas: &Response, rename: &mut Rename, rect: Rect) -> F
         let field = ui.add(field.id(id.with("field")));
         let name = match &rename.item {
             ItemId::Note(_) => "Text of note".to_owned(),
-            item => format!("Name of {}", edit::shown(std::slice::from_ref(item))),
+            item => format!("Name of {}", edit::named(item)),
         };
         ui.ctx()
             .accesskit_node_builder(field.id, |node| node.set_label(name));

@@ -24,6 +24,7 @@ pub mod common;
 
 use std::sync::Arc;
 
+use common::arming;
 use common::flat;
 use common::nested::Nested;
 use common::projects::Files;
@@ -53,6 +54,13 @@ pub fn open_with_symbols(nodes: &str) -> Memory {
     for path in [symbols::MODULES, symbols::PATH] {
         files.insert(path.to_owned(), symbols[path].clone());
     }
+    open_files(files)
+}
+
+/// Opens the same project with the modules around a permit.
+pub fn open_with_arming(nodes: &str) -> Memory {
+    let mut files = files(nodes);
+    files.insert(arming::PATH.to_owned(), arming::MODULES.into());
     open_files(files)
 }
 

@@ -30,7 +30,7 @@ use nf_app::command::Command;
 use nf_app::{
     BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
 };
-use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Pasted, Point, Subsystem};
+use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
 use crate::catalog::CatalogPanel;
@@ -38,8 +38,8 @@ use crate::channel::{Answer, Visit};
 use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
-    self, AdditionAnswer, AdditionQuestion, ConflictAnswer, LeftAnswer, NameAnswer, NameField,
-    RemovalAnswer, RemovalQuestion, UnsavedAnswer,
+    self, AdditionAnswer, AdditionQuestion, ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion,
+    NameAnswer, NameField, RemovalAnswer, RemovalQuestion, UnsavedAnswer,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
@@ -118,6 +118,15 @@ enum Dialog {
     Remove(RemovalQuestion),
     /// An edit adds blocks of modules with a warning.
     Add(Box<Proposal>),
+    /// An edit removes labels or tags that inputs read.
+    Lose(Box<Loss>),
+}
+
+/// Edit that waits for the user to confirm which inputs lose their source.
+struct Loss {
+    question: LossQuestion,
+    edit: Edit,
+    sequel: Sequel,
 }
 
 /// Edit that waits for the user to confirm what it adds.
@@ -138,7 +147,7 @@ enum Sequel {
     Cut { place: Place, copied: Copied },
     Pasted {
         place: Place,
-        pasted: Pasted,
+        pasted: Box<Pasted>,
         /// Wires of the cut that do not come back.
         left: Vec<LeftWire>,
         /// Stages of the cut that the blocks do not come back to.
@@ -177,6 +186,11 @@ enum Unnamed {
         tab: TabId,
         subsystem: Subsystem,
     },
+    /// Goes into the graph in a tab.
+    Label {
+        tab: TabId,
+        labelling: Labelling,
+    },
 }
 
 impl Unnamed {
@@ -189,6 +203,11 @@ impl Unnamed {
             Self::Subsystem { subsystem, .. } => {
                 subsystem.edit(name).map_err(|refusal| refusal.to_string())
             }
+            Self::Label { labelling, .. } => match labelling.edit(name) {
+                Ok(Some(edit)) => Ok(edit),
+                Ok(None) => Err("[edit error]: Unknown source of label".to_owned()),
+                Err(refusal) => Err(refusal.to_string()),
+            },
         }
     }
 }
@@ -698,6 +717,12 @@ impl App {
                     subject: Unnamed::Subsystem { tab, subsystem },
                 });
             }
+            Request::Label { tab, labelling } => {
+                self.dialog = Some(Dialog::Name {
+                    name: NameField::new(labelling.free_name()),
+                    subject: Unnamed::Label { tab, labelling },
+                });
+            }
             Request::Stage { project, act } => self.act_on_stage(ctx, project, act, now),
             Request::Hardware(edit) => {
                 self.send(ctx, edit, Sequel::Panel, now);
@@ -715,9 +740,22 @@ impl App {
         }
     }
 
-    /// Applies an edit of the user, asks about what it adds, or shows why it is refused.
-    /// Every edit of a widget comes here.
+    /// Applies an edit of the user, asks about what it adds or takes away, or shows why it
+    /// is refused. Every edit of a widget comes here.
     fn send(&mut self, ctx: &Context, edit: Edit, sequel: Sequel, now: f64) -> Sent {
+        // One question at a time. With another one, the user has not seen this loss.
+        if !edit.lost.is_empty() {
+            if self.dialog.is_some() {
+                self.refuse(sequel, "[view error]: Unanswered question".to_owned());
+            } else {
+                self.dialog = Some(Dialog::Lose(Box::new(Loss {
+                    question: LossQuestion::default(),
+                    edit,
+                    sequel,
+                })));
+            }
+            return Sent::Open;
+        }
         self.send_with(ctx, edit, sequel, None, now)
     }
 
@@ -798,6 +836,9 @@ impl App {
                 }
                 Unnamed::Subsystem { tab, subsystem } => {
                     self.show_result(tab, subsystem.graph(), edit);
+                }
+                Unnamed::Label { tab, labelling } => {
+                    self.show_result(tab, labelling.graph(), edit);
                 }
             },
         }
@@ -1053,6 +1094,7 @@ impl App {
             Some(Dialog::Name { subject, name }) => self.ask_name(ctx, subject, name, now),
             Some(Dialog::Remove(question)) => self.ask_removal(ctx, question, now),
             Some(Dialog::Add(proposal)) => self.ask_addition(ctx, proposal, now),
+            Some(Dialog::Lose(loss)) => self.ask_loss(ctx, loss, now),
             None => self.ask_conflict(ctx, now),
         }
     }
@@ -1094,6 +1136,7 @@ impl App {
             Unnamed::Subsystem { subsystem, .. } => {
                 dialogs::subsystem(ctx, subsystem.blocks().len(), &mut name)
             }
+            Unnamed::Label { labelling, .. } => dialogs::label(ctx, labelling, &mut name),
         };
         match answer {
             Some(NameAnswer::Cancel) => return,
@@ -1139,6 +1182,26 @@ impl App {
                 } = *proposal;
                 let confirmation = question.additions.confirm();
                 self.send_with(ctx, edit, sequel, Some(&confirmation), now);
+            }
+        }
+    }
+
+    fn ask_loss(&mut self, ctx: &Context, mut loss: Box<Loss>, now: f64) {
+        let shown = self.document.as_ref().and_then(Document::shown);
+        let is_current = shown.is_some_and(|shown| {
+            let mut revisions = loss.edit.revisions.iter();
+            revisions.all(|(path, revision)| shown.revision(path).as_ref() == Some(revision))
+        });
+        let verb = match loss.sequel {
+            Sequel::Cut { .. } => "Cut",
+            _ => "Delete",
+        };
+        match loss.question.ask(ctx, &loss.edit, verb, is_current) {
+            None => self.dialog = Some(Dialog::Lose(loss)),
+            Some(LossAnswer::Cancel) => self.withdraw(&loss.sequel),
+            Some(LossAnswer::Apply) => {
+                let Loss { edit, sequel, .. } = *loss;
+                self.send_with(ctx, edit, sequel, None, now);
             }
         }
     }

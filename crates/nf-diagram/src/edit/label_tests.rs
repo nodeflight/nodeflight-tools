@@ -1,0 +1,592 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::act::{Labelled, Labelling};
+use crate::support::{self, Memory, apply, draw, open};
+
+/// Label `l` with two tags, of which `t1` feeds two inputs, the label `free` without a
+/// source, and the output `a.out` with two direct wires.
+const TEXT: &str = r#"schedule s
+inport u {
+    at 0 0
+}
+outport y from="b.out" {
+    at 700 5
+}
+label free {
+    at 100 300
+}
+label l from="u" {
+    at 130 10
+    via 120 60
+    via 125 60
+    tag t1 {
+        at 80 110
+    }
+    tag t2 {
+        at 280 110
+    }
+}
+block a module=gain {
+    at 100 100
+    arg s=s
+    input in from="l.t1"
+    input k from="l.t1"
+}
+block b module=gain {
+    at 300 100
+    arg s=s
+    input in from="l.t2"
+    input k from="a.out" side=bottom
+}
+block e module=every {
+    at 300 220
+    arg count=3
+}
+block f module=every {
+    at 500 220
+    arg count=3
+    input on from="e.high"
+}
+"#;
+
+fn block(name: &str) -> ItemId {
+    ItemId::Block(name.into())
+}
+
+fn label(name: &str) -> ItemId {
+    ItemId::Label(name.into())
+}
+
+fn tag(label: &str, tag: &str) -> ItemId {
+    ItemId::Tag {
+        label: label.into(),
+        tag: tag.into(),
+    }
+}
+
+fn input(block_name: &str, name: &str) -> WireId {
+    WireId::new(block(block_name), PortId::Input(name.into()))
+}
+
+fn output(block_name: &str, name: &str) -> WireId {
+    WireId::new(block(block_name), PortId::Output(name.into()))
+}
+
+fn inport() -> WireId {
+    WireId::new(ItemId::Inport("u".into()), PortId::Output("u".into()))
+}
+
+/// Translates an action, applies it and returns its label and the changed lines.
+fn act(text: &str, action: &Action) -> (String, Vec<String>) {
+    edited(text, |picture| {
+        translate(picture, action).expect("action is possible")
+    })
+}
+
+fn edited(text: &str, translate: impl Fn(&Arc<Picture>) -> Option<Edit>) -> (String, Vec<String>) {
+    let mut workspace = open(text);
+    let edit = translate(&draw(&workspace)).expect("action has an effect");
+    let lines = apply(&mut workspace, &edit).unwrap_or_else(|error| panic!("{error}"));
+    (edit.label, lines)
+}
+
+fn check((label, lines): (String, Vec<String>), expected: &str, changes: &[&str]) {
+    assert_eq!(label, expected);
+    assert_eq!(lines, changes, "{label}");
+}
+
+fn delete(blocks: &[ItemId], wires: &[WireId]) -> Action {
+    Event::Delete {
+        blocks: blocks.to_vec(),
+        wires: wires.to_vec(),
+    }
+}
+
+fn lost(action: &Action) -> Vec<String> {
+    let edit = translate(&draw(&open(TEXT)), action).expect("action is possible");
+    edit.expect("action has an effect").lost
+}
+
+fn named(picture: &Arc<Picture>, subject: Labelled, name: &str) -> Option<Edit> {
+    let labelling = Labelling::new(picture, subject);
+    labelling.edit(name).expect("name is valid")
+}
+
+/// Returns the rectangles of the graph by item.
+fn rects(workspace: &Memory) -> Vec<(ItemId, Rect)> {
+    let picture = draw(workspace);
+    let blocks = picture.blocks.iter();
+    blocks.map(|block| (block.id.clone(), block.rect)).collect()
+}
+
+fn assert_apart(workspace: &Memory) {
+    let rects = rects(workspace);
+    for (index, (a, first)) in rects.iter().enumerate() {
+        for (b, second) in &rects[index + 1..] {
+            let is_apart = first.max().x <= second.min().x
+                || second.max().x <= first.min().x
+                || first.max().y <= second.min().y
+                || second.max().y <= first.min().y;
+            assert!(is_apart, "{a:?} {first:?} is on {b:?} {second:?}");
+        }
+    }
+}
+
+#[test]
+fn a_picture_has_labels_and_tags_with_their_own_wires() {
+    let picture = draw(&open(TEXT));
+    let items: Vec<&ItemId> = picture.blocks.iter().map(|block| &block.id).collect();
+    assert_eq!(
+        items[..6],
+        [
+            &ItemId::Inport("u".into()),
+            &label("free"),
+            &label("l"),
+            &tag("l", "t1"),
+            &tag("l", "t2"),
+            &block("a"),
+        ]
+    );
+    let place = |id: &ItemId| picture.block(id).map(|block| block.position);
+    assert_eq!(
+        place(&tag("l", "t2")),
+        Some(model::Point { x: 280, y: 110 })
+    );
+    assert_eq!(place(&block("a")), Some(model::Point { x: 100, y: 100 }));
+    assert_eq!(
+        picture.block(&tag("l", "t1")).expect("tag exists").name,
+        "l"
+    );
+
+    let (source, bends) = picture.wire(&label_end("l")).expect("wire exists");
+    assert_eq!((source, bends.len()), (&inport(), 2));
+    let source = picture.source(&input("a", "in")).expect("wire exists");
+    assert_eq!(source.block, tag("l", "t1"));
+    // A tag stands for the source of its label, which is in the list already.
+    assert!(
+        picture
+            .starts()
+            .all(|start| !start.to_string().starts_with("l."))
+    );
+    let readers = picture.readers("l").into_iter();
+    let readers = readers.map(|(_, readers)| readers.iter().map(ToString::to_string).collect());
+    let readers: Vec<Vec<String>> = readers.collect();
+    assert_eq!(readers, [vec!["a.in", "a.k"], vec!["b.in"]]);
+}
+
+#[test]
+fn a_move_writes_the_ends_of_the_wires() {
+    let action = Event::Move {
+        blocks: vec![label("l"), tag("l", "t1")],
+        offset: Vec2::new(10.0, -20.0),
+        routes: vec![RouteChange {
+            wire: label_end("l"),
+            bends: vec![Point::new(130.0, 40.0)],
+        }],
+    };
+    let lines = [
+        "-at 130 10",
+        "-via 120 60",
+        "-via 125 60",
+        "+at 140 -10",
+        "+via 130 40",
+        "-at 80 110",
+        "+at 90 90",
+    ];
+    check(act(TEXT, &action), "Move 2 items", &lines);
+    let one = Event::Move {
+        blocks: vec![tag("l", "t2")],
+        offset: Vec2::new(0.0, 5.0),
+        routes: Vec::new(),
+    };
+    let lines = ["-at 280 110", "+at 280 115"];
+    check(act(TEXT, &one), "Move tag of label l", &lines);
+}
+
+/// The flags of the names have a length of 20 and more.
+#[test]
+fn a_turn_keeps_the_centre() {
+    let center = |workspace: &Memory, id: &ItemId| {
+        let rects = rects(workspace).into_iter();
+        let found = rects.filter(|(own, _)| own == id).map(|(_, rect)| rect);
+        found.map(|rect| rect.center()).next().expect("item exists")
+    };
+    for id in [label("free"), label("l"), tag("l", "t2")] {
+        let mut workspace = open(TEXT);
+        let before = support::text(&workspace);
+        let place = center(&workspace, &id);
+        let blocks = vec![id.clone()];
+        for _ in 0..4 {
+            let action = Event::Rotate {
+                blocks: blocks.clone(),
+            };
+            let edit = translate(&draw(&workspace), &action).expect("action is possible");
+            apply(&mut workspace, &edit.expect("item turns")).expect("edit applies");
+            assert_eq!(center(&workspace, &id), place, "{id:?}");
+        }
+        let without_bends = |text: &str| {
+            let lines = text.lines().filter(|line| !line.contains("via "));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let after = support::text(&workspace);
+        assert_eq!(without_bends(&after), without_bends(&before));
+
+        let action = Event::Flip { blocks };
+        let edit = translate(&draw(&workspace), &action).expect("action is possible");
+        let edit = edit.expect("item turns");
+        assert!(edit.label.starts_with("Flip "), "{}", edit.label);
+        apply(&mut workspace, &edit).expect("edit applies");
+        assert_eq!(center(&workspace, &id), place, "{id:?}");
+        assert!(support::text(&workspace).contains("orient=left"));
+    }
+}
+
+#[test]
+fn a_label_takes_its_tags_and_their_wires_along() {
+    let whole = delete(&[label("l")], &[]);
+    let (name, lines) = act(TEXT, &whole);
+    assert_eq!(name, "Delete label l");
+    assert!(lines.contains(&"-label l from=\"u\" {".to_owned()));
+    assert!(
+        lines.contains(&"-input k from=\"l.t1\"".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(lost(&whole), ["a.in", "a.k", "b.in"]);
+    // The tags of the same label are no items of their own then.
+    let both = delete(&[tag("l", "t1"), label("l")], &[]);
+    assert_eq!(act(TEXT, &both).1, lines);
+
+    let one = delete(&[tag("l", "t2")], &[]);
+    let expected = ["-tag t2 {", "-at 280 110", "-}", "-input in from=\"l.t2\""];
+    check(act(TEXT, &one), "Delete tag of label l", &expected);
+    assert_eq!(lost(&one), ["b.in"]);
+}
+
+#[test]
+fn a_question_names_only_what_stays_without_a_source() {
+    let none = Vec::<String>::new();
+    assert_eq!(lost(&delete(&[label("l"), block("a")], &[])), ["b.in"]);
+    let wires = [input("b", "in"), input("a", "k")];
+    assert_eq!(lost(&delete(&[label("l")], &wires)), ["a.in"]);
+    assert_eq!(lost(&delete(&[label("free")], &[])), none);
+    assert_eq!(lost(&delete(&[block("a")], &[])), none);
+    assert_eq!(lost(&delete(&[], &[label_end("l")])), none);
+}
+
+#[test]
+fn a_label_stays_without_its_source() {
+    let removed = ["-inport u {", "-at 0 0", "-}"];
+    let cleared = ["-label l from=\"u\" {", "+label l {"];
+    let (name, lines) = act(TEXT, &delete(&[ItemId::Inport("u".into())], &[]));
+    assert_eq!(name, "Delete u");
+    for line in removed.iter().chain(&cleared) {
+        assert!(lines.contains(&(*line).to_owned()), "{line}: {lines:?}");
+    }
+    assert!(!lines.iter().any(|line| line.contains("input ")));
+
+    let wire = label_end("l");
+    let (name, lines) = act(TEXT, &Event::Disconnect { wire });
+    assert_eq!(name, "Disconnect label l");
+    assert_eq!(lines[0], cleared[0]);
+}
+
+#[test]
+fn an_outport_keeps_the_label_that_it_reads() {
+    let text = TEXT.replace("outport y from=\"b.out\"", "outport y from=\"l.t2\"");
+    let picture = draw(&open(&text));
+    let inport = ItemId::Inport("u".into());
+    for (items, error) in [
+        (
+            label("l"),
+            "[edit error]: Cannot remove label l, read by outport y",
+        ),
+        (
+            tag("l", "t2"),
+            "[edit error]: Cannot remove tag t2 of label l, read by outport y",
+        ),
+        (
+            inport,
+            "[edit error]: Cannot clear source of label l, read by outport y",
+        ),
+    ] {
+        let items = [items];
+        assert_eq!(picture.dependent_outport(&items), Some("y"));
+        let edit = translate(&picture, &delete(&items, &[])).expect("action is possible");
+        let edit = edit.expect("action has an effect");
+        // Nothing to ask about an edit that does not apply.
+        assert_eq!(edit.lost, Vec::<String>::new());
+        let found = apply(&mut open(&text), &edit).expect_err("outport reads");
+        assert!(found.starts_with(error), "{found}");
+    }
+    assert_eq!(picture.dependent_outport(&[tag("l", "t1")]), None);
+    let all = [label("l"), ItemId::Outport("y".into())];
+    assert_eq!(picture.dependent_outport(&all), None);
+    let (_, lines) = act(&text, &delete(&all, &[]));
+    assert!(lines.contains(&"-label l from=\"u\" {".to_owned()));
+    // The wire cannot go to another end either.
+    let u = WireId::new(ItemId::Inport("u".into()), PortId::Output("u".into()));
+    let picture = &*picture;
+    let scene = Scene::new(picture);
+    let port = |end: &WireId| scene.port(end).expect("port exists");
+    assert!(!picture.can_connect(port(&u), port(&input("e", "on")), Some(&label_end("l"))));
+}
+
+#[test]
+fn wires_of_labels_are_drawn_and_moved() {
+    let connect = |source: WireId, target: WireId| Event::Connect { source, target };
+    let to_free = connect(output("a", "out"), label_end("free"));
+    let lines = ["-label free {", "+label free from=\"a.out\" {"];
+    check(act(TEXT, &to_free), "Connect a.out to label free", &lines);
+    let of_tag = WireId::new(tag("l", "t2"), PortId::Output("t2".into()));
+    let from_tag = connect(of_tag, input("b", "k"));
+    let lines = [
+        "-input k from=\"a.out\" side=bottom",
+        "+input k from=\"l.t2\" side=bottom",
+    ];
+    check(act(TEXT, &from_tag), "Connect label l to b.k", &lines);
+    let moved = Event::Reconnect {
+        wire: label_end("l"),
+        source: inport(),
+        target: label_end("free"),
+    };
+    let (name, lines) = act(TEXT, &moved);
+    assert_eq!(name, "Connect u to label free");
+    assert!(lines.contains(&"+label l {".to_owned()));
+    assert!(lines.contains(&"+label free from=\"u\" {".to_owned()));
+    let route = Event::ClearRoute {
+        wire: label_end("l"),
+    };
+    let lines = ["-via 120 60", "-via 125 60"];
+    check(act(TEXT, &route), "Route wire to label l", &lines);
+}
+
+#[test]
+fn a_label_takes_the_types_of_its_readers() {
+    let picture = draw(&open(TEXT));
+    let high = output("e", "high");
+    assert!(!picture.can_wire(&high, &label_end("l")));
+    assert!(picture.can_wire(&high, &label_end("free")));
+    assert!(picture.can_wire(&output("b", "out"), &label_end("l")));
+    let of_tag = WireId::new(tag("l", "t1"), PortId::Output("t1".into()));
+    assert!(!picture.can_wire(&of_tag, &label_end("free")));
+    assert!(!picture.can_wire(&of_tag, &input("f", "on")));
+}
+
+#[test]
+fn a_rename_reaches_every_reader() {
+    for (item, selected) in [
+        (label("l"), label("level")),
+        (tag("l", "t1"), tag("level", "t1")),
+    ] {
+        let mut workspace = open(TEXT);
+        let edit = draw(&workspace)
+            .rename(&item, "level")
+            .expect("name is valid");
+        let edit = edit.expect("name is new");
+        assert_eq!(edit.label, "Rename label l to level");
+        assert_eq!(edit.select, [selected]);
+        let lines = apply(&mut workspace, &edit).expect("edit applies");
+        let inputs = lines.iter().filter(|line| line.starts_with("+input"));
+        assert_eq!(inputs.count(), 3);
+        assert_eq!(draw(&workspace).rename(&label("level"), "level"), Ok(None));
+    }
+    let mut workspace = open(TEXT);
+    let edit = draw(&workspace)
+        .rename(&label("l"), "a")
+        .expect("name is valid");
+    let error = apply(&mut workspace, &edit.expect("name is new")).expect_err("name is taken");
+    assert_eq!(error, "[edit error]: Duplicate label a, also block");
+}
+
+#[test]
+fn a_wire_becomes_a_label() {
+    let text = TEXT.replace("input in from=\"l.t2\"", "input in from=\"a.out\"");
+    let (source, target) = (output("a", "out"), input("b", "in"));
+    let wire = Labelled::Wire {
+        source: source.clone(),
+        target,
+    };
+    let picture = draw(&open(&text));
+    let labelling = Labelling::new(&picture, wire.clone());
+    assert_eq!(labelling.free_name(), "a_out");
+    let error = labelling.edit("1 x").expect_err("name is invalid");
+    assert_eq!(error.to_string(), "[edit error]: Invalid name 1 x");
+    let of_inport = Labelling::new(&picture, Labelled::Output(inport()));
+    assert_eq!(of_inport.free_name(), "u");
+    let place = Labelled::Place(Point::new(0.0, 0.0));
+    assert_eq!(Labelling::new(&picture, place).free_name(), "label");
+
+    let mut workspace = open(&text);
+    let edit = named(&draw(&workspace), wire, "level").expect("wire exists");
+    assert_eq!(edit.label, "Replace wire by label level");
+    assert_eq!(edit.select, [label("level")]);
+    apply(&mut workspace, &edit).expect("edit applies");
+    let changed = support::text(&workspace);
+    assert!(changed.contains("label level from=\"a.out\""));
+    assert!(changed.contains("input in from=\"level.t1\""));
+    assert!(changed.contains("input k from=\"a.out\""));
+    assert_apart(&workspace);
+
+    let mut workspace = open(&text);
+    let edit = named(&draw(&workspace), Labelled::Wires(source), "level").expect("wires exist");
+    assert_eq!(edit.label, "Replace wires by label level");
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert_eq!(
+        support::text(&workspace).matches("from=\"level.t").count(),
+        2
+    );
+    assert_apart(&workspace);
+}
+
+#[test]
+fn a_new_label_has_a_free_place() {
+    let mut workspace = open(TEXT);
+    let place = Labelled::Place(Point::new(143.0, 122.0));
+    let edit = named(&draw(&workspace), place, "other").expect("place is in the graph");
+    assert_eq!(edit.label, "Add label other");
+    assert_eq!(edit.select, [label("other")]);
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert_apart(&workspace);
+    let picture = draw(&workspace);
+    let at = picture
+        .block(&label("other"))
+        .expect("label exists")
+        .position;
+    assert_eq!((at.x % 10, at.y % 10), (0, 0));
+
+    // The first one is beside the output, the second one on the nearest free place.
+    for name in ["first", "second"] {
+        let source = Labelled::Output(output("b", "out"));
+        let edit = named(&draw(&workspace), source, name).expect("output exists");
+        apply(&mut workspace, &edit).expect("edit applies");
+        assert_apart(&workspace);
+    }
+    let picture = draw(&workspace);
+    let first = picture.block(&label("first")).expect("label exists");
+    let anchor = Scene::new(&*picture).anchor(&output("b", "out"));
+    let anchor = anchor.expect("port exists").position;
+    let expected = whole(Point::new(anchor.x + 20.0, anchor.y));
+    assert_eq!(first.position, expected);
+}
+
+#[test]
+fn an_input_gets_a_tag_beside_it() {
+    let mut workspace = open(TEXT);
+    let edit = connect_label(&draw(&workspace), "l", &input("b", "k")).expect("input exists");
+    assert_eq!(edit.label, "Connect label l to b.k");
+    assert_eq!(edit.select, [tag("l", "t3")]);
+    apply(&mut workspace, &edit).expect("edit applies");
+    let text = support::text(&workspace);
+    // The present wire gives the side, below which the tag points up.
+    assert!(text.contains("input k from=\"l.t3\" side=bottom"));
+    assert!(text.contains("orient=up"));
+    assert_apart(&workspace);
+
+    let y = WireId::new(ItemId::Outport("y".into()), PortId::Input("y".into()));
+    let edit = connect_label(&draw(&workspace), "l", &y).expect("outport exists");
+    assert_eq!(edit.label, "Connect label l to y");
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert!(support::text(&workspace).contains("outport y from=\"l.t4\""));
+}
+
+#[test]
+fn a_label_becomes_wires_again() {
+    let (name, lines) = edited(TEXT, |picture| label_to_wires(picture, "l"));
+    assert_eq!(name, "Replace label l by wires");
+    let inputs = lines.iter().filter(|line| line.starts_with("+input"));
+    assert!(inputs.clone().all(|line| line.contains("from=\"u\"")));
+    assert_eq!(inputs.count(), 3);
+}
+
+#[test]
+fn copies_have_labels_and_tags() {
+    let mut workspace = open(TEXT);
+    let one = [tag("l", "t2")];
+    let copied = copy(&draw(&workspace), &one).expect("tag exists");
+    assert_eq!((copied.count, copied.ports), (1, 0));
+    let near = Point::new(400.0, 400.0);
+    let (edit, pasted) = paste(&draw(&workspace), &copied.text, near).expect("is a copy");
+    assert_eq!(edit.label, "Paste tag of label l");
+    assert_eq!(edit.select, [tag("l", "t3")]);
+    assert_eq!((pasted.count, pasted.left_tags.len()), (1, 0));
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert_apart(&workspace);
+    let picture = draw(&workspace);
+    let at = picture.block(&edit.select[0]).expect("tag exists").position;
+    assert_eq!((at.x % 10, at.y % 10), (0, 0));
+
+    let items = [label("l"), tag("l", "t2"), block("b")];
+    let (edit, pasted) = duplicate(&draw(&workspace), &items).expect("items exist");
+    assert_eq!(pasted.count, 3);
+    assert_eq!(edit.label, "Duplicate 3 items");
+    apply(&mut workspace, &edit).expect("edit applies");
+    let text = support::text(&workspace);
+    assert!(text.contains("label l_2 from=\"u\"") && text.contains("from=\"l_2.t"));
+    assert_apart(&workspace);
+}
+
+/// The cut has all tags of the label, so the paste brings it back with its name.
+#[test]
+fn a_cut_asks_as_a_removal_does() {
+    let mut workspace = open(TEXT);
+    let (edit, copied) = cut(&draw(&workspace), &[label("l")]).expect("label exists");
+    assert_eq!(edit.label, "Cut label l");
+    assert_eq!(edit.lost, ["a.in", "a.k", "b.in"]);
+    assert_eq!(copied.count, 3);
+    apply(&mut workspace, &edit).expect("edit applies");
+    let near = Point::new(400.0, 400.0);
+    let (edit, pasted) = paste(&draw(&workspace), &copied.text, near).expect("is a copy");
+    assert_eq!(pasted.count, 3);
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert!(support::text(&workspace).contains("label l from=\"u\""));
+
+    let lonely = copy(&draw(&workspace), &[tag("l", "t1")]).expect("tag exists");
+    let (edit, _) = cut(&draw(&workspace), &[label("l")]).expect("label exists");
+    apply(&mut workspace, &edit).expect("edit applies");
+    let error = paste(&draw(&workspace), &lonely.text, near).expect_err("label is gone");
+    assert!(error.to_string().contains("unknown label l"), "{error}");
+}
+
+#[test]
+fn a_new_graph_avoids_the_names_of_labels() {
+    let text = TEXT.replace("label free", "label subsystem");
+    let picture = draw(&open(&text));
+    let subsystem = crate::act::Subsystem::new(&picture, &[block("a"), label("l")]);
+    assert_eq!(subsystem.blocks().len(), 1);
+    assert_eq!(subsystem.free_name(), "subsystem_2");
+}
+
+#[test]
+fn an_edit_of_a_label_needs_the_graph_that_the_user_saw() {
+    let picture = draw(&open(TEXT));
+    let mut other = open(&TEXT.replace("at 100 300", "at 100 310"));
+    let subject = Labelled::Wires(output("a", "out"));
+    let edits = [
+        named(&picture, subject, "level"),
+        connect_label(&picture, "l", &input("b", "k")),
+        label_to_wires(&picture, "l"),
+        translate(&picture, &delete(&[label("l")], &[])).expect("action is possible"),
+    ];
+    for edit in edits {
+        let edit = edit.expect("action has an effect");
+        let error = apply(&mut other, &edit).expect_err("files have changed");
+        assert!(error.contains("[conflict error]"), "{error}");
+    }
+}

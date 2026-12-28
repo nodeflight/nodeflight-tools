@@ -21,16 +21,15 @@ mod support;
 use std::sync::Arc;
 
 use egui_flowgraph::egui::accesskit::Role;
+use egui_flowgraph::egui::epaint::ColorMode;
 use egui_flowgraph::egui::{
     Color32, Event, Key, Modifiers, PointerButton, Pos2, Shape, Theme, Vec2, ViewportCommand, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use nf_diagram::{
-    ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, PortId, WireId,
-};
-use nf_layout::{Background, Ink};
-use support::{Memory, draw, open, open_with_symbols, text};
+use nf_diagram::{ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, Point};
+use nf_layout::{ArmingWire, Background, Ink};
+use support::{Memory, draw, open, open_with_arming, open_with_symbols, text};
 
 const TEXT: &str = r#"schedule a priority=1
 schedule b priority=2
@@ -82,17 +81,29 @@ struct Window {
 impl Window {
     fn take(&mut self, events: Vec<CanvasEvent>) {
         for event in &events {
+            // The program asks for the name.
+            if let CanvasEvent::Label(labelling) = event {
+                let edit = labelling.edit("made").expect("name is valid");
+                self.apply(&edit.expect("source exists"), Point::new(0.0, 0.0));
+            }
             if let CanvasEvent::Edit { edit, at }
             | CanvasEvent::Cut { edit, at, .. }
             | CanvasEvent::Paste { edit, at, .. } = event
             {
-                match support::apply(&mut self.workspace, edit) {
-                    Ok(_) => self.picture = draw(&self.workspace),
-                    Err(error) => self.canvas.report(error, *at),
-                }
+                self.apply(edit, *at);
             }
         }
         self.events.extend(events);
+    }
+
+    fn apply(&mut self, edit: &Edit, at: Point) {
+        match support::apply(&mut self.workspace, edit) {
+            Ok(_) => {
+                self.picture = draw(&self.workspace);
+                self.canvas.applied(edit, &self.picture);
+            }
+            Err(error) => self.canvas.report(error, at),
+        }
     }
 
     /// Replaces the project, as a change from another place does.
@@ -384,13 +395,20 @@ fn a_menu_offers_what_its_target_can_do() {
     ];
     let sides = ["left", "right", "top", "bottom"].map(|side| format!("Port on side {side}"));
     let mut of_port = sides.to_vec();
+    of_port.push("Connect to label".to_owned());
     of_port.push("Disconnect w.t".to_owned());
     for (position, mut expected) in [
         (
             empty,
-            ["Add block from catalog", "Add note", "Paste", "Fit graph"]
-                .map(str::to_owned)
-                .to_vec(),
+            [
+                "Add block from catalog",
+                "Add label",
+                "Add note",
+                "Paste",
+                "Fit graph",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
         ),
         (test.center("e"), of_block.map(str::to_owned).to_vec()),
         (test.center("w: t"), of_port),
@@ -398,6 +416,7 @@ fn a_menu_offers_what_its_target_can_do() {
             wire,
             vec![
                 "Route automatically".to_owned(),
+                "Replace by label".to_owned(),
                 "Disconnect w.t".to_owned(),
             ],
         ),
@@ -991,18 +1010,297 @@ fn a_dot_names_its_schedule() {
     );
 }
 
-/// The items after the labels in the diagram keep their places.
+/// Label `l` at the left, whose first tag feeds two inputs and whose second one turns
+/// upwards, and a label without a source.
+const LABELS: &str = r#"schedule a
+outport y from="g.out" {
+    at 340 200
+}
+label empty {
+    at 0 200
+}
+label l from="g.out" {
+    at 200 100
+    tag t1 {
+        at -20 10
+    }
+    tag t2 {
+        at 340 60 orient=up
+    }
+}
+block g module=gain {
+    at 0 0
+    arg s=a
+    input in from="l.t1"
+    input k from="l.t1"
+}
+block h module=gain {
+    at 300 0
+    arg s=a
+    input in from="l.t2"
+}
+block w module=wait {
+    at 200 160
+    arg s=a
+}
+"#;
+
+fn label(name: &str) -> ItemId {
+    ItemId::Label(name.into())
+}
+
+fn tag(tag: &str) -> ItemId {
+    ItemId::Tag {
+        label: "l".into(),
+        tag: tag.into(),
+    }
+}
+
+/// Returns the centres of the flags of a name: the label, then its tags.
+fn flags(test: &Test, name: &str) -> Vec<Pos2> {
+    let found = test.0.query_all_by_label(name);
+    found.map(|node| node.rect().center()).collect()
+}
+
+fn dimmed(test: &Test, entry: &str) -> bool {
+    use egui_kittest::kittest::NodeT;
+    let button = test.0.get_by_role_and_label(Role::Button, entry);
+    button.accesskit_node().is_disabled()
+}
+
 #[test]
-fn a_picture_shows_the_wires_of_labels_as_direct_ones() {
-    let picture = draw(&open(
-        "inport u { at 0 0; }
-label l from=\"u\" { at 60 10; tag t { at 150 10; }; }
-block b module=neg_f { at 200 0; input in from=\"l.t\" { via 170 10; }; }",
-    ));
-    let end = |item, port| WireId::new(item, port);
-    let input = end(block("b"), PortId::Input("in".into()));
-    let output = end(ItemId::Inport("u".into()), PortId::Output("u".into()));
-    assert_eq!(picture.source(&input), Some(&output));
-    // The tag is no start of a wire. No catalog gives the block an output.
-    assert_eq!(picture.starts().count(), 1);
+fn a_flag_is_selected_moved_and_deleted_as_a_block() {
+    let mut test = Test::new(LABELS);
+    let places = flags(&test, "l");
+    assert_eq!(places.len(), 3);
+    test.click(places[1]);
+    assert_eq!(test.selected(), [tag("t1")]);
+    test.pointer(places[1]);
+    test.press(places[1], true);
+    for part in [0.3, 0.6, 1.0] {
+        test.pointer(places[1] + vec2(-30.0, 60.0) * part);
+    }
+    test.press(places[1] + vec2(-30.0, 60.0), false);
+    test.0.run();
+    assert_eq!(test.labels(), ["Move tag of label l"]);
+
+    let places = flags(&test, "l");
+    test.click(places[0]);
+    test.key(Key::Delete);
+    assert!(!test.text().contains("label l"));
+    let edits = test.edits();
+    assert_eq!(edits[1].label, "Delete label l");
+    assert_eq!(edits[1].lost, ["g.in", "g.k", "h.in"]);
+}
+
+#[test]
+fn a_frame_from_an_empty_place_selects_flags() {
+    let mut test = Test::new(LABELS);
+    let places = flags(&test, "empty");
+    let (from, to) = (places[0] - vec2(60.0, 25.0), places[0] + vec2(40.0, 25.0));
+    test.pointer(from);
+    test.press(from, true);
+    test.pointer(from + (to - from) * 0.5);
+    test.pointer(to);
+    test.press(to, false);
+    test.0.run();
+    assert_eq!(test.selected(), [label("empty")]);
+}
+
+#[test]
+fn a_double_click_on_a_tag_goes_to_its_label() {
+    let mut test = Test::with_mode(LABELS, Mode::ReadOnly);
+    test.double_click(flags(&test, "l")[1]);
+    assert_eq!(test.selected(), [label("l")]);
+    assert_eq!(test.window().events, []);
+
+    let mut test = Test::new(LABELS);
+    test.double_click(flags(&test, "l")[0]);
+    assert!(test.has("Name of label l"));
+    test.write("level");
+    test.key(Key::Enter);
+    assert_eq!(test.labels(), ["Rename label l to level"]);
+    assert_eq!(test.selected(), [label("level")]);
+    assert_eq!(test.text().matches("from=\"level.t").count(), 3);
+    // The field of a tag has the name of the label too.
+    test.click(flags(&test, "level")[2]);
+    test.key(Key::F2);
+    assert!(test.has("Name of label level"));
+}
+
+#[test]
+fn menus_of_flags_lead_to_the_other_ends() {
+    let mut test = Test::new(LABELS);
+    let mut entries = test.menu(flags(&test, "l")[0]);
+    entries.sort();
+    let mut expected = [
+        "Rename",
+        "Readers",
+        "Replace by wires",
+        "Rotate",
+        "Flip",
+        "Copy",
+        "Cut",
+        "Duplicate",
+        "Delete label l",
+    ];
+    expected.sort_unstable();
+    assert_eq!(entries, expected);
+    test.0.get_by_label_contains("Readers").click();
+    test.0.run();
+    test.choose("h.in");
+    assert_eq!(test.selected(), [tag("t2")]);
+    test.menu(flags(&test, "l")[2]);
+    assert!(test.has("Rename label") && test.has("Delete tag of label l"));
+    test.choose("Go to label");
+    assert_eq!(test.selected(), [label("l")]);
+    test.menu(flags(&test, "l")[0]);
+    test.choose("Replace by wires");
+    assert_eq!(test.labels(), ["Replace label l by wires"]);
+    assert_eq!(test.text().matches("from=\"g.out\"").count(), 4);
+}
+
+#[test]
+fn an_entry_that_is_not_possible_is_dimmed_with_a_reason() {
+    let mut test = Test::new(LABELS);
+    test.menu(flags(&test, "empty")[0]);
+    for entry in ["Readers", "Replace by wires"] {
+        assert!(dimmed(&test, entry), "{entry}");
+    }
+    assert!(!dimmed(&test, "Delete label empty"));
+    let place = test
+        .0
+        .get_by_role_and_label(Role::Button, "Replace by wires");
+    let place = place.rect().center();
+    test.pointer(place);
+    test.0.run_steps(60);
+    assert!(painted(&test).contains(&"Missing source".to_owned()));
+    test.click(place);
+    test.key(Key::Escape);
+
+    test.menu(test.center("g"));
+    for entry in ["Cut", "Delete g"] {
+        assert!(dimmed(&test, entry), "{entry}");
+    }
+    assert!(!dimmed(&test, "Copy"));
+    test.key(Key::Escape);
+    test.menu(test.center("h: out"));
+    assert!(dimmed(&test, "Replace wires by label"));
+    test.key(Key::Escape);
+    assert_eq!(test.labels(), Vec::<String>::new());
+}
+
+#[test]
+fn an_input_offers_the_labels_that_fit() {
+    let mut test = Test::new(LABELS);
+    test.menu(test.center("h: k"));
+    test.0.get_by_label_contains("Connect to label").click();
+    test.0.run();
+    let entries = test.buttons();
+    assert!(entries.contains(&"l".to_owned()) && entries.contains(&"empty".to_owned()));
+    test.choose("l");
+    assert_eq!(test.labels(), ["Connect label l to h.k"]);
+    assert_eq!(test.selected(), [tag("t3")]);
+
+    // The input takes a time, which `l` does not carry.
+    let mut test = Test::new(&LABELS.replace("label empty {", "label empty from=\"y2.high\" {"));
+    test.menu(test.center("w: t"));
+    test.0.get_by_label_contains("Connect to label").click();
+    test.0.run();
+    let entries = test.buttons();
+    assert!(entries.contains(&"empty".to_owned()) && !entries.contains(&"l".to_owned()));
+}
+
+#[test]
+fn labels_come_from_outputs_wires_and_empty_places() {
+    let mut test = Test::new(LABELS);
+    test.menu(test.center("h: out"));
+    test.choose("Add label");
+    assert!(test.text().contains("label made from=\"h.out\""));
+    assert_eq!(test.selected(), [label("made")]);
+
+    let mut test = Test::new(LABELS);
+    test.menu(flags(&test, "empty")[0] - vec2(30.0, 60.0));
+    test.choose("Add label");
+    assert!(test.text().contains("label made {"));
+
+    let mut test = Test::new(LABELS);
+    test.menu(test.center("g: out"));
+    test.choose("Replace wires by label");
+    assert!(test.text().contains("outport y from=\"made.t1\""));
+}
+
+#[test]
+fn a_read_only_graph_takes_no_labels() {
+    let mut test = Test::with_mode(LABELS, Mode::ReadOnly);
+    let before = test.text();
+    test.menu(flags(&test, "l")[0]);
+    test.choose("Replace by wires");
+    test.menu(test.center("h: out"));
+    test.choose("Add label");
+    let events = std::mem::take(&mut test.window().events);
+    assert_eq!(events.len(), 2);
+    let is_refused = |event: &CanvasEvent| matches!(event, CanvasEvent::Refused { .. });
+    assert!(events.iter().all(is_refused));
+    assert_eq!(test.text(), before);
+}
+
+#[test]
+fn an_outdated_menu_leaves_a_label_of_the_same_name() {
+    let mut test = Test::new(LABELS);
+    test.menu(flags(&test, "l")[0]);
+    let other = LABELS.replace("label l from=\"g.out\"", "label l from=\"h.out\"");
+    test.window().set(&other);
+    test.0.run();
+    test.choose("Replace by wires");
+    assert!(test.has_part("[conflict error]"));
+    assert!(test.text().ends_with(&other));
+}
+
+/// Lines and names of the flags in both themes, at every zoom of the view.
+#[test]
+fn flags_have_the_look_of_their_wires() {
+    let nodes = "schedule a
+label permit from=\"gate.out\" { at 200 50; tag t { at 340 160 orient=up; }; }
+label plain { at 0 200; tag t { at 200 200; }; }
+block s module=every { at -200 0; arg count=3; }
+block gate module=arming_gate { at 0 0; arg schedule=a; input pre_arm from=\"s.high\"; input arm from=\"s.high\"; input prohibit from=\"s.high\"; }
+block m module=motor { at 380 80; arg schedule=a; input armed from=\"permit.t\"; }
+";
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut test = Test::of(open_with_arming(nodes), Mode::Edit);
+        test.0.ctx.set_theme(theme);
+        test.0.run();
+        let background = match theme {
+            Theme::Light => Background::Light,
+            Theme::Dark => Background::Dark,
+        };
+        let [red, green, blue] = ArmingWire::colour(background);
+        let colour = Color32::from_rgb(red, green, blue);
+        let shapes: Vec<&Shape> = test.0.output().shapes.iter().map(|s| &s.shape).collect();
+        let is_dash = |shape: &&&Shape| match shape {
+            Shape::Path(path) => path.stroke.color == ColorMode::Solid(colour),
+            _ => false,
+        };
+        assert!(shapes.iter().filter(is_dash).count() > 10, "{theme:?}");
+        let angles = |name: &str| -> Vec<f32> {
+            let texts = shapes.iter().filter_map(|shape| match shape {
+                Shape::Text(text) if text.galley.text() == name => Some(text.angle),
+                _ => None,
+            });
+            texts.collect()
+        };
+        assert_eq!(angles("permit"), [0.0, -std::f32::consts::FRAC_PI_2]);
+        assert_eq!(angles("plain"), [0.0, 0.0]);
+
+        // The selection of one flag shows the others of the label.
+        let frames = |test: &Test| {
+            let shapes = test.0.output().shapes.iter();
+            let is_wide = |shape: &Shape| matches!(shape, Shape::Path(p) if p.closed && p.points.len() == 5 && p.stroke.width >= 4.0);
+            shapes.filter(|shape| is_wide(&shape.shape)).count()
+        };
+        assert_eq!(frames(&test), 0);
+        test.click(flags(&test, "plain")[1]);
+        assert_eq!(frames(&test), 2, "{theme:?}");
+    }
 }

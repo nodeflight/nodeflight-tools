@@ -22,6 +22,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Addition, Additions};
+use nf_diagram::{Edit, Labelling};
 
 use crate::bars::counted;
 use crate::stages::{Choice, Fate, Removal};
@@ -85,6 +86,8 @@ impl NameField {
 const WIDTH: f32 = 440.0;
 /// Largest height of the list of blocks with a warning.
 const ADDITIONS_HEIGHT: f32 = 260.0;
+/// Largest height of the list of inputs that lose their source.
+const LOST_HEIGHT: f32 = 160.0;
 /// Text of the button that takes the name of something new.
 const CREATE: &str = "Create";
 
@@ -206,6 +209,16 @@ pub fn subsystem(ctx: &Context, count: usize, field: &mut NameField) -> Option<N
     name(ctx, "Create subsystem", &text, label, CREATE, field)
 }
 
+/// Asks for the name of a label.
+pub fn label(ctx: &Context, labelling: &Labelling, field: &mut NameField) -> Option<NameAnswer> {
+    let text = format!(
+        "{} Inputs read the label by its name.",
+        labelling.description()
+    );
+    let label = "Name of the label";
+    name(ctx, labelling.title(), &text, label, CREATE, field)
+}
+
 /// Asks for the name of a stage. `text` tells what it takes.
 pub fn new_stage(ctx: &Context, text: &str, field: &mut NameField) -> Option<NameAnswer> {
     name(ctx, "Add stage", text, "Name of the stage", CREATE, field)
@@ -292,6 +305,80 @@ impl RemovalQuestion {
             answer
         });
         let closed = modal.should_close().then_some(RemovalAnswer::Cancel);
+        modal.inner.or(closed)
+    }
+}
+
+/// Answer to the question about inputs that lose their source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LossAnswer {
+    Cancel,
+    Apply,
+}
+
+/// Question whether labels and tags go with the wires of their readers.
+#[derive(Debug, Clone)]
+pub struct LossQuestion {
+    /// `Cancel` gets the focus in the next frame.
+    is_new: bool,
+}
+
+impl Default for LossQuestion {
+    fn default() -> Self {
+        Self { is_new: true }
+    }
+}
+
+impl LossQuestion {
+    /// Asks whether `edit` applies. `verb` is what it does to the items. Without
+    /// `is_current`, the project has other files than the user saw, and only `Cancel` is
+    /// possible.
+    pub fn ask(
+        &mut self,
+        ctx: &Context,
+        edit: &Edit,
+        verb: &str,
+        is_current: bool,
+    ) -> Option<LossAnswer> {
+        let is_new = std::mem::take(&mut self.is_new);
+        let modal = Modal::new(Id::unique("question")).show(ctx, |ui| {
+            ui.set_width(WIDTH);
+            ui.heading(format!("{}?", edit.label));
+            ui.add_space(8.0);
+            let inputs = counted(edit.lost.len(), "input");
+            ui.label(format!("Without a source afterwards: {inputs}"));
+            let area = ScrollArea::vertical().max_height(LOST_HEIGHT);
+            area.show(ui, |ui| {
+                ui.take_available_width();
+                files(ui, &edit.lost);
+            });
+            if !is_current {
+                ui.add_space(8.0);
+                let text = "The project has changed since this question. Cancel, and repeat \
+                            the action to see the present state.";
+                let text = RichText::new(text).color(ui.visuals().warn_fg_color);
+                ui.add(Label::new(text).wrap());
+            }
+            ui.add_space(12.0);
+            let mut answer = None;
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel").on_hover_text("Escape");
+                if is_new {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    answer = Some(LossAnswer::Cancel);
+                }
+                let apply = ui.add_enabled(is_current, Button::new(verb));
+                let apply = apply.on_hover_text("Undo brings the wires back");
+                let apply = apply.on_disabled_hover_text("The project has changed");
+                if apply.clicked() {
+                    answer = Some(LossAnswer::Apply);
+                }
+            });
+            answer
+        });
+        let closed = modal.should_close().then_some(LossAnswer::Cancel);
         modal.inner.or(closed)
     }
 }

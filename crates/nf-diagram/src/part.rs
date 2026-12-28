@@ -52,7 +52,7 @@ impl PartDrawing {
         let diagram = project.diagram_of(path, &graph)?.with_names_only();
         let (block, body) = diagram.blocks().zip(diagram.bodies()).next()?;
         let origin = model::Point { x: 0, y: 0 };
-        let block = Block::new(block, body, origin)?;
+        let block = Block::new(block, body, origin);
         Some(Self {
             extent: extent(&block),
             block,

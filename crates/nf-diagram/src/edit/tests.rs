@@ -185,7 +185,7 @@ fn a_rotation_turns_about_the_centre_and_swaps_a_stored_size() {
     assert_eq!(turned.count(), 2, "{lines:?}");
     assert!(!lines.iter().any(|line| line.contains("note")));
     let blocks = vec![ItemId::Note(0), ItemId::Inport("u".into())];
-    let text = "[edit error]: Cannot turn selection, expected block";
+    let text = "[edit error]: Cannot turn selection, expected block or label";
     assert_eq!(refused(&Event::Rotate { blocks }), text);
 }
 

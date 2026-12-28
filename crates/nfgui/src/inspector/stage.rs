@@ -36,7 +36,7 @@ pub(super) fn show<'i>(
 ) {
     let blocks = items.into_iter().filter_map(|item| match item {
         ItemId::Block(name) => Name::new(name),
-        ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => None,
+        _ => None,
     });
     let blocks: Vec<Name> = blocks.collect();
     if blocks.is_empty() {

@@ -276,6 +276,7 @@ impl Inspector {
                     Subject::Item(ItemId::Outport(name)) => {
                         graph::port(&mut form, ui, Section::Outport, name)
                     }
+                    Subject::Item(ItemId::Label(_) | ItemId::Tag { .. }) => {}
                     Subject::Item(note @ ItemId::Note(_)) => graph::note(&mut form, ui, note),
                     Subject::Wire(wire) => wire::show(&mut form, ui, wire),
                     Subject::Several => {

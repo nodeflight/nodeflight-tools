@@ -47,7 +47,7 @@ mod support;
 
 pub use egui_flowgraph::geom::{Alignment, Axis, Point};
 
-pub use act::{ARRANGE, Act, Copied, Missing, NewGraph, Pasted, Subsystem};
+pub use act::{ARRANGE, Act, Copied, Labelling, Missing, NewGraph, Pasted, Subsystem};
 pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
 pub use edit::{Addition, Edit, Refusal, Translated, free_name};
 pub use part::PartDrawing;

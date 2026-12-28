@@ -193,7 +193,7 @@ pub(super) fn several(form: &mut Form<'_>, ui: &mut Ui, items: &[ItemId]) {
     let mut marks: Vec<Mark> = Vec::new();
     let blocks = items.iter().filter_map(|item| match item {
         ItemId::Block(name) => graph.blocks.get(name),
-        ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => None,
+        _ => None,
     });
     for block in blocks {
         for name in tickable(&picture, block) {
