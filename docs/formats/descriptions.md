@@ -133,7 +133,8 @@ module notch_apply_f {
 - `optional=#true` is valid beside `size`. `min`, `max` and `downsample=#true` are
   errors.
 - The size is part of the type. Tools write the type as `float size 4`.
-- Both ends of a [wire](nfgraph.md#wires) have the same size.
+- Both ends of a [wire](nfgraph.md#wires) have the same size, and both blocks run on
+  the same schedule. The firmware checks the size only.
 - A constant, a param and a `var` line have one value, so a vector always comes from a
   module.
 - The quantity belongs to the vector as a whole. Filters with the same size have

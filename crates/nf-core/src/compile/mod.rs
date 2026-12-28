@@ -26,7 +26,7 @@
 //! 4. `flatten`: instances of the graphs as a flat list of blocks (`design`),
 //!    whose arguments refer to schedules, peripherals, blocks and params.
 //! 5. `variables`: values of the params.
-//! 6. `source`, `hardware`, `stages`, `quantity`: rules across the blocks.
+//! 6. `source`, `hardware`, `stages`, `vectors`, `quantity`: rules across the blocks.
 //! 7. `order`, `timing`: execution order, delays and rate transitions.
 //! 8. `write`, `manifest`: text and digests. The result is checked as the
 //!    loader of the device checks it.
@@ -53,6 +53,7 @@ mod stages;
 mod timing;
 mod value;
 mod variables;
+mod vectors;
 mod wiring;
 mod write;
 
@@ -143,6 +144,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let allocation = Allocation::read(project, internal, &resolution.peripherals);
     hardware::check_use(project, &allocation, diagnostics);
     stages.check_order(project, &flat, diagnostics);
+    vectors::check(&flat.draft, diagnostics);
     // Of a graph without instances, the project has no other flat netlist.
     let unused = resolution.graphs.unused();
     let error = quantity::check(&flat, units).or_else(|| {

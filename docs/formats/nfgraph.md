@@ -133,6 +133,11 @@ the hardware patch may hold primitives and params.
 - The [size](descriptions.md#vectors) of a vector is part of its type: an input of
   4 floats takes a wire from an output of 4 floats only. Inports and outports have no
   size in the file; it follows from the ends of their wires.
+- A vector does not leave its schedule: the block that reads it and the block that
+  writes it run on the same schedule of the top graph, also through instances. A
+  schedule can interrupt another one between two values, and the reader would get
+  values of two runs. The firmware does not check this rule, so a netlist that is
+  written by hand can break it. A feedback on one schedule is valid.
 - Quantities agree: each instance of a module and of a graph has its own
   quantity variables, and one assignment of quantities to all quantity
   variables of the project makes the two ends of every wire equal, as
@@ -351,6 +356,7 @@ nothing. A block that no such block reaches is furthest.
 | `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
 | `[type error]: Expected <type> for <name>, found <value>` | E | A value of `arg`, or a value of a param, has another type. `<type>` is `name` for a schedule or a peripheral |
 | `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ; at `from` or `param`. An inport has the type of its first reader, by the name of the block |
+| `[schedule error]: Invalid vector between schedules, <block>.<input> on <schedule> reads <output> on <schedule>` | E | A [vector](descriptions.md#vectors) goes to a block of another schedule; at the `input` of the block that reads it, once per instance |
 | `[type error]: Expected arming for <input>, found bool of <source>, expected arming_gate between` | E | As above. The module `arming_gate` makes a permit from bools |
 | `[type error]: Expected bool for <input>, found arming of <source>, expected arming_to_bool between` | E | As above. The module `arming_to_bool` gives the state of a permit |
 | `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |

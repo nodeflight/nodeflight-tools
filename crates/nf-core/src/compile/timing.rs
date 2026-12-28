@@ -17,10 +17,10 @@
 //! Rates of the schedules, rate transitions and the inputs that take the delay
 //! of a feedback.
 
-use super::design::{Argument, Block, BlockId, Design, Link, ScheduleId, Slot};
+use super::design::{Argument, Block, BlockId, Design, Link, ScheduleId, Slot, Transition};
 use super::order::Execution;
 use super::value::Constant;
-use crate::catalog::{self, ArgumentKind, Direction, RateSource};
+use crate::catalog::{self, ArgumentKind, Direction, RateSource, Signal};
 use crate::diagnostic::{Diagnostic, Severity};
 
 /// Code of the warnings about rates.
@@ -33,13 +33,6 @@ pub(super) struct Timing<'a, 'p> {
     rates: Vec<Option<Constant>>,
     /// Per block the place among the lines of all stages.
     places: Vec<usize>,
-}
-
-/// Wire between blocks of different schedules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Transition {
-    pub(super) producer: ScheduleId,
-    pub(super) consumer: ScheduleId,
 }
 
 impl<'a, 'p> Timing<'a, 'p> {
@@ -85,14 +78,14 @@ impl<'a, 'p> Timing<'a, 'p> {
         let Link::Output { block: driver, .. } = link else {
             return None;
         };
-        let producer = self.design.block(driver).outputs_belong_to()?;
-        let consumer = self.design.block(reader).run_by()?;
-        (producer != consumer).then_some(Transition { producer, consumer })
+        let design = self.design;
+        design.transition(design.block(driver), design.block(reader))
     }
 
     /// Returns whether a transition at the input `reader` loses values that it needs:
     /// the reader runs at a lower rate than the source, and is not meant to read
-    /// single samples. A rate that is not known is not lower.
+    /// single samples. A rate that is not known is not lower. No low-pass takes a
+    /// vector, whose transition is an error of its own.
     ///
     /// The warning of the input and the mark at the instances around it follow
     /// from this one rule.
@@ -105,6 +98,9 @@ impl<'a, 'p> Timing<'a, 'p> {
             reader.kind,
             ArgumentKind::Link {
                 downsample: true,
+                ..
+            } | ArgumentKind::Link {
+                signal: Signal::Floats { .. },
                 ..
             }
         ) {

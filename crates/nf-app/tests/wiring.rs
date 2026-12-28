@@ -23,8 +23,9 @@ use std::collections::BTreeSet;
 use nf_app::Origin;
 use nf_core::compile::{WireTarget, Wiring};
 use nf_core::diagnostic::Severity;
-use nf_core::model::{Source, WireReference};
+use nf_core::model::{BlockKind, Source, WireReference};
 use nf_layout::{NodeId, PortId, WireId};
+use support::common::filters;
 use support::{Files, Memory, commands, nested, projects};
 
 /// Pairs of ends that a graph is checked with. The pairs of a larger graph are
@@ -60,6 +61,38 @@ block p graph=\"pass\" { at 0 0; input a from=\"g.out\"; input b from=\"e.high\"
         files: &[("pass.nfgraph", pass), ("unused.nfgraph", unused)],
     }
     .files()
+}
+
+/// Returns a project whose instances pass vectors on, of two sizes and two quantities
+/// and on two schedules, with a graph that no other one instantiates.
+fn vectors() -> Files {
+    let pass = "inport a { at 0 0; }\noutport x from=\"a\" { at 0 0; }\n";
+    let part = "schedule s\nschedule r\ninport c { at 0 0; }
+param speed type=float quantity=\"angle/time\" default=900
+outport o from=\"own.coef\" { at 0 0; }
+block time module=elapsed { at 0 0; arg s=s; }
+block own module=notch_coef_f { at 0 0; arg schedule=s width=126 min=300; input frequency param=speed; }
+block n module=notch_apply_f { at 0 0; arg schedule=r; input in from=\"time.t\"; input coef from=\"c\"; }
+block m module=notch_apply_f { at 0 0; arg schedule=s; input in from=\"time.t\"; }
+";
+    let top = "block lc module=lowpass2_coef_f { at 0 0; arg schedule=fast min=300; input cutoff param=speed; }
+block bc module=bandpass_coef_f { at 0 0; arg schedule=slow width=126 min=300; input frequency param=speed; }
+block sc module=notch_coef_f { at 0 0; arg schedule=slow width=126 min=300; input frequency param=speed; }
+block p graph=pass { at 0 0; input a from=\"nc.coef\"; }
+block q graph=part { at 0 0; arg s=fast r=slow; input c from=\"sc.coef\"; }
+block r graph=part { at 0 0; arg s=slow r=fast; input c from=\"p.x\"; }
+block l module=lowpass2_apply_f { at 0 0; arg schedule=fast; input in from=\"time.t\"; input coef from=\"lc.coef\"; }
+block b module=bandpass_apply_f { at 0 0; arg schedule=slow; input in from=\"time.t\"; }
+block v module=show { at 0 0; arg s=slow; input in from=\"time.t\"; }
+";
+    let top = format!(
+        "{}{}{}{top}",
+        filters::COEF,
+        filters::TIME,
+        filters::notch("n", "fast", "p.x")
+    );
+    let graphs = [("pass", pass), ("part", part), ("unused", part)];
+    filters::project(&top, &graphs)
 }
 
 /// Returns the errors without their places, and without those of inputs that
@@ -128,6 +161,11 @@ fn with(workspace: &mut Memory, list: &[String], check: impl FnOnce(&Memory)) {
 /// Compares every pair of ends of the graphs of a project, and each wire that
 /// moves to another end. Returns the numbers of accepted and refused pairs.
 fn compare(name: &str, files: &Files) -> [usize; 2] {
+    let name = if name == "vectors" {
+        support::flat::NAME
+    } else {
+        name
+    };
     let mut workspace = support::open(files, name);
     let before = errors(&workspace);
     let mut counts = [0, 0];
@@ -149,6 +187,13 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
             })
         });
         let wired: Vec<_> = wired.collect();
+        let instances = graph.blocks.iter();
+        let instances = instances.filter(|block| matches!(block.kind, BlockKind::Graph { .. }));
+        let instances: BTreeSet<_> = instances.map(|block| block.name.value.clone()).collect();
+        let is_inport = |target: &WireTarget| match target {
+            WireTarget::Input { block, .. } => instances.contains(block),
+            WireTarget::Outport(_) => false,
+        };
 
         let mut pairs = Vec::new();
         for source in wiring.all_sources() {
@@ -178,6 +223,10 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
             list.push(connect(&path, source, target));
             with(&mut workspace, &list, |workspace| {
                 let new: Vec<_> = errors(workspace).difference(&before).cloned().collect();
+                // The compiler reports the open inport alone, not that its readers differ.
+                if !is_allowed && new.is_empty() && moved.is_some_and(is_inport) {
+                    return;
+                }
                 assert_eq!(
                     is_allowed,
                     new.is_empty(),
@@ -195,6 +244,7 @@ fn the_examples_accept_the_wires_that_compile() {
     let mut all = support::all();
     all.push(("loop-sim.nfproj", projects::project("loop-sim")));
     all.push((support::flat::NAME, passes()));
+    all.push(("vectors", vectors()));
     std::thread::scope(|scope| {
         let runs = all.iter().map(|(name, files)| {
             let run = scope.spawn(move || compare(name, files));

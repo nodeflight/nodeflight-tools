@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Vectors on the wires of projects: size and quantity.
+//! Vectors on the wires of projects: size, quantity and schedule.
 
 mod common;
 
@@ -144,6 +144,10 @@ fn a_library_graph_takes_and_gives_vectors() {
     ] {
         assert!(mods.iter().any(|found| found == line), "{line}\n{mods:#?}");
     }
+    let (compiles, found) = report(&with_library("fast", "slow"));
+    assert!(!compiles);
+    let expected = "lib/axes.nfgraph:11:80: error: [schedule error]: Invalid vector between schedules, a/y.coef on slow reads nc.coef on fast";
+    assert!(found.iter().any(|text| text == expected), "{found:#?}");
 }
 
 /// The filter reads whole coefficients, those of the previous run.
@@ -239,6 +243,42 @@ fn the_quantity_tells_the_filter() {
         &[
             "top.nfgraph:9:97: error: [quantity error]: Expected bandpass_coef for coef, found notch_coef of nc.coef",
         ],
+    );
+}
+
+#[test]
+fn both_ends_have_one_schedule() {
+    refused(
+        &notch("n", "slow", "nc.coef"),
+        &[
+            "top.nfgraph:9:83: error: [schedule error]: Invalid vector between schedules, n.coef on slow reads nc.coef on fast",
+        ],
+    );
+    // The error is at the reading block in its graph, once per instance.
+    refused(
+        &[
+            axes("a", "slow", "slow", "from=\"nc.coef\""),
+            axes("b", "fast", "slow", "from=\"b.coef\""),
+            axes("c", "slow", "fast", "from=\"nc.coef\""),
+        ]
+        .concat(),
+        &[
+            "axes.nfgraph:11:80: error: [schedule error]: Invalid vector between schedules, a/y.coef on slow reads nc.coef on fast",
+            "axes.nfgraph:11:80: error: [schedule error]: Invalid vector between schedules, b/y.coef on slow reads b/c.coef on fast",
+        ],
+    );
+    // A single value stays valid.
+    let single = "block v module=show { at 0 0; arg s=slow; input in from=\"time.t\"; }\n";
+    let (compiles, texts) = found(single);
+    assert!(compiles, "{texts:#?}");
+}
+
+/// The error of the argument stands alone.
+#[test]
+fn an_unknown_schedule_gives_no_second_error() {
+    refused(
+        &notch("n", "none", "nc.coef"),
+        &["top.nfgraph:9:44: error: [reference error]: Unknown schedule none"],
     );
 }
 

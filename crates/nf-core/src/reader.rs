@@ -45,6 +45,7 @@ pub(crate) const IO: &str = "io error";
 pub(crate) const PATH: &str = "path error";
 pub(crate) const LIBRARY: &str = "library error";
 pub(crate) const STAGE: &str = "stage error";
+pub(crate) const SCHEDULE: &str = "schedule error";
 pub(crate) const AI: &str = "ai error";
 pub(crate) const SCENARIO: &str = "scenario error";
 pub(crate) const GRAPH: &str = "graph error";

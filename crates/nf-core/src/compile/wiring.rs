@@ -17,9 +17,9 @@
 //! Wires that a graph could have.
 //!
 //! A wire is possible when the project with it has no error that the project
-//! without it lacks. Four rules of the compiler depend on the two ends of a
-//! wire: the structural types, the quantities, the order of the stages, and
-//! that a module drives the wire.
+//! without it lacks. Five rules of the compiler depend on the two ends of a
+//! wire: the structural types, the quantities, the order of the stages, the one
+//! schedule of a [vector](super::vectors), and that a module drives the wire.
 //!
 //! Types and quantities are equations of one [`Assignment`]. A structural type
 //! is a factor of its own there, so two types agree exactly when their quotient
@@ -28,12 +28,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Resolution;
-use super::design::BlockId;
+use super::design::{BlockId, ScheduleId};
 use super::flatten::{self, End, Flat, InstanceId, WireNode};
 use super::graphs::{GraphId, Graphs};
 use super::quantity::{self, Assignment, Product, Variable};
 use super::resolve::MemberKind;
 use super::stages::{StageId, Stages};
+use super::vectors;
 use crate::catalog::{Argument, ArgumentKind, LinkType, Units};
 use crate::model::{LoadedProject, Name, Source, WireReference};
 
@@ -64,6 +65,16 @@ struct Netlist {
     copies: Vec<Copy>,
     /// Stage of each block; empty for a project with one stage.
     stages: BTreeMap<BlockId, StageId>,
+    vectors: Vectors,
+}
+
+/// Schedules of the ends of vectors, without those that are not known.
+#[derive(Debug, Default)]
+struct Vectors {
+    /// Schedule that each output with a vector belongs to.
+    outputs: BTreeMap<(BlockId, usize), ScheduleId>,
+    /// Schedule that runs each block; empty without such an output.
+    readers: BTreeMap<BlockId, ScheduleId>,
 }
 
 #[derive(Debug)]
@@ -97,7 +108,8 @@ struct Port {
 enum Place {
     /// Input of a block of a module.
     Block(BlockId),
-    Output(BlockId),
+    /// Output of a block by index.
+    Output(BlockId, usize),
     Param,
     /// Inport of an instance by index.
     Inport(InstanceId, usize),
@@ -305,6 +317,7 @@ impl Netlist {
             wires: wires.collect(),
             copies,
             stages: stages.collect(),
+            vectors: Vectors::new(flat),
         }
     }
 
@@ -414,11 +427,16 @@ impl Netlist {
     }
 
     /// Returns whether a module, a param or a port of the root drives the new
-    /// wires, and no block reads a value of a later stage by them.
+    /// wires, and no block reads a value of a later stage or a vector of another
+    /// schedule by them.
     fn is_driven_in_order(&self, added: &[Added<'_>]) -> bool {
         // Only an inport of an instance passes a value on.
-        let is_passed = |added: &Added<'_>| matches!(added.source.place, Place::Inport(..));
-        if self.stages.is_empty() && !added.iter().any(is_passed) {
+        let has_rule = |added: &Added<'_>| match added.source.place {
+            Place::Inport(..) => true,
+            Place::Output(block, output) => self.vectors.outputs.contains_key(&(block, output)),
+            Place::Block(_) | Place::Param => false,
+        };
+        if self.stages.is_empty() && !added.iter().any(has_rule) {
             return true;
         }
         let mut sources = BTreeMap::new();
@@ -446,17 +464,25 @@ impl Netlist {
                 }
                 driver = *source;
             }
-            let Place::Output(driver) = driver else {
+            let Place::Output(driver, output) = driver else {
                 return true;
             };
-            let Some(stage) = self.stages.get(&driver) else {
+            let stage = self.stages.get(&driver);
+            let schedule = self.vectors.outputs.get(&(driver, output));
+            if stage.is_none() && schedule.is_none() {
                 return true;
+            }
+            let is_valid = |reader: &BlockId| {
+                let is_later = stage.is_some() && self.stages.get(reader) < stage;
+                let own = self.vectors.readers.get(reader);
+                let is_other = own.is_some() && schedule.is_some() && own != schedule;
+                !is_later && !is_other
             };
             let mut open = vec![wire.reader.place];
             let mut seen = BTreeSet::new();
             while let Some(reader) = open.pop() {
                 match reader {
-                    Place::Block(block) if self.stages.get(&block) < Some(stage) => return false,
+                    Place::Block(block) if !is_valid(&block) => return false,
                     Place::Inport(..) if seen.insert(reader) => {
                         open.extend(readers.get(&reader).into_iter().flatten());
                     }
@@ -465,6 +491,30 @@ impl Netlist {
             }
             true
         })
+    }
+}
+
+impl Vectors {
+    fn new(flat: &Flat<'_, '_>) -> Self {
+        let draft = &flat.draft;
+        let outputs = vectors::outputs(draft).filter_map(|(id, output)| {
+            let block = draft.block(id);
+            let schedule = block.outputs_belong_to()?;
+            let is_known = block.has_known_schedules();
+            is_known.then_some(((id, output), schedule))
+        });
+        let outputs: BTreeMap<_, _> = outputs.collect();
+        if outputs.is_empty() {
+            return Self::default();
+        }
+        let readers = draft.blocks().filter_map(|(id, block)| {
+            let schedule = block.run_by()?;
+            block.has_known_schedules().then_some((id, schedule))
+        });
+        Self {
+            outputs,
+            readers: readers.collect(),
+        }
     }
 }
 
@@ -505,7 +555,10 @@ impl Port {
             }
             End::Output { block, output } => {
                 let signal = &flat.draft.block(block).module.outputs[output].signal;
-                (Place::Output(block), Some(named(signal.link_type())))
+                (
+                    Place::Output(block, output),
+                    Some(named(signal.link_type())),
+                )
             }
             End::Param { item, .. } => {
                 let value_type = item.kind.value_type();

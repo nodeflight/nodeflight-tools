@@ -116,6 +116,13 @@ pub(super) enum Link {
     Param(ParamId),
 }
 
+/// Two schedules that a wire connects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Transition {
+    pub(super) producer: ScheduleId,
+    pub(super) consumer: ScheduleId,
+}
+
 /// Place of an argument in a [`Block`], filled or not.
 pub(super) trait Slot<'p> {
     /// Returns the value; `None` for an argument with an error.
@@ -174,6 +181,21 @@ impl<'p, A: Slot<'p>> Design<'p, A> {
         &self.schedules[id.0]
     }
 
+    /// Returns the schedules of a wire from `driver` to `reader` when they differ;
+    /// `None` also when an error hides one of them.
+    pub(super) fn transition(
+        &self,
+        driver: &Block<'p, A>,
+        reader: &Block<'p, A>,
+    ) -> Option<Transition> {
+        if !driver.has_known_schedules() || !reader.has_known_schedules() {
+            return None;
+        }
+        let producer = driver.outputs_belong_to()?;
+        let consumer = reader.run_by()?;
+        (producer != consumer).then_some(Transition { producer, consumer })
+    }
+
     /// Returns the word of a netlist that names the source of an input.
     pub(super) fn link_word(&self, link: Link) -> String {
         match link {
@@ -229,6 +251,12 @@ impl<'p, A: Slot<'p>> Block<'p, A> {
                 _ => None,
             }
         })
+    }
+
+    /// Returns whether no error hides a schedule of the block.
+    pub(super) fn has_known_schedules(&self) -> bool {
+        let mut slots = self.module.arguments.iter().zip(&self.arguments);
+        slots.all(|(argument, slot)| argument.kind.direction().is_none() || slot.value().is_some())
     }
 
     /// Returns the schedule that runs the block.
