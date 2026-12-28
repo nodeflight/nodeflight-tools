@@ -33,9 +33,12 @@ pub(super) fn below(instance: &str, item: &str) -> String {
     }
 }
 
-/// Returns the unit of a param.
+/// Returns the unit of the numbers of a param.
 pub(super) fn unit(picture: &Picture, kind: &ParamKind) -> String {
     let units = &picture.project().project().catalog().units;
+    if let Some(unit) = kind.unit() {
+        return unit.to_string();
+    }
     let quantity = kind.quantity();
     quantity.map_or_else(String::new, |q| units.symbol_of(&q.quantity()))
 }

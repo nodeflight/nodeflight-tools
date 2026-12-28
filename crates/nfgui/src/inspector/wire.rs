@@ -19,10 +19,12 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::Ui;
-use nf_core::model::{BlockKind, Named};
+use nf_core::catalog::{ArgumentKind, Measure};
+use nf_core::model::{ArgumentValue, BlockKind, Named};
 use nf_diagram::{ItemId, Picture, PortId, WireId, WireQuantity};
 use nf_layout::MarkKind;
 
+use super::entry;
 use super::form::{Form, fact, section};
 use crate::bars::counted;
 
@@ -135,7 +137,24 @@ pub(super) fn several(ui: &mut Ui, picture: &Picture, items: &[ItemId], wires: &
         })
     });
     let arguments = arguments.map(|argument| {
-        let text = argument.value.value.to_string();
+        let texts = blocks.iter().map(|block| {
+            let kind = entry::kind_of(picture, block, argument);
+            let measure = kind.and_then(ArgumentKind::measure);
+            let unit = measure.and_then(Measure::unit);
+            let value = &argument.value.value;
+            match (kind, unit, value) {
+                (Some(kind), Some(unit), ArgumentValue::Number(_)) => {
+                    format!("{} {unit}", kind.text(value))
+                }
+                _ => value.to_string(),
+            }
+        });
+        let texts: BTreeSet<String> = texts.collect();
+        let text = match texts.into_iter().collect::<Vec<_>>().as_slice() {
+            [text] => text.clone(),
+            // Modules can choose different units for the same stored value.
+            _ => format!("{} rad/s", argument.value.value),
+        };
         (argument.name(), text)
     });
     common.extend(arguments);

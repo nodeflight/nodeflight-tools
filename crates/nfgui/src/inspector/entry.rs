@@ -18,12 +18,17 @@
 
 use nf_app::command::{Command, Constant, Setting};
 use nf_core::Shown;
-use nf_core::catalog::{self, ArgumentKind, Bounds, DisplayUnit, Number, ValueType};
+use nf_core::catalog::{
+    self, ArgumentKind, Bounds, DisplayUnit, EntryError, Measure, Module, ValueType,
+};
 use nf_core::model::{
-    ArgumentValue, BlockKind, Graph, HierarchicalName, Literal, Name, NumericParam, ParamKind,
-    ParamValue, QuantityText, ScheduleRole, WireReference,
+    Argument, ArgumentValue, Block, BlockKind, Graph, HierarchicalName, Literal, Name, Named,
+    NumericParam, ParamKind, ParamValue, QuantityText, Real, ScheduleRole, WireReference,
 };
 use nf_diagram::{Edit, ItemId, Picture};
+
+#[cfg(test)]
+mod tests;
 
 /// Commands for a change, `None` when it has no effect, or the reason why there are
 /// none.
@@ -95,31 +100,22 @@ fn quantity(text: &str) -> Result<QuantityText, String> {
     quantity.ok_or_else(|| format!("[quantity error]: Invalid quantity {}", Shown(text)))
 }
 
-/// Reads a number of a type.
-fn number(of: &str, text: &str, kind: ValueType) -> Result<Literal, String> {
-    let literal = Literal::parse(text.trim()).filter(|literal| match kind {
-        ValueType::Float => literal.to_f32().is_some(),
-        ValueType::Int => literal.to_i32().is_some(),
-        ValueType::Bool => false,
-    });
+/// Reads a whole number.
+fn whole(of: &str, text: &str) -> Result<Literal, String> {
+    let literal = Literal::parse(text.trim());
+    let literal = literal.filter(|literal| literal.to_i32().is_some());
     let error = || {
         let found = Shown(text);
-        format!("[type error]: Expected {kind} for {of}, found {found}")
+        format!("[type error]: Expected int for {of}, found {found}")
     };
     literal.ok_or_else(error)
 }
 
-/// Reads a number and checks its range. The compiler would report one outside, in
-/// a file that is saved by then.
-fn within<T: Number>(
-    of: &str,
-    text: &str,
-    kind: ValueType,
-    get: impl Fn(&Literal) -> Option<T>,
-    range: &Bounds<T>,
-) -> Result<Literal, String> {
-    let literal = number(of, text, kind)?;
-    match get(&literal) {
+/// Reads a whole number and checks its range. The compiler would report one outside,
+/// in a file that is saved by then.
+fn int(of: &str, text: &str, range: &Bounds<i32>) -> Result<Literal, String> {
+    let literal = whole(of, text)?;
+    match literal.to_i32() {
         Some(value) if range.contains(value) => Ok(literal),
         _ => Err(format!(
             "[range error]: Invalid value {literal} of {of}, range {range}"
@@ -127,26 +123,59 @@ fn within<T: Number>(
     }
 }
 
-fn float(of: &str, text: &str, range: &Bounds<f32>) -> Result<Literal, String> {
-    within(of, text, ValueType::Float, Literal::to_f32, range)
+fn message(error: EntryError) -> String {
+    error.to_string()
 }
 
-fn int(of: &str, text: &str, range: &Bounds<i32>) -> Result<Literal, String> {
-    within(of, text, ValueType::Int, Literal::to_i32, range)
+/// Returns whether an entry leaves the stored number as it is. The text of a chosen
+/// unit does not tell how the file spells the number.
+fn is_kept(measure: &Measure, present: &Literal, new: &Literal) -> bool {
+    let bits = |literal: &Literal| literal.to_f32().map(f32::to_bits);
+    DisplayUnit::fits(measure.quantity()) && bits(present) == bits(new)
 }
 
-/// Returns the range of a param; empty without one.
+/// Returns the range of a param in its unit; empty without one.
 pub(super) fn range(kind: &ParamKind) -> String {
-    fn text<T, Q>(param: &NumericParam<T, Q>, show: impl Fn(&T) -> String) -> String {
-        let limits = param.limits.as_ref();
-        let text = limits.map(|l| format!("{} to {}", show(&l.min.value), show(&l.max.value)));
-        text.unwrap_or_default()
+    fn text<T, Q>(param: &NumericParam<T, Q>, show: impl Fn(&T) -> String) -> Option<String> {
+        let limits = param.limits.as_ref()?;
+        let (min, max) = (show(&limits.min.value), show(&limits.max.value));
+        Some(format!("{min} to {max}"))
     }
-    match kind {
-        ParamKind::Float(param) => text(param, ToString::to_string),
+    let text = match kind {
+        ParamKind::Float(param) => {
+            let measure = param.quantity.measure();
+            text(param, |limit| measure.text(limit.literal()))
+        }
         ParamKind::Int(param) => text(param, ToString::to_string),
-        ParamKind::Bool { .. } => String::new(),
+        ParamKind::Bool { .. } => None,
+    };
+    text.unwrap_or_default()
+}
+
+/// Returns the module type of a block, with a description in the catalog.
+fn module<'a>(picture: &'a Picture, block: &Block) -> Option<&'a Module> {
+    match &block.kind {
+        BlockKind::Module(module) => {
+            let modules = &picture.project().project().catalog().modules;
+            modules.get(&module.value)
+        }
+        BlockKind::Graph { .. } => None,
     }
+}
+
+fn argument_kind<'a>(module: &'a Module, name: &str) -> Option<&'a ArgumentKind> {
+    let mut arguments = module.arguments.iter();
+    let argument = arguments.find(|own| own.name == name)?;
+    Some(&argument.kind)
+}
+
+/// Returns the kind of an argument of a block whose module is known.
+pub(super) fn kind_of<'a>(
+    picture: &'a Picture,
+    block: &Block,
+    argument: &Argument,
+) -> Option<&'a ArgumentKind> {
+    argument_kind(module(picture, block)?, argument.name())
 }
 
 /// Returns the declaration of the param of the project with a hierarchical name.
@@ -218,6 +247,46 @@ pub(super) fn set_argument(
         None => Command::ClearArg { graph, block, arg },
     };
     Ok(Some(picture.edit(label, vec![command])))
+}
+
+/// Returns the edit of an argument for the text of its field.
+fn enter_argument(picture: &Picture, block: &str, argument: &str, text: &str) -> Outcome {
+    if text.trim().is_empty() {
+        return set_argument(picture, block, argument, None);
+    }
+    let content = picture.graph().and_then(|graph| graph.blocks.get(block));
+    let module = content.and_then(|content| module(picture, content));
+    let present = content.and_then(|content| content.arguments.get(argument));
+    let kind = module.and_then(|module| argument_kind(module, argument));
+    let (value, module) = match (kind, module) {
+        (Some(ArgumentKind::Const(catalog::Constant::Float { numeric, .. })), Some(module)) => {
+            let measure = &numeric.quantity;
+            let read = measure.read(argument, text, &numeric.range);
+            let new = read.map_err(message)?;
+            if let Some(ArgumentValue::Number(present)) = present.map(|own| &own.value.value)
+                && is_kept(measure, present, &new)
+            {
+                return Ok(None);
+            }
+            (new, module)
+        }
+        (Some(ArgumentKind::Const(catalog::Constant::Int { numeric, .. })), Some(module)) => {
+            (int(argument, text, &numeric.range)?, module)
+        }
+        _ => {
+            let value = ArgumentValue::Text(text.to_owned());
+            return set_argument(picture, block, argument, Some(value));
+        }
+    };
+    let edit = set_argument(picture, block, argument, Some(ArgumentValue::Number(value)))?;
+    Ok(edit.map(|mut edit| {
+        // The description gives the number its unit and its range.
+        let file = module.location.path.to_string();
+        if let Some(revision) = picture.project().revision(&file) {
+            edit.revisions.insert(file, revision);
+        }
+        edit
+    }))
 }
 
 /// Returns a change of a param that changes nothing yet.
@@ -304,6 +373,9 @@ pub(super) fn set_type(picture: &Picture, param: &str, to: ValueType) -> Outcome
         ParamKind::Bool { .. } => None,
     };
     let mut change = param_change(picture, param)?;
+    if present.unit().is_some() {
+        change.unit = Setting::Clear;
+    }
     change.kind = Some(match to {
         ValueType::Float => ParamType::Float,
         ValueType::Int => ParamType::Int,
@@ -327,6 +399,15 @@ pub(super) fn set_type(picture: &Picture, param: &str, to: ValueType) -> Outcome
         }
     }
     let edit = picture.edit(format!("Set type of {param}"), vec![change.command()]);
+    Ok(Some(edit))
+}
+
+/// Returns the edit that chooses the unit for the values of a param; `None` chooses
+/// rad/s. The stored numbers stay.
+pub(super) fn set_unit(picture: &Picture, param: &str, unit: Option<DisplayUnit>) -> Outcome {
+    let mut change = param_change(picture, param)?;
+    change.unit = unit.map_or(Setting::Clear, Setting::Set);
+    let edit = picture.edit(format!("Set unit of {param}"), vec![change.command()]);
     Ok(Some(edit))
 }
 
@@ -364,8 +445,11 @@ impl Target {
             Self::LabelDoc(label) => graph.labels.get(label)?.doc.clone()?,
             Self::BlockDoc(block) => graph.blocks.get(block)?.doc.clone()?,
             Self::Argument { block, argument } => {
-                let argument = graph.blocks.get(block)?.arguments.get(argument)?;
-                argument.value.value.to_string()
+                let block = graph.blocks.get(block)?;
+                let argument = block.arguments.get(argument)?;
+                let value = &argument.value.value;
+                let kind = kind_of(picture, block, argument);
+                kind.map_or_else(|| value.to_string(), |kind| kind.text(value))
             }
             Self::Schedule(name, part) => {
                 let schedule = graph.schedules.get(name)?;
@@ -383,7 +467,7 @@ impl Target {
                 match part {
                     ParamPart::Name => name.clone(),
                     ParamPart::Quantity => param.kind.quantity()?.to_string(),
-                    ParamPart::Default => param.kind.default_value().to_string(),
+                    ParamPart::Default => param.kind.text(&param.kind.default_value()),
                     ParamPart::Range => range(&param.kind),
                     ParamPart::Doc => param.doc.clone()?,
                 }
@@ -394,11 +478,15 @@ impl Target {
             }
             Self::InportDoc(name) => graph.inports.get(name)?.doc.clone()?,
             Self::OutportDoc(name) => graph.outports.get(name)?.doc.clone()?,
-            Self::Value(name) => match picture.project().value(name) {
-                Some((_, ParamValue::Number(number))) => number.to_string(),
-                Some((_, ParamValue::Bool(value))) => value.to_string(),
-                None => declaration(picture, name)?.default_value().to_string(),
-            },
+            Self::Value(name) => {
+                let given = picture.project().value(name).map(|(_, value)| value);
+                match (declaration(picture, name), given) {
+                    (Some(kind), Some(value)) => kind.text(value),
+                    (Some(kind), None) => kind.text(&kind.default_value()),
+                    (None, Some(value)) => value.to_string(),
+                    (None, None) => return None,
+                }
+            }
         })
     }
 
@@ -445,14 +533,17 @@ impl Target {
             Self::Item(item) => return picture.rename(item, text).map_err(|r| r.to_string()),
             Self::LabelDoc(label) => return Ok(picture.describe_label(label, doc(text))),
             Self::Argument { block, argument } => {
-                let value = argument_value(picture, block, argument, text)?;
-                return set_argument(picture, block, argument, value);
+                return enter_argument(picture, block, argument, text);
             }
             Self::Value(param) => {
                 let kind = declaration(picture, param);
                 let kind = kind.ok_or_else(|| format!("[edit error]: Unknown param {param}"))?;
-                let value = constant(param, kind, text)?;
-                return set_value(picture, param, Some(value));
+                let given = picture.project().value(param).map(|(_, value)| value);
+                let present = given.cloned().unwrap_or_else(|| kind.default_value());
+                return match constant(param, kind, &present, text)? {
+                    Some(value) => set_value(picture, param, Some(value)),
+                    None => Ok(None),
+                };
             }
             Self::GraphDoc => Command::SetGraphDoc {
                 graph,
@@ -502,11 +593,25 @@ impl Target {
                     content.ok_or_else(|| format!("[edit error]: Unknown param {param}"))?;
                 let mut change = param_change(picture, param)?;
                 match part {
-                    ParamPart::Quantity => change.quantity = Setting::Set(quantity(text)?),
-                    ParamPart::Default => {
-                        change.default = Some(constant(param, &content.kind, text)?);
+                    ParamPart::Quantity => {
+                        let quantity = quantity(text)?;
+                        if content.kind.unit().is_some() && !DisplayUnit::fits(&quantity.quantity())
+                        {
+                            change.unit = Setting::Clear;
+                        }
+                        change.quantity = Setting::Set(quantity);
                     }
-                    ParamPart::Range => change.limits = limits(content.kind.value_type(), text)?,
+                    ParamPart::Default => {
+                        let present = content.kind.default_value();
+                        match constant(param, &content.kind, &present, text)? {
+                            Some(value) => change.default = Some(value),
+                            None => return Ok(None),
+                        }
+                    }
+                    ParamPart::Range => match limits(&content.kind, text)? {
+                        [Setting::Keep, Setting::Keep] => return Ok(None),
+                        limits => change.limits = limits,
+                    },
                     ParamPart::Name | ParamPart::Doc => change.doc = doc(text),
                 }
                 change.command()
@@ -550,14 +655,30 @@ const PRIORITIES: Bounds<i32> = Bounds {
     max: Some(7),
 };
 
-/// Reads a value for a param.
-fn constant(of: &str, kind: &ParamKind, text: &str) -> Result<Constant, String> {
+/// Reads a value for a param; `None` for the present one.
+fn constant(
+    of: &str,
+    kind: &ParamKind,
+    present: &ParamValue,
+    text: &str,
+) -> Result<Option<Constant>, String> {
     match kind {
-        ParamKind::Float(param) => float(of, text, &param.bounds()).map(Constant::Number),
-        ParamKind::Int(param) => int(of, text, &param.bounds()).map(Constant::Number),
+        ParamKind::Float(param) => {
+            let measure = param.quantity.measure();
+            let new = measure.read(of, text, &param.bounds()).map_err(message)?;
+            let is_kept = match present {
+                ParamValue::Number(present) => is_kept(&measure, present.literal(), &new),
+                ParamValue::Bool(_) => false,
+            };
+            Ok((!is_kept).then_some(Constant::Number(new)))
+        }
+        ParamKind::Int(param) => {
+            let new = int(of, text, &param.bounds())?;
+            Ok(Some(Constant::Number(new)))
+        }
         ParamKind::Bool { .. } => match text {
-            "true" => Ok(Constant::Bool(true)),
-            "false" => Ok(Constant::Bool(false)),
+            "true" => Ok(Some(Constant::Bool(true))),
+            "false" => Ok(Some(Constant::Bool(false))),
             _ => {
                 let found = Shown(text);
                 Err(format!(
@@ -568,8 +689,9 @@ fn constant(of: &str, kind: &ParamKind, text: &str) -> Result<Constant, String> 
     }
 }
 
-/// Reads `<min> to <max>`; the empty text is the range of the type.
-fn limits(kind: ValueType, text: &str) -> Result<[Setting<Literal>; 2], String> {
+/// Reads `<min> to <max>`; the empty text is the range of the type. A limit that
+/// stays keeps its spelling in the file.
+fn limits(kind: &ParamKind, text: &str) -> Result<[Setting<Literal>; 2], String> {
     if text.trim().is_empty() {
         return Ok([Setting::Clear, Setting::Clear]);
     }
@@ -579,10 +701,28 @@ fn limits(kind: ValueType, text: &str) -> Result<[Setting<Literal>; 2], String> 
             "[type error]: Expected <min> to <max> for range, found {found}"
         ));
     };
-    let limits = [number("range", min, kind)?, number("range", max, kind)?];
-    let is_empty = match (kind, limits.each_ref()) {
-        (ValueType::Int, [min, max]) => min.to_i32() > max.to_i32(),
-        (_, [min, max]) => min.to_f32() > max.to_f32(),
+    let (new, is_empty) = match kind {
+        ParamKind::Float(param) => {
+            let measure = param.quantity.measure();
+            let limits = measure.read_limits("range", [min, max]).map_err(message)?;
+            let is_empty = limits[0].to_f32() > limits[1].to_f32();
+            let set = |new: Literal, present: Option<&Real>| match present {
+                Some(present) if is_kept(&measure, present.literal(), &new) => Setting::Keep,
+                _ => Setting::Set(new),
+            };
+            let present = param.limits.as_ref();
+            let [min, max] = limits;
+            let limits = [
+                set(min, present.map(|own| &own.min.value)),
+                set(max, present.map(|own| &own.max.value)),
+            ];
+            (limits, is_empty)
+        }
+        ParamKind::Int(_) | ParamKind::Bool { .. } => {
+            let limits = [whole("range", min)?, whole("range", max)?];
+            let is_empty = limits[0].to_i32() > limits[1].to_i32();
+            (limits.map(Setting::Set), is_empty)
+        }
     };
     if is_empty {
         let found = Shown(text);
@@ -590,37 +730,5 @@ fn limits(kind: ValueType, text: &str) -> Result<[Setting<Literal>; 2], String> 
             "[range error]: Invalid range {found}, min above max"
         ));
     }
-    Ok(limits.map(Setting::Set))
-}
-
-/// Reads the text of an argument; `None` for one that is left out.
-fn argument_value(
-    picture: &Picture,
-    block: &str,
-    argument: &str,
-    text: &str,
-) -> Result<Option<ArgumentValue>, String> {
-    if text.trim().is_empty() {
-        return Ok(None);
-    }
-    let block = picture.graph().and_then(|graph| graph.blocks.get(block));
-    let module = block.and_then(|block| match &block.kind {
-        BlockKind::Module(module) => {
-            let modules = &picture.project().project().catalog().modules;
-            modules.get(&module.value)
-        }
-        BlockKind::Graph { .. } => None,
-    });
-    let arguments = module.into_iter().flat_map(|module| &module.arguments);
-    let mut kinds = arguments.filter(|own| own.name == argument);
-    let value = match kinds.next().map(|argument| &argument.kind) {
-        Some(ArgumentKind::Const(catalog::Constant::Float { numeric, .. })) => {
-            ArgumentValue::Number(float(argument, text, &numeric.range)?)
-        }
-        Some(ArgumentKind::Const(catalog::Constant::Int { numeric, .. })) => {
-            ArgumentValue::Number(int(argument, text, &numeric.range)?)
-        }
-        _ => ArgumentValue::Text(text.to_owned()),
-    };
-    Ok(Some(value))
+    Ok(new)
 }

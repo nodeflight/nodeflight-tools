@@ -25,7 +25,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use nf_app::GraphOwner;
 use nf_app::command::{Command, Constant, NewParam, Setting};
-use nf_core::catalog::ValueType;
+use nf_core::catalog::{DisplayUnit, ValueType};
 use nf_core::model::{
     Graph, Name, Named, NumericParam, ParamKind, ParamValue, QuantityText, Real, ScheduleRole,
     WireReference,
@@ -403,6 +403,25 @@ fn param(form: &mut Form<'_>, ui: &mut Ui, graph: &Graph, name: &str) {
         Shape::Line,
         hints,
     );
+    if let ParamKind::Float(own) = &param.kind
+        && DisplayUnit::fits(own.quantity.measure().quantity())
+    {
+        let units = [None, Some(DisplayUnit::Hertz), Some(DisplayUnit::Rpm)];
+        let word = |unit: Option<DisplayUnit>| {
+            unit.map_or_else(|| "rad/s".to_owned(), |unit| unit.to_string())
+        };
+        form.choice(
+            ui,
+            &label("Unit"),
+            &word(own.quantity.unit()),
+            Hints {
+                details: "shown numbers only, the files have rad/s".to_owned(),
+                ..captioned("Unit")
+            },
+            |_| units.map(|unit| (word(unit), unit)).to_vec(),
+            |picture, unit| entry::set_unit(picture, name, unit),
+        );
+    }
     let hints = Hints {
         unit: &unit,
         ..captioned("Default")

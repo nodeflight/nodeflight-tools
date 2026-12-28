@@ -482,6 +482,36 @@ value` adds the param for such a value.
 A change of the type of a param keeps its numbers where the new type has them. The type
 bool has no quantity and no range.
 
+### Units
+
+The files have every value of the quantity `angle/time` in rad/s. A field shows the number in
+the unit that the description of the argument or the declaration of the param
+[chooses](formats/descriptions.md#units-of-angular-velocities), and rad/s without a choice. The
+unit stands behind the field. The quantity, the range and the default below the field have the
+same unit, such as `float, angle/time (Hz), 1 to 1000, default 100`.
+
+| Entry in a field in Hz | Value in the file |
+| - | - |
+| `100` | `628.31854` |
+| `6000 rpm` | `628.31854` |
+| `628.31854 rad/s` | `628.31854` |
+
+- A field takes the [entries](formats/descriptions.md#entries) of such a value, and shows
+  their errors.
+- An entry of the present value changes no file, also when it is written in another unit.
+- A range is `<min> to <max>`. A unit behind `<max>` alone belongs to both numbers:
+  `60 to 6000 rpm`. A limit that stays keeps its spelling in the file.
+- `Unit` of a param of the type float with the quantity `angle/time` has the choices `rad/s`,
+  `Hz` and `rpm`. The numbers in the files stay.
+- A change of the type or the quantity of a param takes the unit away in the same step when
+  the new declaration cannot have it.
+- An entry has the unit that the field shows at the first change of its text. The file with the
+  declaration of the param or the description of the module is one of those that an
+  [entry belongs to](#changes-of-a-field), so an entry in another unit is refused.
+- A param that a paste adds keeps its unit.
+- For several selected blocks whose modules choose different units, a common value is in
+  rad/s.
+
 ### Shown values
 
 The box between a name and its field shows the value in the block, as

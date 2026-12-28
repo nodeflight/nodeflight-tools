@@ -17,7 +17,8 @@
 //! Texts for types, quantities and ranges.
 
 use nf_core::catalog::{
-    ArgumentKind, Constant, Number, Numeric, Omission, Quantity, SchedulePort, Signal,
+    ArgumentKind, Bounds, Constant, Measure, Number, Numeric, Omission, Quantity, SchedulePort,
+    Signal,
 };
 
 /// Returns the parts that are there, separated by commas.
@@ -29,34 +30,50 @@ fn quantity(quantity: &Quantity) -> Option<String> {
     (!quantity.is_dimensionless()).then(|| quantity.to_string())
 }
 
-fn range<T: Number, Q>(numeric: &Numeric<T, Q>) -> Option<String> {
-    let range = numeric.range;
-    let has_limit = range.min.is_some() || range.max.is_some();
-    has_limit.then(|| format!("{range}"))
+/// Returns the quantity of a float, with the unit of the numbers beside it when the
+/// description chooses one.
+pub(super) fn measure(measure: &Measure) -> Option<String> {
+    let quantity = quantity(measure.quantity())?;
+    Some(match measure.unit() {
+        Some(unit) => format!("{quantity} ({unit})"),
+        None => quantity,
+    })
+}
+
+fn has_limit<T: Number>(range: &Bounds<T>) -> bool {
+    range.min.is_some() || range.max.is_some()
+}
+
+/// Returns type, quantity and range of a float.
+fn float(numeric: &Numeric<f32, Measure>) -> [Option<String>; 3] {
+    let own = &numeric.quantity;
+    let range = has_limit(&numeric.range).then(|| own.range(&numeric.range));
+    [Some("float".to_owned()), measure(own), range]
+}
+
+/// Returns type, quantity and range of a whole number.
+fn int(numeric: &Numeric<i32>) -> [Option<String>; 3] {
+    let range = has_limit(&numeric.range).then(|| numeric.range.to_string());
+    [Some("int".to_owned()), quantity(&numeric.quantity), range]
 }
 
 /// Returns type, quantity and range.
 pub(super) fn signal(signal: &Signal) -> String {
     match signal {
-        Signal::Float(n) => list([
-            Some("float".to_owned()),
-            quantity(n.quantity.quantity()),
-            range(n),
-        ]),
-        Signal::Floats { quantity: own, .. } => list([
-            Some(signal.link_type().to_string()),
-            quantity(own.quantity()),
-        ]),
-        Signal::Int(n) => list([Some("int".to_owned()), quantity(&n.quantity), range(n)]),
+        Signal::Float(numeric) => list(float(numeric)),
+        Signal::Floats { quantity, .. } => {
+            list([Some(signal.link_type().to_string()), measure(quantity)])
+        }
+        Signal::Int(numeric) => list(int(numeric)),
         Signal::Bool => "bool".to_owned(),
         Signal::Arming => "arming".to_owned(),
     }
 }
 
-fn omission<T: ToString>(omission: &Omission<T>) -> Option<String> {
+fn omission<T>(omission: &Omission<T>, text: impl Fn(&T) -> String) -> Option<String> {
     match omission {
         Omission::Invalid => None,
-        Omission::Default(value) => Some(format!("default {}", value.to_string())),
+        Omission::Default(value) => Some(format!("default {}", text(value))),
         Omission::Dash => Some("optional".to_owned()),
     }
 }
@@ -84,24 +101,22 @@ pub(super) fn argument(kind: &ArgumentKind) -> String {
         ArgumentKind::Const(constant) => {
             return match constant {
                 Constant::Float {
-                    numeric: n,
-                    omission: o,
-                } => list([
-                    Some("float".to_owned()),
-                    quantity(n.quantity.quantity()),
-                    range(n),
-                    omission(o),
-                ]),
+                    numeric,
+                    omission: own,
+                } => {
+                    let default = omission(own, |value| numeric.quantity.number(*value));
+                    list(float(numeric).into_iter().chain([default]))
+                }
                 Constant::Int {
-                    numeric: n,
-                    omission: o,
-                } => list([
-                    Some("int".to_owned()),
-                    quantity(&n.quantity),
-                    range(n),
-                    omission(o),
-                ]),
-                Constant::Bool { omission: o } => list([Some("bool".to_owned()), omission(o)]),
+                    numeric,
+                    omission: own,
+                } => {
+                    let default = omission(own, ToString::to_string);
+                    list(int(numeric).into_iter().chain([default]))
+                }
+                Constant::Bool { omission: own } => {
+                    list([Some("bool".to_owned()), omission(own, ToString::to_string)])
+                }
             };
         }
     };

@@ -187,7 +187,10 @@ fn argument(
         .get(name)
         .map(|argument| &argument.value.value);
     let units = &form.picture.project().project().catalog().units;
-    let unit = kind.quantity().map(|quantity| units.symbol_of(quantity));
+    let unit = match kind.measure() {
+        Some(measure) => Some(measure.symbol(units)),
+        None => kind.quantity().map(|quantity| units.symbol_of(quantity)),
+    };
     let unit = unit.unwrap_or_default();
     let hints = Hints {
         caption: name,
@@ -530,9 +533,12 @@ fn bind(picture: &Picture, block: &str, param: &str, from: Option<Name>) -> Outc
 /// Returns type, quantity, range and default of a param.
 pub(super) fn param_text(param: &Param) -> String {
     let kind = param.kind.value_type().to_string();
-    let quantity = param.kind.quantity().map(ToString::to_string);
+    let quantity = param.kind.quantity().map(|own| match param.kind.unit() {
+        Some(unit) => format!("{own} ({unit})"),
+        None => own.to_string(),
+    });
     let range = Some(entry::range(&param.kind)).filter(|range| !range.is_empty());
-    let default = format!("default {}", param.kind.default_value());
+    let default = format!("default {}", param.kind.text(&param.kind.default_value()));
     let parts = [
         Some(kind),
         quantity.filter(|q| q != "1"),
