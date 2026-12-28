@@ -167,18 +167,14 @@ const fn phase(name: &'static str, switches: Switches, end_ms: u64, armed: bool)
 /// the time of a run of the gate shows its result. Real time passes before each
 /// phase.
 fn run_gate(program: &Path, gate_hz: u64, phases: &[Phase], pause: Duration) -> Vec<Sample> {
-    let inputs = ["pre_arm", "arm", "prohibit"].map(|name| {
-        format!(
-            "mod {name} sim_in_f gate {name}\n\
-             mod is_{name} threshold_f gate {name}.out 0.5 0.0\n"
-        )
-    });
+    let inputs = ["pre_arm", "arm", "prohibit"];
+    let inputs = inputs.map(|name| format!("mod {name} sim_in_b gate {name}\n"));
     let netlist = format!(
         "begin test 0.1\n{CONTROL}\
          sch gate 4\nsch fast 3\n\
          mod - sch_sim gate {gate_hz}\nmod - sch_sim fast {OBSERVER_HZ}\n\
          {}\
-         mod permit arming_gate gate is_pre_arm.out is_arm.out is_prohibit.out\n\
+         mod permit arming_gate gate pre_arm.out arm.out prohibit.out\n\
          mod armed arming_to_bool fast permit.out\n\
          end test\n",
         inputs.concat()
@@ -192,7 +188,7 @@ fn run_gate(program: &Path, gate_hz: u64, phases: &[Phase], pause: Duration) -> 
             prohibit,
         } = phase.switches;
         for (name, is_on) in [("pre_arm", pre_arm), ("arm", arm), ("prohibit", prohibit)] {
-            simulation.set_input(name, if is_on { 1.0 } else { 0.0 });
+            simulation.set_input(name, is_on);
         }
         simulation.run_until_ms(phase.end_ms);
     }

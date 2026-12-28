@@ -58,8 +58,8 @@ const MONITOR_FRAME: u8 = 5;
 
 const SIM_GET_STATE: u8 = 0;
 const SIM_RUN_UNTIL: u8 = 1;
-const SIM_SET_INPUT: u8 = 2;
 const SIM_REACHED: u8 = 3;
+const SIM_SET_INPUT_BOOL: u8 = 4;
 
 const STATUS_OK: u8 = 0;
 const STATUS_BUSY: u8 = 6;
@@ -157,10 +157,10 @@ impl Simulation {
         simulation
     }
 
-    /// Sets a `sim_in_f` for the runs from the current time on.
-    pub fn set_input(&mut self, name: &str, value: f32) {
-        let payload = [&value.to_be_bytes(), name.as_bytes()].concat();
-        self.request(SIM, SIM_SET_INPUT, &payload);
+    /// Sets a `sim_in_b` for the runs from the current time on.
+    pub fn set_input(&mut self, name: &str, value: bool) {
+        let payload = [&u32::from(value).to_be_bytes(), name.as_bytes()].concat();
+        self.request(SIM, SIM_SET_INPUT_BOOL, &payload);
     }
 
     /// Does every run that is due before `time_ms`.
