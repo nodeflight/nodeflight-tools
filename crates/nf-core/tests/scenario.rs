@@ -483,12 +483,12 @@ fn nodes_and_properties_follow_the_table() {
             (
                 " frequency=1000 priority=4",
                 "",
-                &["10:1: [schema error]: Expected at least one of frequency, priority"],
+                &["10:1: [schema error]: Expected at least one of frequency, priority, pause"],
             ),
             (
                 " frequency=1000 priority=4",
                 " override=#true",
-                &["10:1: [schema error]: Expected at least one of frequency, priority"],
+                &["10:1: [schema error]: Expected at least one of frequency, priority, pause"],
             ),
             (
                 "=4\n",
@@ -778,6 +778,140 @@ fn times_lie_within_the_duration() {
             &["11:60: [range error]: Invalid value 5 of start, expected below duration 5.0"],
         )],
     );
+}
+
+/// Returns [`LOOP`] with nodes in its schedule.
+fn paused(pauses: &str) -> String {
+    replace(
+        LOOP,
+        "priority=4\n",
+        &format!("priority=4 {{\n{pauses}\n}}\n"),
+    )
+}
+
+#[test]
+fn pauses_are_read_in_the_order_of_time() {
+    let text = paused(
+        "pause until=0.8 after=0.5; pause after=0.0 until=1e-6; pause after=0.10 until=0.5;",
+    );
+    assert_eq!(errors(&text), [""; 0]);
+    let scenario = Scenario::parse(&file("s.nfscen", &text)).expect("file is valid");
+    let schedule = scenario.schedules.get("loop").expect("schedule is listed");
+    let pauses = schedule.pauses.iter().map(|pause| pause.time());
+    let pauses: Vec<_> = pauses.map(|time| time.expect("pause is valid")).collect();
+    let expected = [(0, 1), (100_000, 500_000), (500_000, 800_000)];
+    assert_eq!(
+        pauses
+            .iter()
+            .map(|pause| (pause.after_us(), pause.until_us()))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let model = scenario.to_text();
+    assert_eq!(
+        Scenario::parse(&file("s.nfscen", &model)).as_ref(),
+        Ok(&scenario)
+    );
+
+    // A schedule can have pauses alone.
+    let text = replace(
+        &paused("pause after=0 until=1;"),
+        "frequency=1000 priority=4",
+        "",
+    );
+    assert_eq!(errors(&text), [""; 0]);
+    let scenario = Scenario::parse(&file("s.nfscen", &text)).expect("file is valid");
+    let schedule = scenario.schedules.get("loop").expect("schedule is listed");
+    assert_eq!((schedule.rates, schedule.pauses.len()), (None, 1));
+}
+
+#[test]
+fn the_canonical_form_sorts_pauses_by_time() {
+    // The bytes of the numbers have another order.
+    let text = paused(
+        "// Second\npause until=20.5 after=10 // both\npause after=2.5 until=3\n// First\npause after=0x0 until=5e-1\n// End",
+    );
+    let text = replace(&text, "duration 1.0", "duration 100.0");
+    let expected = "priority=4 {
+    // First
+    pause after=0 until=0.5
+    pause after=2.5 until=3
+    // Second
+    pause after=10 until=20.5 // both
+    // End
+}
+";
+    let found = formatted(&text);
+    assert!(found.contains(expected), "{found}");
+    assert_eq!(formatted(&found), found);
+}
+
+#[test]
+fn pauses_have_rules() {
+    let check = |pauses: &str, expected: &[&str]| {
+        assert_eq!(errors(&paused(pauses)), expected, "{pauses}");
+    };
+    check("pause after=0 until=1", &[]);
+    check("pause after=0.2 until=0.3; pause after=0.1 until=0.2", &[]);
+    check("pause after=0.000001 until=0.999999", &[]);
+    check(
+        "pause after=0.5 until=0.5",
+        &["11:17: [range error]: Invalid value 0.5 of until, expected above after 0.5"],
+    );
+    check(
+        "pause after=0.5 until=0.4",
+        &["11:17: [range error]: Invalid value 0.4 of until, expected above after 0.5"],
+    );
+    check(
+        "pause after=1 until=2",
+        &[
+            "11:7: [range error]: Invalid value 1 of after, expected below duration 1.0",
+            "11:15: [range error]: Invalid value 2 of until, expected at most duration 1.0",
+        ],
+    );
+    check(
+        "pause after=0.1234567 until=0.5000005",
+        &[
+            "11:7: [range error]: Invalid value 0.1234567 of after, expected whole microseconds",
+            "11:23: [range error]: Invalid value 0.5000005 of until, expected whole microseconds",
+        ],
+    );
+    check(
+        "pause after=-0.1 until=2147.483648",
+        &[
+            "11:7: [range error]: Invalid value -0.1 of after, range 0 to 2147.483647",
+            "11:18: [range error]: Invalid value 2147.483648 of until, range 0 to 2147.483647",
+        ],
+    );
+    check(
+        "pause after=0.4 until=0.8; pause after=0.1 until=0.400001",
+        &["11:1: [range error]: Invalid pause 0.4 to 0.8 of loop, overlaps 0.1 to 0.400001"],
+    );
+    check(
+        "pause after=0.5",
+        &["11:1: [schema error]: Missing property until"],
+    );
+    check(
+        "pause until=0.5",
+        &["11:1: [schema error]: Missing property after"],
+    );
+    check(
+        "pause 0.1 after=0.5 until=0.6",
+        &["11:1: [schema error]: Expected 0 arguments, found 1"],
+    );
+    check(
+        "puase after=0.5 until=0.6",
+        &["11:1: [schema error]: Unknown node puase"],
+    );
+    // A misspelled pause is one mistake of a schedule without a rate, too.
+    let text = replace(&paused("puase;"), "frequency=1000 priority=4", "");
+    assert_eq!(errors(&text), ["11:1: [schema error]: Unknown node puase"]);
+    let text = replace(
+        &paused("pause after=1 until=2000;"),
+        "duration 1.0",
+        "duration 3000",
+    );
+    assert_eq!(errors(&text), [""; 0]);
 }
 
 #[test]

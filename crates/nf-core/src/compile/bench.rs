@@ -23,6 +23,7 @@
 //! - `sim_in_f` or `sim_in_b`, by the type, for each inport and each output of a
 //!   block that is left out.
 //! - `sch_sim` for each schedule that the scenario drives.
+//! - `sch_sim_pause` for each pause of a schedule.
 //! - `sim_out_f` or `sim_out_b` for each recorded signal. The graphs around a
 //!   signal of an instance get an outport for it, which gives no line in a
 //!   netlist.
@@ -43,8 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_kdl::Span;
 
 use edit::{
-    Names, add, block, drives, graph_mut, outport, output_of, replace_in_stages, set_schedule,
-    unique, wires,
+    Names, add, block, drives, graph_mut, include, outport, output_of, replace_in_stages,
+    set_schedule, unique, wires,
 };
 
 use super::design::{Argument, Block as FlatBlock, BlockId, Draft, Link};
@@ -61,10 +62,11 @@ use super::value::Constant;
 use super::{Resolution, order, timing};
 use crate::catalog::{self, ArgumentKind, Direction, Module};
 use crate::diagnostic::{self, Diagnostic, Severity};
+use crate::model::simulation::{Pause, Pauses};
 use crate::model::{
     ArgumentValue, At, BlockKind, BlockOrder, File, Graph, GraphReference, HierarchicalName, Items,
-    Literal, LoadedProject, LoadedScenario, MAX_NAME_BYTES, Name, Named, ScheduleRole, SignalParts,
-    SignalReference, Variables, WireReference,
+    Literal, LoadedProject, LoadedScenario, MAX_NAME_BYTES, Name, Named, SchedulePause,
+    ScheduleRole, SignalParts, SignalReference, Variables, WireReference,
 };
 use crate::reader::SCENARIO;
 
@@ -77,6 +79,9 @@ const OUTPUT_VALUE: &str = "value";
 /// Module that drives a schedule in simulated time, with the argument for the
 /// rate.
 const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
+/// Module that stops a schedule of [`SOURCE_MODULE`] for some time, with the
+/// arguments for the start and the end in microseconds.
+const PAUSE_MODULE: (&str, &str, &str) = ("sch_sim_pause", "after", "until");
 /// Module that drives a schedule by the runs of another one, with the argument
 /// for their number.
 const DIVIDER_MODULE: (&str, &str) = ("sch_decim", "decimation_factor");
@@ -141,6 +146,8 @@ pub struct BenchSchedule {
 pub struct ScheduleClock {
     /// Rate of the `sch_sim` in Hz.
     pub rate: u32,
+    /// Times in which the `sch_sim` skips its runs.
+    pub pauses: Pauses,
     /// Runs of the source per run, of each `sch_decim`.
     pub factors: Vec<u32>,
 }
@@ -166,7 +173,7 @@ impl Bench<'_> {
 }
 
 impl ScheduleClock {
-    /// Returns the rate of the schedule in Hz.
+    /// Returns the rate of the schedule in Hz, outside of its pauses.
     pub fn hertz(&self) -> f64 {
         let factors = self.factors.iter().copied().map(f64::from);
         f64::from(self.rate) / factors.product::<f64>()
@@ -212,6 +219,10 @@ fn missing_modules(loaded: &LoadedScenario, resolved: &ResolvedScenario<'_>) -> 
     if outputs.any(|output| output.limits.signal_type() == SignalType::Bool) {
         needed.push(SignalType::Bool.output_module());
     }
+    let mut schedules = resolved.schedules.iter();
+    if schedules.any(|schedule| !schedule.pauses.is_empty()) {
+        needed.push(PAUSE_MODULE.0);
+    }
     let missing = needed
         .into_iter()
         .filter(|name| modules.get(name).is_none());
@@ -233,6 +244,15 @@ fn integer(block: &FlatBlock<'_, Option<Argument<'_>>>, argument: &str) -> Optio
         Argument::Constant(Constant::Int(value)) => u32::try_from(value).ok(),
         _ => None,
     }
+}
+
+/// Returns the pause of a block of [`PAUSE_MODULE`]; `None` for another block, and
+/// for times that the firmware refuses.
+fn pause_of(block: &FlatBlock<'_, Option<Argument<'_>>>) -> Option<Pause> {
+    let (module, after, until) = PAUSE_MODULE;
+    let is_pause = block.module.name == module;
+    let time = |argument| integer(block, argument).filter(|_| is_pause);
+    Pause::new(time(after)?, time(until)?)
 }
 
 /// Returns the rate in Hz that a schedule has in the project, from the blocks
@@ -356,6 +376,7 @@ impl<'a, 's> Builder<'a, 's> {
         let own = read(&project, |flat| {
             self.schedules = self.clocks(&flat.draft);
             self.check_overrides(&flat.draft);
+            self.check_pauses(&flat.draft);
             self.check_divided_rates(&flat.draft);
             own_inputs(&flat.draft)
         });
@@ -367,6 +388,7 @@ impl<'a, 's> Builder<'a, 's> {
         project.order = BlockOrder::Kept(self.order(&whole, &added, &recorders));
         inputs.extend(added.into_iter().map(|(_, input)| input));
         self.drive(&mut project);
+        self.pause(&mut project);
         self.reduce(&mut project, &whole);
         self.follow_drivers(&mut project, &recorders);
 
@@ -583,12 +605,18 @@ impl<'a, 's> Builder<'a, 's> {
             if let Some(ScheduleFrequency::Scenario(rate) | ScheduleFrequency::Override(rate)) =
                 given
             {
-                return ScheduleClock { rate, factors };
+                let pauses = self.pauses(draft, &schedule);
+                return ScheduleClock {
+                    rate,
+                    pauses,
+                    factors,
+                };
             }
             // Without a source or a valid argument, the compiler has an error, and
             // the clock does not count.
             let unknown = ScheduleClock {
                 rate: 1,
+                pauses: Pauses::default(),
                 factors: Vec::new(),
             };
             let Some(source) = self.sources(draft, &schedule).next() else {
@@ -597,7 +625,11 @@ impl<'a, 's> Builder<'a, 's> {
             let is_loop = !seen.insert(schedule.clone());
             if source.module.name == SOURCE_MODULE.0 {
                 return match integer(source, SOURCE_MODULE.1) {
-                    Some(rate) => ScheduleClock { rate, factors },
+                    Some(rate) => ScheduleClock {
+                        rate,
+                        pauses: self.pauses(draft, &schedule),
+                        factors,
+                    },
                     None => unknown,
                 };
             }
@@ -621,6 +653,68 @@ impl<'a, 's> Builder<'a, 's> {
         }
     }
 
+    /// Returns the running blocks that pause a schedule, with their times.
+    fn own_pauses<'d, 'p>(
+        &self,
+        draft: &'d Draft<'p>,
+        schedule: &str,
+    ) -> impl Iterator<Item = (&'d HierarchicalName, Pause)> {
+        draft.blocks.iter().filter_map(move |block| {
+            let paused = draft.schedule(block.run_by()?);
+            let is_own = *paused.name.value == *schedule && !self.is_cut(&block.name);
+            Some((&block.name, pause_of(block).filter(|_| is_own)?))
+        })
+    }
+
+    /// Returns the pauses of a schedule: those of the graph and of the scenario.
+    fn pauses(&self, draft: &Draft<'_>, schedule: &str) -> Pauses {
+        let mut resolved = self.resolved.schedules.iter();
+        let resolved = resolved.find(|resolved| resolved.name == schedule);
+        let given = resolved.map_or(&[][..], |resolved| resolved.pauses);
+        let given = given.iter().filter_map(SchedulePause::time);
+        let own = self.own_pauses(draft, schedule).map(|(_, pause)| pause);
+        let mut pauses = Pauses::default();
+        for pause in own.chain(given) {
+            // An overlap has an error of `check_pauses`, or of the firmware for two
+            // blocks of the graph.
+            let _: Result<(), Pause> = pauses.insert(pause);
+        }
+        pauses
+    }
+
+    /// Checks that a `sch_sim` drives each schedule with a pause of the scenario, and
+    /// that the graph has no pause at the same time.
+    fn check_pauses(&mut self, draft: &Draft<'_>) {
+        let file = self.loaded.scenario();
+        for resolved in &self.resolved.schedules {
+            let Some(first) = resolved.pauses.first() else {
+                continue;
+            };
+            let name = resolved.name;
+            let mut schedules = self.schedules.iter();
+            if schedules.any(|found| *found.name == *name && !found.clock.factors.is_empty()) {
+                let headline = format!(
+                    "Invalid pause of schedule {name}, expected source {}, found {}",
+                    SOURCE_MODULE.0, DIVIDER_MODULE.0
+                );
+                let error = file.error(first.node.span, SCENARIO, headline);
+                self.errors.push(error);
+                continue;
+            }
+            let own: Vec<_> = self.own_pauses(draft, name).collect();
+            for pause in resolved.pauses {
+                let Some(time) = pause.time() else { continue };
+                let mut own = own.iter();
+                if let Some((block, other)) = own.find(|(_, other)| other.overlaps(time)) {
+                    let headline =
+                        format!("Invalid pause {time} of {name}, overlaps {other} of {block}");
+                    let error = file.error(pause.node.span, SCENARIO, headline);
+                    self.errors.push(error);
+                }
+            }
+        }
+    }
+
     /// Checks that a source that the scenario replaces does nothing else.
     fn check_overrides(&mut self, draft: &Draft<'_>) {
         let file = self.loaded.scenario();
@@ -629,7 +723,7 @@ impl<'a, 's> Builder<'a, 's> {
                 continue;
             }
             let given = file.content().schedules.get(resolved.name);
-            let span = given.and_then(|given| Some(given.rates.frequency()?.span));
+            let span = given.and_then(|given| Some(given.frequency()?.span));
             for source in self.sources(draft, resolved.name).collect::<Vec<_>>() {
                 let count = source.schedules(Direction::Out).count();
                 if count > 1 || !source.module.outputs.is_empty() {
@@ -693,7 +787,7 @@ impl<'a, 's> Builder<'a, 's> {
         let mut schedule = schedule;
         while seen.insert(schedule) {
             let given = schedules.get(schedule);
-            if let Some(rate) = given.and_then(|given| given.rates.frequency()) {
+            if let Some(rate) = given.and_then(|given| given.frequency()) {
                 return Some(rate.span);
             }
             let source = self.sources(draft, schedule).next()?;
@@ -1065,6 +1159,47 @@ impl<'a, 's> Builder<'a, 's> {
         }
     }
 
+    /// Adds a `sch_sim_pause` for each pause of the scenario, in the stage of the
+    /// `sch_sim` of its schedule: the firmware reads that line first.
+    fn pause(&mut self, project: &mut LoadedProject) {
+        let mut added = Vec::new();
+        for schedule in &self.resolved.schedules {
+            let graph = self.resolved.graph.content();
+            let span = graph.schedules.get(schedule.name);
+            let span = span.and_then(|schedule| schedule.name.span);
+            for time in schedule.pauses.iter().filter_map(SchedulePause::time) {
+                let microseconds = |time: u32| {
+                    let time = i32::try_from(time).expect("time of a pause is an i32");
+                    ArgumentValue::Number(Literal::from(time))
+                };
+                let (module, after, until) = PAUSE_MODULE;
+                let arguments = vec![
+                    (SCHEDULE, ArgumentValue::Text(schedule.name.to_owned())),
+                    (after, microseconds(time.after_us())),
+                    (until, microseconds(time.until_us())),
+                ];
+                let name = self.names.add(&format!("pause_{}", schedule.name));
+                let pause = block(&name, module, span, arguments, None);
+                add(project.top.content_mut(), pause);
+                added.push((name, span));
+            }
+        }
+        let stages = read(project, |flat| {
+            let stages = Stages::read(project);
+            let sources = stages.of_schedules(&flat.draft);
+            let paused = flat.draft.blocks.iter().filter_map(|block| {
+                let stage = sources[block.run_by()?.0]?;
+                Some((block.name.to_string(), stage.0))
+            });
+            paused.collect::<BTreeMap<_, _>>()
+        });
+        for (name, span) in added {
+            if let Some(stage) = stages.get(name.as_str()) {
+                include(project, *stage, name, span);
+            }
+        }
+    }
+
     /// Removes what the blocks that run do not use: graphs, peripherals and values
     /// of params. The catalog of the native firmware need not fit them.
     fn reduce(&self, project: &mut LoadedProject, whole: &Whole) {
@@ -1149,12 +1284,8 @@ impl<'a, 's> Builder<'a, 's> {
         });
         for (block, span, schedule, stage) in found {
             set_schedule(project.top.content_mut(), &block, &schedule);
-            let stages = &mut project.project.content_mut().output.stages;
-            let stage = stages.iter_mut().nth(stage);
-            if let Some(include) = stage.and_then(|stage| stage.include.as_mut()) {
-                let value = Name::new(&block).expect("block has a name");
-                include.blocks.push(At { value, span });
-            }
+            let name = Name::new(&block).expect("block has a name");
+            include(project, stage, name, span);
         }
     }
 }

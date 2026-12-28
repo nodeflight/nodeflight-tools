@@ -16,7 +16,7 @@
 
 //! Access to checked nodes for the typed models, and the way back.
 
-use nf_kdl::{Document, Node};
+use nf_kdl::{Document, Node, Order};
 
 use super::field::Field;
 use super::types::{At, Place, Real};
@@ -117,7 +117,7 @@ impl<'a> View<'a> {
     pub(crate) fn arguments<T: Field>(&self) -> Option<Vec<At<T>>> {
         let mut arguments: Vec<_> = self.node.args().collect();
         let is_sorted = |arguments| {
-            let order = nf_kdl::Order::Sorted;
+            let order = Order::Sorted;
             matches!(arguments, Arguments::List { order: found, .. } if found == order)
         };
         if is_sorted(self.arguments) {
@@ -173,9 +173,13 @@ impl<'a> View<'a> {
             .filter_map(|node| find(self.rules, node).map(|(row, rule)| (row, rule, node)))
             .collect();
         found.sort_by_cached_key(|(row, rule, node)| {
-            let is_sorted = rule.order == nf_kdl::Order::Sorted;
-            let name = node.args().next().filter(|_| is_sorted);
-            (*row, name.and_then(|name| name.value.as_text()))
+            let (name, number) = match rule.order {
+                Order::File => (None, None),
+                Order::Sorted => (node.args().next(), None),
+                Order::ByNumber(key) => (None, node.prop(key)),
+            };
+            let name = name.and_then(|name| name.value.as_text());
+            (*row, name, number.and_then(|value| value.value.magnitude()))
         });
         let view = |(_, rule, node): (usize, &'static NodeRule, &'a Node)| View {
             node,

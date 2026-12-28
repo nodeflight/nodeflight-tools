@@ -144,8 +144,8 @@ depends on the file alone, never on the catalog or on other files.
 ### Order
 
 - Nodes of one parent are in the order of the rows of the node table. Nodes
-  of one row are sorted by their first argument or keep the order of the
-  file, as the format says. Sorting is stable.
+  of one row are sorted by their first argument, sorted by the number of a
+  property, or keep the order of the file, as the format says. Sorting is stable.
 - Properties are in the order of the property table.
 
 ### Blank lines

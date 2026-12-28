@@ -606,6 +606,62 @@ fn a_limit_without_a_sample_is_an_error() {
     );
 }
 
+/// Runs of `fast` at 0, 1, 5, 6 ms and so on, of `slow` at 6 ms, 10 ms and so on.
+const PAUSED: &str = "0.02\nschedule fast { pause after=0.002 until=0.005; }\n";
+
+#[test]
+fn times_of_a_report_count_the_pauses() {
+    let nodes = SCENARIO.replace("0.02\n", PAUSED);
+    let nodes = nodes.replace("max=2.5\n", "max=1.0\n");
+    let bench = bench(&nodes);
+    // At 6.0 ms the value is 1.0, the bound.
+    bench.prepare(values, |_| {});
+    let (code, out, err) = bench.run("out");
+    assert_eq!((code, err.as_str()), (Some(1), ""), "{out}");
+    let (out, json) = checks(&bench, &out);
+    let expected = "range min=0.0 max=1.0 after=0
+    first 1.25 at 0.007 s, worst 2.5 at 0.012 s, bounds 0.0 to 1.0";
+    assert!(out.contains(expected), "{out}");
+    assert_eq!(json[0]["first"]["time"], 0.007);
+    let count = |name: &str| {
+        let record = fs::File::open(bench.path(name)).expect("record is there");
+        Reader::new(record).expect("header is valid").count()
+    };
+    assert_eq!((count("out/fast.nfrec"), count("out/slow.nfrec")), (17, 4));
+
+    // A firmware without the pause gives other samples.
+    let other = self::bench(SCENARIO);
+    other.prepare(values, |_| {});
+    let record = fs::read(other.path("records/slow.nfrec")).expect("record is readable");
+    let own = fs::read(bench.path("records/slow.nfrec")).expect("record is readable");
+    let header = |record: &[u8], samples: usize| record.len() - samples * 12;
+    let mixed = [&own[..header(&own, 4)], &record[header(&record, 5)..]].concat();
+    fs::write(bench.path("records/slow.nfrec"), mixed).expect("record is written");
+    fs::remove_dir_all(bench.path("out")).expect("output is removed");
+    check_error(
+        &bench,
+        "[record error]: Expected 4 samples, found 5 in slow.nfrec\n",
+    );
+}
+
+#[test]
+fn a_check_in_a_pause_is_an_error() {
+    let whole = "0.02\nschedule fast { pause after=0 until=0.02; }\n";
+    for (pause, limit) in [
+        (PAUSED, "range max=2.5 after=0.002 until=0.0049"),
+        (whole, "range min=0.0 max=2.5 after=0"),
+    ] {
+        let nodes = SCENARIO.replace("0.02\n", pause);
+        let bench =
+            bench(&nodes.replace("range min=0.0 max=2.5", limit.trim_end_matches(" after=0")));
+        bench.prepare(values, |_| {});
+        let expected = format!(
+            "s.nfscen:20:7: error: [check error]: Missing samples in time of limit: {limit}\n"
+        );
+        check_error(&bench, &expected);
+    }
+}
+
 #[test]
 fn errors_of_the_input_have_a_place() {
     for (from, to, expected) in [
@@ -633,6 +689,11 @@ fn errors_of_the_input_have_a_place() {
             "0.02\n",
             "0.02\nschedule fast frequency=10\n",
             "s.nfscen:5:15: error: [scenario error]: Duplicate frequency of schedule fast, expected override=#true\n",
+        ),
+        (
+            "0.02\n",
+            "0.02\nschedule slow { pause after=0 until=0.01; }\n",
+            "s.nfscen:5:17: error: [scenario error]: Invalid pause of schedule slow, expected source sch_sim, found sch_decim\n",
         ),
     ] {
         let bench = bench(&SCENARIO.replace(from, to));

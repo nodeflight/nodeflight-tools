@@ -73,7 +73,23 @@ fn findings_are_those_of_the_check() {
     assert_eq!(findings(&memory, LOOP, "record", "record"), [""; 0]);
     assert_eq!(findings(&memory, STEP, "record", "record"), [""; 0]);
     assert_eq!(findings(&memory, GRAPH, "schedule", "schedule"), [""; 0]);
-    let cases: [(&str, &str, &str, &[&str]); 5] = [
+    let cases: [(&str, &str, &str, &[&str]); 7] = [
+        (
+            LOOP,
+            "priority=4",
+            "priority=4 { pause after=0.5 until=0.2; }",
+            &[
+                "/w/scenarios/loop.nfscen until=0.2: [range error]: Invalid value 0.2 of until, expected above after 0.5",
+            ],
+        ),
+        (
+            LOOP,
+            "priority=4",
+            "priority=4 { pause after=0.1 until=0.3; pause after=0.2 until=0.4; }",
+            &[
+                "/w/scenarios/loop.nfscen pause: [range error]: Invalid pause 0.2 to 0.4 of loop, overlaps 0.1 to 0.3",
+            ],
+        ),
         (
             LOOP,
             "at=0.1 ",
@@ -243,6 +259,10 @@ fn completion_offers_nodes_properties_and_names() {
         ("check x { changes 0.1 |", &["from", "within"]),
         ("schedule |", &["loop"]),
         ("schedule loop |", &["frequency", "override", "priority"]),
+        ("schedule loop { |", &["pause"]),
+        ("schedule loop { pause after=0 until=0.1; |", &["pause"]),
+        ("schedule loop { pause |", &["after", "until"]),
+        ("schedule loop { pause after=0 |", &["until"]),
         ("cut |", &["ctrl", "err", "plant"]),
         (
             "test |",

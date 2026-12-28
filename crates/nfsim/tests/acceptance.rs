@@ -263,3 +263,199 @@ block zero module=sim_in_f { at 0 400; arg schedule=radio name=zero; }
     let out = run("others", 0);
     assert!(out.contains(changes), "{out}");
 }
+
+/// Loses the receiver for 0.3 s while armed. The same text is an example of the
+/// format.
+const DROPOUT: &str = "nodeflight-scenario version=1
+
+project \"../loop-sim.nfproj\"
+catalog \"../catalog\"
+graph arming \"arming.nfgraph\"
+test \"arming\"
+duration 1.5
+
+schedule radio frequency=100 priority=3 {
+    pause after=0.5 until=0.8
+}
+
+stimulus \"pre_arm\" {
+    switch 0.1 0.3 1.1 from=#false
+}
+stimulus \"arm\" {
+    switch 0.2 1.0 1.2 from=#false
+}
+stimulus \"prohibit\" {
+    constant #false
+}
+
+check \"armed\" {
+    holds #true after=0.2 until=0.49
+    holds #false after=0.8 until=1.19
+    changes 0.2 0.8 1.2 from=#false within=0.0
+}
+";
+
+#[test]
+fn a_gate_stays_blocked_after_a_dropout() {
+    let Some(acceptance) = Acceptance::new("a_gate_stays_blocked_after_a_dropout") else {
+        return;
+    };
+    let run = |name: &str, scenario: &str, code| {
+        let path = format!("examples/loop-sim/scenarios/{name}.nfscen");
+        fs::write(acceptance.path(&path), scenario).expect("file is written");
+        let (found, out, err) = acceptance.run(&[&path], name);
+        assert_eq!(found, Some(code), "{out}{err}");
+        out
+    };
+    let graph = acceptance.path("examples/loop-sim/scenarios/arming.nfgraph");
+    fs::write(graph, ARMING_GRAPH).expect("file is written");
+    let out = run("dropout", DROPOUT, 0);
+    let changes = "    changes: true at 0.2 s, false at 0.8 s, true at 1.2 s\n";
+    assert!(out.contains(changes), "{out}");
+
+    // A pause below the life of a permit, 200 ms, does not disarm.
+    let short = DROPOUT.replace("until=0.8\n", "until=0.6\n");
+    let out = run("short", &short, 1);
+    let first = "holds #false after=0.8 until=1.19\n    first true at 0.8 s\n";
+    assert!(out.contains(first), "{out}");
+}
+
+#[test]
+fn the_example_of_a_dropout_is_the_tested_one() {
+    let format = include_str!("../../../docs/formats/nfscen.md");
+    assert!(format.contains(DROPOUT));
+}
+
+/// Shows the time in ms, `ramp`, on a schedule with pauses and on one behind it.
+/// The input is on `steady`, the fastest schedule, which has no pause.
+const PAUSED_GRAPH: &str = "nodeflight-graph version=1
+schedule steady priority=4
+schedule paused priority=3
+schedule slow priority=2
+inport ramp { at 0 0; }
+outport at_paused from=\"twice.out\" { at 0 0; }
+outport at_slow from=\"twice_slow.out\" { at 0 0; }
+outport step from=\"since.out\" { at 0 0; }
+block copy module=add_f { at 0 0; arg schedule=steady; input a from=\"ramp\"; input b from=\"ramp\"; }
+block divide module=sch_decim { at 0 0; arg schedule_in=paused schedule_out=slow decimation_factor=7 out_frequency=429; }
+block since module=time_diff_f { at 0 0; arg schedule=paused; }
+block twice module=add_f { at 0 0; arg schedule=paused; input a from=\"ramp\"; input b from=\"ramp\"; }
+block twice_slow module=add_f { at 0 0; arg schedule=slow; input a from=\"ramp\"; input b from=\"ramp\"; }
+";
+
+/// The pauses start at 0, are adjacent, and end between two due times.
+const PAUSED: &str = "nodeflight-scenario version=1
+project \"loop-sim.nfproj\"
+catalog \"catalog\"
+graph paused \"paused.nfgraph\"
+test paused
+duration 0.1
+schedule steady frequency=6000
+schedule paused frequency=3000 {
+    pause after=0.05 until=0.0604
+    pause after=0 until=0.0105
+    pause after=0.04 until=0.05
+}
+stimulus ramp { ramp at=0 until=0.1 to=100; }
+record step
+check at_paused {
+    range min=21.33 max=21.34 until=0.0108
+    range min=79.33 max=79.34 after=0.0395 until=0.0603
+    range min=121.33 max=121.34 after=0.04 until=0.0607
+}
+check at_slow { range min=25.33 max=25.34 until=0.013; }
+";
+
+#[test]
+fn times_of_a_paused_schedule_are_those_of_the_firmware() {
+    let Some(acceptance) = Acceptance::new("times_of_a_paused_schedule_are_those_of_the_firmware")
+    else {
+        return;
+    };
+    let write = |name: &str, text: &str| {
+        let path = acceptance.path("examples/loop-sim").join(name);
+        fs::write(path, text).expect("file is written");
+    };
+    let run = |name: &str| acceptance.run(&[&format!("examples/loop-sim/{name}.nfscen")], name);
+    write("paused.nfgraph", PAUSED_GRAPH);
+    write("paused.nfscen", PAUSED);
+    let (code, out, err) = run("paused");
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("21.333334 at 0.010666 s"), "{out}");
+
+    // Due times by their number: 3 per ms. The first run is at 10.667 ms.
+    let due: Vec<i32> = (32..120).chain(182..300).collect();
+    let near = |found: &[f32], expected: &[f64]| {
+        assert_eq!(found.len(), expected.len());
+        for (index, (found, expected)) in found.iter().zip(expected).enumerate() {
+            let difference = (f64::from(*found) - expected).abs();
+            assert!(difference < 1e-3, "{index}: {found} {expected}");
+        }
+    };
+    let twice = |due: &i32| f64::from(*due) * 2.0 / 3.0;
+    let record = acceptance.path("paused/paused.nfrec");
+    let expected: Vec<f64> = due.iter().map(twice).collect();
+    near(&values(&record, "at_paused"), &expected);
+    // Every seventh run that takes place, so the pause shifts the later ones.
+    let slow: Vec<i32> = due.iter().copied().skip(6).step_by(7).collect();
+    assert_eq!((slow[0], slow[12], slow[13]), (38, 184, 191));
+    let expected: Vec<f64> = slow.iter().map(twice).collect();
+    near(
+        &values(&acceptance.path("paused/slow.nfrec"), "at_slow"),
+        &expected,
+    );
+    // The clock of the firmware, in ms.
+    let steps = values(&record, "step");
+    let steps: Vec<f32> = steps[1..].iter().map(|step| step * 1000.0).collect();
+    let expected = due
+        .windows(2)
+        .map(|pair| f64::from(pair[1] - pair[0]) / 3.0);
+    near(&steps, &expected.collect::<Vec<_>>());
+
+    // A pause in the graph counts as one in the scenario.
+    let pauses = "    pause after=0.05 until=0.0604\n    pause after=0 until=0.0105\n";
+    let own = PAUSED_GRAPH.to_owned()
+        + "block late module=sch_sim_pause { at 0 0; arg schedule=paused after=50000 until=60400; }
+block start module=sch_sim_pause { at 0 0; arg schedule=paused after=0 until=10500; }
+";
+    write("paused.nfgraph", &own);
+    write("own.nfscen", &PAUSED.replace(pauses, ""));
+    let (code, out, err) = run("own");
+    assert_eq!(code, Some(0), "{out}{err}");
+    let found = values(&acceptance.path("own/paused.nfrec"), "at_paused");
+    assert_eq!(found, values(&record, "at_paused"));
+}
+
+#[test]
+fn a_schedule_without_a_run_has_a_record_without_samples() {
+    let test = "a_schedule_without_a_run_has_a_record_without_samples";
+    let Some(acceptance) = Acceptance::new(test) else {
+        return;
+    };
+    let scenario = "examples/loop-sim/still.nfscen";
+    let run = |checks: &str, out: &str| {
+        let text = format!(
+            "nodeflight-scenario version=1
+project \"loop-sim.nfproj\"
+catalog \"catalog\"
+test pi
+duration 0.5
+schedule loop frequency=1000 priority=1 {{ pause after=0 until=0.5; }}
+stimulus e {{ constant 1.0; }}
+{checks}
+"
+        );
+        fs::write(acceptance.path(scenario), text).expect("scenario is written");
+        acceptance.run(&[scenario], out)
+    };
+    let (code, out, err) = run("record u", "record");
+    assert_eq!(code, Some(0), "{out}{err}");
+    let found = values(&acceptance.path("record/loop.nfrec"), "u");
+    assert_eq!(found, [0.0; 0]);
+    let (code, out, err) = run("check u { range max=1000; }", "check");
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(
+        err.ends_with("[check error]: Missing samples in time of limit: range max=1000 after=0\n"),
+        "{err}"
+    );
+}

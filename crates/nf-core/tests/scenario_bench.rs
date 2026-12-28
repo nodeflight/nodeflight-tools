@@ -92,11 +92,16 @@ fn schedules(bench: &Bench<'_>) -> Vec<String> {
     let schedules = bench.schedules.iter();
     let line = |schedule: &BenchSchedule| {
         let BenchSchedule { name, clock, .. } = schedule;
-        let ScheduleClock { rate, factors } = clock;
+        let ScheduleClock {
+            rate,
+            pauses,
+            factors,
+        } = clock;
+        let pauses: String = pauses.iter().map(|pause| format!(" -{pause}")).collect();
         let hertz = clock.hertz();
         let frequency = &schedule.frequency;
         let priority = schedule.priority;
-        format!("{name} {rate}/{factors:?}={hertz} {frequency:?} {priority:?}")
+        format!("{name} {rate}/{factors:?}={hertz} {frequency:?} {priority:?}{pauses}")
     };
     schedules.map(line).collect()
 }
@@ -618,6 +623,153 @@ fn an_override_takes_the_place_of_the_source() {
             "slow 50/[]=50 Override { project: Some(100.0) } Project(1)",
         ],
     );
+}
+
+#[test]
+fn pauses_follow_the_source_of_their_schedule() {
+    let found = |top: &str, stages: &str, scenario: &str| {
+        let files = files(top, stages, &format!("{scenario}\nrecord a.out b.out"));
+        with_bench(&files, "s.nfscen", |bench| {
+            let lines = lines(bench).into_iter();
+            let sources = lines.filter(|line| line.contains(" sch_")).collect();
+            let files = compiled(bench).files.into_iter();
+            let stage = files.filter(|file| {
+                let text = String::from_utf8_lossy(&file.bytes);
+                file.name.ends_with(".nfnet") && text.contains(" sch_sim_pause ")
+            });
+            let stages = stage.map(|file| file.name).collect();
+            (sources, schedules(bench), stages)
+        })
+    };
+    let own = "mod clock sch_sim fast 1000";
+    let divide = "mod divide sch_decim fast slow 10 100";
+    let two = "{ pause after=0.5 until=0.8; pause after=0 until=0.000001; }";
+    // Blocks of a schedule are in the order of their names.
+    let pauses = [
+        "mod pause_fast sch_sim_pause fast 0 1",
+        "mod pause_fast_2 sch_sim_pause fast 500000 800000",
+    ];
+    let stages = "stage base\nstage late { include clock divide a b; }";
+    for (stages, file) in [("", "flat.nfnet"), (stages, "late.nfnet")] {
+        // The source of the project.
+        let (sources, schedules, files): (Vec<_>, Vec<_>, Vec<_>) =
+            found(DRIVEN, stages, &format!("schedule fast {two}"));
+        for line in [own, divide].iter().chain(&pauses) {
+            assert!(
+                sources.iter().any(|found| found == line),
+                "{line}: {sources:?}"
+            );
+        }
+        assert_eq!((sources.len(), sources[0].as_str()), (4, own));
+        assert_eq!(
+            schedules,
+            [
+                "fast 1000/[]=1000 Project Project(2) -0 to 0.000001 -0.5 to 0.8",
+                // The runs of the source are those of a schedule behind it.
+                "slow 1000/[10]=100 Project Project(1) -0 to 0.000001 -0.5 to 0.8",
+            ]
+        );
+        assert_eq!(files, [file]);
+        // The scenario drives the schedule.
+        let (sources, _, files) = found(
+            DRIVEN,
+            stages,
+            &format!("schedule fast frequency=500 override=#true {two}"),
+        );
+        assert_eq!(sources[0], "mod clock_fast sch_sim fast 500");
+        assert!(
+            pauses
+                .iter()
+                .all(|line| sources.iter().any(|found| found == line))
+        );
+        assert_eq!(files, [file]);
+        // A schedule that the scenario takes from its `sch_decim`.
+        let (sources, schedules, files) = found(
+            DRIVEN,
+            stages,
+            "schedule slow frequency=50 override=#true { pause after=0.1 until=0.2; }",
+        );
+        assert_eq!(
+            sources,
+            [
+                own,
+                "mod clock_slow sch_sim slow 50",
+                "mod pause_slow sch_sim_pause slow 100000 200000",
+            ]
+        );
+        assert_eq!(schedules[0], "fast 1000/[]=1000 Project Project(2)");
+        assert_eq!(
+            schedules[1],
+            "slow 50/[]=50 Override { project: Some(100.0) } Project(1) -0.1 to 0.2"
+        );
+        assert_eq!(files, [file]);
+    }
+}
+
+#[test]
+fn pauses_of_the_graph_count_too() {
+    let top = DRIVEN.to_owned()
+        + "block stop module=sch_sim_pause { at 0 0; arg schedule=fast after=200000 until=300000; }\n";
+    let rates = |scenario: &str| {
+        let files = files(&top, "", &format!("{scenario}\nrecord a.out"));
+        with_bench(&files, "s.nfscen", |bench| schedules(bench)[0].clone())
+    };
+    let own = "fast 1000/[]=1000 Project Project(2)";
+    assert_eq!(rates(""), format!("{own} -0.2 to 0.3"));
+    assert_eq!(rates("cut stop"), own);
+    assert_eq!(
+        rates("schedule fast { pause after=0.3 until=0.4; pause after=0.1 until=0.2; }"),
+        format!("{own} -0.1 to 0.2 -0.2 to 0.3 -0.3 to 0.4")
+    );
+    let scenario = "schedule fast { pause after=0.25 until=0.4; }\nrecord a.out";
+    assert_eq!(
+        findings(&files(&top, "", scenario), "s.nfscen"),
+        [
+            "s.nfscen:5:17: error: [scenario error]: Invalid pause 0.25 to 0.4 of fast, overlaps 0.2 to 0.3 of stop"
+        ]
+    );
+}
+
+#[test]
+fn a_pause_needs_a_source_and_a_module_that_can_pause() {
+    let scenario =
+        "schedule slow { pause after=0.1 until=0.2; pause after=0.3 until=0.4; }\nrecord a.out";
+    assert_eq!(
+        findings(&files(DRIVEN, "", scenario), "s.nfscen"),
+        [
+            "s.nfscen:5:17: error: [scenario error]: Invalid pause of schedule slow, expected source sch_sim, found sch_decim"
+        ]
+    );
+    let top = DRIVEN.replace(
+        "module=sch_sim { at 0 0; arg schedule=fast frequency=1000; }",
+        "module=clock { at 0 0; arg s=fast f=1000; }",
+    );
+    let scenario = "schedule fast { pause after=0.1 until=0.2; }\nrecord a.out";
+    assert_eq!(
+        findings(&files(&top, "", scenario), "s.nfscen"),
+        [
+            "top.nfgraph:4:7: error: [scenario error]: Invalid source clock of schedule fast, expected sch_sim or sch_decim"
+        ]
+    );
+    // A catalog of an older firmware.
+    let mut files = files(DRIVEN, "", scenario);
+    edit(
+        &mut files,
+        "sim/modules/sch_sim.nfmod",
+        "module sch_sim_pause",
+        "module other",
+    );
+    assert_eq!(
+        findings(&files, "s.nfscen"),
+        ["s.nfscen:3:9: error: [scenario error]: Missing module sch_sim_pause in sim"]
+    );
+    edit(
+        &mut files,
+        "s.nfscen",
+        "schedule fast { pause after=0.1 until=0.2; }",
+        "",
+    );
+    assert_eq!(findings(&files, "s.nfscen"), [""; 0]);
 }
 
 /// The simulation replaces a source whose module fixes the rate.

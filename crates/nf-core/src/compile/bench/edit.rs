@@ -102,6 +102,16 @@ pub(super) fn replace_in_stages(project: &mut LoadedProject, replaced: &BTreeMap
     });
 }
 
+/// Puts an added block into the stage with an index. The first stage has the blocks
+/// that no other one lists.
+pub(super) fn include(project: &mut LoadedProject, stage: usize, block: Name, span: Option<Span>) {
+    let stages = &mut project.project.content_mut().output.stages;
+    let stage = stages.iter_mut().nth(stage);
+    if let Some(include) = stage.and_then(|stage| stage.include.as_mut()) {
+        include.blocks.push(At { value: block, span });
+    }
+}
+
 /// Returns the wire that reads a `sim_in_f` or `sim_in_b`.
 pub(super) fn output_of(block: Name) -> WireReference {
     let output = Name::new(INPUT_OUTPUT).expect("output has a name");

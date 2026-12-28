@@ -60,6 +60,7 @@ compiles it as [`nfbuild`](nfbuild.md) does. No file of the project changes.
 | `sim_in_f` or `sim_in_b` of the graph | The block itself, by its `name` |
 | Recorded or checked signal | `sim_out_f`, for a bool `sim_out_b`, on the schedule that computes it |
 | `frequency` of a `schedule` | `sch_sim`; with `override=#true` in place of the source of the project |
+| `pause` of a `schedule` | `sch_sim_pause`, in the stage of the `sch_sim` |
 
 A signal of an instance, such as `ctrl/i.out`, needs no outport in its graph.
 
@@ -102,9 +103,21 @@ block. Run n of a schedule at the rate `f` is due at n / `f`; behind a `sch_deci
 with the factor `d`, at ((n + 1) × `d` − 1) / `f`. These times count for
 `after` and `until`, and the report shows them rounded down to a microsecond.
 
+A [pause](formats/nfscen.md#pauses) skips the runs that are due in it. The numbers
+of the samples have no gap, so sample n is the one of the n-th run that takes
+place, and the times come from the due times that are left. A `sch_decim` counts the
+runs that take place.
+
+The times in a record count from its first sample. The file of a schedule with a pause
+from 0 thus starts at its first run after the pause, with the time 0, as that of a
+schedule behind a `sch_decim` starts at its first run. The report has the times of
+the simulation. To play back such a record at its own times, `start` of the
+`playback` is the time of that run.
+
 A record counts only as a whole: its build ID, config digest and parameter digest
 are those of the catalog, the test bench and its params, and it has one sample
-for each run of its schedule at the expected time. Any difference is an error.
+for each run of its schedule that takes place, at the expected time. Any
+difference is an error.
 
 [Limits](formats/nfscen.md#limits) defines when a check passes. The report has for
 each limit of a float:
@@ -285,15 +298,18 @@ directory of the scenario.
 | - | - |
 | `[usage error]: <headline>` | Wrong arguments |
 | `[output error]: Expected empty directory, found files in <path>` | The directory of `--out` is not empty |
-| `[scenario error]: Missing module <module> in <catalog>` | The catalog is not one of the native firmware |
+| `[scenario error]: Missing module <module> in <catalog>` | The catalog is not one of the native firmware, or its build has no module `sch_sim_pause` for a `pause` |
 | `[scenario error]: Missing schedule in <graph>` | The graph that runs has no schedule |
 | `[scenario error]: Invalid source <block> of schedule <name>, expected sch_sim or sch_decim` | The schedule does not follow the simulated time |
+| `[scenario error]: Invalid pause of schedule <name>, expected source sch_sim, found sch_decim` | Another schedule drives this one: the pause belongs to that schedule |
+| `[scenario error]: Invalid pause <after> to <until> of <schedule>, overlaps <after> to <until> of <block>` | The graph has a `sch_sim_pause` at the same time |
 | `[scenario error]: Invalid override of schedule <name>, expected <block> in cut` | The source drives another schedule too, or has outputs |
 | `[value error]: Invalid frequency <value> Hz, expected below half of schedule rate <rate> Hz` | The samples of a `sine` or `chirp` show another frequency |
+| `[value error]: Schedule period >2^32 us: <rate> Hz, decimation <factor>, <count> runs in pauses` | Two samples can be further apart than a record can tell; without pauses, the count is left out |
 | `[playback error]: <headline>` | A record to play back lacks the channel, has it with another type than the input, or has a `float` that is not finite |
-| `[check error]: Missing samples in time of limit: <limit>` | No run of the schedule is within the time |
-| `[check error]: Missing sample from time <time> on: <limit>` | No run of the schedule is at or after a time of `changes` |
-| `[check error]: Overlapping samples of times <time> and <time>: <limit>` | One run can have both changes: the schedule is too slow for the times, or `within` is too long |
+| `[check error]: Missing samples in time of limit: <limit>` | No run of the schedule is within the time, or a pause skips all of them |
+| `[check error]: Missing sample from time <time> on: <limit>` | No run of the schedule is at or after a time of `changes`, or a pause skips all of them |
+| `[check error]: Overlapping samples of times <time> and <time>: <limit>` | One run can have both changes: the schedule is too slow for the times, a pause has both, or `within` is too long |
 | `[run error]: Firmware not finished within <limit> s` | The process was ended after `--time-limit` |
 | `[run error]: <headline>` | The firmware ended with an error; its log precedes the message |
 | `[identity error]: Expected <value> <expected>, found <found> in <path>` | The record is of another firmware, configuration or set of params |

@@ -33,8 +33,8 @@ use crate::diagnostic::{self, Diagnostic};
 use crate::model::{
     ArgumentValue, At, Block, BlockKind, BoolLimit, BoolWaveform, Check, File, FloatLimit,
     FloatWaveform, Graph, Limit, LoadedScenario, RecordedChannel, Scenario, ScenarioSchedule,
-    ScheduleRole, SignalParts, SignalReference, Source, Stimulus, VariableValue, Waveform,
-    WireReference,
+    SchedulePause, ScheduleRole, SignalParts, SignalReference, Source, Stimulus, VariableValue,
+    Waveform, WireReference,
 };
 use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
 
@@ -211,6 +211,8 @@ pub struct ResolvedSchedule<'s> {
     pub name: &'s str,
     pub frequency: ScheduleFrequency,
     pub priority: SchedulePriority,
+    /// Pauses of the scenario, beside those of the graph.
+    pub pauses: &'s [SchedulePause],
 }
 
 /// Source of a schedule in a scenario.
@@ -878,6 +880,7 @@ impl<'s> Resolver<'_, 's> {
                     name,
                     frequency,
                     priority,
+                    pauses: given.map_or(&[], |given| &given.pauses),
                 });
             }
         }
@@ -890,7 +893,7 @@ impl<'s> Resolver<'_, 's> {
         given: Option<&ScenarioSchedule>,
     ) -> Option<ScheduleFrequency> {
         let is_driven = self.is_driven(name);
-        let value = given.and_then(|given| Some((given, given.rates.frequency()?)));
+        let value = given.and_then(|given| Some((given, given.frequency()?)));
         match value {
             Some((given, value)) if is_driven => {
                 if given.is_override {
@@ -917,7 +920,7 @@ impl<'s> Resolver<'_, 's> {
         role: ScheduleRole,
         given: Option<&ScenarioSchedule>,
     ) -> Option<SchedulePriority> {
-        let value = given.and_then(|given| Some((given, given.rates.priority()?)));
+        let value = given.and_then(|given| Some((given, given.priority()?)));
         match (role, value) {
             (ScheduleRole::Definition { priority }, None) => {
                 Some(SchedulePriority::Project(priority.value))

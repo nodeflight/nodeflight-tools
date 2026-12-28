@@ -19,7 +19,7 @@
 use super::{Constraint, NodeRule, PropertyRule, Schema, Type};
 use crate::format::Format;
 use crate::model::simulation::{
-    MAX_DURATION, MAX_SCHEDULE_RATE, MIN_DURATION, MIN_FREQUENCY, MIN_SCHEDULE_RATE,
+    MAX_DURATION, MAX_PAUSE_TIME, MAX_SCHEDULE_RATE, MIN_DURATION, MIN_FREQUENCY, MIN_SCHEDULE_RATE,
 };
 
 const fn node(name: &'static str, arguments: &'static [Type]) -> NodeRule {
@@ -300,6 +300,7 @@ const FROM_ZERO: Type = Type::FloatWithin(0.0, f64::INFINITY);
 const FREQUENCY: Type = Type::FloatWithin(MIN_FREQUENCY, f64::INFINITY);
 const SCHEDULE_RATE: Type = Type::IntWithin(MIN_SCHEDULE_RATE, MAX_SCHEDULE_RATE);
 const DURATION: Type = Type::FloatWithin(MIN_DURATION, MAX_DURATION);
+const PAUSE_TIME: Type = Type::FloatWithin(0.0, MAX_PAUSE_TIME);
 
 pub(crate) static SCENARIO: Schema = Schema {
     format: Format::Scenario,
@@ -323,7 +324,13 @@ pub(crate) static SCENARIO: Schema = Schema {
                 optional("priority", PRIORITY),
                 PropertyRule::or_false("override"),
             ])
-            .constraints(&[Constraint::AnyOf(&["frequency", "priority"])]),
+            .constraints(&[Constraint::AnyOfOrChild(
+                &["frequency", "priority"],
+                "pause",
+            )])
+            .children(&[node("pause", &[])
+                .sorted_by_number("after")
+                .properties(&[required("after", PAUSE_TIME), required("until", PAUSE_TIME)])]),
         node("param", &[Type::HierarchicalName, Type::ParamValue])
             .sorted()
             .unique()

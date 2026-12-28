@@ -65,7 +65,7 @@ pub use nf_kdl::Word as Key;
 pub use project::{Ai, CatalogEntry, Include, Level, LibraryEntry, Lock, Output, Project, Stage};
 pub use scenario::{
     BoolLimit, BoolWaveform, Check, FloatLimit, FloatWaveform, Limit, LimitBounds, RecordedChannel,
-    Scenario, ScenarioCatalog, ScenarioSchedule, ScheduleRates, Stimulus, Waveform,
+    Scenario, ScenarioCatalog, ScenarioSchedule, SchedulePause, ScheduleRates, Stimulus, Waveform,
 };
 pub use variables::{VariableValue, Variables};
 

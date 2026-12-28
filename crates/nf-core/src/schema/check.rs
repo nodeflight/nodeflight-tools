@@ -259,6 +259,16 @@ fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constrain
         }
         // Conditions on children alone come after the children.
         Constraint::OneChild(_) | Constraint::AnyChild(_) => true,
+        Constraint::AnyOfOrChild(keys, child) => {
+            // Any child counts: a misspelled one is a mistake of its own.
+            let holds = keys.iter().any(|key| has(key)) || !node.children().is_empty();
+            if !holds {
+                let keys = keys.join(", ");
+                let headline = format!("Expected at least one of {keys}, {child}");
+                reader.node_error(node, SCHEMA, headline);
+            }
+            holds
+        }
         Constraint::Both(first, second) => {
             let holds = has(first) == has(second);
             if !holds {

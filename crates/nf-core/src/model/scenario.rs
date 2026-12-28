@@ -21,6 +21,7 @@ use std::fmt;
 use nf_kdl::Node;
 
 use super::items::named;
+use super::simulation::{Pause, whole_microseconds};
 use super::{
     At, ChannelName, GraphEntry, GraphReference, Items, Name, Named, Place, ProjectPath, Real,
     SignalReference, VariableValue,
@@ -64,13 +65,24 @@ pub struct ScenarioCatalog {
     pub path: At<ProjectPath>,
 }
 
-/// Rate and priority of a schedule in a scenario.
+/// Rate, priority and pauses of a schedule in a scenario: at least one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioSchedule {
     pub name: At<Name>,
-    pub rates: ScheduleRates,
+    /// `None` for a schedule that has pauses only.
+    pub rates: Option<ScheduleRates>,
     /// Whether the values may replace those of the project.
     pub is_override: bool,
+    /// Sorted by start.
+    pub pauses: Vec<SchedulePause>,
+}
+
+/// Time in which a schedule does not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulePause {
+    pub node: Place,
+    pub after: At<Real>,
+    pub until: At<Real>,
 }
 
 /// Values that a scenario gives a schedule: at least one.
@@ -239,6 +251,26 @@ impl Named for Stimulus {
 impl Named for Check {
     fn name(&self) -> &str {
         &self.signal.value
+    }
+}
+
+impl ScenarioSchedule {
+    /// Returns the frequency in Hz.
+    pub fn frequency(&self) -> Option<At<u32>> {
+        self.rates.and_then(ScheduleRates::frequency)
+    }
+
+    pub fn priority(&self) -> Option<At<u8>> {
+        self.rates.and_then(ScheduleRates::priority)
+    }
+}
+
+impl SchedulePause {
+    /// Returns the pause in microseconds; `None` for one that the rules of the
+    /// file refuse.
+    pub fn time(&self) -> Option<Pause> {
+        let time = |time: &At<Real>| whole_microseconds(time.value.exact());
+        Pause::new(time(&self.after)?, time(&self.until)?)
     }
 }
 
@@ -479,29 +511,42 @@ fn arguments<T: Field>(node: Node, items: &[At<T>]) -> Node {
 impl ScenarioSchedule {
     fn read(node: &View<'_>) -> Option<Self> {
         let rates = match (node.property("frequency"), node.property("priority")) {
-            (Some(frequency), Some(priority)) => ScheduleRates::Both {
+            (Some(frequency), Some(priority)) => Some(ScheduleRates::Both {
                 frequency,
                 priority,
-            },
-            (Some(frequency), None) => ScheduleRates::Frequency(frequency),
-            (None, Some(priority)) => ScheduleRates::Priority(priority),
-            (None, None) => return None,
+            }),
+            (Some(frequency), None) => Some(ScheduleRates::Frequency(frequency)),
+            (None, Some(priority)) => Some(ScheduleRates::Priority(priority)),
+            (None, None) => None,
         };
         Some(Self {
             name: node.argument(0)?,
             rates,
             is_override: node.property("override").is_some_and(|value| value.value),
+            pauses: node.read_all("pause", |node| {
+                Some(SchedulePause {
+                    node: node.place(),
+                    after: node.property("after")?,
+                    until: node.property("until")?,
+                })
+            })?,
         })
     }
 
     fn write(&self) -> Node {
-        let frequency = self.rates.frequency().map(|value| value.value);
-        let priority = self.rates.priority().map(|value| value.value);
+        let frequency = self.frequency().map(|value| value.value);
+        let priority = self.priority().map(|value| value.value);
+        let pauses = self.pauses.iter().map(|pause| {
+            Node::build("pause")
+                .with("after", &pause.after.value)
+                .with("until", &pause.until.value)
+        });
         Node::build("schedule")
             .argument(&self.name.value)
             .with_optional("frequency", frequency.as_ref())
             .with_optional("priority", priority.as_ref())
             .with("override", &self.is_override)
+            .containing(pauses)
     }
 }
 

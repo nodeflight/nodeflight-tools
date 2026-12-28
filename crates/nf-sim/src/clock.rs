@@ -97,7 +97,7 @@ impl Clock {
     /// Returns the clock of a schedule of a test bench.
     pub fn of_schedule(schedule: &ScheduleClock) -> Result<Self, ValueError> {
         let mut factors = schedule.factors.iter();
-        let source = Self::new(schedule.rate)?;
+        let source = Self::with_pauses(schedule.rate, schedule.pauses.clone())?;
         factors.try_fold(source, |clock, factor| clock.decimated(*factor))
     }
 

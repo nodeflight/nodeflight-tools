@@ -16,7 +16,8 @@ signals to record, and limits on them. Types, paths and the canonical form:
 | `test` | file | graph reference | 0..1 | | Graph that runs. Default: the top graph of the project |
 | `cut` | file | one or more names | 0..1 | sorted arguments | Blocks of that graph that are left out |
 | `duration` | file | float from 0.000001 to 18446744073709 | 1 | | Simulated time in seconds |
-| `schedule` | file | name | 0..n | file | Rate and priority of one schedule |
+| `schedule` | file | name | 0..n | file | Rate, priority and pauses of one schedule |
+| `pause` | `schedule` | none | 0..n | sorted by `after` | Time in which the schedule does not [run](#pauses) |
 | `param` | file | hierarchical name; int, float or bool | 0..n | sorted | Value of one param |
 | `stimulus` | file | signal | 0..n | file | One input, with exactly one [waveform](#waveforms) |
 | `record` | file | one or more signals | 0..n | file | Signals to record |
@@ -25,11 +26,13 @@ signals to record, and limits on them. Types, paths and the canonical form:
 | Node | Property | Type | Required | Meaning |
 | - | - | - | - | - |
 | `nodeflight-scenario` | `version` | int | yes | `1` |
-| `schedule` | `frequency` | int from 1 to 1000000 | one of the two | Runs per second |
-| `schedule` | `priority` | int from 0 to 7 | one of the two | Priority, as in a [graph](nfgraph.md#nodes) |
+| `schedule` | `frequency` | int from 1 to 1000000 | no | Runs per second |
+| `schedule` | `priority` | int from 0 to 7 | no | Priority, as in a [graph](nfgraph.md#nodes) |
 | `schedule` | `override` | bool | default `#false` | Replaces values that the project has |
+| `pause` | `after` | float from 0 to 2147.483647 | yes | Time of the first skipped run |
+| `pause` | `until` | float from 0 to 2147.483647 | yes | Time from which the schedule runs again |
 
-A `schedule` has `frequency`, `priority` or both.
+A `schedule` has at least one of `frequency`, `priority` and `pause`.
 
 Groups of the canonical form: `nodeflight-scenario`, `doc`; `project`,
 `catalog`, `graph`, `test`, `cut`, `duration`; `schedule`, `param`;
@@ -114,6 +117,37 @@ schedule is. Between two samples, a delay counts in whole microseconds. A change
 at the time 0 is a first sample that differs from `from`. Two changes that share a
 sample are an error of the run.
 
+### Pauses
+
+```kdl
+schedule radio frequency=100 priority=3 {
+    pause after=0.5 until=0.8
+}
+```
+
+A pause stops a schedule while the simulated time goes on, as when a receiver
+drops out:
+
+- A run that is due at the time `after` or later, and before `until`, is skipped. The
+  runs from `until` on have the due times that they have without the pause.
+- Only a schedule that a `sch_sim` drives can have a pause: one with a `frequency` in
+  the scenario, or with a `sch_sim` in the graph. The pauses of a
+  `sch_sim_pause` in the graph count as well.
+- A `sch_decim` counts the runs of its source that take place. A pause of the source
+  thus stops its schedule too, and can shift the later runs of it: behind a source at
+  1000 Hz with the factor 4, a pause from 0.002 to 0.005 moves the runs from
+  0.003, 0.007 and 0.011 s to 0.006, 0.01 and 0.014 s.
+- A skipped run gives no sample, to a record or to a check. A limit counts the
+  samples in its time that are left, and one without any is an error of the
+  run. The delay of a `changes` starts with the first sample after the pause when its
+  time is in the pause.
+- An input keeps its value while its schedule is paused, also for a reader on another
+  schedule. At the first run after the pause, it has the value of that time. Two
+  times of a `switch` in one pause thus have no effect on that schedule.
+- A pause between two due times skips no run, and has no effect.
+
+The pauses of a schedule do not overlap. One can start at the end of another.
+
 ## Rules
 
 - Times are seconds from the start of the simulation. Values are in the base
@@ -121,6 +155,9 @@ sample are an error of the run.
 - `at`, `after`, `start` and the times of `switch` and `changes` are below the
   duration. The times of one `switch` or `changes` rise. `until` is above the `at` or
   `after` of its node and at most the duration.
+- `after` and `until` of a `pause` are whole microseconds. As for the other times,
+  `after` is below the duration, and `until` at most the duration: a pause that
+  starts after the simulation is an error.
 - `min` is at most `max`. `from` and `to` of an `overshoot` differ. The sum of
   the sizes of `amplitude` and `offset` is a finite `float`.
 - A signal has one `stimulus` and one `check`, and is recorded once. A checked
@@ -188,7 +225,7 @@ its waveform, a `float` for a `playback`.
 | Error | Severity | Condition |
 | - | - | - |
 | `[schema error]: Expected one of constant, step, ramp, sine, chirp, switch, playback` | E | A `stimulus` has no waveform, or a second one |
-| `[schema error]: Expected at least one of <list>` | E | A `schedule` without `frequency` and `priority`, a `range` without `min` and `max`, or a `check` without limits |
+| `[schema error]: Expected at least one of <list>` | E | A `schedule` without `frequency`, `priority` and `pause`, a `range` without `min` and `max`, or a `check` without limits |
 | `[schema error]: Invalid signal <name>` | E | Also the `name` of a `sim_in_f` or `sim_in_b` that is no signal |
 | `[name error]: Duplicate record <signal>` | E | A signal is recorded twice; `Duplicate cut <name>` for a block |
 | `[name error]: Duplicate graph <name>, also <project file>` | E | The project has a graph of the name |
@@ -199,6 +236,8 @@ its waveform, a `float` for a `playback`.
 | `[range error]: Invalid value <value> of <node>, expected above <value>` | E | A time of `switch` or `changes` is not after the one before |
 | `[range error]: Invalid value <value> of until, expected above <key> <value>` | E | The window ends before it starts |
 | `[range error]: Invalid value <value> of until, expected at most duration <duration>` | E | The window ends after the simulation |
+| `[range error]: Invalid value <value> of <key>, expected whole microseconds` | E | `after` or `until` of a `pause` has a part of a microsecond |
+| `[range error]: Invalid pause <after> to <until> of <schedule>, overlaps <after> to <until>` | E | Two pauses of a schedule have a common time; at the later one |
 | `[range error]: Invalid range <min> to <max> of <signal>` | E | The minimum is above the maximum |
 | `[range error]: Invalid value <value> of to, equal to from` | E | An `overshoot` without a step |
 | `[range error]: Invalid amplitude <value> at offset <value>, expected finite float` | E | The extremes exceed the `float` range |
@@ -311,5 +350,39 @@ stimulus "prohibit" {
 check "armed" {
     holds #false after=0.4 until=0.79
     changes 0.2 0.4 0.8 from=#false within=0.0
+}
+```
+
+The same graph loses its receiver for 0.3 s while it is armed. A permit ends after
+0.2 s without a run, so the gate stays blocked after the dropout, although `arm` is
+still on, until the whole sequence comes again:
+
+```kdl
+nodeflight-scenario version=1
+
+project "../loop-sim.nfproj"
+catalog "../catalog"
+graph arming "arming.nfgraph"
+test "arming"
+duration 1.5
+
+schedule radio frequency=100 priority=3 {
+    pause after=0.5 until=0.8
+}
+
+stimulus "pre_arm" {
+    switch 0.1 0.3 1.1 from=#false
+}
+stimulus "arm" {
+    switch 0.2 1.0 1.2 from=#false
+}
+stimulus "prohibit" {
+    constant #false
+}
+
+check "armed" {
+    holds #true after=0.2 until=0.49
+    holds #false after=0.8 until=1.19
+    changes 0.2 0.8 1.2 from=#false within=0.0
 }
 ```

@@ -21,12 +21,12 @@ use std::sync::Arc;
 
 use nf_kdl::Shown;
 
-use super::simulation::is_finite_swing;
+use super::simulation::{Pauses, is_finite_swing, whole_microseconds};
 use super::{
     Access, ArgumentValue, At, BlockKind, BoolLimit, BoolWaveform, Digest, File, FloatLimit,
     FloatWaveform, Graph, Level, Library, Limit, Lock, Name, NumericParam, Param, ParamKind,
-    Project, ProjectPath, Real, RecordedChannel, Scenario, Source, SourceFile, Waveform,
-    WireReference,
+    Project, ProjectPath, Real, RecordedChannel, Scenario, ScenarioSchedule, Source, SourceFile,
+    Waveform, WireReference,
 };
 use crate::catalog::{Bounds, Number};
 use crate::diagnostic::Diagnostic;
@@ -338,6 +338,9 @@ pub(super) fn scenario(file: &File<Scenario>, errors: &mut Vec<Diagnostic>) {
         }
     }
     let mut rules = ScenarioRules { file, errors };
+    for schedule in &scenario.schedules {
+        rules.pauses(schedule);
+    }
     for stimulus in &scenario.stimuli {
         rules.waveform(&stimulus.waveform);
     }
@@ -388,6 +391,31 @@ impl ScenarioRules<'_> {
             until.value
         );
         self.error(until, headline);
+    }
+
+    /// Checks the pauses of a schedule: each is a window in whole microseconds, and
+    /// no two overlap.
+    fn pauses(&mut self, schedule: &ScenarioSchedule) {
+        let mut pauses = Pauses::default();
+        for pause in &schedule.pauses {
+            self.window("after", &pause.after, &pause.until);
+            for (key, time) in [("after", &pause.after), ("until", &pause.until)] {
+                if whole_microseconds(time.value.exact()).is_none() {
+                    let value = &time.value;
+                    let headline =
+                        format!("Invalid value {value} of {key}, expected whole microseconds");
+                    self.error(time, headline);
+                }
+            }
+            if let Some(time) = pause.time()
+                && let Err(other) = pauses.insert(time)
+            {
+                let name = &schedule.name.value;
+                let headline = format!("Invalid pause {time} of {name}, overlaps {other}");
+                let error = self.file.error(pause.node.span, RANGE, headline);
+                self.errors.push(error);
+            }
+        }
     }
 
     /// Checks that the extremes of a sine are finite.

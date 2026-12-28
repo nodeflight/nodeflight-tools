@@ -21,6 +21,7 @@ mod common;
 use common::{clock, float, microseconds, name};
 use nf_core::compile::bench::ScheduleClock;
 use nf_core::compile::scenario::{InputValues, SignalType, ValueSource};
+use nf_core::model::simulation::Pauses;
 use nf_core::model::{BoolLimit, FloatLimit, Limit, Scenario, SourceFile, Waveform};
 use nf_record::{Channel, Channels, Header, Reader, Sample, Type, Value, Writer};
 use nf_sim::{
@@ -377,6 +378,7 @@ fn a_decimated_schedule_has_its_own_times() {
     // Runs at 0.3 s and 0.7 s.
     let schedule = ScheduleClock {
         rate: 10,
+        pauses: Pauses::default(),
         factors: vec![2, 2],
     };
     let clock = Clock::of_schedule(&schedule).expect("clock is valid");

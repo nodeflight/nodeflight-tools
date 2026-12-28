@@ -138,6 +138,9 @@ pub(crate) enum Constraint {
     OneOf(&'static [&'static str]),
     /// The node has one of the properties or several.
     AnyOf(&'static [&'static str]),
+    /// The node has one of the properties, a child of the name, or several of
+    /// them.
+    AnyOfOrChild(&'static [&'static str], &'static str),
     /// The node has children of exactly one of the names.
     OneChild(&'static [&'static str]),
     /// The node has children of one of the names or of several.
@@ -294,6 +297,15 @@ impl NodeRule {
     pub(crate) const fn sorted(self) -> Self {
         Self {
             order: Order::Sorted,
+            ..self.repeated()
+        }
+    }
+
+    /// The parent may have any number of nodes, which the number of the property
+    /// `key` sorts.
+    pub(crate) const fn sorted_by_number(self, key: &'static str) -> Self {
+        Self {
+            order: Order::ByNumber(key),
             ..self.repeated()
         }
     }

@@ -118,6 +118,7 @@ pub fn takes_child(
         } => *name != child || has(property),
         Constraint::OneOf(_)
         | Constraint::AnyOf(_)
+        | Constraint::AnyOfOrChild(..)
         | Constraint::OneChild(_)
         | Constraint::AnyChild(_)
         | Constraint::Both(..)

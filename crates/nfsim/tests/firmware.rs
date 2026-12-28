@@ -90,6 +90,45 @@ check w {
 }
 
 #[test]
+fn inputs_of_paused_schedules_have_the_values_of_their_times() {
+    let Some(program) = firmware("inputs_of_paused_schedules_have_the_values_of_their_times")
+    else {
+        return;
+    };
+    // Every input is its time in ms.
+    let bench = Bench::new(
+        r#"duration 0.03
+schedule fast { pause after=0 until=0.0025; pause after=0.01 until=0.015; }
+schedule odd { pause after=0.0005 until=0.0071; }
+stimulus u { ramp at=0 until=0.03 to=30; }
+stimulus v { ramp at=0 until=0.03 to=30; }
+stimulus w { ramp at=0 until=0.03 to=30; }
+check u {
+    range min=2.999 max=3.001 until=0.0035
+    range min=9 max=9 after=0.0085 until=0.0149
+    range min=15 max=15 after=0.0095 until=0.0151
+}
+check v { range min=7.33 max=7.34 after=0.0005 until=0.0075; }
+check w { range min=6 max=6 until=0.007; }
+"#,
+    );
+    adapt_catalog(&bench.path("project/catalog"), &program);
+    let (code, out, err) = bench.run_with(&program, "out", &[]);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{out}");
+    let fast: Vec<f32> = (3..10).chain(15..30).map(|time| time as f32).collect();
+    assert_eq!(values(&bench.path("out/fast.nfrec"), "u_2"), fast);
+    let slow: Vec<f32> = fast.iter().copied().skip(3).step_by(4).collect();
+    assert_eq!(values(&bench.path("out/slow.nfrec"), "w_2"), slow);
+    let odd = values(&bench.path("out/odd.nfrec"), "v_2");
+    let runs = [0, 1].into_iter().chain(22..90);
+    let expected: Vec<f32> = runs.map(|run| (f64::from(run) / 3.0) as f32).collect();
+    assert_eq!(odd.len(), expected.len());
+    for (found, expected) in odd.iter().zip(&expected) {
+        assert!((found - expected).abs() < 1e-5, "{found} {expected}");
+    }
+}
+
+#[test]
 fn another_build_is_an_error() {
     let Some(program) = firmware("another_build_is_an_error") else {
         return;
