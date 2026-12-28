@@ -18,13 +18,11 @@
 
 mod support;
 
-use std::collections::BTreeSet;
-
 use nf_app::command::{Command, NewInput};
 use nf_app::{Basis, GraphCopy, GraphOwner, Origin, Paste, Snapshot};
 use nf_core::model::{Graph, Named, Point};
 use support::common::{Random, mutate};
-use support::{Files, Memory, all, flat, levels, open, projects, text, texts};
+use support::{Files, Memory, all, flat, levels, open, projects, selection, text, texts};
 
 const OFFSET: Point = Point { x: 40, y: 500 };
 
@@ -33,18 +31,17 @@ fn snapshot(workspace: &Memory) -> Snapshot {
 }
 
 fn copy(project: &Snapshot, path: &str, blocks: &[&str], notes: &[usize]) -> GraphCopy {
-    let blocks = blocks.iter().copied().collect();
-    let notes = notes.iter().copied().collect();
-    let copy = project.copy(path, &blocks, &notes);
+    let items = selection(blocks.iter().copied(), notes.iter().copied());
+    let copy = project.copy(path, &items);
     copy.expect("items exist").copy
 }
 
 /// Copies every block and note; `None` for an empty graph.
 fn copy_all(project: &Snapshot, path: &str) -> Option<GraphCopy> {
     let (_, graph) = project.graph(path)?;
-    let blocks: BTreeSet<&str> = graph.blocks.iter().map(Named::name).collect();
-    let notes = (0..graph.notes.len()).collect();
-    let copying = project.copy(path, &blocks, &notes).ok()?;
+    let blocks = graph.blocks.iter().map(Named::name);
+    let items = selection(blocks, 0..graph.notes.len());
+    let copying = project.copy(path, &items).ok()?;
     Some(copying.copy)
 }
 
@@ -653,8 +650,8 @@ fn a_paste_from_an_outdated_state_is_refused() {
 fn items_that_do_not_exist_are_no_copy() {
     let project = snapshot(&open(&projects::project("bench"), "bench.nfproj"));
     let error = |path: &str, blocks: &[&str], notes: &[usize]| {
-        let blocks = blocks.iter().copied().collect();
-        let copy = project.copy(path, &blocks, &notes.iter().copied().collect());
+        let items = selection(blocks.iter().copied(), notes.iter().copied());
+        let copy = project.copy(path, &items);
         copy.expect_err("items are unknown").to_string()
     };
     let top = "system.nfgraph";
@@ -666,7 +663,7 @@ fn items_that_do_not_exist_are_no_copy() {
     assert_eq!(error(top, &["gen"], &[1]), "[copy error]: Unknown note 1");
     assert_eq!(
         error(top, &[], &[]),
-        "[copy error]: Missing blocks and notes"
+        "[copy error]: Missing blocks, labels and notes"
     );
 }
 
@@ -713,7 +710,7 @@ fn other_texts_are_refused_with_a_reason() {
         ),
         (
             format!("{head}{graph}"),
-            "[copy error]: Invalid copy, Missing blocks and notes",
+            "[copy error]: Invalid copy, Missing blocks, labels and notes",
         ),
         (
             format!("{head}{graph}{note}schedule a"),

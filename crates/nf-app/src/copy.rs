@@ -19,6 +19,7 @@
 
 mod restore;
 mod stages;
+mod tags;
 pub(crate) mod values;
 mod wires;
 
@@ -28,7 +29,7 @@ use std::ops::Range;
 use nf_core::Shown;
 use nf_core::catalog::Module;
 use nf_core::model::{
-    Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, Name, Named, Param,
+    Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, Label, Name, Named, Param,
     ParamKind, Point, Source, SourceFile, WireReference,
 };
 use nf_kdl::Node;
@@ -40,16 +41,34 @@ pub use values::{KeptValue, UnsetReason, UnsetValue};
 use wires::Cut;
 pub use wires::{LeftReason, LeftWire};
 
-use crate::command::{Command, NewBinding, NewBlock, NewBlockKind, NewInput, NewOutput, NewParam};
+use tags::LoneTags;
+
+use crate::command::{
+    Command, LabelWire, NewBinding, NewBlock, NewBlockKind, NewInput, NewLabel, NewOutput,
+    NewParam, NewTag,
+};
 use crate::error::{COPY, EDIT, Error};
+use crate::labels::{free_tags, reference, taken_tags};
 use crate::revision::{Revision, Revisions};
 use crate::snapshot::{GraphOwner, Snapshot, target};
 
 /// First node of the text.
 const NODE: &str = "nodeflight-copy";
 const VERSION: &str = "1";
+const MISSING: &str = "Missing blocks, labels and notes";
 
-/// Blocks and notes of a graph with the params that the blocks read, and with the values
+/// Items of a graph, for [`Snapshot::copy`] and [`Snapshot::cut`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection<'a> {
+    pub blocks: BTreeSet<&'a str>,
+    /// Places of the notes among the notes of the graph.
+    pub notes: BTreeSet<usize>,
+    pub labels: BTreeSet<&'a str>,
+    /// Tags as label and name. One without its label becomes another tag of that label.
+    pub tags: BTreeSet<(&'a str, &'a str)>,
+}
+
+/// Blocks, labels and notes of a graph with the params that the blocks read, and with the values
 /// that the variables files give to these and to the params of copied instances.
 ///
 /// It holds content and no reference to a state, so it stays the same when the
@@ -61,6 +80,8 @@ pub struct GraphCopy {
     /// Graph without description, schedules and ports. A reference to a graph is
     /// the one of a project, also in the copy of a library graph.
     content: Graph,
+    /// Tags of labels that are not in `content`.
+    tags: LoneTags,
     values: Values,
     /// `None` for a copy.
     cut: Option<Cut>,
@@ -95,12 +116,19 @@ pub struct Paste {
     pub revisions: Revisions,
     /// Names of the new blocks, in the order of the copy.
     pub blocks: Vec<Name>,
+    /// Names of the new labels, in the order of the copy.
+    pub labels: Vec<Name>,
+    /// New tags as label and name, those of the new labels first.
+    pub tags: Vec<(Name, Name)>,
     /// Places of the new notes among the notes of the graph.
     pub notes: Range<usize>,
     pub params: Vec<PastedParam>,
     /// Inputs and params of the new blocks that have lost their source, as
-    /// `<block>.<input>`.
+    /// `<block>.<input>`, and new labels that have, by name.
     pub open: Vec<String>,
+    /// Tags of the copy as `<label>.<tag>` whose label the graph does not have, since
+    /// it is another one than in the copy or has lost the label.
+    pub left_tags: Vec<String>,
     /// Values of the copy that no param gets.
     pub unset: Vec<UnsetValue>,
     /// Params of the graph with another value than in the copy.
@@ -123,21 +151,29 @@ pub struct PastedParam {
 }
 
 impl GraphCopy {
-    /// Returns the items as a graph.
+    /// Returns the items as a graph, without the tags whose label is not copied.
     pub fn content(&self) -> &Graph {
         &self.content
     }
 
-    /// Returns the number of blocks and notes.
+    /// Returns the number of blocks, notes, labels and tags.
     pub fn count(&self) -> usize {
-        self.content.blocks.len() + self.content.notes.len()
+        let Graph {
+            blocks,
+            notes,
+            labels,
+            ..
+        } = &self.content;
+        let tags: usize = labels.iter().map(|label| label.tags.len()).sum();
+        blocks.len() + notes.len() + labels.len() + tags + self.tags.len()
     }
 
     /// Returns the text, which [`GraphCopy::parse`] reads.
     pub fn to_text(&self) -> String {
         let Origin { project, graph } = &self.origin;
         let content = self.content.to_text();
-        let mut nodes = self.values.to_text();
+        let mut nodes = tags::to_text(&self.tags);
+        nodes.push_str(&self.values.to_text());
         let mut cut = String::new();
         if let Some(own) = &self.cut {
             nodes.push_str(&own.to_text());
@@ -180,20 +216,31 @@ impl GraphCopy {
             ("schedule", !content.schedules.is_empty()),
             ("inport", !content.inports.is_empty()),
             ("outport", !content.outports.is_empty()),
-            ("label", !content.labels.is_empty()),
         ];
         if let Some((node, _)) = unexpected.iter().find(|(_, is_there)| *is_there) {
             return Err(invalid(&format!("Unexpected node {node}")));
         }
-        if content.blocks.is_empty() && content.notes.is_empty() {
-            return Err(invalid("Missing blocks and notes"));
+        let (tags, nodes) =
+            tags::read(header.children(), &content).map_err(|reason| invalid(&reason))?;
+        let is_empty = content.blocks.is_empty() && content.notes.is_empty();
+        if is_empty && content.labels.is_empty() && tags.is_empty() {
+            return Err(invalid(MISSING));
         }
+        let has = |from: &WireReference| match from {
+            WireReference::Inport(_) => false,
+            WireReference::Output { block, output } => {
+                content.blocks.get(block).is_some()
+                    || content.label_of(from).is_some()
+                    || tags.contains_key(&(block.clone(), output.clone()))
+            }
+        };
         let (cut, nodes) =
-            Cut::read(revision, header.children(), &content).map_err(|reason| invalid(&reason))?;
+            Cut::read(revision, &nodes, &content, has).map_err(|reason| invalid(&reason))?;
         let values = Values::read(&nodes, &content).map_err(|reason| invalid(&reason))?;
         Ok(Self {
             origin,
             content,
+            tags,
             values,
             cut,
         })
@@ -250,15 +297,15 @@ impl Origin {
 }
 
 impl Snapshot {
-    /// Copies blocks and notes of the graph at `path`, with the wires of the blocks
-    /// and the params that they read, and with the values of the params. A note is named
-    /// by its place.
-    pub fn copy(
-        &self,
-        path: &str,
-        blocks: &BTreeSet<&str>,
-        notes: &BTreeSet<usize>,
-    ) -> Result<Copying, Error> {
+    /// Copies items of the graph at `path`, with the wires of the blocks and labels and
+    /// the params that the blocks read, and with the values of the params.
+    pub fn copy(&self, path: &str, items: &Selection<'_>) -> Result<Copying, Error> {
+        let Selection {
+            blocks,
+            notes,
+            labels,
+            tags,
+        } = items;
         let error = |headline: String| Error::new(COPY, headline);
         let (file, graph) = self
             .graph(path)
@@ -269,8 +316,32 @@ impl Snapshot {
         if let Some(note) = notes.iter().find(|note| **note >= graph.notes.len()) {
             return Err(error(format!("Unknown note {note}")));
         }
-        if blocks.is_empty() && notes.is_empty() {
-            return Err(error("Missing blocks and notes".to_owned()));
+        if let Some(name) = labels.iter().find(|name| graph.labels.get(name).is_none()) {
+            return Err(error(format!("Unknown label {}", Shown(name))));
+        }
+        let mut lone = LoneTags::new();
+        for (label, name) in tags {
+            let own = graph.labels.get(label);
+            let own = own.ok_or_else(|| error(format!("Unknown label {}", Shown(label))))?;
+            let tag = own.tags.get(name);
+            let tag = tag.ok_or_else(|| {
+                error(format!(
+                    "Unknown tag {} of label {}",
+                    Shown(name),
+                    own.name()
+                ))
+            })?;
+            if !labels.contains(label) {
+                let key = (own.name.value.clone(), tag.name.value.clone());
+                let place = NewTag {
+                    at: tag.position,
+                    orient: tag.orientation,
+                };
+                lone.insert(key, place);
+            }
+        }
+        if blocks.is_empty() && notes.is_empty() && labels.is_empty() && tags.is_empty() {
+            return Err(error(MISSING.to_owned()));
         }
         let library = match file.owner {
             GraphOwner::Top | GraphOwner::Project { .. } => None,
@@ -291,6 +362,15 @@ impl Snapshot {
         let params = graph.params.iter().filter(|p| read.contains(p.name()));
         let params: Vec<Param> = params.cloned().collect();
         let notes = notes.iter().filter_map(|note| graph.notes.get(*note));
+        let copied_labels = graph.labels.iter().filter(|l| labels.contains(l.name()));
+        let copied_labels = copied_labels.map(|label| {
+            let own = label.tags.iter();
+            let own = own.filter(|tag| tags.contains(&(label.name(), tag.name())));
+            Label {
+                tags: Items::new(own.cloned().collect()).unwrap_or_default(),
+                ..label.clone()
+            }
+        });
         let (values, omitted) = self.copied_values(path, &copied, &params);
         let is_instance = |block: &Block| matches!(block.kind, BlockKind::Graph { .. });
         let revisions = if copied.iter().any(is_instance) {
@@ -312,8 +392,9 @@ impl Snapshot {
                 schedules: Items::default(),
                 inports: Items::default(),
                 outports: Items::default(),
-                labels: Items::default(),
+                labels: Items::new(copied_labels.collect()).unwrap_or_default(),
             },
+            tags: lone,
             values,
             cut: None,
         };
@@ -325,16 +406,19 @@ impl Snapshot {
     }
 
     /// Copies as [`Snapshot::copy`] does, for an edit that removes the items. The copy
-    /// names the wires from the blocks to other ones, which a paste into the same graph
-    /// can restore.
-    pub fn cut(
-        &self,
-        path: &str,
-        blocks: &BTreeSet<&str>,
-        notes: &BTreeSet<usize>,
-    ) -> Result<Copying, Error> {
-        let mut copying = self.copy(path, blocks, notes)?;
-        copying.copy.cut = Cut::of(self, path, blocks);
+    /// names the wires from the items to other ones, which a paste into the same graph
+    /// can restore. A label takes all its tags along.
+    pub fn cut(&self, path: &str, items: &Selection<'_>) -> Result<Copying, Error> {
+        let mut items = items.clone();
+        let labels = self.graph(path).into_iter().flat_map(|(_, g)| &g.labels);
+        for label in labels {
+            if items.labels.contains(label.name()) {
+                let tags = label.tags.iter().map(|tag| (label.name(), tag.name()));
+                items.tags.extend(tags);
+            }
+        }
+        let mut copying = self.copy(path, &items)?;
+        copying.copy.cut = Cut::of(self, path, &items);
         Ok(copying)
     }
 
@@ -345,6 +429,9 @@ impl Snapshot {
     /// same way is shared, every other one is added. Fails when the project does not
     /// have a module or a graph that a block instantiates, and when such a graph
     /// contains the one at `path`.
+    ///
+    /// A tag without its label becomes one more tag of the label in the graph of the copy,
+    /// and is left out in every other one. Fails when nothing else is in the copy.
     pub fn paste(&self, path: &str, copy: &GraphCopy, offset: Point) -> Result<Paste, Error> {
         let error = |headline: String| Error::new(EDIT, headline);
         let (_, graph) = self
@@ -364,15 +451,34 @@ impl Snapshot {
             project: self.project_name().to_owned(),
             graph: path.to_owned(),
         };
-        let blocks = self.names_of(path, graph, &copy.content);
+        let is_same = copy.origin == origin;
+        let tags = if is_same {
+            lone_names(graph, &copy.tags)
+        } else {
+            BTreeMap::new()
+        };
+        let left_tags = copy.tags.keys().filter(|key| !tags.contains_key(key));
+        let left_tags: Vec<_> = left_tags.collect();
+        if let Some((label, _)) = left_tags.first()
+            && left_tags.len() == copy.count()
+        {
+            let reason = match is_same {
+                true => format!("unknown label {label}"),
+                false => "other graph".to_owned(),
+            };
+            return Err(error(format!("Cannot paste tags, {reason}")));
+        }
+        let (blocks, labels) = self.names_of(path, graph, &copy.content);
         let (params, added) = params_of(graph, &copy.content, self.valued_names(path).params);
         let pasting = Pasting {
             project: self,
             path,
             graph,
             copy: &copy.content,
-            is_same: copy.origin == origin,
+            is_same,
             blocks,
+            labels,
+            tags,
             params,
             offset,
         };
@@ -396,6 +502,30 @@ impl Snapshot {
             revisions.extend(self.part_revision(path, &block.kind));
             commands.push(Command::AddBlock(block));
         }
+        let mut tags = Vec::new();
+        for label in &copy.content.labels {
+            let label = pasting.label(label, &mut open);
+            tags.extend(
+                label
+                    .tags
+                    .keys()
+                    .map(|tag| (label.name.clone(), tag.clone())),
+            );
+            commands.push(Command::AddLabel(label));
+        }
+        for (key, tag) in &copy.tags {
+            if let Some(name) = pasting.tags.get(key) {
+                tags.push((key.0.clone(), name.clone()));
+                commands.push(Command::AddTag {
+                    graph: path.to_owned(),
+                    label: key.0.clone(),
+                    name: Some(name.clone()),
+                    at: Some(shifted(tag.at, offset)),
+                    orient: Some(tag.orient),
+                    reader: Vec::new(),
+                });
+            }
+        }
         commands.extend(copy.content.notes.iter().map(|note| Command::AddNote {
             graph: path.to_owned(),
             text: note.text.clone(),
@@ -409,10 +539,18 @@ impl Snapshot {
         let first = graph.notes.len();
         let names = copy.content.blocks.iter();
         let names = names.filter_map(|block| pasting.blocks.get(block.name()).cloned());
+        let labels = copy.content.labels.iter();
+        let labels = labels.filter_map(|label| pasting.labels.get(label.name()).cloned());
+        let left_tags = left_tags.iter();
         Ok(Paste {
             commands,
             revisions,
             blocks: names.collect(),
+            labels: labels.collect(),
+            tags,
+            left_tags: left_tags
+                .map(|(l, t)| reference(l, t).to_string())
+                .collect(),
             notes: first..first + copy.content.notes.len(),
             params: added,
             open,
@@ -468,14 +606,14 @@ impl Snapshot {
         Some(target(self.project(), holder.owner, reference)?.1)
     }
 
-    /// Returns the names of the blocks of `content` in the graph at `path`, by their
-    /// names in the copy.
+    /// Returns the names of the blocks and those of the labels of `content` in the graph
+    /// at `path`, by their names in the copy.
     fn names_of<'c>(
         &self,
         path: &str,
         graph: &Graph,
         content: &'c Graph,
-    ) -> BTreeMap<&'c str, Name> {
+    ) -> (BTreeMap<&'c str, Name>, BTreeMap<&'c str, Name>) {
         let mut taken = self.taken_names(path, graph);
         // A wire without a source must not get one by chance.
         let read = graph.read_references().chain(graph.label_references());
@@ -484,7 +622,11 @@ impl Snapshot {
             WireReference::Inport(_) => None,
         }));
         let names = content.blocks.iter().map(|block| &block.name.value);
-        distinct(names, taken, "block")
+        let blocks = distinct(names, taken.clone(), "block");
+        taken.extend(blocks.values().map(ToString::to_string));
+        let names = content.labels.iter().map(|label| &label.name.value);
+        let labels = distinct(names, taken, "label");
+        (blocks, labels)
     }
 
     /// Returns whether a block of the graph at `path` has an output, as far as is
@@ -513,6 +655,11 @@ struct Pasting<'a> {
     is_same: bool,
     /// New names of the blocks.
     blocks: BTreeMap<&'a str, Name>,
+    /// New names of the labels.
+    labels: BTreeMap<&'a str, Name>,
+    /// New names of the tags that go to a label of the graph, by label and name in the
+    /// copy.
+    tags: BTreeMap<(Name, Name), Name>,
     /// Names in the graph of the params that it has or gets.
     params: BTreeMap<&'a str, Name>,
     offset: Point,
@@ -598,12 +745,67 @@ impl Pasting<'_> {
         }
     }
 
+    /// Returns the command for a label. Its name goes to `open` when it loses its source.
+    fn label(&self, label: &Label, open: &mut Vec<String>) -> NewLabel {
+        let name = self.labels.get(label.name());
+        let name = name.unwrap_or(&label.name.value).clone();
+        let source = label.source.as_ref().and_then(|source| {
+            let from = &source.from.value;
+            let moved = self.source(from).filter(|_| !self.is_tag(from));
+            if moved.is_none() {
+                open.push(name.to_string());
+            }
+            let (from, is_moved) = moved?;
+            let via = source.via.iter().filter(|_| is_moved);
+            Some(LabelWire {
+                from,
+                via: via.map(|point| shifted(*point, self.offset)).collect(),
+            })
+        });
+        let tags = label.tags.iter().map(|tag| {
+            let place = NewTag {
+                at: shifted(tag.position, self.offset),
+                orient: tag.orientation,
+            };
+            (tag.name.value.clone(), place)
+        });
+        NewLabel {
+            graph: self.path.to_owned(),
+            source,
+            at: shifted(label.position, self.offset),
+            orient: label.orientation,
+            doc: label.doc.clone(),
+            tags: tags.collect(),
+            name,
+        }
+    }
+
+    /// Returns whether a reference of the copy names a tag, which feeds no label.
+    fn is_tag(&self, from: &WireReference) -> bool {
+        let is_lone = match from {
+            WireReference::Inport(_) => false,
+            WireReference::Output { block, output } => {
+                self.tags.contains_key(&(block.clone(), output.clone()))
+            }
+        };
+        is_lone
+            || self.copy.label_of(from).is_some()
+            || self.is_same && self.graph.label_of(from).is_some()
+    }
+
     /// Returns the source of a wire in the graph, and whether it moves with the
     /// copy.
     fn source(&self, from: &WireReference) -> Option<(WireReference, bool)> {
         let has_output = |block, output| self.project.has_output(self.path, block, output);
         match from {
             WireReference::Output { block, output } => {
+                if let Some(label) = self.copy.label_of(from) {
+                    let name = self.labels.get(label.name())?;
+                    return Some((reference(name, output), true));
+                }
+                if let Some(name) = self.tags.get(&(block.clone(), output.clone())) {
+                    return Some((reference(block, name), true));
+                }
                 if let Some(copied) = self.copy.blocks.get(block) {
                     let name = self.blocks.get(block.as_str())?.clone();
                     let output = output.clone();
@@ -613,6 +815,9 @@ impl Pasting<'_> {
                         output,
                     };
                     return is_there.then_some((from, true));
+                }
+                if self.is_same && self.graph.label_of(from).is_some() {
+                    return Some((from.clone(), false));
                 }
                 let block = self.graph.blocks.get(block).filter(|_| self.is_same)?;
                 has_output(block, output).then(|| (from.clone(), false))
@@ -627,6 +832,28 @@ impl Pasting<'_> {
     fn param(&self, name: &Name) -> Option<Name> {
         self.params.get(name.as_str()).cloned()
     }
+}
+
+/// Returns names for tags that go to the labels of `graph`: the own one, else the next
+/// free one of the label. A tag whose label the graph does not have gets none.
+fn lone_names(graph: &Graph, tags: &LoneTags) -> BTreeMap<(Name, Name), Name> {
+    let mut given: BTreeMap<(Name, Name), Name> = BTreeMap::new();
+    for (label, tag) in tags.keys() {
+        if graph.labels.get(label).is_none() {
+            continue;
+        }
+        let taken = taken_tags(graph, label);
+        // The next one can also be the name of another tag of the copy.
+        let is_free = |name: &Name| {
+            let mut others = given.iter().filter(|((own, _), _)| own == label);
+            !taken.contains(name) && !others.any(|(_, other)| other == name)
+        };
+        let names = [tag.clone()].into_iter().chain(free_tags(graph, label));
+        if let Some(name) = names.into_iter().find(is_free) {
+            given.insert((label.clone(), tag.clone()), name);
+        }
+    }
+    given
 }
 
 /// Returns the names of the params that a block reads.

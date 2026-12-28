@@ -1,6 +1,6 @@
 # Copies of graph items
 
-A copy is a text with blocks and notes of a graph. The editor [`nfgui`](nfgui.md)
+A copy is a text with blocks, labels and notes of a graph. The editor [`nfgui`](nfgui.md)
 puts it on the clipboard and reads it from there, so any program can take or give
 one. The crate `nf-app` writes and reads the text, and makes the batch of
 [edit commands](commands.md) that adds the items to a graph.
@@ -35,18 +35,38 @@ block gen module=add_f {
 | `graph` | Project path of the graph |
 | `cut` | Only in the text of a [cut](#wires-of-a-cut). Revision of the graph file before the cut |
 
-- The nodes of the graph file are `param`, `block` and `note`. The text has at least
-  one block or note, and each param that its blocks read.
-- A block keeps its wires, also those from a source that is not in the text.
+- The nodes of the graph file are `param`, `label`, `block` and `note`. The text has at
+  least one block, label, tag or note, and each param that its blocks read.
+- A block and a label keep their wires, also those from a source that is not in the
+  text.
 - The reference of a block to a graph is the one that a graph of the project has.
   A copy of a library graph names its library: `graph="wave/sine_gen"`.
-- [Labels](formats/nfgraph.md#labels) are no part of a copy. A pasted input that read a
-  tag has no source.
 - Schedules, inports and outports are no part of a copy. They are the interface of the
   graph, and a new one changes every instance.
 - The comments are no part of a copy.
 - A text is UTF-8, with any layout that KDL allows. A text with an error is refused as
   a whole: `[copy error]: Invalid copy, <reason>`.
+
+### Labels
+
+A [label](formats/nfgraph.md#labels) of the text has the tags that were copied with it. A
+tag that was copied without its label has a node `tag` in the first node, with the name of
+the label:
+
+```
+nodeflight-copy version=1 project="bench" graph="system.nfgraph" {
+    tag "filtered.t1" { at 900 200 orient=up; }
+}
+nodeflight-graph version=1
+
+block lp module=int_f {
+    at 1040 67
+    input in from="filtered.t1"
+}
+```
+
+The content of the node is the one of a `tag` in a graph file. A second node for a tag, and
+one for a label that the text has, make the text invalid.
 
 ### Values
 
@@ -75,22 +95,24 @@ nodeflight-copy version=1 project="bench_lib" graph="system.nfgraph" {
 
 ### Wires of a cut
 
-The text of a cut has the property `cut`. A cut also takes the wires from its blocks to
-the blocks that stay. The text has a node `wire` for each:
+The text of a cut has the property `cut`. A cut also takes the wires from its blocks, labels
+and tags to the blocks and labels that stay. A cut label takes all its tags along. The text
+has a node `wire` for each wire:
 
 ```
 nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a12" {
     wire from="gen.out" to="lp.in" quantity="x"
     wire from="gen.out" to="sine.in" type=float quantity="x"
     wire from="nc.coef" to="n.coef" type=float size=4 quantity="notch_coef"
+    wire from="gen.out" to="filtered"
 }
 ```
 
 | Property | Value |
 | - | - |
-| `from` | Output of a block of the text |
-| `to` | Input of a block that is not in the text |
-| `type`, `size`, `quantity` | Declaration of the input. `type` is `float`, `int`, `bool` or [`arming`](formats/descriptions.md#type-arming). `size` is the one of a [vector](formats/descriptions.md#vectors), beside `type=float` only. An inport has no `type`, and `quantity` only when it declares one |
+| `from` | Output of a block of the text, or a tag of the text as `<label>.<tag>` |
+| `to` | Input of a block that is not in the text, or name of such a label |
+| `type`, `size`, `quantity` | Declaration of the input. `type` is `float`, `int`, `bool` or [`arming`](formats/descriptions.md#type-arming). `size` is the one of a [vector](formats/descriptions.md#vectors), beside `type=float` only. An inport has no `type`, and `quantity` only when it declares one. A label has neither |
 
 - The nodes are a list of names for [the paste](#restored-wires), and no order to
   connect them. A program that writes a text cannot make a paste connect an input.
@@ -107,7 +129,9 @@ them. All of them are added, or none is.
 | Item | Rule |
 | - | - |
 | Name of a block | Stays when it is free in the graph. Else the block gets the next free number: `lp`, `lp_2`, `lp_3`. The wires between the new blocks follow |
-| Wire from another item | Stays when the copy comes from this graph, by the names of the project and the graph, and the graph still has the source under its name. It gets an automatic route. In every other case the input stays open |
+| Name of a label | As for a block. Blocks and labels share their names. The wires that read its tags follow, and the tags keep their names |
+| Tag without its label | In the graph of the copy, one more tag of the label. It keeps its name when that is free, and else gets the next free name `t1`, `t2` and so on. The new blocks that read it follow. In every other graph, also in one with a label of the same name, the tag is left out and its inputs stay open |
+| Wire from another item | Stays when the copy comes from this graph, by the names of the project and the graph, and the graph still has the source under its name. It gets an automatic route. In every other case the input stays open, and a label has no source |
 | Param with the same declaration in the graph | Shared. The type, the quantity, the default and the limits count, and the description does not |
 | Param that the graph does not have | Added, with its description |
 | Param with another declaration in the graph | The declaration of the graph stays. The copy gets a param of its own with the next free number |
@@ -117,18 +141,20 @@ them. All of them are added, or none is.
 | Module or graph that the project does not have | The paste is refused, with the names of all of them |
 | Graph that contains the graph of the paste, at any depth | The paste is refused, with the names of all of them |
 
-- The wires that read the copied blocks do not move to the new ones. The paste of a cut
-  is the exception.
+- The wires that read the copied blocks and tags do not move to the new ones. The paste
+  of a cut is the exception.
 - A block or a param does not take a name that a wire or an input of the graph reads
   without a present source, nor one that a value of a variables file has without a
   present param.
+- A text with nothing but tags that are left out is refused: `Cannot paste tags, other
+  graph`, or `Cannot paste tags, unknown label <name>` when the graph has lost the label.
 - A new block in the top graph belongs to the [first stage](formats/nfproj.md#stages).
   The paste of a cut is the exception.
 
 ### Restored wires
 
-The paste of a cut leads the wires to the other blocks from the new blocks again, under
-their new names and in the same batch. The undo history is the source of the wires, not
+The paste of a cut leads the wires to the other blocks and labels from the new items again,
+under their new names and in the same batch. The undo history is the source of the wires, not
 the text. It tells that an input is the one of the cut: a name does not, since another
 block can have it by now.
 
@@ -144,20 +170,26 @@ A wire comes back when all of these apply:
 - The input has the type and the quantity that it had. For an instance, the inport of the
   graph is still the same one, by the same rules.
 
+The same rules apply to a wire to a label: the label is still the one of the cut, and had no
+source since. A label has no type of its own.
+
 The input keeps its side. The bends come back when the paste puts the block at the place
-that it had, and the other block has not moved, turned or changed its size. In every
+that it had, and the other block or label has not moved, turned or changed its size. In every
 other case the wire gets an automatic route.
 
-An input is never taken from another source. The paste names each wire that it leaves
-out, with the reason:
+An input or a label is never taken from another source. The paste names each wire that it
+leaves out, with the reason:
 
 | Reason | Condition |
 | - | - |
 | `other graph` | The paste goes to another graph or project |
 | `input in use` | The input has a wire or a param, as after a first paste of the cut or an undo of the cut |
+| `label in use` | The label has a source |
 | `unknown input` | The graph has no block of this name, or the block no such input |
-| `unknown output` | The new block has no such output |
+| `unknown label` | The graph has no label of this name |
+| `unknown output` | The new block has no such output, or the graph has lost the label of the tag |
 | `input changed since cut` | The block or the input can be another one, or the input had a source in between |
+| `label changed since cut` | The label can be another one, or had a source in between |
 | `cut not in history` | The cut was taken back, the project was opened after it, or the text comes from another program |
 
 ### Restored stages

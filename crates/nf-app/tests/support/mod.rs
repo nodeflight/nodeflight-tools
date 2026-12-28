@@ -23,10 +23,10 @@
 pub mod common;
 pub mod shape;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nf_app::command::{Command, from_json};
-use nf_app::{Access, Origin, Workspace};
+use nf_app::{Access, Origin, Selection, Workspace};
 
 use common::labels::{Tags, with_labels};
 pub use common::projects::Files;
@@ -137,6 +137,18 @@ pub fn open_for_ai(files: &Files, name: &str, ai: &str) -> Memory {
     let mut workspace = open(&files, name);
     workspace.set_ai_consent(Access::Edit);
     workspace
+}
+
+/// Selects blocks and notes for a copy.
+pub fn selection<'a>(
+    blocks: impl IntoIterator<Item = &'a str>,
+    notes: impl IntoIterator<Item = usize>,
+) -> Selection<'a> {
+    Selection {
+        blocks: blocks.into_iter().collect::<BTreeSet<_>>(),
+        notes: notes.into_iter().collect(),
+        ..Selection::default()
+    }
 }
 
 pub fn commands(json: &str) -> Vec<Command> {

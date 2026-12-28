@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_app::command::Command;
 use nf_app::{Basis, Copying, GraphCopy, GraphOwner, Origin, Paste, Snapshot};
 use nf_core::model::{BlockKind, Name, Named, Point};
-use support::{Files, Memory, all, flat, levels, open, projects, text, texts};
+use support::{Files, Memory, all, flat, levels, open, projects, selection, text, texts};
 
 const BENCH: &str = "bench-lib.nfproj";
 const TOP: &str = "system.nfgraph";
@@ -50,8 +50,7 @@ fn levels_with(values: &str) -> Files {
 }
 
 fn copy(workspace: &Memory, path: &str, blocks: &[&str]) -> Copying {
-    let blocks = blocks.iter().copied().collect();
-    let copying = snapshot(workspace).copy(path, &blocks, &BTreeSet::new());
+    let copying = snapshot(workspace).copy(path, &selection(blocks.iter().copied(), []));
     copying.expect("blocks exist")
 }
 

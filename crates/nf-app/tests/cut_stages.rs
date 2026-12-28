@@ -18,13 +18,11 @@
 
 mod support;
 
-use std::collections::BTreeSet;
-
 use nf_app::command::Command;
 use nf_app::{Basis, GraphCopy, Origin, RestoredCut, Snapshot, Workspace};
 use nf_core::model::{Name, Point};
 use support::common::nested;
-use support::{Files, Memory, apply, flat, open, texts};
+use support::{Files, Memory, apply, flat, open, selection, texts};
 
 const TOP: &str = "top.nfgraph";
 const OUT: &str = "out.nfgraph";
@@ -77,8 +75,7 @@ fn stage(workspace: &Memory, block: &str) -> String {
 }
 
 fn cut(workspace: &mut Memory, path: &str, blocks: &[&str]) -> String {
-    let names = blocks.iter().copied().collect();
-    let copying = snapshot(workspace).cut(path, &names, &BTreeSet::new());
+    let copying = snapshot(workspace).cut(path, &selection(blocks.iter().copied(), []));
     let text = copying.expect("blocks exist").copy.to_text();
     let commands = blocks.iter().map(|name| Command::RemoveBlock {
         graph: path.to_owned(),
@@ -317,8 +314,7 @@ fn a_second_paste_goes_to_the_stage_as_well() {
 #[test]
 fn a_copy_and_another_graph_have_no_stage() {
     let mut workspace = start(STAGES);
-    let blocks = BTreeSet::from(["gen"]);
-    let copy = snapshot(&workspace).copy(TOP, &blocks, &BTreeSet::new());
+    let copy = snapshot(&workspace).copy(TOP, &selection(["gen"], []));
     let copy = copy.expect("block exists").copy.to_text();
     let text = cut(&mut workspace, TOP, &["gen"]);
     assert_eq!(paste(&mut workspace, &copy), [""; 0]);

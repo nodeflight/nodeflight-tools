@@ -84,13 +84,13 @@
 //!
 //! # Copies
 //!
-//! [`Snapshot::copy`] gives blocks and notes of a graph as a [`GraphCopy`], whose text
-//! other programs can read and write. [`Snapshot::paste`] gives the batch that adds
-//! them to a graph of the same or another project. The values of the variables files
-//! follow the blocks. Both name the values that do not.
+//! [`Snapshot::copy`] gives a [`Selection`] of blocks, labels and notes of a graph as
+//! a [`GraphCopy`], whose text other programs can read and write. [`Snapshot::paste`]
+//! gives the batch that adds them to a graph of the same or another project. The
+//! values of the variables files follow the blocks. Both name the values that do not.
 //!
-//! [`Snapshot::cut`] also names the wires that the removal of the blocks takes from other
-//! blocks. [`Workspace::restore_cut`] gives the commands that bring them back and put the
+//! [`Snapshot::cut`] also names the wires that the removal of the items takes from other
+//! ones. [`Workspace::restore_cut`] gives the commands that bring them back and put the
 //! blocks into their stages, as far as the undo history leads back to the cut.
 //!
 //! # Pins
@@ -137,7 +137,7 @@ mod workspace;
 pub use additions::{Addition, Additions, Confirmation};
 pub use copy::{
     Copying, GraphCopy, KeptValue, LeftReason, LeftWire, LostStage, Paste, PastedCut, PastedParam,
-    RestoredCut, UnsetReason, UnsetValue,
+    RestoredCut, Selection, UnsetReason, UnsetValue,
 };
 pub use edit::{LockChange, LockError, Locked, Relock};
 pub use error::{BatchError, Error};

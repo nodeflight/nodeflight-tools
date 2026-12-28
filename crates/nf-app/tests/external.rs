@@ -30,7 +30,7 @@ use nf_core::catalog::Listing;
 use nf_core::catalog::symbol::ParamLinks;
 use nf_core::netlist::ReadError;
 use support::common::{nested, symbols};
-use support::{Files, commands, flat, projects};
+use support::{Files, commands, flat, projects, selection};
 
 const NAME: &str = "bench-lib.nfproj";
 const TOP: &str = "system.nfgraph";
@@ -403,8 +403,7 @@ fn a_wire_of_a_cut_comes_back_to_an_input_that_a_reload_keeps() {
         shared.0.borrow_mut().extend(library);
         let mut workspace = shared.open();
         let snapshot = workspace.snapshot().expect("project loads");
-        let blocks = BTreeSet::from(["gen"]);
-        let copying = snapshot.cut(TOP, &blocks, &BTreeSet::new());
+        let copying = snapshot.cut(TOP, &selection(["gen"], []));
         let copy = copying.expect("block exists").copy;
         let remove = commands(r#"[{"op": "remove_block", "in": "system.nfgraph", "name": "gen"}]"#);
         let applied = workspace.apply(Origin::User, "Cut", &remove);
@@ -470,7 +469,7 @@ block show module=elapsed {{ at 200 0; arg s=fast; }}
         let storage: Box<dyn Storage> = Box::new(shared.clone());
         let mut workspace = Workspace::open(storage, flat::NAME).expect("project is readable");
         let snapshot = workspace.snapshot().expect("project loads");
-        let copying = snapshot.cut("top.nfgraph", &BTreeSet::from(["gen"]), &BTreeSet::new());
+        let copying = snapshot.cut("top.nfgraph", &selection(["gen"], []));
         let copy = copying.expect("block exists").copy;
         let remove = commands(r#"[{"op": "remove_block", "in": "top.nfgraph", "name": "gen"}]"#);
         let applied = workspace.apply(Origin::User, "Cut", &remove);
@@ -507,7 +506,7 @@ block add module=elapsed { at 100 0; arg s=fast; }
     let storage: Box<dyn Storage> = Box::new(shared.clone());
     let mut workspace = Workspace::open(storage, flat::NAME).expect("project is readable");
     let snapshot = workspace.snapshot().expect("project loads");
-    let copying = snapshot.cut("out.nfgraph", &BTreeSet::from(["gen"]), &BTreeSet::new());
+    let copying = snapshot.cut("out.nfgraph", &selection(["gen"], []));
     let copy = copying.expect("block exists").copy;
     let remove = commands(r#"[{"op": "remove_block", "in": "out.nfgraph", "name": "gen"}]"#);
     let applied = workspace.apply(Origin::User, "Cut", &remove);

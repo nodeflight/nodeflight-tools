@@ -23,7 +23,6 @@
 
 mod support;
 
-use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -31,8 +30,8 @@ use nf_app::{Basis, GraphCopy, Origin, Workspace};
 use nf_core::compile::Wiring;
 use nf_core::model::{Name, Point, WireReference};
 use nf_core::netlist::Directory;
-use support::commands;
 use support::common::large;
+use support::{commands, selection};
 
 fn report(what: &str, mut times: Vec<Duration>) {
     times.sort_unstable();
@@ -73,9 +72,9 @@ fn moves(blocks: usize, index: usize) -> String {
 
 /// Measures the ways of blocks through the clipboard.
 fn copies(w: &mut Workspace<Directory>, what: &str, copied: &[String]) {
-    let blocks = copied.iter().map(String::as_str).collect();
+    let blocks = selection(copied.iter().map(String::as_str), []);
     let project = w.snapshot().expect("project loads");
-    let copy = || project.copy("system.nfgraph", &blocks, &BTreeSet::new());
+    let copy = || project.copy("system.nfgraph", &blocks);
     let copy = || copy().expect("blocks exist").copy;
     measure(&format!("copy, {what}"), 20, |_| {
         drop(black_box(copy().to_text()))

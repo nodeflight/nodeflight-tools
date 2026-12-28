@@ -18,13 +18,13 @@
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use nf_app::command::Command;
 use nf_app::{Basis, GraphCopy, GraphOwner, Origin, Snapshot, Workspace};
 use nf_core::model::{Block, Graph, Name, Named, Point, Source, WireReference};
 use support::common::{Random, arming, filters, nested};
-use support::{Files, Memory, all, apply, flat, open, text, texts};
+use support::{Files, Memory, all, apply, flat, open, selection, text, texts};
 
 const TOP: &str = "top.nfgraph";
 const PLACE: Point = Point { x: 0, y: 0 };
@@ -59,8 +59,7 @@ fn graph(workspace: &Memory, path: &str) -> Graph {
 /// Cuts blocks and returns the text for the clipboard; `None` when an outport keeps one
 /// of them.
 fn cut(workspace: &mut Memory, path: &str, blocks: &[&str]) -> Option<String> {
-    let names = blocks.iter().copied().collect();
-    let copying = snapshot(workspace).cut(path, &names, &BTreeSet::new());
+    let copying = snapshot(workspace).cut(path, &selection(blocks.iter().copied(), []));
     let text = copying.expect("blocks exist").copy.to_text();
     let commands = blocks.iter().map(|name| Command::RemoveBlock {
         graph: path.to_owned(),
@@ -231,8 +230,7 @@ fn a_cut_and_a_paste_in_place_give_the_same_graph() {
 fn the_text_of_a_cut_names_the_wires() {
     let mut workspace = open(&files(), flat::NAME);
     let revision = snapshot(&workspace).revision(TOP).expect("file exists");
-    let blocks = BTreeSet::from(["gen"]);
-    let copy = snapshot(&workspace).copy(TOP, &blocks, &BTreeSet::new());
+    let copy = snapshot(&workspace).copy(TOP, &selection(["gen"], []));
     let copy = copy.expect("block exists").copy.to_text();
     let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
     let nodes = format!(
@@ -271,7 +269,12 @@ fn damaged_wires_are_refused_with_a_reason() {
         (revision, " cut=\"12\"", "Invalid revision 12"),
         (revision, " cut=1", "Expected text for property cut"),
         (to, "to=\"add.a\"", "Duplicate wire to add.a"),
-        (to, "to=\"view\"", "Invalid port view of wire"),
+        (to, "to=\"view.in.x\"", "Invalid port view.in.x of wire"),
+        (
+            to,
+            "to=\"view\"",
+            "Unexpected property type of wire to label",
+        ),
         (to, "to=\"gen.a\"", "Unexpected copied block gen of wire"),
         (to, "", "Missing property to of wire"),
         (to, "to=\"view.in\" via=1", "Unknown property via of wire"),

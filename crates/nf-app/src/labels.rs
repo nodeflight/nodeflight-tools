@@ -63,16 +63,21 @@ pub(crate) fn reference(label: &Name, tag: &Name) -> WireReference {
     }
 }
 
-/// Returns the names `t1`, `t2` and so on that are free for tags of a label. A name
-/// that a wire reads without a tag is not free: the tag would feed that wire.
-pub(crate) fn free_tags(graph: &Graph, label: &Name) -> impl Iterator<Item = Name> {
+/// Returns the names that a new tag of a label cannot have. A name that a wire reads
+/// without a tag is one of them: the tag would feed that wire.
+pub(crate) fn taken_tags(graph: &Graph, label: &Name) -> BTreeSet<Name> {
     let read = readers(graph).filter_map(|(_, from)| match from {
         WireReference::Output { block, output } if block == label => Some(output.clone()),
         _ => None,
     });
     let tags = graph.labels.get(label).into_iter();
     let tags = tags.flat_map(|label| label.tags.iter().map(|tag| tag.name.value.clone()));
-    let taken: BTreeSet<Name> = read.chain(tags).collect();
+    read.chain(tags).collect()
+}
+
+/// Returns the names `t1`, `t2` and so on that are free for tags of a label.
+pub(crate) fn free_tags(graph: &Graph, label: &Name) -> impl Iterator<Item = Name> {
+    let taken = taken_tags(graph, label);
     let names = (1..).map_while(|number: usize| Name::new(&format!("t{number}")));
     names.filter(move |name| !taken.contains(name))
 }

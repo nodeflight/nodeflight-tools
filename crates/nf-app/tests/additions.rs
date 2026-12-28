@@ -18,12 +18,10 @@
 
 mod support;
 
-use std::collections::BTreeSet;
-
 use nf_app::{Addition, Additions, Basis, BatchError, GraphCopy, Origin, Revisions};
 use nf_core::model::Point;
 use support::common::arming::{GATE, project};
-use support::{Files, Memory, apply, commands, flat, open, open_for_ai, texts};
+use support::{Files, Memory, apply, commands, flat, open, open_for_ai, selection, texts};
 
 const TOP: &str = "top.nfgraph";
 
@@ -194,8 +192,7 @@ fn a_graph_of_a_library_is_an_addition_when_it_is_placed() {
 fn a_paste_and_a_duplicate_are_additions() {
     let mut w = workspace(&format!("{OWN}{INSTANCE}"));
     let project = w.snapshot().expect("project loads");
-    let names: BTreeSet<&str> = ["own", "p"].into();
-    let copying = project.copy(TOP, &names, &BTreeSet::new());
+    let copying = project.copy(TOP, &selection(["own", "p"], []));
     let text = copying.expect("blocks exist").copy.to_text();
     let copy = GraphCopy::parse(&text).expect("text is a copy");
     let paste = project.paste(TOP, &copy, Point { x: 50, y: 50 });

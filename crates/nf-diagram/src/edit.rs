@@ -28,7 +28,8 @@ use egui_flowgraph::geom::{
 };
 use nf_app::command::{Command, NewBlockKind, Setting};
 use nf_app::{
-    Copying, GraphCopy, Part, PeripheralEdit, Revisions, SlotChange, Snapshot, UnsetValue,
+    Copying, GraphCopy, Part, PeripheralEdit, Revisions, Selection, SlotChange, Snapshot,
+    UnsetValue,
 };
 use nf_core::Shown;
 use nf_core::model::{self, At, HierarchicalName, Name, Orientation, Side, Size, WireReference};
@@ -274,15 +275,13 @@ pub(crate) fn copy(picture: &Picture, items: &[ItemId]) -> Result<Copied, Refusa
 }
 
 /// [`Snapshot::copy`] or [`Snapshot::cut`].
-type CopyItems =
-    fn(&Snapshot, &str, &BTreeSet<&str>, &BTreeSet<usize>) -> Result<Copying, nf_app::Error>;
+type CopyItems = fn(&Snapshot, &str, &Selection<'_>) -> Result<Copying, nf_app::Error>;
 
 fn copied(copying: Copying, items: &[ItemId]) -> Copied {
-    let count = copying.copy.count();
     Copied {
         text: copying.copy.to_text(),
-        count,
-        ports: items.len() - count,
+        count: copying.copy.count(),
+        ports: items.iter().filter(|item| !is_copied(item)).count(),
         omitted: copying.omitted,
     }
 }
@@ -588,13 +587,16 @@ impl Writer<'_> {
 
     /// Copies the blocks and the notes among the items with `copy`.
     fn copy(&self, items: &[ItemId], copy: CopyItems) -> Result<Copying, Refusal> {
-        let blocks = items.iter().filter_map(block_name).collect();
         let notes = items.iter().filter_map(|item| match item {
             ItemId::Note(note) => Some(*note),
             ItemId::Inport(_) | ItemId::Block(_) | ItemId::Outport(_) => None,
         });
-        let (project, path) = (self.0.project(), self.0.path());
-        Ok(copy(project, path, &blocks, &notes.collect())?)
+        let selection = Selection {
+            blocks: items.iter().filter_map(block_name).collect(),
+            notes: notes.collect(),
+            ..Selection::default()
+        };
+        Ok(copy(self.0.project(), self.0.path(), &selection)?)
     }
 
     /// Adds the items of a copy around `near`, or at the nearest place where none of
@@ -627,8 +629,14 @@ impl Writer<'_> {
         let offset = Scene::new(self.0).free_offset(&rects, near, CLEARANCE, Some(GRID));
         let offset = whole(Point::new(offset.x, offset.y));
         let paste = project.paste(path, copy, offset)?;
+        // The picture has no labels and tags.
+        let count = items.len() + paste.labels.len() + paste.tags.len();
+        let shown = match count == items.len() {
+            true => shown(&items),
+            false => format!("{count} items"),
+        };
         let pasted = Pasted {
-            count: items.len(),
+            count,
             params: paste.params,
             open: paste.open,
             omitted: Vec::new(),
@@ -636,7 +644,7 @@ impl Writer<'_> {
             cut: paste.cut,
         };
         let edit = Edit {
-            label: format!("{verb} {}", shown(&items)),
+            label: format!("{verb} {shown}"),
             commands: paste.commands,
             revisions: paste.revisions,
             select: items,
