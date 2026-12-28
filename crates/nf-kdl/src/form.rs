@@ -65,6 +65,9 @@ pub enum Order {
     /// Ascending by the bytes of the string, or of the spelling of another
     /// value.
     Sorted,
+    /// Ascending by the number of the property with this key. Holds for nodes;
+    /// arguments keep the order of the file.
+    ByNumber(&'static str),
 }
 
 /// Place of a property in the canonical form.
@@ -185,13 +188,17 @@ impl<'a> Printer<'a> {
             ordered.sort_by_cached_key(|node| {
                 let place = form.node(&self.parents, node);
                 let mut arguments = node.args().map(|arg| sort_key(&arg.value));
-                // The first argument as it is printed.
-                let name = match (place.order, place.arguments) {
-                    (Order::File, _) => None,
-                    (Order::Sorted, Order::File) => arguments.next(),
-                    (Order::Sorted, Order::Sorted) => arguments.min(),
+                let (name, number) = match place.order {
+                    Order::File => (None, None),
+                    // The first argument as it is printed.
+                    Order::Sorted if place.arguments == Order::Sorted => (arguments.min(), None),
+                    Order::Sorted => (arguments.next(), None),
+                    Order::ByNumber(key) => {
+                        let value = node.prop(key);
+                        (None, value.and_then(|value| value.value.magnitude()))
+                    }
                 };
-                (place.row, name)
+                (place.row, name, number)
             });
         }
         ordered

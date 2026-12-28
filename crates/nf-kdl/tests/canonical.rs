@@ -319,6 +319,18 @@ fn numbers_are_sorted_by_their_canonical_spelling() {
     assert_eq!(canonical("value +6 2;value 0x10 1", &VARIABLES), expected);
 }
 
+/// Table whose nodes `t` are in the order of their property `at`.
+const TIMES: Table = Table(&[("t", 0, Order::ByNumber("at"), BARE)]);
+
+#[test]
+fn nodes_are_sorted_by_the_number_of_a_property() {
+    let text = "t 1 at=10;t 2 at=9.5;t 3 at=0x9;t 4 at=1e1;t 5 at=-1;t 6;t 7 at=-0.0;t 8 at=0";
+    let expected =
+        "t 6\nt 5 at=-1\nt 7 at=-0.0\nt 8 at=0\nt 3 at=9\nt 2 at=9.5\nt 1 at=10\nt 4 at=10.0\n";
+    assert_eq!(canonical(text, &TIMES), expected);
+    assert_eq!(canonical(expected, &TIMES), expected);
+}
+
 #[test]
 fn values_have_one_spelling() {
     for (value, expected) in [

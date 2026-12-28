@@ -20,6 +20,7 @@
 //! Two values are equal when their spelling is.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::fmt;
 
 use crate::number;
@@ -56,6 +57,11 @@ pub struct Integer(String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Float(String);
 
+/// Place of a number among others, whatever its spelling is. `Ord` compares the
+/// nearest binary64 values.
+#[derive(Debug, Clone, Copy)]
+pub struct Magnitude(f64);
+
 impl Value {
     /// Returns the content of a string; `None` for another value.
     pub fn as_text(&self) -> Option<Cow<'_, str>> {
@@ -73,6 +79,41 @@ impl Value {
             Self::Float(float) => Some(number::to_f32(&float.0)),
             Self::Text(_) | Self::Bool(_) => None,
         }
+    }
+
+    /// Returns the place of a number among others; `None` for another value.
+    pub fn magnitude(&self) -> Option<Magnitude> {
+        let text = match self {
+            Self::Integer(integer) => integer.canonical().0,
+            Self::Float(float) => float.canonical().0,
+            Self::Text(_) | Self::Bool(_) => return None,
+        };
+        // The standard library does not read every spelling that a long number
+        // keeps, such as hexadecimal digits.
+        let value = text.parse().ok();
+        let value = value.or_else(|| self.to_f32().map(f64::from))?;
+        // The sum has no negative zero.
+        Some(Magnitude(value + 0.0))
+    }
+}
+
+impl PartialEq for Magnitude {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Magnitude {}
+
+impl PartialOrd for Magnitude {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Magnitude {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.total_cmp(&other.0)
     }
 }
 
