@@ -26,12 +26,12 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use nf_core::Shown;
-use nf_core::catalog::{ArgumentKind, LinkType};
+use nf_core::catalog::{ArgumentKind, LinkType, VectorSize};
 use nf_core::model::{
     Block, BlockKind, Graph, GraphReference, Inport, Name, Point, Project, QuantityText, Source,
     WireReference,
 };
-use nf_kdl::Node;
+use nf_kdl::{Node, Value};
 
 use super::restore::{CutOrigin, History, Past, PastedCut, parse_graph, source_file};
 use crate::command::Command;
@@ -136,7 +136,7 @@ impl Wire {
 
     /// Reads a node. The error is a headline.
     fn read(node: &Node, content: &Graph) -> Result<Self, String> {
-        let known = ["from", "to", "type", "quantity"];
+        let known = ["from", "to", "type", "size", "quantity"];
         let mut keys = node.props().map(|(key, _)| key.value.to_string());
         if let Some(key) = keys.find(|key| !known.contains(&key.as_str())) {
             return Err(format!("Unknown property {} of wire", Shown(&key)));
@@ -169,12 +169,16 @@ impl Wire {
         let kind = text("type")?.map(|text| {
             LinkType::parse(&text).ok_or_else(|| format!("Unknown type {}", Shown(&text)))
         });
+        let kind = match (kind.transpose()?, node.prop("size")) {
+            (kind, None) => kind,
+            (kind, Some(size)) => Some(vector(kind, &size.value)?),
+        };
         let quantity = text("quantity")?.map(|text| match QuantityText::new(&text) {
             Some(_) => Ok(text),
             None => Err(format!("Invalid quantity {}", Shown(&text))),
         });
         let signature = Signature {
-            kind: kind.transpose()?,
+            kind,
             quantity: quantity.transpose()?,
         };
         Ok(Self {
@@ -183,6 +187,20 @@ impl Wire {
             signature,
         })
     }
+}
+
+/// Returns the type of a vector whose values have the type `kind`. The error is a
+/// headline.
+fn vector(kind: Option<LinkType>, size: &Value) -> Result<LinkType, String> {
+    let number = match size {
+        Value::Integer(number) => number.to_i64(),
+        _ => None,
+    };
+    let number = number.and_then(|number| u8::try_from(number).ok());
+    let known = number.and_then(VectorSize::new);
+    let known = known.ok_or_else(|| format!("Invalid size {size} of wire"))?;
+    let vector = kind.and_then(|kind| kind.with_size(known));
+    vector.ok_or_else(|| "Unexpected size of wire without type float".to_owned())
 }
 
 impl Cut {
@@ -230,7 +248,11 @@ impl Cut {
     pub(super) fn to_text(&self) -> String {
         let lines = self.wires.iter().map(|wire| {
             let Signature { kind, quantity } = &wire.signature;
-            let kind = kind.map(|kind| format!(" type={kind}")).unwrap_or_default();
+            let kind = kind.map(|kind| {
+                let size = kind.size().map(|size| format!(" size={size}"));
+                format!(" type={}{}", kind.as_str(), size.unwrap_or_default())
+            });
+            let kind = kind.unwrap_or_default();
             let quantity = quantity.as_ref();
             let quantity = quantity.map(|text| format!(" quantity=\"{text}\""));
             let quantity = quantity.unwrap_or_default();

@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_app::command::Command;
 use nf_app::{Basis, GraphCopy, GraphOwner, Origin, Snapshot, Workspace};
 use nf_core::model::{Block, Graph, Name, Named, Point, Source, WireReference};
-use support::common::{Random, arming, nested};
+use support::common::{Random, arming, filters, nested};
 use support::{Files, Memory, all, apply, flat, open, text, texts};
 
 const TOP: &str = "top.nfgraph";
@@ -567,4 +567,45 @@ block p graph=part { at 0 0; arg run=fast; input permit from="gate.out"; }
             assert_eq!(source(&workspace, block, input), expected, "{blocks:?}");
         }
     }
+}
+
+#[test]
+fn the_wire_of_a_vector_has_its_size() {
+    let nodes = [
+        filters::COEF,
+        filters::TIME,
+        &filters::notch("n", "fast", "nc.coef"),
+    ]
+    .concat();
+    let files = filters::project(&nodes, &[]);
+    let mut workspace = open(&files, flat::NAME);
+    let text = cut(&mut workspace, TOP, &["nc"]).expect("no outport");
+    let wire = "wire from=\"nc.coef\" to=\"n.coef\" type=float size=4 quantity=\"notch_coef\"\n";
+    assert!(text.contains(wire), "{text}");
+    for (from, to, reason) in [
+        ("size=4", "size=1", "Invalid size 1 of wire"),
+        ("size=4", "size=17", "Invalid size 17 of wire"),
+        ("size=4", "size=4.0", "Invalid size 4.0 of wire"),
+        (
+            "type=float size=4",
+            "type=bool size=4",
+            "Unexpected size of wire without type float",
+        ),
+        (
+            "type=float size=4",
+            "size=4",
+            "Unexpected size of wire without type float",
+        ),
+    ] {
+        let damaged = text.replacen(from, to, 1);
+        let error = GraphCopy::parse(&damaged).expect_err(reason).to_string();
+        assert_eq!(error, format!("[copy error]: Invalid copy, {reason}"));
+    }
+    assert_eq!(paste(&mut workspace, &text), [""; 0]);
+    assert_eq!(source(&workspace, "n", "coef"), "nc.coef left 0");
+    // The history has the wire, and the text another declaration.
+    let text = cut(&mut workspace, TOP, &["nc"]).expect("no outport");
+    let other = text.replacen("size=4", "size=3", 1);
+    let left = paste(&mut workspace, &other);
+    assert_eq!(left, ["nc.coef to n.coef (input changed since cut)"]);
 }

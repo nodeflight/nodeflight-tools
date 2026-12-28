@@ -80,6 +80,7 @@ the blocks that stay. The text has a node `wire` for each:
 nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a12" {
     wire from="gen.out" to="lp.in" quantity="x"
     wire from="gen.out" to="sine.in" type=float quantity="x"
+    wire from="nc.coef" to="n.coef" type=float size=4 quantity="notch_coef"
 }
 ```
 
@@ -87,7 +88,7 @@ nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a
 | - | - |
 | `from` | Output of a block of the text |
 | `to` | Input of a block that is not in the text |
-| `type`, `quantity` | Declaration of the input. `type` is `float`, `int`, `bool` or [`arming`](formats/descriptions.md#type-arming). An inport has no `type`, and `quantity` only when it declares one |
+| `type`, `size`, `quantity` | Declaration of the input. `type` is `float`, `int`, `bool` or [`arming`](formats/descriptions.md#type-arming). `size` is the one of a [vector](formats/descriptions.md#vectors), beside `type=float` only. An inport has no `type`, and `quantity` only when it declares one |
 
 - The nodes are a list of names for [the paste](#restored-wires), and no order to
   connect them. A program that writes a text cannot make a paste connect an input.
