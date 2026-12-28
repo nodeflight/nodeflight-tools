@@ -152,6 +152,46 @@ fn a_block_of_a_module_with_a_warning_is_refused() {
     assert_eq!(window.workspace().undo_steps().count(), 0);
 }
 
+/// A label of a permit follows the rules of its wires, which need no confirmation.
+#[test]
+fn a_label_of_a_permit_needs_no_confirmation() {
+    let server = Server::new(Window::new(&files()));
+    let graph = json(server.get_graph(Parameters::new(json!({}))));
+    let block = |name: &str, module: &str| json!({"op": "add_block", "in": GRAPH, "name": name, "module": module, "at": [0, 900], "arg": {"schedule": "fast"}});
+    let tag = json!({"front": {"at": [200, 900]}});
+    let edit = json!({
+        "label": "Name the permit",
+        "commands": [
+            block("gate", "arming_gate"),
+            block("state", "arming_to_bool"),
+            {"op": "add_label", "in": GRAPH, "name": "armed", "from": "gate.out", "at": [100, 900], "tag": tag},
+            {"op": "connect", "in": GRAPH, "block": "state", "input": "in", "from": "armed.front"},
+        ],
+        "revision": graph["revision"],
+    });
+    let answer = json(server.apply_commands(Parameters::new(edit)));
+    assert_eq!(answer["changed"], json!([GRAPH]), "{answer}");
+    let graph = json(server.get_graph(Parameters::new(json!({"fields": ["reader"]}))));
+    assert_eq!(graph["reader"], json!({"armed": {"front": ["state.in"]}}));
+    let block = json(server.get_block(Parameters::new(json!({"graph": GRAPH, "block": "gate"}))));
+    assert_eq!(block["reader"], json!({"out": ["state.in"]}));
+}
+
+/// Texts that a client reads before it asks for the format.
+#[test]
+fn the_texts_name_labels() {
+    use rmcp::ServerHandler;
+
+    let server = Server::new(Window::new(&files()));
+    let instructions = server.get_info().instructions.expect("server has some");
+    assert!(instructions.contains("`<label>.<tag>`"), "{instructions}");
+    for tool in ["get_graph", "get_block"] {
+        let tool = server.tools.get(tool).expect("tool exists");
+        let text = tool.description.as_ref().expect("tool has a text");
+        assert!(text.contains("label"), "{text}");
+    }
+}
+
 /// The identifier of a step of the user is not known to a client, and does not
 /// help one that has it.
 #[test]

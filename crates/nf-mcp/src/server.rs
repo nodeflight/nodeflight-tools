@@ -39,6 +39,8 @@ which compiles to netlists for a microcontroller.
 
 - Start with get_project and get_graph. get_catalog and get_module describe the modules that a \
 block can use. A place `at` is [x, y] in diagram units, x to the right and y down.
+- A wire starts at an output `<block>.<output>`, at an inport, or at a tag `<label>.<tag>`. A \
+label names an output or an inport, in place of long wires; the netlist is the same.
 - To edit, send commands to apply_commands. get_command_schema has the fields of each command. \
 preview_commands shows the effect without a change. Read the diagnostics of the answer after \
 an edit, and call check_build at the end.
@@ -106,7 +108,7 @@ impl<H: Host> Server<H> {
     }
 
     #[tool(
-        description = "Describes one block of a graph, with the description of its module or graph and the inputs that read each output.",
+        description = "Describes one block of a graph, with the description of its module or graph and the inputs that read each output, directly or by a label.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn get_block(&self, Parameters(arguments): Parameters<BlockArguments>) -> CallToolResult {

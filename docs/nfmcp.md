@@ -91,8 +91,8 @@ The tools that read:
 | Tool | Arguments | Answer |
 | - | - | - |
 | `get_project` | | [`project`](queries.md#project) |
-| `get_graph` | `graph`, by default the top graph; `fields`, a list of parts such as `block` | [`graph`](queries.md#graph); `in`, `doc` and `revision` are always there |
-| `get_block` | `graph`, `block` | [`block`](queries.md#block) |
+| `get_graph` | `graph`, by default the top graph; `fields`, a list of parts such as `block`, `label` or `reader` | [`graph`](queries.md#graph); `in`, `doc` and `revision` are always there |
+| `get_block` | `graph`, `block` | [`block`](queries.md#block), with the readers of its outputs, directly or by a label |
 | `get_params` | `below`, the name of an instance | [`params`](queries.md#params) |
 | `get_peripherals` | | [`peripherals`](queries.md#peripherals) |
 | `get_catalog` | | [`catalog`](queries.md#catalog) |
@@ -120,6 +120,10 @@ The tools that change the project:
   [revision](commands.md#revisions). It is required. In the answer, it has the
   given files with their new revisions, for the next edit. The client has not
   seen what the edit changes in other files, so it reads them first.
+- A [label](commands.md#labels) of a graph is another thing than the `label` of an edit.
+  `get_graph` lists the labels with their sources and tags in `label`, and what reads
+  them in `reader`. No label needs a [confirmation](commands.md#confirmation), also not
+  one of the type `arming`: only modules with a warning do.
 - The revision from `get_module` can be among them. A change of the module in the
   catalog then refuses the edit.
 - An edit without effect has neither `step` nor `label` nor `changed`.

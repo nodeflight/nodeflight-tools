@@ -189,6 +189,15 @@ fn a_client_works_with_labels() {
     let arguments = json!({"commands": batch, "revision": revision});
     let preview = client.ask("preview_commands", &arguments);
     assert_eq!(preview["file"][0]["path"], GRAPH);
+    let changes = preview["file"][0]["change"].as_array();
+    let changes = changes.expect("file has changes");
+    // The meaning is the same, so every line is one of the layout.
+    let is_layout = |line: &Value| line.as_str().is_some_and(|l| l.starts_with("layout "));
+    assert!(changes.iter().all(is_layout), "{preview}");
+    assert!(
+        changes.contains(&json!("layout label sine_gen: added gen.out")),
+        "{preview}"
+    );
     assert_eq!(preview["complete"], true);
     assert_eq!(project.tree(), before);
     let first = client.apply(&batch, &revision).expect("files may change");

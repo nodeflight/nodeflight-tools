@@ -394,7 +394,7 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "rename_block",
-        "Renames a block and every use of the name.",
+        "Renames a block and every use of the name. Blocks and labels share their names.",
         &[GRAPH, NAME, TO],
     ),
     command(
@@ -845,7 +845,7 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "create_subsystem",
-        "Moves blocks into a new graph of the project, with an instance in their place.",
+        "Moves blocks into a new graph of the project, with an instance in their place. A label goes to each side that reads it.",
         &[
             GRAPH,
             required("blocks", Kind::Names, "Blocks to move"),
