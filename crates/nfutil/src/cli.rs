@@ -53,6 +53,8 @@ pub enum Command {
     Fmt(FmtArgs),
     /// Creates a project from a netlist.
     Import(ImportArgs),
+    /// Accepts the present content of files in the `lock` nodes of a project.
+    Lock(LockArgs),
     /// Describes a project as JSON.
     Query(QueryArgs),
     /// Describes and converts records of samples, `.nfrec`.
@@ -251,6 +253,25 @@ pub struct FmtArgs {
     /// Writes nothing, and reports the files that are not in canonical form.
     #[arg(long)]
     pub check: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LockArgs {
+    /// Project to change.
+    #[arg(value_name = "PROJECT")]
+    pub project: PathBuf,
+    /// Project paths of files whose `lock` node gets the present digest.
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<String>,
+    /// Writes the present digest into every `lock` node.
+    #[arg(long, conflicts_with = "paths")]
+    pub all: bool,
+    /// Adds a `lock` node for the file at this project path.
+    #[arg(long = "add", value_name = "PATH")]
+    pub added: Vec<String>,
+    /// Prints the digests, and writes nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Args)]

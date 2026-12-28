@@ -23,7 +23,9 @@ use std::collections::BTreeSet;
 use std::io;
 use std::rc::Rc;
 
-use nf_app::{Dependency, GraphOwner, Origin, Recovery, Storage, StorageChanges, Workspace};
+use nf_app::{
+    Dependency, GraphOwner, Origin, Recovery, Relock, Storage, StorageChanges, Workspace,
+};
 use nf_core::catalog::Listing;
 use nf_core::catalog::symbol::ParamLinks;
 use nf_core::netlist::ReadError;
@@ -576,4 +578,20 @@ fn a_changed_symbol_file_is_a_change() {
     let seen = w.storage_changes();
     w.reload_from(&seen).expect("files are as seen");
     assert_eq!(shown(&w), Some(60.0));
+}
+
+/// The lock was made from a project file that is no longer the one of the storage.
+#[test]
+fn a_lock_does_not_overwrite_a_changed_project_file() {
+    let files = Shared::new();
+    let mut workspace = files.open();
+    comment(&files, NAME);
+    let changed = files.text(NAME);
+    let added = ["variables.nfvars".to_owned()];
+    let locks = workspace.lock(Relock::Files(&[]), &added);
+    assert_eq!(locks.map(|locks| locks.len()), Ok(1));
+    let error = workspace.save(Origin::User).map_err(|e| e.to_string());
+    let expected = "[save error]: Cannot save bench-lib.nfproj, changed in storage";
+    assert_eq!(error, Err(expected.to_owned()));
+    assert_eq!(files.text(NAME), changed);
 }

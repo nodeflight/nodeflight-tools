@@ -22,6 +22,8 @@ use nf_core::model::ProjectPath;
 
 use crate::additions::Additions;
 
+/// Code of the compiler for the same findings.
+pub(crate) const AI: &str = "ai error";
 pub(crate) const EDIT: &str = "edit error";
 pub(crate) const CONFIRMATION: &str = "confirmation error";
 pub(crate) const COPY: &str = "copy error";

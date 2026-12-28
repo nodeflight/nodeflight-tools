@@ -31,6 +31,7 @@
 mod block;
 mod function;
 mod interface;
+mod lock;
 mod names;
 mod source;
 mod stage;
@@ -58,6 +59,8 @@ use crate::policy::{Policy, hidden};
 use crate::revision::{Basis, Revisions};
 use crate::storage::Storage;
 pub(crate) use block::bare;
+pub(crate) use lock::lock;
+pub use lock::{LockChange, LockError, Locked, Relock};
 use source::{Content, Kind, Source};
 
 type Outcome<T = ()> = Result<T, Refusal>;

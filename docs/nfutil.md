@@ -1,7 +1,7 @@
 # nfutil
 
 Tools for netlists, `.nfnet`, and for the [project files](formats/README.md).
-The commands need no device. `edit`, `fmt`, `import`, `catalog import`,
+The commands need no device. `edit`, `fmt`, `import`, `catalog import`, `lock`,
 `record from-csv`, `record to-csv` and `render --out` write files.
 
 ```sh
@@ -13,6 +13,7 @@ nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<direc
 nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
 nfutil catalog import <source> <catalog directory>
 nfutil edit [--dry-run] <project file> <commands.json>
+nfutil lock [--dry-run] [--add <path>]... <project file> [<path>... | --all]
 nfutil query <project file> <subject>
 nfutil record info <record>
 nfutil record to-csv <record> [<table.csv>]
@@ -579,6 +580,54 @@ system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz fr
   `[save error]: Cannot save <path>, changed in storage`, with the exit code 2.
   Each file is replaced as a whole; several files are replaced one after another.
 
+## lock
+
+Writes the SHA-256 of the present content of files into the `lock` nodes of the
+[`ai` node](formats/nfproj.md#ai-access), after the user has looked at a change. AI
+clients have no such command: a lock stands for a content that the user accepts.
+
+```console
+$ nfutil lock bench-lib.nfproj bench.nfhw --add variables.nfvars
+bench.nfhw: 85285c275bff -> b25bf4a47dac
+variables.nfvars: added 70aff2be1ed1
+...
+```
+
+| Argument | Effect |
+| - | - |
+| `<path>` | Updates the `lock` of this file |
+| `--all` | Updates every `lock`. Not with `<path>` |
+| `--add <path>` | Adds a `lock` for this file. Repeated for further files, also with `<path>` or `--all` |
+| `--dry-run` | Prints the same and writes nothing |
+
+- One of `<path>`, `--all` and `--add` is required, so that no lock accepts a change
+  that nobody has looked at.
+- A path has the spelling of the project file, relative to its directory. It names any
+  [input file](formats/nfman.md#input-files) except the project file, those of libraries
+  and of the catalog included.
+- Stdout has a line per file, sorted by path, with the first 12 digits of the old and the
+  new digest, or `unchanged` and the digest. `--all` prints none for a project without a
+  `lock`.
+- All locks are written or, after an error, none. The rest of the project file stays as
+  it is, comments and layout included.
+- The diagnostics of the project afterwards are on stderr, as `check` prints them. A
+  `lock` that differs from its file still, since it was not named, is among them and
+  gives the exit code 1. The project file is written.
+- When the project file has changed since the command read it, it stays:
+  `[save error]: Cannot save <path>, changed in storage`, with the exit code 2.
+
+These errors have the exit code 1:
+
+| Error | Condition |
+| - | - |
+| ``[ai error]: Missing lock of <path>, add with `--add` `` | `<path>` has no `lock` |
+| `[ai error]: Duplicate lock of <path>` | `--add` of a file that has a `lock`, or twice of one file |
+| `[ai error]: Missing ai node in <path>` | `--add` in a project without `ai` node, which gives AI clients no access |
+| `[ai error]: Unknown path <path>` | The path is no input file, also for a present `lock` |
+| `[ai error]: Invalid lock of <path>, level edit` | The level of the file is `edit`; a locked file needs `read` or `off` |
+| `[ai error]: Invalid lock of <path>, project file` | The project file cannot contain its own digest |
+| `[project error]: Cannot edit project with errors, <headline> in <path>` | A file cannot be read, or a reference between files is wrong |
+
 ## query
 
 Describes a project as JSON for scripts. [Queries](queries.md) defines the
@@ -799,8 +848,8 @@ nodes, nothing is written.
 | Exit code | Meaning |
 | - | - |
 | 0 | No error; for `check`, also no warning other than a [`[symbol warning]`](formats/nfsym.md#symbols-of-a-catalog); for `fmt --check`, every file is in canonical form |
-| 1 | The input has errors or cannot be read, also when `render` writes a drawing, `edit` the files or `query` an answer; a batch of `edit` that is refused; for `check`, also other warnings; for `fmt --check`, also a file in another form |
-| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, a name that the project of `query` does not have, an output directory or file with other content, a directory that `fmt` cannot search, output or a file that cannot be written, or a file that changed while `edit` ran |
+| 1 | The input has errors or cannot be read, also when `render` writes a drawing, `edit` the files or `query` an answer; a batch of `edit` or a file of `lock` that is refused; for `check`, also other warnings; for `fmt --check`, also a file in another form |
+| 2 | Usage error, a directory of `--map`, a path of `--catalog` or a source of `catalog import` that cannot be read, a graph that the project of `render` does not have, a name that the project of `query` does not have, an output directory or file with other content, a directory that `fmt` cannot search, output or a file that cannot be written, or a file that changed while `edit` or `lock` ran |
 
 A usage error prints `[usage error]: <headline>` on stderr, followed by the
 usage of the command where it is known.

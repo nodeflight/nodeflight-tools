@@ -82,6 +82,7 @@ Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
 - `lock` records the content of a file that the user accepted. `nfbuild`
   fails when the SHA-256 of the file differs. Every byte counts, also of a
   comment or a line end, so a checkout that converts line ends breaks the lock.
+  [`nfutil lock`](../nfutil.md#lock) adds locks and writes the digests.
 - The level of a locked file is `off` or `read`, whether it comes from a `level`
   of the file, from one of a directory, or from `default`.
 - The `.nfproj` file has a level but no lock, since it cannot contain its own

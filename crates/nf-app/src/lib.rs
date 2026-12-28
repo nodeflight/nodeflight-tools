@@ -106,6 +106,9 @@
 //! changes, so the rule covers files that a command does not name. The levels
 //! are those of the project before the batch. The `ai` node does not change in
 //! an AI batch. [`Workspace::view`] gives the reads.
+//!
+//! [`Workspace::lock`] writes the digests of accepted contents. It is no
+//! [`Command`](command::Command) and takes no [`Origin`], since only the user accepts.
 
 mod additions;
 mod change;
@@ -135,6 +138,7 @@ pub use copy::{
     Copying, GraphCopy, KeptValue, LeftReason, LeftWire, LostStage, Paste, PastedCut, PastedParam,
     RestoredCut, UnsetReason, UnsetValue,
 };
+pub use edit::{LockChange, LockError, Locked, Relock};
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
 pub use flagged::FlaggedBlock;

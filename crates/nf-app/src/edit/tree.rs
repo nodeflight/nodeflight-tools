@@ -54,6 +54,7 @@ pub const PROJECT: &[&str] = &[
     "output",
     "ai",
 ];
+pub const AI: &[&str] = &["level", "lock"];
 pub const HARDWARE: &[&str] = &["nodeflight-hw", "doc", "peripheral"];
 pub const VARIABLES: &[&str] = &["nodeflight-vars", "value"];
 

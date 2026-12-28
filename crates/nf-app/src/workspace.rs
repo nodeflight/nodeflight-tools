@@ -29,7 +29,7 @@ use nf_core::netlist::{Files, ReadError};
 use crate::additions::{Addition, Additions, Confirmation, additions};
 use crate::change::{Change, Direction};
 use crate::command::Command;
-use crate::edit::{self, own_files};
+use crate::edit::{self, LockError, Locked, Relock, own_files};
 use crate::error::{BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
 use crate::external::{Content, Dependency, Reads, Recorder, StorageChanges, known_names};
 use crate::policy::{Origin, Policy, hidden};
@@ -499,6 +499,32 @@ impl<S: Storage> Workspace<S> {
             self.push(label, origin, Cause::of(commands, result.stages), change);
         }
         Ok(applied)
+    }
+
+    /// Writes the digests of the present contents into locks of the project file, and
+    /// adds locks of the files `added`, all or none, as one step of the user. Returns
+    /// these locks, sorted by path. Locks that stay as they are add no step.
+    pub fn lock(
+        &mut self,
+        present: Relock<'_>,
+        added: &[String],
+    ) -> Result<Vec<Locked>, LockError> {
+        let project = match &self.state {
+            State::Loaded(project) => project,
+            State::Invalid(errors) => {
+                return Err(invalid_project(errors, &Policy::Unrestricted).into());
+            }
+        };
+        let result = edit::lock(project, present, added)?;
+        let texts = BTreeMap::from([(result.project, Some(result.text))]);
+        let change = self.change_to(&texts);
+        if !change.is_empty() {
+            self.set_present(texts);
+            self.refresh(true);
+            let cause = Cause::of(&[], BTreeMap::new());
+            self.push("Lock", Origin::User, cause, change);
+        }
+        Ok(result.locks)
     }
 
     /// Takes back the last step. An AI client can take back its own steps

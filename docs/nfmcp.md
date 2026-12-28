@@ -52,7 +52,8 @@ Two settings limit a client, and the lower one applies:
 - The [`ai` node](formats/nfproj.md#ai-access) of the project file, a level for
   each file: `off`, `read` or `edit`. Without the node, a client has no access.
 
-No tool changes the consent, the `ai` node or a lock. A change of the `ai` node on
+No tool changes the consent, the `ai` node or a lock;
+[`nfutil lock`](nfutil.md#lock) is a command for the user. A change of the `ai` node on
 the disk applies from the next call on. No tool takes a command of a shell, a path
 outside of the inputs of the project, or a file to write other than through an
 edit command.
