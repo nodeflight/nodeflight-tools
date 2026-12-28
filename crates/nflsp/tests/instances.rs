@@ -251,6 +251,32 @@ fn hierarchical_names_and_ports_lead_to_their_graphs() {
     }
 }
 
+/// A name in `show` stands for a param before an inport.
+#[test]
+fn shown_names_lead_to_the_interface_and_follow_a_rename() {
+    let mut memory = nested();
+    let block = "block second graph=offset { at 0 0; arg loop=run; ";
+    let shown = |names: &str| format!("{block}show {names}; ");
+    edit(&mut memory, MIDDLE, block, &shown("raw shift"));
+    let first = "block view module=show { at 0 0; arg s=fast; ";
+    edit(&mut memory, TOP, first, &format!("{first}show in label; "));
+    for (path, pattern, expected) in [
+        (MIDDLE, "show r|aw", "/w/offset.nfgraph:4:8 raw"),
+        (MIDDLE, "show raw sh|ift", "/w/offset.nfgraph:3:7 shift"),
+        (
+            TOP,
+            "show in la|bel",
+            "/w/catalog/modules/m.nfmod:43:9 label",
+        ),
+    ] {
+        assert_eq!(defined(&memory, path, pattern), [expected], "{pattern}");
+    }
+    let at = cursor(&memory, OFFSET, "param sh|ift");
+    let renamed = renamed(&memory, OFFSET, at, "moved_by").expect("name can change");
+    assert!(text(&renamed, MIDDLE).contains(&shown("raw moved_by")));
+    assert!(findings(&snapshot(&renamed)).is_empty());
+}
+
 /// Every name that the project defines can change, wherever it is used, and
 /// changes nothing else.
 #[test]
@@ -566,6 +592,8 @@ fn suggestions_follow_instances() {
         ("param |; input raw", &["shift"]),
         ("param shift from=bias; param |; input raw", &[]),
         ("param shift from=|; input raw", &["bias"]),
+        ("show |; input raw", &["raw", "shift"]),
+        ("show shift |; input raw", &["raw"]),
         ("input |; input raw", &["raw"]),
         ("output |; input raw", &["moved"]),
     ] {

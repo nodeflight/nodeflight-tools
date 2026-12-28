@@ -37,7 +37,9 @@ use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
     self, ArgumentValue, Binding, BlockKind, Input, ParamKind, ScheduleRole, Source, WireReference,
 };
-use crate::reader::{ARGUMENT, GRAPH, MODULE_WARNING, RANGE, REFERENCE, SYMBOL_INFO, TYPE, show};
+use crate::reader::{
+    ARGUMENT, GRAPH, MODULE_WARNING, RANGE, REFERENCE, SHOW_INFO, SYMBOL_INFO, TYPE, show,
+};
 use crate::schema::field::Field;
 
 /// Graph whose names are resolved within the graph.
@@ -174,10 +176,27 @@ pub(super) fn resolve<'p>(
                     let info = source.diagnostic(size.span, Severity::Info, SYMBOL_INFO, headline);
                     diagnostics.push(info);
                 }
+                if let Some(module) = module {
+                    unused_shown(
+                        source,
+                        item,
+                        |name| module.showable().any(|a| a.name == name),
+                        diagnostics,
+                    );
+                }
                 module.map_or(Target::Unknown, Target::Module)
             }
             BlockKind::Graph { bindings, .. } => {
                 let graph = graphs.target(*id, &item.name.value);
+                if let Some(graph) = graph {
+                    let graph = graphs.source(graph).content();
+                    unused_shown(
+                        source,
+                        item,
+                        |name| graph.showable().any(|own| own == name),
+                        diagnostics,
+                    );
+                }
                 graph.map_or(Target::Unknown, |graph| Target::Graph {
                     graph,
                     content: graphs.source(graph).content(),
@@ -860,6 +879,20 @@ impl<'p> Resolver<'_, 'p> {
         };
         Ok(Some(value))
     }
+}
+
+/// Reports the names in the `show` of a block that `is_showable` does not know.
+fn unused_shown(
+    source: GraphSource<'_>,
+    block: &model::Block,
+    is_showable: impl Fn(&str) -> bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let unused = block.shown.iter().filter(|name| !is_showable(&name.value));
+    diagnostics.extend(unused.map(|name| {
+        let headline = format!("Unused {} in show of {}", name.value, block.name.value);
+        source.diagnostic(name.span, Severity::Info, SHOW_INFO, headline)
+    }));
 }
 
 /// A block does not have the output that a wire names.

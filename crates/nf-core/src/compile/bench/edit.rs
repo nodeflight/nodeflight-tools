@@ -159,6 +159,7 @@ pub(super) fn block(
         },
         kind: BlockKind::Module(name_at(module)),
         arguments: Items::new(arguments.collect()).expect(unique),
+        shown: Vec::new(),
         inputs: Items::new(input.into_iter().collect()).expect(unique),
         moved_outputs: Items::default(),
         position: Point { x: 0, y: 0 },

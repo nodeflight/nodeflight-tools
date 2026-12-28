@@ -195,6 +195,13 @@ impl Module {
         arguments.filter(|argument| matches!(argument.kind, ArgumentKind::Link { .. }))
     }
 
+    /// Returns the arguments whose values a block can show, in the order of the
+    /// description. A schedule has its own mark in the drawing.
+    pub fn showable(&self) -> impl Iterator<Item = &Argument> {
+        let arguments = self.arguments.iter();
+        arguments.filter(|argument| !matches!(argument.kind, ArgumentKind::Schedule { .. }))
+    }
+
     /// Returns the headline of the finding about a block of the module, whose name is
     /// `-` in a netlist when it has none; `None` for a module without a warning.
     pub(crate) fn finding(&self, block: &str) -> Option<String> {

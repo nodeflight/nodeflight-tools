@@ -23,6 +23,7 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `size` | `block` | int, int | 0..1 | | Width and height, each at least 1 |
 | `doc` | `block` | text | 0..1 | | Description |
 | `arg` | `block` | none | 0..1 | | Arguments other than wires |
+| `show` | `block` | name... | 0..1 | file | Arguments or params whose values the block shows |
 | `param` | `block` | name | 0..n | file | Binding of a param of the instantiated graph |
 | `input` | `block` | name | 0..n | file | Source of one input |
 | `via` | `input` | int, int | 0..n | file | One bend of the wire, x and y |
@@ -181,6 +182,8 @@ wires, and types of ports.
 - A block of a module with a [symbol](nfsym.md#in-a-diagram) has the size of the
   symbol. A `size` in the file has no meaning then, which `[symbol info]` reports, and
   the next edit of the block removes it.
+- `show` lists what the block [shows](#shown-values) with its value. It takes at least
+  one name; a block that shows nothing has no `show` node.
 - `<name>` of `output` is an output of the module, or an outport of the
   instantiated graph. The canonical form leaves out an `output` node on the
   default side, unless a comment belongs to it. Such a node has no meaning,
@@ -189,6 +192,39 @@ wires, and types of ports.
   with `from`. The router connects them with horizontal and vertical
   segments. A wire without `via` is routed automatically.
 - Layout and `note` nodes do not change the netlist.
+
+### Shown values
+
+| Block | Names of `show` |
+| - | - |
+| Module | Every argument except those of `kind=scheduler`, which the drawing marks by a stripe or a dot |
+| Instance | Every inport and every param. A name of both stands for the param |
+
+The block has one line per name, `<name> = <value> <unit>`, below its name and its
+module or graph. A block with a symbol has the lines below its name.
+
+| Shown | Line |
+| - | - |
+| Argument in the file | `<argument> = <value> <unit>` |
+| Argument left out | As above with the default, in a weaker color; `none` without a default |
+| Input that reads a param | `<input> = <param> = <value> <unit>` |
+| Input with a wire, or without a source | No line |
+| Param of an instance with a binding | `<param> = <outer> = <value> <unit>` |
+| Param of an instance without a binding | `<param> = <value> <unit>` with the value of the `.nfvars` files; without one the default, in a weaker color |
+
+- An input that reads a param and a binding have the line `<input> = <param>` without
+  `show` as well.
+- The value of a param depends on the instance that holds the block. A graph that is
+  drawn by itself shows the value that all its instances have, `several values` when
+  they differ, and the default when the project has no instance of it.
+- The unit is the symbol that `units.nfunits` gives the quantity; a string, a bool and a
+  peripheral have none.
+- The lines are in the order of the module description; for an instance, inports come
+  before params, both in the order of the graph. The order in the file has no meaning.
+  An edit of the list writes the names in this order, and after them those that the
+  module or graph does not have.
+- A name stays when the input gets a wire, and counts again when the wire is gone.
+- Lines without space in the block stand beside it. They do not change its size.
 
 ## Compiled lines
 
@@ -321,7 +357,9 @@ nothing. A block that no such block reaches is furthest.
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |
 | `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
+| `[name error]: Duplicate show <name>` | E | `show` has a name twice; at the later one |
 | `[symbol info]: Unused size of <block>, fixed by symbol of <module>` | I | The block has a [symbol](nfsym.md#in-a-diagram); at the `size` node. Once per block of a graph file, as the module warning |
+| `[show info]: Unused <name> in show of <block>` | I | The module or graph has no such argument, param or inport, or it is a schedule; at the name. Once per block of a graph file, as the module warning. None for an unknown module or graph |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
 | `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
 

@@ -306,6 +306,10 @@ impl Display for LayoutChange<'_> {
         match self {
             Self::Position { item, change } => write!(f, "{item} at: {change}"),
             Self::Size { block, edit } => write!(f, "block {block} size: {edit}"),
+            Self::Shown { block, edit } => {
+                let edit = edit.clone().map(|names| List(names).to_string());
+                write!(f, "block {block} show: {edit}")
+            }
             Self::Orientation { block, change } => write!(f, "block {block} orient: {change}"),
             Self::InputSide {
                 block,

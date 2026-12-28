@@ -22,8 +22,8 @@ use nf_kdl::Node;
 
 use super::items::named;
 use super::{
-    ArgumentValue, At, GraphReference, Items, Key, Name, Orientation, Place, QuantityText, Real,
-    Side, WireReference,
+    ArgumentValue, At, GraphReference, Items, Key, Name, Named, Orientation, Place, QuantityText,
+    Real, Side, WireReference,
 };
 use crate::catalog::{Bounds, ValueType};
 use crate::schema::field::{Field, Keyword};
@@ -128,6 +128,9 @@ pub struct Block {
     pub kind: BlockKind,
     /// Arguments other than wires, in the order of the file.
     pub arguments: Items<Argument>,
+    /// Names whose values the block shows in the drawing, in the order of the
+    /// file. Part of the layout.
+    pub shown: Vec<At<Name>>,
     /// Inputs in the order of the file.
     pub inputs: Items<Input>,
     /// Outputs on another side than [`Side::OUTPUT`], in the order of the
@@ -380,6 +383,17 @@ impl Point {
     }
 }
 
+impl Graph {
+    /// Returns the names whose values an instance of the graph can show: the
+    /// inports, which can read a param, then the params. A name of both stands
+    /// for the param.
+    pub fn showable(&self) -> impl Iterator<Item = &str> {
+        let inports = self.inports.iter().map(Named::name);
+        let inports = inports.filter(|name| self.params.get(name).is_none());
+        inports.chain(self.params.iter().map(Named::name))
+    }
+}
+
 impl Model for Graph {
     const SCHEMA: &'static Schema = &tables::GRAPH;
 
@@ -529,6 +543,10 @@ impl Block {
             name: node.argument(0)?,
             kind,
             arguments: Items::new(arguments)?,
+            shown: match node.child("show") {
+                Some(node) => node.arguments()?,
+                None => Vec::new(),
+            },
             inputs: Items::new(node.read_all("input", Input::read)?)?,
             moved_outputs: Items::new(outputs.into_iter().flatten().collect())?,
             position: Point::of(node)?,
@@ -566,10 +584,15 @@ impl Block {
                 node.with(argument.name.as_str(), &argument.value.value)
             })
         });
+        let shown = (!self.shown.is_empty()).then(|| {
+            let names = self.shown.iter();
+            names.fold(Node::build("show"), |node, name| node.argument(&name.value))
+        });
         node.containing([at])
             .containing(size)
             .with_doc(&self.doc)
             .containing(arguments)
+            .containing(shown)
             .containing(self.inputs.iter().map(Input::write))
             .containing(self.moved_outputs.iter().map(|output| {
                 Node::build("output")

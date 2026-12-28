@@ -45,6 +45,7 @@ pub fn bare(name: &Name, kind: &NewBlockKind) -> Block {
             },
         },
         arguments: nf_core::model::Items::default(),
+        shown: Vec::new(),
         inputs: nf_core::model::Items::default(),
         moved_outputs: nf_core::model::Items::default(),
         position: Point { x: 0, y: 0 },

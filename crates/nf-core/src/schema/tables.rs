@@ -193,6 +193,7 @@ pub(crate) static GRAPH: Schema = Schema {
                 node("size", &[SIZE, SIZE]),
                 DOC,
                 node("arg", &[]).open(&[], Type::ArgumentValue, &[]),
+                NodeRule::list("show", Type::Name),
                 node("param", &[Type::Name])
                     .repeated()
                     .unique()

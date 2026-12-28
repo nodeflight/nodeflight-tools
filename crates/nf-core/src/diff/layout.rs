@@ -19,7 +19,7 @@
 //! The comparison of the meaning reads none of the values that this module
 //! compares. A new property or node of the layout belongs here alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::Versions;
 use super::rename::Renames;
@@ -36,6 +36,11 @@ pub enum LayoutChange<'a> {
     Size {
         block: &'a str,
         edit: Edit<Size>,
+    },
+    /// Names whose values the block shows, in the order of the file.
+    Shown {
+        block: &'a str,
+        edit: Edit<Vec<&'a str>>,
     },
     Orientation {
         block: &'a str,
@@ -111,6 +116,17 @@ fn block<'a>(name: &'a str, old: &'a Block, new: &'a Block, changes: &mut Vec<La
     }));
     let size = Edit::of(old.size.map(|s| s.value), new.size.map(|s| s.value));
     changes.extend(size.map(|edit| LayoutChange::Size { block: name, edit }));
+    let names = |block: &'a Block| -> Option<Vec<&'a str>> {
+        let names = block.shown.iter().map(|name| name.value.as_str());
+        (!block.shown.is_empty()).then(|| names.collect())
+    };
+    // The drawing has the order of the description, whatever the one of the file.
+    let is_same = |old: &Vec<&str>, new: &Vec<&str>| {
+        let [old, new] = [old, new].map(|names| names.iter().collect::<BTreeSet<_>>());
+        old == new
+    };
+    let shown = Edit::between(names(old), names(new), is_same);
+    changes.extend(shown.map(|edit| LayoutChange::Shown { block: name, edit }));
     let orientation = Pair::of(old.orientation, new.orientation);
     changes.extend(orientation.map(|change| LayoutChange::Orientation {
         block: name,

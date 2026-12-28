@@ -550,6 +550,21 @@ fn graphs_have_structural_errors() {
                 &["6:11: [schema error]: Invalid wire reference m."],
             ),
             (
+                "size 1 1",
+                "show",
+                &["9:5: [schema error]: Expected 1 or more arguments, found 0"],
+            ),
+            (
+                "size 1 1",
+                "show \"a b\"",
+                &["9:10: [schema error]: Invalid name a b"],
+            ),
+            (
+                "size 1 1",
+                "show a; show b",
+                &["9:13: [schema error]: Duplicate node show"],
+            ),
+            (
                 "schedule s",
                 "schedule s\nschedule s",
                 &["3:1: [name error]: Duplicate schedule s"],
@@ -593,6 +608,14 @@ fn graphs_have_rules_of_their_own() {
                 "k from=f",
                 "k from=k",
                 &["18:13: [reference error]: Unknown parameter k"],
+            ),
+            (
+                "    size 1 1\n",
+                "    show a k b a a\n",
+                &[
+                    "9:16: [name error]: Duplicate show a",
+                    "9:18: [name error]: Duplicate show a",
+                ],
             ),
             (
                 "loop=s",

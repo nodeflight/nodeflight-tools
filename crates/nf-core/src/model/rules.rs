@@ -226,6 +226,12 @@ pub(super) fn graph(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
         }
     }
 
+    for block in &graph.blocks {
+        let shown = block.shown.iter();
+        for (span, name) in duplicates(shown.map(|name| (name.span, name.value.as_str()))) {
+            errors.push(file.error(span, NAME, format!("Duplicate show {name}")));
+        }
+    }
     let mut unknown = |span, kind: &str, name: &dyn std::fmt::Display| {
         errors.push(file.error(span, REFERENCE, format!("Unknown {kind} {name}")));
     };

@@ -572,6 +572,7 @@ impl Names<'_> {
                         self.argument(key, value, own);
                     }
                 }
+                "show" => self.shown(child, own),
                 "param" => {
                     if let Some(graph) = graph {
                         self.first(child, Role::Reference, |name| {
@@ -616,6 +617,47 @@ impl Names<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Adds the names that a block shows: arguments of its module, or params and
+    /// inports of its graph. A name of both stands for the param.
+    fn shown(&mut self, node: &Node, own: Option<&BlockType>) {
+        match own {
+            Some(BlockType::Module(module)) => {
+                for value in node.args() {
+                    self.text(value, Role::Reference, |name| Symbol::Argument {
+                        module: module.clone(),
+                        name,
+                    });
+                }
+            }
+            Some(BlockType::Graph {
+                path: Some(graph), ..
+            }) => {
+                let Ok(document) = self.instances.snapshot.document(graph) else {
+                    return;
+                };
+                let has = |kind: &str, name: &str| {
+                    let mut nodes = document.nodes().iter();
+                    nodes.any(|node| {
+                        node.name().value.as_str() == kind
+                            && first_text(node).as_deref() == Some(name)
+                    })
+                };
+                for value in node.args() {
+                    self.text(value, Role::Reference, |name| {
+                        let is_inport = !has("param", &name) && has("inport", &name);
+                        let kind = if is_inport {
+                            LocalKind::Inport
+                        } else {
+                            LocalKind::Param
+                        };
+                        local(graph, kind, &name)
+                    });
+                }
+            }
+            Some(BlockType::Graph { path: None, .. }) | None => {}
         }
     }
 

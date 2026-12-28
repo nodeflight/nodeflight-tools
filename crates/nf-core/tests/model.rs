@@ -197,9 +197,10 @@ block b module=m { input \"in\" from=a; // wire
   arg s=\"a b\" name=\"plant\" dash=\"a-b\" n=+1e1 on=#true
   // position
   at 0x10 -0 orient=right
+  show n s // values
 }
 block \"a\" graph=g { // open
-  param q from=p; input i { via 1 2; via 0 0 } from=\"b.out\"
+  show i \"q\" unknown; param q from=p; input i { via 1 2; via 0 0 } from=\"b.out\"
   size 10 20; at 1 2 orient=\"left\"; doc d }";
     // Properties come before the child block in KDL.
     let disturbed = disturbed.replace(
@@ -235,6 +236,7 @@ block a graph=\"g\" { // open
     at 1 2 orient=left
     size 10 20
     doc \"d\"
+    show i q unknown
     param q from=p
     input i from=\"b.out\" {
         via 1 2
@@ -245,6 +247,7 @@ block b module=m {
     // position
     at 16 0
     arg s=\"a b\" name=plant dash=\"a-b\" n=10.0 on=#true
+    show n s // values
     input in from=\"a\" // wire
 }
 

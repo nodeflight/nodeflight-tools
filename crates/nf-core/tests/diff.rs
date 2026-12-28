@@ -295,6 +295,30 @@ fn layout_is_apart_from_the_meaning() {
     assert_layout(old, old, &[]);
 }
 
+/// The order of the names has no meaning, since the drawing has its own.
+#[test]
+fn shown_names_are_layout() {
+    let block = |name: &str, show: &str| format!("block {name} module=m {{ at 0 0; {show} }}\n");
+    let graph = |shows: [&str; 4]| {
+        let names = ["a", "b", "c", "d"].into_iter();
+        names
+            .zip(shows)
+            .map(|(name, show)| block(name, show))
+            .collect::<String>()
+    };
+    let old = graph(["", "show x y;", "show x y;", "show x y;"]);
+    let new = graph(["show y x;", "", "show z x;", "show y x;"]);
+    assert_layout(
+        &old,
+        &new,
+        &[
+            "block a show: added y, x",
+            "block b show: removed x, y",
+            "block c show: x, y -> z, x",
+        ],
+    );
+}
+
 #[test]
 fn sides_are_layout() {
     let old = [

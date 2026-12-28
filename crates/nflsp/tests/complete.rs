@@ -73,19 +73,24 @@ fn a_graph_suggests_names_of_every_kind() {
         ),
         (
             "block a module=gain {\n  |",
-            &["at", "size", "doc", "arg", "input", "output"],
+            &["at", "size", "doc", "arg", "show", "input", "output"],
         ),
         // Only an instance of a graph binds params.
         (
             "block a graph=other {\n  |",
-            &["at", "size", "doc", "arg", "param", "input", "output"],
+            &[
+                "at", "size", "doc", "arg", "show", "param", "input", "output",
+            ],
         ),
         (
             "block a module=gain { at 0 0; |",
-            &["size", "doc", "arg", "input", "output"],
+            &["size", "doc", "arg", "show", "input", "output"],
         ),
         ("block a module=gain { arg |", &["s"]),
         ("block a module=gain { arg s=|", &["fast"]),
+        // A schedule has a mark of its own in the drawing.
+        ("block a module=gain { show |", &["in", "k"]),
+        ("block a module=gain { show k |", &["in"]),
         ("block a module=gain { input |", &["in", "k"]),
         (
             "block a module=gain { input in from=\"time.t\"; input |",

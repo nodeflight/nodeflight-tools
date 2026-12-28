@@ -319,6 +319,7 @@ fn block(item: &super::read::Block<'_>, name: &Name, names: &ItemNames) -> Block
         name: name.clone().into(),
         kind: BlockKind::Module(declared(&item.module.name).into()),
         arguments: unique(arguments),
+        shown: Vec::new(),
         inputs: unique(inputs),
         moved_outputs: Items::default(),
         position: Point { x: 0, y: 0 },

@@ -294,6 +294,27 @@ impl Context<'_> {
                     }
                 }
             }
+            (Format::Graph, ["block"], "show") => {
+                let units = self.known().and_then(|catalog| catalog.units());
+                let taken = |name: &str| node.arguments.iter().any(|own| own == name);
+                for argument in self.module().into_iter().flat_map(Module::showable) {
+                    if !taken(&argument.name) {
+                        let detail = describe::argument_kind(&argument.kind, units);
+                        let kind = CompletionKind::Property;
+                        found.add_with(Form::Bare, kind, &argument.name, &detail, &argument.doc);
+                    }
+                }
+                let params = self.inner_names(Item::Param);
+                let inports = self.inner_names(Item::Inport).into_iter();
+                let inports = inports.filter(|name| !params.contains(name));
+                let inports = inports.map(|name| (name, Item::Inport));
+                let params = params.iter().map(|name| (name.clone(), Item::Param));
+                for (name, item) in inports.chain(params) {
+                    if !taken(&name) {
+                        found.add(Form::Bare, CompletionKind::Name, &name, item.node());
+                    }
+                }
+            }
             (Format::Graph, ["block"], "output") if index == 0 => {
                 let units = self.known().and_then(|catalog| catalog.units());
                 let taken = |name: &str| self.has_sibling("output", name);
