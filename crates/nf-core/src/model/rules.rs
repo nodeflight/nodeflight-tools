@@ -24,7 +24,7 @@ use nf_kdl::Shown;
 use super::simulation::{Pauses, is_finite_swing, whole_microseconds};
 use super::{
     Access, ArgumentValue, At, BlockKind, BoolLimit, BoolWaveform, Digest, File, FloatLimit,
-    FloatWaveform, Graph, Level, Library, Limit, Lock, Name, NumericParam, Param, ParamKind,
+    FloatWaveform, Graph, Level, Library, Limit, Lock, Name, Named, NumericParam, Param, ParamKind,
     Project, ProjectPath, Real, RecordedChannel, Scenario, ScenarioSchedule, Source, SourceFile,
     Waveform, WireReference,
 };
@@ -32,7 +32,7 @@ use crate::catalog::{Bounds, Number};
 use crate::diagnostic::Diagnostic;
 use crate::format::{self, FileKind, Format};
 use crate::netlist::{MAX_QUEUED_FILES, MAX_STAGE_NAME_BYTES};
-use crate::reader::{AI, LIBRARY, NAME, PATH, RANGE, REFERENCE, STAGE};
+use crate::reader::{AI, GRAPH, LIBRARY, NAME, PATH, RANGE, REFERENCE, STAGE};
 
 /// Stages of a netlist: the `inc` queue also takes the defaults of the board
 /// and the values of the params.
@@ -233,13 +233,12 @@ pub(super) fn graph(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
             errors.push(file.error(span, NAME, format!("Duplicate show {name}")));
         }
     }
+    labels(file, errors);
     let mut unknown = |span, kind: &str, name: &dyn std::fmt::Display| {
         errors.push(file.error(span, REFERENCE, format!("Unknown {kind} {name}")));
     };
-    let is_known = |source: &WireReference| match source {
-        WireReference::Inport(inport) => graph.inports.get(inport).is_some(),
-        WireReference::Output { block, .. } => graph.blocks.get(block).is_some(),
-    };
+    // The label of a tag has the errors of its source.
+    let is_known = |from: &WireReference| graph.label_of(from).is_some() || has_source(graph, from);
     for port in &graph.outports {
         if !is_known(&port.from.value) {
             unknown(port.from.span, "source", &port.from.value);
@@ -272,6 +271,59 @@ pub(super) fn graph(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
             {
                 unknown(argument.value.span, "schedule", &Shown(name));
             }
+        }
+    }
+}
+
+/// Returns whether a graph has the inport or the block that a wire names.
+fn has_source(graph: &Graph, from: &WireReference) -> bool {
+    match from {
+        WireReference::Inport(inport) => graph.inports.get(inport).is_some(),
+        WireReference::Output { block, .. } => graph.blocks.get(block).is_some(),
+    }
+}
+
+/// Checks the names and the sources of the labels. An error of a label is reported
+/// there alone, however many inputs read it.
+fn labels(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
+    let graph = file.content();
+    let read = graph.read_references();
+    let read: BTreeSet<&str> = read
+        .filter_map(|from| graph.label_of(&from.value))
+        .map(Named::name)
+        .collect();
+    for label in &graph.labels {
+        let name = &label.name;
+        let mut error = |span, code, headline| errors.push(file.error(span, code, headline));
+        if graph.blocks.get(&name.value).is_some() {
+            let headline = format!("Duplicate label {}, also block", name.value);
+            error(name.span, NAME, headline);
+        }
+        let Some(source) = &label.source else {
+            if read.contains(label.name()) {
+                let headline = format!("Missing source of label {}", name.value);
+                error(name.span, GRAPH, headline);
+            }
+            continue;
+        };
+        let from = &source.from;
+        let is_known = has_source(graph, &from.value);
+        let names_label = match &from.value {
+            WireReference::Inport(_) => false,
+            WireReference::Output { block, .. } => {
+                graph.label_of(&from.value).is_some()
+                    || !is_known && graph.labels.get(block).is_some()
+            }
+        };
+        if names_label {
+            let headline = format!(
+                "Invalid source {} of label {}, names label",
+                from.value, name.value
+            );
+            error(from.span, GRAPH, headline);
+        } else if !is_known {
+            let headline = format!("Unknown source {}", from.value);
+            error(from.span, REFERENCE, headline);
         }
     }
 }

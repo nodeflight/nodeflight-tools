@@ -70,6 +70,28 @@ block m module=motor { at 0 0; arg schedule=run; input armed from="permit"; }
 }
 
 #[test]
+fn a_label_carries_a_permit() {
+    let motor =
+        "block m module=motor { at 0 0; arg schedule=fast; input armed from=\"armed.t\"; }\n";
+    let label = |from: &str| {
+        format!("label armed from=\"{from}\" {{ at 0 0; tag t {{ at 0 0; }}; }}\n{motor}")
+    };
+    assert_eq!(found(&label("gate.out"), &[]), (true, vec![]));
+    let text = output(
+        &project(&format!("{GATE}{}", label("gate.out")), &[]),
+        "flat.nfnet",
+    );
+    assert!(text.contains("\nmod m motor fast gate.out -\n"), "{text}");
+    refused(
+        &label("switch.high"),
+        &[],
+        &[
+            "top.nfgraph:9:63: error: [type error]: Expected arming for armed, found bool of switch.high, expected arming_gate between",
+        ],
+    );
+}
+
+#[test]
 fn a_permit_comes_from_a_permit_only() {
     let motor = |input: &str| {
         format!("block m module=motor {{ at 0 0; arg schedule=fast; input armed {input}; }}\n")

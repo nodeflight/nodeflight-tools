@@ -311,6 +311,7 @@ impl Snapshot {
                 schedules: Items::default(),
                 inports: Items::default(),
                 outports: Items::default(),
+                labels: Items::default(),
             },
             values,
             cut: None,

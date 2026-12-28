@@ -52,8 +52,9 @@ mod variables;
 
 pub use file::{File, canonical, canonical_text, check, format_of};
 pub use graph::{
-    Argument, Binding, Block, BlockKind, Graph, Inport, Input, Limits, MovedOutput, Note,
-    NumericParam, Outport, Param, ParamKind, Point, Schedule, ScheduleRole, Size, Source,
+    Argument, Binding, Block, BlockKind, Graph, Inport, Input, Label, LabelSource, Limits,
+    MovedOutput, Note, NumericParam, Outport, Param, ParamKind, Point, Schedule, ScheduleRole,
+    Size, Source, Tag,
 };
 pub use hardware::{Hardware, Peripheral, SlotAssignment};
 pub use items::{Items, Named};

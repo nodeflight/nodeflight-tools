@@ -24,9 +24,11 @@ use std::fmt::Write as _;
 
 use common::Random;
 use common::flat::{NAME, build};
+use common::labels::{Tags, with_labels};
 use common::nested::Nested;
 use common::projects::{Files, load, texts};
-use nf_core::compile::{compile, computed, execution_order, param_quantities};
+use nf_core::compile::{Compiled, compile, computed, execution_order, param_quantities};
+use nf_core::diagnostic::Diagnostic;
 
 const SCHEDULES: [&str; 3] = ["fast", "slow", "ext"];
 /// Names whose order differs from the one of the paths that start with them.
@@ -742,6 +744,7 @@ fn nested_projects_equal_flat_ones() {
         let files = case.files(&values);
         let show = || format!("round {round}\n{}\n{:#?}", case.top, case.texts);
         let nested = build(&files);
+        check_labels(&files, &nested, &show);
         if case.flat.has_loop {
             looped += 1;
             let errors = nested
@@ -827,6 +830,44 @@ fn nested_projects_equal_flat_ones() {
     assert!(feedbacks > 100 && deepest > 3, "{feedbacks} {deepest}");
 }
 
+/// Checks that a project with labels in place of its wires gives the result `direct` of
+/// the direct wires.
+fn check_labels(
+    files: &Files,
+    direct: &Result<Compiled, Vec<Diagnostic>>,
+    show: &dyn Fn() -> String,
+) {
+    let messages = |found: &[Diagnostic]| {
+        let mut found: Vec<_> = texts(found)
+            .iter()
+            .map(|line| message(line).to_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    let values = |files: &Files| computed(&load(files, NAME).expect("project loads"));
+    for tags in [Tags::PerReader, Tags::Shared] {
+        let (files_with_labels, _) = with_labels(files, tags);
+        match (direct, &build(&files_with_labels)) {
+            (Ok(direct), Ok(found)) => {
+                let netlists = |compiled: &Compiled| {
+                    let files = compiled.files.iter().cloned();
+                    let netlists = files.filter(|file| file.name.ends_with(".nfnet"));
+                    netlists.collect::<Vec<_>>()
+                };
+                assert_eq!(netlists(found), netlists(direct), "{}", show());
+                let (found, direct) = (&found.diagnostics, &direct.diagnostics);
+                assert_eq!(messages(found), messages(direct), "{}", show());
+            }
+            (Err(direct), Err(found)) => {
+                assert_eq!(messages(found), messages(direct), "{}", show());
+            }
+            (direct, found) => panic!("{direct:#?}\n{found:#?}\n{}", show()),
+        }
+        assert_eq!(values(&files_with_labels), values(files), "{}", show());
+    }
+}
+
 /// Checks the annotation above each block.
 fn check_origins(flat: &Flat, bytes: &[u8]) {
     let text = std::str::from_utf8(bytes).expect("output is ASCII");
@@ -853,6 +894,10 @@ fn mutated_projects_do_not_panic() {
         let names = case.flat.params.keys();
         let values = names.map(|name| format!("value \"{name}\" 1\n"));
         let files = case.files(&values.collect::<String>());
+        let files = match random.next(2) {
+            0 => files,
+            _ => with_labels(&files, Tags::PerReader).0,
+        };
         let paths = files.keys().filter(|path| !path.starts_with("catalog/"));
         let paths: Vec<_> = paths.cloned().collect();
         let words: Vec<String> = paths

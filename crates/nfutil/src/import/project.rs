@@ -257,6 +257,7 @@ pub fn graph(
         params: unique(params.collect()),
         inports: Items::default(),
         outports: Items::default(),
+        labels: Items::default(),
         blocks: unique(blocks),
         notes: Vec::new(),
     }

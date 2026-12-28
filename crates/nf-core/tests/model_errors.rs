@@ -40,6 +40,59 @@ fn check_cases(name: &str, base: &str, cases: &[Case<'_>]) {
     }
 }
 
+#[test]
+fn labels_have_errors_of_their_own() {
+    check_cases(
+        "g.nfgraph",
+        "nodeflight-graph version=1
+label l from=\"b.out\" { at 0 0; via 1 2; tag t { at 0 0; }; }
+block b module=m { at 0 0; input in from=\"l.t\"; }
+",
+        &[
+            (
+                "label l from=\"b.out\"",
+                "label l",
+                &["2:19: [schema error]: Unexpected via on label l"],
+            ),
+            (
+                "tag t { at 0 0; }",
+                "tag t { at 0 0; }; tag t { at 0 0; }",
+                &["2:60: [name error]: Duplicate tag t"],
+            ),
+            (
+                "block b",
+                "label l { at 0 0; }\nblock b",
+                &["3:1: [name error]: Duplicate label l"],
+            ),
+            (
+                "at 0 0; via",
+                "via",
+                &["2:1: [schema error]: Missing node at"],
+            ),
+            (
+                "tag t { at 0 0; }",
+                "tag t",
+                &["2:41: [schema error]: Missing node at"],
+            ),
+            (
+                "from=\"b.out\"",
+                "from=\"b.out\" side=top",
+                &["2:22: [schema error]: Unknown property side"],
+            ),
+            (
+                "from=\"b.out\"",
+                "param=p",
+                &["2:9: [schema error]: Unknown property param"],
+            ),
+            (
+                "from=\"b.out\"",
+                "from=\"b.\"",
+                &["2:9: [schema error]: Invalid wire reference b."],
+            ),
+        ],
+    );
+}
+
 const PROJECT: &str = r#"nodeflight-project version=1
 name p
 catalog "catalog"

@@ -68,7 +68,7 @@ fn a_graph_suggests_names_of_every_kind() {
         (
             "|",
             &[
-                "schedule", "param", "inport", "outport", "block", "note", "doc",
+                "schedule", "param", "inport", "outport", "label", "block", "note", "doc",
             ][..],
         ),
         (

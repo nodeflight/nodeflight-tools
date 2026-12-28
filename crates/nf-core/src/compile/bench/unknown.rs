@@ -154,7 +154,7 @@ impl<'a> Types<'a> {
 
     fn of_source(&self, source: &Source) -> LinkType {
         let found = match source {
-            Source::Wire { from, .. } => match &from.value {
+            Source::Wire { from, .. } => match self.graph.direct(&from.value) {
                 WireReference::Output { block, output } => self.module(block).and_then(|module| {
                     let mut outputs = module.outputs.iter();
                     outputs.find(|other| **output == *other.name)
@@ -177,7 +177,7 @@ impl<'a> Types<'a> {
         };
         let mut found = BTreeMap::new();
         for port in &self.graph.outports {
-            if let Some(output) = of_block(&port.from.value) {
+            if let Some(output) = of_block(self.graph.direct(&port.from.value)) {
                 found.insert(output, DEFAULT);
             }
         }
@@ -186,7 +186,7 @@ impl<'a> Types<'a> {
                 let Source::Wire { from, .. } = &input.source else {
                     continue;
                 };
-                let Some(output) = of_block(&from.value) else {
+                let Some(output) = of_block(self.graph.direct(&from.value)) else {
                     continue;
                 };
                 let arguments = self.module(reader.name()).into_iter();

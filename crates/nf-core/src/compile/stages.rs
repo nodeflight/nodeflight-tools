@@ -145,7 +145,7 @@ impl<'p> Stages<'p> {
                 if stage > own
                     && let Some(input) = flat.top_input(block, argument)
                 {
-                    let from = WireNode::Input(input).source();
+                    let from = WireNode::Input(input).source(project.top().content());
                     let headline = format!(
                         "Invalid read of {from} in stage {}, defined in later stage {}",
                         self.name(own),

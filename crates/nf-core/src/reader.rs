@@ -58,6 +58,7 @@ pub(crate) const MODULE_WARNING: &str = "module warning";
 pub(crate) const SYMBOL_WARNING: &str = "symbol warning";
 pub(crate) const SHOW_INFO: &str = "show info";
 pub(crate) const SYMBOL_INFO: &str = "symbol info";
+pub(crate) const LABEL_INFO: &str = "label info";
 
 /// Parsed file of a KDL format.
 #[derive(Debug)]

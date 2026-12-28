@@ -31,7 +31,7 @@ use crate::schema::types::ParamType;
 use crate::schema::{Build, Model, Schema, View, doc_node, tables};
 
 /// One diagram: interface, blocks, wires and layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Graph {
     pub doc: Option<String>,
     /// Schedules of a hardware patch before the ports of a control loop.
@@ -39,6 +39,9 @@ pub struct Graph {
     pub params: Items<Param>,
     pub inports: Items<Inport>,
     pub outports: Items<Outport>,
+    /// Labels, sorted by name. None has the name of a block in a graph without
+    /// errors.
+    pub labels: Items<Label>,
     /// Blocks, sorted by name.
     pub blocks: Items<Block>,
     pub notes: Vec<Note>,
@@ -118,6 +121,42 @@ pub struct Outport {
     pub from: At<WireReference>,
     pub position: Point,
     pub doc: Option<String>,
+}
+
+/// Name of a source in the diagram, in place of the wires to its readers.
+///
+/// An input or an outport reads the source by a [`Tag`]: `<label>.<tag>` stands for
+/// the reference of the source, which [`Graph::direct`] returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    pub node: Place,
+    pub name: At<Name>,
+    /// `None` while the diagram is edited.
+    pub source: Option<LabelSource>,
+    /// Tags in the order of the file.
+    pub tags: Items<Tag>,
+    pub position: Point,
+    pub orientation: Orientation,
+    pub doc: Option<String>,
+}
+
+/// Wire to a [`Label`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelSource {
+    /// Block output or inport.
+    pub from: At<WireReference>,
+    /// Bends from the source to the label. Without one, the editor routes the
+    /// wire.
+    pub via: Vec<Point>,
+}
+
+/// Place of the diagram where wires leave a [`Label`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    pub node: Place,
+    pub name: At<Name>,
+    pub position: Point,
+    pub orientation: Orientation,
 }
 
 /// Instance of a module or of a graph.
@@ -229,6 +268,8 @@ named!(
     Param,
     Inport,
     Outport,
+    Label,
+    Tag,
     Block,
     Binding,
     Input,
@@ -410,6 +451,67 @@ impl Graph {
         let inports = inports.filter(|name| self.params.get(name).is_none());
         inports.chain(self.params.iter().map(Named::name))
     }
+
+    /// Returns the label that a wire reads by one of its tags; `None` for a wire
+    /// that names no tag.
+    pub fn label_of(&self, reference: &WireReference) -> Option<&Label> {
+        let WireReference::Output { block, output } = reference else {
+            return None;
+        };
+        let label = self.labels.get(block)?;
+        label.tags.get(output).map(|_| label)
+    }
+
+    /// Returns the reference of the direct wire: for a tag the source of its label,
+    /// else `reference` itself.
+    ///
+    /// Everything that depends on what a wire reads takes its reference from here.
+    /// The tag of a label without a source stands for itself, so it leads nowhere,
+    /// like the output of an unknown block. So does the source of a label that names
+    /// another label, which is an error.
+    pub fn direct<'a>(&'a self, reference: &'a WireReference) -> &'a WireReference {
+        let label = self.label_of(reference);
+        let source = label.and_then(|label| label.source.as_ref());
+        source.map_or(reference, |source| &source.from.value)
+    }
+
+    /// Returns the references of the inputs and the outports, as the file has them.
+    pub fn read_references(&self) -> impl Iterator<Item = &At<WireReference>> {
+        let inputs = self.blocks.iter().flat_map(|block| &block.inputs);
+        let inputs = inputs.filter_map(|input| match &input.source {
+            Source::Wire { from, .. } => Some(from),
+            Source::Param(_) => None,
+        });
+        inputs.chain(self.outports.iter().map(|port| &port.from))
+    }
+
+    /// Returns the references of the labels.
+    pub fn label_references(&self) -> impl Iterator<Item = &At<WireReference>> {
+        let sources = self.labels.iter().filter_map(|label| label.source.as_ref());
+        sources.map(|source| &source.from)
+    }
+
+    /// Replaces each label by direct wires. An input or outport that reads a label
+    /// without a source keeps its reference, which leads nowhere.
+    pub fn connect_labels(&mut self) {
+        let labelled = Self {
+            labels: std::mem::take(&mut self.labels),
+            ..Self::default()
+        };
+        let inputs = self
+            .blocks
+            .iter_mut()
+            .flat_map(|block| block.inputs.iter_mut());
+        let inputs = inputs.filter_map(|input| match &mut input.source {
+            Source::Wire { from, .. } => Some(from),
+            Source::Param(_) => None,
+        });
+        for from in inputs.chain(self.outports.iter_mut().map(|port| &mut port.from)) {
+            if labelled.label_of(&from.value).is_some() {
+                from.value = labelled.direct(&from.value).clone();
+            }
+        }
+    }
 }
 
 impl Model for Graph {
@@ -465,6 +567,7 @@ impl Model for Graph {
             params: Items::new(file.read_all("param", param)?)?,
             inports: Items::new(file.read_all("inport", inport)?)?,
             outports: Items::new(file.read_all("outport", outport)?)?,
+            labels: Items::new(file.read_all("label", Label::read)?)?,
             blocks: Items::new(file.read_all("block", Block::read)?)?,
             notes: file.read_all("note", note)?,
         })
@@ -501,6 +604,7 @@ impl Model for Graph {
                 .containing([port.position.write("at")])
                 .with_doc(&port.doc)
         }));
+        nodes.extend(self.labels.iter().map(Label::write));
         nodes.extend(self.blocks.iter().map(Block::write));
         nodes.extend(self.notes.iter().map(|note| {
             Node::build("note")
@@ -509,6 +613,62 @@ impl Model for Graph {
         }));
         nodes
     }
+}
+
+impl Label {
+    fn read(node: &View<'_>) -> Option<Self> {
+        let source = match node.property("from") {
+            Some(from) => Some(LabelSource {
+                from,
+                via: node.read_all("via", Point::read)?,
+            }),
+            None => None,
+        };
+        let tag = |node: &View<'_>| {
+            Some(Tag {
+                node: node.place(),
+                name: node.argument(0)?,
+                position: Point::of(node)?,
+                orientation: orientation(node)?,
+            })
+        };
+        Some(Self {
+            node: node.place(),
+            name: node.argument(0)?,
+            source,
+            tags: Items::new(node.read_all("tag", tag)?)?,
+            position: Point::of(node)?,
+            orientation: orientation(node)?,
+            doc: node.doc(),
+        })
+    }
+
+    fn write(&self) -> Node {
+        let source = self.source.as_ref();
+        let via = source.into_iter().flat_map(|source| &source.via);
+        Node::build("label")
+            .argument(&self.name.value)
+            .with_optional("from", source.map(|source| &source.from.value))
+            .containing([oriented(self.position, self.orientation)])
+            .with_doc(&self.doc)
+            .containing(via.map(|point| point.write("via")))
+            .containing(self.tags.iter().map(|tag| {
+                Node::build("tag")
+                    .argument(&tag.name.value)
+                    .containing([oriented(tag.position, tag.orientation)])
+            }))
+    }
+}
+
+/// Reads the orientation in the `at` node of a node.
+fn orientation(node: &View<'_>) -> Option<Orientation> {
+    let word = node.child("at")?.property("orient");
+    Some(word.map_or(Orientation::default(), |word| word.value))
+}
+
+/// Returns the `at` node of an item with an orientation.
+fn oriented(position: Point, orientation: Orientation) -> Node {
+    position.write("at").with("orient", &orientation)
 }
 
 impl Block {
@@ -549,7 +709,6 @@ impl Block {
             }
             None => None,
         };
-        let orientation = node.child("at")?.property("orient");
         let outputs: Vec<Option<MovedOutput>> = node.read_all("output", |node| {
             let side = node
                 .property("side")
@@ -568,7 +727,7 @@ impl Block {
             inputs: Items::new(node.read_all("input", Input::read)?)?,
             moved_outputs: Items::new(outputs.into_iter().flatten().collect())?,
             position: Point::of(node)?,
-            orientation: orientation.map_or(Orientation::default(), |word| word.value),
+            orientation: orientation(node)?,
             size,
             doc: node.doc(),
         })
@@ -590,7 +749,7 @@ impl Block {
                 node.with("graph", &reference.value).containing(bindings)
             }
         };
-        let at = self.position.write("at").with("orient", &self.orientation);
+        let at = oriented(self.position, self.orientation);
         let size = self.size.map(|size| {
             Node::build("size")
                 .argument(&size.value.width)

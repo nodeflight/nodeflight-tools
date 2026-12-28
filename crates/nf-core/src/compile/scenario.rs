@@ -32,9 +32,9 @@ use crate::catalog::{ArgumentKind, Direction, LinkType, Modules, ValueType};
 use crate::diagnostic::{self, Diagnostic};
 use crate::model::{
     ArgumentValue, At, Block, BlockKind, BoolLimit, BoolWaveform, Check, File, FloatLimit,
-    FloatWaveform, Graph, Limit, LoadedScenario, RecordedChannel, Scenario, ScenarioSchedule,
-    SchedulePause, ScheduleRole, SignalParts, SignalReference, Source, Stimulus, VariableValue,
-    Waveform, WireReference,
+    FloatWaveform, Graph, Limit, LoadedScenario, Named, RecordedChannel, Scenario,
+    ScenarioSchedule, SchedulePause, ScheduleRole, SignalParts, SignalReference, Source, Stimulus,
+    VariableValue, Waveform, WireReference,
 };
 use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
 
@@ -400,8 +400,7 @@ impl<'s> Resolver<'_, 's> {
             let origin = InputOrigin::Inport;
             signals.insert(name.to_string(), Needed { origin, kind });
         }
-        for wire in self.wires(self.test) {
-            let At { value: wire, span } = wire;
+        for At { value: wire, span } in self.wires(self.test) {
             let WireReference::Output { block, output } = wire else {
                 continue;
             };
@@ -482,15 +481,26 @@ impl<'s> Resolver<'_, 's> {
     }
 
     /// Returns the sources that the running blocks of a graph and its outports
-    /// read.
+    /// read. That of a label is there once, with its place at the label.
     fn wires(&self, graph: GraphId) -> Vec<&'s At<WireReference>> {
         let inputs = self.blocks(graph).flat_map(|block| &block.inputs);
         let wires = inputs.filter_map(|input| match &input.source {
             Source::Wire { from, .. } => Some(from),
             Source::Param(_) => None,
         });
-        let outports = self.graph(graph).outports.iter();
-        wires.chain(outports.map(|port| &port.from)).collect()
+        let content = self.graph(graph);
+        let outports = content.outports.iter().map(|port| &port.from);
+        let mut labels = BTreeSet::new();
+        let mut sources = Vec::new();
+        for from in wires.chain(outports) {
+            let label = content.label_of(&from.value);
+            match label.and_then(|label| Some((label.name(), label.source.as_ref()?))) {
+                Some((name, source)) if labels.insert(name) => sources.push(&source.from),
+                Some(_) => {}
+                None => sources.push(from),
+            }
+        }
+        sources
     }
 
     /// Returns the type of the output of a block, or of the outport of an
@@ -515,10 +525,11 @@ impl<'s> Resolver<'_, 's> {
             let Some(target) = self.graphs.target(graph, block) else {
                 return Found::Untyped;
             };
-            let Some(port) = self.graph(target).outports.get(output) else {
+            let content = self.graph(target);
+            let Some(port) = content.outports.get(output) else {
                 return Found::Missing;
             };
-            match &port.from.value {
+            match content.direct(&port.from.value) {
                 // An outport follows a block, which the compiler checks.
                 WireReference::Inport(_) => return Found::Untyped,
                 WireReference::Output {
@@ -583,13 +594,15 @@ impl<'s> Resolver<'_, 's> {
         &self,
         graph: GraphId,
     ) -> impl Iterator<Item = (&'s Block, &'s WireReference, &'s str)> + use<'_, 's> {
-        self.blocks(graph).flat_map(|block| {
+        let content = self.graph(graph);
+        self.blocks(graph).flat_map(move |block| {
             block
                 .inputs
                 .iter()
                 .filter_map(move |input| match &input.source {
                     Source::Wire { from, .. } => {
-                        Some((block, &from.value, input.name.value.as_str()))
+                        let source = content.direct(&from.value);
+                        Some((block, source, input.name.value.as_str()))
                     }
                     Source::Param(_) => None,
                 })
@@ -810,10 +823,11 @@ impl<'s> Resolver<'_, 's> {
         };
         match signal.parts() {
             SignalParts::Port(name) => {
-                let Some(port) = self.graph(self.test).outports.get(name) else {
+                let graph = self.graph(self.test);
+                let Some(port) = graph.outports.get(name) else {
                     return input();
                 };
-                let kind = match &port.from.value {
+                let kind = match graph.direct(&port.from.value) {
                     WireReference::Inport(inport) => self.input_type(inport, signals),
                     WireReference::Output { block, output } => {
                         self.output_type(self.test, block, output)

@@ -35,10 +35,12 @@ use crate::catalog::{
 };
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::model::{
-    self, ArgumentValue, Binding, BlockKind, Input, ParamKind, ScheduleRole, Source, WireReference,
+    self, ArgumentValue, Binding, BlockKind, Input, Named, ParamKind, ScheduleRole, Source,
+    WireReference,
 };
 use crate::reader::{
-    ARGUMENT, GRAPH, MODULE_WARNING, RANGE, REFERENCE, SHOW_INFO, SYMBOL_INFO, TYPE, show,
+    ARGUMENT, GRAPH, LABEL_INFO, MODULE_WARNING, RANGE, REFERENCE, SHOW_INFO, SYMBOL_INFO, TYPE,
+    show,
 };
 use crate::schema::field::Field;
 
@@ -125,8 +127,9 @@ impl<'p> Unit<'p> {
 }
 
 /// Resolves every graph and reports its errors, and each block whose module has a
-/// warning or whose size its symbol fixes, once however many instances the graph
-/// has. The result has the order of the indices of the graphs.
+/// warning or whose size its symbol fixes, and each label that nothing reads, once
+/// however many instances the graph has. The result has the order of the indices of
+/// the graphs.
 ///
 /// Of a library graph that the project does not use, only the errors that do
 /// not depend on the catalog are reported.
@@ -155,6 +158,7 @@ pub(super) fn resolve<'p>(
             &mut *diagnostics
         };
         variables::quantity_names(source, &catalog.units, diagnostics);
+        unused_labels(source, diagnostics);
 
         let targets = blocks.iter().map(|item| match &item.kind {
             BlockKind::Module(name) => {
@@ -218,6 +222,7 @@ pub(super) fn resolve<'p>(
         let members = members
             .map(|(item, target)| resolver.member(item, target, &mut types, diagnostics))
             .collect();
+        resolver.labels(diagnostics);
         let outports = resolver.outports(diagnostics);
         resolver.loops(diagnostics);
         let indices = resolver.indices;
@@ -492,6 +497,16 @@ impl<'p> Resolver<'_, 'p> {
         valid
     }
 
+    /// Reports the labels whose source is an output that its block does not have.
+    fn labels(&self, diagnostics: &mut Vec<Diagnostic>) {
+        for from in self.source.content().label_references() {
+            if self.start(&from.value).is_err() {
+                let headline = format!("Unknown source {}", from.value);
+                diagnostics.push(self.error(from.span, REFERENCE, headline));
+            }
+        }
+    }
+
     /// Resolves the outports.
     fn outports(&self, diagnostics: &mut Vec<Diagnostic>) -> Vec<Outlet> {
         let ports = self.source.content().outports.iter();
@@ -513,6 +528,7 @@ impl<'p> Resolver<'_, 'p> {
     /// Returns the input that feeds an outport of an instance through the
     /// graph of the instance, as the index of the block and of the inport.
     fn passed(&self, reference: &WireReference) -> Option<(usize, usize)> {
+        let reference = self.source.content().direct(reference);
         let WireReference::Output { block, output } = reference else {
             return None;
         };
@@ -564,7 +580,8 @@ impl<'p> Resolver<'_, 'p> {
                             .and_then(|first| self.fed_by(*first))
                             .map(|input| &input.source)
                         {
-                            let headline = format!("Recursive wire {}", from.value);
+                            let source = self.source.content().direct(&from.value);
+                            let headline = format!("Recursive wire {source}");
                             diagnostics.push(self.error(from.span, GRAPH, headline));
                         }
                         break;
@@ -584,9 +601,11 @@ impl<'p> Resolver<'_, 'p> {
             link_type: None,
             inport: None,
         };
+        let content = self.source.content();
         let mut link_type = None;
-        let mut reference = reference;
-        let mut is_first = true;
+        // A label has the error of its source.
+        let mut is_first = content.label_of(reference).is_none();
+        let mut reference = content.direct(reference);
         let mut seen = BTreeSet::new();
         loop {
             // The input at fault has the error of a wire further up.
@@ -594,7 +613,7 @@ impl<'p> Resolver<'_, 'p> {
             is_first = false;
             let (block, output) = match reference {
                 WireReference::Inport(name) => {
-                    let mut ports = self.source.content().inports.iter();
+                    let mut ports = content.inports.iter();
                     let inport = ports.position(|port| port.name.value == *name);
                     return Ok(Start { link_type, inport });
                 }
@@ -617,8 +636,12 @@ impl<'p> Resolver<'_, 'p> {
                         inport: None,
                     });
                 }
-                Target::Graph { graph, content, .. } => {
-                    let mut ports = content.outports.iter();
+                Target::Graph {
+                    graph,
+                    content: inner,
+                    ..
+                } => {
+                    let mut ports = inner.outports.iter();
                     let Some(port) = ports.position(|port| port.name.value == *output) else {
                         unknown?;
                         return Ok(nowhere);
@@ -639,10 +662,10 @@ impl<'p> Resolver<'_, 'p> {
                     match self.fed_by(input).map(|input| &input.source) {
                         // A loop has an error of its own.
                         Some(Source::Wire { from, .. }) if seen.insert(input) => {
-                            reference = &from.value;
+                            reference = content.direct(&from.value);
                         }
                         Some(Source::Param(name)) => {
-                            let param = self.source.content().params.get(&name.value);
+                            let param = content.params.get(&name.value);
                             let found = param.map(|param| param.kind.value_type().into());
                             return Ok(Start {
                                 link_type: link_type.or(found),
@@ -671,7 +694,10 @@ impl<'p> Resolver<'_, 'p> {
     ) -> Resolved<()> {
         let name = &input.name.value;
         let (span, source): (_, &dyn std::fmt::Display) = match &input.source {
-            Source::Wire { from, .. } => (from.span, &from.value),
+            Source::Wire { from, .. } => {
+                let source = self.source.content().direct(&from.value);
+                (from.span, source)
+            }
             Source::Param(param) => (param.span, &param.value),
         };
         let found = match &input.source {
@@ -892,6 +918,20 @@ fn unused_shown(
     diagnostics.extend(unused.map(|name| {
         let headline = format!("Unused {} in show of {}", name.value, block.name.value);
         source.diagnostic(name.span, Severity::Info, SHOW_INFO, headline)
+    }));
+}
+
+/// Reports the labels that nothing reads.
+fn unused_labels(source: GraphSource<'_>, diagnostics: &mut Vec<Diagnostic>) {
+    let graph = source.content();
+    // A label that another one names has the error of that one.
+    let read = graph.read_references().chain(graph.label_references());
+    let read = read.filter_map(|from| graph.label_of(&from.value));
+    let read: BTreeSet<&str> = read.map(Named::name).collect();
+    let unused = graph.labels.iter().filter(|l| !read.contains(l.name()));
+    diagnostics.extend(unused.map(|label| {
+        let headline = format!("Unused label {}", label.name.value);
+        source.diagnostic(label.name.span, Severity::Info, LABEL_INFO, headline)
     }));
 }
 

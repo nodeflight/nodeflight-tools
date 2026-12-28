@@ -18,6 +18,8 @@ file. The suffix matches it; the pairs are in the [index](README.md).
   nodes and properties are errors, so a new node raises it.
 - A reader accepts the versions it knows and rejects others. A writer writes
   the newest version it knows.
+- Before the first release of the tools no version rises: a change of a format takes
+  place in the present version, without support for files of the former form.
 
 ## Tables of nodes and properties
 
@@ -63,7 +65,8 @@ ascending order of the bytes. A reader accepts a string bare or quoted.
 Nodes of one kind and parent have different first arguments when that argument
 is a name or a hierarchical name; `level` and `lock` nodes have different
 paths. Nodes of different kinds may share a name: a graph may have a `block`
-and a `param` `amp`.
+and a `param` `amp`. The nodes `block` and `label` of a graph are the exception: they
+share their names, since a wire reference can mean either of them.
 
 A hierarchical name identifies an item below an instance of a graph:
 `<instance>/<name>`, where `<instance>` is the hierarchical name of the
@@ -78,6 +81,7 @@ graph has its own name.
 | Graph | `"<graph>"` | A graph of the same project or the same library |
 | Graph | `"<library>/<graph>"` | A graph of a library |
 | Wire | `"<block>.<output>"` | An output of a module, or an outport of an instance |
+| Wire | `"<label>.<tag>"` | A tag of a [label](nfgraph.md#labels) of the same graph |
 | Wire | `"<inport>"` | An inport of the same graph |
 
 Every part is a name. All other references are names: params, schedules,

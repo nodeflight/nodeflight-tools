@@ -481,7 +481,7 @@ fn free_headline<'p>(
     });
     let expected = solve(&without_output, wire.reader).shown();
     let found = solve(&assign(flat, units, before.iter()), wire.source).shown();
-    let (name, from) = (wire.node.name(), wire.node.source());
+    let (name, from) = (wire.node.name(), wire.node.source(wire.graph.content()));
     let giver = giver.unwrap_or_default();
     format!("Expected {expected} for {name}, found {found} of {from}{giver}")
 }
@@ -512,7 +512,7 @@ pub(super) fn check(flat: &Flat<'_, '_>, units: &Units) -> Option<Diagnostic> {
     let headline = match free_output(flat, wire) {
         Some(output) => free_headline(flat, units, before, wire, output),
         None => {
-            let (name, from) = (wire.node.name(), wire.node.source());
+            let (name, from) = (wire.node.name(), wire.node.source(wire.graph.content()));
             let (expected, found) = (shown(wire.reader), shown(wire.source));
             format!("Expected {expected} for {name}, found {found} of {from}")
         }

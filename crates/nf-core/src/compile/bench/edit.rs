@@ -189,6 +189,14 @@ pub(super) fn set_schedule(graph: &mut Graph, block: &str, schedule: &Name) {
     }
 }
 
+/// Returns the graphs of a project and of its libraries.
+pub(super) fn graphs_mut(project: &mut LoadedProject) -> impl Iterator<Item = &mut Graph> {
+    let libraries = project.libraries.iter_mut();
+    let of_libraries = libraries.flat_map(|library| library.graphs.values_mut());
+    let graphs = std::iter::once(&mut project.top).chain(project.graphs.values_mut());
+    graphs.chain(of_libraries).map(|file| file.content_mut())
+}
+
 pub(super) fn graph_mut<'p>(
     project: &'p mut LoadedProject,
     reference: &GraphReference,

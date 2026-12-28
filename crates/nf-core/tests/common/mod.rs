@@ -24,6 +24,7 @@ pub mod descriptions;
 pub mod filters;
 pub mod flat;
 pub mod function;
+pub mod labels;
 pub mod large;
 pub mod nested;
 pub mod projects;

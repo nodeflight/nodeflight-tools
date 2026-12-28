@@ -220,10 +220,15 @@ mod tests {
         assert_eq!(
             names(Format::Graph, &[]),
             [
-                "doc", "schedule", "param", "inport", "outport", "block", "note"
+                "doc", "schedule", "param", "inport", "outport", "label", "block", "note"
             ]
         );
         assert_eq!(names(Format::Graph, &["block", "input"]), ["via"]);
+        assert_eq!(
+            names(Format::Graph, &["label"]),
+            ["at", "doc", "via", "tag"]
+        );
+        assert_eq!(names(Format::Graph, &["label", "tag"]), ["at"]);
         assert_eq!(names(Format::Project, &["output", "stage"]), ["include"]);
         assert!(names(Format::Graph, &["unknown"]).is_empty());
         assert!(names(Format::Modules, &[]).is_empty());
@@ -274,6 +279,8 @@ mod tests {
         assert!(takes(&["block"], "input", "module"));
         assert!(takes(&["block", "input"], "via", "from"));
         assert!(!takes(&["block", "input"], "via", "param"));
+        assert!(takes(&["label"], "via", "from"));
+        assert!(!takes(&["label"], "via", ""));
         assert!(takes(&[], "param", ""));
     }
 

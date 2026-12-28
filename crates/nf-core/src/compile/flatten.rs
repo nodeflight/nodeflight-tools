@@ -147,13 +147,13 @@ impl WireNode<'_> {
         }
     }
 
-    /// Returns the reference to the source.
-    pub(super) fn source(&self) -> String {
+    /// Returns the reference to the source. `graph` has the node.
+    pub(super) fn source(&self, graph: &model::Graph) -> String {
         match self {
             Self::Input(Input {
                 source: Source::Wire { from, .. },
                 ..
-            }) => from.value.to_string(),
+            }) => graph.direct(&from.value).to_string(),
             Self::Input(Input {
                 source: Source::Param(param),
                 ..
@@ -456,7 +456,7 @@ impl<'a, 'p> Tree<'a, 'p> {
     /// hides it.
     fn driver(&self, instance: InstanceId, reference: &WireReference) -> Option<Driver<'p>> {
         let unit = self.unit(instance);
-        let (block, output) = match reference {
+        let (block, output) = match unit.source.content().direct(reference) {
             WireReference::Inport(name) => {
                 let mut ports = unit.source.content().inports.iter();
                 let index = ports.position(|port| port.name.value == *name)?;
@@ -475,8 +475,9 @@ impl<'a, 'p> Tree<'a, 'p> {
                 Some(Driver::Output(Link::Output { block, output }))
             }
             (Child::Instance(child), _) => {
-                let ports = &self.unit(child).source.content().outports;
-                Some(Driver::Outport(child, &ports.get(output)?.from.value))
+                let graph = self.unit(child).source.content();
+                let from = &graph.outports.get(output)?.from.value;
+                Some(Driver::Outport(child, graph.direct(from)))
             }
             _ => None,
         }
@@ -520,7 +521,7 @@ impl<'a, 'p> Tree<'a, 'p> {
         mut pass: impl FnMut(InstanceId, &Name),
     ) -> Option<End<'p>> {
         let mut driver = self.driver(instance, reference)?;
-        let mut reference = reference;
+        let mut reference = self.unit(instance).source.content().direct(reference);
         loop {
             match driver {
                 Driver::Output(Link::Output { block, output }) => {
@@ -608,7 +609,8 @@ impl<'a, 'p> Tree<'a, 'p> {
 /// What a wire of one graph reads.
 enum Driver<'p> {
     Output(Link),
-    /// Source of the outport of an instance, a reference in its graph.
+    /// Source of the outport of an instance, a reference in its graph that names
+    /// no label.
     Outport(InstanceId, &'p WireReference),
     /// Inport of the graph itself, by index.
     Inport(InstanceId, usize),

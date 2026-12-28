@@ -42,6 +42,9 @@ const DOC: NodeRule = node("doc", &[Type::Text]);
 const NAME: NodeRule = node("name", &[Type::Name]).at_least(1);
 const POINT: &[Type] = &[Type::Int, Type::Int];
 const AT: NodeRule = node("at", POINT).at_least(1);
+/// Place of a block, a label or a tag.
+const ORIENTED_AT: NodeRule =
+    AT.properties(&[PropertyRule::default("orient", Type::Orientation, "right")]);
 const SIZE: Type = Type::IntWithin(1, i32::MAX);
 const PRIORITY: Type = Type::IntWithin(0, 7);
 const SHA256: PropertyRule = required("sha256", Type::Sha256);
@@ -173,10 +176,28 @@ pub(crate) static GRAPH: Schema = Schema {
             .group(2)
             .properties(&[required("from", Type::WireReference)])
             .children(&[AT, DOC]),
-        node("block", &[Type::Name])
+        node("label", &[Type::Name])
             .sorted()
             .unique()
             .group(3)
+            .properties(&[optional("from", Type::WireReference)])
+            .constraints(&[Constraint::ChildNeeds {
+                child: "via",
+                property: "from",
+            }])
+            .children(&[
+                ORIENTED_AT,
+                DOC,
+                node("via", POINT).repeated(),
+                node("tag", &[Type::Name])
+                    .repeated()
+                    .unique()
+                    .children(&[ORIENTED_AT]),
+            ]),
+        node("block", &[Type::Name])
+            .sorted()
+            .unique()
+            .group(4)
             .properties(&[
                 optional("module", Type::Name),
                 optional("graph", Type::GraphReference),
@@ -189,7 +210,7 @@ pub(crate) static GRAPH: Schema = Schema {
                 },
             ])
             .children(&[
-                AT.properties(&[PropertyRule::default("orient", Type::Orientation, "right")]),
+                ORIENTED_AT,
                 node("size", &[SIZE, SIZE]),
                 DOC,
                 node("arg", &[]).open(&[], Type::ArgumentValue, &[]),
@@ -223,7 +244,7 @@ pub(crate) static GRAPH: Schema = Schema {
             ]),
         node("note", &[Type::Text])
             .repeated()
-            .group(4)
+            .group(5)
             .children(&[AT]),
     ],
 };

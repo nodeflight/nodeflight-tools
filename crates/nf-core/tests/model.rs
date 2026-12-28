@@ -23,7 +23,7 @@ use common::projects::{assert_same_model, format, model_text, sources};
 use nf_core::format::Format;
 use nf_core::model::{
     Access, ArgumentValue, BlockKind, Digest, Graph, Hardware, Manifest, ManifestComments,
-    MovedOutput, Name, Orientation, ParamKind, Point, Project, ScheduleRole, Side, Source,
+    MovedOutput, Name, Named, Orientation, ParamKind, Point, Project, ScheduleRole, Side, Source,
     SourceFile, Variables, WireReference, canonical, check,
 };
 
@@ -256,6 +256,84 @@ note \"x\" {
 }
 ";
     assert_eq!(formatted("g.nfgraph", &disturbed), expected);
+}
+
+#[test]
+fn a_disturbed_label_becomes_canonical() {
+    let disturbed = "nodeflight-graph version=1; note x { at 1 2; }
+block b module=m { at 0 0; input in from=\"armed.t2\"; }
+label \"zeta\" { tag a orient=up { at 1 2; }; at 5 6 }
+";
+    let errors = Graph::parse(&file("g.nfgraph", disturbed)).expect_err("tag has no orient");
+    assert_eq!(errors[0].headline, "Unknown property orient");
+
+    let disturbed = "nodeflight-graph version=1; note x { at 1 2; }
+block b module=m { at 0 0; input in from=\"armed.t2\"; }
+label \"zeta\" { at 5 6 }
+// armed, for every motor
+label armed from=\"gate.out\" { // open
+  tag t2 { at 30 40 orient=\"right\"; } // second
+  tag \"t1\" { at 0x10 -0 orient=\"down\"; }
+  via 1 2; doc \"Permit.\"; via 0 0; at 1 2 orient=\"left\"; }
+outport o from=\"armed.t1\" { at 0 0; }
+";
+    let expected = "nodeflight-graph version=1
+
+outport o from=\"armed.t1\" {
+    at 0 0
+}
+
+// armed, for every motor
+label armed from=\"gate.out\" { // open
+    at 1 2 orient=left
+    doc \"Permit.\"
+    via 1 2
+    via 0 0
+    tag t2 {
+        at 30 40
+    } // second
+    tag t1 {
+        at 16 0 orient=down
+    }
+}
+label zeta {
+    at 5 6
+}
+
+block b module=m {
+    at 0 0
+    input in from=\"armed.t2\"
+}
+
+note \"x\" {
+    at 1 2
+}
+";
+    assert_eq!(formatted("g.nfgraph", disturbed), expected);
+    let model = Graph::parse(&file("g.nfgraph", expected)).expect("graph is valid");
+    let names: Vec<_> = model.labels.iter().map(Named::name).collect();
+    assert_eq!(names, ["armed", "zeta"]);
+    let label = model.labels.get("armed").expect("label exists");
+    let tags: Vec<_> = label.tags.iter().map(Named::name).collect();
+    assert_eq!(tags, ["t2", "t1"]);
+    let direct = |text: &str| {
+        let (block, output) = text.split_once('.').expect("text has a dot");
+        let name = |text: &str| Name::new(text).expect("text is a name");
+        let reference = WireReference::Output {
+            block: name(block),
+            output: name(output),
+        };
+        model.direct(&reference).to_string()
+    };
+    assert_eq!(direct("armed.t1"), "gate.out");
+    assert_eq!(direct("armed.no"), "armed.no");
+    assert_eq!(direct("b.t1"), "b.t1");
+    // The model has all of the file but the comments.
+    let without_comments = expected
+        .replace("// armed, for every motor\n", "")
+        .replace(" // open", "")
+        .replace(" // second", "");
+    assert_eq!(model.to_text(), without_comments);
 }
 
 #[test]

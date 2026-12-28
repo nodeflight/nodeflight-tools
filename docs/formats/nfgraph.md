@@ -14,11 +14,17 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `param` | file | name | 0..n | file | Param: a tunable value |
 | `inport` | file | name | 0..n | file | Input of a control loop |
 | `outport` | file | name | 0..n | file | Output of a control loop |
+| `label` | file | name | 0..n | sorted | Name for the source of several wires, see [Labels](#labels) |
 | `block` | file | name | 0..n | sorted | Instance of a module or of a graph |
 | `note` | file | text | 0..n | file | Text in the diagram |
 | `doc` | `schedule`, `param` | text | 0..1 | | Description |
 | `at` | `inport`, `outport`, `note` | int, int | 1 | | Position, x and y |
 | `doc` | `inport`, `outport` | text | 0..1 | | Description |
+| `at` | `label` | int, int | 1 | | Position, x and y |
+| `doc` | `label` | text | 0..1 | | Description |
+| `via` | `label` | int, int | 0..n | file | One bend of the wire to the label, x and y |
+| `tag` | `label` | name | 0..n | file | Place where wires leave the label |
+| `at` | `tag` | int, int | 1 | | Position, x and y |
 | `at` | `block` | int, int | 1 | | Position, x and y |
 | `size` | `block` | int, int | 0..1 | | Width and height, each at least 1 |
 | `doc` | `block` | text | 0..1 | | Description |
@@ -39,20 +45,22 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `param` | `min` | `type` | no | Lower limit, inclusive; none for `bool` |
 | `param` | `max` | `type` | no | Upper limit, inclusive; none for `bool` |
 | `inport` | `quantity` | quantity | no | Quantity of a `float` or `int` input |
-| `outport` | `from` | wire reference | yes | Block output or inport that drives the outport |
+| `outport` | `from` | wire reference | yes | Block output, inport or tag of a label that drives the outport |
+| `label` | `from` | wire reference | no | Block output or inport that drives the label |
+| `at` of `label`, `tag` | `orient` | keyword `right`, `left`, `up` or `down` | default `right` | Direction of the signal flow |
 | `block` | `module` | name | one of the two | Module type of the catalog |
 | `block` | `graph` | graph reference | one of the two | Graph to instantiate |
 | `at` of `block` | `orient` | keyword `right`, `left`, `up` or `down` | default `right` | Direction of the signal flow through the block |
 | `arg` | `<argument>` | see [Arguments](#arguments) | see [Arguments](#arguments) | Value of the argument of that name |
 | `param` of `block` | `from` | name | yes | Param of this graph |
-| `input` | `from` | wire reference | one of the two | Wire from a block output or an inport |
+| `input` | `from` | wire reference | one of the two | Wire from a block output, an inport or a tag of a label |
 | `input` | `param` | name | one of the two | Value of a param of this graph |
 | `input` | `side` | keyword `left`, `right`, `top` or `bottom` | default `left` | Side of the port; only with `from` |
 | `output` | `side` | keyword `left`, `right`, `top` or `bottom` | default `right` | Side of the port |
 
 Groups of the canonical form: `nodeflight-graph`, top-level `doc`; `schedule`
 with `priority`; `schedule` without `priority`, `param`, `inport`, `outport`;
-`block`; `note`.
+`label`; `block`; `note`.
 
 ## Rules
 
@@ -155,6 +163,50 @@ the hardware patch may hold primitives and params.
 - A graph without an instance is checked by itself. For a graph of a library
   that the project does not use, the rules that need the catalog are left out.
 
+### Labels
+
+A label names a source, so that wires to distant readers need no line across the
+diagram. A `tag` is a place of the diagram where such wires start again.
+
+```kdl
+label armed from="gate.out" {
+    at 300 100
+    doc "Permit of all motors."
+    tag front {
+        at 600 40
+    }
+    tag rear {
+        at 600 400 orient=left
+    }
+}
+block motor_1 module=motor {
+    at 700 40
+    arg schedule=fast
+    input armed from="armed.front"
+}
+```
+
+- An input or an outport reads a label by the reference `"<label>.<tag>"`. A label
+  without tags has no reader. A tag has any number of readers.
+- The compiler replaces each wire from a tag by the wire from the source of the label,
+  before every other rule. Execution order, feedback, stages, rate transitions, types,
+  quantities and the netlist are those of the direct wires.
+- An error of such a wire is at the `from` of the reader and names the source of the
+  label. An error of the label itself is at the label, once.
+- `from` of a label is a block output or an inport, not a tag: a label feeds no label.
+- `via` nodes are valid only with `from`.
+- A label may have no `from` as long as nothing reads it.
+- A label that nothing reads is no reader of its source. An inport that only feeds
+  such a label counts as unread.
+- A label belongs to one graph file. Its name and those of its tags have no meaning in
+  other graphs, in instances of the graph, in `.nfvars` files and in scenarios.
+- Labels and blocks share their names: no label has the name of a block. The tags of
+  one label have different names.
+- Schedules, params, inports and outports have names of their own. A reference
+  without a dot is an inport, one with a dot a block output or a tag, so a label may
+  have the name of an inport.
+- A label has no `param`: a param is read by its name anywhere in the graph.
+
 ### Computed values
 
 These values are never stored in a file: execution order, the wire that takes
@@ -196,9 +248,13 @@ wires, and types of ports.
   instantiated graph. The canonical form leaves out an `output` node on the
   default side, unless a comment belongs to it. Such a node has no meaning,
   and its name is not checked.
-- `via` nodes are in the order from the source to the input, and valid only
-  with `from`. The router connects them with horizontal and vertical
-  segments. A wire without `via` is routed automatically.
+- `at` of a label is the end of the wire to it, and `at` of a tag the start of the
+  wires from it. With `orient=right` the wire enters the label from the left and leaves
+  the tag to the right.
+- `via` nodes are in the order from the source to the input or the label, and valid only
+  with `from`. Those of an input that reads a tag start at the tag. The router connects
+  them with horizontal and vertical segments. A wire without `via` is routed
+  automatically.
 - Layout and `note` nodes do not change the netlist.
 
 ### Shown values
@@ -252,7 +308,7 @@ Names are hierarchical names. The arguments of a `mod` line are in the order
 of the module description. A wire is written as `<block>.<output>`, where
 wires through inports and outports are followed to the output or the param
 that drives them; a param is written as `@<name>`, and a bound param by the name
-of the one that it is bound to. Instances, inports and outports give no
+of the one that it is bound to. Instances, inports, outports and labels give no
 line.
 
 ### Annotations
@@ -318,7 +374,7 @@ takes the delay of one run; the others read the value of the same run.
 
 The distance of a block from the sources is the least number of wires from
 any block that reads no output, over the blocks of all stages and schedules. It
-counts the wires of the netlist, so instances, inports and outports add
+counts the wires of the netlist, so instances, inports, outports and labels add
 nothing. A block that no such block reaches is furthest.
 
 ## Errors
@@ -329,6 +385,7 @@ nothing. A block that no such block reaches is furthest.
 | `[schema error]: Expected one of from, param` | E | `input` has none or both |
 | `[schema error]: Unexpected side on input <input>` | E | `side` without `from`, also with the default value |
 | `[schema error]: Unexpected via on input <input>` | E | `via` without `from` |
+| `[schema error]: Unexpected via on label <label>` | E | As above, for a `label` node |
 | `[schema error]: Unexpected param on block <block>` | E | `param` in a block without `graph` |
 | `[schema error]: Unexpected <property> on bool parameter <param>` | E | `quantity`, `min` or `max` on `type=bool` |
 | `[schema error]: Expected both min and max` | E | `param` has one of them |
@@ -341,9 +398,11 @@ nothing. A block that no such block reaches is furthest.
 | `[graph error]: Expected at most 10000 blocks, found <n>` | E | Blocks and instances of a graph with those of its instances; at the format node |
 | `[graph error]: Missing source of schedule <schedule>` | E | No block of the top graph is its source |
 | `[graph error]: Duplicate source of schedule <schedule>, also <block>` | E | At the `arg` of the later block |
+| `[graph error]: Missing source of label <label>` | E | The label has no `from`, and an input or an outport reads it; at the name of the label |
+| `[graph error]: Invalid source <reference> of label <label>, names label` | E | `from` of a label names a label; at `from` |
 | `[reference error]: Unknown module <module>` | E | Not in the catalog |
 | `[reference error]: Unknown graph <reference>` | E | Not in the project, the library, or the libraries that the library lists |
-| `[reference error]: Unknown source <reference>` | E | No block with that output, or no inport of that name |
+| `[reference error]: Unknown source <reference>` | E | No block with that output, no label with that tag, or no inport of that name. For the source of a label, at its `from` only |
 | `[reference error]: Unknown parameter <param>` | E | `param` or `from` names no param of this graph, or a binding no param of the instance |
 | `[reference error]: Unknown schedule <schedule>` | E | The graph has no such schedule |
 | `[reference error]: Unknown peripheral <tag>` | E | Neither in the hardware file nor in the defaults of the board |
@@ -365,12 +424,14 @@ nothing. A block that no such block reaches is furthest.
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A `const` argument or a `default` outside the range, or an integer without a spelling in a netlist |
 | `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one, at `from` of the binding, with range and name of the outer param |
 | `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |
+| `[name error]: Duplicate label <label>, also block` | E | A block has the name of the label; at the name of the label |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate, at an input without [`downsample=#true`](descriptions.md#rates) |
 | `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
 | `[name error]: Duplicate show <name>` | E | `show` has a name twice; at the later one |
 | `[symbol info]: Unused size of <block>, fixed by symbol of <module>` | I | The block has a [symbol](nfsym.md#in-a-diagram); at the `size` node. Once per block of a graph file, as the module warning |
 | `[show info]: Unused <name> in show of <block>` | I | The module or graph has no such argument, param or inport, or it is a schedule; at the name. Once per block of a graph file, as the module warning. None for an unknown module or graph |
+| `[label info]: Unused label <label>` | I | No input and no outport reads the label; at its name. Once per graph file, as the module warning |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
 | `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
 

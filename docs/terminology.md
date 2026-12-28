@@ -10,6 +10,7 @@
 | block | An instance in a graph (`block` node) | A `begin`/`end` section of a netlist is a stage, not a block |
 | stage | A `begin`/`end` section of a netlist; the compiler writes one per `stage` of `output` | |
 | inport, outport | Interface of a graph | Simulink terms |
+| label, tag | Name for the source of several wires of a graph, and a place where they start | A mark in the diagram, not a tag of a peripheral |
 | param | Tunable parameter of a graph; `var` in a netlist | Two words for one thing |
 | variables | `.nfvars` and the `variables` node of `.nfproj`: values of params | Unrelated to a quantity variable, such as `x` in `x*time` |
 | hardware | `.nfhw` and the `hardware` node: peripheral assignment | |

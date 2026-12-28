@@ -387,6 +387,7 @@ impl Snapshot {
             params: Items::default(),
             inports: Items::default(),
             outports: Items::default(),
+            labels: Items::default(),
             blocks: Items::new(vec![block])?,
             notes: Vec::new(),
         })

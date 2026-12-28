@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use common::Random;
+use common::labels::{Tags, with_labels};
 use common::nested::Nested;
 use common::projects::{Files, edit, texts};
 use common::scenarios::{add, bench_files, load, loop_files};
@@ -302,6 +303,42 @@ fn check_order(files: &Files, cut: &BTreeSet<&str>, blocks: &BTreeSet<&str>) {
         compiled(bench);
         assert_eq!(order(computed(&bench.project), is_kept), full);
     });
+    check_labels(files, "s.nfscen");
+}
+
+/// Checks that labels in place of the wires leave the bench of a scenario as it is.
+fn check_labels(files: &Files, name: &str) {
+    let summary = |bench: &Bench<'_>| (lines(bench), channels(bench), schedules(bench));
+    let expected = with_bench(files, name, summary);
+    for tags in [Tags::PerReader, Tags::Shared] {
+        let (files, count) = with_labels(files, tags);
+        assert!(count > 0);
+        assert_eq!(with_bench(&files, name, summary), expected);
+    }
+}
+
+#[test]
+fn labels_leave_a_bench_as_it_is() {
+    check_labels(&loop_files(), "loop.nfscen");
+    // The scenario cuts a block that a label reads.
+    check_labels(&bench_files(), "lowpass.nfscen");
+}
+
+#[test]
+fn a_label_shows_the_unknown_output_of_a_cut_block() {
+    let top = format!(
+        "{TWO}label l from=\"gone.no\" {{ at 0 0; tag t {{ at 0 0; }}; }}
+block gone module=sum {{ at 0 0; arg s=fast; }}
+block reader module=sum {{ at 0 0; arg s=fast; input a from=\"l.t\"; input b from=\"l.t\"; }}
+"
+    );
+    let scenario = "schedule fast frequency=1000\ncut clock gone\nrecord \"reader.out\"
+";
+    let found = findings(&files(&top, "", scenario), "s.nfscen");
+    assert_eq!(
+        found,
+        ["top.nfgraph:6:9: error: [reference error]: Unknown source gone.no"]
+    );
 }
 
 #[test]

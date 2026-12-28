@@ -31,6 +31,9 @@
 //! A block of these modules has the place of an item in the files of the user,
 //! so every diagnostic of the compiler points there.
 //!
+//! Direct wires replace the labels of the diagrams, whose names could be those of
+//! added blocks.
+//!
 //! The compiler orders the blocks of the graph before any of them is left out,
 //! and the bench keeps this order: the ones that run have the delays of the
 //! whole graph. A block that takes a value from outside has the turn of the block
@@ -44,8 +47,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_kdl::Span;
 
 use edit::{
-    Names, add, block, drives, graph_mut, include, outport, output_of, replace_in_stages,
-    set_schedule, unique, wires,
+    Names, add, block, drives, graph_mut, graphs_mut, include, outport, output_of,
+    replace_in_stages, set_schedule, unique, wires,
 };
 
 use super::design::{Argument, Block as FlatBlock, BlockId, Draft, Link};
@@ -460,6 +463,9 @@ impl<'a, 's> Builder<'a, 's> {
     fn top_project(&self) -> LoadedProject {
         let mut project = self.loaded.project().clone();
         project.top = self.resolved.graph.clone();
+        for graph in graphs_mut(&mut project) {
+            graph.connect_labels();
+        }
         let content = project.top.content_mut();
         for (schedule, resolved) in content.schedules.iter_mut().zip(&self.resolved.schedules) {
             let span = match &schedule.role {
@@ -922,7 +928,7 @@ impl<'a, 's> Builder<'a, 's> {
         match (output.origin, signal.parts()) {
             (OutputOrigin::Outport, _) => {
                 let port = graph.outports.get(signal)?;
-                let wire = match &port.from.value {
+                let wire = match graph.direct(&port.from.value) {
                     WireReference::Inport(inport) => of_inport(inport)?,
                     wire => wire.clone(),
                 };
