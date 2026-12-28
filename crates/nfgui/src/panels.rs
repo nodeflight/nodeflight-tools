@@ -503,7 +503,8 @@ fn problems(ui: &mut Ui, document: &Document) {
         });
         return;
     }
-    for found in problems.list {
+    for problem in problems.list {
+        let found = &problem.diagnostic;
         let (icon, colour): (_, Color32) = match found.severity {
             Severity::Error => (icon::X_CIRCLE, ui.visuals().error_fg_color),
             Severity::Warning => (icon::WARNING, ui.visuals().warn_fg_color),

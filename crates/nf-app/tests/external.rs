@@ -24,10 +24,12 @@ use std::io;
 use std::rc::Rc;
 
 use nf_app::{
-    Dependency, GraphOwner, Origin, Recovery, Relock, Storage, StorageChanges, Workspace,
+    Dependency, GraphItem, GraphOwner, Origin, Recovery, Relock, Site, Storage, StorageChanges,
+    Unplaced, Workspace,
 };
 use nf_core::catalog::Listing;
 use nf_core::catalog::symbol::ParamLinks;
+use nf_core::model::Name;
 use nf_core::netlist::ReadError;
 use support::common::{nested, symbols};
 use support::{Files, commands, flat, projects, selection};
@@ -331,7 +333,10 @@ fn a_snapshot_stays_as_it_was() {
     });
     let analysis = analysis.join().expect("compiler returns");
     assert_eq!(analysis.version, w.version());
-    assert_eq!(analysis.diagnostics, w.diagnostics());
+    let found = analysis.problems.iter().map(|problem| &problem.diagnostic);
+    let mut found: Vec<_> = found.cloned().collect();
+    nf_core::diagnostic::sort(&mut found);
+    assert_eq!(found, w.diagnostics());
     let text = |doc: &Option<String>| doc.clone().unwrap_or_default();
     let before = text(&snapshot.graph(TOP).expect("graph exists").1.doc);
     set_doc(&mut w, "Mine");
@@ -593,4 +598,65 @@ fn a_lock_does_not_overwrite_a_changed_project_file() {
     let expected = "[save error]: Cannot save bench-lib.nfproj, changed in storage";
     assert_eq!(error, Err(expected.to_owned()));
     assert_eq!(files.text(NAME), changed);
+}
+
+/// Two blocks of the same form change places in the file, so that the line of one is the
+/// line of the other. Each finding keeps the item of the text that it was made for.
+#[test]
+fn a_finding_keeps_its_item_when_the_text_changes() {
+    let files = Shared::new();
+    files.edit(TOP, "block sine module=print_f", "block sine module=no");
+    let mut w = files.open();
+    let site = |w: &Workspace<Box<dyn Storage>>| {
+        let project = w.snapshot().expect("project loads");
+        let found = project.analyse().problems.into_iter();
+        let mut found = found.filter(|p| p.diagnostic.headline == "Unknown module no");
+        found.next().expect("module is unknown")
+    };
+    let before = site(&w);
+    let text = files.text(TOP);
+    let at = |name: &str| {
+        let start = text.find(&format!("block {name} ")).expect("block exists");
+        let end = start + text[start..].find("\n}\n").expect("block ends") + 3;
+        start..end
+    };
+    let (filt, sine) = (&text[at("filt")], &text[at("sine")]);
+    let mut blocks = text.replace(sine, "SINE").replace(filt, sine);
+    blocks = blocks.replace("SINE", filt);
+    files
+        .0
+        .borrow_mut()
+        .insert(TOP.to_owned(), blocks.into_bytes());
+    let seen = w.storage_changes();
+    w.reload_from(&seen).expect("files are as seen");
+    let after = site(&w);
+    assert_ne!(before.diagnostic.position, after.diagnostic.position);
+    assert_eq!(before.site, after.site);
+    let expected = Site::Graph {
+        graph: TOP.to_owned(),
+        item: GraphItem::Block(Name::new("sine").expect("name is valid")),
+    };
+    assert_eq!(after.site, Ok(expected));
+}
+
+/// A project with a text error shows an earlier state, whose lines are others.
+#[test]
+fn a_file_that_does_not_load_has_no_items() {
+    let files = Shared::new();
+    let mut w = files.open();
+    let shown = w.snapshot().expect("project loads");
+    files.edit(
+        TOP,
+        "block sine module=print_f {",
+        "block sine module=print_f {{",
+    );
+    let seen = w.storage_changes();
+    w.reload_from(&seen).expect("files are as seen");
+    let problems = w.load_problems(Some(&shown));
+    assert_eq!(problems.len(), w.load_errors().len());
+    assert!(!problems.is_empty());
+    for problem in problems {
+        assert_eq!(problem.diagnostic.path, TOP);
+        assert_eq!(problem.site, Err(Unplaced::Text));
+    }
 }

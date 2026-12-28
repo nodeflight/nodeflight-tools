@@ -72,6 +72,11 @@
 //! compiler runs on it in another thread, and its [`Analysis`] names the version
 //! that it belongs to.
 //!
+//! Each [`Problem`] of the analysis has a [`Site`], the item that the diagnostic is about,
+//! by its name. It comes from the state that the compiler ran on, so a position in another
+//! text of the file gives no item. [`Workspace::load_problems`] does the same for a
+//! project that does not load, whose window shows an earlier state.
+//!
 //! [`Snapshot::flagged_blocks`] lists the blocks in a graph, at any depth, whose modules
 //! have a warning or a class.
 //!
@@ -132,6 +137,7 @@ mod labels;
 mod misplaced;
 mod pins;
 mod policy;
+mod problem;
 pub mod query;
 mod recovery;
 mod revision;
@@ -161,6 +167,7 @@ pub use pins::{
     ResourceFunction, SlotChange, TagChoice, TagState, natural,
 };
 pub use policy::Origin;
+pub use problem::{Fault, Faults, GraphItem, Problem, Site, Unplaced};
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
 pub use shown::Scope;

@@ -24,10 +24,10 @@ use std::sync::Arc;
 use nf_app::command::Command;
 use nf_app::{
     Analysis, Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut,
-    Recovery, RestoredCut, Scope, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+    Problem, Recovery, RestoredCut, Scope, Snapshot, StepId, Storage, StorageChanges, Version,
+    Workspace,
 };
 use nf_core::compile::Computed;
-use nf_core::diagnostic::Diagnostic;
 use nf_core::format::FileKind;
 use nf_core::model::Graph;
 use nf_diagram::{Edit, Mode, Picture};
@@ -51,6 +51,8 @@ pub struct Document {
     workspace: Workspace<Box<dyn Storage>>,
     /// Last state that loaded.
     shown: Option<Snapshot>,
+    /// Findings that keep the present texts from loading.
+    load_problems: Vec<Problem>,
     /// Last result of the compiler, which can belong to an earlier state.
     analysis: Option<Analysis>,
     analyst: Analyst,
@@ -159,7 +161,8 @@ pub enum Question<'a> {
 pub struct Problems<'a> {
     /// The list is the one of the present texts.
     pub is_current: bool,
-    pub list: &'a [Diagnostic],
+    /// Errors, warnings and infos, in this order.
+    pub list: &'a [Problem],
 }
 
 /// Reason why a save does not happen.
@@ -201,6 +204,7 @@ impl Document {
             directory,
             workspace,
             shown: None,
+            load_problems: Vec::new(),
             analysis: None,
             analyst: Analyst::new(wake.clone()),
             watcher: host.watcher(wake),
@@ -269,17 +273,16 @@ impl Document {
     /// Returns the findings for the present texts, or those of an earlier state
     /// while the compiler runs.
     pub fn problems(&self) -> Problems<'_> {
-        let errors = self.workspace.load_errors();
-        if !errors.is_empty() {
+        if !self.load_problems.is_empty() {
             return Problems {
                 is_current: true,
-                list: errors,
+                list: &self.load_problems,
             };
         }
         let analysis = self.analysis.as_ref();
         Problems {
             is_current: analysis.is_some_and(|a| a.version == self.workspace.version()),
-            list: analysis.map_or(&[], |analysis| &analysis.diagnostics),
+            list: analysis.map_or(&[], |analysis| &analysis.problems),
         }
     }
 
@@ -511,6 +514,7 @@ impl Document {
                 .retain(|path, _| paths.contains(path.as_str()));
             self.shown = Some(snapshot);
         }
+        self.load_problems = self.workspace.load_problems(self.shown.as_ref());
         let targets = self.workspace.dependencies().into_iter();
         let targets = targets.flat_map(|dependency| match dependency {
             Dependency::File(path) => vec![Target::File(self.directory.join(path))],

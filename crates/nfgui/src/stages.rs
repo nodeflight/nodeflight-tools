@@ -25,8 +25,8 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_app::command::{BlocksOfStage, Command, RemovedStage};
-use nf_app::{Revisions, Snapshot, Stage, Version};
-use nf_core::diagnostic::Diagnostic;
+use nf_app::{Problem, Revisions, Snapshot, Stage, Version};
+use nf_core::diagnostic::Detail;
 use nf_core::model::{Name, Source, WireReference};
 use nf_diagram::{Edit, ItemId, free_name};
 
@@ -174,10 +174,9 @@ pub fn changes_order(commands: &[Command]) -> bool {
 }
 
 /// Returns the findings about reads of a later stage.
-pub fn late_reads(found: &[Diagnostic]) -> Vec<String> {
-    let late = found.iter().filter(|found| {
-        found.code == "stage error" && found.headline.contains("defined in later stage")
-    });
+pub fn late_reads(found: &[Problem]) -> Vec<String> {
+    let found = found.iter().map(|problem| &problem.diagnostic);
+    let late = found.filter(|found| found.detail == Detail::LaterStage);
     late.map(ToString::to_string).collect()
 }
 

@@ -23,7 +23,6 @@ use std::sync::{Arc, OnceLock};
 use nf_core::catalog::symbol::ParamLinks;
 use nf_core::catalog::{Direction, Units};
 use nf_core::compile::{Allocation, Computed, WireTarget, Wiring, compile, computed};
-use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, LoadedProject,
     Name, Named, Orientation, ParamValue, Point, Size,
@@ -36,6 +35,7 @@ use crate::copy::free_name;
 use crate::edit;
 use crate::labels;
 use crate::misplaced::TopOnly;
+use crate::problem::{Faults, Problem};
 use crate::revision::{Revision, Revisions};
 use crate::shown::{self, Given, Project, Scope};
 
@@ -143,8 +143,10 @@ pub struct Part<'a> {
 pub struct Analysis {
     /// State that the other fields belong to.
     pub version: Version,
-    /// Sorted as the compiler reports them.
-    pub diagnostics: Vec<Diagnostic>,
+    /// Errors, warnings, then infos, each in the order in which the compiler reports them.
+    pub problems: Vec<Problem>,
+    /// Errors and warnings by block.
+    pub faults: Faults,
     pub computed: Computed,
 }
 
@@ -186,9 +188,11 @@ impl Snapshot {
             Ok(compiled) => compiled.diagnostics,
             Err(diagnostics) => diagnostics,
         };
+        let problems = self.problems(diagnostics, |_| true);
         Analysis {
             version: self.version,
-            diagnostics,
+            faults: Faults::new(self, &problems),
+            problems,
             computed: computed(&self.project),
         }
     }

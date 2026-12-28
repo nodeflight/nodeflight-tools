@@ -264,7 +264,7 @@ pub fn status(
                 let found = problems
                     .list
                     .iter()
-                    .filter(|found| found.severity == severity);
+                    .filter(|found| found.diagnostic.severity == severity);
                 found.count()
             };
             let (errors, warnings) = (count(Severity::Error), count(Severity::Warning));

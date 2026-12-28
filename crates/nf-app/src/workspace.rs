@@ -33,8 +33,9 @@ use crate::edit::{self, LockError, Locked, Relock, own_files};
 use crate::error::{BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
 use crate::external::{Content, Dependency, Reads, Recorder, StorageChanges, known_names};
 use crate::policy::{Origin, Policy, hidden};
+use crate::problem::{Problem, Unplaced};
 use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
-use crate::revision::{Basis, Revisions, StepId};
+use crate::revision::{Basis, Revision, Revisions, StepId};
 use crate::snapshot::{Snapshot, Version};
 use crate::storage::Storage;
 use crate::view::View;
@@ -325,6 +326,25 @@ impl<S: Storage> Workspace<S> {
             State::Loaded(_) => &[],
             State::Invalid(errors) => errors,
         }
+    }
+
+    /// Returns the errors that hinder the load with their items in `shown`, an earlier
+    /// state of the workspace. A file that has another text by now gives none.
+    pub fn load_problems(&self, shown: Option<&Snapshot>) -> Vec<Problem> {
+        let errors = self.load_errors().iter().cloned();
+        let Some(shown) = shown else {
+            let problems = errors.map(|diagnostic| Problem {
+                diagnostic,
+                site: Err(Unplaced::Text),
+            });
+            return problems.collect();
+        };
+        shown.problems(errors, |path| {
+            let mut files = self.files.iter();
+            let file = files.find(|(own, _)| own.as_str() == path);
+            let text = file.and_then(|(_, file)| file.present.as_deref());
+            text.is_some_and(|text| shown.revision(path) == Some(Revision::of(text)))
+        })
     }
 
     /// Returns the project as `origin` may see it.
