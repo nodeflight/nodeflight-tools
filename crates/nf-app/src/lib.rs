@@ -102,6 +102,12 @@
 //! compiler counts them. [`Snapshot::choose_instance`] and its neighbours give the batches
 //! that change the peripheral of a block.
 //!
+//! # Variables
+//!
+//! [`Snapshot::variables`] gives the params of the netlist with their values, and the
+//! values of the variables files that no param takes. A [`VariableFilter`] selects and
+//! sorts them.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -135,6 +141,7 @@ mod stages;
 mod storage;
 mod types;
 mod unbind;
+mod variables;
 mod view;
 mod workspace;
 
@@ -161,5 +168,9 @@ pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;
 pub use storage::Storage;
 pub use unbind::Unbinding;
+pub use variables::{
+    GivenValue, ParamPlace, SortDirection, StrayReason, StrayValue, TunableParam, Variable,
+    VariableColumn, VariableFilter, VariableOrder, VariableTable,
+};
 pub use view::{Findings, View, VisibleFile};
 pub use workspace::{Applied, Step, Workspace};
