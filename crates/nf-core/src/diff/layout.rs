@@ -22,11 +22,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::Versions;
+use super::label::{self, LabelChange};
 use super::rename::Renames;
 use super::{Edit, Pair, by_name};
-use crate::model::{Block, Input, Note, Orientation, Point, Side, Size, Source};
+use crate::compile::WireTarget;
+use crate::model::{Block, Input, Note, Orientation, Point, Side, Size, Source, WireReference};
 
-/// Change of the drawing of an item that both versions have, or of a note.
+/// Change of the drawing of an item that both versions have, of a label or of a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayoutChange<'a> {
     Position {
@@ -43,7 +45,7 @@ pub enum LayoutChange<'a> {
         edit: Edit<Vec<&'a str>>,
     },
     Orientation {
-        block: &'a str,
+        item: Placed<'a>,
         change: Pair<Orientation>,
     },
     /// Side of an input that a wire feeds in both versions.
@@ -63,6 +65,17 @@ pub enum LayoutChange<'a> {
         input: &'a str,
         change: Pair<&'a [Point]>,
     },
+    Label {
+        /// Name in the new version, for a removed label in the old one.
+        name: &'a str,
+        change: LabelChange<'a>,
+    },
+    /// Reference of an input or an outport that reads a label in a version.
+    Reference {
+        /// Name in the new version.
+        target: WireTarget,
+        change: Pair<&'a WireReference>,
+    },
     Note {
         text: &'a str,
         edit: Edit<Point>,
@@ -74,6 +87,8 @@ pub enum LayoutChange<'a> {
 pub enum Placed<'a> {
     Inport(&'a str),
     Outport(&'a str),
+    Label(&'a str),
+    Tag { label: &'a str, tag: &'a str },
     Block(&'a str),
 }
 
@@ -84,6 +99,8 @@ pub(super) fn compare<'a>(versions: &Versions<'a>, renames: &Renames<'a>) -> Vec
     let Some([old, new]) = versions.both() else {
         return Vec::new();
     };
+    let graphs = [old, new];
+    let [old, new] = graphs.map(|version| version.direct());
     let mut changes = Vec::new();
     let mut position = |item, old, new| {
         let change = Pair::of(old, new);
@@ -99,6 +116,7 @@ pub(super) fn compare<'a>(versions: &Versions<'a>, renames: &Renames<'a>) -> Vec
             position(Placed::Outport(name), old.position, new.position);
         }
     }
+    label::compare(graphs[0], graphs[1], renames, &mut changes);
     for (name, versions) in renames.blocks(versions.items(|graph| &graph.blocks)) {
         if let Edit::Changed { old, new } = versions {
             block(name, old, new, &mut changes);
@@ -129,7 +147,7 @@ fn block<'a>(name: &'a str, old: &'a Block, new: &'a Block, changes: &mut Vec<La
     changes.extend(shown.map(|edit| LayoutChange::Shown { block: name, edit }));
     let orientation = Pair::of(old.orientation, new.orientation);
     changes.extend(orientation.map(|change| LayoutChange::Orientation {
-        block: name,
+        item: Placed::Block(name),
         change,
     }));
     for (input, versions) in by_name(&old.inputs, &new.inputs) {

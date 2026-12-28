@@ -256,7 +256,7 @@ documentation and layout.
 
 | Item | Example |
 | - | - |
-| Documentation | `doc: changed`, `block gen doc: added` |
+| Documentation | `doc: changed`, `block gen doc: added`, `label armed doc: changed` |
 | Schedule | `schedule fast priority: 4 -> 5` |
 | Param | `param gain default: 10.0 -> 12.5`; also `type`, `quantity`, `range` |
 | Inport, outport | `inport in quantity: x -> length`, `outport out: int.out -> lim.out` |
@@ -295,10 +295,13 @@ documentation and layout.
 - A default that is written out equals one that is left out: `pin_none`, the
   third number of a required version, the level `off` without an `ai` node.
 - A wire through a [label](formats/nfgraph.md#labels) counts as the direct wire from the
-  source of the label. The labels themselves give no line, not even with `--layout`.
-- The layout is `at`, `size`, `orient`, `side`, `via`, `show` and
-  `note`. One line reports it: `layout: also changed`, or `layout: only layout changed` when
-  nothing else differs. `--layout` lists the changes in its place:
+  source of the label, and a line of the meaning names that source. The labels
+  themselves are layout, apart from their documentation. A direct wire in place of a
+  label changes the layout alone. Another source of a label changes the inputs and
+  outports that read it.
+- The layout is `at`, `size`, `orient`, `side`, `via`, `show`, `note`, `label` and
+  `tag`. One line reports it: `layout: also changed`, or `layout: only layout changed`
+  when nothing else differs. `--layout` lists the changes in its place:
 
   ```
   layout block gen at: 340 60 -> 340 70
@@ -308,6 +311,15 @@ documentation and layout.
   layout lp_err.neg via: 740 90, 740 150 -> 740 90
   layout note "Low-pass": added 460 260
   ```
+
+  | Item | Example |
+  | - | - |
+  | Label | `label armed: added gate.out`, `label armed: removed gate.out`, without a source `label armed: added` |
+  | Name of a label | `label armed: renamed to ready` |
+  | Source of a label, and the wire to it | `label armed from: gate.out -> safe.out`, `label armed via: 300 90 -> 300 120` |
+  | Place of a label | `label armed at: 300 100 -> 300 120`, `label armed orient: right -> left` |
+  | Tag | `label armed tag front: added`, `label armed tag rear at: 600 400 -> 600 440` |
+  | Input or outport that reads a label in a version | `motor_1.armed from: gate.out -> armed.front`, `outport out from: armed.front -> ready.front` |
 
 - Netlists are compared line by line, by their words, without comments and
   blank lines. The order counts, since it is the order of execution: a line
@@ -330,6 +342,10 @@ renamed to one that only the new version has when all of these hold:
 Otherwise the block is removed and added. The inputs that read a renamed block
 give no line. Documentation and layout of the block may differ, and are
 reported.
+
+A label is reported as renamed under the same conditions: the source is the same, and
+every input and outport of both versions that reads a tag of one of the two reads the
+tag of that name of the other. Its readers then give no line.
 
 ### Projects
 

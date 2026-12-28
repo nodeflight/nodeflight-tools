@@ -16,7 +16,10 @@
 
 //! Comparison of two versions of a file of any kind, as lines of text.
 
-use super::{GraphDiff, Versions, graph, hardware, library, manifest, netlist, project, variables};
+use super::{
+    GraphDiff, GraphVersion, Versions, graph, hardware, library, manifest, netlist, project,
+    variables,
+};
 use crate::LineIndex;
 use crate::diagnostic::Diagnostic;
 use crate::format::{FileKind, Format};
@@ -91,13 +94,8 @@ pub fn file(
             FileDiff::of(&library(old.as_ref(), new.as_ref()))
         }
         Format::Graph => {
-            let mut versions = parse(files, Graph::parse)?;
-            // A label has no meaning apart from its wires.
-            versions
-                .iter_mut()
-                .flatten()
-                .for_each(Graph::connect_labels);
-            let [old, new] = versions;
+            let versions = parse(files, Graph::parse)?;
+            let [old, new] = versions.map(|graph| graph.map(GraphVersion::from));
             FileDiff::from(&graph(old.as_ref(), new.as_ref()))
         }
         Format::Hardware => {

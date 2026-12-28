@@ -42,6 +42,7 @@
 mod file;
 mod files;
 mod graph;
+mod label;
 mod layout;
 mod netlist;
 mod rename;
@@ -59,6 +60,7 @@ pub use graph::{
     BlockChange, GraphChange, GraphDiff, InportChange, OutportChange, ParamChange, Range,
     ScheduleChange, graph,
 };
+pub use label::{GraphVersion, LabelChange};
 pub use layout::{LayoutChange, Placed};
 pub use netlist::{LineChange, netlist};
 

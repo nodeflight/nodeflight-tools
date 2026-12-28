@@ -496,7 +496,7 @@ fn git_difftool_runs_the_command() {
 
 /// Wires through a label count as direct ones, in a file and in a project.
 #[test]
-fn a_label_is_no_difference() {
+fn a_label_changes_the_drawing_alone() {
     let root = scratch("diff-label");
     let (old_root, new_root) = (root.join("old"), root.join("new"));
     let (old, new) = (project(&old_root, "0.1"), project(&new_root, "0.1"));
@@ -510,8 +510,15 @@ fn a_label_is_no_difference() {
         "in from=\"cut.t\"",
     );
     let files = [&old_root, &new_root].map(|root| text(&root.join(graph)).to_owned());
-    assert_diff(&[&files[0], &files[1]], 0, &[]);
-    assert_diff(&[&old, &new], 0, &[]);
+    let layout = "layout: only layout changed";
+    assert_diff(&[&files[0], &files[1]], 0, &[layout]);
+    let layout = format!("library wave graph lowpass1: {layout}");
+    assert_diff(&[&old, &new], 0, &[&layout]);
+    let listed = [
+        "layout label cut: added rate.out",
+        "layout int.in from: rate.out -> cut.t",
+    ];
+    assert_diff(&["--layout", &files[0], &files[1]], 0, &listed);
     change(
         &new_root,
         graph,
@@ -519,7 +526,9 @@ fn a_label_is_no_difference() {
         "cut from=\"err.out\"",
     );
     let line = "int.in: rate.out -> err.out";
-    assert_diff(&[&files[0], &files[1]], 1, &[line]);
+    let also = "layout: also changed";
+    assert_diff(&[&files[0], &files[1]], 1, &[line, also]);
     let line = format!("library wave graph lowpass1: {line}");
-    assert_diff(&[&old, &new], 1, &[&line]);
+    let also = format!("library wave graph lowpass1: {also}");
+    assert_diff(&[&old, &new], 1, &[&line, &also]);
 }

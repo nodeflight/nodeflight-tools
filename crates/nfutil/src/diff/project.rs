@@ -20,7 +20,7 @@ use std::path::Path;
 
 use nf_core::catalog::Listing;
 use nf_core::diagnostic::{Diagnostic, Severity, at_start};
-use nf_core::diff::{self, FileDiff, Versions};
+use nf_core::diff::{self, FileDiff, GraphVersion, Versions};
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{
     Graph, Hardware, Items, Library, Named, Project, ProjectPath, SourceFile, Variables,
@@ -131,10 +131,8 @@ fn graph(
     layout: Layout,
 ) -> Result<Option<Report>, Vec<Diagnostic>> {
     let files = read_both(sides, paths, Graph::parse)?;
-    Ok(files.map(|mut versions| {
-        // A label has no meaning apart from its wires.
-        versions.iter_mut().for_each(Graph::connect_labels);
-        let [old, new] = versions;
+    Ok(files.map(|versions| {
+        let [old, new] = versions.map(GraphVersion::from);
         let changes = diff::graph(Some(&old), Some(&new));
         Report::of_file(FileDiff::from(&changes), layout)
     }))

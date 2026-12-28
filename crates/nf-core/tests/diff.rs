@@ -19,9 +19,8 @@
 mod common;
 
 use common::read_model;
-use nf_core::diff;
-use nf_core::format::{FileKind, Format};
-use nf_core::model::{Graph, Hardware, Library, Manifest, Project, SourceFile, Variables};
+use nf_core::diff::{self, GraphVersion};
+use nf_core::model::{Graph, Hardware, Library, Manifest, Project, Variables};
 use nf_core::netlist::Netlist;
 
 fn text(changes: &[impl ToString]) -> Vec<String> {
@@ -31,6 +30,7 @@ fn text(changes: &[impl ToString]) -> Vec<String> {
 /// Returns the lines of the meaning and those of the layout.
 fn graph_lines(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
     let (old, new) = (read_model(old, Graph::parse), read_model(new, Graph::parse));
+    let [old, new] = [old, new].map(GraphVersion::from);
     let diff = diff::graph(Some(&old), Some(&new));
     let lines = diff.changes.iter().map(|change| {
         let marker = if diff.is_interface(change) {
@@ -390,29 +390,195 @@ fn ring(names: [&str; 3]) -> String {
     .concat()
 }
 
+/// Two sources and the blocks that read them, `r` and `s`, by the references.
+fn read_by(references: [&str; 2]) -> String {
+    let source = |name: &str| block(name, "module=m", &format!("arg n={name}"));
+    let reader = |name: &str, from: &str| {
+        block(
+            name,
+            &format!("module={name}"),
+            &format!("input in from=\"{from}\""),
+        )
+    };
+    let [first, second] = references;
+    source("a") + &source("b") + &reader("r", first) + &reader("s", second)
+}
+
+/// Writes a label with its tags at `0 0`; `rest` holds the nodes after `at`.
+fn label(name: &str, properties: &str, rest: &str, tags: &[&str]) -> String {
+    let tags = tags.iter().map(|tag| format!("tag {tag} {{ at 0 0; }}; "));
+    let tags: String = tags.collect();
+    format!("label {name} {properties} {{ at 0 0; {rest}{tags}}}\n")
+}
+
 #[test]
-fn wires_through_a_label_count_as_direct_ones() {
-    let file = |nodes: &str| SourceFile {
-        name: "g.nfgraph".to_owned(),
-        bytes: format!("nodeflight-graph version=1\n{nodes}").into_bytes(),
+fn a_wire_that_becomes_a_label_changes_the_drawing_alone() {
+    let direct = read_by(["a.out", "a.out"]);
+    let labelled = label("l", "from=\"a.out\"", "", &["t", "u"]) + &read_by(["l.t", "l.u"]);
+    assert_layout(
+        &direct,
+        &labelled,
+        &[
+            "label l: added a.out",
+            "r.in from: a.out -> l.t",
+            "s.in from: a.out -> l.u",
+        ],
+    );
+    assert_layout(
+        &labelled,
+        &direct,
+        &[
+            "label l: removed a.out",
+            "r.in from: l.t -> a.out",
+            "s.in from: l.u -> a.out",
+        ],
+    );
+    assert_layout(&labelled, &labelled, &[]);
+    // A label without a source or a reader has no other line.
+    assert_layout(
+        &direct,
+        &(label("l", "", "doc D; ", &[]) + &direct),
+        &["label l: added"],
+    );
+}
+
+#[test]
+fn the_items_of_a_label_have_lines_of_their_own() {
+    let old = label("l", "from=\"a.out\"", "via 1 2; ", &["t", "u"]) + &read_by(["l.t", "l.t"]);
+    let new = "label l from=\"a.out\" { at 5 6 orient=up; via 3 4; tag t { at 7 8 orient=left; }; tag v { at 0 0; }; }\n"
+        .to_owned()
+        + &read_by(["l.t", "l.v"]);
+    assert_layout(
+        &old,
+        &new,
+        &[
+            "label l via: 1 2 -> 3 4",
+            "label l at: 0 0 -> 5 6",
+            "label l orient: right -> up",
+            "label l tag t at: 0 0 -> 7 8",
+            "label l tag t orient: right -> left",
+            "label l tag u: removed",
+            "label l tag v: added",
+            "s.in from: l.t -> l.v",
+        ],
+    );
+}
+
+/// The readers of a label have the change of the meaning.
+#[test]
+fn another_source_of_a_label_changes_its_readers() {
+    let format = "nodeflight-graph version=1\n";
+    let version = |properties: &str| {
+        format!("{format}{}", label("l", properties, "", &["t"])) + &read_by(["l.t", "a.out"])
     };
-    let lines = |old: &str, new: &str| {
-        let (old, new) = (file(old), file(new));
-        let kind = FileKind::Kdl(Format::Graph);
-        let diff = diff::file(kind, [Some(&old), Some(&new)]);
-        diff.expect("files are valid").lines()
+    let (from_a, from_b) = (version("from=\"a.out\""), version("from=\"b.out\""));
+    let (meaning, layout) = graph_lines(&from_a, &from_b);
+    assert_eq!(meaning, ["r.in: a.out -> b.out"]);
+    assert_eq!(layout, ["label l from: a.out -> b.out"]);
+    let (meaning, layout) = graph_lines(&from_a, &version(""));
+    assert_eq!(meaning, ["r.in: a.out -> l.t"]);
+    assert_eq!(layout, ["label l from: removed a.out"]);
+    // Without a reader, the netlist is the same.
+    let unread = |from: &str| label("l", from, "", &["t"]) + &read_by(["a.out", "a.out"]);
+    assert_layout(
+        &unread(""),
+        &unread("from=\"b.out\""),
+        &["label l from: added b.out"],
+    );
+}
+
+#[test]
+fn a_reader_of_another_label_is_reported() {
+    let labels =
+        |second: &str| label("l", "from=\"a.out\"", "", &["t"]) + &label("m", second, "", &["t"]);
+    // The same source.
+    let same = labels("from=\"a.out\"");
+    let port = |from: &str| format!("outport o from=\"{from}\" {{ at 0 0; }}\n");
+    assert_layout(
+        &(port("l.t") + &same + &read_by(["l.t", "l.t"])),
+        &(port("m.t") + &same + &read_by(["m.t", "l.t"])),
+        &["outport o from: l.t -> m.t", "r.in from: l.t -> m.t"],
+    );
+    let format = "nodeflight-graph version=1\n";
+    let other = format!("{format}{}", labels("from=\"b.out\""));
+    let read = |references| format!("{other}{}", read_by(references));
+    let (meaning, layout) = graph_lines(&read(["l.t", "l.t"]), &read(["m.t", "l.t"]));
+    assert_eq!(meaning, ["r.in: a.out -> b.out"]);
+    assert_eq!(layout, ["r.in from: l.t -> m.t"]);
+}
+
+#[test]
+fn a_renamed_label_is_one_change() {
+    let named = |name: &str, properties: &str| {
+        let tag = format!("{name}.t");
+        label(name, properties, "", &["t"]) + &read_by([&tag, &tag])
     };
-    let sources = block("a", "module=m", "doc A") + &block("b", "module=m", "doc B");
-    let reader = |from: &str| {
-        sources.clone() + &block("r", "module=r", &format!("input in from=\"{from}\""))
+    let source = "from=\"a.out\"";
+    let old = named("l", source);
+    assert_layout(&old, &named("k", source), &["label l: renamed to k"]);
+    // Also while the label has no source.
+    assert_layout(&named("l", ""), &named("k", ""), &["label l: renamed to k"]);
+    // Its source and its readers can have another name as well.
+    let blocks = |text: &str| {
+        text.replace("block a ", "block c ")
+            .replace("a.out", "c.out")
+            .replace("block r ", "block q ")
     };
-    let label =
-        |from: &str| format!("label l from=\"{from}\" {{ at 0 0; tag t {{ at 0 0; }}; }}\n");
-    let labelled = |from: &str| label(from) + &reader("l.t");
-    assert_eq!(lines(&reader("a.out"), &labelled("a.out")), [""; 0]);
-    assert_eq!(
-        lines(&labelled("a.out"), &labelled("b.out")),
-        ["r.in: a.out -> b.out"]
+    assert_graph(
+        &old,
+        &blocks(&named("k", source)),
+        &["block a: renamed to c", "block r: renamed to q"],
+    );
+    let (_, layout) = graph_lines(
+        &format!("nodeflight-graph version=1\n{old}"),
+        &format!(
+            "nodeflight-graph version=1\n{}",
+            blocks(&named("k", source))
+        ),
+    );
+    assert_eq!(layout, ["label l: renamed to k"]);
+    // One reader stays at the source.
+    let partly = label("k", source, "", &["t"]) + &read_by(["k.t", "a.out"]);
+    assert_layout(
+        &old,
+        &partly,
+        &[
+            "label k: added a.out",
+            "label l: removed a.out",
+            "r.in from: l.t -> k.t",
+            "s.in from: l.t -> a.out",
+        ],
+    );
+    // Two labels fit.
+    let unread = |names: &[&str]| -> String {
+        let labels = names.iter().map(|name| label(name, source, "", &[]));
+        labels.collect::<String>() + &read_by(["a.out", "a.out"])
+    };
+    assert_layout(
+        &unread(&["l"]),
+        &unread(&["j", "k"]),
+        &[
+            "label j: added a.out",
+            "label k: added a.out",
+            "label l: removed a.out",
+        ],
+    );
+}
+
+#[test]
+fn the_documentation_of_a_label_is_reported() {
+    let version = |name: &str, doc: &str| {
+        label(name, "from=\"a.out\"", doc, &[]) + &read_by(["a.out", "a.out"])
+    };
+    assert_graph(
+        &version("l", "doc A; "),
+        &version("l", "doc B; "),
+        &["label l doc: changed"],
+    );
+    assert_graph(
+        &version("l", ""),
+        &version("k", "doc B; "),
+        &["label k doc: added"],
     );
 }
 
@@ -790,7 +956,7 @@ fn netlists_differ_in_lines() {
 fn a_version_without_a_file_has_no_items() {
     let text =
         "nodeflight-graph version=1\nschedule s\nblock a module=m { at 0 0; }\nnote n { at 0 0; }";
-    let graph = read_model(text, Graph::parse);
+    let graph = GraphVersion::from(read_model(text, Graph::parse));
     let added = diff::graph(None, Some(&graph));
     assert_eq!(
         self::text(&added.changes),

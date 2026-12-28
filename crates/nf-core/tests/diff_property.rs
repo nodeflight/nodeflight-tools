@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use common::projects::{model_text, sources};
 use common::{Random, files, mutate, read_model};
-use nf_core::diff;
+use nf_core::diff::{self, GraphVersion};
 use nf_core::model::{
     Argument, ArgumentValue, At, Block, BlockKind, Graph, Hardware, Input, Items, Library,
     Manifest, MovedOutput, Name, Named, ParamKind, Point, Project, Real, ScheduleRole, Side,
@@ -270,7 +270,8 @@ impl Target {
 }
 
 fn lines(old: &Graph, new: &Graph) -> Vec<String> {
-    let diff = diff::graph(Some(old), Some(new));
+    let [old, new] = [old, new].map(|graph| GraphVersion::from(graph.clone()));
+    let diff = diff::graph(Some(&old), Some(&new));
     let layout = diff.layout.iter().map(|change| format!("layout {change}"));
     let changes = diff.changes.iter().map(ToString::to_string);
     changes.chain(layout).collect()

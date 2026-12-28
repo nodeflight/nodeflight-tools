@@ -14,23 +14,26 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Blocks that have another name and are the same otherwise.
+//! Blocks and labels that have another name and are the same otherwise.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::graph::definition;
+use super::label::{self, GraphVersion};
 use super::{Edit, by_name};
-use crate::model::{Block, Graph, Named, Source, WireReference};
+use crate::model::{Block, Graph, Label, Named, Source, WireReference};
 
-/// Blocks of the old version with their new names.
+/// Blocks and labels of the old version with their new names.
 #[derive(Debug, Default)]
 pub(super) struct Renames<'a> {
-    /// Old and new name. No name is in two pairs.
+    /// Old and new name of each block. No name is in two pairs.
     pairs: BTreeSet<(&'a str, &'a str)>,
+    /// The same for the labels.
+    labels: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Renames<'a> {
-    /// Returns whether two versions of a wire start at the same output.
+    /// Returns whether two versions of a wire start at the same output or tag.
     pub(super) fn is_same_wire(&self, old: &'a WireReference, new: &'a WireReference) -> bool {
         match (old, new) {
             (
@@ -39,7 +42,11 @@ impl<'a> Renames<'a> {
                     block: b,
                     output: other,
                 },
-            ) => output == other && (a == b || self.pairs.contains(&(a.as_str(), b.as_str()))),
+            ) => {
+                let pair = (a.as_str(), b.as_str());
+                let is_renamed = self.pairs.contains(&pair) || self.labels.contains(&pair);
+                output == other && (a == b || is_renamed)
+            }
             _ => old == new,
         }
     }
@@ -58,20 +65,13 @@ impl<'a> Renames<'a> {
 
     /// Returns the versions of every block, sorted by the new name, for a
     /// removed block by its old one.
-    pub(super) fn blocks(&self, [old, new]: [&'a [Block]; 2]) -> Vec<(&'a str, Edit<&'a Block>)> {
-        let names: BTreeMap<&str, &str> = self.pairs.iter().copied().collect();
-        let is_kept = |block: &&Block| !names.contains_key(block.name());
-        let previous: BTreeMap<&str, &Block> = old
-            .iter()
-            .filter_map(|block| Some((*names.get(block.name())?, block)))
-            .collect();
-        let mut blocks = by_name(old.iter().filter(is_kept), new);
-        for (name, versions) in &mut blocks {
-            if let (Edit::Added(new), Some(old)) = (*versions, previous.get(name)) {
-                *versions = Edit::Changed { old, new };
-            }
-        }
-        blocks
+    pub(super) fn blocks(&self, versions: [&'a [Block]; 2]) -> Vec<(&'a str, Edit<&'a Block>)> {
+        paired(&self.pairs, versions)
+    }
+
+    /// Returns the versions of every label, as [`blocks`](Self::blocks) does.
+    pub(super) fn labels(&self, versions: [&'a [Label]; 2]) -> Vec<(&'a str, Edit<&'a Label>)> {
+        paired(&self.labels, versions)
     }
 
     /// Returns whether every input of the block `new` reads the same as that
@@ -102,6 +102,34 @@ impl<'a> Renames<'a> {
     }
 }
 
+/// Returns the versions of every item, where `pairs` has the old and the new name of
+/// the renamed ones.
+fn paired<'a, T: Named>(
+    pairs: &BTreeSet<(&'a str, &'a str)>,
+    [old, new]: [&'a [T]; 2],
+) -> Vec<(&'a str, Edit<&'a T>)> {
+    let names: BTreeMap<&str, &str> = pairs.iter().copied().collect();
+    let is_kept = |item: &&T| !names.contains_key(item.name());
+    let previous: BTreeMap<&str, &T> = old
+        .iter()
+        .filter_map(|item| Some((*names.get(item.name())?, item)))
+        .collect();
+    let mut items = by_name(old.iter().filter(is_kept), new);
+    for (name, versions) in &mut items {
+        if let (Edit::Added(new), Some(old)) = (*versions, previous.get(name)) {
+            *versions = Edit::Changed { old, new };
+        }
+    }
+    items
+}
+
+/// Finds the blocks and the labels of `old` that `new` has under another name.
+pub(super) fn find<'a>(old: &'a GraphVersion, new: &'a GraphVersion) -> Renames<'a> {
+    let mut renames = blocks(old.direct(), new.direct());
+    renames.labels = label::find(old, new, &renames);
+    renames
+}
+
 /// Finds the blocks of `old` that `new` has under another name.
 ///
 /// A pair of a removed and an added block fits when module or graph,
@@ -110,7 +138,7 @@ impl<'a> Renames<'a> {
 /// outport of both versions that reads one of the two reads the other as
 /// well. A block with several fitting partners has none, and neither has a
 /// block that reads such a block.
-pub(super) fn find<'a>(old: &'a Graph, new: &'a Graph) -> Renames<'a> {
+fn blocks<'a>(old: &'a Graph, new: &'a Graph) -> Renames<'a> {
     let only_in = |blocks: &'a Graph, other: &Graph| -> Vec<&'a Block> {
         let blocks = blocks.blocks.iter();
         blocks

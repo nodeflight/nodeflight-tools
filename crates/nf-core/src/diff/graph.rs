@@ -16,12 +16,13 @@
 
 //! Difference of two graphs.
 
+use super::label::GraphVersion;
 use super::layout::{self, LayoutChange};
 use super::rename::{self, Renames};
 use super::{Constant, ContentEdit, Edit, Pair, by_name};
 use crate::model::{
-    Binding, Block, BlockKind, Graph, Inport, Items, Literal, Name, Outport, Param, ParamKind,
-    QuantityText, Schedule, ScheduleRole, Source, WireReference,
+    Binding, Block, BlockKind, Graph, Inport, Items, Label, Literal, Name, Outport, Param,
+    ParamKind, QuantityText, Schedule, ScheduleRole, Source, WireReference,
 };
 
 /// Difference of two versions of a graph.
@@ -62,6 +63,11 @@ pub enum GraphChange<'a> {
     Outport {
         name: &'a str,
         change: OutportChange<'a>,
+    },
+    /// Documentation of a label, whose other changes are those of the layout.
+    LabelDoc {
+        name: &'a str,
+        edit: ContentEdit,
     },
     Block {
         /// Name in the new version, for a removed block in the old one.
@@ -153,7 +159,9 @@ impl GraphDiff<'_> {
                 GraphChange::Outport { change, .. } => {
                     matches!(change, OutportChange::Added(_) | OutportChange::Removed(_))
                 }
-                GraphChange::Doc(_) | GraphChange::Block { .. } => false,
+                GraphChange::Doc(_) | GraphChange::LabelDoc { .. } | GraphChange::Block { .. } => {
+                    false
+                }
             }
     }
 }
@@ -162,14 +170,16 @@ impl GraphDiff<'_> {
 ///
 /// A name that both versions have is one block, whatever changed in it. A
 /// block that only one version has is reported as renamed when exactly one
-/// block of the other version fits, else as added or removed.
-pub fn graph<'a>(old: Option<&'a Graph>, new: Option<&'a Graph>) -> GraphDiff<'a> {
+/// block of the other version fits, else as added or removed. The same holds for
+/// labels, whose changes are changes of the layout: a wire through a label means the
+/// direct one.
+pub fn graph<'a>(old: Option<&'a GraphVersion>, new: Option<&'a GraphVersion>) -> GraphDiff<'a> {
     let versions = Versions { old, new };
     let renames = match (old, new) {
         (Some(old), Some(new)) => rename::find(old, new),
         _ => Renames::default(),
     };
-    let doc = |graph: Option<&'a Graph>| graph.and_then(|graph| graph.doc.as_ref());
+    let doc = |graph: Option<&'a GraphVersion>| graph.and_then(|graph| graph.direct().doc.as_ref());
     let doc = ContentEdit::of(doc(old), doc(new));
     let mut changes: Vec<_> = doc.map(GraphChange::Doc).into_iter().collect();
     schedules(versions.items(|graph| &graph.schedules), &mut changes);
@@ -177,6 +187,7 @@ pub fn graph<'a>(old: Option<&'a Graph>, new: Option<&'a Graph>) -> GraphDiff<'a
     inports(versions.items(|graph| &graph.inports), &mut changes);
     let outport_versions = versions.items(|graph| &graph.outports);
     outports(outport_versions, &renames, &mut changes);
+    labels(versions.labels(), &renames, &mut changes);
     let block_versions = versions.items(|graph| &graph.blocks);
     blocks(block_versions, &renames, &mut changes);
     GraphDiff {
@@ -188,18 +199,23 @@ pub fn graph<'a>(old: Option<&'a Graph>, new: Option<&'a Graph>) -> GraphDiff<'a
 
 /// Versions of a graph, `None` for one without a file.
 pub(super) struct Versions<'a> {
-    old: Option<&'a Graph>,
-    new: Option<&'a Graph>,
+    old: Option<&'a GraphVersion>,
+    new: Option<&'a GraphVersion>,
 }
 
 impl<'a> Versions<'a> {
     /// Returns the items of one kind of the old and the new version.
     pub(super) fn items<T>(&self, items: fn(&Graph) -> &Items<T>) -> [&'a [T]; 2] {
-        [self.old, self.new].map(|graph| graph.map_or(&[][..], |graph| items(graph).as_slice()))
+        [self.old, self.new]
+            .map(|graph| graph.map_or(&[][..], |graph| items(graph.direct()).as_slice()))
+    }
+
+    fn labels(&self) -> [&'a [Label]; 2] {
+        [self.old, self.new].map(|graph| graph.map_or(&[][..], |graph| graph.labels().as_slice()))
     }
 
     /// Returns both graphs; `None` when a version has no file.
-    pub(super) fn both(&self) -> Option<[&'a Graph; 2]> {
+    pub(super) fn both(&self) -> Option<[&'a GraphVersion; 2]> {
         Some([self.old?, self.new?])
     }
 
@@ -356,6 +372,20 @@ fn outports<'a>(
                 }
                 doc.map(OutportChange::Doc).into_iter().for_each(add);
             }
+        }
+    }
+}
+
+/// Compares the documentation of the labels.
+fn labels<'a>(
+    versions: [&'a [Label]; 2],
+    renames: &Renames<'a>,
+    changes: &mut Vec<GraphChange<'a>>,
+) {
+    for (name, versions) in renames.labels(versions) {
+        if let Edit::Changed { old, new } = versions {
+            let edit = ContentEdit::of(old.doc.as_ref(), new.doc.as_ref());
+            changes.extend(edit.map(|edit| GraphChange::LabelDoc { name, edit }));
         }
     }
 }

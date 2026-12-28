@@ -23,13 +23,14 @@ use nf_kdl::{Shown, Text, Value};
 use super::graph::{bindings, default, quantity, range};
 use super::{
     BlockChange, Constant, ContentEdit, Edit, GraphChange, GraphEntryChange, HardwareChange,
-    InportChange, LayoutChange, LibraryChange, LibraryEntryChange, LineChange, ManifestChange,
-    OutportChange, Pair, ParamChange, PeripheralChange, Placed, ProjectChange, Range,
-    ScheduleChange, StageChange, VariableChange,
+    InportChange, LabelChange, LayoutChange, LibraryChange, LibraryEntryChange, LineChange,
+    ManifestChange, OutportChange, Pair, ParamChange, PeripheralChange, Placed, ProjectChange,
+    Range, ScheduleChange, StageChange, VariableChange,
 };
+use crate::compile::WireTarget;
 use crate::model::{
     Block, BlockKind, Inport, LibraryEntry, Name, Param, Peripheral, Point, ScheduleRole, Size,
-    Source, Stage, Tool,
+    Source, Stage, Tool, WireReference,
 };
 use crate::netlist::Statement;
 use crate::schema::field::Keyword;
@@ -162,6 +163,7 @@ impl Display for GraphChange<'_> {
                     OutportChange::Doc(edit) => write!(f, " doc: {edit}"),
                 }
             }
+            Self::LabelDoc { name, edit } => write!(f, "label {name} doc: {edit}"),
             Self::Block { name, change } => match change {
                 BlockChange::Added(block) => write!(f, "block {name}: added {}", instance(block)),
                 BlockChange::Removed(block) => {
@@ -296,6 +298,8 @@ impl Display for Placed<'_> {
         match self {
             Self::Inport(name) => write!(f, "inport {name}"),
             Self::Outport(name) => write!(f, "outport {name}"),
+            Self::Label(name) => write!(f, "label {name}"),
+            Self::Tag { label, tag } => write!(f, "label {label} tag {tag}"),
             Self::Block(name) => write!(f, "block {name}"),
         }
     }
@@ -310,7 +314,7 @@ impl Display for LayoutChange<'_> {
                 let edit = edit.clone().map(|names| List(names).to_string());
                 write!(f, "block {block} show: {edit}")
             }
-            Self::Orientation { block, change } => write!(f, "block {block} orient: {change}"),
+            Self::Orientation { item, change } => write!(f, "{item} orient: {change}"),
             Self::InputSide {
                 block,
                 input,
@@ -325,18 +329,47 @@ impl Display for LayoutChange<'_> {
                 block,
                 input,
                 change,
-            } => {
-                let points = |points: &'_ [Point]| {
-                    (!points.is_empty()).then(|| List(points.iter()).to_string())
-                };
-                match Edit::join(points(change.old), points(change.new)) {
-                    Some(edit) => write!(f, "{block}.{input} via: {edit}"),
-                    // Two wires without bends do not differ.
-                    None => Ok(()),
+            } => write_bends(f, format_args!("{block}.{input}"), change),
+            Self::Label { name, change } => write_label(f, name, change),
+            Self::Reference { target, change } => {
+                match target {
+                    WireTarget::Input { .. } => write!(f, "{target}")?,
+                    WireTarget::Outport(name) => write!(f, "outport {name}")?,
                 }
+                write!(f, " from: {change}")
             }
             Self::Note { text, edit } => write!(f, "note {}: {edit}", Quoted(text)),
         }
+    }
+}
+
+/// Writes the bends of the wire to an item.
+fn write_bends(f: &mut Formatter<'_>, item: impl Display, change: &Pair<&[Point]>) -> Result {
+    let points = |points: &[Point]| (!points.is_empty()).then(|| List(points.iter()).to_string());
+    match Edit::join(points(change.old), points(change.new)) {
+        Some(edit) => write!(f, "{item} via: {edit}"),
+        // Two wires without bends do not differ.
+        None => Ok(()),
+    }
+}
+
+fn write_label(f: &mut Formatter<'_>, name: &str, change: &LabelChange<'_>) -> Result {
+    let source =
+        |source: &Option<&WireReference>| source.map_or_else(String::new, ToString::to_string);
+    match change {
+        LabelChange::Added(from) => {
+            write!(f, "label {name}: ")?;
+            write_edit(f, ContentEdit::Added, &source(from))
+        }
+        LabelChange::Removed(from) => {
+            write!(f, "label {name}: ")?;
+            write_edit(f, ContentEdit::Removed, &source(from))
+        }
+        LabelChange::Renamed { from } => write!(f, "label {from}: renamed to {name}"),
+        LabelChange::Source(edit) => write!(f, "label {name} from: {edit}"),
+        LabelChange::Bends(change) => write_bends(f, format_args!("label {name}"), change),
+        LabelChange::TagAdded(tag) => write!(f, "label {name} tag {tag}: added"),
+        LabelChange::TagRemoved(tag) => write!(f, "label {name} tag {tag}: removed"),
     }
 }
 
