@@ -123,3 +123,17 @@ fn a_subsystem_takes_vectors_through_its_ports() {
     assert!(readers.contains("inport nc {"), "{readers}");
     assert!(!readers.contains("size"), "{readers}");
 }
+
+/// Without a memory of the ports that it has visited, the search would try every path.
+#[test]
+fn a_graph_that_contains_itself_has_no_type() {
+    let inner: String = (0..4)
+        .map(|n| format!("block b{n} graph=part {{ at 0 0; input u from=\"u\"; }}\n"))
+        .collect();
+    let part = format!("inport u {{ at 0 0; }}\n{inner}");
+    let top = "block a graph=part { at 0 0; }\n";
+    let workspace = open(&project(top, &[("part", &part)]), flat::NAME);
+    let project = workspace.snapshot().expect("project loads");
+    assert_eq!(project.inport_type("part.nfgraph", "u"), None);
+    assert_eq!(project.input_type(TOP, "a", "u"), None);
+}
