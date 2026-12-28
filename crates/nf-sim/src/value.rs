@@ -40,6 +40,8 @@ pub enum ValueError {
     Period {
         rate: u32,
         decimation: u64,
+        /// Due times of the `sch_sim` in its pauses.
+        skipped: u128,
     },
     /// The end is not after the start.
     Window {
@@ -84,10 +86,20 @@ impl fmt::Display for ValueError {
             Self::Decimation(value) => {
                 write!(f, "Invalid decimation {value}, expected at least 1")
             }
-            Self::Period { rate, decimation } => write!(
-                f,
-                "Schedule period >2^32 us: {rate} Hz, decimation {decimation}"
-            ),
+            Self::Period {
+                rate,
+                decimation,
+                skipped,
+            } => {
+                write!(
+                    f,
+                    "Schedule period >2^32 us: {rate} Hz, decimation {decimation}"
+                )?;
+                match skipped {
+                    0 => Ok(()),
+                    _ => write!(f, ", {skipped} runs in pauses"),
+                }
+            }
             Self::Window { start, end } => {
                 write!(f, "Invalid end {end} s, expected after start {start} s")
             }

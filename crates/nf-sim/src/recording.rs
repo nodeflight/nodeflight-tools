@@ -28,7 +28,8 @@ use nf_record::{ReadError, Reader, Type, Value};
 use crate::clock::Clock;
 use crate::value::SimulatedTime;
 
-/// Values of channels, one per run of the schedule from run 0 on.
+/// Values of channels, one per run of the schedule from run 0 on. A run that a pause
+/// skips has none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recording {
     channels: BTreeMap<String, Values>,
@@ -106,7 +107,7 @@ impl Recording {
     /// values are those of [`Clock::runs`].
     pub fn read<'n, R: Read>(
         mut record: Reader<R>,
-        clock: Clock,
+        clock: &Clock,
         duration: SimulatedTime,
         signals: impl IntoIterator<Item = (&'n str, SignalType)>,
     ) -> Result<Self, RecordingError> {

@@ -59,7 +59,7 @@ fn bool_limit(text: &str) -> BoolLimit {
 }
 
 /// Checks a limit on bools at the runs of a clock for 1 s, `1` for true.
-fn on_bools(text: &str, clock: Clock, values: &str) -> Result<BoolOutcome, BoolLimitError> {
+fn on_bools(text: &str, clock: &Clock, values: &str) -> Result<BoolOutcome, BoolLimitError> {
     let runs = clock.runs(microseconds(1_000_000));
     let values = values.chars().map(|value| value == '1');
     evaluate_bool(&bool_limit(text), runs.zip(values))
@@ -67,7 +67,8 @@ fn on_bools(text: &str, clock: Clock, values: &str) -> Result<BoolOutcome, BoolL
 
 /// Checks a limit on values at 10 Hz.
 fn at_10_hertz(text: &str, values: &[f32]) -> Result<Outcome, EmptyWindow> {
-    let runs = clock(10).runs(microseconds(1_000_000));
+    let clock = clock(10);
+    let runs = clock.runs(microseconds(1_000_000));
     evaluate(&limit(text), runs.zip(values.iter().copied()))
 }
 
@@ -198,7 +199,7 @@ fn change(time_ms: u64, value: bool) -> Change {
 
 #[test]
 fn a_bool_holds_in_its_time() {
-    let holds = |text: &str, values: &str| match on_bools(text, clock(10), values) {
+    let holds = |text: &str, values: &str| match on_bools(text, &clock(10), values) {
         Ok(BoolOutcome::Holds(outcome)) => outcome,
         other => panic!("{text}: {other:?}"),
     };
@@ -226,12 +227,12 @@ fn a_bool_holds_in_its_time() {
         ("holds #true after=0.5", "00011"),
     ] {
         let expected = Err(BoolLimitError::EmptyWindow(EmptyWindow));
-        assert_eq!(on_bools(text, clock(10), values), expected, "{text}");
+        assert_eq!(on_bools(text, &clock(10), values), expected, "{text}");
     }
 }
 
 /// Returns the outcome of `changes` with the rest of the node.
-fn changes(node: &str, clock: Clock, values: &str) -> ChangesOutcome {
+fn changes(node: &str, clock: &Clock, values: &str) -> ChangesOutcome {
     match on_bools(&format!("changes {node}"), clock, values) {
         Ok(BoolOutcome::Changes(outcome)) => outcome,
         other => panic!("{node}: {other:?}"),
@@ -255,7 +256,7 @@ fn passed(changes: &[Change]) -> ChangesOutcome {
 #[test]
 fn a_bool_changes_at_the_times_and_at_no_other() {
     use ChangesOutcome::Unexpected;
-    let at = |node: &str, values: &str| changes(node, clock(10), values);
+    let at = |node: &str, values: &str| changes(node, &clock(10), values);
     let node = "0.3 0.7 from=#false within=0.0";
     let expected = [change(300, true), change(700, false)];
     assert_eq!(at(node, "0001111000"), passed(&expected));
@@ -275,7 +276,7 @@ fn a_bool_changes_at_the_times_and_at_no_other() {
 
 #[test]
 fn a_change_can_be_at_time_0() {
-    let at = |node: &str, values: &str| changes(node, clock(10), values);
+    let at = |node: &str, values: &str| changes(node, &clock(10), values);
     let node = "0 from=#false within=0";
     assert_eq!(at(node, "1111111111"), passed(&[change(0, true)]));
     assert_eq!(at(node, "0111111111"), missing(true, 0, 0));
@@ -285,7 +286,7 @@ fn a_change_can_be_at_time_0() {
 
 #[test]
 fn a_change_has_a_delay_from_the_first_sample_on() {
-    let at = |node: &str, values: &str| changes(node, clock(10), values);
+    let at = |node: &str, values: &str| changes(node, &clock(10), values);
     // The sum of 0.7 and 0.1 is below 0.8 as a binary64.
     let node = "0.7 from=#false within=0.1";
     assert_eq!(at(node, "0000000111"), passed(&[change(700, true)]));
@@ -317,6 +318,7 @@ fn a_change_has_a_delay_from_the_first_sample_on() {
 fn a_slow_schedule_has_the_next_sample_of_a_time() {
     // Runs at 0.3 s and 0.7 s.
     let slow = clock(10).decimated(4).expect("factor is valid");
+    let slow = &slow;
     let node = "0.05 0.31 from=#false within=0.0";
     let expected = [change(300, true), change(700, false)];
     assert_eq!(changes(node, slow, "10"), passed(&expected));
@@ -345,10 +347,10 @@ fn a_slow_schedule_has_the_next_sample_of_a_time() {
 fn windows_of_changes_that_touch_do_not_overlap() {
     let node = "0.2 0.4 from=#false within=0.1";
     let expected = [change(300, true), change(400, false)];
-    assert_eq!(changes(node, clock(10), "0001000000"), passed(&expected));
+    assert_eq!(changes(node, &clock(10), "0001000000"), passed(&expected));
     let found = on_bools(
         "changes 0.2 0.4 from=#false within=0.2",
-        clock(10),
+        &clock(10),
         "0001000000",
     );
     assert!(
@@ -359,10 +361,14 @@ fn windows_of_changes_that_touch_do_not_overlap() {
 
 #[test]
 fn a_change_needs_a_sample_at_or_after_its_time() {
-    let found = on_bools("changes 0.95 from=#false within=0", clock(10), "0000000000");
+    let found = on_bools(
+        "changes 0.95 from=#false within=0",
+        &clock(10),
+        "0000000000",
+    );
     assert!(matches!(found, Err(BoolLimitError::MissingSample(_))));
     // The record ends before the time.
-    let found = on_bools("changes 0.5 from=#false within=0", clock(10), "00000");
+    let found = on_bools("changes 0.5 from=#false within=0", &clock(10), "00000");
     assert!(matches!(found, Err(BoolLimitError::MissingSample(_))));
 }
 
@@ -434,7 +440,7 @@ fn a_record_has_one_sample_per_run() {
         let record = record(samples);
         let reader = Reader::new(&record[..]).expect("header is valid");
         let channels = [(channel, signal_type)];
-        let recording = Recording::read(reader, clock, microseconds(12_000), channels);
+        let recording = Recording::read(reader, &clock, microseconds(12_000), channels);
         recording.map_err(|error| error.to_string())
     };
     let read = |samples: &[(u32, u32, f32)], channel: &str| {

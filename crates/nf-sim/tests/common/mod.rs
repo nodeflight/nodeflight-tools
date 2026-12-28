@@ -28,6 +28,7 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use nf_core::model::LoadedProject;
+use nf_core::model::simulation::{Pause, Pauses};
 use nf_record::{Name, Reader, Sample, Value};
 use nf_sim::{Clock, Level, Signal, SimulatedTime, Stimulus, Time};
 
@@ -87,6 +88,21 @@ pub fn microseconds(count: u64) -> SimulatedTime {
 
 pub fn clock(rate: u32) -> Clock {
     Clock::new(rate).expect("rate is valid")
+}
+
+/// Returns pauses with their starts and ends in microseconds.
+pub fn pauses(times: &[(u32, u32)]) -> Pauses {
+    let mut pauses = Pauses::default();
+    for &(after, until) in times {
+        let pause = Pause::new(after, until).expect("pause is valid");
+        pauses.insert(pause).expect("pauses do not overlap");
+    }
+    pauses
+}
+
+/// Returns the clock of a `sch_sim` with pauses.
+pub fn paused(rate: u32, times: &[(u32, u32)]) -> Clock {
+    Clock::with_pauses(rate, pauses(times)).expect("rate is valid")
 }
 
 pub fn stimulus(input: &str, clock: Clock, signal: impl Into<Signal>) -> Stimulus {

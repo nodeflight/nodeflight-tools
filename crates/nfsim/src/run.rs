@@ -199,9 +199,9 @@ fn clocks<'b>(bench: &'b Bench<'_>) -> Result<BTreeMap<&'b str, Clock>, Failure>
 }
 
 /// Returns the clock of a schedule that a signal of the bench is on.
-fn clock_of(clocks: &BTreeMap<&str, Clock>, schedule: &str) -> Clock {
+fn clock_of<'c>(clocks: &'c BTreeMap<&str, Clock>, schedule: &str) -> &'c Clock {
     // The schedules of the signals are those of the bench.
-    *clocks.get(schedule).expect("bench has the schedule")
+    clocks.get(schedule).expect("bench has the schedule")
 }
 
 /// Returns the values of the inputs. The paths of records start at the directory
@@ -222,7 +222,7 @@ fn stimuli(
         let channel = nf_record::Name::new(input.channel.as_str());
         let channel = channel.expect("bench has names of channels");
         let clock = clock_of(clocks, &input.schedule);
-        Stimulus::new(channel, clock, signal).map_err(|error| failure_at(&place, error))
+        Stimulus::new(channel, clock.clone(), signal).map_err(|error| failure_at(&place, error))
     });
     stimuli.collect()
 }
@@ -249,7 +249,7 @@ fn read_records(
         let outputs = bench.outputs.iter();
         let outputs = outputs.filter(|output| *output.schedule == *schedule);
         let channels = outputs.map(|output| (output.channel.as_str(), output.limits.signal_type()));
-        let recording = Recording::read(reader, *clock, duration, channels);
+        let recording = Recording::read(reader, clock, duration, channels);
         let recording = recording.map_err(|error| failed(&error))?;
         recordings.insert(schedule.into_owned(), recording);
     }

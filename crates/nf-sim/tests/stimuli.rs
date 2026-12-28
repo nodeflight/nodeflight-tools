@@ -97,8 +97,8 @@ fn times_do_not_drift() {
 fn a_decimated_schedule_runs_with_the_last_run_of_each_group() {
     let slow = clock(1000).decimated(4).expect("factor is valid");
     // The sample at time 0 is not a run.
-    assert_eq!(times(slow, 12_000), [0, 3000, 7000, 11_000]);
     assert_eq!(slow.hertz(), 250.0);
+    assert_eq!(times(slow, 12_000), [0, 3000, 7000, 11_000]);
     let nested = clock(3000)
         .decimated(2)
         .and_then(|clock| clock.decimated(3));
@@ -119,7 +119,7 @@ fn a_step_is_at_the_first_run_from_its_time_on() {
     assert_eq!(step_time(clock(3000), 0.000_334), Some(666));
     assert_eq!(step_time(clock(3000), 0.001), Some(1000));
     let slow = clock(1000).decimated(4).expect("factor is valid");
-    assert_eq!(step_time(slow, 0.001), Some(3000));
+    assert_eq!(step_time(slow.clone(), 0.001), Some(3000));
     assert_eq!(step_time(slow, 0.003), Some(3000));
 }
 
@@ -223,7 +223,7 @@ fn bools(clock: Clock, signal: BoolSignal) -> Vec<bool> {
         other => panic!("{other:?} is no bool"),
     };
     let duration = microseconds(1_000_000);
-    let first = stimulus("u", clock, signal);
+    let first = stimulus("u", clock.clone(), signal);
     let samples: Vec<_> = first.samples(duration).collect();
     let mut record = Vec::new();
     first
@@ -387,8 +387,11 @@ fn a_record_has_the_samples() {
 fn a_period_beyond_the_format_is_an_error() {
     // The largest step between two samples is 2^32 - 1 us.
     let clock = clock(1);
-    assert!(clock.decimated(4294).is_ok());
-    let error = clock.decimated(4295).expect_err("period is too long");
+    assert!(clock.clone().decimated(4294).is_ok());
+    let error = clock
+        .clone()
+        .decimated(4295)
+        .expect_err("period is too long");
     assert_eq!(
         error.to_string(),
         "[value error]: Schedule period >2^32 us: 1 Hz, decimation 4295"
@@ -444,7 +447,7 @@ fn a_sine_beyond_half_of_the_rate_is_an_error() {
         })
     };
     let slow = clock(1000).decimated(4).expect("factor is valid");
-    let new = |signal| Stimulus::new(name("u"), slow, signal);
+    let new = |signal| Stimulus::new(name("u"), slow.clone(), signal);
     assert!(new(sine(124.9)).is_ok());
     assert!(new(chirp(124.9, 1.0)).is_ok());
     for signal in [sine(125.0), chirp(125.0, 1.0), chirp(1.0, 125.0)] {

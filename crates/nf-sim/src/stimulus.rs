@@ -62,8 +62,9 @@ impl Stimulus {
     /// Returns the samples of a simulation: time in microseconds and value at
     /// each run of the schedule.
     ///
-    /// A sample at time 0 comes first, also when a decimated schedule has no run
-    /// there: the firmware counts the times of a record from its first sample.
+    /// A sample at time 0 comes first, also when the schedule has no run there, by a
+    /// `sch_decim` or a pause: the firmware counts the times of a record from its
+    /// first sample.
     pub fn samples(&self, duration: SimulatedTime) -> impl Iterator<Item = (u64, Value)> {
         let start = Run {
             time_us: 0,
