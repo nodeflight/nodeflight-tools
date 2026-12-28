@@ -51,7 +51,7 @@ pub(super) fn marks(ui: &mut Ui, picture: &Picture, wire: &WireId) {
 }
 
 /// Returns the text of a quantity, with the unit of a known one.
-fn described(picture: &Picture, quantity: &WireQuantity) -> String {
+pub(super) fn described(picture: &Picture, quantity: &WireQuantity) -> String {
     let WireQuantity::Known(text) = quantity else {
         return quantity.to_string();
     };

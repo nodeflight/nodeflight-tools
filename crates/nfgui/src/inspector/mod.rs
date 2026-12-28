@@ -28,6 +28,7 @@ mod dropdown;
 mod entry;
 mod form;
 mod graph;
+mod label;
 mod peripheral;
 mod shown;
 mod stage;
@@ -276,7 +277,10 @@ impl Inspector {
                     Subject::Item(ItemId::Outport(name)) => {
                         graph::port(&mut form, ui, Section::Outport, name)
                     }
-                    Subject::Item(ItemId::Label(_) | ItemId::Tag { .. }) => {}
+                    Subject::Item(ItemId::Label(name)) => label::show(&mut form, ui, name),
+                    Subject::Item(ItemId::Tag { label, tag }) => {
+                        label::tag(&mut form, ui, label, tag)
+                    }
                     Subject::Item(note @ ItemId::Note(_)) => graph::note(&mut form, ui, note),
                     Subject::Wire(wire) => wire::show(&mut form, ui, wire),
                     Subject::Several => {

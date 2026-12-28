@@ -330,7 +330,11 @@ enum Feed {
 fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
     let source = block.inputs.get(port.name).map(|input| &input.source);
     let shown = match source {
-        Some(Source::Wire { from, .. }) => format!("wire {}", from.value),
+        Some(Source::Wire { from, .. }) => {
+            let graph = form.picture.graph();
+            let from = graph.map(|graph| entry::source_text(graph, &from.value));
+            format!("wire {}", from.unwrap_or_default())
+        }
         Some(Source::Param(param)) => format!("param {}", param.value),
         None => NONE.to_owned(),
     };

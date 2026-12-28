@@ -21,7 +21,7 @@ use nf_core::Shown;
 use nf_core::catalog::{self, ArgumentKind, Bounds, Number, ValueType};
 use nf_core::model::{
     ArgumentValue, BlockKind, Graph, HierarchicalName, Literal, Name, NumericParam, ParamKind,
-    ParamValue, QuantityText, ScheduleRole,
+    ParamValue, QuantityText, ScheduleRole, WireReference,
 };
 use nf_diagram::{Edit, ItemId, Picture};
 
@@ -38,6 +38,7 @@ pub(super) enum Target {
     /// label.
     Item(ItemId),
     BlockDoc(String),
+    LabelDoc(String),
     /// Argument of a block that is no wire.
     Argument {
         block: String,
@@ -70,6 +71,14 @@ pub(super) enum ParamPart {
 
 pub(super) fn name(text: &str) -> Result<Name, String> {
     Name::new(text).ok_or_else(|| format!("[edit error]: Invalid name {}", Shown(text)))
+}
+
+/// Returns the text for the start of a wire. A tag is shown by the name of its label.
+pub(super) fn source_text(graph: &Graph, from: &WireReference) -> String {
+    match graph.label_of(from) {
+        Some(label) => format!("label {}", label.name.value),
+        None => from.to_string(),
+    }
 }
 
 /// Returns the setting for a text whose absence is the empty text.
@@ -349,6 +358,7 @@ impl Target {
                 name.to_string()
             }
             Self::Item(ItemId::Label(label) | ItemId::Tag { label, .. }) => label.to_string(),
+            Self::LabelDoc(label) => graph.labels.get(label)?.doc.clone()?,
             Self::BlockDoc(block) => graph.blocks.get(block)?.doc.clone()?,
             Self::Argument { block, argument } => {
                 let argument = graph.blocks.get(block)?.arguments.get(argument)?;
@@ -400,6 +410,7 @@ impl Target {
             Self::Item(ItemId::Label(label) | ItemId::Tag { label, .. }) => {
                 format!("Rename label {label}")
             }
+            Self::LabelDoc(label) => format!("Set description of label {label}"),
             Self::Schedule(name, SchedulePart::Name) | Self::Param(name, ParamPart::Name) => {
                 format!("Rename {name}")
             }
@@ -429,6 +440,7 @@ impl Target {
         let mut label = self.label();
         let command = match self {
             Self::Item(item) => return picture.rename(item, text).map_err(|r| r.to_string()),
+            Self::LabelDoc(label) => return Ok(picture.describe_label(label, doc(text))),
             Self::Argument { block, argument } => {
                 let value = argument_value(picture, block, argument, text)?;
                 return set_argument(picture, block, argument, value);

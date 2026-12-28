@@ -163,12 +163,14 @@ fn a_label_is_added_by_hand() {
         assert!(editor.has_part("The label has no source yet."));
         assert_eq!(editor.value("Name"), "label");
         create(editor, "speed");
+        assert_eq!(editor.value("Source of label"), "none");
     });
     assert_eq!(lines[0], "+label speed {");
     let lines = changed(WIRED, |editor| {
         editor.choose(editor.center("src: out"), "Add label");
         assert!(editor.has_part("The label reads src.out."));
         create(editor, "speed");
+        assert_eq!(editor.value("Source of label"), "src.out");
     });
     assert_eq!(lines[0], "+label speed from=\"src.out\" {");
 }
@@ -267,9 +269,14 @@ fn a_rename_reaches_every_reader() {
         editor.settle();
         assert_eq!(flags(editor, "rate").len(), 3);
     });
-    let mut sorted = [from_canvas, changes(&start, &expected)];
+    let from_inspector = changed(LABELLED, |editor| {
+        editor.click_at(flags(editor, "speed")[0]);
+        editor.enter("Name of label", "rate");
+    });
+    let mut sorted = [from_canvas, from_inspector, changes(&start, &expected)];
     sorted.iter_mut().for_each(|lines| lines.sort());
-    assert_eq!(sorted[0], sorted[1]);
+    assert_eq!(sorted[0], sorted[2]);
+    assert_eq!(sorted[1], sorted[2]);
 }
 
 #[test]
@@ -346,6 +353,26 @@ fn a_label_becomes_wires_and_a_port() {
     assert!(!editor.is_enabled("Undo"));
     editor.save();
     assert_eq!(place.read(PATH), before);
+}
+
+#[test]
+fn the_inspector_shows_a_label_and_a_tag() {
+    let lines = changed(LABELLED, |editor| {
+        editor.click_at(flags(editor, "speed")[0]);
+        assert_eq!(editor.value("Name of label"), "speed");
+        assert_eq!(editor.value("Source of label"), "src.out");
+        assert!(editor.has("2 readers"));
+        editor.click_at(flags(editor, "speed")[1]);
+        assert!(editor.has("Tag of label") && editor.has("1 reader"));
+        editor.click_at(flags(editor, "speed")[0]);
+        editor.enter("Description of label", "Speed of the wheel.");
+    });
+    assert_eq!(lines, ["+doc \"Speed of the wheel.\""]);
+    let lines = changed(LABELLED, |editor| {
+        editor.click_at(flags(editor, "empty")[0]);
+        editor.pick("Source of label", "mid.out");
+    });
+    assert_eq!(lines, ["-label empty {", "+label empty from=\"mid.out\" {"]);
 }
 
 #[test]

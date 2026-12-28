@@ -222,21 +222,22 @@ have a wide line around them.
 ### New blocks
 
 A new block has a free name, made from the name of its module or graph, and a free
-place near the pointer, clear of blocks, notes and labels. When the graph has one schedule, the block takes it for each
-argument that needs one. The other arguments and the inputs are empty. The project
-stays editable with such a block and can be saved, and the panel Problems names what
-is missing.
+place near the pointer, clear of blocks, notes and labels. When the graph has one
+schedule, the block takes it for each argument that needs one. The other arguments and
+the inputs are empty. The project stays editable with such a block and can be saved, and
+the panel Problems names what is missing.
 
 A deletion takes the wires of the deleted items along.
 
 ### Copy and paste
 
-The clipboard has blocks, notes, labels and tags as a [text](copies.md). It goes to another graph,
-to another project in another window, and to any program that takes a text. A later
-change of the graph does not change the copy.
+The clipboard has blocks, notes, labels and tags as a [text](copies.md). It goes to
+another graph, to another project in another window, and to any program that takes a
+text. A later change of the graph does not change the copy.
 
-- `Copy` and `Cut` take the selected blocks, notes, labels and tags. Ports are part of the interface
-  of the graph and stay out. A message tells their number. A cut leaves them in place.
+- `Copy` and `Cut` take the selected blocks, notes, labels and tags. Ports are part of
+  the interface of the graph and stay out. A message tells their number. A cut leaves
+  them in place.
 - `Paste` puts the items at the pointer. `Paste` of the menu of the window, and
   `Duplicate`, put them beside other items, at a free place.
 - The new items are selected. [Copies](copies.md#paste) has the rules for their names,
@@ -405,6 +406,8 @@ frequency, and two pins with the same number on different ports share an externa
 | Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note |
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Port, note | Its fields |
+| Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers, and `none` |
+| Tag | Name and source of its label, and the inputs that read the tag |
 | Wire | Source, target and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
 | Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
@@ -418,8 +421,9 @@ peripheral is part of its [pins](#pins). A marked field misses a value that the 
 needs. An empty argument is left out of the file.
 
 The choice of an input has its present wire, the params that fit, and `none`. A param
-takes the place of the wire. A new wire is drawn in the graph. An input of the type
-`arming` and an input of a vector take no param.
+takes the place of the wire. A wire from a tag is shown as `wire label <name>`. A new
+wire is drawn in the graph. An input of the type `arming` and an input of a vector take
+no param.
 
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last

@@ -240,7 +240,10 @@ fn summary(picture: &Picture, kind: Section, name: &str) -> String {
             let quantity = graph.inports.get(name)?.quantity.as_ref()?;
             Some(quantity.value.to_string())
         }
-        Section::Outport => Some(format!("from {}", graph.outports.get(name)?.from.value)),
+        Section::Outport => {
+            let from = &graph.outports.get(name)?.from.value;
+            Some(format!("from {}", entry::source_text(graph, from)))
+        }
     };
     picture.graph().and_then(find).unwrap_or_default()
 }
@@ -301,7 +304,7 @@ fn fields(form: &mut Form<'_>, ui: &mut Ui, kind: Section, name: &str) {
             let from = graph
                 .outports
                 .get(name)
-                .map(|port| port.from.value.to_string());
+                .map(|port| entry::source_text(graph, &port.from.value));
             form.choice(
                 ui,
                 &label("Source"),
