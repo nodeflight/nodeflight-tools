@@ -54,7 +54,7 @@ const TEXT: &str = "s.nfscen: passed
 duration 0.02 s
 
 firmware and configuration
-  build ID 70e364697c36f47b8d1989954e7875e782bc683b
+  build ID 4438976d814bc11c6cbc9a6f8e09da46a6a5a5bf
 
 schedules
   fast: 1000 Hz, priority 3
@@ -83,7 +83,7 @@ const JSON: &str = r#"{
   "scenario": "s.nfscen",
   "result": "passed",
   "duration": 0.02,
-  "build_id": "70e364697c36f47b8d1989954e7875e782bc683b",
+  "build_id": "4438976d814bc11c6cbc9a6f8e09da46a6a5a5bf",
   "schedules": [
     {
       "name": "fast",
