@@ -20,8 +20,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::ffi::OsString;
+use std::io::IsTerminal as _;
 use std::path::Path;
 use std::process::ExitCode;
+
+use nfgui::{Elsewhere, End};
 
 const USAGE: &str = "\
 Graphical editor for the projects of NodeFlight
@@ -55,12 +58,30 @@ fn main() -> ExitCode {
         [_, argument, ..] => return unknown(argument),
     };
     match nfgui::run(project) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(End::Closed) => ExitCode::SUCCESS,
+        Ok(End::Elsewhere(elsewhere)) => report(elsewhere),
         Err(error) => {
             eprintln!("[gui error]: Cannot open window, {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Tells what has come of a project that another editor has open.
+fn report(elsewhere: Elsewhere) -> ExitCode {
+    let code = match elsewhere {
+        Elsewhere::InFront => return ExitCode::SUCCESS,
+        Elsewhere::Behind { .. } => ExitCode::SUCCESS,
+        Elsewhere::Silent { .. } => ExitCode::FAILURE,
+    };
+    eprintln!("{elsewhere}");
+    // A start from a file manager has nobody who reads the line.
+    if !std::io::stderr().is_terminal()
+        && let Err(error) = nfgui::show_message(&elsewhere.to_string())
+    {
+        eprintln!("[gui error]: Cannot open window, {error}");
+    }
+    code
 }
 
 fn unknown(argument: &OsString) -> ExitCode {

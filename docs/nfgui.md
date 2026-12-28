@@ -16,12 +16,13 @@ nfgui [project.nfproj]
 
 | Exit code | Meaning |
 | - | - |
-| 0 | The user has closed the window |
-| 1 | The window cannot open |
+| 0 | The user has closed the window, or [another editor](#one-editor-per-project) has the project open and has got the request to show it |
+| 1 | The window cannot open, or another editor has the project open and does not answer |
 | 2 | Usage error |
 
 Without a project, the window offers the dialog for a project file and the recent
-projects. The editor has one project open at a time.
+projects. The editor has one project open at a time, and a project is open in
+[one editor](#one-editor-per-project) at a time.
 
 ## Window
 
@@ -474,4 +475,39 @@ window are in the state directory of the user:
 | Linux | `$XDG_STATE_HOME/nfgui`, by default `~/.local/state/nfgui` |
 | Windows, macOS | Directory for local application data |
 
-Two editors with the same project share its recovery file.
+## One editor per project
+
+A project opens only once. A second start with the same project asks the running editor to
+come to the front, and ends. The running editor shows `Project is already open here`.
+
+| Result | Output of the second start | Exit code |
+| - | - | - |
+| The window of the running editor has the focus | None | 0 |
+| The window does not get the focus within 1 s | `[project info]: Already open in other editor, process <id>` | 0 |
+| The running editor does not answer within 2 s | `[project error]: Already open in other editor without answer, process <id>` | 1 |
+
+The message goes to the error output. When that is no terminal, as after a start from a file
+manager, a small window shows the message as well. The process ID is left out when it is
+unknown.
+
+The menu, the recent projects and the dialog for a project file do the same in an editor that
+runs. That editor keeps the project that it has open, and shows the message in its window.
+
+The system decides whether the window comes to the front:
+
+| System | Behaviour |
+| - | - |
+| X11 | The editor restores its window and asks the window manager to activate it. Some window managers mark the window instead, for example when it is on another workspace |
+| Wayland | A program cannot raise its window. The editor asks for attention, and the desktop decides how to show that |
+| Windows | The running editor gets no request. The second start ends with `[project info]` and exit code 0 |
+
+Paths that lead to the same file through symbolic links are one project. A copy is another
+project.
+
+The editor holds a lock of the operating system on the file `<digest>.lock` beside the
+recovery file, and listens on the socket `<digest>.socket` there. The lock ends with the
+process, also after a crash. The lock file stays and has no meaning by itself.
+
+The lock covers the editors of one user on one computer. `nfutil`, `nfmcp` and text editors can
+change the files at any time. When the state directory cannot be written, or its file
+system has no locks, the project opens without a lock.

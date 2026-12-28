@@ -30,8 +30,11 @@ use crate::catalog::CatalogView;
 const RECENT: &str = "recent.json";
 /// File with the choices of the user for the window.
 const SETTINGS: &str = "settings.json";
-/// Directory with one file per project that has unsaved texts.
+/// Directory with the files per project: the unsaved texts and what keeps a second
+/// editor away.
 const RECOVERY: &str = "recovery";
+/// Suffix of the file with the unsaved texts of a project.
+const TEXTS: &str = "json";
 /// Recent projects that the program remembers.
 const MAX_RECENT: usize = 10;
 
@@ -39,12 +42,38 @@ const MAX_RECENT: usize = 10;
 #[derive(Debug, Clone)]
 pub struct Kept(Option<PathBuf>);
 
+/// Project as the state directory knows it, the same for every path that led to it when
+/// it was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectKey(PathBuf);
+
+impl ProjectKey {
+    pub fn of(project: &Path) -> Self {
+        let resolved = fs::canonicalize(project).or_else(|_| std::path::absolute(project));
+        Self(resolved.unwrap_or_else(|_| project.to_owned()))
+    }
+
+    /// Returns the path without symbolic links.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn digest(&self) -> Digest {
+        Digest::of(self.0.as_os_str().as_encoded_bytes())
+    }
+
+    /// Returns the name of a file of the project in the state directory.
+    fn file(&self, suffix: &str) -> String {
+        format!("{RECOVERY}/{}.{suffix}", self.digest())
+    }
+}
+
 /// Reason why a file is not kept. `Display` writes `[state error]:` and a
 /// headline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeepError {
-    path: PathBuf,
-    kind: io::ErrorKind,
+    pub path: PathBuf,
+    pub kind: io::ErrorKind,
 }
 
 impl fmt::Display for KeepError {
@@ -119,20 +148,20 @@ impl Kept {
     }
 
     /// Writes the unsaved texts of a project in place of the last ones.
-    pub fn write_texts(&self, project: &Path, texts: Recovery) -> Result<(), KeepError> {
+    pub fn write_texts(&self, project: &ProjectKey, texts: Recovery) -> Result<(), KeepError> {
         let file = RecoveryFile {
-            project: project.display().to_string(),
+            project: project.path().display().to_string(),
             texts,
         };
-        self.write(&recovery_file(project), &json(&file))
+        self.write(&project.file(TEXTS), &json(&file))
     }
 
     /// Removes the unsaved texts of a project.
-    pub fn remove_texts(&self, project: &Path) -> Result<(), KeepError> {
+    pub fn remove_texts(&self, project: &ProjectKey) -> Result<(), KeepError> {
         let Some(directory) = &self.0 else {
             return Ok(());
         };
-        let path = directory.join(recovery_file(project));
+        let path = directory.join(project.file(TEXTS));
         match fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 let kind = error.kind();
@@ -143,11 +172,11 @@ impl Kept {
     }
 
     /// Reads the unsaved texts of a project.
-    pub fn left_texts(&self, project: &Path) -> LeftTexts {
+    pub fn left_texts(&self, project: &ProjectKey) -> LeftTexts {
         let Some(directory) = &self.0 else {
             return LeftTexts::None;
         };
-        let path = directory.join(recovery_file(project));
+        let path = directory.join(project.file(TEXTS));
         let Ok(bytes) = fs::read(&path) else {
             return LeftTexts::None;
         };
@@ -161,6 +190,14 @@ impl Kept {
                 }
             }
         }
+    }
+
+    /// Returns the path for a file of a project beside its unsaved texts, in a directory
+    /// that exists; `None` when nothing can be kept.
+    pub fn project_file(&self, project: &ProjectKey, suffix: &str) -> Option<PathBuf> {
+        let path = self.0.as_ref()?.join(project.file(suffix));
+        create_private(path.parent()?).ok()?;
+        Some(path)
     }
 
     /// Writes a file at once: a crash leaves the old or the new content.
@@ -192,14 +229,6 @@ fn create_private(directory: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(directory)
-}
-
-/// Returns the name of the file for the unsaved texts of a project, the same for
-/// every path that leads to it.
-fn recovery_file(project: &Path) -> String {
-    let resolved = fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
-    let digest = Digest::of(resolved.as_os_str().as_encoded_bytes());
-    format!("{RECOVERY}/{digest}.json")
 }
 
 fn json(value: &impl Serialize) -> Vec<u8> {
@@ -266,7 +295,8 @@ mod tests {
     fn texts_belong_to_their_project() {
         let directory = tempfile::tempdir().expect("directory is new");
         let kept = Kept::new(Some(directory.path().to_owned()));
-        let (a, b) = (Path::new("/none/a.nfproj"), Path::new("/none/b.nfproj"));
+        let key = |path| ProjectKey::of(Path::new(path));
+        let (a, b) = (&key("/none/a.nfproj"), &key("/none/b.nfproj"));
         kept.write_texts(a, texts("one"))
             .expect("directory is writable");
         kept.write_texts(a, texts("two"))
@@ -282,10 +312,10 @@ mod tests {
     fn a_damaged_file_goes_aside() {
         let directory = tempfile::tempdir().expect("directory is new");
         let kept = Kept::new(Some(directory.path().to_owned()));
-        let project = Path::new("/none/a.nfproj");
+        let project = &ProjectKey::of(Path::new("/none/a.nfproj"));
         kept.write_texts(project, texts("one"))
             .expect("directory is writable");
-        let path = directory.path().join(recovery_file(project));
+        let path = directory.path().join(project.file(TEXTS));
         fs::write(&path, "{\"project\": ").expect("file is writable");
         let LeftTexts::Damaged(aside) = kept.left_texts(project) else {
             panic!("file is damaged");
@@ -301,6 +331,7 @@ mod tests {
         assert_eq!(kept.add_recent(project), Ok(()));
         assert_eq!(kept.write_catalog_view(CatalogView::Blocks), Ok(()));
         assert_eq!(kept.catalog_view(), CatalogView::List);
+        let project = &ProjectKey::of(project);
         assert_eq!(kept.write_texts(project, texts("one")), Ok(()));
         assert_eq!(kept.left_texts(project), LeftTexts::None);
     }

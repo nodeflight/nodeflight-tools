@@ -28,6 +28,8 @@ mod analyst;
 mod app;
 mod bars;
 mod catalog;
+mod channel;
+mod claim;
 mod command;
 mod dialogs;
 mod dock;
@@ -38,16 +40,22 @@ mod kept;
 mod panels;
 mod pins;
 mod press;
+mod raise;
 mod stages;
 mod tabs;
 mod toasts;
 
 use std::path::Path;
 
-use eframe::egui::ViewportBuilder;
+use eframe::egui::{CentralPanel, Key, Label, Ui, ViewportBuilder, ViewportCommand};
+
+use app::Opening;
+use claim::Attempt;
+use kept::Kept;
 
 pub use app::App;
 pub use catalog::CatalogView;
+pub use claim::Elsewhere;
 pub use command::{Action, Request, ViewCommand};
 pub use dock::PanelKind;
 pub use host::{FileChoice, Host, System, Wake};
@@ -66,9 +74,35 @@ const RENDERER: eframe::Renderer = if cfg!(any(windows, target_os = "macos")) {
     eframe::Renderer::Glow
 };
 
-/// Opens the window with `project`, and returns when the user closes it.
-pub fn run(project: Option<&Path>) -> eframe::Result {
+/// How a run of the editor ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// The user has closed the window.
+    Closed,
+    /// Another editor has the project open, and no window has opened.
+    Elsewhere(Elsewhere),
+}
+
+/// Opens the window with `project`, and returns when the user closes it. When another
+/// editor has the project open, that one gets the request to come to the front.
+pub fn run(project: Option<&Path>) -> eframe::Result<End> {
     let state = System.state_directory();
+    let opening = match project {
+        None => None,
+        Some(path) => {
+            let lease = match claim::attempt(&Kept::new(state.clone()), path) {
+                Attempt::Leased(lease) => Ok(lease),
+                Attempt::Elsewhere(holder) => holder.ask(),
+            };
+            match lease {
+                Ok(lease) => Some(Opening {
+                    path: path.to_owned(),
+                    lease,
+                }),
+                Err(elsewhere) => return Ok(End::Elsewhere(elsewhere)),
+            }
+        }
+    };
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(TITLE)
@@ -80,10 +114,57 @@ pub fn run(project: Option<&Path>) -> eframe::Result {
         persistence_path: state.map(|directory| directory.join("window.ron")),
         ..Default::default()
     };
-    let project = project.map(Path::to_owned);
     let app = move |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
-        let app = App::new(&cc.egui_ctx, Box::new(System), project.as_deref());
+        let app = App::start(&cc.egui_ctx, Box::new(System), opening);
         Ok(Box::new(app))
     };
-    eframe::run_native(APP_ID, options, Box::new(app))
+    eframe::run_native(APP_ID, options, Box::new(app))?;
+    Ok(End::Closed)
+}
+
+/// Shows a text in a small window until the user closes it.
+pub fn show_message(text: &str) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title(TITLE)
+            .with_app_id(APP_ID)
+            .with_inner_size([540.0, 100.0])
+            .with_resizable(false),
+        renderer: RENDERER,
+        persist_window: false,
+        // Never written. Without a path, the window library creates a directory of its
+        // own, and the file of the editor has the size of the other window.
+        persistence_path: System
+            .state_directory()
+            .map(|state| state.join("message.ron")),
+        centered: true,
+        ..Default::default()
+    };
+    let app = Message(text.to_owned());
+    eframe::run_native(APP_ID, options, Box::new(|_| Ok(Box::new(app))))
+}
+
+/// Window with a text and a button to close it.
+struct Message(String);
+
+impl eframe::App for Message {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        CentralPanel::default().show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| {
+                ui.add(Label::new(&self.0).wrap());
+                ui.add_space(12.0);
+                let is_closed = ui.button("Close").clicked();
+                let keys = [Key::Escape, Key::Enter];
+                if is_closed || ui.input(|input| keys.iter().any(|key| input.key_pressed(*key))) {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                }
+            });
+        });
+    }
+
+    /// Nothing of this window is kept.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
 }

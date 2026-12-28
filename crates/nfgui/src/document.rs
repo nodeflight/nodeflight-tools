@@ -34,8 +34,9 @@ use nf_diagram::{Edit, Mode, Picture};
 use nf_watch::{Status, Target, Watch};
 
 use crate::analyst::Analyst;
+use crate::claim::Lease;
 use crate::host::{Host, Wake};
-use crate::kept::{KeepError, Kept, LeftTexts};
+use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
 
 /// Time between a change and the recovery file that has it, in seconds.
 const BACKUP_DELAY: f64 = 3.0;
@@ -44,6 +45,8 @@ const BACKUP_DELAY: f64 = 3.0;
 pub struct Document {
     /// Absolute path of the project file.
     path: PathBuf,
+    /// Keeps other editors away for as long as the document lives.
+    lease: Lease,
     directory: PathBuf,
     workspace: Workspace<Box<dyn Storage>>,
     /// Last state that loaded.
@@ -168,13 +171,14 @@ pub enum SaveError {
 }
 
 impl Document {
-    /// Opens a project file. The texts of an earlier run are returned beside it, and
-    /// the document writes none until [`restore`](Self::restore) or
-    /// [`discard_left`](Self::discard_left).
+    /// Opens the project file at `path`, which `lease` is for. The texts of an earlier
+    /// run are returned beside it, and the document writes none until
+    /// [`restore`](Self::restore) or [`discard_left`](Self::discard_left).
     pub fn open(
         host: &dyn Host,
         kept: &Kept,
         path: &Path,
+        lease: Lease,
         wake: Wake,
     ) -> Result<(Self, LeftTexts), OpenError> {
         let error = || OpenError::Path(path.to_owned());
@@ -184,7 +188,7 @@ impl Document {
         let directory = path.parent().ok_or_else(error)?.to_owned();
         let workspace = Workspace::open(host.storage(&directory), name);
         let workspace = workspace.map_err(OpenError::Project)?;
-        let left = match kept.left_texts(&path) {
+        let left = match kept.left_texts(lease.key()) {
             // The texts have reached the files.
             LeftTexts::Found(texts) if workspace.has_texts(&texts) => LeftTexts::None,
             left => left,
@@ -204,6 +208,7 @@ impl Document {
             backup,
             pictures: HashMap::new(),
             path,
+            lease,
         };
         document.follow();
         Ok((document, left))
@@ -213,10 +218,13 @@ impl Document {
         &self.path
     }
 
+    pub fn key(&self) -> &ProjectKey {
+        self.lease.key()
+    }
+
     /// Returns whether `path` leads to the project file.
     pub fn is_at(&self, path: &Path) -> bool {
-        let resolved = |path: &Path| std::fs::canonicalize(path).ok();
-        self.path == path || resolved(path).is_some_and(|own| resolved(&self.path) == Some(own))
+        self.path == path || ProjectKey::of(path) == *self.key()
     }
 
     /// Returns the name of the project file without suffix.
@@ -549,8 +557,8 @@ impl Document {
         }
         self.backup = Backup::Current;
         match texts {
-            Some(texts) => kept.write_texts(&self.path, texts),
-            None => kept.remove_texts(&self.path),
+            Some(texts) => kept.write_texts(self.key(), texts),
+            None => kept.remove_texts(self.key()),
         }
     }
 
@@ -559,7 +567,7 @@ impl Document {
         match self.backup {
             // The user has not seen the texts of the earlier run.
             Backup::Held => Ok(()),
-            Backup::Current | Backup::Due(_) => kept.remove_texts(&self.path),
+            Backup::Current | Backup::Due(_) => kept.remove_texts(self.key()),
         }
     }
 }

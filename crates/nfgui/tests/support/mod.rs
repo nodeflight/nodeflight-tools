@@ -132,12 +132,13 @@ impl Place {
         fs::write(self.path(path), text).expect("file is writable");
     }
 
-    /// Returns the recovery files.
+    /// Returns the files with unsaved texts.
     pub fn recovery(&self) -> Vec<PathBuf> {
         let entries = fs::read_dir(self.state.path().join("recovery"));
         let entries = entries.into_iter().flatten();
         entries
             .map(|entry| entry.expect("entry is readable").path())
+            .filter(|path| path.extension().is_some_and(|suffix| suffix == "json"))
             .collect()
     }
 
@@ -147,10 +148,15 @@ impl Place {
     }
 
     pub fn start(&self, project: Option<&Path>) -> Editor {
+        Self::start_in(self.state.path(), project)
+    }
+
+    /// Opens the editor with another state directory.
+    pub fn start_in(state: &Path, project: Option<&Path>) -> Editor {
         let watcher = ManualWatcher::default();
         let choice = Rc::new(RefCell::new(None));
         let host = TestHost {
-            state: self.state.path().to_owned(),
+            state: state.to_owned(),
             watcher: watcher.clone(),
             choice: choice.clone(),
         };

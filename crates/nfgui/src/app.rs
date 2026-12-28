@@ -18,10 +18,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::task::{Context as TaskContext, Poll, Wake as TaskWake, Waker};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
+use eframe::egui::{
+    CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, UserAttentionType, ViewportCommand,
+};
 use nf_app::command::Command;
 use nf_app::{
     BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
@@ -30,6 +34,8 @@ use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
 use crate::catalog::CatalogPanel;
+use crate::channel::{Answer, Visit};
+use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, ConflictAnswer, LeftAnswer, NameAnswer, NameField,
@@ -42,6 +48,7 @@ use crate::inspector::{Entry, Inspector, Outgoing};
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
+use crate::raise::{self, Move, Raise, WindowState};
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::tabs::{TabId, Tabs};
 use crate::toasts::Toasts;
@@ -67,11 +74,31 @@ pub struct App {
     toasts: Toasts,
     /// Dialog of the system for a project file.
     choice: Option<FileChoice>,
+    /// Project that another editor has open.
+    asking: Option<Asking>,
+    /// Requests of other editors come from every lease of this one.
+    inbox: Sender<Visit>,
+    visits: Receiver<Visit>,
+    raise: Raise,
+    /// The window has come up on request, and the user does not know why yet.
+    has_arrived: bool,
     dialog: Option<Dialog>,
     had_focus: bool,
     /// The user has decided about unsaved changes, and the window closes.
     is_closing: bool,
     title: String,
+}
+
+/// Project that this editor may open.
+pub(crate) struct Opening {
+    pub path: PathBuf,
+    pub lease: Lease,
+}
+
+/// Request to the editor that has a project open.
+struct Asking {
+    path: PathBuf,
+    result: Receiver<Result<Lease, Elsewhere>>,
 }
 
 /// Question that waits for an answer. The one about files that others have changed
@@ -169,7 +196,7 @@ impl Unnamed {
 /// What happens after the open project.
 enum Next {
     Close,
-    Open(PathBuf),
+    Open(Opening),
 }
 
 /// Asks for a frame when a dialog of the system has an answer.
@@ -182,13 +209,23 @@ impl TaskWake for FrameWaker {
 }
 
 impl App {
-    /// Builds the window, and opens `project` in it.
+    /// Builds the window, and opens `project` in it unless another editor has it.
     pub fn new(ctx: &Context, host: Box<dyn Host>, project: Option<&Path>) -> Self {
+        let mut app = Self::start(ctx, host, None);
+        if let Some(project) = project {
+            app.choose(ctx, project.to_owned(), 0.0);
+        }
+        app
+    }
+
+    /// Builds the window, and opens a project in it that is there for this editor.
+    pub(crate) fn start(ctx: &Context, host: Box<dyn Host>, opening: Option<Opening>) -> Self {
         let mut fonts = FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
         ctx.set_fonts(fonts);
         let frame = ctx.clone();
         let kept = Kept::new(host.state_directory());
+        let (inbox, visits) = mpsc::channel();
         let mut app = Self {
             host,
             wake: Arc::new(move || frame.request_repaint()),
@@ -205,13 +242,19 @@ impl App {
             dock: Dock::default(),
             toasts: Toasts::default(),
             choice: None,
+            asking: None,
+            inbox,
+            visits,
+            raise: Raise::Rest,
+            has_arrived: false,
             dialog: None,
             had_focus: true,
             is_closing: false,
             title: String::new(),
         };
-        if let Some(project) = project {
-            app.open(project);
+        if let Some(mut opening) = opening {
+            app.listen(&mut opening.lease);
+            app.open(opening);
         }
         app
     }
@@ -295,8 +338,10 @@ impl App {
 
     /// Opens a project in place of the present one, whose unsaved changes the user
     /// has decided about.
-    fn open(&mut self, path: &Path) {
-        let opened = Document::open(&*self.host, &self.kept, path, self.wake.clone());
+    fn open(&mut self, opening: Opening) {
+        let Opening { path, lease } = opening;
+        let wake = self.wake.clone();
+        let opened = Document::open(&*self.host, &self.kept, &path, lease, wake);
         let (document, left) = match opened {
             Ok(opened) => opened,
             Err(error) => return self.toasts.error(error),
@@ -354,16 +399,100 @@ impl App {
         self.tabs_version = version;
     }
 
-    /// Opens the project that the user has chosen, unless it is the open one.
+    /// Opens the project that the user has chosen, unless it is the open one. When
+    /// another editor has it, that one gets the request to come to the front.
     fn choose(&mut self, ctx: &Context, path: PathBuf, now: f64) {
+        self.asking = None;
         if self
             .document
             .as_ref()
             .is_some_and(|document| document.is_at(&path))
         {
             self.toasts.result("Project is already open", now);
-        } else {
-            self.proceed(ctx, Next::Open(path));
+            return;
+        }
+        match claim::attempt(&self.kept, &path) {
+            Attempt::Leased(lease) => self.take_lease(ctx, path, lease),
+            Attempt::Elsewhere(holder) => {
+                let (sender, result) = mpsc::channel();
+                let wake = self.wake.clone();
+                thread::spawn(move || {
+                    // The user can have chosen another project in the meantime.
+                    let _ = sender.send(holder.ask());
+                    wake();
+                });
+                self.asking = Some(Asking { path, result });
+            }
+        }
+    }
+
+    fn take_lease(&mut self, ctx: &Context, path: PathBuf, mut lease: Lease) {
+        self.listen(&mut lease);
+        self.proceed(ctx, Next::Open(Opening { path, lease }));
+    }
+
+    fn listen(&mut self, lease: &mut Lease) {
+        if let Err(error) = lease.listen(self.inbox.clone(), self.wake.clone()) {
+            self.toasts.error(error);
+        }
+    }
+
+    /// Takes the answer of the editor that has the chosen project open.
+    fn poll_asking(&mut self, ctx: &Context, now: f64) {
+        // The result can lead to a question, which waits for its turn.
+        if self.dialog.is_some() {
+            return;
+        }
+        let Some(asking) = self.asking.take() else {
+            return;
+        };
+        match asking.result.try_recv() {
+            Err(TryRecvError::Empty) => self.asking = Some(asking),
+            Err(TryRecvError::Disconnected) | Ok(Err(Elsewhere::InFront)) => {}
+            Ok(Ok(lease)) => self.take_lease(ctx, asking.path, lease),
+            Ok(Err(behind @ Elsewhere::Behind { .. })) => {
+                self.toasts.result(behind.to_string(), now);
+            }
+            Ok(Err(silent @ Elsewhere::Silent { .. })) => self.toasts.error(silent),
+        }
+    }
+
+    /// Lets the window come to the front when another editor asks for it.
+    fn answer_visits(&mut self, ctx: &Context) {
+        let document = self.document.as_ref().map(Document::key);
+        let next = match &self.dialog {
+            Some(Dialog::Unsaved(Next::Open(opening))) => Some(opening.lease.key()),
+            _ => None,
+        };
+        let is_here = |visit: &Visit| {
+            let mut keys = document.into_iter().chain(next);
+            keys.any(|key| visit.is_about(key))
+        };
+        // The time of the window stands still while it is hidden.
+        let now = Instant::now();
+        for visit in self.visits.try_iter() {
+            if is_here(&visit) {
+                self.raise.ask(visit, now);
+            } else {
+                visit.answer(Answer::Gone);
+            }
+        }
+        self.raise.retain(is_here);
+        let window = ctx.input(|input| WindowState {
+            has_focus: input.raw.focused,
+            is_minimized: input.viewport().minimized == Some(true),
+        });
+        match self.raise.advance(window, now) {
+            Move::None => {}
+            Move::Command(command) => ctx.send_viewport_cmd(command),
+            Move::Arrived => {
+                self.has_arrived = true;
+                let reset = UserAttentionType::Reset;
+                ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(reset));
+            }
+        }
+        if self.raise.is_rising() {
+            ctx.request_repaint_after(raise::INTERVAL);
         }
     }
 
@@ -379,7 +508,7 @@ impl App {
 
     fn go_on(&mut self, ctx: &Context, next: Next) {
         match next {
-            Next::Open(path) => self.open(&path),
+            Next::Open(opening) => self.open(opening),
             Next::Close => {
                 self.end_document();
                 self.is_closing = true;
@@ -401,6 +530,10 @@ impl App {
 
     /// Takes what other threads and programs have done since the last frame.
     fn poll(&mut self, ctx: &Context, now: f64) {
+        self.poll_asking(ctx, now);
+        if std::mem::take(&mut self.has_arrived) {
+            self.toasts.result("Project is already open here", now);
+        }
         if let Some(document) = &mut self.document {
             document.poll();
         }
@@ -1062,6 +1195,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Runs also while the window is hidden.
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.answer_visits(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|input| input.time);

@@ -71,6 +71,7 @@ fn a_window_without_a_project_opens_one() {
     }
     assert!(editor.has("bench-lib"));
     // The next window offers the project.
+    drop(editor);
     let mut editor = place.start(None);
     editor.click(PROJECT);
     editor.settle();
