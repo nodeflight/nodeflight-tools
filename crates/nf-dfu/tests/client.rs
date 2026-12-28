@@ -20,8 +20,8 @@ use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nf_dfu::simulator::{Command, Fault, Presence, Setup, Simulator};
-use nf_dfu::{Client, Device, Error, Layout, Status, UsbError};
+use nf_dfu::simulator::{Command, Fault, Presence, Reset, Setup, Silence, Simulator, Stuck};
+use nf_dfu::{Bus, Client, Device, Error, Layout, Port, Status, UsbError};
 use nfcp::Clock;
 
 /// Time that passes by a sleep only.
@@ -357,4 +357,74 @@ fn layout_of_the_device() {
     let chip = start(setup());
     let layout: Layout = "0x08000000 16K*4 64K 128K".parse().unwrap();
     assert_eq!(open(&chip).unwrap().layout(), &layout);
+}
+
+/// Returns the only device on the bus.
+fn found(simulator: &Simulator) -> <Simulator as Bus>::Found {
+    let devices = simulator.devices().unwrap();
+    assert_eq!(devices.len(), 1);
+    devices[0]
+}
+
+#[test]
+fn a_stuck_boot_loader_refuses_every_request_until_a_reset() {
+    for (silence, error) in [
+        (Silence::Stall, UsbError::Stall),
+        (Silence::Timeout, UsbError::Timeout),
+    ] {
+        let (simulator, _) = start(setup());
+        let before = found(&simulator);
+        let mut device = simulator.open(&before).unwrap();
+        let reset = Reset::Frees;
+        simulator.stick(Stuck { silence, reset });
+        assert_eq!(device.status(), Err(error.clone()));
+        assert_eq!(device.select(0), Err(error.clone()));
+        assert_eq!(device.send_raw(4, 0, &[]), Err(error.clone()));
+        assert_eq!(simulator.open(&before).err(), Some(error));
+
+        simulator.reset(&before).unwrap();
+        assert_eq!(simulator.resets(), 1);
+        assert_eq!(device.status(), Err(UsbError::Disconnected));
+        // The device is another one at the same port.
+        assert_eq!(simulator.open(&before).err(), Some(UsbError::Disconnected));
+        assert_eq!(simulator.reset(&before), Err(UsbError::Disconnected));
+        let after = found(&simulator);
+        assert_eq!(simulator.port(&after), simulator.port(&before));
+        simulator.open(&after).unwrap().status().unwrap();
+    }
+}
+
+#[test]
+fn a_reset_that_does_not_help() {
+    let stick = |reset| {
+        let (simulator, _) = start(setup());
+        let before = found(&simulator);
+        let silence = Silence::Stall;
+        simulator.stick(Stuck { silence, reset });
+        simulator.reset(&before).unwrap();
+        (simulator, before)
+    };
+    let (simulator, _) = stick(Reset::Fails);
+    let error = simulator.open(&found(&simulator)).err();
+    assert_eq!(error, Some(UsbError::Stall));
+
+    let (simulator, before) = stick(Reset::Moves(2));
+    assert_ne!(simulator.port(&found(&simulator)), simulator.port(&before));
+
+    let (simulator, _) = stick(Reset::Disconnects);
+    assert_eq!(simulator.devices().unwrap(), []);
+}
+
+#[test]
+fn a_port_is_bus_and_port_numbers() {
+    let port = Port::new("001", &[1, 4]);
+    assert_eq!(port, Port::new("001", &[1, 4]));
+    for other in [
+        Port::new("002", &[1, 4]),
+        Port::new("001", &[1]),
+        Port::new("001", &[1, 4, 1]),
+    ] {
+        assert_ne!(port, other);
+    }
+    assert_eq!(Port::new("001", &[]), None);
 }

@@ -33,6 +33,36 @@ pub trait Bus {
 
     /// Opens a device and claims its DFU interface.
     fn open(&self, found: &Self::Found) -> Result<Self::Device, UsbError>;
+
+    /// Returns the port of a device; `None` when the system does not tell it.
+    fn port(&self, found: &Self::Found) -> Option<Port>;
+
+    /// Reports whether the system offers [`reset`](Self::reset).
+    fn can_reset(&self) -> bool;
+
+    /// Resets a device that is not open. It can come back with another address,
+    /// so `found` is of no use afterwards: the device at the same
+    /// [`port`](Self::port) is the one to open.
+    fn reset(&self, found: &Self::Found) -> Result<(), UsbError>;
+}
+
+/// USB port, which stays the same when its device gets another address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Port {
+    bus: String,
+    /// Port numbers from the root hub to the device.
+    chain: Vec<u8>,
+}
+
+impl Port {
+    /// Returns `None` without port numbers, which would make all devices of a
+    /// bus equal.
+    pub fn new(bus: &str, chain: &[u8]) -> Option<Self> {
+        (!chain.is_empty()).then(|| Self {
+            bus: bus.to_owned(),
+            chain: chain.to_vec(),
+        })
+    }
 }
 
 /// Open DFU interface.

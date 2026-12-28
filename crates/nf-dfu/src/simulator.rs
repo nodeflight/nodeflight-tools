@@ -21,6 +21,9 @@
 //! poll time is an error, and data can only clear bits of the flash. Decodes
 //! the requests by code of its own, also the commands that the client cannot
 //! send, and records all of them.
+//!
+//! A [`Stuck`] boot loader answers no request before a USB reset, as those of
+//! the STM32F722 and STM32F746 after an interrupted write.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -30,7 +33,7 @@ use nfcp::Clock;
 
 use crate::layout::{Layout, Sector};
 use crate::request::{In, Out};
-use crate::transport::{Bus, Device, Memory, UsbError};
+use crate::transport::{Bus, Device, Memory, Port, UsbError};
 
 /// Properties of a simulated chip.
 #[derive(Debug, Clone)]
@@ -95,7 +98,42 @@ pub enum Fault {
     PowerLoss,
     /// The next operation that ends reports this status and has no effect.
     Status(u8),
+    /// The boot loader gets stuck before the transfer. A running operation ends.
+    Stuck(Stuck),
+    /// The program that uses the boot loader is killed before the transfer: the
+    /// simulator panics.
+    Kill,
 }
+
+/// Boot loader that answers no request, also none for a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stuck {
+    pub silence: Silence,
+    pub reset: Reset,
+}
+
+/// End of a request to a stuck boot loader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Silence {
+    Stall,
+    Timeout,
+}
+
+/// Effect of a USB reset on a stuck boot loader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reset {
+    /// The boot loader answers again.
+    Frees,
+    /// The boot loader stays stuck.
+    Fails,
+    /// The boot loader answers again, at the port with another number.
+    Moves(u8),
+    /// The device does not come back.
+    Disconnects,
+}
+
+/// Number of the port where a chip is at first.
+const FIRST_PORT: u8 = 1;
 
 /// What the chip runs, and whether the computer reaches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +168,7 @@ enum State {
     ManifestSync,
     UploadIdle,
     Error(u8),
+    Stuck(Stuck),
 }
 
 struct Chip {
@@ -141,6 +180,8 @@ struct Chip {
     pointer: u32,
     /// Counts the connections. An open device belongs to one.
     connection: u32,
+    port: u8,
+    resets: usize,
     transfers: usize,
     fault: Option<(usize, Fault)>,
     commands: Vec<Command>,
@@ -179,6 +220,8 @@ impl Simulator {
                 alternate: 0,
                 pointer: 0,
                 connection: 0,
+                port: FIRST_PORT,
+                resets: 0,
                 transfers: 0,
                 fault: None,
                 commands: Vec::new(),
@@ -236,43 +279,95 @@ impl Simulator {
         self.lock().transfers
     }
 
+    /// Returns the number of USB resets.
+    pub fn resets(&self) -> usize {
+        self.lock().resets
+    }
+
+    /// Lets the boot loader get stuck now.
+    pub fn stick(&self, stuck: Stuck) {
+        self.lock().stick(stuck);
+    }
+
     /// Returns the commands, the oldest first.
     pub fn commands(&self) -> Vec<Command> {
         self.lock().commands.clone()
     }
 
-    /// Opens the chip, past the [`Bus`].
+    /// Opens the chip, past the [`Bus`]. Each string is a transfer.
     pub fn device(&self) -> Result<SimulatedDevice, UsbError> {
-        let chip = self.lock();
-        if chip.presence != Presence::Attached {
-            return Err(UsbError::Disconnected);
-        }
-        Ok(SimulatedDevice {
+        let (connection, transfer_size, description) = {
+            let chip = self.lock();
+            let Setup {
+                transfer_size,
+                description,
+                ..
+            } = &chip.setup;
+            (chip.connection, *transfer_size, description.clone())
+        };
+        let mut device = SimulatedDevice {
             simulator: self.clone(),
-            connection: chip.connection,
-            memories: vec![
-                Memory::new(0, &chip.setup.description),
-                Memory::new(1, "@Option Bytes  /0x1FFF0000/01*032 e"),
-                // The zero characters are those of the STM32F722.
-                Memory::new(2, "@OTP Memory /0x1FF0F000/01*01024 e\0\0\0\0\0\0\0\0\0\0"),
-            ],
-            transfer_size: chip.setup.transfer_size,
-        })
+            connection,
+            memories: Vec::new(),
+            transfer_size,
+        };
+        let strings = [
+            &description,
+            "@Option Bytes  /0x1FFF0000/01*032 e",
+            // The zero characters are those of the STM32F722.
+            "@OTP Memory /0x1FF0F000/01*01024 e\0\0\0\0\0\0\0\0\0\0",
+        ];
+        for (alternate, string) in (0..).zip(strings) {
+            drop(device.transfer()?);
+            device.memories.push(Memory::new(alternate, string));
+        }
+        Ok(device)
     }
+}
+
+/// Connection of a [`Simulator`] to its bus. A USB reset ends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Connection {
+    port: u8,
+    number: u32,
 }
 
 /// One chip on a bus; a present chip is found.
 impl Bus for Simulator {
-    type Found = ();
+    type Found = Connection;
     type Device = SimulatedDevice;
 
-    fn devices(&self) -> Result<Vec<()>, UsbError> {
-        let attached = self.presence() == Presence::Attached;
-        Ok(attached.then_some(()).into_iter().collect())
+    fn devices(&self) -> Result<Vec<Connection>, UsbError> {
+        let chip = self.lock();
+        let connection = Connection {
+            port: chip.port,
+            number: chip.connection,
+        };
+        let is_attached = chip.presence == Presence::Attached;
+        Ok(is_attached.then_some(connection).into_iter().collect())
     }
 
-    fn open(&self, (): &()) -> Result<SimulatedDevice, UsbError> {
+    fn open(&self, found: &Connection) -> Result<SimulatedDevice, UsbError> {
+        if !self.devices()?.contains(found) {
+            return Err(UsbError::Disconnected);
+        }
         self.device()
+    }
+
+    fn port(&self, found: &Connection) -> Option<Port> {
+        Port::new("001", &[found.port])
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&self, found: &Connection) -> Result<(), UsbError> {
+        if !self.devices()?.contains(found) {
+            return Err(UsbError::Disconnected);
+        }
+        self.lock().reset();
+        Ok(())
     }
 }
 
@@ -311,9 +406,24 @@ impl SimulatedDevice {
                     chip.lose_power();
                     return Err(UsbError::Disconnected);
                 }
+                Fault::Stuck(stuck) => {
+                    chip.fault = None;
+                    chip.stick(stuck);
+                }
+                Fault::Kill => {
+                    chip.fault = None;
+                    drop(chip);
+                    panic!("program is killed before transfer {number}");
+                }
                 // Waits for the end of an operation.
                 Fault::Status(_) => {}
             }
+        }
+        if let State::Stuck(stuck) = &chip.state {
+            return Err(match stuck.silence {
+                Silence::Stall => UsbError::Stall,
+                Silence::Timeout => UsbError::Timeout,
+            });
         }
         Ok(chip)
     }
@@ -397,6 +507,7 @@ impl State {
             Self::ManifestSync => 6,
             Self::UploadIdle => 9,
             Self::Error(_) => 10,
+            Self::Stuck(_) => unreachable!("a stuck boot loader tells no state"),
         }
     }
 }
@@ -593,6 +704,27 @@ impl Chip {
             },
             state => state,
         };
+    }
+
+    fn stick(&mut self, stuck: Stuck) {
+        self.finish();
+        self.state = State::Stuck(stuck);
+    }
+
+    /// Carries out a USB reset, which ends the connection.
+    fn reset(&mut self) {
+        self.finish();
+        self.resets += 1;
+        self.connection += 1;
+        if let State::Stuck(stuck) = &self.state {
+            match stuck.reset {
+                Reset::Frees => {}
+                Reset::Fails => return,
+                Reset::Moves(port) => self.port = port,
+                Reset::Disconnects => self.presence = Presence::Unplugged,
+            }
+        }
+        self.state = State::Idle;
     }
 
     fn lose_power(&mut self) {

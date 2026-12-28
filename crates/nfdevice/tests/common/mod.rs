@@ -627,6 +627,18 @@ impl nf_dfu::Bus for EmptyBus {
     fn open(&self, (): &()) -> Result<Self::Device, UsbError> {
         Err(UsbError::Disconnected)
     }
+
+    fn port(&self, (): &()) -> Option<nf_dfu::Port> {
+        None
+    }
+
+    fn can_reset(&self) -> bool {
+        false
+    }
+
+    fn reset(&self, (): &()) -> Result<(), UsbError> {
+        Err(UsbError::Disconnected)
+    }
 }
 
 impl Connector for Device {

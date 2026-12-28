@@ -20,10 +20,10 @@ use std::time::Duration;
 
 use nusb::descriptors::InterfaceDescriptor;
 use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient, TransferError};
-use nusb::{DeviceInfo, ErrorKind, Interface, MaybeFuture};
+use nusb::{DeviceInfo, ErrorKind, GetDescriptorError, Interface, MaybeFuture};
 
 use crate::request::{In, Out};
-use crate::transport::{Bus, Device, Memory, UsbError};
+use crate::transport::{Bus, Device, Memory, Port, UsbError};
 
 /// IDs of the USB boot loader of STM32 chips.
 const VENDOR: u16 = 0x0483;
@@ -43,6 +43,17 @@ const STRING_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// US English, the language of the boot loader.
 const LANGUAGE: u16 = 0x0409;
+
+/// Codes of the system for a control request that the device refuses, and for
+/// one without an answer: `EPIPE` and `ETIMEDOUT`.
+#[cfg(target_os = "linux")]
+const REQUEST_CODES: (u32, u32) = (32, 110);
+/// `kIOUSBPipeStalled` and `kIOUSBTransactionTimeout`.
+#[cfg(target_os = "macos")]
+const REQUEST_CODES: (u32, u32) = (0xe000_404f, 0xe000_4051);
+/// `ERROR_GEN_FAILURE` and `ERROR_SEM_TIMEOUT`.
+#[cfg(windows)]
+const REQUEST_CODES: (u32, u32) = (31, 121);
 
 /// Boot loaders at the USB ports of the computer.
 #[derive(Debug, Clone, Copy)]
@@ -77,7 +88,7 @@ impl Bus for System {
                 Some(index) => device
                     .get_string_descriptor(index, LANGUAGE, STRING_TIMEOUT)
                     .wait()
-                    .map_err(|cause| UsbError::Other(format!("Cannot read name: {cause}")))?,
+                    .map_err(string_error)?,
                 None => String::new(),
             };
             memories.push(Memory::new(setting.alternate_setting(), &string));
@@ -89,6 +100,27 @@ impl Bus for System {
             memories,
             transfer_size: transfer_size.ok_or(UsbError::MissingInterface)?,
         })
+    }
+
+    fn port(&self, found: &DeviceInfo) -> Option<Port> {
+        Port::new(found.bus_id(), found.port_chain())
+    }
+
+    fn can_reset(&self) -> bool {
+        // WinUSB has no reset.
+        cfg!(not(windows))
+    }
+
+    fn reset(&self, found: &DeviceInfo) -> Result<(), UsbError> {
+        // No interface is claimed on this handle: macOS refuses the reset
+        // otherwise. Opening needs no answer of the device.
+        let device = found.open().wait().map_err(error)?;
+        match device.reset().wait() {
+            Ok(()) => Ok(()),
+            // Linux: the device enumerates again.
+            Err(cause) if cause.kind() == ErrorKind::Disconnected => Ok(()),
+            Err(cause) => Err(error(cause)),
+        }
     }
 }
 
@@ -122,7 +154,7 @@ impl Device for UsbDevice {
 
     fn select(&mut self, alternate: u8) -> Result<(), UsbError> {
         let selection = self.interface.set_alt_setting(alternate);
-        selection.wait().map_err(error)
+        selection.wait().map_err(selection_error)
     }
 
     fn send(&mut self, request: &Out) -> Result<(), UsbError> {
@@ -164,6 +196,28 @@ fn error(error: nusb::Error) -> UsbError {
     }
 }
 
+/// Selecting an alternate setting is a request to the device. `nusb` gives only
+/// the code of the system for its failure.
+fn selection_error(cause: nusb::Error) -> UsbError {
+    let (stall, timeout) = REQUEST_CODES;
+    match cause.os_error() {
+        Some(code) if code == stall => UsbError::Stall,
+        Some(code) if code == timeout => UsbError::Timeout,
+        _ => error(cause),
+    }
+}
+
+fn string_error(error: GetDescriptorError) -> UsbError {
+    let failure = match error {
+        GetDescriptorError::Transfer(cause) => transfer_error(cause),
+        GetDescriptorError::InvalidDescriptor => UsbError::Other(error.to_string()),
+    };
+    match failure {
+        UsbError::Other(cause) => UsbError::Other(format!("Cannot read name: {cause}")),
+        failure => failure,
+    }
+}
+
 fn transfer_error(error: TransferError) -> UsbError {
     match error {
         // The transfer was cancelled at the end of its time.
@@ -171,5 +225,30 @@ fn transfer_error(error: TransferError) -> UsbError {
         TransferError::Stall => UsbError::Stall,
         TransferError::Disconnected => UsbError::Disconnected,
         error => UsbError::Other(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_to_read_a_string() {
+        let transfer = |cause| string_error(GetDescriptorError::Transfer(cause));
+        assert_eq!(transfer(TransferError::Stall), UsbError::Stall);
+        assert_eq!(transfer(TransferError::Cancelled), UsbError::Timeout);
+        assert_eq!(
+            transfer(TransferError::Disconnected),
+            UsbError::Disconnected
+        );
+        let other = |cause: &str| UsbError::Other(format!("Cannot read name: {cause}"));
+        assert_eq!(
+            transfer(TransferError::Fault),
+            other("hardware fault or protocol violation")
+        );
+        assert_eq!(
+            string_error(GetDescriptorError::InvalidDescriptor),
+            other("invalid descriptor")
+        );
     }
 }

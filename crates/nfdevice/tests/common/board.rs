@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use nf_dfu::simulator::{self as dfu, Command, Presence, SimulatedDevice};
-use nf_dfu::{Bus, UsbError};
+use nf_dfu::{Bus, Port as UsbPort, UsbError};
 use nf_sim::Image;
 use nfcp::Clock;
 use nfcp::identity::BuildId;
@@ -252,7 +252,11 @@ pub struct Conditions {
     pub others: Cell<usize>,
     /// Number of further devices that appear with the boot loader of the board.
     pub followers: Cell<usize>,
-    /// Errors of the next openings.
+    /// Number of further devices that appear with a USB reset of the board.
+    pub successors: Cell<usize>,
+    /// The system offers the USB reset.
+    pub can_reset: Cell<bool>,
+    /// Errors of the next openings, the last one first.
     pub open_errors: RefCell<Vec<UsbError>>,
     /// Serial number of the USB device of the port.
     pub serial: RefCell<Option<String>>,
@@ -308,6 +312,8 @@ impl Board {
                 absent: Cell::new(false),
                 others: Cell::new(0),
                 followers: Cell::new(0),
+                successors: Cell::new(0),
+                can_reset: Cell::new(true),
                 open_errors: RefCell::default(),
                 serial: RefCell::new(Some(SERIAL.to_owned())),
                 next_port: RefCell::default(),
@@ -490,26 +496,57 @@ impl Connector for Board {
     }
 }
 
+/// Device in the boot loader.
+pub enum Found {
+    Board(dfu::Connection),
+    /// Another device, by the number of its port.
+    Other(u8),
+}
+
 impl Bus for Board {
-    /// Tells the board from the other devices.
-    type Found = bool;
+    type Found = Found;
     type Device = SimulatedDevice;
 
-    fn devices(&self) -> Result<Vec<bool>, UsbError> {
+    fn devices(&self) -> Result<Vec<Found>, UsbError> {
         self.follow();
         let parts = &self.0;
-        let is_there = parts.is_loader.get() && parts.dfu.presence() == Presence::Attached;
-        let mut devices = vec![false; parts.conditions.others.get()];
-        devices.extend(is_there.then_some(true));
+        let others = (100..).take(parts.conditions.others.get());
+        let mut devices: Vec<Found> = others.map(Found::Other).collect();
+        if parts.is_loader.get() {
+            devices.extend(parts.dfu.devices()?.into_iter().map(Found::Board));
+        }
         Ok(devices)
     }
 
-    fn open(&self, is_board: &bool) -> Result<SimulatedDevice, UsbError> {
-        assert!(is_board, "another device is never opened");
+    fn open(&self, found: &Found) -> Result<SimulatedDevice, UsbError> {
+        let Found::Board(connection) = found else {
+            panic!("another device is never opened");
+        };
         match self.0.conditions.open_errors.borrow_mut().pop() {
             Some(error) => Err(error),
-            None => self.0.dfu.device(),
+            None => self.0.dfu.open(connection),
         }
+    }
+
+    fn port(&self, found: &Found) -> Option<UsbPort> {
+        match found {
+            Found::Board(connection) => self.0.dfu.port(connection),
+            Found::Other(number) => UsbPort::new("001", &[*number]),
+        }
+    }
+
+    fn can_reset(&self) -> bool {
+        self.0.conditions.can_reset.get()
+    }
+
+    fn reset(&self, found: &Found) -> Result<(), UsbError> {
+        let Found::Board(connection) = found else {
+            panic!("another device is never reset");
+        };
+        let conditions = &self.0.conditions;
+        assert!(conditions.can_reset.get(), "system offers the reset");
+        conditions.others.set(conditions.successors.get());
+        self.0.dfu.reset(connection)
     }
 }
 

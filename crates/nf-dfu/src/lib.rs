@@ -40,4 +40,4 @@ pub mod usb;
 pub use client::Client;
 pub use error::{Error, Status};
 pub use layout::{InvalidLayout, Layout, Sector};
-pub use transport::{Bus, Device, Memory, UsbError};
+pub use transport::{Bus, Device, Memory, Port, UsbError};
