@@ -7,7 +7,7 @@ Terms: [Terminology](../terminology.md). Rules that hold for every format:
 | - | - | - | - |
 | `.nfproj` | `nodeflight-project` | Project: catalog, top graph, hardware, variables, libraries, output | [nfproj.md](nfproj.md) |
 | `.nflib` | `nodeflight-library` | Library: name, version, graphs | [nflib.md](nflib.md) |
-| `.nfgraph` | `nodeflight-graph` | Graph: interface, blocks, wires, layout | [nfgraph.md](nfgraph.md) |
+| `.nfgraph` | `nodeflight-graph` | Graph: interface, blocks, wires, labels, layout | [nfgraph.md](nfgraph.md) |
 | `.nfhw` | `nodeflight-hw` | Hardware: peripheral instances, pins and DMA | [nfhw.md](nfhw.md) |
 | `.nfvars` | `nodeflight-vars` | Variables: values of params | [nfvars.md](nfvars.md) |
 | `.nfman` | `nodeflight-manifest` | Manifest: digests and input files of a build | [nfman.md](nfman.md) |

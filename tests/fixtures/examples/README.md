@@ -36,6 +36,9 @@ format of `nodeflight-fw` defines.
   declarations of `system.nfgraph` (`tf_scale` has no value there: its default).
 - `servo-wave/` against `bench-lib/`: the library is the same; the project
   files differ in the hardware patch, the variables and the blocks.
+- No example has a `label`: a graph can name a source with one, in place of long
+  wires, without a change of its netlist
+  ([Labels](../../../docs/formats/nfgraph.md#labels)).
 - `servo-wave/build/wave.nfnet`: a later stage joins the schedules of an
   earlier one; if it fails to load, `sensors` keeps running.
 - `nf-wave/lowpass1.nfgraph` and `loop-sim/system.nfgraph`: `via` lines

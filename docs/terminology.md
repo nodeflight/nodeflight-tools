@@ -4,7 +4,7 @@
 | - | - | - |
 | project | `.nfproj`: what one `nfbuild` run builds | |
 | library | `.nflib`: graphs shared between projects | |
-| graph | `.nfgraph`: one diagram | |
+| graph | `.nfgraph`: one diagram of blocks, wires, ports, labels and notes | |
 | hardware patch | The top graph of a project, with its `.nfhw` | |
 | control loop | A graph below the top graph | Not a keyword in any file |
 | block | An instance in a graph (`block` node) | A `begin`/`end` section of a netlist is a stage, not a block |
