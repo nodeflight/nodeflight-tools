@@ -273,7 +273,7 @@ fn completion_offers_nodes_properties_and_names() {
 }
 
 #[test]
-fn a_bool_input_module_has_an_error_and_no_suggestion() {
+fn a_bool_input_module_is_like_the_one_of_floats() {
     let mut memory = scenarios();
     edit(
         &mut memory,
@@ -291,7 +291,15 @@ fn a_bool_input_module_has_an_error_and_no_suggestion() {
         ["Expected bool for setpoint, found float of step"]
     );
     let labels = labels(&memory, STEP, "record", "stimulus |\nrecord");
-    assert_eq!(labels, Vec::<String>::new());
+    assert_eq!(labels, ["setpoint"]);
+    let pattern = "stimulus \"set|point";
+    let found = defined(&memory, STEP, pattern);
+    assert!(
+        found.len() == 1 && found[0].starts_with("/w/system.nfgraph:44:7 setpoint"),
+        "{found:?}"
+    );
+    let hovered = hover(&state, STEP, cursor(&memory, STEP, pattern)).expect("signal has a hover");
+    assert!(hovered.text.contains("sim_in_b"), "{}", hovered.text);
 }
 
 #[test]

@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use nf_core::catalog::{ArgumentKind, Class, Constant, Module, PeripheralFilter};
+use nf_core::compile::scenario::SignalType;
 use nf_core::format::{FileKind, Format};
 use nf_core::model::HierarchicalName;
 use nf_core::vocabulary::{self, ValueEntry};
@@ -792,12 +793,15 @@ impl Context<'_> {
             found.add(Form::Quoted, CompletionKind::Name, &name, "inport");
         }
         let blocks = top.nodes().iter();
-        let blocks = blocks.filter(|node| text_of(node, "module").as_deref() == Some("sim_in_f"));
-        for name in blocks
-            .flat_map(Node::children)
-            .filter_map(|child| text_of(child, "name"))
-        {
-            found.add(Form::Quoted, CompletionKind::Name, &name, "sim_in_f");
+        for block in blocks {
+            let module = text_of(block, "module").unwrap_or_default();
+            if SignalType::of_input_module(&module).is_none() {
+                continue;
+            }
+            let children = block.children().iter();
+            for name in children.filter_map(|child| text_of(child, "name")) {
+                found.add(Form::Quoted, CompletionKind::Name, &name, &module);
+            }
         }
         let nodes = self.document.nodes().iter();
         let cut = nodes.filter(|node| node.name().value.as_str() == "cut");

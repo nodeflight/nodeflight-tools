@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use nf_core::Span;
 use nf_core::catalog::{ArgumentKind, ResourceKind};
+use nf_core::compile::scenario::SignalType;
 use nf_core::format::Format;
 use nf_kdl::{Node, Spanned, Value, Word};
 
@@ -479,10 +480,14 @@ impl Names<'_> {
         if has("inport") {
             return Some((local(graph, LocalKind::Inport, name), Role::Reference));
         }
-        let mut blocks = document.nodes().iter().filter(|node| {
-            node.name().value.as_str() == "block"
-                && text_of(node, "module").as_deref() == Some("sim_in_f")
-        });
+        let takes_input = |node: &Node| {
+            let module = text_of(node, "module");
+            module.is_some_and(|module| SignalType::of_input_module(&module).is_some())
+        };
+        let mut blocks = document
+            .nodes()
+            .iter()
+            .filter(|node| node.name().value.as_str() == "block" && takes_input(node));
         let block = blocks.find(|node| {
             let mut lists = node.children().iter();
             lists.any(|list| {
