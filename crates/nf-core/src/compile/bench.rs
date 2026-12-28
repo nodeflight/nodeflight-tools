@@ -51,7 +51,7 @@ use edit::{
     replace_in_stages, set_schedule, unique, wires,
 };
 
-use super::design::{Argument, Block as FlatBlock, BlockId, Draft, Link};
+use super::design::{Argument, Block as FlatBlock, BlockId, Design, Draft, Link, Slot};
 use super::device::Internal;
 use super::flatten::{End, Flat};
 use super::graphs::{GraphId, Graphs};
@@ -144,6 +144,16 @@ pub struct BenchSchedule {
     pub priority: SchedulePriority,
 }
 
+/// Input that takes the delay of a feedback: it reads the value of the previous run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delay {
+    /// Hierarchical name of the block, a dot, and the name of the input.
+    pub input: String,
+    /// Signal that the input reads: an output of a block of a module, or an input of
+    /// the bench.
+    pub signal: String,
+}
+
 /// What drives a schedule: a `sch_sim`, and any number of `sch_decim` after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduleClock {
@@ -172,6 +182,48 @@ impl Bench<'_> {
     /// Returns the schedule `name`.
     pub fn schedule(&self, name: &str) -> Option<&BenchSchedule> {
         self.schedules.iter().find(|s| *s.name == *name)
+    }
+
+    /// Returns the inputs with a feedback delay, in the order of the names of their
+    /// blocks, then of the arguments. A project with errors has none.
+    ///
+    /// The added blocks have no such input: those that record run last, and the
+    /// others read nothing.
+    pub fn delays(&self) -> Vec<Delay> {
+        let resolution = Resolution::read(&self.project, &mut Vec::new());
+        let flat = resolution.flat(&self.project, &mut Vec::new());
+        let Some((design, _)) = flat.complete() else {
+            return Vec::new();
+        };
+        let stages = Stages::read(&self.project);
+        let executions = order::order(&design, &stages, &self.project.order);
+        let timing = timing::Timing::new(&design, &executions);
+        let mut delays = Vec::new();
+        for (id, block) in design.blocks() {
+            for (argument, link) in block.links() {
+                if timing.is_delayed(id, link) {
+                    delays.push(Delay {
+                        input: format!("{}.{}", block.name, argument.name),
+                        signal: self.signal_of(&design, link),
+                    });
+                }
+            }
+        }
+        delays
+    }
+
+    /// Returns the signal that a wire reads. A block that takes the place of a signal
+    /// has a name that the user does not know.
+    fn signal_of(&self, design: &Design<'_, Argument<'_>>, link: Link) -> String {
+        if let Link::Output { block, .. } = link
+            && let block = design.block(block)
+            && SignalType::of_input_module(&block.module.name).is_some()
+            && let Some(channel) = text(block, INPUT_NAME)
+            && let Some(input) = self.inputs.iter().find(|input| input.channel == channel)
+        {
+            return input.signal.value.to_string();
+        }
+        design.link_word(link)
     }
 }
 
@@ -1343,7 +1395,7 @@ fn is_output_module(module: &str) -> bool {
 }
 
 /// Returns the text of an argument of a block.
-fn text<'p>(block: &FlatBlock<'p, Option<Argument<'p>>>, argument: &str) -> Option<&'p str> {
+fn text<'p, A: Slot<'p>>(block: &FlatBlock<'p, A>, argument: &str) -> Option<&'p str> {
     let mut given = block.given();
     given.find_map(|(other, value)| match value {
         Argument::Text(text) if other.name == argument => Some(text),

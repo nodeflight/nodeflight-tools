@@ -119,6 +119,7 @@ const JSON: &str = r#"{
       "channel": "w"
     }
   ],
+  "delays": [],
   "records": [
     {
       "signal": "scaled.out",
@@ -288,6 +289,96 @@ checks
     );
     assert!(out.starts_with("s.nfscen: failed\n"), "{out}");
     assert_eq!(bench.names("out").len(), 4);
+}
+
+/// Control loop with its plant on one schedule. The plant is an instance that
+/// integrates its own output.
+const LOOP: &str = "nodeflight-graph version=1
+schedule fast
+inport setpoint { at 0 0; }
+outport y from=\"plant.y\" { at 0 0; }
+block err module=sub_f { at 0 0; arg schedule=fast; input pos from=\"setpoint\"; input neg from=\"plant.y\"; }
+block plant graph=plant { at 0 0; arg fast=fast; input u from=\"err.out\"; }
+";
+const PLANT: &str = "nodeflight-graph version=1
+schedule fast
+inport u { at 0 0; }
+outport y from=\"sum.out\" { at 0 0; }
+block sum module=add_f { at 0 0; arg schedule=fast; input a from=\"u\"; input b from=\"sum.out\"; }
+";
+
+/// Returns the bench of a graph with the plant of [`PLANT`] beside it.
+fn loop_bench(graph: &str, schedules: &str) -> Bench {
+    let bench = Bench::new(&format!(
+        "graph closed \"closed.nfgraph\"
+graph plant \"plant.nfgraph\"
+test closed
+duration 0.02
+{schedules}
+stimulus setpoint {{ constant 1.0; }}
+record y
+"
+    ));
+    bench.write("project/scenarios/closed.nfgraph", graph);
+    bench.write("project/scenarios/plant.nfgraph", PLANT);
+    bench.prepare(|_, _| 1.0, |_| {});
+    bench
+}
+
+#[test]
+fn a_report_has_the_delays() {
+    let delays = |bench: &Bench| {
+        let (code, out, err) = bench.run("out");
+        assert_eq!(code, Some(0), "{err}");
+        let json = bench.read("out/report.json");
+        let part = |text: &str, from, to| {
+            let start = text.find(from).expect("report has the start");
+            let end = text.find(to).expect("report has the end");
+            text[start..end].to_owned()
+        };
+        (
+            part(&out, "\ninputs", "\nrecords"),
+            part(&json, "  \"delays\"", "  \"records\""),
+        )
+    };
+    let one = loop_bench(LOOP, "schedule fast frequency=1000 priority=2");
+    let (text, json) = delays(&one);
+    assert_eq!(
+        text,
+        "
+inputs
+  setpoint: schedule fast
+
+delays
+  err.neg: reads plant/sum.out of the previous run
+  plant/sum.b: reads plant/sum.out of the previous run
+"
+    );
+    assert_eq!(
+        json,
+        r#"  "delays": [
+    {
+      "input": "err.neg",
+      "signal": "plant/sum.out"
+    },
+    {
+      "input": "plant/sum.b",
+      "signal": "plant/sum.out"
+    }
+  ],
+"#
+    );
+
+    // A plant on a schedule of its own leaves the delay in the instance alone.
+    let graph = LOOP
+        .replace("schedule fast\n", "schedule fast\nschedule slow\n")
+        .replace("arg fast=fast", "arg fast=slow");
+    let schedules =
+        "schedule fast frequency=1000 priority=2\nschedule slow frequency=1000 priority=1";
+    let (text, json) = delays(&loop_bench(&graph, schedules));
+    let end = "\ndelays\n  plant/sum.b: reads plant/sum.out of the previous run\n";
+    assert!(text.ends_with(end), "{text}");
+    assert_eq!(json.matches("\"input\"").count(), 1, "{json}");
 }
 
 /// Bools of the graph `sim`: an input of `odd`, and a block of `fast`.

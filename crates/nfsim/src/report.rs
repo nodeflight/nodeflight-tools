@@ -21,7 +21,7 @@
 
 use std::fmt::{Display, Formatter, Result as FmtResult, Write};
 
-use nf_core::compile::bench::{Bench, BenchSchedule, FrequencyOrigin};
+use nf_core::compile::bench::{Bench, BenchSchedule, Delay, FrequencyOrigin};
 use nf_core::compile::scenario::SchedulePriority;
 use nf_core::model::{BoolLimit, FloatLimit, SignalReference};
 use nf_sim::{
@@ -149,6 +149,13 @@ impl Report<'_, '_> {
             let signal = &input.signal.value;
             writeln!(f, "  {signal}: schedule {}", input.schedule)?;
         }
+        let delays = self.bench.delays();
+        if !delays.is_empty() {
+            writeln!(f, "\ndelays")?;
+        }
+        for Delay { input, signal } in delays {
+            writeln!(f, "  {input}: reads {signal} of the previous run")?;
+        }
         writeln!(f, "\nrecords")?;
         for output in &self.bench.outputs {
             let (signal, channel) = (output.signal, &output.channel);
@@ -183,6 +190,8 @@ impl Report<'_, '_> {
             schedule: &input.schedule,
             channel: &input.channel,
         });
+        let delays = self.bench.delays().into_iter();
+        let delays = delays.map(|Delay { input, signal }| DelayJson { input, signal });
         let records = self.bench.outputs.iter().map(|output| RecordJson {
             signal: output.signal,
             file: record_name(&output.schedule),
@@ -204,6 +213,7 @@ impl Report<'_, '_> {
             schedules: schedules.collect(),
             overrides: self.overrides(),
             inputs: inputs.collect(),
+            delays: delays.collect(),
             records: records.collect(),
             checks: checks.collect(),
         };
@@ -387,6 +397,7 @@ struct Document<'a> {
     schedules: Vec<ScheduleJson<'a>>,
     overrides: Vec<Override<'a>>,
     inputs: Vec<InputJson<'a>>,
+    delays: Vec<DelayJson>,
     records: Vec<RecordJson<'a>>,
     checks: Vec<CheckJson<'a>>,
 }
@@ -403,6 +414,12 @@ struct InputJson<'a> {
     signal: &'a str,
     schedule: &'a str,
     channel: &'a str,
+}
+
+#[derive(Serialize)]
+struct DelayJson {
+    input: String,
+    signal: String,
 }
 
 #[derive(Serialize)]

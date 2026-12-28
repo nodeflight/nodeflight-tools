@@ -26,7 +26,7 @@ use common::labels::{Tags, with_labels};
 use common::nested::Nested;
 use common::projects::{Files, edit, texts};
 use common::scenarios::{add, bench_files, load, loop_files};
-use nf_core::compile::bench::{Bench, BenchSchedule, ScheduleClock, build};
+use nf_core::compile::bench::{Bench, BenchSchedule, Delay, ScheduleClock, build};
 use nf_core::compile::scenario::resolve;
 use nf_core::compile::{Compiled, Computed, Transfer, compile, computed};
 use nf_core::model::LoadedScenario;
@@ -41,6 +41,13 @@ fn with_bench<R>(files: &Files, name: &str, test: impl FnOnce(&Bench<'_>) -> R) 
 
 fn loaded(files: &Files, name: &str) -> LoadedScenario {
     load(files, name).unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+/// Returns the inputs of a bench with a delay, each with the signal that it reads.
+fn delays(bench: &Bench<'_>) -> Vec<String> {
+    let delays = bench.delays().into_iter();
+    let delays = delays.map(|Delay { input, signal }| format!("{input} < {signal}"));
+    delays.collect()
 }
 
 fn compiled(bench: &Bench<'_>) -> Compiled {
@@ -149,6 +156,49 @@ fn a_loop_gets_inputs_outputs_and_a_clock() {
                 "plant 1000/[]=1000 Scenario Scenario(3)"
             ]
         );
+    });
+}
+
+#[test]
+fn a_plant_on_the_schedule_of_its_controller_gives_a_delay() {
+    // The plant integrates its own output, on any schedule.
+    let of_plant = "plant/err.neg < plant/int.out";
+    let mut files = loop_files();
+    assert_eq!(with_bench(&files, "loop.nfscen", delays), [of_plant]);
+    for (path, from, to) in [
+        ("loop.nfgraph", "loop=plant", "loop=loop"),
+        ("loop.nfgraph", "schedule plant\n", ""),
+        (
+            "loop.nfscen",
+            "schedule plant frequency=1000 priority=3\n",
+            "",
+        ),
+    ] {
+        edit(&mut files, path, from, to);
+    }
+    assert_eq!(
+        with_bench(&files, "loop.nfscen", delays),
+        ["err.neg < plant/int.out", of_plant]
+    );
+}
+
+#[test]
+fn a_delay_names_the_signal_of_a_cut_block() {
+    let top = format!(
+        "{TWO}block reader module=sum {{ at 0 0; arg s=fast; input a from=\"zone.value\"; }}
+block zone module=lost {{ at 0 0; arg s=fast; input x from=\"reader.out\"; }}
+"
+    );
+    let scenario = "schedule fast frequency=1000
+cut clock zone
+stimulus \"zone.value\" { constant 1.0; }
+record \"reader.out\" \"zone.value\"
+";
+    with_bench(&files(&top, "", scenario), "s.nfscen", |bench| {
+        assert_eq!(delays(bench), ["reader.a < zone.value"]);
+        // The block of the bench has another output.
+        let feedback = "#@ feedback a zone.out".to_owned();
+        assert!(lines(bench).contains(&feedback));
     });
 }
 
@@ -308,7 +358,13 @@ fn check_order(files: &Files, cut: &BTreeSet<&str>, blocks: &BTreeSet<&str>) {
     let full = order(computed(&project), is_kept);
     with_bench(files, "s.nfscen", |bench| {
         compiled(bench);
-        assert_eq!(order(computed(&bench.project), is_kept), full);
+        let found = order(computed(&bench.project), is_kept);
+        assert_eq!(found, full);
+        // No added block has a delay, so these are all of them.
+        let expected = found.1.into_iter().filter(|(_, t)| *t == Transfer::Delay);
+        let expected = expected.map(|((block, input), _)| format!("{block}.{input}"));
+        let delays = bench.delays().into_iter().map(|delay| delay.input);
+        assert_eq!(delays.collect::<BTreeSet<_>>(), expected.collect());
     });
     check_labels(files, "s.nfscen");
 }

@@ -36,6 +36,9 @@ schedules
 inputs
   setpoint: schedule loop
 
+delays
+  plant/err.neg: reads plant/int.out of the previous run
+
 records
   y: plant.nfrec
   ctrl.u: loop.nfrec
@@ -99,6 +102,24 @@ comes first. The controller thus reads what the plant computed in the period bef
 the plant reads the output of the controller of the same period. Neither input counts as
 a delay: the wires between the schedules are rate transitions.
 `scenarios/loop.nfscen` of the example `loop-sim` has these schedules.
+
+The report lists the inputs that read the value of the previous run under `delays`, those
+in instances with their full path:
+
+```
+delays
+  err.neg: reads plant/int.out of the previous run
+  plant/err.neg: reads plant/int.out of the previous run
+```
+
+This is the same loop on one schedule. The first line is the delay between the plant and
+the controller, and is gone with the second schedule. The second one is in the plant,
+which integrates its own output, and stays. Without an input of this kind, the report has
+no `delays`. The [infos of the compiler](formats/nfgraph.md#errors) on stderr
+name the same inputs with their places in the files.
+
+An output of a `cut` block has the name of its signal here. The blocks that the test bench
+adds have no delay: those that record run last, and the others read nothing.
 
 ### Rates
 
@@ -246,6 +267,7 @@ bit between platforms.
 | `schedules` | List with `name`, `frequency` in Hz and `priority` |
 | `overrides` | List of replaced values: `schedule`, `item` (`frequency` or `priority`), and the values of `scenario` and `project`. The frequency of the project is `null` when its source does not tell one |
 | `inputs` | List with `signal`, `schedule` and `channel` |
+| `delays` | List of the inputs that read the value of the previous run: `input` as `<block>.<input>`, and the `signal` that it reads. Sorted by the name of the block, then in the order of its arguments |
 | `records` | List with `signal`, `file` and `channel` |
 | `checks` | List with one entry per limit: `signal`, `limit` as in the scenario, the bounds `min` and `max` as far as there are any, `result` (`passed`, `failed` or `not_finite`), `first` and `worst` with `time` in seconds and `value`. A limit of a bool has [other keys](#json-of-a-bool) |
 
