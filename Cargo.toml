@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/nf-app",
     "crates/nf-core",
+    "crates/nf-dfu",
     "crates/nf-diagram",
     "crates/nf-kdl",
     "crates/nf-layout",
@@ -58,6 +59,7 @@ nf-sim = { path = "crates/nf-sim" }
 nf-watch = { path = "crates/nf-watch" }
 nfcp = { path = "crates/nfcp" }
 notify = "9.0.1"
+nusb = "0.2.10"
 rfd = "0.18.0"
 rmcp = { version = "3.13.0", default-features = false, features = ["macros", "server"] }
 serde = { version = "1.0.230", features = ["derive"] }

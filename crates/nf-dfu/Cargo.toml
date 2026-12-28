@@ -1,0 +1,23 @@
+[package]
+name = "nf-dfu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Simulated boot loader, for tests without hardware.
+simulator = []
+
+[dependencies]
+nfcp.workspace = true
+nusb.workspace = true
+
+[dev-dependencies]
+fastrand.workspace = true
+# Turns the feature on for the tests of this crate.
+nf-dfu = { path = ".", features = ["simulator"] }
