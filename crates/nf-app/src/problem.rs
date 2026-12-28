@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_core::compile::AllocatedPeripheral;
 use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::model::{
-    At, Block, BlockKind, File, Graph, Hardware, HierarchicalName, Name, Param, ParamKind,
+    At, Block, BlockKind, File, Graph, Hardware, HierarchicalName, Name, Param, ParamKind, Point,
     ScheduleRole, Source, Variables,
 };
 use nf_kdl::{LineIndex, Span};
@@ -39,8 +39,8 @@ pub struct Problem {
     pub site: Result<Site, Unplaced>,
 }
 
-/// Item of the project that a finding is about. The names are those of the state that
-/// the finding was made for.
+/// Item of the project that a finding or an unsaved change is about. The names are those
+/// of the state that it was made for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Site {
     Graph {
@@ -55,7 +55,7 @@ pub enum Site {
     Value(HierarchicalName),
 }
 
-/// Part of a graph that a finding is about. Notes have no findings.
+/// Item of a graph, by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphItem {
     /// The graph as a whole.
@@ -74,6 +74,11 @@ pub enum GraphItem {
     Input {
         block: Name,
         input: Name,
+    },
+    /// Notes have no names, and no findings.
+    Note {
+        text: String,
+        position: Point,
     },
 }
 
@@ -138,7 +143,8 @@ impl GraphItem {
             | Self::Inport(_)
             | Self::Outport(_)
             | Self::Label(_)
-            | Self::Tag { .. } => None,
+            | Self::Tag { .. }
+            | Self::Note { .. } => None,
         }
     }
 }

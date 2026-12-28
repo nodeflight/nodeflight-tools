@@ -38,6 +38,7 @@ use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revision, Revisions, StepId};
 use crate::snapshot::{Snapshot, Version};
 use crate::storage::Storage;
+use crate::unsaved::{FileVersions, UnsavedFiles};
 use crate::view::View;
 
 /// Project with its present texts, its undo history, and the rules for AI
@@ -387,6 +388,24 @@ impl<S: Storage> Workspace<S> {
         let files = self.files.iter();
         let files = files.filter(|(_, file)| file.present != file.saved);
         files.map(|(path, _)| path)
+    }
+
+    /// Returns the files of [`unsaved`](Self::unsaved) with both contents, to compare them.
+    /// For the user only.
+    pub fn unsaved_files(&self) -> UnsavedFiles {
+        let versions = |path: &ProjectPath| {
+            let file = self.files.get(path).cloned().unwrap_or_default();
+            FileVersions {
+                path: path.clone(),
+                saved: file.saved,
+                present: file.present,
+            }
+        };
+        UnsavedFiles {
+            snapshot: self.snapshot(),
+            project: versions(&self.project),
+            files: self.unsaved().map(versions).collect(),
+        }
     }
 
     /// Returns the own files whose content in the storage is no longer the one

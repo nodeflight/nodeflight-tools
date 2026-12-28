@@ -37,6 +37,7 @@ pub fn named(item: &GraphItem) -> String {
         GraphItem::Tag { label, tag } => format!("tag {tag} of label {label}"),
         GraphItem::Block(name) => format!("block {name}"),
         GraphItem::Input { block, input } => format!("input {input} of block {block}"),
+        GraphItem::Note { .. } => "note".to_owned(),
     }
 }
 
@@ -174,6 +175,10 @@ fn spot(shown: &ShownGraph, item: &GraphItem) -> Option<Spot> {
             tag: tag.as_str().into(),
         },
         GraphItem::Block(name) => ItemId::Block(name.as_str().into()),
+        GraphItem::Note { text, position } => {
+            let mut notes = graph.notes.iter();
+            ItemId::Note(notes.position(|n| n.text == *text && n.position == *position)?)
+        }
     };
     picture.has(&item).then_some(Spot::Item(item))
 }

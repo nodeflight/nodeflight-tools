@@ -59,6 +59,7 @@ fn described(item: &GraphItem) -> String {
         GraphItem::Tag { label, tag } => format!("tag {tag} of {label}"),
         GraphItem::Block(name) => format!("block {name}"),
         GraphItem::Input { block, input } => format!("input {input} of {block}"),
+        GraphItem::Note { text, .. } => format!("note {text}"),
     }
 }
 

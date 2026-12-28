@@ -55,14 +55,7 @@ impl FileDiff {
 
 impl From<&GraphDiff<'_>> for FileDiff {
     fn from(graph: &GraphDiff<'_>) -> Self {
-        let changes = graph.changes.iter().map(|change| {
-            let marker = if graph.is_interface(change) {
-                "interface "
-            } else {
-                ""
-            };
-            format!("{marker}{change}")
-        });
+        let changes = graph.changes.iter().map(|change| graph.line(change));
         Self {
             meaning: changes.collect(),
             layout: graph.layout.iter().map(ToString::to_string).collect(),

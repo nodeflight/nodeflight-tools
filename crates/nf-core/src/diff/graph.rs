@@ -167,6 +167,16 @@ impl GraphDiff<'_> {
                 }
             }
     }
+
+    /// Returns the text of a change of this graph, with a marker for one of the interface.
+    pub fn line(&self, change: &GraphChange<'_>) -> String {
+        let marker = if self.is_interface(change) {
+            "interface "
+        } else {
+            ""
+        };
+        format!("{marker}{change}")
+    }
 }
 
 /// Compares two versions of a graph.

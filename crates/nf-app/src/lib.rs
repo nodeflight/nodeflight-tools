@@ -113,6 +113,12 @@
 //! values of the variables files that no param takes. A [`VariableFilter`] selects and
 //! sorts them.
 //!
+//! # Unsaved changes
+//!
+//! [`Workspace::unsaved_files`] gives the files that a save would write. Their
+//! [`changes`](UnsavedFiles::changes) are those of `nfutil diff`, each with the item of the
+//! present state that it is about.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -147,6 +153,7 @@ mod stages;
 mod storage;
 mod types;
 mod unbind;
+mod unsaved;
 mod variables;
 mod view;
 mod workspace;
@@ -175,6 +182,9 @@ pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;
 pub use storage::Storage;
 pub use unbind::Unbinding;
+pub use unsaved::{
+    ChangeSite, ChangedItem, ContentChanges, FileChanges, FileRole, ItemChange, UnsavedFiles,
+};
 pub use variables::{
     GivenValue, ParamPlace, SortDirection, StrayReason, StrayValue, TunableParam, Variable,
     VariableColumn, VariableFilter, VariableOrder, VariableTable,
