@@ -525,6 +525,13 @@ impl Names<'_> {
                 "inport" => LocalKind::Inport,
                 "outport" => LocalKind::Outport,
                 "block" => LocalKind::Block,
+                // A label is no symbol, but its source is a use of the block or inport.
+                "label" => {
+                    if let Some(from) = node.prop("from") {
+                        self.wire(from, &types);
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             self.first(node, Role::Definition, |name| local(scope, kind, &name));
@@ -550,6 +557,12 @@ impl Names<'_> {
             self.found.add(place, symbol, Role::Reference);
             return;
         };
+        let is_label = |node: &Node| {
+            node.name().value.as_str() == "label" && first_text(node).as_deref() == Some(block)
+        };
+        if !types.contains_key(block) && self.document.nodes().iter().any(is_label) {
+            return;
+        }
         let split = place.start + block.len();
         let symbol = local(scope, LocalKind::Block, block);
         self.found

@@ -311,3 +311,39 @@ fn formatting_gives_the_canonical_text() {
     let (state, _) = opened(&memory, path, "    at 360 280", "  at   360");
     assert!(format(&state.document(path).expect("file is open")).is_empty());
 }
+
+#[test]
+fn a_rename_reaches_the_source_of_a_label() {
+    let mut memory = flat();
+    let top = "/w/top.nfgraph";
+    common::edit(
+        &mut memory,
+        top,
+        "input in from=\"time.t\"",
+        "input in from=\"now.a\"",
+    );
+    common::edit(
+        &mut memory,
+        top,
+        "block clock",
+        "label now from=\"time.t\" { at 0 0; tag a { at 0 0; }; }\nblock clock",
+    );
+    let before = build(&memory, "flat.nfproj");
+    let after = renamed(&memory, top, "block ti|me ", "elapsed_time").expect("name can change");
+    assert!(text(&after, top).contains("label now from=\"elapsed_time.t\""));
+    let found = replaced(
+        &build(&after, "flat.nfproj"),
+        "elapsed_time",
+        "elapsed_time",
+    );
+    assert_eq!(found, replaced(&before, "time", "elapsed_time"));
+    // A label has the name already.
+    assert!(renamed(&memory, top, "block ti|me ", "now").is_err());
+    // The names of labels do not change here.
+    for pattern in ["label n|ow", "from=\"n|ow.a"] {
+        assert!(
+            renamed(&memory, top, pattern, "other").is_err(),
+            "{pattern}"
+        );
+    }
+}
