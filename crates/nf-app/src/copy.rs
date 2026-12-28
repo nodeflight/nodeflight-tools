@@ -49,6 +49,7 @@ use crate::command::{
 };
 use crate::error::{COPY, EDIT, Error};
 use crate::labels::{free_tags, reference, taken_tags};
+use crate::misplaced::Misplaced;
 use crate::revision::{Revision, Revisions};
 use crate::snapshot::{GraphOwner, Snapshot, target};
 
@@ -427,8 +428,8 @@ impl Snapshot {
     ///
     /// Names that the graph has are numbered. A param that the graph declares in the
     /// same way is shared, every other one is added. Fails when the project does not
-    /// have a module or a graph that a block instantiates, and when such a graph
-    /// contains the one at `path`.
+    /// have a module or a graph that a block instantiates, when such a graph contains
+    /// the one at `path`, and when a block is [misplaced](Self::misplaced).
     ///
     /// A tag without its label becomes one more tag of the label in the graph of the copy,
     /// and is left out in every other one. Fails when nothing else is in the copy.
@@ -446,6 +447,10 @@ impl Snapshot {
         if !recursive.is_empty() {
             let headline = format!("Cannot paste blocks, recursive graph {recursive}");
             return Err(error(headline));
+        }
+        let misplaced = self.misplaced_blocks(path, &copy.content);
+        if let Some(rule) = Misplaced::headline(&misplaced) {
+            return Err(error(format!("Cannot paste blocks, {rule}")));
         }
         let origin = Origin {
             project: self.project_name().to_owned(),

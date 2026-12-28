@@ -140,7 +140,11 @@ them. All of them are added, or none is.
 | Peripheral | Its tag stays, also when another block uses it |
 | Module or graph that the project does not have | The paste is refused, with the names of all of them |
 | Graph that contains the graph of the paste, at any depth | The paste is refused, with the names of all of them |
+| [Hardware block](formats/nfgraph.md#levels) or source of a schedule, in a graph below the top graph | The paste is refused, with the modules of all of them |
+| Graph that has such a block, at any depth | The paste is refused in every graph, with the module and the graph |
 
+- The rule for hardware blocks and sources of schedules is the one of the compiler. The
+  message names the modules: `Cannot paste blocks, top graph only: hardware block servo`.
 - The wires that read the copied blocks and tags do not move to the new ones. The paste
   of a cut is the exception.
 - A block or a param does not take a name that a wire or an input of the graph reads

@@ -75,6 +75,9 @@
 //! [`Snapshot::flagged_blocks`] lists the blocks in a graph, at any depth, whose modules
 //! have a warning or a class.
 //!
+//! [`Snapshot::misplaced`] tells why only the top graph can have a block, which the
+//! commands add to any graph.
+//!
 //! # Confirmations
 //!
 //! A batch that adds a block of a module with a warning is refused with
@@ -120,6 +123,7 @@ mod error;
 mod external;
 mod flagged;
 mod labels;
+mod misplaced;
 mod pins;
 mod policy;
 pub mod query;
@@ -143,6 +147,7 @@ pub use edit::{LockChange, LockError, Locked, Relock};
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};
 pub use flagged::FlaggedBlock;
+pub use misplaced::{Misplaced, Place};
 pub use nf_core::model::Access;
 pub use pins::{
     InstanceChoice, InstanceState, NamedPeripheral, PeripheralEdit, ResourceChoice,

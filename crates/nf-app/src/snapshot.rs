@@ -35,6 +35,7 @@ use crate::contents::{self, Content, Contents};
 use crate::copy::free_name;
 use crate::edit;
 use crate::labels;
+use crate::misplaced::TopOnly;
 use crate::revision::{Revision, Revisions};
 use crate::shown::{self, Given, Project, Scope};
 
@@ -60,6 +61,7 @@ pub struct Snapshot {
     allocation: Arc<OnceLock<Allocation>>,
     /// By the path of the graph, for the same reason.
     cautions: Arc<OnceLock<BTreeMap<String, Caution>>>,
+    top_only: Arc<OnceLock<TopOnly>>,
 }
 
 /// Tells whether both are the same state of the same workspace.
@@ -160,6 +162,7 @@ impl Snapshot {
             project,
             allocation: Arc::default(),
             cautions: Arc::default(),
+            top_only: Arc::default(),
         }
     }
 
@@ -301,6 +304,10 @@ impl Snapshot {
             contents::cautions(self, graphs.map(|(file, graph)| (file.path, graph)))
         });
         cautions.get(path)
+    }
+
+    pub(crate) fn top_only(&self) -> &TopOnly {
+        self.top_only.get_or_init(|| TopOnly::of(self))
     }
 
     /// Returns the content that the graph at `path` has after commands; `None`
