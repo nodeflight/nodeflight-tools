@@ -737,6 +737,35 @@ fn a_wire_shows_its_ends_and_what_the_compiler_finds() {
     );
 }
 
+/// A reader of single samples hides no warning, and has the mark in its text.
+#[test]
+fn the_marks_of_a_module_show_in_the_fields() {
+    const MODULES: &str = "catalog/modules/m.nfmod";
+    let mut files = files();
+    let graph = GRAPH.replace("arg loop=fast;", "arg loop=slow;");
+    files.insert(TOP.to_owned(), canonical(TOP, &graph));
+    let modules = String::from_utf8(files[MODULES].clone()).expect("file is UTF-8");
+    let modules = modules
+        .replace(
+            "kind=link type=float quantity=\"x\" {",
+            "kind=link type=float quantity=\"x\" downsample=#true {",
+        )
+        .replacen("dir=out {", "dir=out rate=8000 {", 1);
+    files.insert(MODULES.to_owned(), modules.into_bytes());
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    editor.select("clock");
+    assert!(editor.has("schedule, out, 8000 Hz"));
+    editor.select("view");
+    assert!(editor.has("float, x, downsample"));
+    assert_eq!(
+        editor.value("Rate transition"),
+        "from fast at 8000 Hz to slow at 100 Hz"
+    );
+    editor.select("part");
+    assert!(!editor.has("Rate transition"));
+}
+
 /// The inport of an instance hides a reader at a lower rate.
 #[test]
 fn an_input_of_an_instance_shows_the_rate_transition_inside() {

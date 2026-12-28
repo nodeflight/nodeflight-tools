@@ -16,7 +16,9 @@
 
 //! Texts for types, quantities and ranges.
 
-use nf_core::catalog::{ArgumentKind, Constant, Number, Numeric, Omission, Quantity, Signal};
+use nf_core::catalog::{
+    ArgumentKind, Constant, Number, Numeric, Omission, Quantity, SchedulePort, Signal,
+};
 
 /// Returns the parts that are there, separated by commas.
 fn list(parts: impl IntoIterator<Item = Option<String>>) -> String {
@@ -55,9 +57,22 @@ fn omission<T: ToString>(omission: &Omission<T>) -> Option<String> {
 pub(super) fn argument(kind: &ArgumentKind) -> String {
     let word = match kind {
         ArgumentKind::Peripheral { accepts, .. } => format!("peripheral, {accepts}"),
-        ArgumentKind::Schedule { port, .. } => format!("schedule, {}", port.direction()),
+        ArgumentKind::Schedule { port, .. } => {
+            let rate = match port {
+                SchedulePort::In => None,
+                SchedulePort::Out { rate } => rate.map(|rate| format!("{rate} Hz")),
+            };
+            list([Some(format!("schedule, {}", port.direction())), rate])
+        }
         ArgumentKind::Text { .. } => "text".to_owned(),
-        ArgumentKind::Link { signal: own, .. } => signal(own),
+        ArgumentKind::Link {
+            signal: own,
+            downsample,
+            ..
+        } => list([
+            Some(signal(own)),
+            downsample.then(|| "downsample".to_owned()),
+        ]),
         ArgumentKind::Const(constant) => {
             return match constant {
                 Constant::Float {
