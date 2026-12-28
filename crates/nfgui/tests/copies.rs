@@ -468,3 +468,57 @@ fn a_paste_after_a_cut_reconnects_the_readers() {
     editor.save();
     assert_eq!(count(&place.read(TOP)), count(&before));
 }
+
+/// Two stages of `system.nfgraph`, `sensors` and `wave`.
+fn open_servo() -> (Place, Editor) {
+    let place = Place::with(&projects::servo_wave());
+    let editor = place.start(Some(&place.path("servo-wave.nfproj")));
+    (place, editor)
+}
+
+fn cut(editor: &mut Editor) -> String {
+    let text = editor.clipboard(|harness| harness.event(Event::Cut));
+    text.expect("blocks are cut")
+}
+
+#[test]
+fn a_paste_after_a_cut_keeps_the_stage() {
+    let (_place, mut editor) = open_servo();
+    let line = "Stages not restored";
+    editor.select("gen");
+    assert_eq!(editor.value("Stage"), "wave");
+    let copied = editor.copy().expect("block is copied");
+    let free = editor.center("gen");
+    let text = cut(&mut editor);
+    editor.pointer(free);
+    editor.paste(&text);
+    editor.settle();
+    assert_eq!(editor.value("Name"), "gen");
+    assert_eq!(editor.value("Stage"), "wave");
+    assert!(!editor.has_part(line));
+    // The paste is one step after the cut.
+    editor.undo();
+    editor.settle();
+    assert!(!editor.has("gen"));
+
+    editor.pointer(free);
+    editor.paste(&copied);
+    editor.settle();
+    assert_eq!(editor.value("Stage"), "sensors");
+    assert!(!editor.has_part(line));
+}
+
+#[test]
+fn a_paste_after_a_cut_names_a_stage_that_is_gone() {
+    let (_place, mut editor) = open_servo();
+    let free = editor.center("gen");
+    editor.select_all(&["gen", "servo_1"]);
+    let text = cut(&mut editor);
+    assert!(editor.has("Stage wave removed with its last block"));
+    editor.pointer(free);
+    editor.paste(&text);
+    editor.settle();
+    assert!(editor.has("gen") && editor.has("servo_1"));
+    let line = "Stages not restored, blocks in first stage: wave (removed since cut)";
+    assert!(editor.has_part(line));
+}

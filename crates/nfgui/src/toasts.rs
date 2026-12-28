@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
-use nf_app::{LeftWire, SlotChange, UnsetValue};
+use nf_app::{LeftWire, LostStage, SlotChange, UnsetValue};
 use nf_core::model::HierarchicalName;
 use nf_diagram::{Copied, Edit, Pasted};
 
@@ -90,8 +90,15 @@ impl Toasts {
 
     /// Tells what the edit of a paste changes beside adding the items, if anything. The
     /// message stays when it names values that the project does not have.
-    pub fn pasted(&mut self, pasted: &Pasted, edit: &Edit, left: &[LeftWire], now: f64) {
-        let changes = changes(pasted, left);
+    pub fn pasted(
+        &mut self,
+        pasted: &Pasted,
+        edit: &Edit,
+        left: &[LeftWire],
+        lost: &[LostStage],
+        now: f64,
+    ) {
+        let changes = changes(pasted, left, lost);
         let values = values(pasted, &edit.unset);
         let end = match (changes.is_empty(), values.is_empty()) {
             (true, true) => return,
@@ -215,8 +222,8 @@ fn values(pasted: &Pasted, unset: &[UnsetValue]) -> Vec<String> {
     lines
 }
 
-/// Returns the lines about params, inputs and wires that a paste changes.
-fn changes(pasted: &Pasted, left: &[LeftWire]) -> Vec<String> {
+/// Returns the lines about params, inputs, wires and stages that a paste changes.
+fn changes(pasted: &Pasted, left: &[LeftWire], lost: &[LostStage]) -> Vec<String> {
     let list = |names: &[String]| {
         let shown = names.iter().take(NAMES).cloned().collect::<Vec<_>>();
         let omitted = names.len().saturating_sub(NAMES);
@@ -237,12 +244,14 @@ fn changes(pasted: &Pasted, left: &[LeftWire]) -> Vec<String> {
         .map(|param| format!("{} as {}", param.original, param.name))
         .collect();
     let left: Vec<String> = left.iter().map(ToString::to_string).collect();
+    let lost: Vec<String> = lost.iter().map(ToString::to_string).collect();
     let mut lines = Vec::new();
     for (title, names) in [
         ("New params", &new),
         ("New params, names in use", &numbered),
         ("Inputs without source", &pasted.open),
         ("Wires not restored", &left),
+        ("Stages not restored, blocks in first stage", &lost),
     ] {
         if !names.is_empty() {
             lines.push(format!("{title}: {}", list(names)));

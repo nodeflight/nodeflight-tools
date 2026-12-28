@@ -181,6 +181,9 @@ change of the graph does not change the copy.
   as far as their inputs are still [the same and open](copies.md#restored-wires). A
   message names each wire that stays away, with the reason. A paste of a copy reconnects
   nothing, and neither does `Duplicate`.
+- A paste of a cut in the top graph also keeps the [stage](copies.md#restored-stages) of
+  each block. When a stage is gone, its blocks go to the first stage, and a message names
+  the stage. A copy goes to the first stage.
 - Tuned values follow the blocks. A message names each value that the copy or the new
   items do not have, and each param of the graph with another value than in the copy.
   It stays until it is dismissed.

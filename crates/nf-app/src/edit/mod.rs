@@ -84,6 +84,9 @@ pub(crate) struct Draft<'w> {
     /// Project of the present sources, when a check of a command has loaded it. The
     /// end of the batch needs it again, and the load is half of its time.
     loaded: RefCell<Option<LoadedProject>>,
+    /// Present names of the stages by those before the batch; `None` for one that a
+    /// command has removed.
+    stages: BTreeMap<Name, Option<Name>>,
 }
 
 /// When the text of a changed tree is read again.
@@ -131,6 +134,17 @@ pub(crate) fn own_files(project: &Project) -> impl Iterator<Item = (&ProjectPath
         .map(|path| (path, Kind::Graph))
         .chain(hardware.map(|path| (path, Kind::Hardware)))
         .chain(variables.map(|path| (path, Kind::Variables)))
+}
+
+/// Returns the names of the stages. Without a `stage` node, the one stage has the name of
+/// the project.
+fn stage_names(project: &Project) -> Vec<Name> {
+    let stages = project.output.stages.iter();
+    let names: Vec<Name> = stages.map(|stage| stage.name.value.clone()).collect();
+    if names.is_empty() {
+        return vec![project.name.value.clone()];
+    }
+    names
 }
 
 /// Checks that each file of a project has one path only.
@@ -219,6 +233,8 @@ pub(crate) struct Edited {
     /// Files whose text differs.
     pub(crate) texts: BTreeMap<ProjectPath, Vec<u8>>,
     pub(crate) project: LoadedProject,
+    /// Stages with another name than before, `None` for a removed one.
+    pub(crate) stages: BTreeMap<Name, Option<Name>>,
 }
 
 /// Applies commands to a project, all or none.
@@ -256,6 +272,8 @@ pub(crate) fn apply(
         let reason = errors.first().map_or("", |error| &error.headline);
         draft.disclosed(Refusal::from_project(format!("Invalid batch, {reason}")))
     })?;
+    let mut stages = draft.stages;
+    stages.retain(|before, after| after.as_ref() != Some(before));
     let sources = draft.sources.into_iter();
     let changed = sources.filter(|(path, source)| {
         let old = start.get(path);
@@ -265,6 +283,7 @@ pub(crate) fn apply(
     Ok(Edited {
         texts: texts.collect(),
         project,
+        stages,
     })
 }
 
@@ -312,7 +331,9 @@ impl<'w> Draft<'w> {
             let source = source.ok_or_else(|| error(&path))?;
             sources.insert(path, source);
         }
+        let stages = stage_names(file.content()).into_iter();
         Ok(Self {
+            stages: stages.map(|name| (name.clone(), Some(name))).collect(),
             base,
             policy,
             storage,
@@ -379,9 +400,24 @@ impl<'w> Draft<'w> {
             }
             self.command = index;
             self.run(command)?;
+            self.follow_stages(command);
             index += 1;
         }
         Ok(())
+    }
+
+    /// Follows the stages through a command that has run. A command that removes one never
+    /// adds one of the same name, so a name that is still there is the same stage.
+    fn follow_stages(&mut self, command: &Command) {
+        let present = stage_names(self.project());
+        for stage in self.stages.values_mut() {
+            if let Command::RenameStage { name, to } = command
+                && stage.as_ref() == Some(name)
+            {
+                *stage = Some(to.clone());
+            }
+            stage.take_if(|name| !present.contains(name));
+        }
     }
 
     /// Runs the commands that [`independent`] counts and reads the text of their

@@ -71,18 +71,21 @@ fn cut(workspace: &mut Memory, path: &str, blocks: &[&str]) -> Option<String> {
     Some(text)
 }
 
-/// Pastes a text and returns the wires that stay away.
+/// Pastes a text as one step and returns the wires that stay away.
 fn paste_at(workspace: &mut Memory, path: &str, text: &str, offset: Point) -> Vec<String> {
     let copy = GraphCopy::parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     let paste = snapshot(workspace).paste(path, &copy, offset);
     let paste = paste.expect("paste is possible");
-    let wires = paste.cut.as_ref().map(|cut| workspace.restore_wires(cut));
-    let wires = wires.unwrap_or_default();
-    let commands: Vec<Command> = paste.commands.into_iter().chain(wires.commands).collect();
-    let basis = Basis::Complete(&paste.revisions);
+    let restored = paste.cut.as_ref().map(|cut| workspace.restore_cut(cut));
+    let restored = restored.unwrap_or_default();
+    let commands = paste.commands.into_iter().chain(restored.commands);
+    let commands: Vec<Command> = commands.collect();
+    let mut revisions = paste.revisions;
+    revisions.extend(restored.revisions);
+    let basis = Basis::Complete(&revisions);
     let applied = workspace.apply_from(Origin::User, "Paste", &commands, basis);
     applied.expect("batch applies");
-    wires.left.iter().map(ToString::to_string).collect()
+    restored.wires.iter().map(ToString::to_string).collect()
 }
 
 fn paste(workspace: &mut Memory, text: &str) -> Vec<String> {
@@ -246,9 +249,13 @@ fn the_text_of_a_cut_names_the_wires() {
     // The text of a copy restores nothing.
     assert_eq!(paste(&mut workspace, &copy), [""; 0]);
     assert_eq!(source(&workspace, "view", "in"), "open");
-    // Without a reader, a cut has the text of a copy.
+    // Without a reader, a cut has the revision only.
     let text = cut(&mut workspace, TOP, &["view"]).expect("no outport");
-    assert!(!text.contains("cut="));
+    let first = text.lines().next().expect("text has a node");
+    assert!(
+        first.contains(" cut=\"") && !first.ends_with('{'),
+        "{first}"
+    );
 }
 
 #[test]
@@ -288,10 +295,6 @@ fn damaged_wires_are_refused_with_a_reason() {
         let error = GraphCopy::parse(&damaged).expect_err(reason).to_string();
         assert_eq!(error, format!("[copy error]: Invalid copy, {reason}"));
     }
-    let lines = text.lines().filter(|line| !line.starts_with("    wire "));
-    let bare = lines.collect::<Vec<_>>().join("\n");
-    let error = GraphCopy::parse(&bare).expect_err("no wire").to_string();
-    assert_eq!(error, "[copy error]: Invalid copy, Missing node wire");
 }
 
 #[test]
@@ -523,6 +526,20 @@ fn a_text_from_another_state_restores_nothing() {
     // `gen_2` reads its own output, and no other block reads it.
     let mine = self::text(&other, "mine.nfgraph");
     assert_eq!(mine.matches("from=\"gen_2.out\"").count(), 1);
+}
+
+/// A cut that was taken back is no cut, also when a later step begins with its graph.
+#[test]
+fn a_cut_that_was_taken_back_restores_nothing() {
+    let (state, left) = between(|workspace| {
+        workspace.undo(Origin::User).expect("step exists");
+        edit(
+            workspace,
+            r#"{"op": "disconnect", "in": "top.nfgraph", "block": "view", "input": "in"}"#,
+        );
+    });
+    assert_eq!(state, "open");
+    assert_eq!(left, ["gen.out to view.in (cut not in history)"]);
 }
 
 #[test]

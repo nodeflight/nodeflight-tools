@@ -27,7 +27,7 @@ use nf_app::{Dependency, GraphOwner, Origin, Recovery, Storage, StorageChanges, 
 use nf_core::catalog::Listing;
 use nf_core::catalog::symbol::ParamLinks;
 use nf_core::netlist::ReadError;
-use support::common::symbols;
+use support::common::{nested, symbols};
 use support::{Files, commands, flat, projects};
 
 const NAME: &str = "bench-lib.nfproj";
@@ -417,14 +417,114 @@ fn a_wire_of_a_cut_comes_back_to_an_input_that_a_reload_keeps() {
             .expect("paste is possible")
             .cut
             .expect("copy is a cut");
-        let wires = workspace.restore_wires(&cut);
-        let left: Vec<String> = wires.left.iter().map(ToString::to_string).collect();
+        let restored = workspace.restore_cut(&cut);
+        let left: Vec<String> = restored.wires.iter().map(ToString::to_string).collect();
         let expected = changed
             .iter()
             .map(|to| format!("gen.out to {to} (input changed since cut)"));
         assert_eq!(left, Vec::from_iter(expected), "{from}");
-        assert_eq!(wires.commands.len() + left.len(), 2);
+        assert_eq!(restored.commands.len() + left.len(), 2);
     }
+}
+
+/// A reload can replace any stage, so the stage has to be equal.
+#[test]
+fn a_cut_block_returns_to_a_stage_that_a_reload_keeps() {
+    let top = format!(
+        "{}block gen module=elapsed {{ at 0 0; arg s=fast; }}
+block add module=elapsed {{ at 100 0; arg s=fast; }}
+block show module=elapsed {{ at 200 0; arg s=fast; }}
+",
+        nested::SOURCES
+    );
+    let project = nested::Nested {
+        lists: "",
+        stages: "stage main; stage wave { include gen add; }; stage view { include show; }",
+        top: &top,
+        files: &[],
+    };
+    let path = flat::NAME;
+    // After the cut, the stage has one block.
+    let edits: [(&str, &str, &str, &[&str]); 5] = [
+        ("top.nfgraph", "at 200 0", "at 210 0", &[]),
+        (path, "stage main", "stage first", &[]),
+        (path, "stage view", "stage late", &[]),
+        (
+            path,
+            "stage wave",
+            "stage sine",
+            &["wave (removed since cut)"],
+        ),
+        (
+            path,
+            "include add",
+            "include add time",
+            &["wave (changed since cut)"],
+        ),
+    ];
+    for (path, from, to, lost) in edits {
+        let shared = Shared::new();
+        *shared.0.borrow_mut() = project.files();
+        let storage: Box<dyn Storage> = Box::new(shared.clone());
+        let mut workspace = Workspace::open(storage, flat::NAME).expect("project is readable");
+        let snapshot = workspace.snapshot().expect("project loads");
+        let copying = snapshot.cut("top.nfgraph", &BTreeSet::from(["gen"]), &BTreeSet::new());
+        let copy = copying.expect("block exists").copy;
+        let remove = commands(r#"[{"op": "remove_block", "in": "top.nfgraph", "name": "gen"}]"#);
+        let applied = workspace.apply(Origin::User, "Cut", &remove);
+        applied.expect("batch applies");
+        workspace.save(Origin::User).expect("storage is writable");
+        shared.edit(path, from, to);
+        workspace.reload().expect("files are readable");
+
+        let snapshot = workspace.snapshot().expect("project loads");
+        let paste = snapshot.paste("top.nfgraph", &copy, nf_core::model::Point { x: 0, y: 0 });
+        let cut = paste.expect("paste is possible").cut;
+        let restored = workspace.restore_cut(&cut.expect("copy is a cut"));
+        let stages: Vec<String> = restored.stages.iter().map(ToString::to_string).collect();
+        assert_eq!(stages, lost, "{to}");
+        assert_eq!(restored.commands.len(), 1 - lost.len(), "{to}");
+    }
+}
+
+/// The blocks of a graph have no stages of their own before it is the top graph.
+#[test]
+fn a_cut_from_a_graph_that_becomes_the_top_graph_has_no_stage() {
+    let nodes = "block gen module=elapsed { at 0 0; arg s=fast; }
+block add module=elapsed { at 100 0; arg s=fast; }
+";
+    let top = format!("{}{nodes}", nested::SOURCES);
+    let shared = Shared::new();
+    *shared.0.borrow_mut() = nested::Nested {
+        lists: "graph out \"out.nfgraph\"",
+        stages: "stage main; stage wave { include gen add; }",
+        top: &top,
+        files: &[("out.nfgraph", &top)],
+    }
+    .files();
+    let storage: Box<dyn Storage> = Box::new(shared.clone());
+    let mut workspace = Workspace::open(storage, flat::NAME).expect("project is readable");
+    let snapshot = workspace.snapshot().expect("project loads");
+    let copying = snapshot.cut("out.nfgraph", &BTreeSet::from(["gen"]), &BTreeSet::new());
+    let copy = copying.expect("block exists").copy;
+    let remove = commands(r#"[{"op": "remove_block", "in": "out.nfgraph", "name": "gen"}]"#);
+    let applied = workspace.apply(Origin::User, "Cut", &remove);
+    applied.expect("batch applies");
+    workspace.save(Origin::User).expect("storage is writable");
+    shared.edit(
+        flat::NAME,
+        "graph out \"out.nfgraph\"",
+        "graph out \"top.nfgraph\"",
+    );
+    shared.edit(flat::NAME, "top \"top.nfgraph\"", "top \"out.nfgraph\"");
+    workspace.reload().expect("files are readable");
+
+    let snapshot = workspace.snapshot().expect("project loads");
+    assert_eq!(snapshot.stages().len(), 2);
+    let paste = snapshot.paste("out.nfgraph", &copy, nf_core::model::Point { x: 0, y: 0 });
+    let cut = paste.expect("paste is possible").cut;
+    let restored = workspace.restore_cut(&cut.expect("copy is a cut"));
+    assert_eq!((restored.commands, restored.stages), (vec![], vec![]));
 }
 
 /// No netlist depends on symbols, while a view of the project shows them.

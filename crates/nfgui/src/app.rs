@@ -23,7 +23,9 @@ use std::time::Duration;
 
 use eframe::egui::{CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, ViewportCommand};
 use nf_app::command::Command;
-use nf_app::{BatchError, Confirmation, LeftWire, Recovery, Revisions, Snapshot, Version};
+use nf_app::{
+    BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
+};
 use nf_diagram::{Act, Copied, Edit, ItemId, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
@@ -112,6 +114,8 @@ enum Sequel {
         pasted: Pasted,
         /// Wires of the cut that do not come back.
         left: Vec<LeftWire>,
+        /// Stages of the cut that the blocks do not come back to.
+        lost: Vec<LostStage>,
     },
     /// The user changed a field of the inspector.
     Field(Entry),
@@ -531,13 +535,18 @@ impl App {
                 pasted,
             } => {
                 let cut = pasted.cut.as_ref().zip(self.document.as_ref());
-                let wires = cut.map(|(cut, document)| document.restore_wires(cut));
-                let wires = wires.unwrap_or_default();
-                edit.commands.extend(wires.commands);
+                let restored = cut.map(|(cut, document)| document.restore_cut(cut));
+                let restored = restored.unwrap_or_default();
+                edit.commands.extend(restored.commands);
+                for (path, revision) in restored.revisions {
+                    // The picture can be older than the document.
+                    edit.revisions.entry(path).or_insert(revision);
+                }
                 let sequel = Sequel::Pasted {
                     place: Place { tab, graph, at },
                     pasted,
-                    left: wires.left,
+                    left: restored.wires,
+                    lost: restored.stages,
                 };
                 self.send(ctx, edit, sequel, now);
             }
@@ -617,9 +626,10 @@ impl App {
                 place,
                 pasted,
                 left,
+                lost,
             } => {
                 self.show_result(place.tab, &place.graph, edit);
-                self.toasts.pasted(&pasted, edit, &left, now);
+                self.toasts.pasted(&pasted, edit, &left, &lost, now);
             }
             Sequel::Field(entry) => {
                 let (tab, graph) = (entry.key.tab, &entry.key.graph);

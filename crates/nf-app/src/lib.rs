@@ -90,7 +90,8 @@
 //! follow the blocks. Both name the values that do not.
 //!
 //! [`Snapshot::cut`] also names the wires that the removal of the blocks takes from other
-//! blocks. [`Workspace::restore_wires`] gives the commands that bring them back.
+//! blocks. [`Workspace::restore_cut`] gives the commands that bring them back and put the
+//! blocks into their stages, as far as the undo history leads back to the cut.
 //!
 //! # Pins
 //!
@@ -130,8 +131,8 @@ mod workspace;
 
 pub use additions::{Addition, Additions, Confirmation};
 pub use copy::{
-    Copying, CutWires, GraphCopy, KeptValue, LeftReason, LeftWire, Paste, PastedParam,
-    RestoredWires, UnsetReason, UnsetValue,
+    Copying, GraphCopy, KeptValue, LeftReason, LeftWire, LostStage, Paste, PastedCut, PastedParam,
+    RestoredCut, UnsetReason, UnsetValue,
 };
 pub use error::{BatchError, Error};
 pub use external::{Dependency, StorageChanges};

@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 use nf_app::command::Command;
 use nf_app::{
-    Analysis, Basis, BatchError, Confirmation, CutWires, Dependency, Error, GraphOwner, Origin,
-    Recovery, RestoredWires, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+    Analysis, Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut,
+    Recovery, RestoredCut, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::diagnostic::Diagnostic;
@@ -316,9 +316,9 @@ impl Document {
         Ok(())
     }
 
-    /// Finds the wires of a cut that come back with a paste.
-    pub fn restore_wires(&self, cut: &CutWires) -> RestoredWires {
-        self.workspace.restore_wires(cut)
+    /// Finds the wires and the stages of a cut that come back with a paste.
+    pub fn restore_cut(&self, cut: &PastedCut) -> RestoredCut {
+        self.workspace.restore_cut(cut)
     }
 
     /// Applies commands that no picture is behind, as one step.

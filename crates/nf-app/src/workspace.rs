@@ -94,9 +94,14 @@ pub struct Step {
 /// What a step came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cause {
-    /// Batch with the names that it gives to blocks and inports. An item that had one of
-    /// them before is another one.
-    Commands { names: BTreeSet<Name> },
+    Commands {
+        /// Names that the batch gives to blocks and inports. An item that had one of them
+        /// before is another one.
+        names: BTreeSet<Name>,
+        /// Stages that the batch renames, with the new name, or removes. A stage that
+        /// went and came back in the batch is removed.
+        stages: BTreeMap<Name, Option<Name>>,
+    },
     /// Contents of the storage or of a recovery, which can replace any item.
     Texts,
 }
@@ -125,7 +130,7 @@ impl Author<'_> {
 }
 
 impl Cause {
-    fn of(commands: &[Command]) -> Self {
+    fn of(commands: &[Command], stages: BTreeMap<Name, Option<Name>>) -> Self {
         let names = commands.iter().filter_map(|command| match command {
             Command::AddBlock(block) => Some(&block.name),
             Command::CreateSubsystem { name, .. } | Command::AddInport { name, .. } => Some(name),
@@ -134,6 +139,7 @@ impl Cause {
         });
         Self::Commands {
             names: names.cloned().collect(),
+            stages,
         }
     }
 }
@@ -490,7 +496,7 @@ impl<S: Storage> Workspace<S> {
             self.foreign.extend(reads);
             self.version.advance();
             self.state = State::Loaded(after);
-            self.push(label, origin, Cause::of(commands), change);
+            self.push(label, origin, Cause::of(commands, result.stages), change);
         }
         Ok(applied)
     }

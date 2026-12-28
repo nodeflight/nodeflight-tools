@@ -33,7 +33,7 @@ block gen module=add_f {
 | `version` | `1`. A reader refuses any other version |
 | `project` | Name of the project |
 | `graph` | Project path of the graph |
-| `cut` | Only in the text of a [cut](#wires-of-a-cut) with a node `wire`. Revision of the graph file before the cut |
+| `cut` | Only in the text of a [cut](#wires-of-a-cut). Revision of the graph file before the cut |
 
 - The nodes of the graph file are `param`, `block` and `note`. The text has at least
   one block or note, and each param that its blocks read.
@@ -73,8 +73,8 @@ nodeflight-copy version=1 project="bench_lib" graph="system.nfgraph" {
 
 ### Wires of a cut
 
-A cut also takes the wires from its blocks to the blocks that stay. The text has a node
-`wire` for each:
+The text of a cut has the property `cut`. A cut also takes the wires from its blocks to
+the blocks that stay. The text has a node `wire` for each:
 
 ```
 nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a12" {
@@ -92,6 +92,8 @@ nodeflight-copy version=1 project="bench" graph="system.nfgraph" cut="5b0c0f3e9a
 - The nodes are a list of names for [the paste](#restored-wires), and no order to
   connect them. A program that writes a text cannot make a paste connect an input.
 - A text without `cut` is a copy. A paste of it connects no other block.
+- The text names no stage. The undo history has the [stages](#restored-stages) of the
+  blocks.
 - A version of the program that does not know `cut` refuses the text.
 
 ## Paste
@@ -117,7 +119,8 @@ them. All of them are added, or none is.
 - A block or a param does not take a name that a wire or an input of the graph reads
   without a present source, nor one that a value of a variables file has without a
   present param.
-- A new block in the top graph belongs to the first stage.
+- A new block in the top graph belongs to the [first stage](formats/nfproj.md#stages).
+  The paste of a cut is the exception.
 
 ### Restored wires
 
@@ -129,7 +132,8 @@ block can have it by now.
 A wire comes back when all of these apply:
 
 - The paste goes to the graph of the cut.
-- The cut is among the steps that can be undone, so it was not taken back.
+- The cut is among the steps that can be undone, so it was not taken back. It is the last
+  step that began with the graph of the text and removed its blocks.
 - In every state since the cut, the block has existed under its name, with the same
   module or graph, and the input had no source.
 - No batch since has given the name of the block to a new or a renamed one. After a
@@ -151,7 +155,33 @@ out, with the reason:
 | `unknown input` | The graph has no block of this name, or the block no such input |
 | `unknown output` | The new block has no such output |
 | `input changed since cut` | The block or the input can be another one, or the input had a source in between |
-| `cut not in history` | The project was opened after the cut, or the text comes from another program |
+| `cut not in history` | The cut was taken back, the project was opened after it, or the text comes from another program |
+
+### Restored stages
+
+The paste of a cut in the top graph puts each block into the stage that it had before the
+cut, in the same batch. The undo history is the source of the stages, and the cut has to be
+among its steps as for the wires. A stage is the same one under these rules:
+
+- A rename keeps it, so the block goes to the stage under its present name.
+- A stage that was removed, or that lost its last block, is gone. A later one of the same
+  name is another stage. This includes a stage that loses its last block with the cut.
+- After a reload or a restore that changes the project file, the stage is there under its
+  name and lists the same blocks as before.
+- A step that was taken back has no effect.
+
+When a stage is gone, its blocks go to the first stage. The paste does not add the stage
+again, and names it once with the reason:
+
+| Reason | Condition |
+| - | - |
+| `removed since cut` | The project has no stage of this name |
+| `changed since cut` | The stage of this name can be another one |
+| `cut not in history` | As for the wires. No stage has a name then. Only for a project with several stages |
+
+A stage takes any number of blocks, so every paste of the same cut goes to it. A copy, a
+duplicate, a cut from a graph below the top graph and a cut from another project go to the
+first stage without a message.
 
 ### Values
 

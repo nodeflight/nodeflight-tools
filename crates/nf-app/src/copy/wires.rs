@@ -22,38 +22,37 @@
 //! comes back only when the undo history leads from the present state to the cut and
 //! shows the same input without a source in every state between.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use nf_core::Shown;
 use nf_core::catalog::{ArgumentKind, LinkType};
 use nf_core::model::{
-    Block, BlockKind, Graph, GraphReference, Inport, Name, Point, Project, ProjectPath,
-    QuantityText, Source, SourceFile, WireReference,
+    Block, BlockKind, Graph, GraphReference, Inport, Name, Point, Project, QuantityText, Source,
+    WireReference,
 };
 use nf_kdl::Node;
 
+use super::restore::{CutOrigin, History, Past, PastedCut, parse_graph, source_file};
 use crate::command::Command;
 use crate::command::json::wire_reference;
 use crate::revision::Revision;
 use crate::snapshot::Snapshot;
-use crate::storage::Storage;
-use crate::workspace::{Cause, Step, Workspace};
 
 /// Name of the node of a wire.
 const NODE: &str = "wire";
 
-/// Wires that a cut has removed from blocks outside the copy.
+/// Cut that a text comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Cut {
     /// Graph file before the cut.
     revision: Revision,
-    /// At least one.
+    /// Wires that the cut has removed from blocks outside the copy.
     wires: Vec<Wire>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Wire {
+pub(super) struct Wire {
     from: Port,
     to: Port,
     signature: Signature,
@@ -73,34 +72,6 @@ struct Signature {
     /// `None` for an instance of a graph, whose inports declare none.
     kind: Option<LinkType>,
     quantity: Option<String>,
-}
-
-/// Wires of a cut for [`Workspace::restore_wires`], with the new names of the blocks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CutWires {
-    /// Project path of the graph.
-    path: String,
-    revision: Revision,
-    /// Whether the blocks are at the places that they had.
-    is_in_place: bool,
-    wires: Vec<PastedWire>,
-    /// Wires that the paste rules out already.
-    left: Vec<LeftWire>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PastedWire {
-    wire: Wire,
-    /// New name of the block with the output.
-    block: Name,
-}
-
-/// Result of [`Workspace::restore_wires`].
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RestoredWires {
-    /// Commands for the batch of the paste, after those that add the blocks.
-    pub commands: Vec<Command>,
-    pub left: Vec<LeftWire>,
 }
 
 /// Wire of a cut that a paste does not restore.
@@ -155,7 +126,7 @@ impl fmt::Display for Port {
 }
 
 impl Wire {
-    fn left(&self, reason: LeftReason) -> LeftWire {
+    pub(super) fn left(&self, reason: LeftReason) -> LeftWire {
         LeftWire {
             from: self.from.to_string(),
             to: self.to.to_string(),
@@ -215,7 +186,7 @@ impl Wire {
 }
 
 impl Cut {
-    /// Finds the wires from the blocks to other ones; `None` when there are none.
+    /// Finds the wires from the blocks to other ones.
     pub(super) fn of(project: &Snapshot, path: &str, blocks: &BTreeSet<&str>) -> Option<Self> {
         let (_, graph) = project.graph(path)?;
         let readers = graph.blocks.iter();
@@ -247,7 +218,7 @@ impl Cut {
         });
         let wires: Vec<Wire> = wires.collect();
         let revision = project.revision(path)?;
-        (!wires.is_empty()).then_some(Self { revision, wires })
+        Some(Self { revision, wires })
     }
 
     /// Returns the revision for the first node of the text.
@@ -285,39 +256,44 @@ impl Cut {
         if let Some(wire) = wires.iter().find(|wire| !inputs.insert(&wire.to)) {
             return Err(format!("Duplicate wire to {}", wire.to));
         }
-        match (revision, wires.is_empty()) {
-            (None, true) => Ok((None, others)),
-            (Some(revision), false) => Ok((Some(Self { revision, wires }), others)),
-            (None, false) => Err("Missing property cut".to_owned()),
-            (Some(_), true) => Err(format!("Missing node {NODE}")),
+        match revision {
+            Some(revision) => Ok((Some(Self { revision, wires }), others)),
+            None if wires.is_empty() => Ok((None, others)),
+            None => Err("Missing property cut".to_owned()),
         }
     }
 
-    /// Returns the wires of the blocks that a paste adds.
-    pub(super) fn pasted(&self, pasting: &super::Pasting<'_>) -> CutWires {
-        let (mut wires, mut left) = (Vec::new(), Vec::new());
-        for wire in &self.wires {
+    /// Returns what the paste of the blocks can restore.
+    pub(super) fn pasted(&self, pasting: &super::Pasting<'_>) -> PastedCut {
+        if !pasting.is_same {
+            let left = self.wires.iter();
+            return PastedCut {
+                origin: None,
+                left: left.map(|wire| wire.left(LeftReason::OtherGraph)).collect(),
+            };
+        }
+        let has_output = |wire: &&Wire| {
             let block = pasting.copy.blocks.get(&wire.from.block);
-            let name = pasting.blocks.get(wire.from.block.as_str());
-            let has_output = |block| {
+            block.is_some_and(|block| {
                 let (project, path) = (pasting.project, pasting.path);
                 project.has_output(path, block, &wire.from.port)
-            };
-            match name.filter(|_| block.is_some_and(has_output)) {
-                _ if !pasting.is_same => left.push(wire.left(LeftReason::OtherGraph)),
-                None => left.push(wire.left(LeftReason::UnknownOutput)),
-                Some(name) => wires.push(PastedWire {
-                    wire: wire.clone(),
-                    block: name.clone(),
-                }),
-            }
-        }
-        CutWires {
-            path: pasting.path.to_owned(),
-            revision: self.revision,
-            is_in_place: pasting.offset == Point { x: 0, y: 0 },
-            wires,
-            left,
+            })
+        };
+        let (wires, unknown): (Vec<&Wire>, Vec<&Wire>) = self.wires.iter().partition(has_output);
+        let left = unknown.into_iter();
+        let blocks = pasting.blocks.iter();
+        let blocks = blocks.filter_map(|(old, new)| Some((Name::new(old)?, new.clone())));
+        PastedCut {
+            origin: Some(CutOrigin {
+                path: pasting.path.to_owned(),
+                revision: self.revision,
+                is_in_place: pasting.offset == Point { x: 0, y: 0 },
+                blocks: blocks.collect(),
+                wires: wires.into_iter().cloned().collect(),
+            }),
+            left: left
+                .map(|wire| wire.left(LeftReason::UnknownOutput))
+                .collect(),
         }
     }
 }
@@ -352,44 +328,6 @@ impl Snapshot {
     }
 }
 
-/// State of the files before a step of the history, of those that the step changes.
-struct Past<'a> {
-    step: &'a Step,
-    texts: BTreeMap<ProjectPath, Option<Vec<u8>>>,
-    /// Graph of the cut, when the step changes it.
-    graph: Option<Graph>,
-}
-
-impl Past<'_> {
-    /// Returns the content of a file. The outer `None` is a file that the step does not
-    /// change, the inner one no file.
-    fn text(&self, path: &str) -> Option<Option<&[u8]>> {
-        let mut texts = self.texts.iter();
-        let (_, text) = texts.find(|(own, _)| own.as_str() == path)?;
-        Some(text.as_deref())
-    }
-
-    /// Returns whether an item that both states have under `name` is the same one.
-    /// `is_equal` compares the contents: a reload or a restore can replace anything.
-    fn keeps(&self, name: &Name, is_equal: impl FnOnce() -> bool) -> bool {
-        match self.step.cause() {
-            Cause::Commands { names } => !names.contains(name),
-            Cause::Texts => is_equal(),
-        }
-    }
-}
-
-fn source_file(path: &str, bytes: &[u8]) -> SourceFile {
-    SourceFile {
-        name: path.to_owned(),
-        bytes: bytes.to_vec(),
-    }
-}
-
-fn parse_graph(path: &str, bytes: &[u8]) -> Option<Graph> {
-    Graph::parse(&source_file(path, bytes)).ok()
-}
-
 /// Returns the entry that a reference of a graph of the project leads to.
 fn entry(project: &Project, reference: &GraphReference) -> Option<String> {
     match reference {
@@ -402,16 +340,6 @@ fn entry(project: &Project, reference: &GraphReference) -> Option<String> {
             Some(entry.path.value.to_string())
         }
     }
-}
-
-/// Way from the present state back to a cut.
-struct History<'a> {
-    /// Project path of the graph of the cut.
-    path: &'a str,
-    project_path: &'a str,
-    present: &'a Snapshot,
-    /// The newest step first. The last one is the cut.
-    steps: Vec<Past<'a>>,
 }
 
 impl History<'_> {
@@ -479,67 +407,14 @@ impl History<'_> {
     }
 }
 
-impl<S: Storage> Workspace<S> {
-    /// Returns the commands that lead the wires of a cut from the pasted blocks to the
-    /// inputs that they had, for the batch of the paste.
-    ///
-    /// An input that has a source keeps it. A wire is left out unless the history shows
-    /// that its input is the one of the cut. Its bends come back when both ends are at
-    /// the places that they had.
-    pub fn restore_wires(&self, cut: &CutWires) -> RestoredWires {
-        let mut restored = RestoredWires {
-            commands: Vec::new(),
-            left: cut.left.clone(),
-        };
-        let Some(present) = self.snapshot().filter(|_| !cut.wires.is_empty()) else {
-            return restored;
-        };
-        let history = self.history_to(&present, cut);
-        for pasted in &cut.wires {
-            match connect(cut, pasted, &present, history.as_ref()) {
-                Ok(command) => restored.commands.push(command),
-                Err(reason) => restored.left.push(pasted.wire.left(reason)),
-            }
-        }
-        restored
-    }
-
-    /// Walks back to the last step that began with the graph of the cut. A cut that was
-    /// taken back is not among the steps.
-    fn history_to<'a>(&'a self, present: &'a Snapshot, cut: &'a CutWires) -> Option<History<'a>> {
-        let mut texts = self.present_texts();
-        let mut steps = Vec::new();
-        for step in self.undo_steps() {
-            let before = step.before(&texts)?;
-            let mut past = Past {
-                step,
-                texts: before.clone(),
-                graph: None,
-            };
-            texts.extend(before);
-            let mut is_cut = false;
-            if let Some(text) = past.text(&cut.path) {
-                let text = text?;
-                is_cut = Revision::of(text) == cut.revision;
-                past.graph = Some(parse_graph(&cut.path, text)?);
-            }
-            steps.push(past);
-            if is_cut {
-                return Some(History {
-                    path: &cut.path,
-                    project_path: self.project.as_str(),
-                    present,
-                    steps,
-                });
-            }
-        }
-        None
-    }
-}
-
-fn connect(
-    cut: &CutWires,
-    pasted: &PastedWire,
+/// Returns the command that leads a wire of a cut from its new block to the input that
+/// it had.
+///
+/// An input that has a source keeps it. Its bends come back when both ends are at the
+/// places that they had.
+pub(super) fn connect(
+    cut: &CutOrigin,
+    wire: &Wire,
     present: &Snapshot,
     history: Option<&History<'_>>,
 ) -> Result<Command, LeftReason> {
@@ -547,7 +422,7 @@ fn connect(
         from,
         to,
         signature,
-    } = &pasted.wire;
+    } = wire;
     let graph = present.graph(&cut.path).map(|(_, graph)| graph);
     let reader = graph.and_then(|graph| graph.blocks.get(&to.block));
     let reader = reader.ok_or(LeftReason::UnknownInput)?;
@@ -557,9 +432,11 @@ fn connect(
     let declared = present.signature(&cut.path, reader, &to.port);
     let declared = declared.ok_or(LeftReason::UnknownInput)?;
     let history = history.ok_or(LeftReason::UnknownCut)?;
-    let origin = history.origin(&pasted.wire, reader);
+    let origin = history.origin(wire, reader);
     let origin = origin.filter(|_| declared == *signature);
     let origin = origin.ok_or(LeftReason::Changed)?;
+    let block = cut.blocks.get(&from.block);
+    let block = block.ok_or(LeftReason::UnknownOutput)?;
     let input = origin.inputs.get(&to.port);
     let Some(Source::Wire { side, via, .. }) = input.map(|input| &input.source) else {
         return Err(LeftReason::Changed);
@@ -571,7 +448,7 @@ fn connect(
         block: to.block.clone(),
         input: to.port.clone(),
         from: WireReference::Output {
-            block: pasted.block.clone(),
+            block: block.clone(),
             output: from.port.clone(),
         },
         side: Some(*side),

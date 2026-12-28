@@ -17,6 +17,8 @@
 //! Items of a graph as a text, for the clipboard of an editor and for other
 //! programs. `docs/copies.md` has the form of the text.
 
+mod restore;
+mod stages;
 pub(crate) mod values;
 mod wires;
 
@@ -31,10 +33,12 @@ use nf_core::model::{
 };
 use nf_kdl::Node;
 
+pub use restore::{PastedCut, RestoredCut};
+pub use stages::LostStage;
 use values::Values;
 pub use values::{KeptValue, UnsetReason, UnsetValue};
 use wires::Cut;
-pub use wires::{CutWires, LeftReason, LeftWire, RestoredWires};
+pub use wires::{LeftReason, LeftWire};
 
 use crate::command::{Command, NewBinding, NewBlock, NewBlockKind, NewInput, NewOutput, NewParam};
 use crate::error::{COPY, EDIT, Error};
@@ -58,7 +62,7 @@ pub struct GraphCopy {
     /// the one of a project, also in the copy of a library graph.
     content: Graph,
     values: Values,
-    /// `None` for a copy, and for a cut of blocks that no other block reads.
+    /// `None` for a copy.
     cut: Option<Cut>,
 }
 
@@ -101,11 +105,11 @@ pub struct Paste {
     pub unset: Vec<UnsetValue>,
     /// Params of the graph with another value than in the copy.
     pub kept: Vec<KeptValue>,
-    /// Wires that the cut of the items has removed. [`Workspace::restore_wires`] tells
-    /// which of them can come back.
+    /// Cut of the items; `None` for a copy. [`Workspace::restore_cut`] tells which wires
+    /// and stages come back.
     ///
-    /// [`Workspace::restore_wires`]: crate::Workspace::restore_wires
-    pub cut: Option<CutWires>,
+    /// [`Workspace::restore_cut`]: crate::Workspace::restore_cut
+    pub cut: Option<PastedCut>,
 }
 
 /// Param that a [`Paste`] adds.
