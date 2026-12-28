@@ -18,13 +18,16 @@
 
 use std::collections::BTreeMap;
 
-use nf_core::catalog::{self, Bounds, Constant, Direction, Export, Number, Resource, ResourceKind};
+use nf_core::catalog::{
+    self, Bounds, Constant, Direction, Export, Number, Resource, ResourceKind, SchedulePort,
+};
 use nf_core::compile::Allocation;
 use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
 use nf_core::netlist::{Instruction, Netlist};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
+use super::graph::number;
 use super::{Query, is_false, shown, unknown};
 use crate::command::json::{self, Scalar};
 use crate::error::{Error, PROJECT};
@@ -194,12 +197,18 @@ pub enum ArgumentKind {
     Scheduler {
         #[serde(serialize_with = "shown")]
         dir: Direction,
+        /// Nominal rate in Hz that the module fixes, of a schedule with `dir` out.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rate: Option<Scalar>,
         #[serde(skip_serializing_if = "is_false")]
         optional: bool,
     },
     Link {
         #[serde(flatten)]
         signal: Signal,
+        /// The input is meant to read single samples of a faster source.
+        #[serde(skip_serializing_if = "is_false")]
+        downsample: bool,
         #[serde(skip_serializing_if = "is_false")]
         optional: bool,
     },
@@ -573,12 +582,19 @@ impl ArgumentKind {
             },
             catalog::ArgumentKind::Schedule { port, optional } => Self::Scheduler {
                 dir: port.direction(),
+                rate: match port {
+                    SchedulePort::In => None,
+                    SchedulePort::Out { rate } => rate.and_then(|rate| number(&rate.to_string())),
+                },
                 optional: *optional,
             },
             catalog::ArgumentKind::Link {
-                signal, optional, ..
+                signal,
+                downsample,
+                optional,
             } => Self::Link {
                 signal: Signal::new(signal),
+                downsample: *downsample,
                 optional: *optional,
             },
             catalog::ArgumentKind::Const(constant) => {

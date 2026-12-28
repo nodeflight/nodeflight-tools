@@ -254,13 +254,14 @@ it as well; a change of another file of the catalog does not.
 | `kind` | Further fields |
 | - | - |
 | `peripheral` | `type` that it accepts |
-| `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of |
-| `link` | `type`: `float`, `int`, `bool` or `arming`. For a number `quantity`, `min` and `max` |
+| `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of, then with the `rate` in Hz if the module fixes it |
+| `link` | `type`: `float`, `int`, `bool` or `arming`. For a number `quantity`, `min` and `max`. `"downsample": true` for an input that is meant to read single samples of a faster source |
 | `const` | `type`: `float`, `int` or `bool`. For a number `quantity`, `min` and `max`. `default` |
 | `string` | |
 
 `"optional": true` marks an argument that can be left out. A `const` can be left
-out with `default` as well.
+out with `default` as well. [Rates](formats/descriptions.md#rates) has the meaning of
+`rate` and `downsample`.
 
 ## chip
 

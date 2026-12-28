@@ -548,7 +548,7 @@ impl Instance {
 }
 
 /// Reads a number of the output.
-fn number(text: &str) -> Option<Scalar> {
+pub(super) fn number(text: &str) -> Option<Scalar> {
     match text.parse() {
         Ok(integer) => Some(Scalar::Integer(integer)),
         Err(_) => text.parse().ok().map(Scalar::Float),
