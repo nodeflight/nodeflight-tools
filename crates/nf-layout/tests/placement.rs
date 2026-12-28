@@ -252,13 +252,13 @@ fn wires_through_labels_place_a_graph_like_direct_ones() {
             "inport a {{ at 0 0; }}\n{label}block b module=sin_f {{ at 0 0; input in from=\"{from}\"; }}"
         ))
     };
-    let label = "label l from=\"a\" { at 70 30; via 60 10; tag t { at 90 30; }; }\n";
+    let label = "label l from=\"a\" { at 700 30; via 60 10; tag t { at 900 30; }; }\n";
     let labelled = placed(&world, &nodes(label, "l.t"));
     let direct = placed(&world, &nodes("", "a"));
     assert_eq!(position(&labelled, "b"), position(&direct, "b"));
     assert_eq!(labelled.inports, direct.inports);
     let label = labelled.labels.get("l").expect("label exists");
-    assert_eq!(label.position, Point { x: 70, y: 30 });
+    assert_eq!(label.position, Point { x: 700, y: 30 });
     assert!(
         label
             .source
@@ -267,4 +267,28 @@ fn wires_through_labels_place_a_graph_like_direct_ones() {
             .via
             .is_empty()
     );
+}
+
+#[test]
+fn nodes_keep_clear_of_labels_and_tags() {
+    let world = World::new();
+    let nodes = |label: &str| {
+        graph(&format!(
+            "inport a {{ at 0 0; }}\n{label}block b module=sin_f {{ at 0 0; input in from=\"a\"; }}\n\
+             block single module=stdout {{ at 0 0; }}"
+        ))
+    };
+    let direct = placed(&world, &nodes(""));
+    let (b, single) = (position(&direct, "b"), position(&direct, "single"));
+    let label = format!(
+        "label l from=\"a\" {{ at {} {}; tag t {{ at {} {}; }}; }}\n",
+        b.0,
+        b.1 + 10,
+        single.0 + 30,
+        single.1 + 60
+    );
+    let labelled = placed(&world, &nodes(&label));
+    assert_eq!(position(&labelled, "b").0, b.0);
+    assert!(position(&labelled, "b").1 > b.1);
+    assert_ne!(position(&labelled, "single"), single);
 }

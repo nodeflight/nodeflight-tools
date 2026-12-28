@@ -19,10 +19,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nf_core::catalog::Direction;
-use nf_core::model::{Block, Graph, Inport, Items, Named, Outport, Point, Source, WireReference};
+use nf_core::model::{
+    Block, Graph, Inport, Items, Named, Outport, Point, Size, Source, WireReference,
+};
 
 use crate::layers::{self, Edge};
-use crate::shape::{Interface, Shape};
+use crate::shape::{Interface, Rectangle, Shape};
 
 /// Positions are multiples of it.
 const GRID: i32 = 10;
@@ -44,12 +46,13 @@ const ROW_LENGTH: usize = 8;
 /// is a multiple of 10.
 ///
 /// Sizes, orientations and notes stay, and so do the places of labels, whose wires
-/// count as direct ones. The bends of wires, which belong to the former positions, are
+/// count as direct ones. No node overlaps the flag of a label or a tag. The bends of wires, which belong to the former positions, are
 /// removed.
 pub fn place<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -> Graph {
     let nodes = nodes(graph, interface);
     let wires = wires(&nodes);
     let schedules = schedule_edges(&nodes, &wires);
+    let flags = flags(graph);
     let mut positions = vec![Point { x: 0, y: 0 }; nodes.len()];
 
     let mut wired = Vec::new();
@@ -64,15 +67,54 @@ pub fn place<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a
     }
     let mut top = MARGIN;
     for part in &wired {
-        top = place_part(&nodes, part, &wires, top, &mut positions);
+        top = place_part(&nodes, part, &wires, &flags, top, &mut positions);
     }
     for row in single.chunks(ROW_LENGTH) {
-        top = place_row(&nodes, row, top, &mut positions);
+        top = place_row(&nodes, row, &flags, top, &mut positions);
     }
     for part in &chains {
-        top = place_part(&nodes, part, &schedules, top, &mut positions);
+        top = place_part(&nodes, part, &schedules, &flags, top, &mut positions);
     }
     with_positions(graph, &nodes, &positions)
+}
+
+/// Returns the areas of the labels and the tags.
+fn flags(graph: &Graph) -> Vec<Rectangle> {
+    let flags = graph.labels.iter().flat_map(|label| {
+        let tags = label.tags.iter().map(|tag| Shape::of_tag(label, tag));
+        std::iter::once(Shape::of_label(label)).chain(tags)
+    });
+    flags.map(|shape| shape.rectangle).collect()
+}
+
+/// Returns the first place from `position` on where a node of the size `size` has the
+/// gap to every flag. `advance` puts the node behind a flag that is in the way.
+fn beside_flags(
+    flags: &[Rectangle],
+    mut position: Point,
+    size: Size,
+    advance: impl Fn(Point, &Rectangle) -> Point,
+) -> Point {
+    let is_near = |position: Point, flag: &&Rectangle| {
+        let wide = |length: i32| length.saturating_add(2 * GAP);
+        let area = Size::new(wide(size.width()), wide(size.height()));
+        area.is_some_and(|size| {
+            let position = Point {
+                x: position.x.saturating_sub(GAP),
+                y: position.y.saturating_sub(GAP),
+            };
+            Rectangle { position, size }.overlaps(flag)
+        })
+    };
+    while let Some(flag) = flags.iter().find(|flag| is_near(position, flag)) {
+        let next = advance(position, flag);
+        if next == position {
+            // At the limit of the coordinates.
+            break;
+        }
+        position = next;
+    }
+    position
 }
 
 /// Block, inport or outport of a graph.
@@ -235,6 +277,7 @@ fn place_part(
     nodes: &[Node<'_>],
     part: &[usize],
     wires: &[Wire],
+    flags: &[Rectangle],
     top: i32,
     positions: &mut [Point],
 ) -> i32 {
@@ -281,8 +324,12 @@ fn place_part(
         for (wanted, node) in column {
             let size = nodes[part[node]].shape.rectangle.size;
             let y = on_grid(wanted).max(free);
-            positions[part[node]] = Point { x: left, y };
-            free = below(y, size.height());
+            let place = beside_flags(flags, Point { x: left, y }, size, |place, flag| Point {
+                y: below(flag.position.y, flag.size.height()),
+                ..place
+            });
+            positions[part[node]] = place;
+            free = below(place.y, size.height());
             width = width.max(size.width());
         }
         end = end.max(free);
@@ -292,13 +339,24 @@ fn place_part(
 }
 
 /// Places nodes from left to right. Returns the top of what comes below them.
-fn place_row(nodes: &[Node<'_>], row: &[usize], top: i32, positions: &mut [Point]) -> i32 {
+fn place_row(
+    nodes: &[Node<'_>],
+    row: &[usize],
+    flags: &[Rectangle],
+    top: i32,
+    positions: &mut [Point],
+) -> i32 {
     let mut left = MARGIN;
     let mut end = top;
     for node in row {
         let size = nodes[*node].shape.rectangle.size;
-        positions[*node] = Point { x: left, y: top };
-        left = below(left, size.width());
+        let place = Point { x: left, y: top };
+        let place = beside_flags(flags, place, size, |place, flag| Point {
+            x: below(flag.position.x, flag.size.width()),
+            ..place
+        });
+        positions[*node] = place;
+        left = below(place.x, size.width());
         end = end.max(below(top, size.height()));
     }
     end
