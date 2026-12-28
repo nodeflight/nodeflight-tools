@@ -148,6 +148,24 @@ fn set_argument(
     tree::set_property(node, names.unwrap_or_default(), name, value)
 }
 
+/// Refuses a name whose value a block cannot show.
+fn expect_showable(name: &str, interface: &Interface<'_>) -> Outcome {
+    // Of the names that a block has, a schedule alone has no value to show.
+    if interface.arguments.contains(&name) && !interface.showable.contains(&name) {
+        return Err(Refusal::new(format!("Cannot show schedule {name}")));
+    }
+    expect(&interface.showable, "argument", name, interface)
+}
+
+/// Sorts names by the order `names` of an interface. Other ones keep their order and
+/// come last.
+pub fn sort_shown(shown: &mut [String], names: &[impl AsRef<str>]) {
+    shown.sort_by_key(|name| {
+        let rank = names.iter().position(|other| other.as_ref() == name);
+        rank.unwrap_or(names.len())
+    });
+}
+
 fn set_binding(block: &mut Node, names: Option<&[&str]>, name: &Name, from: &Name) -> Outcome {
     if let Some(node) = tree::find(block.children_mut(), "param", name) {
         node.set_prop(tree::word("from")?, tree::bare(from));
@@ -259,6 +277,15 @@ impl Draft<'_> {
         for (name, value) in &new.arguments {
             set_argument(&mut node, names, name, value)?;
         }
+        for name in &new.shown {
+            interface.map_or(Ok(()), |i| expect_showable(name, i))?;
+        }
+        let mut shown: Vec<String> = new.shown.iter().map(ToString::to_string).collect();
+        sort_shown(
+            &mut shown,
+            interface.map_or(&[][..], |i| i.showable.as_slice()),
+        );
+        tree::set_shown(&mut node, &shown)?;
         let empty = BTreeMap::new();
         let bindings = match &new.kind {
             NewBlockKind::Module(_) => &empty,
@@ -536,6 +563,38 @@ impl Draft<'_> {
             }
             children.retain(|node| tree::kind(node) != "arg" || node.props().next().is_some());
             Ok(())
+        })
+    }
+
+    /// Marks a name whose value the block shows, or removes the mark. A mark can go
+    /// from every name, also from one that the block does not have.
+    pub(super) fn set_shown(
+        &mut self,
+        graph: &str,
+        block: &Name,
+        name: &Name,
+        is_shown: bool,
+    ) -> Outcome {
+        let path = self.graph_path(graph)?;
+        let interface = self.interface(self.block(self.graph(&path)?, block)?);
+        let check = interface
+            .as_ref()
+            .map_or(Ok(()), |i| expect_showable(name, i));
+        let names = owned(interface.map(|interface| interface.showable));
+        self.edit_block_at(&path, block, |node| {
+            let mut shown = tree::shown(node);
+            let present = shown.iter().position(|own| *own == **name);
+            match (present, is_shown) {
+                (Some(_), true) => return Ok(()),
+                (Some(at), false) => drop(shown.remove(at)),
+                (None, true) => {
+                    check?;
+                    shown.push(name.to_string());
+                }
+                (None, false) => return check,
+            }
+            sort_shown(&mut shown, names.as_deref().unwrap_or_default());
+            tree::set_shown(node, &shown)
         })
     }
 

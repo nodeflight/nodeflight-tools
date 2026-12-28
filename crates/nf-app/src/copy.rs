@@ -574,6 +574,18 @@ impl Pasting<'_> {
             let side = output.side();
             (output.name.value.clone(), NewOutput { side })
         });
+        // The project has the module or the graph, and can have another version of it.
+        let has = |name: &str| match &block.kind {
+            BlockKind::Module(module) => self
+                .project
+                .module(&module.value)
+                .is_some_and(|module| module.showable().any(|own| own.name == name)),
+            BlockKind::Graph { reference, .. } => self
+                .project
+                .referenced(self.path, &reference.value)
+                .is_some_and(|graph| graph.showable().any(|own| own == name)),
+        };
+        let shown = block.shown.iter().map(|name| &name.value);
         NewBlock {
             graph: self.path.to_owned(),
             kind,
@@ -582,6 +594,7 @@ impl Pasting<'_> {
             size: block.size.map(|size| size.value),
             doc: block.doc.clone(),
             arguments: arguments.collect(),
+            shown: shown.filter(|name| has(name)).cloned().collect(),
             inputs,
             outputs: outputs.collect(),
             name,

@@ -172,6 +172,9 @@ pub struct Block {
     pub doc: Option<String>,
     #[serde(with = "json::map", skip_serializing_if = "BTreeMap::is_empty")]
     pub arg: BTreeMap<String, ArgumentValue>,
+    /// Names whose values the block shows, in the order of the file.
+    #[serde(skip_serializing_if = "Vec::is_empty", with = "json::many")]
+    pub show: Vec<Name>,
     #[serde(with = "json::map", skip_serializing_if = "BTreeMap::is_empty")]
     pub input: BTreeMap<Name, NewInput>,
     /// Outputs on another side than the default.
@@ -704,6 +707,7 @@ impl Block {
             size: block.size.map(|size| size.value),
             doc: block.doc.clone(),
             arg: arguments.collect(),
+            show: block.shown.iter().map(|name| name.value.clone()).collect(),
             input: inputs.collect(),
             output: outputs.collect(),
         }

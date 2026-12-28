@@ -503,6 +503,7 @@ impl<'w> Draft<'w> {
                 })?;
             }
         }
+        self.follow_shown(&item, Some(to))?;
         // The names of the pending references change with the item.
         self.respell_pending(&item, to);
 

@@ -38,7 +38,9 @@ pub const GRAPH: &[&str] = &[
     "note",
 ];
 /// Nodes of a block, a param, a schedule or a port in canonical order.
-pub const ITEM: &[&str] = &["at", "size", "doc", "arg", "param", "input", "output"];
+pub const ITEM: &[&str] = &[
+    "at", "size", "doc", "arg", "show", "param", "input", "output",
+];
 pub const PROJECT: &[&str] = &[
     "nodeflight-project",
     "name",
@@ -298,6 +300,44 @@ pub fn set_size(item: &mut Node, size: Option<Size>) -> Change {
         return Ok(());
     };
     set_pair(item, "size", size.width(), size.height())
+}
+
+/// Returns the names in the `show` node of a block.
+pub fn shown(block: &Node) -> Vec<String> {
+    let mut children = block.children().iter();
+    let node = children.find(|node| kind(node) == "show");
+    let names = node.into_iter().flat_map(Node::args);
+    names
+        .filter_map(|name| Some(name.value.as_text()?.into_owned()))
+        .collect()
+}
+
+/// Replaces the names in the `show` node of a block. A block without a name has no
+/// such node.
+pub fn set_shown(block: &mut Node, names: &[String]) -> Change {
+    let children = block.children_mut();
+    if names.is_empty() {
+        children.retain(|node| kind(node) != "show");
+        return Ok(());
+    }
+    if child(children, "show").is_none() {
+        insert(children, ITEM, node("show")?, Slot::Last)?;
+    }
+    let Some(node) = child(children, "show") else {
+        return Ok(());
+    };
+    while node.args().count() > names.len() {
+        node.remove_arg(names.len());
+    }
+    for (index, name) in names.iter().enumerate() {
+        if argument(node, index).as_deref() == Some(name) {
+            continue;
+        }
+        if node.set_arg(index, bare(name)).is_none() {
+            node.push_arg(bare(name));
+        }
+    }
+    Ok(())
 }
 
 /// Replaces the bends of a wire.

@@ -21,7 +21,7 @@ mod support;
 use nf_app::command::{Command, Setting};
 use nf_app::{BatchError, Origin};
 use nf_core::catalog::Export;
-use nf_core::model::{Graph, Orientation, Point, Side, Size, Source};
+use nf_core::model::{BlockKind, Graph, Name, Orientation, Point, Side, Size, Source};
 use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
 
 /// Applies a command and returns the changed lines per file: `-` removed, `+`
@@ -124,7 +124,7 @@ fn blocks_change_at_their_place() {
         &mut w,
         &format!(
             r#"{{"op": "add_block", {g}, "name": "half", "module": "mul_f", "at": [880, 200], "orient": "left",
-                "size": [120, 60], "doc": "Half.", "arg": {{"schedule": "fast"}},
+                "size": [120, 60], "doc": "Half.", "arg": {{"schedule": "fast"}}, "show": ["b", "a"],
                 "input": {{"b": {{"param": "gen_amp"}}, "a": {{"from": "lp.out", "side": "right", "via": [[1100, 90]]}}}},
                 "output": {{"out": {{"side": "bottom"}}}}}}"#
         ),
@@ -134,6 +134,7 @@ fn blocks_change_at_their_place() {
             "+    at 880 200 orient=left",
             "+    doc \"Half.\"",
             "+    arg schedule=fast",
+            "+    show a b",
             "+    input a from=\"lp.out\" side=right {",
             "+        via 1100 90",
             "+    }",
@@ -297,6 +298,188 @@ fn wires_and_arguments_change_at_their_place() {
         new.contains("block filt module=print_f {\n    at 1240 67\n    input"),
         "{new}"
     );
+}
+
+/// The names have the order of the description, whatever the order of the commands.
+#[test]
+fn shown_names_change_in_place() {
+    let mut w = bench();
+    let system = "system.nfgraph";
+    let show = |block: &str, name: &str, shown: bool| {
+        format!(
+            r#"{{"op": "set_shown", "in": "{system}", "block": "{block}", "name": "{name}", "shown": {shown}}}"#
+        )
+    };
+    let steps: &[(String, &[&str])] = &[
+        (show("filt", "every", true), &[system, "+    show every"]),
+        // A name of the same state changes nothing.
+        (show("filt", "every", true), &[]),
+        (show("filt", "in", false), &[]),
+        (
+            show("filt", "in", true),
+            &[system, "-    show every", "+    show in every"],
+        ),
+        (
+            show("filt", "every", false),
+            &[system, "-    show in every", "+    show in"],
+        ),
+        (show("filt", "in", false), &[system, "-    show in"]),
+        (
+            format!("{}, {}", show("gen", "b", true), show("gen", "a", true)),
+            &[system, "+    show a b"],
+        ),
+    ];
+    for (json, expected) in steps {
+        assert_lines(&mut w, json, expected);
+    }
+    let undone = text(&w, system).replace("    show a b\n", "");
+    w.undo(Origin::User).expect("step can be undone");
+    assert_eq!(text(&w, system), undone);
+}
+
+#[test]
+fn a_block_keeps_its_shown_names_in_a_subsystem() {
+    let mut w = bench();
+    let show = r#"{"op": "set_shown", "in": "system.nfgraph", "block": "filt", "name": "every", "shown": true}"#;
+    apply(&mut w, Origin::User, show).expect("block has the argument");
+    let json = r#"{"op": "create_subsystem", "in": "system.nfgraph", "blocks": ["filt"], "name": "sub", "graph": "sub"}"#;
+    apply(&mut w, Origin::User, json).expect("block can move");
+    assert!(text(&w, "sub.nfgraph").contains("    show every\n"));
+    assert!(!text(&w, "system.nfgraph").contains("show"));
+}
+
+/// A name without a meaning stays through edits of other items, and comes last.
+#[test]
+fn an_unknown_shown_name_stays_until_it_is_removed() {
+    let shown = "arg run=fast; show gone c lost;";
+    let mut w = open(
+        &edited(&[("top.nfgraph", "arg run=fast;", shown)]),
+        flat::NAME,
+    );
+    let mut show = |json: &str| {
+        apply(&mut w, Origin::User, json).unwrap_or_else(|error| panic!("{json}: {error}"));
+        let text = text(&w, "top.nfgraph");
+        let (_, rest) = text.split_once("block solo").expect("block exists");
+        let (_, rest) = rest.split_once("show ").expect("block has the node");
+        rest[..rest.find([';', '\n']).expect("node has an end")].to_owned()
+    };
+    let set = |name: &str, shown: bool| {
+        format!(
+            r#"{{"op": "set_shown", "in": "top.nfgraph", "block": "solo", "name": "{name}", "shown": {shown}}}"#
+        )
+    };
+    let place = r#"{"op": "move_block", "in": "top.nfgraph", "name": "solo", "at": [1, 1]}"#;
+    assert_eq!(show(place), "gone c lost");
+    assert_eq!(show(&set("k", true)), "k c gone lost");
+    assert_eq!(show(&set("gone", false)), "k c lost");
+}
+
+/// The name follows its param or inport, and never one of the other kind.
+#[test]
+fn shown_names_follow_a_rename() {
+    let with = |names: &str| {
+        let shown = format!("arg run=fast; show {names};");
+        edited(&[
+            ("top.nfgraph", "arg run=fast;", &shown),
+            (
+                "sub/inner.nfgraph",
+                "inport u",
+                "inport c { at 9 9; }\ninport u",
+            ),
+        ])
+    };
+    let rename = |names: &str, kind: &str, from: &str, to: &str| {
+        let mut w = open(&with(names), flat::NAME);
+        let json =
+            format!(r#"{{"op": "rename_{kind}", "in": "inner", "name": "{from}", "to": "{to}"}}"#);
+        apply(&mut w, Origin::User, &json)?;
+        let text = text(&w, "top.nfgraph");
+        let shown = text.split_once("show ").map_or("", |(_, rest)| rest);
+        let shown = shown.split(';').next().unwrap_or_default().to_owned();
+        w.undo(Origin::User).expect("rename is one step");
+        Ok::<_, String>(shown)
+    };
+    for (names, kind, from, to, expected) in [
+        ("u k", "param", "k", "z", "u z"),
+        ("u k", "inport", "u", "z", "z k"),
+        // `c` is a param and an inport, and stands for the param.
+        ("c", "inport", "c", "z", "c"),
+        ("c", "param", "c", "z", "z"),
+        // The inport `u` gets the name of a param, which hides it.
+        ("u c", "inport", "u", "k", "c"),
+        ("u k", "param", "k", "u", "u"),
+        // A name without a meaning gets one, and the block has it once.
+        ("k lost", "param", "k", "lost", "lost"),
+        ("u k lost", "inport", "u", "lost", "lost k"),
+        ("c gone k lost", "param", "k", "lost", "lost c gone"),
+        ("lost", "param", "k", "lost", "lost"),
+    ] {
+        let found = rename(names, kind, from, to);
+        assert_eq!(found.as_deref(), Ok(expected), "{names} {from} {to}");
+    }
+}
+
+/// Projects whose block `solo` shows names of `inner`, which has both an inport and a
+/// param `c`. Nothing reads the inport, and `is_read` tells whether a block of the graph
+/// reads the param.
+fn shows(names: &str, is_read: bool) -> Memory {
+    let shown = format!("arg run=fast; show {names};");
+    let param = if is_read {
+        "input c param=c"
+    } else {
+        "input c param=k"
+    };
+    let files = edited(&[
+        ("top.nfgraph", "arg run=fast;", &shown),
+        ("sub/inner.nfgraph", "input c param=c", param),
+        (
+            "sub/inner.nfgraph",
+            "inport u",
+            "inport c { at 9 9; }\ninport u",
+        ),
+    ]);
+    open(&files, flat::NAME)
+}
+
+/// A shown name goes with its item, in one step, and never keeps the item.
+#[test]
+fn a_shown_name_goes_with_its_item() {
+    let shown = |w: &Memory| {
+        let text = text(w, "top.nfgraph");
+        let (_, rest) = text.split_once("block solo").expect("block exists");
+        let block = rest.split("\nblock ").next().unwrap_or_default();
+        let names = block.split_once("show ").map_or("", |(_, rest)| rest);
+        names.split(';').next().unwrap_or_default().to_owned()
+    };
+    let remove = |kind: &str| format!(r#"{{"op": "remove_{kind}", "in": "inner", "name": "c"}}"#);
+    let mut w = shows("k c", false);
+    let start = support::texts(&w);
+
+    // The name stands for the item of the other kind while there is one.
+    apply(&mut w, Origin::User, &remove("inport")).expect("inport has no use");
+    assert_eq!(shown(&w), "k c");
+    apply(&mut w, Origin::User, &remove("param")).expect("param has no use");
+    assert_eq!(shown(&w), "k");
+    w.undo(Origin::User).expect("removal is one step");
+    w.undo(Origin::User).expect("removal is one step");
+    assert_eq!(support::texts(&w), start);
+    apply(&mut w, Origin::User, &remove("param")).expect("param has no use");
+    assert_eq!(shown(&w), "k c");
+    apply(&mut w, Origin::User, &remove("inport")).expect("inport has no use");
+    assert_eq!(shown(&w), "k");
+
+    // An empty node goes.
+    let mut w = shows("c", false);
+    let both = format!("{}, {}", remove("param"), remove("inport"));
+    apply(&mut w, Origin::User, &both).expect("items have no use");
+    assert_eq!(shown(&w), "");
+    assert!(!text(&w, "top.nfgraph").contains("show;"));
+
+    let mut w = shows("c", true);
+    let start = support::texts(&w);
+    let expected = "[edit error]: Cannot remove param c, used by block s";
+    assert_error(&mut w, &remove("param"), expected);
+    assert_eq!(support::texts(&w), start);
 }
 
 #[test]
@@ -1036,6 +1219,26 @@ fn errors_name_the_cause() {
             "Unexpected side on input c, reads param",
         ),
         (
+            r#""op": "set_shown", "in": "inner", "block": "s", "name": "x", "shown": true"#,
+            "Unknown argument x of sum",
+        ),
+        (
+            r#""op": "set_shown", "in": "inner", "block": "s", "name": "x", "shown": false"#,
+            "Unknown argument x of sum",
+        ),
+        (
+            r#""op": "set_shown", "in": "inner", "block": "s", "name": "s", "shown": true"#,
+            "Cannot show schedule s",
+        ),
+        (
+            r#""op": "set_shown", "in": "outer", "block": "i", "name": "y", "shown": true"#,
+            "Unknown argument y of inner",
+        ),
+        (
+            r#""op": "add_block", "in": "outer", "name": "x", "module": "sum", "at": [0, 0], "show": ["a", "x"]"#,
+            "Unknown argument x of sum",
+        ),
+        (
             r#""op": "clear_arg", "in": "inner", "block": "s", "arg": "x""#,
             "Unknown argument x in block s",
         ),
@@ -1433,6 +1636,20 @@ fn placements(path: &str, graph: &Graph, catalog: &Export) -> Vec<Command> {
                     via: (0..(index + turn) % 3).map(at).collect(),
                 });
             }
+        }
+        if let BlockKind::Module(module) = &block.kind
+            && let Some(module) = catalog.modules.get(&module.value)
+        {
+            // Against the order of the description.
+            let names: Vec<&str> = module.showable().map(|a| a.name.as_str()).collect();
+            commands.extend(names.iter().rev().filter_map(|name| {
+                Some(Command::SetShown {
+                    graph: path.to_owned(),
+                    block: block.name.value.clone(),
+                    name: Name::new(name)?,
+                    shown: true,
+                })
+            }));
         }
         if index % 4 == 1 {
             commands.push(place(at(index + 100)));

@@ -169,6 +169,10 @@ fn samples(kind: Kind) -> (Vec<Value>, Vec<Value>) {
                 json!({"a": {"from": "b", "x": 1}}),
             ],
         ),
+        Kind::Flag => (
+            vec![json!(true), json!(false)],
+            vec![json!(1), json!("true")],
+        ),
         Kind::Slots => (
             vec![json!({"a": "b"})],
             vec![json!({"a": null}), json!(["a"])],

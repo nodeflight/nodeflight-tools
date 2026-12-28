@@ -444,6 +444,7 @@ impl Snapshot {
             size: None,
             doc: None,
             arguments: arguments.collect(),
+            shown: BTreeSet::new(),
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
             kind,

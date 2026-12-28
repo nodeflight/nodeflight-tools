@@ -196,6 +196,11 @@ fn check_pasted(copy: &GraphCopy, paste: &Paste, graph: &Graph) {
         assert_eq!((&new.kind, &new.arguments), (&old.kind, &old.arguments));
         let size = |block: &nf_core::model::Block| block.size.map(|size| size.value);
         assert_eq!((size(new), &new.doc), (size(old), &old.doc));
+        let shown = |block: &nf_core::model::Block| -> Vec<String> {
+            let names = block.shown.iter();
+            names.map(|name| name.value.to_string()).collect()
+        };
+        assert_eq!(shown(new), shown(old));
         let sources = |block: &nf_core::model::Block| {
             let inputs = block.inputs.iter().map(|input| match &input.source {
                 nf_core::model::Source::Wire { from, side, via } => {
@@ -220,6 +225,33 @@ fn check_pasted(copy: &GraphCopy, paste: &Paste, graph: &Graph) {
         notes.iter().map(|note| note.text.clone()).collect()
     };
     assert_eq!(texts(notes), texts(&copy.content().notes));
+}
+
+/// The names go to the order of the description. One that the module or the graph does
+/// not have stays out of the new block.
+#[test]
+fn shown_names_are_copied() {
+    let mut files = levels();
+    for (path, from, to) in [
+        (
+            "top.nfgraph",
+            "arg run=fast;",
+            "arg run=fast; show k gone c u;",
+        ),
+        ("top.nfgraph", "arg s=slow;", "arg s=slow; show label in;"),
+    ] {
+        let file = files.get_mut(path).expect("file exists");
+        let text = String::from_utf8(file.clone()).expect("file is UTF-8");
+        *file = text.replace(from, to).into_bytes();
+    }
+    let mut workspace = open(&files, flat::NAME);
+    let copy = copy(&snapshot(&workspace), "top.nfgraph", &["solo", "view"], &[]);
+    let copied = parse(&copy.to_text()).expect("text is a copy");
+    assert!(copied.to_text().contains("show k gone c u"));
+    paste(&mut workspace, "top.nfgraph", &copied);
+    let text = text(&workspace, "top.nfgraph");
+    let shown: Vec<&str> = text.lines().filter(|l| l.starts_with("    show")).collect();
+    assert_eq!(shown, ["    show u k c", "    show in label"]);
 }
 
 #[test]

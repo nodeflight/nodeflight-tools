@@ -114,6 +114,8 @@ struct Interface<'d> {
     params: Vec<&'d str>,
     inputs: Vec<&'d str>,
     outputs: Vec<&'d str>,
+    /// Names whose values the block can show.
+    showable: Vec<&'d str>,
 }
 
 /// What a block instantiates.
@@ -198,6 +200,7 @@ fn placements(commands: &[Command]) -> usize {
         | Command::OrientBlock { graph, .. }
         | Command::ResizeBlock { graph, .. }
         | Command::SetInputSide { graph, .. }
+        | Command::SetShown { graph, .. }
         | Command::SetVia { graph, .. } => Some(graph),
         Command::ChangeNote {
             graph, text: None, ..
@@ -516,6 +519,12 @@ impl<'w> Draft<'w> {
                 value,
             } => self.set_arg(graph, block, arg, value),
             C::ClearArg { graph, block, arg } => self.clear_arg(graph, block, arg),
+            C::SetShown {
+                graph,
+                block,
+                name,
+                shown,
+            } => self.set_shown(graph, block, name, *shown),
             C::BindParam {
                 graph,
                 block,
@@ -940,6 +949,7 @@ impl<'w> Draft<'w> {
                     params: Vec::new(),
                     inputs: names(true),
                     outputs: outputs.map(|output| output.name.as_str()).collect(),
+                    showable: module.showable().map(|a| a.name.as_str()).collect(),
                 }
             }
             Target::Own(_, graph) | Target::Library(_, graph) => Interface {
@@ -948,6 +958,7 @@ impl<'w> Draft<'w> {
                 params: item_names(&graph.params),
                 inputs: item_names(&graph.inports),
                 outputs: item_names(&graph.outports),
+                showable: graph.showable().collect(),
             },
         })
     }

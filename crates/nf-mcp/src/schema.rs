@@ -85,6 +85,7 @@ enum Kind {
     Bindings,
     Slots,
     SlotChanges,
+    Flag,
 }
 
 impl Kind {
@@ -105,6 +106,7 @@ impl Kind {
                 "minItems": 2,
                 "maxItems": 2,
             }),
+            Self::Flag => json!({"type": "boolean"}),
             Self::Side => json!({"enum": ["left", "right", "top", "bottom"]}),
             Self::Orientation => json!({"enum": ["right", "left", "up", "down"]}),
             Self::ParamType => json!({"enum": ["float", "int", "bool"]}),
@@ -339,6 +341,7 @@ const COMMANDS: &[Command] = &[
             optional("size", Kind::Size, "[width, height]; default automatic"),
             DOC,
             optional("arg", Kind::Arguments, "Arguments that are no inputs"),
+            optional("show", Kind::Names, "Names whose values the block shows"),
             optional("param", Kind::Bindings, "Params of the instance"),
             optional("input", Kind::Inputs, "Sources of the inputs"),
             optional("output", Kind::Outputs, "Sides of the outputs"),
@@ -431,6 +434,16 @@ const COMMANDS: &[Command] = &[
         "clear_arg",
         "Removes an argument, so that its default applies.",
         &[GRAPH, BLOCK, required("arg", Kind::Name, "")],
+    ),
+    command(
+        "set_shown",
+        "Marks an argument, inport or param whose value the block shows in the drawing, or removes the mark.",
+        &[
+            GRAPH,
+            BLOCK,
+            required("name", Kind::Name, "No schedule"),
+            required("shown", Kind::Flag, ""),
+        ],
     ),
     command(
         "bind_param",

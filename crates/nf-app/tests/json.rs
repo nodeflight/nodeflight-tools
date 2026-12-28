@@ -57,7 +57,7 @@ fn documented_examples_cover_every_command() {
         assert_eq!(written, json);
     }
     assert_eq!(found, ops());
-    assert_eq!(found.len(), 50);
+    assert_eq!(found.len(), 51);
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn errors_name_the_field() {
         ),
         (
             r#"[{"op": "add_block", "in": "a", "name": "b", "module": "m", "at": [0, 0], "y": 1}]"#,
-            "Unknown field `y`, expected one of `in`, `name`, `module`, `graph`, `at`, `orient`, `size`, `doc`, `arg`, `param`, `input`, `output`",
+            "Unknown field `y`, expected one of `in`, `name`, `module`, `graph`, `at`, `orient`, `size`, `doc`, `arg`, `show`, `param`, `input`, `output`",
         ),
         (
             r#"[{"op": "add_param", "in": "a", "name": "b", "type": "float", "default": 1}]"#,

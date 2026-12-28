@@ -214,6 +214,33 @@ fn a_locked_file_does_not_change() {
     );
 }
 
+/// The names that an instance shows go with their items as sides do, so an AI client
+/// needs its file.
+#[test]
+fn a_shown_name_needs_the_file_of_its_instance() {
+    let mut files = levels();
+    let gain = "param k from=gain";
+    projects::edit(
+        &mut files,
+        "outer.nfgraph",
+        gain,
+        &format!("{gain}; show spare;"),
+    );
+    let param = "param c type=float";
+    let spare = format!("param spare type=bool default=#true\n{param}");
+    projects::edit(&mut files, "sub/inner.nfgraph", param, &spare);
+    let remove = r#"{"op": "remove_param", "in": "inner", "name": "spare"}"#;
+    let rename = r#"{"op": "rename_param", "in": "inner", "name": "spare", "to": "other"}"#;
+    let refused = "[access error]: Cannot change outer.nfgraph, level read";
+    for json in [remove, rename] {
+        let ai = "ai default=edit { level \"outer.nfgraph\" read; }";
+        let mut w = open_for_ai(&files, flat::NAME, ai);
+        assert_refused(&mut w, json, refused);
+        apply(&mut w, Origin::User, json).expect("user may edit");
+        assert!(!texts(&w)["outer.nfgraph"].contains("spare"));
+    }
+}
+
 /// Another spelling of a path never gives more access.
 #[test]
 fn other_spellings_of_a_path_do_not_help() {

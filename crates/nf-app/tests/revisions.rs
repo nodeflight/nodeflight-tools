@@ -63,6 +63,7 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
         (path.to_owned(), answer["peripheral"][0]["name"].clone())
     };
     let set = |name: &str| json!({"op": "set_value", "in": "a.nfvars", "name": name, "value": 8});
+    let show = |name: &str| json!({"op": "set_shown", "in": "outer", "block": "i", "name": name, "shown": true});
     let own = [
         // The graph that `in` names, by its path and by its name.
         (
@@ -91,6 +92,9 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
         ("top.nfgraph", set("one/gain")),
         ("outer.nfgraph", set("one/i/c")),
         ("sub/inner.nfgraph", set("one/i/c")),
+        // The graph of the block, and the one that has the name.
+        ("outer.nfgraph", show("c")),
+        ("sub/inner.nfgraph", show("c")),
     ];
     let own = own.map(|(path, command)| (&levels, flat::NAME, path, command));
     let others = [

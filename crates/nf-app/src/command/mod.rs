@@ -34,7 +34,7 @@
 pub(crate) mod json;
 mod param;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use nf_core::model::{
@@ -203,6 +203,17 @@ pub enum Command {
         block: Name,
         #[serde(with = "json::one")]
         arg: Name,
+    },
+    /// Marks an argument, an inport or a param whose value the block shows in the
+    /// drawing, or removes the mark.
+    SetShown {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        block: Name,
+        #[serde(with = "json::one")]
+        name: Name,
+        shown: bool,
     },
     /// Binds a param of an instance to a param of the graph that holds it.
     BindParam {
@@ -834,6 +845,8 @@ pub struct NewBlock {
     pub size: Option<Size>,
     pub doc: Option<String>,
     pub arguments: BTreeMap<Name, ArgumentValue>,
+    /// Names whose values the block shows, in any order.
+    pub shown: BTreeSet<Name>,
     pub inputs: BTreeMap<Name, NewInput>,
     /// Outputs on another side than the default.
     pub outputs: BTreeMap<Name, NewOutput>,
@@ -973,6 +986,8 @@ struct BlockFields {
         with = "json::map"
     )]
     arg: BTreeMap<Name, ArgumentValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "json::many")]
+    show: Vec<Name>,
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
@@ -1008,6 +1023,11 @@ impl TryFrom<BlockFields> for NewBlock {
             },
             _ => return Err("Expected one of module, graph"),
         };
+        let count = fields.show.len();
+        let shown: BTreeSet<Name> = fields.show.into_iter().collect();
+        if shown.len() < count {
+            return Err("Duplicate name in show");
+        }
         Ok(Self {
             graph: fields.into,
             name: fields.name,
@@ -1017,6 +1037,7 @@ impl TryFrom<BlockFields> for NewBlock {
             size: fields.size,
             doc: fields.doc,
             arguments: fields.arg,
+            shown,
             inputs: fields.input,
             outputs: fields.output,
         })
@@ -1039,6 +1060,7 @@ impl From<NewBlock> for BlockFields {
             size: block.size,
             doc: block.doc,
             arg: block.arguments,
+            show: block.shown.into_iter().collect(),
             param,
             input: block.inputs,
             output: block.outputs,

@@ -21,7 +21,7 @@ use nf_kdl::{Node, Value};
 
 use super::names::{Item, Symbol};
 use super::tree::{self, Slot};
-use super::{Draft, Outcome};
+use super::{Draft, Outcome, block};
 use crate::command::{Constant, NewParam, ParamType, Setting};
 use crate::error::Refusal;
 
@@ -200,8 +200,8 @@ impl Draft<'_> {
         })
     }
 
-    /// Removes an item that nothing needs. The values of a param and the side
-    /// of an outport go with it.
+    /// Removes an item that nothing needs. The values of a param, the side of an
+    /// outport and the shown names go with it.
     pub(super) fn remove_item(&mut self, graph: &str, symbol: Symbol, name: &Name) -> Outcome {
         let path = self.graph_path(graph)?;
         let item = Item {
@@ -220,7 +220,8 @@ impl Draft<'_> {
                 nodes.remove(at);
             }
             Ok(())
-        })
+        })?;
+        self.follow_shown(&item, None)
     }
 
     pub(super) fn expect_unused(&self, item: Item<'_>) -> Outcome {
@@ -258,6 +259,61 @@ impl Draft<'_> {
                     if let Some(at) = tree::position(children, "output", outport) {
                         children.remove(at);
                     }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Updates the names that the instances of a graph show, after the graph has the
+    /// item under the name `to`, or no longer. An instance that does not show the item
+    /// keeps its node, so that its file needs no access.
+    pub(super) fn follow_shown(&mut self, item: &Item<'_>, to: Option<&Name>) -> Outcome {
+        let Item {
+            symbol,
+            scope,
+            name,
+        } = *item;
+        if !matches!(symbol, Symbol::Param | Symbol::Inport) {
+            return Ok(());
+        }
+        let graph = self.graph(scope)?;
+        let showable: Vec<String> = graph.showable().map(str::to_owned).collect();
+        // A param hides an inport of its name.
+        let is_covered = |name: &str| symbol == Symbol::Inport && graph.params.get(name).is_some();
+        let is_kept = match to {
+            Some(_) => is_covered(name),
+            None => showable.iter().any(|other| other == name),
+        };
+        if is_kept {
+            return Ok(());
+        }
+        let to = to.filter(|to| !is_covered(to));
+        for path in self.graph_paths() {
+            let blocks = self.graph(&path)?.blocks.iter();
+            let instances = blocks.filter(|block| {
+                let mut shown = block.shown.iter();
+                self.instance_of(block) == Some(scope) && shown.any(|own| *own.value == *name)
+            });
+            let instances: Vec<Name> = instances.map(|block| block.name.value.clone()).collect();
+            if instances.is_empty() {
+                continue;
+            }
+            self.edit(&path, |document| {
+                for block in &instances {
+                    let Some(node) = tree::find(document.nodes_mut(), "block", block) else {
+                        continue;
+                    };
+                    let mut shown = tree::shown(node);
+                    shown.retain(|own| *own != *name);
+                    if let Some(to) = to {
+                        if !shown.iter().any(|own| *own == **to) {
+                            shown.push(to.to_string());
+                        }
+                        block::sort_shown(&mut shown, &showable);
+                    }
+                    tree::set_shown(node, &shown)?;
                 }
                 Ok(())
             })?;

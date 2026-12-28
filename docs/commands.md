@@ -91,7 +91,7 @@ next one.
 ```json
 {"op": "add_block", "in": "system.nfgraph", "name": "half", "module": "mul_f", "at": [880, 200],
  "orient": "left", "doc": "Half of the filtered value.",
- "arg": {"schedule": "fast"},
+ "arg": {"schedule": "fast"}, "show": ["b"],
  "input": {"a": {"from": "lp.out", "side": "right", "via": [[1100, 90], [1100, 230]]}, "b": {"param": "half"}},
  "output": {"out": {"side": "bottom"}}}
 ```
@@ -131,6 +131,8 @@ next one.
   `graph` only.
 - An `input` has exactly one of `from` and `param`. `side` and `via` are valid
   with `from` only.
+- `show` lists names in any order, each once. The file has them in the order of the
+  module or graph.
 - The size of a block with a [symbol](formats/nfsym.md#in-a-diagram) is fixed.
   `add_block` leaves out its `size`, and every command for such a block, `connect` and
   `bind_input` included, removes a `size` from the file.
@@ -176,6 +178,7 @@ next one.
 | - | - |
 | `set_arg` | Sets an argument that is no wire: a string, a number, `true` or `false`. A name of a schedule or a peripheral is a string |
 | `clear_arg` | Removes an argument |
+| `set_shown` | Marks an argument, inport or param whose value the block [shows](formats/nfgraph.md#shown-values), with `shown` as `true`; `false` removes the mark |
 | `bind_param` | Binds the param `param` of an instance to the param `from` of the graph |
 | `unbind_param` | Removes a binding. The effective value of the param can change, see below |
 
@@ -188,12 +191,20 @@ next one.
 ```
 
 ```json
+{"op": "set_shown", "in": "system.nfgraph", "block": "filt", "name": "every", "shown": true}
+```
+
+```json
 {"op": "bind_param", "in": "system.nfgraph", "block": "gen_2", "param": "amp", "from": "gen_amp"}
 ```
 
 ```json
 {"op": "unbind_param", "in": "system.nfgraph", "block": "gen_2", "param": "amp"}
 ```
+
+`set_shown` writes the names in the order of the module or graph, and changes nothing
+when the block has the state already. It accepts no schedule. With `shown` as `false`,
+it also removes a name that the module or graph does not have.
 
 A bound param has the value of the param that it follows. `unbind_param` does not copy
 this value: the param `gen_2/amp` then has the value that a variables file gives to this
@@ -213,6 +224,15 @@ binding leads to, and set it in the same batch, for each instance of the graph:
 `param`, `schedule`, `inport` and `outport` each have `add_`, `change_`,
 `remove_` and `rename_`. An item that is used is not removed; the values of a
 param and the side of an outport on an instance go with it.
+
+A name in the `show` of an instance is no use:
+
+- A removal takes the name out of `show`. While the graph still has an inport or a param
+  of that name, the name stays and stands for that one.
+- A rename changes the name in `show`, which then has each name once and in the order
+  of the graph. The new name can stand in `show` before without a meaning.
+- The name of an inport and a param stands for the param, so a rename of the inport
+  leaves it.
 
 ```json
 {"op": "add_param", "in": "system.nfgraph", "name": "half", "type": "float", "quantity": "1", "default": 0.5, "min": 0.0, "max": 1.0, "doc": "Factor.", "index": 0}
@@ -535,6 +555,7 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Unconnected input <input> of block <block>` | The command needs a source of the input |
 | `[edit error]: Unbound param <param> in block <block>` | `unbind_param` without a binding |
 | `[edit error]: Unexpected <field> on input <input>, reads param` | `via` or `side` of an input that reads a param |
+| `[edit error]: Cannot show schedule <name>` | `set_shown` or `show` with a schedule |
 | `[edit error]: Cannot resize block <name>, size fixed by symbol` | `resize_block` with a size for a block with a symbol |
 | `[edit error]: Unexpected param on block <block>` | `bind_param` of a block with a module |
 | `[edit error]: Duplicate <kind> <name>` | The name is taken, for `stage` also in another case; for `file`, a file exists at the path |

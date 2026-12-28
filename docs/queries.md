@@ -115,7 +115,8 @@ Without a readable project file, the answer has only `file` and `revision`.
 ```
 
 - `block` has the fields of [`add_block`](commands.md#blocks): `orient`, `size`,
-  `doc` and `output` only where the file has them.
+  `doc`, `show` and `output` only where the file has them. `show` has the names whose
+  values the block [shows](formats/nfgraph.md#shown-values), in the order of the file.
 - `interface` lists the names that a block can use, by module and by graph
   reference: `arg` for `set_arg`, `param` for `bind_param`, `input`, `output`.
   An empty list is left out. A module or graph that is not known is left out.
