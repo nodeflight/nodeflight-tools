@@ -82,7 +82,7 @@ impl<H: Host> Server<H> {
     }
 
     #[tool(
-        description = "Describes a graph: blocks with their arguments and wires, params, schedules, ports, notes, the names that each block accepts, and per instance the computed rates, execution order, delays and quantities.",
+        description = "Describes a graph: blocks with their arguments and wires, params, schedules, ports, labels with their readers, notes, the names that each block accepts, and per instance the computed rates, execution order, delays and quantities.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn get_graph(&self, Parameters(arguments): Parameters<GraphArguments>) -> CallToolResult {

@@ -171,6 +171,56 @@ fn a_client_edits_the_project() {
 }
 
 #[test]
+fn a_client_works_with_labels() {
+    let project = Project::new("labels", EDIT);
+    let before = project.tree();
+    let netlist = |project: &Project| -> Vec<_> {
+        let files = project.compile().files.into_iter();
+        let files = files.filter(|file| file.name.ends_with(".nfnet"));
+        files.map(|file| file.bytes).collect()
+    };
+    let direct = netlist(&project);
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let batch = json!([
+        {"op": "wires_to_label", "in": GRAPH, "from": "gen.out", "name": "sine_gen"},
+        {"op": "add_tag", "in": GRAPH, "label": "sine_gen", "name": "spare", "at": [0, 500]},
+    ]);
+    let arguments = json!({"commands": batch, "revision": revision});
+    let preview = client.ask("preview_commands", &arguments);
+    assert_eq!(preview["file"][0]["path"], GRAPH);
+    assert_eq!(preview["complete"], true);
+    assert_eq!(project.tree(), before);
+    let first = client.apply(&batch, &revision).expect("files may change");
+    assert_eq!(netlist(&project), direct);
+
+    let fields = json!({"fields": ["label", "reader"]});
+    let graph = client.ask("get_graph", &fields);
+    assert_eq!(graph["label"][0]["from"], "gen.out");
+    let readers = graph["reader"]["sine_gen"].as_object();
+    let readers = readers.expect("label has readers").clone();
+    assert!(!readers.contains_key("spare"), "{graph}");
+    // An edit from the state before the label is refused.
+    let rename = json!([{"op": "rename_label", "in": GRAPH, "name": "sine_gen", "to": "wave"}]);
+    let error = format!("[conflict error]: Changed file {GRAPH}, read it again");
+    assert_eq!(client.apply(&rename, &revision), Err(error));
+    let second = client.apply(&rename, &first["revision"]);
+    let second = second.expect("revisions are present");
+    let graph = client.ask("get_graph", &fields);
+    assert_eq!(graph["reader"]["wave"], Value::Object(readers));
+
+    let remove = json!([{"op": "remove_label", "in": GRAPH, "name": "wave"}]);
+    let third = client.apply(&remove, &second["revision"]);
+    let third = third.expect("no outport reads the label");
+    assert_eq!(client.ask("get_graph", &fields).get("label"), None);
+    for step in [&third, &second, &first] {
+        client.ask("undo", &json!({"step": step["step"]}));
+    }
+    assert_eq!(project.tree(), before);
+    assert_eq!(client.close(), (Some(0), String::new()));
+}
+
+#[test]
 fn a_client_edits_the_stages() {
     let project = Project::new("stages", EDIT);
     let before = project.tree();

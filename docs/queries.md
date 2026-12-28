@@ -122,6 +122,11 @@ Without a readable project file, the answer has only `file` and `revision`.
 - `block` has the fields of [`add_block`](commands.md#blocks): `orient`, `size`,
   `doc`, `show` and `output` only where the file has them. `show` has the names whose
   values the block [shows](formats/nfgraph.md#shown-values), in the order of the file.
+- `label` has the [labels](formats/nfgraph.md#labels) with the fields of
+  [`add_label`](commands.md#labels), and `reader` the readers of their tags by label and
+  tag, `{"filtered": {"t1": ["lp_err.neg", "out"]}}`: inputs as `<block>.<input>`, and
+  outports by name. A label or a tag that nothing reads is not in `reader`, which is left
+  out when it is empty. `from` of an input or an outport is the tag that it reads.
 - `interface` lists the names that a block can use, by module and by graph
   reference: `arg` for `set_arg`, `param` for `bind_param`, `input`, `output`.
   An empty list is left out. A module or graph that is not known is left out.

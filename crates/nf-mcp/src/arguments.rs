@@ -93,6 +93,8 @@ pub(crate) enum GraphField {
     Param,
     Inport,
     Outport,
+    Label,
+    Reader,
     Block,
     Note,
     Interface,
@@ -101,11 +103,13 @@ pub(crate) enum GraphField {
 }
 
 impl GraphField {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Schedule,
         Self::Param,
         Self::Inport,
         Self::Outport,
+        Self::Label,
+        Self::Reader,
         Self::Block,
         Self::Note,
         Self::Interface,
@@ -119,6 +123,8 @@ impl GraphField {
             Self::Param => "param",
             Self::Inport => "inport",
             Self::Outport => "outport",
+            Self::Label => "label",
+            Self::Reader => "reader",
             Self::Block => "block",
             Self::Note => "note",
             Self::Interface => "interface",

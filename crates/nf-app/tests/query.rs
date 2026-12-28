@@ -24,7 +24,7 @@ use nf_app::query::Query;
 use nf_app::{Access, Origin};
 use serde::Serialize;
 use serde_json::{Value, json};
-use support::{Files, Memory, all, flat, levels, nested, open, open_for_ai, projects};
+use support::{Files, Memory, all, flat, labelled, levels, nested, open, open_for_ai, projects};
 
 fn value(answer: &impl Serialize) -> Value {
     serde_json::to_value(answer).expect("answer has a JSON form")
@@ -218,7 +218,7 @@ fn command(item: &Value, op: &str, graph: &str) -> Value {
 /// The items of an answer rebuild the graph as they are.
 #[test]
 fn answers_are_input_of_commands() {
-    for (name, mut files) in all() {
+    for (name, mut files) in all().into_iter().chain(labelled()) {
         let project = String::from_utf8_lossy(&files[name]).into_owned();
         let end = project.find("\nai ").map_or(project.len(), |at| at + 1);
         let project = format!(
@@ -237,7 +237,9 @@ fn answers_are_input_of_commands() {
             let mut workspace = open(&files, name);
             let graph = user(&workspace, &["graph", path]);
             let mut batch = Vec::new();
-            for kind in ["schedule", "param", "inport", "outport", "block", "note"] {
+            for kind in [
+                "schedule", "param", "inport", "outport", "label", "block", "note",
+            ] {
                 let items = list(&graph, kind).iter();
                 batch.extend(items.map(|item| command(item, &format!("add_{kind}"), "copy")));
             }
@@ -253,6 +255,8 @@ fn answers_are_input_of_commands() {
                 "param",
                 "inport",
                 "outport",
+                "label",
+                "reader",
                 "block",
                 "note",
                 "interface",

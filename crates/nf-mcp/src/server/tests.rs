@@ -202,7 +202,13 @@ fn fields_choose_parts_of_a_graph() {
         &mut files,
         "lib/nf-wave/lowpass1.nfgraph",
         "block err",
-        "note \"Note\" { at 0 0; }\nblock err",
+        "note \"Note\" { at 0 0; }\nlabel l from=\"in\" { at 0 0; tag t { at 0 0; }; }\nblock err",
+    );
+    projects::edit(
+        &mut files,
+        "lib/nf-wave/lowpass1.nfgraph",
+        "input pos from=\"in\"",
+        "input pos from=\"l.t\"",
     );
     let server = Server::new(Window::new(&files));
     let ask = |fields: Value| {

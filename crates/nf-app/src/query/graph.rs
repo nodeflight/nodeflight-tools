@@ -31,8 +31,9 @@ use super::hardware::Module;
 use super::sources::{Described, Found, Sources, names};
 use super::{Query, shown, unknown};
 use crate::command::json::{self, Scalar};
-use crate::command::{NewInput, NewOutput};
+use crate::command::{NewInput, NewOutput, NewTag, is_right};
 use crate::error::{Error, PROJECT};
+use crate::labels::{self, tag_readers};
 use crate::revision::Revisions;
 use crate::storage::Storage;
 use crate::workspace::State;
@@ -43,6 +44,12 @@ use crate::workspace::State;
 pub struct Graph {
     #[serde(flatten)]
     pub head: GraphHead,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub label: Vec<Label>,
+    /// Readers of the tags of each label, by label and tag. One without a reader is
+    /// left out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reader: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub block: Vec<Block>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -148,6 +155,27 @@ pub struct Outport {
     pub doc: Option<String>,
 }
 
+/// Label as the file has it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Label {
+    #[serde(with = "json::one")]
+    pub name: Name,
+    /// `None` for a label without a source.
+    #[serde(skip_serializing_if = "Option::is_none", with = "json::optional")]
+    pub from: Option<WireReference>,
+    /// Bends from the source to the label.
+    #[serde(skip_serializing_if = "Vec::is_empty", with = "json::many")]
+    pub via: Vec<Point>,
+    #[serde(with = "json::one")]
+    pub at: Point,
+    #[serde(skip_serializing_if = "is_right", with = "json::one")]
+    pub orient: Orientation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
+    #[serde(with = "json::map", skip_serializing_if = "BTreeMap::is_empty")]
+    pub tag: BTreeMap<Name, NewTag>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Note {
     pub text: String,
@@ -199,10 +227,6 @@ pub enum BlockKind {
 }
 
 pub use crate::command::NewBinding as Binding;
-
-fn is_right(orientation: &Orientation) -> bool {
-    *orientation == Orientation::default()
-}
 
 /// Names that the blocks of a graph can use, by module and by graph reference.
 /// One that is not known is left out.
@@ -331,8 +355,19 @@ impl<S: Storage> Query<'_, '_, S> {
             let size = self.default_size(path, graph, block);
             default_size.extend(size.map(|size| (block.name.value.clone(), size)));
         }
+        let labels = graph.labels.iter().map(|label| {
+            let readers = tag_readers(graph, label).map(|(tag, readers)| {
+                let readers = readers.iter().map(ToString::to_string);
+                (tag.to_string(), readers.collect())
+            });
+            (label.name().to_owned(), readers.collect())
+        });
         Ok(Graph {
             head: GraphHead::new(path, graph),
+            label: graph.labels.iter().map(Label::new).collect(),
+            reader: labels
+                .filter(|(_, tags): &(_, BTreeMap<_, _>)| !tags.is_empty())
+                .collect(),
             revision: self.sources.revisions(files),
             block: graph.blocks.iter().map(Block::new).collect(),
             note: graph.notes.iter().map(Note::new).collect(),
@@ -451,25 +486,16 @@ impl<S: Storage> Query<'_, '_, S> {
 /// Returns the inputs and outports that read the outputs of a block, directly or by a
 /// label.
 fn readers(graph: &model::Graph, name: &str) -> BTreeMap<String, Vec<String>> {
-    let mut readers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut add = |from: &WireReference, reader: String| {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (reader, from) in labels::readers(graph) {
         if let WireReference::Output { block, output } = graph.direct(from)
             && **block == *name
         {
-            readers.entry(output.to_string()).or_default().push(reader);
-        }
-    };
-    for block in &graph.blocks {
-        for input in &block.inputs {
-            if let Source::Wire { from, .. } = &input.source {
-                add(&from.value, format!("{}.{}", block.name(), input.name()));
-            }
+            let readers = found.entry(output.to_string()).or_default();
+            readers.push(reader.to_string());
         }
     }
-    for port in &graph.outports {
-        add(&port.from.value, port.name().to_owned());
-    }
-    readers
+    found
 }
 
 impl Instance {
@@ -648,6 +674,31 @@ impl ParamKind {
             Self::Float(number) => Scalar::Float(number.default),
             Self::Int(number) => Scalar::Integer(number.default.into()),
             Self::Bool { default } => Scalar::Bool(*default),
+        }
+    }
+}
+
+impl Label {
+    fn new(label: &model::Label) -> Self {
+        let (from, via) = match &label.source {
+            Some(source) => (Some(source.from.value.clone()), source.via.clone()),
+            None => (None, Vec::new()),
+        };
+        let tags = label.tags.iter().map(|tag| {
+            let place = NewTag {
+                at: tag.position,
+                orient: tag.orientation,
+            };
+            (tag.name.value.clone(), place)
+        });
+        Self {
+            name: label.name.value.clone(),
+            from,
+            via,
+            at: label.position,
+            orient: label.orientation,
+            doc: label.doc.clone(),
+            tag: tags.collect(),
         }
     }
 }
