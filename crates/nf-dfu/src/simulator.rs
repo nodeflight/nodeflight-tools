@@ -37,7 +37,7 @@ use crate::transport::{Bus, Device, Memory, UsbError};
 pub struct Setup {
     pub flash: Vec<u8>,
     pub layout: Layout,
-    /// Description of the internal flash.
+    /// String descriptor of the internal flash.
     pub description: String,
     pub transfer_size: u16,
     /// Indices of the sectors that ignore changes.
@@ -247,17 +247,14 @@ impl Simulator {
         if chip.presence != Presence::Attached {
             return Err(UsbError::Disconnected);
         }
-        let memory = |alternate, description: &str| Memory {
-            alternate,
-            description: description.to_owned(),
-        };
         Ok(SimulatedDevice {
             simulator: self.clone(),
             connection: chip.connection,
             memories: vec![
-                memory(0, &chip.setup.description),
-                memory(1, "@Option Bytes  /0x1FFF0000/01*032 e"),
-                memory(2, "@OTP Memory /0x1FF0F000/01*01024 e"),
+                Memory::new(0, &chip.setup.description),
+                Memory::new(1, "@Option Bytes  /0x1FFF0000/01*032 e"),
+                // The zero characters are those of the STM32F722.
+                Memory::new(2, "@OTP Memory /0x1FF0F000/01*01024 e\0\0\0\0\0\0\0\0\0\0"),
             ],
             transfer_size: chip.setup.transfer_size,
         })

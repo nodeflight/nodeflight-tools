@@ -62,6 +62,18 @@ pub struct Memory {
     pub description: String,
 }
 
+impl Memory {
+    /// Takes the string descriptor of an alternate setting. Some chips, such as the
+    /// STM32F722, count zero characters at the end into the descriptor; the
+    /// description has none of them.
+    pub fn new(alternate: u8, string: &str) -> Self {
+        Self {
+            alternate,
+            description: string.trim_end_matches('\0').to_owned(),
+        }
+    }
+}
+
 /// Failure of the USB transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsbError {

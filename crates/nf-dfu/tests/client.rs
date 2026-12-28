@@ -216,6 +216,20 @@ fn slow_operations() {
 }
 
 #[test]
+fn zero_characters_at_the_end_of_a_string() {
+    // The strings of the STM32F722: the internal flash with one, the OTP memory with ten.
+    let layout = "0x08000000 16K*4 64K 128K*3";
+    let mut setup = Setup::new(layout.parse().unwrap());
+    setup.description = "@Internal Flash  /0x08000000/04*016Kg,01*64Kg,03*128Kg\0".to_owned();
+    assert_eq!(setup.description.encode_utf16().count(), 55);
+    let chip = start(setup);
+    assert_eq!(open(&chip).unwrap().layout().to_string(), layout);
+    let device = chip.0.device().unwrap();
+    let mut memories = device.memories().iter();
+    assert!(memories.all(|memory| !memory.description.contains('\0')));
+}
+
+#[test]
 fn unusable_devices() {
     let error = |change: fn(&mut Setup)| {
         let mut setup = setup();
@@ -228,7 +242,7 @@ fn unusable_devices() {
         Some(Error::MissingFlash)
     );
     assert_eq!(
-        error(|setup| setup.description = "@Internal Flash  /0x08000000/x".to_owned()),
+        error(|setup| setup.description = "@Internal Flash  /0x08000000/x\0".to_owned()),
         Some(Error::Description(flash.to_owned()))
     );
     assert_eq!(

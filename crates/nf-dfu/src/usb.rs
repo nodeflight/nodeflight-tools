@@ -73,17 +73,14 @@ impl Bus for System {
         let mut memories = Vec::new();
         let mut transfer_size = None;
         for setting in interface.descriptors().filter(is_dfu) {
-            let description = match setting.string_index() {
+            let string = match setting.string_index() {
                 Some(index) => device
                     .get_string_descriptor(index, LANGUAGE, STRING_TIMEOUT)
                     .wait()
                     .map_err(|cause| UsbError::Other(format!("Cannot read name: {cause}")))?,
                 None => String::new(),
             };
-            memories.push(Memory {
-                alternate: setting.alternate_setting(),
-                description,
-            });
+            memories.push(Memory::new(setting.alternate_setting(), &string));
             // The descriptor follows the last alternate setting only.
             transfer_size = transfer_size.or(functional_transfer_size(&setting));
         }

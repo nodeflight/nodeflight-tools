@@ -694,6 +694,14 @@ fn errors_of_the_usb_device() {
 }
 
 #[test]
+fn a_flash_description_with_a_zero_character_at_the_end() {
+    let case = Case::new("update_zero");
+    let dfu = case.board.dfu();
+    dfu.configure(|setup| setup.description.push('\0'));
+    case.update(&[]).expect(0);
+}
+
+#[test]
 fn another_chip_in_the_boot_loader() {
     let case = Case::new("update_layout");
     let layout = "0x08000000 32K*4 128K 256K*3";
