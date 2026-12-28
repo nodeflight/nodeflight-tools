@@ -6,11 +6,14 @@ notes, labels, schedules and params, the stages of the netlist, and the pins of 
 Every change is a batch of [edit commands](commands.md), and one step of the undo history.
 
 ```sh
-nfgui [project.nfproj]
+nfgui [--graph <file> [--instance <instance>] [--block <block>]] [project.nfproj]
 ```
 
 | Option | Meaning |
 | - | - |
+| `--graph <file>` | Shows a [graph](#start-at-a-graph) in place of the top graph |
+| `--instance <instance>` | Shows the graph as this instance. Needs `--graph` |
+| `--block <block>` | Selects a block of the graph and brings it into view. Needs `--graph` |
 | `-h`, `--help` | Prints the arguments |
 | `-V`, `--version` | Prints the version |
 
@@ -18,11 +21,48 @@ nfgui [project.nfproj]
 | - | - |
 | 0 | The user has closed the window, or [another editor](#one-editor-per-project) has the project open and has got the request to show it |
 | 1 | The window cannot open, or another editor has the project open and does not answer |
-| 2 | Usage error |
+| 2 | Usage error, such as `--block` without `--graph` or a name that no project can have. No window opens |
 
 Without a project, the window offers the dialog for a project file and the recent
 projects. The editor has one project open at a time, and a project is open in
 [one editor](#one-editor-per-project) at a time.
+
+An option takes its value as the next argument or after `=`. A value that begins with `-`
+needs `=`. An argument after `--` is a path, also when it starts with `-`.
+
+### Start at a graph
+
+The values of the options are the words of an annotation
+[`#@ origin`](formats/nfgraph.md#annotations) of a netlist:
+
+```sh
+# #@ origin nf-wave/lowpass1.nfgraph block=err instance=lp
+nfgui bench-lib.nfproj --graph nf-wave/lowpass1.nfgraph --instance lp --block err
+# A block of a graph file
+nfgui bench-lib.nfproj --graph lib/nf-wave/lowpass1.nfgraph --block err
+```
+
+- `<file>` is the [project path](formats/common.md#paths) of a graph, which is relative to
+  the directory of the project file and not to the current directory. A graph of a library
+  also has the path that annotations give it: the last component of the library path, then
+  the path in the library. When a path means two graphs, the project path comes first.
+- `<instance>` is the hierarchical name of a block that instantiates the graph, from the
+  top graph on, such as `m/twice`. The names above the graph lead back to the top graph, and
+  the values of the params are those of the instance. Without `--instance`, a tab begins with
+  the graph itself.
+- The graph opens in a new tab, or the tab that shows it already comes to the front.
+- The project opens also when it lacks something. The window shows what it has of the request,
+  and a message for the rest:
+
+| Message | Shown |
+| - | - |
+| `[view error]: Unknown graph <file>` | Nothing of the request |
+| `[view error]: Unknown instance <instance> of <file>` | The graph without instance, with the block |
+| `[view error]: Unknown block <block> in <file>` | The graph |
+| `[view error]: Cannot show <file>, project has errors` | Nothing of the request, as no state of the project has loaded |
+
+An open question, such as the one about [unsaved changes](#recovery) of an earlier run, comes
+first. The request waits for the answer. It changes no file and is no step of the undo history.
 
 ## Window
 
@@ -529,6 +569,12 @@ window are in the state directory of the user:
 A project opens only once. A second start with the same project asks the running editor to
 come to the front, and ends. The running editor shows `Project is already open here`.
 
+The [graph and the block](#start-at-a-graph) of the second start go along with the request,
+and the running editor shows them. Unsaved changes stay. A text that the user is typing in the
+panel Inspector is applied first, as by a click elsewhere. Messages about an unknown graph or
+block appear in the window of the running editor, and the exit code of the second start does not
+depend on them.
+
 | Result | Output of the second start | Exit code |
 | - | - | - |
 | The window of the running editor has the focus | None | 0 |
@@ -548,7 +594,7 @@ The system decides whether the window comes to the front:
 | - | - |
 | X11 | The editor restores its window and asks the window manager to activate it. Some window managers mark the window instead, for example when it is on another workspace |
 | Wayland | A program cannot raise its window. The editor asks for attention, and the desktop decides how to show that |
-| Windows | The running editor gets no request. The second start ends with `[project info]` and exit code 0 |
+| Windows | The running editor gets no request and shows no other graph. The second start ends with `[project info]` and exit code 0 |
 
 Paths that lead to the same file through symbolic links are one project. A copy is another
 project.

@@ -42,10 +42,9 @@ mod pins;
 mod press;
 mod raise;
 mod stages;
+mod start;
 mod tabs;
 mod toasts;
-
-use std::path::Path;
 
 use eframe::egui::{CentralPanel, Key, Label, Ui, ViewportBuilder, ViewportCommand};
 
@@ -59,6 +58,7 @@ pub use claim::Elsewhere;
 pub use command::{Action, Request, ViewCommand};
 pub use dock::PanelKind;
 pub use host::{FileChoice, Host, System, Wake};
+pub use start::{Destination, Invalid, Start};
 pub use tabs::TabId;
 
 /// Name in the title bar.
@@ -83,22 +83,19 @@ pub enum End {
     Elsewhere(Elsewhere),
 }
 
-/// Opens the window with `project`, and returns when the user closes it. When another
-/// editor has the project open, that one gets the request to come to the front.
-pub fn run(project: Option<&Path>) -> eframe::Result<End> {
+/// Opens the window with a project, and returns when the user closes it. When another
+/// editor has the project open, that one gets the request to show it.
+pub fn run(start: Option<Start>) -> eframe::Result<End> {
     let state = System.state_directory();
-    let opening = match project {
+    let opening = match start {
         None => None,
-        Some(path) => {
-            let lease = match claim::attempt(&Kept::new(state.clone()), path) {
+        Some(start) => {
+            let lease = match claim::attempt(&Kept::new(state.clone()), &start.project) {
                 Attempt::Leased(lease) => Ok(lease),
-                Attempt::Elsewhere(holder) => holder.ask(),
+                Attempt::Elsewhere(holder) => holder.ask(start.destination.as_ref()),
             };
             match lease {
-                Ok(lease) => Some(Opening {
-                    path: path.to_owned(),
-                    lease,
-                }),
+                Ok(lease) => Some(Opening { start, lease }),
                 Err(elsewhere) => return Ok(End::Elsewhere(elsewhere)),
             }
         }

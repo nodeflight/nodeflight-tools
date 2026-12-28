@@ -35,7 +35,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use nf_app::Storage;
 use nf_core::netlist::Directory;
 use nf_watch::{Change, ManualWatcher, Watch};
-use nfgui::{App, FileChoice, Host, Wake};
+use nfgui::{App, FileChoice, Host, Start, Wake};
 use tempfile::TempDir;
 
 pub use common::projects::Files;
@@ -153,6 +153,11 @@ impl Place {
 
     /// Opens the editor with another state directory.
     pub fn start_in(state: &Path, project: Option<&Path>) -> Editor {
+        Self::start_at(state, project.map(|path| Start::of(path.to_owned())))
+    }
+
+    /// Opens the editor as the arguments of the program do.
+    pub fn start_at(state: &Path, start: Option<Start>) -> Editor {
         let watcher = ManualWatcher::default();
         let choice = Rc::new(RefCell::new(None));
         let host = TestHost {
@@ -164,7 +169,7 @@ impl Place {
             .with_size(vec2(1200.0, 760.0))
             // Fast enough for a double click.
             .with_step_dt(1.0 / 60.0)
-            .build_eframe(|cc| App::new(&cc.egui_ctx, Box::new(host), project));
+            .build_eframe(|cc| App::new(&cc.egui_ctx, Box::new(host), start));
         let mut editor = Editor {
             harness,
             watcher,

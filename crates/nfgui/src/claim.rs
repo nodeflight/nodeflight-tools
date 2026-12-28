@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use crate::channel::{self, Answer, Channel, Visit};
 use crate::host::Wake;
 use crate::kept::{KeepError, Kept, ProjectKey};
+use crate::start::Destination;
 
 /// Time for the other editor to answer.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -194,13 +195,13 @@ impl Drop for ProjectLock {
 }
 
 impl Holder {
-    /// Asks the other editor to come to the front, for 2 s at most. Returns a lease when
-    /// that editor closes the project in the meantime.
-    pub fn ask(self) -> Result<Lease, Elsewhere> {
+    /// Asks the other editor to come to the front and to show `destination`, for 2 s at
+    /// most. Returns a lease when that editor closes the project in the meantime.
+    pub fn ask(self, destination: Option<&Destination>) -> Result<Lease, Elsewhere> {
         let end = Instant::now() + PATIENCE;
         let mut key = self.key.clone();
         loop {
-            match self.request(end) {
+            match self.request(destination, end) {
                 Ok(Answer::Front) => return Err(Elsewhere::InFront),
                 Ok(Answer::Behind(process)) => {
                     let process = Some(process);
@@ -224,8 +225,9 @@ impl Holder {
         }
     }
 
-    fn request(&self, end: Instant) -> io::Result<Answer> {
-        channel::ask(&self.path.with_extension(SOCKET), &self.key, end)
+    fn request(&self, destination: Option<&Destination>, end: Instant) -> io::Result<Answer> {
+        let socket = self.path.with_extension(SOCKET);
+        channel::ask(&socket, &self.key, destination, end)
     }
 
     /// Returns the process ID from the lock file. Windows does not let others read a
@@ -320,7 +322,7 @@ mod tests {
         let mut lease = locked(place.attempt());
         let asked = thread::spawn({
             let holder = holder(place.attempt());
-            move || holder.ask()
+            move || holder.ask(None)
         });
         thread::sleep(3 * RETRY);
         let (inbox, visits) = mpsc::channel();
@@ -345,7 +347,7 @@ mod tests {
             .expect("socket is free");
         let asked = thread::spawn({
             let holder = holder(place.attempt());
-            move || holder.ask()
+            move || holder.ask(None)
         });
         let visit = visits.recv_timeout(PATIENCE).expect("request comes");
         drop(lease);
@@ -360,7 +362,7 @@ mod tests {
         let _lease = locked(place.attempt());
         let holder = holder(place.attempt());
         fs::write(&holder.path, "12x").expect("file is writable");
-        let silent = holder.ask().expect_err("lock is held");
+        let silent = holder.ask(None).expect_err("lock is held");
         assert_eq!(silent, Elsewhere::Silent { process: None });
     }
 

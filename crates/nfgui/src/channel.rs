@@ -22,6 +22,10 @@
 //! | Request | Answer |
 //! | - | - |
 //! | `raise <digest of the project path>` | `front`, `behind <process ID>` or `gone` |
+//! | `show <digest of the project path> <graph> <instance> <block>` | As for `raise` |
+//!
+//! `-` stands for no instance and for no block. No name of a project has a space, and
+//! [`Destination`](crate::Destination) checks each word.
 
 #[cfg(not(unix))]
 pub use other::{Channel, Visit, ask};
@@ -58,9 +62,12 @@ mod unix {
     use super::Answer;
     use crate::host::Wake;
     use crate::kept::ProjectKey;
+    use crate::start::{Destination, MAX_PATH_BYTES};
 
-    /// Bytes of a line at most.
-    const MAX_LINE: usize = 100;
+    /// Bytes of a line at most, with room for the words beside the path of a graph.
+    const MAX_LINE: usize = MAX_PATH_BYTES + 256;
+    /// Word in place of a name that a request does not have. It is no name.
+    const NONE: &str = "-";
     /// Time for a client to send its request.
     const REQUEST_TIME: Duration = Duration::from_millis(200);
 
@@ -85,18 +92,63 @@ mod unix {
         }
     }
 
+    /// Content of a request.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Request {
+        project: Digest,
+        destination: Option<Destination>,
+    }
+
+    impl Request {
+        fn line(&self) -> String {
+            let Self {
+                project,
+                destination,
+            } = self;
+            let Some(destination) = destination else {
+                return format!("raise {project}\n");
+            };
+            let graph = destination.graph();
+            let instance = destination.instance().unwrap_or(NONE);
+            let block = destination.block().unwrap_or(NONE);
+            format!("show {project} {graph} {instance} {block}\n")
+        }
+
+        fn parse(line: &str) -> Option<Self> {
+            let words: Vec<&str> = line.split(' ').collect();
+            let (project, destination) = match words[..] {
+                ["raise", project] => (project, None),
+                ["show", project, graph, instance, block] => {
+                    let name = |word| Some(word).filter(|word| *word != NONE);
+                    let destination = Destination::new(graph, name(instance), name(block));
+                    (project, Some(destination.ok()?))
+                }
+                _ => return None,
+            };
+            Some(Self {
+                project: Digest::parse(project)?,
+                destination,
+            })
+        }
+    }
+
     /// Editor that waits for an answer. Dropping it ends the connection, after which the
     /// other editor tries to get the project again.
     #[derive(Debug)]
     pub struct Visit {
         stream: UnixStream,
-        project: Digest,
+        request: Request,
     }
 
     impl Visit {
         /// Returns whether the request is about a project.
         pub fn is_about(&self, project: &ProjectKey) -> bool {
-            self.project == project.digest()
+            self.request.project == project.digest()
+        }
+
+        /// Returns what the other editor wants to see of the project.
+        pub fn destination(&self) -> Option<&Destination> {
+            self.request.destination.as_ref()
         }
 
         /// Answers without waiting for the other side, which can be gone.
@@ -110,8 +162,8 @@ mod unix {
         /// Reads the request of a client.
         fn receive(mut stream: UnixStream) -> Option<Self> {
             let line = read_line(&mut stream, Instant::now() + REQUEST_TIME).ok()?;
-            let project = Digest::parse(line.strip_prefix("raise ")?)?;
-            Some(Self { stream, project })
+            let request = Request::parse(&line)?;
+            Some(Self { stream, request })
         }
     }
 
@@ -185,10 +237,19 @@ mod unix {
 
     /// Asks the editor at the socket `path` to show a project, and waits for its answer
     /// until `end`.
-    pub fn ask(path: &Path, project: &ProjectKey, end: Instant) -> io::Result<Answer> {
+    pub fn ask(
+        path: &Path,
+        project: &ProjectKey,
+        destination: Option<&Destination>,
+        end: Instant,
+    ) -> io::Result<Answer> {
+        let request = Request {
+            project: project.digest(),
+            destination: destination.cloned(),
+        };
         let mut stream = UnixStream::connect(&Reachable::new(path)?.path)?;
         stream.set_write_timeout(Some(left(end)?))?;
-        stream.write_all(format!("raise {}\n", project.digest()).as_bytes())?;
+        stream.write_all(request.line().as_bytes())?;
         let line = read_line(&mut stream, end)?;
         Answer::parse(&line).ok_or_else(|| ErrorKind::InvalidData.into())
     }
@@ -287,7 +348,7 @@ mod unix {
             for answer in [Answer::Front, Answer::Behind(7), Answer::Gone] {
                 let asked = thread::spawn({
                     let path = path.clone();
-                    move || ask(&path, &key("/a"), soon())
+                    move || ask(&path, &key("/a"), None, soon())
                 });
                 woken.recv().expect("thread runs");
                 visits.recv().expect("request is there").answer(answer);
@@ -295,14 +356,80 @@ mod unix {
                 assert_eq!(answered.expect("answer comes"), answer);
             }
             // The editor does not hear of a request for another project.
-            let answered = ask(&path, &key("/b"), soon());
+            let answered = ask(&path, &key("/b"), None, soon());
             assert_eq!(answered.expect("answer comes"), Answer::Gone);
             assert!(visits.try_recv().is_err());
             drop(opened);
             assert!(!path.exists());
-            assert!(ask(&path, &key("/a"), soon()).is_err());
+            assert!(ask(&path, &key("/a"), None, soon()).is_err());
             // The thread has ended and dropped its sender.
             assert!(visits.recv().is_err());
+        }
+
+        #[test]
+        fn a_request_brings_its_destination() {
+            let directory = tempfile::tempdir().expect("directory is new");
+            let path = directory.path().join("a.socket");
+            let (inbox, visits) = channel();
+            let _opened = Channel::open(&path, &key("/a"), inbox, Arc::new(|| {}));
+            let longest = "a".repeat(MAX_PATH_BYTES);
+            let name = "n".repeat(64);
+            for (graph, instance, block) in [
+                ("../lib/a.nfgraph", None, None),
+                ("a.nfgraph", None, Some("lp")),
+                ("a.nfgraph", Some("m/n"), None),
+                (&longest, Some(&*name), Some(&*name)),
+            ] {
+                let sent = Destination::new(graph, instance, block).expect("names are valid");
+                let asked = thread::spawn({
+                    let (path, sent) = (path.clone(), sent.clone());
+                    move || ask(&path, &key("/a"), Some(&sent), soon())
+                });
+                let visit = visits.recv_timeout(Duration::from_secs(3));
+                let visit = visit.expect("request is there");
+                assert_eq!(visit.destination(), Some(&sent));
+                visit.answer(Answer::Front);
+                let answered = asked.join().expect("thread ends");
+                assert_eq!(answered.expect("answer comes"), Answer::Front);
+            }
+        }
+
+        #[test]
+        fn a_broken_request_is_none() {
+            let digest = key("/a").digest();
+            let valid = [
+                format!("raise {digest}"),
+                format!("show {digest} a.nfgraph - -"),
+                format!("show {digest} a.nfgraph m/n lp"),
+            ];
+            for line in valid {
+                let request = Request::parse(&line).expect("request is valid");
+                assert_eq!(request.line(), format!("{line}\n"));
+            }
+            let long = "a".repeat(MAX_PATH_BYTES + 1);
+            let name = "n".repeat(65);
+            for line in [
+                String::new(),
+                "raise".to_owned(),
+                "raise 12".to_owned(),
+                format!("raise {digest} a.nfgraph"),
+                format!("show {digest}"),
+                format!("show {digest} a.nfgraph"),
+                format!("show {digest} a.nfgraph -"),
+                format!("show {digest} a.nfgraph - - -"),
+                format!("show {digest}  a.nfgraph - -"),
+                format!("show {digest} - lp"),
+                format!("show {digest} /a.nfgraph - -"),
+                format!("show {digest} a/../b.nfgraph - -"),
+                format!("show {digest} {long} - -"),
+                format!("show {digest} a.nfgraph - {name}"),
+                format!("show {digest} a.nfgraph - a/b"),
+                format!("show {digest} a.nfgraph m//n -"),
+                format!("show {digest} a.nfgraph - l\tp"),
+                "show 12 a.nfgraph - -".to_owned(),
+            ] {
+                assert_eq!(Request::parse(&line), None, "{line}");
+            }
         }
 
         #[test]
@@ -315,9 +442,11 @@ mod unix {
             let _hanging = connect();
             let mut endless = connect();
             let _ = endless.write_all(&[b'x'; 10 * MAX_LINE]);
-            let mut wrong = connect();
-            let _ = wrong.write_all(b"quit\n");
-            let asked = thread::spawn(move || ask(&path, &key("/a"), soon()));
+            let digest = key("/a").digest();
+            for line in ["quit\n".to_owned(), format!("show {digest} /etc/x - -\n")] {
+                let _ = connect().write_all(line.as_bytes());
+            }
+            let asked = thread::spawn(move || ask(&path, &key("/a"), None, soon()));
             let visit = visits.recv_timeout(Duration::from_secs(3));
             visit.expect("request is there").answer(Answer::Front);
             let answered = asked.join().expect("thread ends");
@@ -330,7 +459,7 @@ mod unix {
             let path = directory.path().join("a.socket");
             let _listener = UnixListener::bind(&path).expect("directory is writable");
             let begin = Instant::now();
-            let answered = ask(&path, &key("/a"), begin + Duration::from_millis(100));
+            let answered = ask(&path, &key("/a"), None, begin + Duration::from_millis(100));
             assert!(answered.is_err());
             assert!(begin.elapsed() >= Duration::from_millis(100));
         }
@@ -348,12 +477,17 @@ mod other {
     use super::Answer;
     use crate::host::Wake;
     use crate::kept::ProjectKey;
+    use crate::start::Destination;
 
     #[derive(Debug)]
     pub enum Visit {}
 
     impl Visit {
         pub fn is_about(&self, _project: &ProjectKey) -> bool {
+            match *self {}
+        }
+
+        pub fn destination(&self) -> Option<&Destination> {
             match *self {}
         }
 
@@ -376,7 +510,12 @@ mod other {
         }
     }
 
-    pub fn ask(_path: &Path, _project: &ProjectKey, _end: Instant) -> io::Result<Answer> {
+    pub fn ask(
+        _path: &Path,
+        _project: &ProjectKey,
+        _destination: Option<&Destination>,
+        _end: Instant,
+    ) -> io::Result<Answer> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }

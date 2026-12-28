@@ -16,7 +16,7 @@
 
 //! State of the window.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::task::{Context as TaskContext, Poll, Wake as TaskWake, Waker};
@@ -30,6 +30,7 @@ use nf_app::command::Command;
 use nf_app::{
     BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
 };
+use nf_core::Shown;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
 
 use crate::bars;
@@ -50,6 +51,7 @@ use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
+use crate::start::{Destination, Start};
 use crate::tabs::{TabId, Tabs};
 use crate::toasts::Toasts;
 
@@ -67,6 +69,9 @@ pub struct App {
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
     document: Option<Document>,
+    /// What a start of the program asks to see of the document. It waits for the answers
+    /// of open questions.
+    sought: Option<Destination>,
     tabs: Tabs,
     /// State of the project that the tabs follow; `None` before the first one.
     tabs_version: Option<Version>,
@@ -91,13 +96,13 @@ pub struct App {
 
 /// Project that this editor may open.
 pub(crate) struct Opening {
-    pub path: PathBuf,
+    pub start: Start,
     pub lease: Lease,
 }
 
 /// Request to the editor that has a project open.
 struct Asking {
-    path: PathBuf,
+    start: Start,
     result: Receiver<Result<Lease, Elsewhere>>,
 }
 
@@ -228,11 +233,11 @@ impl TaskWake for FrameWaker {
 }
 
 impl App {
-    /// Builds the window, and opens `project` in it unless another editor has it.
-    pub fn new(ctx: &Context, host: Box<dyn Host>, project: Option<&Path>) -> Self {
+    /// Builds the window, and opens a project in it unless another editor has it.
+    pub fn new(ctx: &Context, host: Box<dyn Host>, start: Option<Start>) -> Self {
         let mut app = Self::start(ctx, host, None);
-        if let Some(project) = project {
-            app.choose(ctx, project.to_owned(), 0.0);
+        if let Some(start) = start {
+            app.choose(ctx, start, 0.0);
         }
         app
     }
@@ -256,6 +261,7 @@ impl App {
             pins: PinPanel::default(),
             late_reads: None,
             document: None,
+            sought: None,
             tabs: Tabs::default(),
             tabs_version: None,
             dock: Dock::default(),
@@ -358,9 +364,9 @@ impl App {
     /// Opens a project in place of the present one, whose unsaved changes the user
     /// has decided about.
     fn open(&mut self, opening: Opening) {
-        let Opening { path, lease } = opening;
+        let Opening { start, lease } = opening;
         let wake = self.wake.clone();
-        let opened = Document::open(&*self.host, &self.kept, &path, lease, wake);
+        let opened = Document::open(&*self.host, &self.kept, &start.project, lease, wake);
         let (document, left) = match opened {
             Ok(opened) => opened,
             Err(error) => return self.toasts.error(error),
@@ -390,7 +396,56 @@ impl App {
             }
         };
         self.document = Some(document);
+        self.sought = start.destination;
         self.follow();
+    }
+
+    /// Shows what a start of the program asks for, as far as the project has it, and tells
+    /// what is missing.
+    fn show_sought(&mut self, destination: &Destination) {
+        // An answer to a question can have changed the project in this frame. The tab of the
+        // top graph does not come in front later.
+        self.follow();
+        let file = Shown(destination.graph());
+        let Some(project) = self.document.as_ref().and_then(Document::shown) else {
+            let error = format!("[view error]: Cannot show {file}, project has errors");
+            return self.toasts.error(error);
+        };
+        let graphs = project.graphs_of(destination.graph());
+        let Some(first) = graphs.first() else {
+            let error = format!("[view error]: Unknown graph {file}");
+            return self.toasts.error(error);
+        };
+        let instances = destination.instance().and_then(|instance| {
+            let instances = project.instances_to(instance)?;
+            let (_, path) = instances.last()?;
+            graphs.contains(path).then_some(instances)
+        });
+        let path = match (&instances, destination.instance()) {
+            (Some(instances), _) => {
+                let top = project.project().top().path();
+                self.tabs.open_instance(top, instances);
+                instances.last().map_or(top, |(_, path)| path)
+            }
+            (None, instance) => {
+                self.tabs.open(first);
+                if let Some(instance) = instance {
+                    let error = format!("[view error]: Unknown instance {instance} of {file}");
+                    self.toasts.error(error);
+                }
+                first
+            }
+        };
+        let Some(block) = destination.block() else {
+            return;
+        };
+        let content = project.graph(path).map(|(_, graph)| graph);
+        if content.is_none_or(|graph| graph.blocks.get(block).is_none()) {
+            let error = format!("[view error]: Unknown block {block} in {file}");
+            self.toasts.error(error);
+        } else if let Some(tab) = self.tabs.active_mut() {
+            tab.canvas().select(ItemId::Block(block.into()));
+        }
     }
 
     /// Drops the open project and its recovery file.
@@ -420,34 +475,35 @@ impl App {
 
     /// Opens the project that the user has chosen, unless it is the open one. When
     /// another editor has it, that one gets the request to come to the front.
-    fn choose(&mut self, ctx: &Context, path: PathBuf, now: f64) {
+    fn choose(&mut self, ctx: &Context, start: Start, now: f64) {
         self.asking = None;
         if self
             .document
             .as_ref()
-            .is_some_and(|document| document.is_at(&path))
+            .is_some_and(|document| document.is_at(&start.project))
         {
             self.toasts.result("Project is already open", now);
             return;
         }
-        match claim::attempt(&self.kept, &path) {
-            Attempt::Leased(lease) => self.take_lease(ctx, path, lease),
+        match claim::attempt(&self.kept, &start.project) {
+            Attempt::Leased(lease) => self.take_lease(ctx, start, lease),
             Attempt::Elsewhere(holder) => {
                 let (sender, result) = mpsc::channel();
                 let wake = self.wake.clone();
+                let destination = start.destination.clone();
                 thread::spawn(move || {
                     // The user can have chosen another project in the meantime.
-                    let _ = sender.send(holder.ask());
+                    let _ = sender.send(holder.ask(destination.as_ref()));
                     wake();
                 });
-                self.asking = Some(Asking { path, result });
+                self.asking = Some(Asking { start, result });
             }
         }
     }
 
-    fn take_lease(&mut self, ctx: &Context, path: PathBuf, mut lease: Lease) {
+    fn take_lease(&mut self, ctx: &Context, start: Start, mut lease: Lease) {
         self.listen(&mut lease);
-        self.proceed(ctx, Next::Open(Opening { path, lease }));
+        self.proceed(ctx, Next::Open(Opening { start, lease }));
     }
 
     fn listen(&mut self, lease: &mut Lease) {
@@ -468,7 +524,7 @@ impl App {
         match asking.result.try_recv() {
             Err(TryRecvError::Empty) => self.asking = Some(asking),
             Err(TryRecvError::Disconnected) | Ok(Err(Elsewhere::InFront)) => {}
-            Ok(Ok(lease)) => self.take_lease(ctx, asking.path, lease),
+            Ok(Ok(lease)) => self.take_lease(ctx, asking.start, lease),
             Ok(Err(behind @ Elsewhere::Behind { .. })) => {
                 self.toasts.result(behind.to_string(), now);
             }
@@ -479,22 +535,30 @@ impl App {
     /// Lets the window come to the front when another editor asks for it.
     fn answer_visits(&mut self, ctx: &Context) {
         let document = self.document.as_ref().map(Document::key);
-        let next = match &self.dialog {
-            Some(Dialog::Unsaved(Next::Open(opening))) => Some(opening.lease.key()),
-            _ => None,
+        // The project behind the question about unsaved changes is one of this editor too.
+        let (next, mut next_sought) = match &mut self.dialog {
+            Some(Dialog::Unsaved(Next::Open(Opening { start, lease }))) => {
+                (Some(lease.key()), Some(&mut start.destination))
+            }
+            _ => (None, None),
         };
-        let is_here = |visit: &Visit| {
-            let mut keys = document.into_iter().chain(next);
-            keys.any(|key| visit.is_about(key))
-        };
+        let is_next = |visit: &Visit| next.is_some_and(|key| visit.is_about(key));
+        let is_here =
+            |visit: &Visit| document.is_some_and(|key| visit.is_about(key)) || is_next(visit);
         // The time of the window stands still while it is hidden.
         let now = Instant::now();
         for visit in self.visits.try_iter() {
-            if is_here(&visit) {
-                self.raise.ask(visit, now);
-            } else {
+            if !is_here(&visit) {
                 visit.answer(Answer::Gone);
+                continue;
             }
+            if let Some(destination) = visit.destination().cloned() {
+                match &mut next_sought {
+                    Some(sought) if is_next(&visit) => **sought = Some(destination),
+                    _ => self.sought = Some(destination),
+                }
+            }
+            self.raise.ask(visit, now);
         }
         self.raise.retain(is_here);
         let window = ctx.input(|input| WindowState {
@@ -571,7 +635,7 @@ impl App {
             if let Poll::Ready(path) = answer {
                 self.choice = None;
                 if let Some(path) = path {
-                    self.choose(ctx, path, now);
+                    self.choose(ctx, Start::of(path), now);
                 }
             }
         }
@@ -642,7 +706,7 @@ impl App {
                     self.choice = Some(self.host.choose_project(directory.as_deref()));
                 }
             }
-            Request::OpenProject(path) => self.choose(ctx, path, now),
+            Request::OpenProject(path) => self.choose(ctx, Start::of(path), now),
             Request::Save => {
                 self.save(now);
             }
@@ -1342,6 +1406,17 @@ impl eframe::App for App {
                     document.put_off(seen);
                 }
             }
+        }
+        if self.sought.is_some() && !self.has_dialog() {
+            // The text of a field belongs to the selection that ends, and can lead to a
+            // question.
+            self.finish_entry(&ctx, now, &mut []);
+            if !self.has_dialog()
+                && let Some(destination) = self.sought.take()
+            {
+                self.show_sought(&destination);
+            }
+            ctx.request_repaint();
         }
         if has_requests || has_changes {
             ctx.request_repaint();

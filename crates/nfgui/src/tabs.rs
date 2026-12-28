@@ -128,17 +128,29 @@ impl Tabs {
     /// Shows a graph: in the tab that began with it and shows it, else in a new
     /// one.
     pub fn open(&mut self, path: &str) {
+        self.open_instance(path, &[]);
+    }
+
+    /// Shows the graph below `instances` of the graph at the project path `root`: in the
+    /// tab that shows it there, else in a new one. An instance is the name of a block with
+    /// the project path of its graph.
+    pub fn open_instance(&mut self, root: &str, instances: &[(&str, &str)]) {
         let mut tabs = self.tabs.iter();
-        let open = tabs.find(|tab| tab.instances.is_empty() && tab.root.path == path);
+        let blocks = || instances.iter().map(|(block, _)| *block);
+        let open = tabs.find(|tab| tab.root.path == root && tab.instances().eq(blocks()));
         let id = match open {
             Some(tab) => tab.id,
             None => {
                 let id = TabId(self.opened);
                 self.opened += 1;
+                let instances = instances.iter().map(|(block, path)| Instance {
+                    block: (*block).to_owned(),
+                    level: Level::new(path),
+                });
                 self.tabs.push(Tab {
                     id,
-                    root: Level::new(path),
-                    instances: Vec::new(),
+                    root: Level::new(root),
+                    instances: instances.collect(),
                 });
                 id
             }
