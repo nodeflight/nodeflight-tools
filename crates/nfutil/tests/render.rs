@@ -21,7 +21,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{edit, fixtures, project, run, text};
+use common::{edit, fixtures, project, run, scratch, text};
 
 /// Draws and expects success. Returns the document.
 fn draw(arguments: &[&str]) -> String {
@@ -252,6 +252,50 @@ fn a_graph_file_is_drawn_without_descriptions() {
 }
 
 #[test]
+fn a_graph_file_takes_its_modules_from_a_catalog() {
+    const CATALOG: [&str; 2] = ["--catalog", "examples/bench/catalog"];
+    let path = "examples/nf-wave/lowpass1.nfgraph";
+    let svg = draw(&[path, CATALOG[0], CATALOG[1]]);
+    for title in [
+        "err: module sub_f, schedule loop",
+        "int: module int_f, schedule loop",
+        "rate: module mul_f, schedule loop",
+    ] {
+        assert_eq!(count(&svg, title), 1, "{title}\n{svg}");
+    }
+    assert!(!svg.contains("stroke-dasharray"), "{svg}");
+    // The symbols stand for the names of the modules.
+    assert!(!svg.contains(">int_f</text>"), "{svg}");
+    let input = fs::read_to_string(fixtures().join(path)).expect("fixture is readable");
+    let from_stdin = run(&["render", "-", CATALOG[0], CATALOG[1]], &input);
+    assert_eq!(from_stdin, (Some(0), svg, String::new()));
+
+    // Graphs are not part of a catalog.
+    let svg = draw(&["examples/bench-lib/system.nfgraph", CATALOG[0], CATALOG[1]]);
+    assert_eq!(count(&svg, "gen: unknown graph wave/sine_gen"), 1, "{svg}");
+    assert_eq!(count(&svg, "filt: module print_f, schedule slow"), 1);
+    // A module that the catalog does not have is unknown, without an error.
+    let other = "nodeflight-graph version=1\nblock b module=none { at 0 0; }\n";
+    let (code, svg, err) = run(&["render", "-", CATALOG[0], CATALOG[1]], other);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(count(&svg, "b: unknown module none"), 1);
+}
+
+/// A graph is drawn in spite of a catalog with errors, as the one of a project is.
+#[test]
+fn a_catalog_with_errors_leaves_the_modules_unknown() {
+    let path = "examples/nf-wave/lowpass1.nfgraph";
+    let empty = scratch("render-catalog");
+    let (code, svg, err) = run(&["render", path, "--catalog", text(&empty)], "");
+    assert_eq!((code, svg), (Some(1), draw(&[path])));
+    let expected = format!(
+        "{}/catalog.nfcat:1:1: error: [catalog error]: Missing file catalog.nfcat",
+        text(&empty)
+    );
+    assert_eq!(err.lines().next(), Some(expected.as_str()));
+}
+
+#[test]
 fn text_of_a_note_is_escaped() {
     let graph = "nodeflight-graph version=1\nnote \"</text><script>&\" { at 0 0; }\n";
     let (code, svg, _) = run(&["render", "-"], graph);
@@ -289,6 +333,17 @@ fn arguments_that_do_not_fit_are_errors() {
         &[text(&graph), "--graph", "wave/lowpass1"],
         "[usage error]: Invalid argument `--graph` with graph file, expected project file",
     );
+    for catalog in ["examples/bench/catalog", "none"] {
+        usage(
+            &[project, "--catalog", catalog],
+            "[usage error]: Invalid argument `--catalog` with project file, expected graph file",
+        );
+    }
+    // A file is no catalog directory.
+    for catalog in ["none", "examples/bench/catalog/catalog.nfcat"] {
+        let headline = format!("[io error]: Cannot read {catalog}");
+        usage(&[text(&graph), "--catalog", catalog], &headline);
+    }
     usage(&[], "[usage error]: Missing argument `<FILE>`");
     usage(
         &[project, project],

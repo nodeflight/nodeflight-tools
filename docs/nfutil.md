@@ -19,7 +19,7 @@ nfutil record info <record>
 nfutil record to-csv <record> [<table.csv>]
 nfutil record from-csv [--type <channel>=float|bool|int]... [--schedule <name>] [--period <seconds>] [--decimation <runs>] <table.csv> <record>
 nfutil render <project file> [--graph <reference>] [--out <file.svg>]
-nfutil render <file.nfgraph> [--out <file.svg>]
+nfutil render <file.nfgraph> [--catalog <catalog directory>] [--out <file.svg>]
 ```
 
 `-` as a file names stdin, for `check`, `digest` and `import` a netlist, for
@@ -747,6 +747,7 @@ Draws one graph as SVG, on stdout or into the file `--out`.
 nfutil render bench/bench.nfproj --out bench.svg
 nfutil render bench/bench.nfproj --graph wave/lowpass1 --out lowpass1.svg
 nfutil render system.nfgraph > system.svg
+nfutil render system.nfgraph --catalog bench/catalog > system.svg
 ```
 
 - A project gives the catalog, the graphs that blocks instantiate, and the
@@ -754,6 +755,10 @@ nfutil render system.nfgraph > system.svg
   of its libraries, `<library>/<graph>`. The default is the top graph.
 - A graph file is drawn without its project: every module and graph in it is
   unknown.
+- `--catalog` gives a graph file the modules of a [catalog](formats/nfcat.md), a
+  directory with the file `catalog.nfcat`, with their ports and symbols. A module that
+  the catalog does not have is unknown, and so is every graph. Without the option, no
+  catalog is searched for.
 - `--out` creates the file, or replaces a file that is empty or starts with
   `<svg`. Any other content is an error and stays as it is.
 - The same input gives the same bytes. A drawing has one element per line, so
@@ -842,13 +847,15 @@ title of a mark, which browsers show under the pointer, has the details.
 Errors of the project, as `check` reports them, are on stderr with the exit code
 1. Warnings and infos are left out. The graph is drawn in spite of errors in
 other files: a catalog, a library or a graph that cannot be read makes the blocks
-that need it unknown. When the graph itself has an error of its text or its
-nodes, nothing is written.
+that need it unknown. The same holds for errors in the files of `--catalog`. When
+the graph itself has an error of its text or its nodes, nothing is written.
 
 | Error | Condition |
 | - | - |
 | `[usage error]: Unknown graph <reference> of <project file>` | `--graph` names no graph of the project |
 | ``[usage error]: Invalid argument `--graph` with graph file, expected project file`` | |
+| ``[usage error]: Invalid argument `--catalog` with project file, expected graph file`` | A project names its own catalog |
+| `[io error]: Cannot read <path>` | `--catalog` names no directory |
 | `[output error]: Expected SVG file or no file at <path>` | `--out` names a directory, or a file with other content |
 
 ## Exit codes

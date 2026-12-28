@@ -81,6 +81,15 @@ pub fn read(arguments: &CatalogArgs) -> Result<Result<Option<Catalog>, Vec<Diagn
     Ok(Ok(Some(catalog)))
 }
 
+/// Reads the catalog directory that the command line names. The inner result
+/// holds the errors of its files, such as a missing index.
+pub fn read_directory(path: &Path) -> Result<Result<Catalog, Vec<Diagnostic>>, Failure> {
+    if !path.is_dir() {
+        return Err(Failure::Input(path.to_owned()));
+    }
+    Ok(read_export(path))
+}
+
 /// Returns whether `path` names a catalog directory or its index.
 fn is_export(path: &Path) -> bool {
     path.join(INDEX_FILE).is_file() || (path.ends_with(INDEX_FILE) && path.is_file())

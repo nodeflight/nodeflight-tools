@@ -333,6 +333,9 @@ pub struct RenderArgs {
     /// `<library>/<graph>`.
     #[arg(long, value_name = "REFERENCE")]
     pub graph: Option<String>,
+    /// Catalog directory with the modules of a graph file.
+    #[arg(long, value_name = "CATALOG_DIR")]
+    pub catalog: Option<PathBuf>,
     /// SVG file to write in place of stdout.
     #[arg(long, value_name = "SVG")]
     pub out: Option<PathBuf>,

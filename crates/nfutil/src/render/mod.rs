@@ -23,12 +23,15 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use nf_core::Shown;
+use nf_core::catalog::Catalog;
+use nf_core::catalog::symbol::ParamLinks;
 use nf_core::diagnostic::{self, Diagnostic, Severity};
 use nf_core::format::{self, FileKind, Format};
-use nf_core::model::{self, Graph};
+use nf_core::model::{self, Block, BlockKind, Graph};
 use nf_core::netlist::SourceFile;
 use nf_layout::{Annotations, GraphDiagram, Interface, render_svg};
 
+use crate::catalog;
 use crate::check::print_text;
 use crate::cli::RenderArgs;
 use crate::input;
@@ -51,12 +54,23 @@ pub fn run(arguments: &RenderArgs) -> Result<Status, Failure> {
         FileKind::of_path(&path.display().to_string())
     };
     let reference = arguments.graph.as_deref();
+    let directory = arguments.catalog.as_deref();
     let drawing = match (kind, reference) {
-        (Some(FileKind::Kdl(Format::Project)), _) => project::draw(path, reference)?,
-        (Some(FileKind::Kdl(Format::Graph)), None) => match input::read(path) {
-            Ok(file) => draw_file(&file),
-            Err(error) => Drawing::failed(vec![error]),
-        },
+        (Some(FileKind::Kdl(Format::Project)), _) => {
+            if directory.is_some() {
+                let headline =
+                    "Invalid argument `--catalog` with project file, expected graph file";
+                return Err(Failure::Usage(headline.to_owned()));
+            }
+            project::draw(path, reference)?
+        }
+        (Some(FileKind::Kdl(Format::Graph)), None) => {
+            let catalog = directory.map(catalog::read_directory).transpose()?;
+            match input::read(path) {
+                Ok(file) => draw_file(&file, catalog),
+                Err(error) => Drawing::failed(vec![error]),
+            }
+        }
         (Some(FileKind::Kdl(Format::Graph)), Some(_)) => {
             let headline = "Invalid argument `--graph` with graph file, expected project file";
             return Err(Failure::Usage(headline.to_owned()));
@@ -93,15 +107,40 @@ impl Drawing {
     }
 }
 
-/// Draws a graph file without its project, so without any description.
-fn draw_file(file: &SourceFile) -> Drawing {
+/// Draws a graph file without its project, so without the graphs that it
+/// instantiates. Without a catalog, or with one that has errors, its modules are
+/// unknown as well.
+fn draw_file(file: &SourceFile, catalog: Option<Result<Catalog, Vec<Diagnostic>>>) -> Drawing {
+    let (catalog, mut errors) = match catalog {
+        Some(Ok(catalog)) => (Some(catalog), Vec::new()),
+        Some(Err(errors)) => (None, errors),
+        None => (None, Vec::new()),
+    };
     let graph = match Graph::parse(file) {
         Ok(graph) => graph,
-        Err(errors) => return Drawing::failed(errors),
+        Err(own) => {
+            errors.extend(own);
+            return Drawing::failed(errors);
+        }
     };
-    let diagram = GraphDiagram::new(&graph, |_| Interface::Unknown(&graph));
+    errors.extend(model::check(file, Format::Graph));
+    let diagram = GraphDiagram::new(&graph, |block| {
+        let described = catalog.as_ref().and_then(|catalog| module(catalog, block));
+        described.unwrap_or(Interface::Unknown(&graph))
+    });
     let svg = render_svg(&diagram, &Annotations::default());
-    Drawing::new(Some(svg), model::check(file, Format::Graph))
+    Drawing::new(Some(svg), errors)
+}
+
+/// Returns the module of a block with its symbol; `None` for one that the catalog
+/// does not have, and for an instance of a graph.
+fn module<'a>(catalog: &'a Catalog, block: &Block) -> Option<Interface<'a>> {
+    let BlockKind::Module(name) = &block.kind else {
+        return None;
+    };
+    let module = catalog.modules()?.get(&name.value)?;
+    let symbol = catalog.symbol(&module.name, ParamLinks::of_block(block, module));
+    Some(Interface::Module(module, symbol))
 }
 
 /// Writes a drawing. Replaces an empty file or another SVG document, and no
