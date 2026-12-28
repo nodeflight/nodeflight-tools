@@ -80,7 +80,6 @@ between the same two runs thus have no effect on that schedule.
 | `range` | `check` | 0..n | file | Every sample from the time `after` to the time `until` is at least `min` and at most `max` |
 | `settle` | `check` | 0..n | file | Every sample from the time `after` on differs from `to` by at most `tolerance` |
 | `overshoot` | `check` | 0..n | file | No sample from the time `after` on passes `to`, seen from `from`, by more than `max` times the distance between `from` and `to` |
-
 | `holds` | `check` | 0..n | file | Every sample from the time `after` to the time `until` has the value of the argument, a bool |
 | `changes` | `check` | 0..n | file | The signal starts with `from`, changes once at each time of the arguments, and does not change at any other time of the run |
 
