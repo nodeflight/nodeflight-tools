@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use nf_app::command::{Command, from_json};
 use nf_app::{Access, Origin, Workspace};
 
+use common::labels::{Tags, with_labels};
 pub use common::projects::Files;
 pub use common::{flat, nested, projects};
 
@@ -108,6 +109,16 @@ pub fn all() -> Vec<(&'static str, Files)> {
         ("servo-wave.nfproj", projects::servo_wave()),
         (flat::NAME, flat::files()),
         (flat::NAME, levels()),
+    ]
+}
+
+/// Returns projects of the tests with labels in place of the wires.
+pub fn labelled() -> Vec<(&'static str, Files)> {
+    let bench = projects::project("bench");
+    vec![
+        ("bench.nfproj", with_labels(&bench, Tags::PerReader).0),
+        (flat::NAME, with_labels(&levels(), Tags::PerReader).0),
+        (flat::NAME, with_labels(&levels(), Tags::Shared).0),
     ]
 }
 

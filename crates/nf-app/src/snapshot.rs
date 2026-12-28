@@ -490,16 +490,18 @@ impl Snapshot {
         Some((block, interface.default_size()))
     }
 
-    /// Returns the names that a new block of the graph at `path` cannot have. A name
-    /// that a stage lists or that a value leads through is one of them: neither was
-    /// meant for the new block.
+    /// Returns the names that a new block of the graph at `path` cannot have, those of
+    /// labels among them. A name that a stage lists or that a value leads through is one
+    /// of them: neither was meant for the new block.
     pub(crate) fn taken_names(&self, path: &str, graph: &Graph) -> BTreeSet<String> {
         let is_top = path == self.project.top().path();
         let stages = self.project.project().content().output.stages.iter();
         let stages = stages.filter(|_| is_top).filter_map(|s| s.include.as_ref());
         let included = stages.flat_map(|include| &include.blocks);
         let included = included.map(|block| block.value.to_string());
-        let present = graph.blocks.iter().map(|block| block.name().to_owned());
+        let labels = graph.labels.iter().map(Named::name);
+        let present = graph.blocks.iter().map(Named::name).chain(labels);
+        let present = present.map(ToOwned::to_owned);
         let names = present.chain(included).collect::<BTreeSet<_>>();
         &names | &self.valued_names(path).blocks
     }

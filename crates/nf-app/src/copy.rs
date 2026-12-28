@@ -180,6 +180,7 @@ impl GraphCopy {
             ("schedule", !content.schedules.is_empty()),
             ("inport", !content.inports.is_empty()),
             ("outport", !content.outports.is_empty()),
+            ("label", !content.labels.is_empty()),
         ];
         if let Some((node, _)) = unexpected.iter().find(|(_, is_there)| *is_there) {
             return Err(invalid(&format!("Unexpected node {node}")));
@@ -477,13 +478,8 @@ impl Snapshot {
     ) -> BTreeMap<&'c str, Name> {
         let mut taken = self.taken_names(path, graph);
         // A wire without a source must not get one by chance.
-        let read = graph.blocks.iter().flat_map(|block| &block.inputs);
-        let read = read.filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => Some(&from.value),
-            Source::Param(_) => None,
-        });
-        let read = read.chain(graph.outports.iter().map(|port| &port.from.value));
-        taken.extend(read.filter_map(|from| match from {
+        let read = graph.read_references().chain(graph.label_references());
+        taken.extend(read.filter_map(|from| match &from.value {
             WireReference::Output { block, .. } => Some(block.to_string()),
             WireReference::Inport(_) => None,
         }));

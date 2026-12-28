@@ -79,15 +79,18 @@ pub enum Role {
     Value,
 }
 
-/// Returns whether a graph has a wire from `from`.
+/// Returns whether a graph has a wire from `from`, to a label as well.
 pub fn reads(graph: &Graph, from: &WireReference) -> bool {
-    let inputs = graph.blocks.iter().flat_map(|block| &block.inputs);
-    let mut wires = inputs.filter_map(|input| match &input.source {
-        Feed::Wire { from, .. } => Some(&from.value),
-        Feed::Param(_) => None,
-    });
-    let mut ports = graph.outports.iter().map(|port| &port.from.value);
-    wires.any(|wire| wire == from) || ports.any(|port| port == from)
+    let mut wires = graph.read_references().chain(graph.label_references());
+    wires.any(|wire| wire.value == *from)
+}
+
+/// Refuses the name of a label for a block: a wire could mean either of them.
+pub fn expect_no_label(graph: &Graph, block: &Name) -> Outcome {
+    match graph.labels.get(block) {
+        Some(_) => Err(Refusal::new(format!("Duplicate block {block}, also label"))),
+        None => Ok(()),
+    }
 }
 
 /// Returns whether a block of a graph reads the param `name`.
@@ -322,7 +325,7 @@ impl<'w> Draft<'w> {
             walk.argument(node, 0, Role::Definition, &label);
         }
         let by = format!("{kind} {label}");
-        if kind == "outport" {
+        if matches!(kind.as_str(), "outport" | "label") {
             return walk.wire(node, is_own, &is_instance_of_scope, &by);
         }
         let Some(block) = graph.blocks.get(&label).filter(|_| kind == "block") else {
@@ -484,6 +487,9 @@ impl<'w> Draft<'w> {
         let renamed = Item { name: to, ..item };
         if self.is_defined(&renamed) {
             return Err(Refusal::new(format!("Duplicate {word} {to}")));
+        }
+        if symbol == Symbol::Block {
+            expect_no_label(self.graph(scope)?, to)?;
         }
         // A reference to nothing would lead to the item.
         for path in self.own_paths() {

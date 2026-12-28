@@ -26,7 +26,7 @@ use nf_core::format::{FileKind, Format};
 use nf_core::model::{BlockKind, Graph, SourceFile, canonical};
 use support::common::Random;
 use support::shape::shape;
-use support::{Memory, open, texts};
+use support::{Files, Memory, open, texts};
 
 /// Source of random commands as JSON.
 struct Generator<'a> {
@@ -461,11 +461,15 @@ impl Drop for Seed {
     }
 }
 
+fn projects() -> impl Iterator<Item = (&'static str, Files)> {
+    support::all().into_iter().chain(support::labelled())
+}
+
 #[test]
 fn undo_and_redo_restore_every_byte() {
     let mut applied: BTreeMap<String, usize> = BTreeMap::new();
     let mut compared = 0;
-    for (seed, (name, files)) in support::all().into_iter().enumerate() {
+    for (seed, (name, files)) in projects().enumerate() {
         for run in 0..RUNS {
             let start = Seed(0x9e37_79b9 + (seed * 1000 + run) as u64);
             let mut random = Random(start.0);
@@ -550,7 +554,7 @@ fn undo_and_redo_restore_every_byte() {
 fn neutral_commands_keep_the_netlist() {
     let mut applied: BTreeMap<String, usize> = BTreeMap::new();
     let mut refused: BTreeMap<String, usize> = BTreeMap::new();
-    for (seed, (name, files)) in support::all().into_iter().enumerate() {
+    for (seed, (name, files)) in projects().enumerate() {
         for run in 0..2 * RUNS {
             let start = Seed(0x51_7cc1 + (seed * 1000 + run) as u64);
             let mut random = Random(start.0);

@@ -66,7 +66,7 @@ fn of_reference(
     source: &WireReference,
     depth: usize,
 ) -> Option<LinkType> {
-    match source {
+    match graph.direct(source) {
         WireReference::Output { block, output } => {
             of_output(contents, path, graph, block, output, depth)
         }
@@ -124,7 +124,7 @@ fn of_inport(
 ) -> Option<LinkType> {
     let is_read = |source: &Source| match source {
         Source::Wire { from, .. } => {
-            matches!(&from.value, WireReference::Inport(name) if name.as_str() == inport)
+            matches!(graph.direct(&from.value), WireReference::Inport(name) if name.as_str() == inport)
         }
         Source::Param(_) => false,
     };

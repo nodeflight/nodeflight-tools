@@ -22,7 +22,7 @@ use nf_app::command::{Command, Setting};
 use nf_app::{BatchError, Origin};
 use nf_core::catalog::Export;
 use nf_core::model::{BlockKind, Graph, Name, Orientation, Point, Side, Size, Source};
-use support::{Files, Memory, apply, commands, flat, levels, open, projects, text, texts};
+use support::{Files, Memory, apply, commands, flat, levels, nested, open, projects, text, texts};
 
 /// Applies a command and returns the changed lines per file: `-` removed, `+`
 /// added, each in their order.
@@ -965,6 +965,136 @@ fn removals_take_what_belongs_to_the_item() {
             "+block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input c from=\"two.two\"; }",
         ],
     );
+}
+
+/// Top graph with a label at an output, with bends, and one at an outport.
+const LABELS: &str = "label sum_label from=\"sum.out\" { at 0 0; via 1 2; tag t { at 0 0; }; }
+label y_label from=\"part.y\" { at 0 0; tag t { at 0 0; }; }
+block part graph=part { at 0 0; arg run=fast; input u from=\"sum_label.t\"; }
+block sum module=sum { at 0 0; arg s=fast; input a from=\"y_label.t\"; }
+block view module=show { at 0 0; arg s=fast; input in from=\"sum_label.t\"; }
+";
+const LABEL_PART: &str = "schedule run
+inport u { at 0 0; }
+outport y from=\"s.out\" { at 0 0; }
+label u_label from=\"u\" { at 0 0; tag t { at 0 0; }; }
+block s module=sum { at 0 0; arg s=run; input a from=\"u_label.t\"; }
+";
+
+fn with_labels() -> Memory {
+    let files = nested::project(LABELS, &[("part", LABEL_PART)]);
+    open(&files, flat::NAME)
+}
+
+#[test]
+fn a_label_follows_the_name_of_its_source() {
+    let mut w = with_labels();
+    let part = "part.nfgraph";
+    assert_lines(
+        &mut w,
+        r#"{"op": "rename_block", "in": "top.nfgraph", "name": "sum", "to": "total"}"#,
+        &[
+            "top.nfgraph",
+            "-label sum_label from=\"sum.out\" { at 0 0; via 1 2; tag t { at 0 0; }; }",
+            "-block sum module=sum { at 0 0; arg s=fast; input a from=\"y_label.t\"; }",
+            "+label sum_label from=\"total.out\" { at 0 0; via 1 2; tag t { at 0 0; }; }",
+            "+block total module=sum { at 0 0; arg s=fast; input a from=\"y_label.t\"; }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "rename_outport", "in": "part.nfgraph", "name": "y", "to": "z"}"#,
+        &[
+            part,
+            "-outport y from=\"s.out\" { at 0 0; }",
+            "+outport z from=\"s.out\" { at 0 0; }",
+            "top.nfgraph",
+            "-label y_label from=\"part.y\" { at 0 0; tag t { at 0 0; }; }",
+            "+label y_label from=\"part.z\" { at 0 0; tag t { at 0 0; }; }",
+        ],
+    );
+    assert_lines(
+        &mut w,
+        r#"{"op": "rename_inport", "in": "part.nfgraph", "name": "u", "to": "v"}"#,
+        &[
+            part,
+            "-inport u { at 0 0; }",
+            "-label u_label from=\"u\" { at 0 0; tag t { at 0 0; }; }",
+            "+inport v { at 0 0; }",
+            "+label u_label from=\"v\" { at 0 0; tag t { at 0 0; }; }",
+            "top.nfgraph",
+            "-block part graph=part { at 0 0; arg run=fast; input u from=\"sum_label.t\"; }",
+            "+block part graph=part { at 0 0; arg run=fast; input v from=\"sum_label.t\"; }",
+        ],
+    );
+}
+
+#[test]
+fn a_label_loses_its_source_with_the_block() {
+    let mut w = with_labels();
+    assert_lines(
+        &mut w,
+        r#"{"op": "remove_block", "in": "top.nfgraph", "name": "sum"}"#,
+        &[
+            "top.nfgraph",
+            "-label sum_label from=\"sum.out\" { at 0 0; via 1 2; tag t { at 0 0; }; }",
+            "-block sum module=sum { at 0 0; arg s=fast; input a from=\"y_label.t\"; }",
+            "+label sum_label { at 0 0; tag t { at 0 0; }; }",
+        ],
+    );
+    let errors = w.compile().expect_err("the label has no source");
+    let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        errors,
+        [
+            "top.nfgraph:6:7: error: [graph error]: Missing source of label sum_label",
+            "top.nfgraph:7:7: info: [label info]: Unused label y_label",
+        ]
+    );
+    w.undo(Origin::User).expect("step exists");
+    assert!(w.compile().is_ok());
+}
+
+#[test]
+fn labels_and_blocks_share_their_names() {
+    let mut w = with_labels();
+    for json in [
+        r#"{"op": "rename_block", "in": "top.nfgraph", "name": "sum", "to": "y_label"}"#,
+        r#"{"op": "add_block", "in": "top.nfgraph", "name": "y_label", "module": "sum", "at": [0, 0]}"#,
+        r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["view"], "name": "y_label", "graph": "new"}"#,
+    ] {
+        assert_error(
+            &mut w,
+            json,
+            "[edit error]: Duplicate block y_label, also label",
+        );
+    }
+    assert_error(
+        &mut w,
+        r#"{"op": "remove_inport", "in": "part.nfgraph", "name": "u"}"#,
+        "[edit error]: Cannot remove inport u, used by label u_label",
+    );
+    assert_error(
+        &mut w,
+        r#"{"op": "remove_outport", "in": "part.nfgraph", "name": "y"}"#,
+        "[edit error]: Cannot remove outport y, used by label y_label in top.nfgraph",
+    );
+}
+
+#[test]
+fn a_label_crosses_the_border_of_a_subsystem() {
+    let mut w = with_labels();
+    let json = r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["sum", "view"], "name": "total", "graph": "inner"}"#;
+    apply(&mut w, Origin::User, json).expect("blocks can move");
+    assert!(w.compile().is_ok());
+    // The bends led to the old source.
+    let top = text(&w, "top.nfgraph");
+    for part in [
+        "\nlabel sum_label from=\"total.sum\" { at 0 0; tag t { at 0 0; }; }\n",
+        "\n    input y_label from=\"y_label.t\"\n    input sum_label from=\"sum_label.t\"\n",
+    ] {
+        assert!(top.contains(part), "{top}");
+    }
 }
 
 const SUBSYSTEM: &str = r#"nodeflight-graph version=1

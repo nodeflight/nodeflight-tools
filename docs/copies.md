@@ -40,6 +40,8 @@ block gen module=add_f {
 - A block keeps its wires, also those from a source that is not in the text.
 - The reference of a block to a graph is the one that a graph of the project has.
   A copy of a library graph names its library: `graph="wave/sine_gen"`.
+- [Labels](formats/nfgraph.md#labels) are no part of a copy. A pasted input that read a
+  tag has no source.
 - Schedules, inports and outports are no part of a copy. They are the interface of the
   graph, and a new one changes every instance.
 - The comments are no part of a copy.

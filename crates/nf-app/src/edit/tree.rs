@@ -34,6 +34,7 @@ pub const GRAPH: &[&str] = &[
     "param",
     "inport",
     "outport",
+    "label",
     "block",
     "note",
 ];

@@ -448,11 +448,12 @@ impl<S: Storage> Query<'_, '_, S> {
     }
 }
 
-/// Returns the inputs and outports that read the outputs of a block.
+/// Returns the inputs and outports that read the outputs of a block, directly or by a
+/// label.
 fn readers(graph: &model::Graph, name: &str) -> BTreeMap<String, Vec<String>> {
     let mut readers: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut add = |from: &WireReference, reader: String| {
-        if let WireReference::Output { block, output } = from
+        if let WireReference::Output { block, output } = graph.direct(from)
             && **block == *name
         {
             readers.entry(output.to_string()).or_default().push(reader);

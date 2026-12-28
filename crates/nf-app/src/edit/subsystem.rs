@@ -36,7 +36,7 @@ use nf_kdl::{Document, Node};
 
 use super::block::include_position;
 use super::function::Part;
-use super::names::{Item, Symbol};
+use super::names::{Item, Symbol, expect_no_label};
 use super::source::Kind;
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, interface};
@@ -256,6 +256,7 @@ impl Draft<'_> {
         if graph.blocks.get(name).is_some() && !moved.contains(name) {
             return Err(Refusal::new(format!("Duplicate block {name}")));
         }
+        expect_no_label(graph, name)?;
         if self.is_top(&request.graph) {
             let stages: BTreeSet<_> = moved.iter().map(|block| self.stage_of(block)).collect();
             if stages.len() > 1 {
@@ -314,9 +315,10 @@ impl Draft<'_> {
             }
             schedules.extend(self.schedules_of(block));
         }
-        for port in &graph.outports {
-            if is_moved(&port.from.value) {
-                add(&mut outputs, &port.from.value);
+        let ports = graph.outports.iter().map(|port| &port.from);
+        for from in graph.label_references().chain(ports) {
+            if is_moved(&from.value) {
+                add(&mut outputs, &from.value);
             }
         }
         if let Some(param) = params.iter().find(|p| graph.params.get(p).is_none()) {
@@ -529,7 +531,7 @@ impl Draft<'_> {
 /// Gives a wire that crosses the border its new source, and removes its bends,
 /// which led to the old one.
 fn rewire(node: &mut Node, new: impl Fn(&WireReference) -> Option<WireReference>) -> Outcome {
-    if !matches!(tree::kind(node), "input" | "outport") {
+    if !matches!(tree::kind(node), "input" | "label" | "outport") {
         return Ok(());
     }
     let from = tree::text(node, "from").and_then(|from| wire_reference(&from));

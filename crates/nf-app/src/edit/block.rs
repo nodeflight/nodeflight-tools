@@ -26,7 +26,7 @@ use nf_core::model::{
 };
 use nf_kdl::Node;
 
-use super::names::Symbol;
+use super::names::{Symbol, expect_no_label};
 use super::tree::{self, Slot};
 use super::{Draft, Interface, Outcome, Pending, Target};
 use crate::command::{NewBlock, NewBlockKind, NewInput, wire_reference};
@@ -235,9 +235,11 @@ impl Draft<'_> {
 
     pub(super) fn add_block(&mut self, new: &NewBlock) -> Outcome {
         let path = self.graph_path(&new.graph)?;
-        if self.graph(&path)?.blocks.get(&new.name).is_some() {
+        let graph = self.graph(&path)?;
+        if graph.blocks.get(&new.name).is_some() {
             return Err(Refusal::new(format!("Duplicate block {}", new.name)));
         }
+        expect_no_label(graph, &new.name)?;
         let mut node = tree::named("block", &new.name)?;
         match &new.kind {
             NewBlockKind::Module(module) => {
@@ -371,13 +373,25 @@ impl Draft<'_> {
             nodes.retain(|node| {
                 tree::kind(node) != "block" || tree::label(node).as_deref() != Some(name)
             });
-            let blocks = nodes.iter_mut().filter(|n| tree::kind(n) == "block");
-            for block in blocks.filter(|block| !block.children().is_empty()) {
-                block.children_mut().retain(|child| {
-                    let from = tree::text(child, "from");
-                    let from = from.and_then(|from| wire_reference(&from));
-                    tree::kind(child) != "input" || !from.is_some_and(|from| is_read(&from))
-                });
+            let is_fed = |node: &Node| {
+                let from = tree::text(node, "from");
+                let from = from.and_then(|from| wire_reference(&from));
+                from.is_some_and(|from| is_read(&from))
+            };
+            for node in nodes.iter_mut() {
+                match tree::kind(node) {
+                    "block" if !node.children().is_empty() => {
+                        let children = node.children_mut();
+                        children.retain(|child| tree::kind(child) != "input" || !is_fed(child));
+                    }
+                    // The label stays with its readers, and gets its new source from
+                    // the user.
+                    "label" if is_fed(node) => {
+                        node.remove_prop("from");
+                        tree::set_via(node, &[])?;
+                    }
+                    _ => {}
+                }
             }
             Ok(())
         })

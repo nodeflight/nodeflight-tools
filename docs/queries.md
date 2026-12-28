@@ -167,7 +167,8 @@ Without `place`, a block of the project cannot be resolved: `delay` and
   of a graph the fields `in`, `doc`, `schedule`, `param`, `inport` and `outport` of
   [`graph`](#graph). It is left out when the module or graph is not known.
 - `reader` has the inputs, `<block>.<input>`, and the outports that read each
-  output. An output without reader is left out.
+  output, directly or by a [label](formats/nfgraph.md#labels). An output without reader
+  is left out.
 - `computed` has the items of the graph, with the values of this block.
 
 ## params

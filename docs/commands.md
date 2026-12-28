@@ -87,7 +87,7 @@ next one.
 | `op` | Effect |
 | - | - |
 | `add_block` | Adds a block of a `module` or a `graph` |
-| `remove_block` | Removes a block, the wires that start at it, the values of its params, and its name in `include`. A stage without another block goes as well. Not for a block that an outport reads |
+| `remove_block` | Removes a block, the wires that start at it, the values of its params, and its name in `include`. A stage without another block goes as well. A [label](formats/nfgraph.md#labels) that reads the block stays without a source. Not for a block that an outport reads |
 | `move_block` | Sets the place |
 | `resize_block` | Sets the size, `[width, height]`; `null` leaves it to the editor. A block with a [symbol](formats/nfsym.md#in-a-diagram) accepts `null` only |
 | `orient_block` | Sets the orientation: `right`, `left`, `up` or `down` |
@@ -565,6 +565,7 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Cannot resize block <name>, size fixed by symbol` | `resize_block` with a size for a block with a symbol |
 | `[edit error]: Unexpected param on block <block>` | `bind_param` of a block with a module |
 | `[edit error]: Duplicate <kind> <name>` | The name is taken, for `stage` also in another case; for `file`, a file exists at the path |
+| `[edit error]: Duplicate block <name>, also label` | A [label](formats/nfgraph.md#labels) of the graph has the name |
 | `[edit error]: Duplicate block <name> in blocks`, `Duplicate block <name> in delete` | The command names a block twice |
 | `[edit error]: Missing block in blocks` | `create_subsystem` or `set_block_stage` names none |
 | `[edit error]: Missing block in stage <name>` | The stage would not be the first one and have no block. See [Stages](#stages) |
