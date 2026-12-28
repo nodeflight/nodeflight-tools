@@ -27,9 +27,9 @@ or `sectors`.
 ## Versions of `.nfmod`
 
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
-format has version 1 only. Version 2 adds the type `arming` and the nodes
-`class`, `warning` and `symbol`; they are errors in a file of version 1. A
-catalog can have files of both versions.
+format has version 1 only. Version 2 adds the type `arming`, the property
+[`size`](#vectors) and the nodes `class`, `warning` and `symbol`; they are errors in
+a file of version 1. A catalog can have files of both versions.
 
 ```kdl
 nodeflight-modules version=2
@@ -110,6 +110,39 @@ arg in kind=link type=float quantity="x" downsample=#true { doc "Value to log.";
 - The input of a low-pass filter is no such input: on a slower schedule, it reads
   single samples before it filters.
 
+## Vectors
+
+`size` makes a link of floats a vector: an output writes all its values in one run,
+and an input reads them together. The coefficients of a filter are a vector.
+
+```kdl
+module notch_coef_f {
+    // Documentation and other arguments
+    output coef type=float size=4 quantity="notch_coef" { doc "Coefficients."; }
+}
+module notch_apply_f {
+    // Documentation and other arguments
+    arg coef kind=link type=float size=4 quantity="notch_coef" { doc "Coefficients."; }
+}
+```
+
+| Property | Valid on | Value | Meaning |
+| - | - | - | - |
+| `size` | `kind=link` and `output`, with `type=float` | Integer from 2 to 16 | Number of values. Without it, the link has one value |
+
+- `optional=#true` is valid beside `size`. `min`, `max` and `downsample=#true` are
+  errors.
+- The size is part of the type. Tools write the type as `float size 4`.
+- Both ends of a [wire](nfgraph.md#wires) have the same size.
+- A constant, a param and a `var` line have one value, so a vector always comes from a
+  module.
+- The quantity belongs to the vector as a whole. Filters with the same size have
+  coefficients of other meanings, so each kind has a quantity of its own in
+  `units.nfunits`, with the symbol `1`. The check of the wires then keeps them apart.
+- A netlist has no size: a `mod` line names the output, as for every other link.
+- The [monitor](../nfcp.md) of a device, records and [scenarios](nfscen.md#signals)
+  have no vectors.
+
 ## Optional properties of `.nfchip`
 
 | Node | Property | Value | Without it |
@@ -189,9 +222,12 @@ module sim_in_f {
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
 | `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |
 | `[schema error]: Unexpected <property> on arming <item>` | E | A permit has no quantity and no range |
+| `[range error]: Invalid size <n>, expected 2 to 16` | E | The `size` of a vector is out of range. The code is `[schema error]` for a value that is no integer |
+| `[schema error]: Unexpected size on <type> <item>` | E | Only a `float` has a size |
+| `[schema error]: Unexpected <property> beside size of <item>` | E | `min`, `max` or `downsample=#true` of a vector |
 | `[schema error]: Unexpected rate on dir=in <item>` | E | The schedule has its rate from its source |
 | `[range error]: Invalid value <value> of rate, expected above 0` | E | The rate is 0 or negative |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol` or `type arming` |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size` or `type arming` |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
 | `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |
@@ -249,7 +285,8 @@ module sim_in_f {
 
 Two catalogs are compatible for a configuration when every module type that it
 uses has the same arguments and outputs in both, in the same order: name,
-kind, type, direction of a schedule, and whether the argument is optional.
+kind, type with its [size](#vectors), direction of a schedule, and whether the
+argument is optional.
 Documentation, `class`, `warning`, `symbol`, quantities, ranges, defaults, `rate`
 and `downsample` do not count, since the firmware does not contain them.
 

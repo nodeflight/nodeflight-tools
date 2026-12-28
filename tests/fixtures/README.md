@@ -6,9 +6,10 @@
 | `free/` | Project with a small catalog of its own, whose modules `feed` and `feed_rate` have outputs that take the quantity of what they feed |
 | `sim/` | Project for the native firmware with three schedules, each with a `sim_in_f` and a `sim_out_f`, and the catalog of that firmware |
 | `firmware/` | Copies of the description files (`.nfmod`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`) and of `boot.nfnet` and `defaults.nfnet` of `nodeflight-fw`, at their paths in that repository |
+| `filters/` | Copies of `lowpass2.nfmod`, `notch.nfmod`, `bandpass.nfmod` and `units.nfunits` of `nodeflight-fw`, whose coefficients are [vectors](../../docs/formats/descriptions.md#vectors) |
 | `cards/` | The `/ext/nf/` netlists on the SD cards of the NUCLEO-F722ZE and NUCLEO-F746ZG test beds, as `<board>/ext/nf/<file>` |
 
-The files in `firmware/` and `cards/` are byte-exact copies; do not edit
+The files in `firmware/`, `filters/` and `cards/` are byte-exact copies; do not edit
 them. Comments in the card netlists name files with the former suffix of
 netlists.
 
@@ -16,6 +17,9 @@ netlists.
 
 `firmware/` holds the files of `nodeflight-fw` commit
 `7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea`.
+
+`filters/` holds files of `src/module/` and `src/module/filter/` of commit
+`05acf865a34d81d84fbfd50bed215684f55e7d11`.
 
 `examples/bench/catalog/` is the catalog that the build of `nodeflight-fw`
 commit `82c84b5895c389c1e0c59c3bacf104f50ae45e21` exports for the

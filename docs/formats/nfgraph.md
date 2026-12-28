@@ -130,6 +130,9 @@ the hardware patch may hold primitives and params.
   [`arming`](descriptions.md#type-arming). No param and no value has the type
   `arming`, so an input of the type takes a wire from an output of the type,
   directly or through inports and outports.
+- The [size](descriptions.md#vectors) of a vector is part of its type: an input of
+  4 floats takes a wire from an output of 4 floats only. Inports and outports have no
+  size in the file; it follows from the ends of their wires.
 - Quantities agree: each instance of a module and of a graph has its own
   quantity variables, and one assignment of quantities to all quantity
   variables of the project makes the two ends of every wire equal, as

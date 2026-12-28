@@ -494,7 +494,7 @@ fn equations(reader: &Port, source: &Port) -> Vec<Product> {
 
 impl Port {
     fn new(flat: &Flat<'_, '_>, units: &Units, end: End<'_>) -> Self {
-        let named = |link_type: LinkType| Product::named(link_type.as_str());
+        let named = |link_type: LinkType| Product::named(&link_type.to_string());
         let (place, link_type) = match end {
             End::Argument { block, argument } => {
                 let link_type = match &argument.kind {

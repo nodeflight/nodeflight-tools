@@ -70,7 +70,8 @@ impl WireQuantity {
             (None, _) => match link_type() {
                 Some(LinkType::Value(ValueType::Bool)) => Self::Bool,
                 Some(LinkType::Arming) => Self::Arming,
-                Some(LinkType::Value(ValueType::Float | ValueType::Int)) | None => Self::Unknown,
+                Some(LinkType::Value(ValueType::Float | ValueType::Int) | LinkType::Floats(_))
+                | None => Self::Unknown,
             },
         }
     }

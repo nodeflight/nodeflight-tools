@@ -39,6 +39,9 @@ fn range<T: Number>(numeric: &Numeric<T>) -> Option<String> {
 pub(super) fn signal(signal: &Signal) -> String {
     match signal {
         Signal::Float(n) => list([Some("float".to_owned()), quantity(&n.quantity), range(n)]),
+        Signal::Floats { quantity: own, .. } => {
+            list([Some(signal.link_type().to_string()), quantity(own)])
+        }
         Signal::Int(n) => list([Some("int".to_owned()), quantity(&n.quantity), range(n)]),
         Signal::Bool => "bool".to_owned(),
         Signal::Arming => "arming".to_owned(),

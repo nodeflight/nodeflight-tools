@@ -146,19 +146,31 @@ pub enum ValueType {
     Int,
 }
 
-/// Structural type of a link or an output.
+/// Structural type of a link or an output. `Display` writes it for messages:
+/// `float`, or `float size 4` for a vector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkType {
     /// Constants and parameters have the type as well.
     Value(ValueType),
+    /// Vector of numbers on one link, such as the coefficients of a filter.
+    Floats(VectorSize),
     /// Permit to drive outputs, which comes from the output of a module only.
     Arming,
 }
+
+/// Number of values of a vector, 2 to 16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VectorSize(u8);
 
 /// Value of a link or an output.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Signal {
     Float(Numeric<f32>),
+    /// Vector, whose values all have the quantity.
+    Floats {
+        size: VectorSize,
+        quantity: Quantity,
+    },
     Int(Numeric<i32>),
     Bool,
     Arming,
@@ -386,6 +398,7 @@ impl Signal {
     pub fn link_type(&self) -> LinkType {
         match self {
             Self::Float(_) => LinkType::Value(ValueType::Float),
+            Self::Floats { size, .. } => LinkType::Floats(*size),
             Self::Int(_) => LinkType::Value(ValueType::Int),
             Self::Bool => LinkType::Value(ValueType::Bool),
             Self::Arming => LinkType::Arming,
@@ -396,6 +409,7 @@ impl Signal {
     pub fn quantity(&self) -> Option<&Quantity> {
         match self {
             Self::Float(numeric) => Some(&numeric.quantity),
+            Self::Floats { quantity, .. } => Some(quantity),
             Self::Int(numeric) => Some(&numeric.quantity),
             Self::Bool | Self::Arming => None,
         }
@@ -452,8 +466,32 @@ impl ValueType {
     }
 }
 
+impl VectorSize {
+    /// Limits of the firmware.
+    pub const MIN: u8 = 2;
+    pub const MAX: u8 = 16;
+
+    /// Checks a size; `None` outside of the limits.
+    pub fn new(size: u8) -> Option<Self> {
+        (Self::MIN..=Self::MAX)
+            .contains(&size)
+            .then_some(Self(size))
+    }
+
+    /// Returns the number of values.
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl fmt::Display for VectorSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 impl LinkType {
-    /// Every type of a link.
+    /// Every type of a link without a size.
     pub const ALL: [Self; 4] = [
         Self::Value(ValueType::Float),
         Self::Value(ValueType::Bool),
@@ -477,12 +515,27 @@ impl LinkType {
         Self::ALL.into_iter().find(|own| own.as_str() == word)
     }
 
-    /// Returns the word of the module file.
+    /// Returns the word of the module file, which a vector shares with the type
+    /// of its values.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Value(value_type) => value_type.as_str(),
+            Self::Floats(_) => ValueType::Float.as_str(),
             Self::Arming => "arming",
         }
+    }
+
+    /// Returns the size; `None` for a type without one.
+    pub fn size(self) -> Option<VectorSize> {
+        match self {
+            Self::Floats(size) => Some(size),
+            Self::Value(_) | Self::Arming => None,
+        }
+    }
+
+    /// Returns the vector of values of this type; `None` for a type that has none.
+    pub fn with_size(self, size: VectorSize) -> Option<Self> {
+        (self == Self::Value(ValueType::Float)).then_some(Self::Floats(size))
     }
 
     /// Returns the name of the module that belongs between a source of the type
@@ -523,7 +576,11 @@ impl fmt::Display for Class {
 
 impl fmt::Display for LinkType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(self.as_str())?;
+        match self.size() {
+            Some(size) => write!(f, " size {size}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -590,7 +647,8 @@ impl Modules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Version {
     One,
-    /// Adds the type `arming` and the nodes `class`, `warning` and `symbol`.
+    /// Adds the type `arming`, the property `size` and the nodes `class`,
+    /// `warning` and `symbol`.
     Two,
 }
 
@@ -793,6 +851,23 @@ fn symbols(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<S
     })
 }
 
+/// Reads the number of values of a vector.
+fn vector_size(reader: &mut Reader<'_>, value: &Spanned<Value>) -> Option<VectorSize> {
+    let size = integer(&value.value).and_then(|size| u8::try_from(size).ok());
+    let size = size.and_then(VectorSize::new);
+    if size.is_none() {
+        let code = match value.value {
+            Value::Integer(_) => RANGE,
+            _ => SCHEMA,
+        };
+        let (min, max) = (VectorSize::MIN, VectorSize::MAX);
+        let shown = crate::reader::show(&value.value);
+        let headline = format!("Invalid size {shown}, expected {min} to {max}");
+        reader.error(value.span, code, headline);
+    }
+    size
+}
+
 /// `arg` or `output` node of a module.
 struct Item<'n> {
     node: &'n Node,
@@ -859,7 +934,7 @@ impl<'n> Item<'n> {
 
     fn output(&mut self, reader: &mut Reader<'_>) -> Option<Output> {
         let (name, doc) = self.head(reader);
-        reader.properties(self.node, &["type", "quantity", "min", "max"]);
+        reader.properties(self.node, &["type", "size", "quantity", "min", "max"]);
         let signal = self.signal(reader);
         let name = name?;
         Some(Output {
@@ -921,6 +996,7 @@ impl<'n> Item<'n> {
                 let allowed = [
                     "kind",
                     "type",
+                    "size",
                     "quantity",
                     "min",
                     "max",
@@ -932,8 +1008,15 @@ impl<'n> Item<'n> {
                     Some(value) => reader.bool(&value),
                     None => Some(false),
                 };
+                let is_plain = downsample != Some(true)
+                    || property(node, "size").is_none()
+                    || self.has_none_beside_size(reader, &["downsample"]);
+                let signal = self.signal(reader)?;
+                if !is_plain {
+                    return None;
+                }
                 ArgumentKind::Link {
-                    signal: self.signal(reader)?,
+                    signal,
                     downsample: downsample?,
                     optional: optional?,
                 }
@@ -972,10 +1055,48 @@ impl<'n> Item<'n> {
         }
     }
 
-    /// Reads type, quantity and range of a link or an output.
+    /// Reads type, size, quantity and range of a link or an output.
     fn signal(&mut self, reader: &mut Reader<'_>) -> Option<Signal> {
         let types = LinkType::ALL.map(|link_type| (link_type.as_str(), link_type));
-        match self.property(reader, "type", &types)? {
+        let link_type = self.property(reader, "type", &types)?;
+        let Some(size) = property(self.node, "size") else {
+            return self.single(reader, link_type);
+        };
+        if !self.version.has(reader, size.span, "size") {
+            return None;
+        }
+        if link_type != LinkType::Value(ValueType::Float) {
+            let headline = format!("Unexpected size on {link_type} {}", self.shown());
+            reader.error(size.span, SCHEMA, headline);
+            self.single(reader, link_type);
+            return None;
+        }
+        let size = vector_size(reader, &size);
+        let is_plain = self.has_none_beside_size(reader, &["min", "max"]);
+        let quantity = reader.required(self.node, "quantity");
+        let quantity = quantity.and_then(|value| self.quantity(reader, &value));
+        let (size, quantity) = (size?, quantity?);
+        is_plain.then_some(Signal::Floats { size, quantity })
+    }
+
+    /// Reports the properties of `keys`, which a vector does not have. Returns
+    /// whether there are none.
+    fn has_none_beside_size(&self, reader: &mut Reader<'_>, keys: &[&str]) -> bool {
+        let mut is_valid = true;
+        for (key, _) in self.node.props() {
+            let key_text = key.value.as_str();
+            if keys.contains(&key_text) {
+                let headline = format!("Unexpected {key_text} beside size of {}", self.shown());
+                reader.error(key.span, SCHEMA, headline);
+                is_valid = false;
+            }
+        }
+        is_valid
+    }
+
+    /// Reads quantity and range of a value of a type without a size.
+    fn single(&mut self, reader: &mut Reader<'_>, link_type: LinkType) -> Option<Signal> {
+        match link_type {
             LinkType::Value(ValueType::Float) => self.numeric(reader).map(Signal::Float),
             LinkType::Value(ValueType::Int) => self.numeric(reader).map(Signal::Int),
             LinkType::Value(ValueType::Bool) => {
@@ -987,6 +1108,8 @@ impl<'n> Item<'n> {
                 let is_plain = self.has_no_quantity(reader, "arming");
                 (is_known && is_plain).then_some(Signal::Arming)
             }
+            // No word of the file stands for a vector alone.
+            LinkType::Floats(_) => None,
         }
     }
 

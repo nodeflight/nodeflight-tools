@@ -86,6 +86,9 @@ fn numeric<T: Number>(kind: &str, numeric: &Numeric<T>, units: Option<&Units>) -
 fn signal(signal: &Signal, units: Option<&Units>) -> Vec<String> {
     match signal {
         Signal::Float(number) => numeric("float", number, units),
+        Signal::Floats { quantity: own, .. } => {
+            vec![format!("{} {}", signal.link_type(), quantity(own, units))]
+        }
         Signal::Int(number) => numeric("int", number, units),
         Signal::Bool => vec!["bool".to_owned()],
         Signal::Arming => vec!["arming".to_owned()],

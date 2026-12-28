@@ -73,6 +73,7 @@ pub use memory::Flash;
 pub use module::{
     Argument, ArgumentKind, Class, Constant, Direction, LinkType, Module, Modules, Numeric,
     Omission, Output, PeripheralFilter, Rate, RateSource, SchedulePort, Signal, TopRole, ValueType,
+    VectorSize,
 };
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};

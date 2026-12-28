@@ -201,8 +201,9 @@ and `record` take inputs as well.
 
 A signal is a `float` or a `bool`, and its `stimulus` and `check` have nodes of the
 same type. A permit of the type `arming` is no signal of a scenario: a block of
-`arming_to_bool` shows it as a `bool`. An input that nothing reads has the type of
-its waveform, a `float` for a `playback`.
+`arming_to_bool` shows it as a `bool`. A [vector](descriptions.md#vectors) is no signal
+either: a `check` reads the output of the block that uses it. An input that nothing
+reads has the type of its waveform, a `float` for a `playback`.
 
 ### Blocks, schedules and params
 
@@ -252,7 +253,7 @@ its waveform, a `float` for a `playback`.
 | `[scenario error]: Missing <item> of schedule <name>` | E | Neither the project nor the scenario gives the `frequency` or `priority`; at the `schedule`, else at the format node |
 | `[scenario error]: Duplicate <item> of schedule <name>, expected override=#true` | E | The project has the `frequency` or `priority` too |
 | `[type error]: Expected <type> for <signal>, found <type> of <node>` | E | A waveform or limit has another type than the signal |
-| `[type error]: Expected float or bool for <signal>, found <type>` | E | The signal is an `int` or an `arming`, which cannot be simulated |
+| `[type error]: Expected float or bool for <signal>, found <type>` | E | The signal is an `int`, an `arming` or a vector such as `float size 4`, which cannot be simulated |
 
 A `param` has the errors of a [`value`](nfvars.md#errors) with an error for the
 wrong type or range. The files of the project have the errors of their formats

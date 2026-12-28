@@ -209,6 +209,7 @@ fn signal(link_type: LinkType) -> Signal {
     let quantity = Quantity::parse("1").expect("1 is a quantity");
     match link_type {
         LinkType::Value(ValueType::Float) => Signal::Float(unlimited(quantity)),
+        LinkType::Floats(size) => Signal::Floats { size, quantity },
         LinkType::Value(ValueType::Int) => Signal::Int(unlimited(quantity)),
         LinkType::Value(ValueType::Bool) => Signal::Bool,
         LinkType::Arming => Signal::Arming,

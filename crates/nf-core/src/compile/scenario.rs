@@ -57,7 +57,7 @@ impl SignalType {
         match link_type {
             LinkType::Value(ValueType::Float) => Some(Self::Float),
             LinkType::Value(ValueType::Bool) => Some(Self::Bool),
-            LinkType::Value(ValueType::Int) | LinkType::Arming => None,
+            LinkType::Value(ValueType::Int) | LinkType::Floats(_) | LinkType::Arming => None,
         }
     }
 

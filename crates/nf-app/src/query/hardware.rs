@@ -229,6 +229,12 @@ pub enum ArgumentKind {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Signal {
     Float(Numeric<f32>),
+    /// Vector: a `float` with the number of its values.
+    #[serde(rename = "float")]
+    Floats {
+        size: u8,
+        quantity: String,
+    },
     Int(Numeric<i32>),
     Bool,
     Arming,
@@ -634,6 +640,10 @@ impl Signal {
     fn new(signal: &catalog::Signal) -> Self {
         match signal {
             catalog::Signal::Float(numeric) => Self::Float(Numeric::new(numeric)),
+            catalog::Signal::Floats { size, quantity } => Self::Floats {
+                size: size.get(),
+                quantity: quantity.to_string(),
+            },
             catalog::Signal::Int(numeric) => Self::Int(Numeric::new(numeric)),
             catalog::Signal::Bool => Self::Bool,
             catalog::Signal::Arming => Self::Arming,
