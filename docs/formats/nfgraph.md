@@ -301,6 +301,9 @@ module or graph. A block with a symbol has the lines below its name.
   [editor](../nfgui.md#shown-values) shows those of the instance that the user entered.
 - The unit is the symbol that `units.nfunits` gives the quantity. A string, a bool, a
   peripheral and a quantity with a variable such as `x` have none.
+- An argument or a param with a [`unit`](descriptions.md#units-of-angular-velocities) has
+  its value in this unit: `f_max = 100 Hz` for the value `628.31854`. The value of a param
+  has the unit of the declaration of this param, not the one of the input that reads it.
 - The lines are in the order of the module description; for an instance, inports come
   before params, both in the order of the graph. The order in the file has no meaning.
   An edit of the list writes the names in this order, and after them those that the

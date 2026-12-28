@@ -126,6 +126,66 @@ fn a_module_shows_its_arguments_in_the_order_of_its_description() {
     }
 }
 
+/// The unit is a choice of the description or of the param, so it needs no project.
+#[test]
+fn a_value_has_the_unit_that_its_item_chooses() {
+    let edit = |name, unit| {
+        let old = format!("arg {name} kind=const type=float quantity=\"x\"");
+        let default = " default=10";
+        let new =
+            format!("arg {name} kind=const type=float quantity=\"angle/time\"{unit}{default}");
+        (old, new)
+    };
+    let path = "modules/arithmetic.nfmod";
+    let source = ["in_min", "in_max"].map(|name| edit(name, " unit=\"Hz\""));
+    let edits = source.each_ref();
+    let edits = edits.map(|(from, to)| (path, from.as_str(), to.as_str()));
+    let world = World::edited(&edits);
+    let text = |arguments: &str, params: &str| {
+        graph(&format!(
+            "schedule s priority=1
+{params}
+block b module=map_f {{ at 0 0; arg schedule=s {arguments}; input in param=w; show in in_min in_max; output out side=right; }}"
+        ))
+    };
+    for (arguments, unit, expected) in [
+        (
+            "in_min=628.31854",
+            " unit=rpm",
+            [
+                "in = w = 6000 rpm",
+                "in_min = 100 Hz",
+                "(in_max = 1.5915494 Hz)",
+            ],
+        ),
+        (
+            "in_min=0 in_max=-6.2831855",
+            " unit=\"Hz\"",
+            ["in = w = 100 Hz", "in_min = 0 Hz", "in_max = -1 Hz"],
+        ),
+        // A value of the wrong type is an error of the file and has no number.
+        (
+            "in_min=#true in_max=word",
+            " unit=rpm",
+            ["in = w = 6000 rpm", "in_min = true", "in_max = word"],
+        ),
+    ] {
+        let param = format!("param w type=float quantity=\"angle/time\"{unit} default=628.31854");
+        let graph = text(arguments, &param);
+        let diagram = diagram(&world, &graph);
+        assert_eq!(lines(&diagram), expected, "{arguments}");
+        // The unit of the catalog is not used.
+        assert_eq!(lines(&diagram.with_values(&Known)), expected, "{arguments}");
+    }
+    // A param without a unit keeps the one of the catalog, whatever its reader has.
+    let graph = text(
+        "",
+        "param w type=float quantity=\"angle/time\" default=628.3185",
+    );
+    let diagram = diagram(&world, &graph).with_values(&Known);
+    assert_eq!(lines(&diagram)[0], "in = w = 628.3185 <angle/time>");
+}
+
 #[test]
 fn an_input_shows_the_value_of_its_param_only() {
     let world = World::new();

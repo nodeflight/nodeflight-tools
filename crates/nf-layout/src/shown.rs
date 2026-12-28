@@ -16,8 +16,8 @@
 
 //! Lines with the values that a block shows.
 
-use nf_core::catalog::{ArgumentKind, Constant, Module, Omission, Quantity};
-use nf_core::model::{Block, BlockKind, Graph, Named, Param, ParamValue, Source};
+use nf_core::catalog::{ArgumentKind, Constant, DisplayUnit, Module, Omission, Quantity};
+use nf_core::model::{ArgumentValue, Block, BlockKind, Graph, Named, Param, ParamValue, Source};
 
 use crate::shape::Interface;
 use crate::text::{Ink, Line, SMALL_FONT};
@@ -38,9 +38,9 @@ pub enum ParamState {
 }
 
 /// What the lines of values need beside the graph. By itself, a graph has the defaults of
-/// its params, and no units.
+/// its params, and only the units that descriptions and declarations choose.
 pub trait Values {
-    /// Returns the unit of a quantity, empty for none.
+    /// Returns the unit that the catalog gives a quantity, empty for none.
     fn unit(&self, _quantity: &Quantity) -> String {
         String::new()
     }
@@ -190,7 +190,7 @@ pub(crate) fn lines<'a>(
                             ink,
                         }
                     }),
-                Interface::Unknown(_) => given(block, name, String::new()),
+                Interface::Unknown(_) => given(block, name, &Unit::none()),
             };
         let Some(line) = line else { continue };
         let is_later = |own: &ValueLine<'_>| rank(own.name()).is_some_and(|own| own > index);
@@ -198,6 +198,40 @@ pub(crate) fn lines<'a>(
         lines.insert(at, line);
     }
     lines
+}
+
+/// Unit of the numbers of an item.
+enum Unit {
+    /// The one that the item chooses. The numbers are converted.
+    Chosen(DisplayUnit),
+    /// Symbol of the catalog, empty for none. The numbers keep their spelling.
+    Catalog(String),
+}
+
+impl Unit {
+    /// Returns the unit of an item without a type.
+    fn none() -> Self {
+        Self::Catalog(String::new())
+    }
+
+    fn new(chosen: Option<DisplayUnit>, quantity: Option<&Quantity>, values: &dyn Values) -> Self {
+        match chosen {
+            Some(unit) => Self::Chosen(unit),
+            None => Self::Catalog(quantity.map_or_else(String::new, |own| values.unit(own))),
+        }
+    }
+
+    /// Returns the text of a value with its unit. `number` is the value of a float, and
+    /// `None` for a value of another type.
+    fn text(&self, number: Option<f32>, written: String) -> String {
+        match (self, number) {
+            (Self::Chosen(unit), Some(number)) => format!("{} {unit}", unit.text(number)),
+            // The value has the wrong type, which is an error of the file.
+            (Self::Chosen(_), None) => written,
+            (Self::Catalog(symbol), _) if symbol.is_empty() => written,
+            (Self::Catalog(symbol), _) => format!("{written} {symbol}"),
+        }
+    }
 }
 
 /// Returns the line of an argument; `None` for an input that no param feeds.
@@ -211,43 +245,56 @@ fn of_module<'a>(
     if matches!(argument.kind, ArgumentKind::Link { .. }) {
         return None;
     }
-    let quantity = argument.kind.quantity();
-    let unit = quantity.map_or_else(String::new, |own| values.unit(own));
-    if let Some(line) = given(block, name, unit.clone()) {
+    let measure = argument.kind.measure();
+    let chosen = measure.and_then(|own| own.unit());
+    let unit = Unit::new(chosen, argument.kind.quantity(), values);
+    if let Some(line) = given(block, name, &unit) {
         return Some(line);
     }
     let default = match &argument.kind {
-        ArgumentKind::Const(constant) => default(constant),
+        ArgumentKind::Const(constant) => default(constant, &unit),
         _ => None,
     };
     Some(ValueLine::Own {
         name: &argument.name,
-        value: default.map_or_else(|| NONE.to_owned(), |value| with_unit(&value, &unit)),
+        value: default.unwrap_or_else(|| NONE.to_owned()),
         ink: Ink::Weak,
     })
 }
 
 /// Returns the line of an argument that the file has.
-fn given<'a>(block: &'a Block, name: &str, unit: String) -> Option<ValueLine<'a>> {
+fn given<'a>(block: &'a Block, name: &str, unit: &Unit) -> Option<ValueLine<'a>> {
     let argument = block.arguments.get(name)?;
+    let value = &argument.value.value;
+    let number = match value {
+        ArgumentValue::Number(number) => number.to_f32(),
+        ArgumentValue::Text(_) | ArgumentValue::Bool(_) => None,
+    };
     Some(ValueLine::Own {
         name: argument.name(),
-        value: with_unit(&argument.value.value.to_string(), &unit),
+        value: unit.text(number, value.to_string()),
         ink: Ink::Normal,
     })
 }
 
-fn default(constant: &Constant) -> Option<String> {
-    fn text<T: ToString>(omission: &Omission<T>) -> Option<String> {
+/// Returns the default of a constant with its unit.
+fn default(constant: &Constant, unit: &Unit) -> Option<String> {
+    fn value<T: Copy>(omission: &Omission<T>) -> Option<T> {
         match omission {
-            Omission::Default(value) => Some(value.to_string()),
+            Omission::Default(value) => Some(*value),
             Omission::Invalid | Omission::Dash => None,
         }
     }
     match constant {
-        Constant::Float { omission, .. } => text(omission),
-        Constant::Int { omission, .. } => text(omission),
-        Constant::Bool { omission } => text(omission),
+        Constant::Float { omission, .. } => {
+            value(omission).map(|value| unit.text(Some(value), value.to_string()))
+        }
+        Constant::Int { omission, .. } => {
+            value(omission).map(|value| unit.text(None, value.to_string()))
+        }
+        Constant::Bool { omission } => {
+            value(omission).map(|value| unit.text(None, value.to_string()))
+        }
     }
 }
 
@@ -259,18 +306,15 @@ fn unknown() -> String {
 fn text(state: &ParamState, param: &Param, values: &dyn Values) -> String {
     match state {
         ParamState::Given(value) | ParamState::Default(value) => {
-            let quantity = param.kind.quantity();
-            let unit = quantity.map_or_else(String::new, |own| values.unit(&own.quantity()));
-            with_unit(&value.to_string(), &unit)
+            let quantity = param.kind.quantity().map(|own| own.quantity());
+            let unit = Unit::new(param.kind.unit(), quantity.as_ref(), values);
+            let number = match value {
+                ParamValue::Number(number) => Some(number.get()),
+                ParamValue::Bool(_) => None,
+            };
+            unit.text(number, value.to_string())
         }
         ParamState::Several => "several values".to_owned(),
         ParamState::Unknown => unknown(),
-    }
-}
-
-fn with_unit(value: &str, unit: &str) -> String {
-    match unit {
-        "" => value.to_owned(),
-        unit => format!("{value} {unit}"),
     }
 }
