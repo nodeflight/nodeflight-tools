@@ -151,13 +151,8 @@ impl<'a> GraphDiagram<'a> {
                 node.caution = caution(block);
             }
         }
-        let inputs = self.graph.blocks.iter().flat_map(|block| &block.inputs);
-        let of_inputs = inputs.filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => Some(&from.value),
-            Source::Param(_) => None,
-        });
-        let of_outports = self.graph.outports.iter().map(|port| &port.from.value);
-        let sources: BTreeSet<_> = of_inputs.chain(of_outports).collect();
+        let read = self.graph.read_references();
+        let sources: BTreeSet<_> = read.map(|from| self.graph.direct(&from.value)).collect();
         self.arming = sources.into_iter().filter(|own| is_arming(own)).collect();
         self
     }
@@ -368,10 +363,11 @@ impl<'a> Diagram for GraphDiagram<'a> {
     fn wires(&self) -> impl Iterator<Item = WireOf<'_, Self>> {
         let blocks = self.graph.blocks.iter();
         let inputs = blocks.flat_map(|block| block.inputs.iter().map(move |input| (block, input)));
-        let inputs = inputs.filter_map(|(block, input)| wire_of_input(block, input));
+        let inputs = inputs.filter_map(|(block, input)| wire_of_input(self.graph, block, input));
         let outports = self.graph.outports.iter().map(|port| {
             let target = Endpoint::new(NodeId::Outport(port.name()), PortId::Input(port.name()));
-            geom::Wire::new(target, source(&port.from.value), target, Route::Automatic)
+            let from = self.graph.direct(&port.from.value);
+            geom::Wire::new(target, source(from), target, Route::Automatic)
         });
         inputs.chain(outports)
     }
@@ -396,7 +392,9 @@ fn sign<'a>(symbol: &'a Symbol, port: PortId<'_>) -> &'a str {
     port.and_then(symbol::Port::sign).unwrap_or_default()
 }
 
+/// Returns the wire to an input, from the source of the label that it reads.
 fn wire_of_input<'a>(
+    graph: &'a Graph,
     block: &'a Block,
     input: &'a Input,
 ) -> Option<geom::Wire<'a, WireId<'a>, NodeId<'a>, PortId<'a>>> {
@@ -404,9 +402,13 @@ fn wire_of_input<'a>(
         return None;
     };
     let target = Endpoint::new(NodeId::Block(block.name()), PortId::Input(input.name()));
-    let bends: Vec<_> = via.iter().copied().map(point).collect();
-    let route = Route::from_bends(bends);
-    Some(geom::Wire::new(target, source(&from.value), target, route))
+    // The bends lead from the tag, not from the source of the label.
+    let route = match graph.label_of(&from.value) {
+        Some(_) => Route::Automatic,
+        None => Route::from_bends(via.iter().copied().map(point).collect::<Vec<_>>()),
+    };
+    let from = graph.direct(&from.value);
+    Some(geom::Wire::new(target, source(from), target, route))
 }
 
 fn source(reference: &WireReference) -> Endpoint<NodeId<'_>, PortId<'_>> {

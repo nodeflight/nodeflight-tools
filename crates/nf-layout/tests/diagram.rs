@@ -214,3 +214,38 @@ note \"text\" { at 0 200; }";
         Some(0)
     );
 }
+
+#[test]
+fn a_wire_through_a_label_starts_at_the_source_of_the_label() {
+    let world = World::new();
+    let nodes = |label: &str, from: &str, via: &str| {
+        graph(&format!(
+            "outport o from=\"{from}\" {{ at 400 0; }}
+{label}block a module=u_mystery {{ at 0 0; }}
+block b module=sub_f {{ at 200 0; input pos from=\"{from}\" {via}; }}
+"
+        ))
+    };
+    let label = "label l from=\"a.out\" { at 90 0; via 80 5; tag t { at 150 0; }; }\n";
+    let labelled = nodes(label, "l.t", "{ via 170 5; }");
+    let direct = nodes("", "a.out", "");
+    let wires = |graph: &Graph| {
+        let diagram = diagram(&world, graph);
+        let wires = diagram.wires().map(|wire| format!("{wire:?}"));
+        wires.collect::<Vec<_>>()
+    };
+    // The unknown module has the output that the label names.
+    assert_eq!(wires(&labelled), wires(&direct));
+    let blocks = |graph: &Graph| {
+        let diagram = diagram(&world, graph);
+        let blocks = diagram.blocks().map(|block| format!("{block:?}"));
+        blocks.collect::<Vec<_>>()
+    };
+    assert_eq!(blocks(&labelled), blocks(&direct));
+    let marked = diagram(&world, &labelled).marked(|_| None, |from| from.to_string() == "a.out");
+    assert!(marked.wires().all(|wire| marked.is_arming(&wire)));
+
+    // A label without a source leads nowhere.
+    let open = nodes("label l { at 90 0; tag t { at 150 0; }; }\n", "l.t", "");
+    assert_eq!(diagram(&world, &open).wires().count(), 2);
+}

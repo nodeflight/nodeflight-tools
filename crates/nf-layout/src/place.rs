@@ -43,8 +43,9 @@ const ROW_LENGTH: usize = 8;
 /// depend on the order of the blocks. No two nodes overlap, and every position
 /// is a multiple of 10.
 ///
-/// Sizes, orientations and notes stay. The bends of wires, which belong to the
-/// former positions, are removed.
+/// Sizes, orientations and notes stay, and so do the places of labels, whose wires
+/// count as direct ones. The bends of wires, which belong to the former positions, are
+/// removed.
 pub fn place<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -> Graph {
     let nodes = nodes(graph, interface);
     let wires = wires(&nodes);
@@ -108,7 +109,7 @@ fn nodes<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -
         let interface = interface(block);
         let inputs = block.inputs.iter();
         let reads = inputs.filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => Some((&from.value, input.name())),
+            Source::Wire { from, .. } => Some((graph.direct(&from.value), input.name())),
             Source::Param(_) => None,
         });
         Node {
@@ -122,7 +123,7 @@ fn nodes<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -
     let outports = graph.outports.iter().map(|port| Node {
         id: Id::Outport(port.name()),
         shape: Shape::of_outport(port).at_origin(),
-        reads: vec![(&port.from.value, port.name())],
+        reads: vec![(graph.direct(&port.from.value), port.name())],
         drives: Vec::new(),
         run_by: Vec::new(),
     });
@@ -341,9 +342,17 @@ fn with_positions(graph: &Graph, nodes: &[Node<'_>], positions: &[Point]) -> Gra
             ..block.clone()
         }
     });
+    let labels = graph.labels.iter().map(|label| {
+        let mut label = label.clone();
+        if let Some(source) = &mut label.source {
+            source.via.clear();
+        }
+        label
+    });
     Graph {
         inports: same_names(inports.collect()),
         outports: same_names(outports.collect()),
+        labels: same_names(labels.collect()),
         blocks: same_names(blocks.collect()),
         ..graph.clone()
     }

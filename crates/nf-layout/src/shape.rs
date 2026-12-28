@@ -217,14 +217,12 @@ fn default_size(inputs: &[(&str, Side)], outputs: &[(&str, Side)]) -> (i32, i32)
     )
 }
 
-/// Returns the source of every wire of a graph.
+/// Returns the source of every wire of a graph, of one to a label as well.
 fn sources(graph: &Graph) -> impl Iterator<Item = &WireReference> {
-    let inputs = graph.blocks.iter().flat_map(|block| &block.inputs);
-    let inputs = inputs.filter_map(|input| match &input.source {
-        Source::Wire { from, .. } => Some(&from.value),
-        Source::Param(_) => None,
-    });
-    inputs.chain(graph.outports.iter().map(|port| &port.from.value))
+    let read = graph
+        .read_references()
+        .map(|from| graph.direct(&from.value));
+    read.chain(graph.label_references().map(|from| &from.value))
 }
 
 impl Rectangle {

@@ -348,13 +348,14 @@ impl Removal {
         let blocks = self.blocks();
         let content = self.project.project();
         let (mut wires, mut open) = (0, Vec::new());
-        for block in &content.top().content().blocks {
+        let graph = content.top().content();
+        for block in &graph.blocks {
             let is_own = blocks.contains(&block.name.value);
             for input in &block.inputs {
                 let Source::Wire { from, .. } = &input.source else {
                     continue;
                 };
-                let is_read = matches!(&from.value, WireReference::Output { block, .. }
+                let is_read = matches!(graph.direct(&from.value), WireReference::Output { block, .. }
                     if blocks.contains(block));
                 wires += usize::from(is_own || is_read);
                 if is_read && !is_own {

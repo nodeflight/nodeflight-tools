@@ -785,6 +785,7 @@ graph.
 | Port | Name inside the block. An open arrowhead marks a port without a wire |
 | Wire with `via` | Through its bends |
 | Wire without `via` | Routed around the blocks |
+| Wire from a tag of a [label](formats/nfgraph.md#labels) | Wire without `via` from the source of the label. The label has no drawing of its own |
 | Wires of one output | Share their first part and split at a dot |
 
 - The lines of a block keep a distance to each other and to the names of the ports.

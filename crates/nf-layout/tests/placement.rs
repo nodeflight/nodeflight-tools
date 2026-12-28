@@ -243,3 +243,28 @@ fn hundreds_of_blocks_take_little_time() {
     assert!(time < Duration::from_secs(1), "{time:?}");
     assert_eq!(overlaps(&world.shapes(&result)), []);
 }
+
+#[test]
+fn wires_through_labels_place_a_graph_like_direct_ones() {
+    let world = World::new();
+    let nodes = |label: &str, from: &str| {
+        graph(&format!(
+            "inport a {{ at 0 0; }}\n{label}block b module=sin_f {{ at 0 0; input in from=\"{from}\"; }}"
+        ))
+    };
+    let label = "label l from=\"a\" { at 70 30; via 60 10; tag t { at 90 30; }; }\n";
+    let labelled = placed(&world, &nodes(label, "l.t"));
+    let direct = placed(&world, &nodes("", "a"));
+    assert_eq!(position(&labelled, "b"), position(&direct, "b"));
+    assert_eq!(labelled.inports, direct.inports);
+    let label = labelled.labels.get("l").expect("label exists");
+    assert_eq!(label.position, Point { x: 70, y: 30 });
+    assert!(
+        label
+            .source
+            .as_ref()
+            .expect("label has a source")
+            .via
+            .is_empty()
+    );
+}
