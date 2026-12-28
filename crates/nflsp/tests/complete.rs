@@ -18,7 +18,7 @@
 
 mod common;
 
-use common::core::symbols;
+use common::core::{projects, symbols};
 use common::{edit, example, firmware, flat, opened, text};
 use nflsp::language::complete::{Completion, complete};
 use nflsp::language::diagnostics::check;
@@ -284,7 +284,20 @@ fn project_files_suggest_names_of_the_project() {
         &more("ai default=|"),
         &["off", "read", "edit"],
     );
-    let files = ["a.nfvars", "b.nfvars", "flat.nfhw", "top.nfgraph"];
+    let files = [
+        "a.nfvars",
+        "b.nfvars",
+        "catalog/board.nfboard",
+        "catalog/catalog.nfcat",
+        "catalog/hw/fam.nfchip",
+        "catalog/hw/types.nfperiph",
+        "catalog/int/boot.nfnet",
+        "catalog/int/defaults.nfnet",
+        "catalog/modules/m.nfmod",
+        "catalog/units.nfunits",
+        "flat.nfhw",
+        "top.nfgraph",
+    ];
     assert_labels(&memory, path, end, &more("ai { lock |"), &files);
     let files = [&files[..], &["flat.nfproj"]].concat();
     assert_labels(&memory, path, end, &more("ai { level |"), &files);
@@ -299,6 +312,25 @@ fn project_files_suggest_names_of_the_project() {
     assert_labels(&memory, path, header, &more("|"), &["value"]);
     assert_labels(&memory, path, header, &more("value |"), &["level"]);
     assert_labels(&memory, path, header, &more("value level |"), &["2"]);
+}
+
+/// `lock` and `level` name input files, those of libraries and of the catalog included.
+#[test]
+fn the_ai_node_suggests_the_input_files() {
+    let files = projects::project("bench-lib");
+    let project = projects::load(&files, "bench-lib.nfproj").expect("project loads");
+    let inputs = project.inputs().map(|file| file.name.as_str());
+    let inputs: Vec<&str> = inputs.collect();
+    assert!(inputs.contains(&"lib/nf-wave/wave.nflib"));
+    // The symbols are no input.
+    assert!(files.contains_key("catalog/modules/arithmetic.nfsym"));
+    let memory = example("bench-lib");
+    let path = "/w/bench-lib.nfproj";
+    let from = "level \"system.nfgraph\" edit";
+    assert_labels(&memory, path, from, "level |", &inputs);
+    let is_other = |path: &&str| *path != "bench-lib.nfproj";
+    let others: Vec<&str> = inputs.into_iter().filter(is_other).collect();
+    assert_labels(&memory, path, from, "lock |", &others);
 }
 
 #[test]

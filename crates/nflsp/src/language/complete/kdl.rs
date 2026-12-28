@@ -29,7 +29,7 @@ use nf_kdl::{Node, TokenKind};
 use super::netlist::default;
 use super::place::{OpenNode, Place, Slot};
 use super::{Completion, CompletionKind, Form, Suggestions, descriptions};
-use crate::language::catalog::CatalogSet;
+use crate::language::catalog::{CatalogSet, CatalogSource};
 use crate::language::describe;
 use crate::language::document::Document;
 use crate::language::path;
@@ -359,11 +359,10 @@ impl Context<'_> {
                 self.files(Format::Variables, found);
             }
             (Format::Project, ["ai"], "level" | "lock") if index == 0 => {
-                let own = self.project().into_iter().flat_map(ProjectView::own_files);
                 let directory = path::parent(self.document.path()).unwrap_or("/");
                 // The project file cannot contain its own digest.
-                let own = own.filter(|file| name == "level" || *file != self.document.path());
-                for file in own {
+                let is_taken = |file: &String| name == "level" || file != self.document.path();
+                for file in self.inputs().iter().filter(|file| is_taken(file)) {
                     let file = path::relative(directory, file);
                     found.add(Form::Quoted, CompletionKind::File, &file, "file");
                 }
@@ -602,6 +601,25 @@ impl Context<'_> {
                 self.params(graph, Some(&instance), &bound, count, params);
             }
         }
+    }
+
+    /// Returns the input files of the project: its own, those of its libraries, and those
+    /// of the catalog without the symbols, on which no output depends.
+    fn inputs(&self) -> BTreeSet<String> {
+        let Some(project) = self.project() else {
+            return BTreeSet::new();
+        };
+        let named = project.own_files().chain(project.library_files());
+        let mut files: BTreeSet<String> = named.cloned().collect();
+        let catalog = project.catalog.clone();
+        if let Some(directory) = catalog.filter(|d| self.snapshot.is_export(d)) {
+            let documents = CatalogSource::Export(directory).documents(self.snapshot);
+            let paths = documents.iter().map(|document| document.path());
+            let is_input =
+                |path: &&str| FileKind::of_path(path) != Some(FileKind::Kdl(Format::Symbols));
+            files.extend(paths.filter(is_input).map(str::to_owned));
+        }
+        files
     }
 
     fn files(&self, format: Format, found: &mut Suggestions) {

@@ -85,7 +85,9 @@ The hover of an `input` shows its computed quantity. The hover of a module start
 
 Completion offers the values of `.nfvars` by hierarchical name. It leaves out
 params that a graph binds, graphs that would contain themselves, and, in a
-library, the libraries that its `.nflib` does not list.
+library, the libraries that its `.nflib` does not list. `level` and `lock` of an `ai` node
+take the input files of the project, those of its libraries and its catalog included;
+`lock` leaves out the project file.
 
 ### Rename
 
