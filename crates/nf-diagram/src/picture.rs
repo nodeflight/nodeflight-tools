@@ -23,7 +23,7 @@ use egui_flowgraph::geom::{
     Anchor, BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect,
     Route, Scene, Vec2, WireOf,
 };
-use nf_app::{Revisions, Snapshot};
+use nf_app::{Revisions, Scope, Snapshot};
 use nf_core::catalog::symbol::Symbol;
 use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
@@ -273,7 +273,22 @@ impl Block {
 impl Picture {
     /// Draws the graph at a project path; `None` when the project has none there.
     pub fn new(project: &Snapshot, path: &str, annotations: &Annotations) -> Option<Self> {
-        let diagram = project.diagram(path)?;
+        let scope = Scope {
+            root: path,
+            instance: "",
+        };
+        Self::in_scope(project, path, scope, annotations)
+    }
+
+    /// Draws the graph with the values that params have in some of its instances, while
+    /// [`new`](Self::new) stands for all.
+    pub fn in_scope(
+        project: &Snapshot,
+        path: &str,
+        scope: Scope<'_>,
+        annotations: &Annotations,
+    ) -> Option<Self> {
+        let diagram = project.diagram_in(path, scope)?;
         Some(Self::of(&diagram, project, path, annotations))
     }
 

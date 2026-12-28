@@ -23,7 +23,6 @@ use nf_diagram::Picture;
 
 use super::entry::{self, Target};
 use super::form::{Form, Hints, Shape, fact};
-use crate::inspector::describe;
 
 /// Returns the name of an item below an instance, which is empty for the top graph.
 pub(super) fn below(instance: &str, item: &str) -> String {
@@ -37,8 +36,8 @@ pub(super) fn below(instance: &str, item: &str) -> String {
 /// Returns the unit of a param.
 pub(super) fn unit(picture: &Picture, kind: &ParamKind) -> String {
     let units = &picture.project().project().catalog().units;
-    let quantity = entry::quantity_of(kind);
-    quantity.map_or_else(String::new, |q| describe::unit(units, &q.quantity()))
+    let quantity = kind.quantity();
+    quantity.map_or_else(String::new, |q| units.symbol_of(&q.quantity()))
 }
 
 /// Shows the value of a param in every instance of the graph that has it. `block` is

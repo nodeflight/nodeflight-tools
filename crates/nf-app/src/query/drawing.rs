@@ -23,6 +23,7 @@ use super::Query;
 use super::sources::Found;
 use crate::contents::{self, caution};
 use crate::error::Error;
+use crate::shown::Scope;
 use crate::storage::Storage;
 
 impl<S: Storage> Query<'_, '_, S> {
@@ -39,7 +40,11 @@ impl<S: Storage> Query<'_, '_, S> {
         };
         let sources = &self.sources;
         let caution = |path: &str, graph: &_| caution(sources, path, graph);
-        let diagram = contents::diagram(sources, path, graph, caution);
+        let scope = Scope {
+            root: path,
+            instance: "",
+        };
+        let diagram = contents::diagram(sources, path, graph, scope, caution);
         Ok(render_svg(&diagram, &annotations))
     }
 

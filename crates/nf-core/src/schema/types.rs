@@ -566,6 +566,15 @@ pub enum ParamValue {
     Bool(bool),
 }
 
+impl fmt::Display for ParamValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => number.fmt(f),
+            Self::Bool(value) => value.fmt(f),
+        }
+    }
+}
+
 /// Value of an argument, whose type the module description gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArgumentValue {
@@ -573,6 +582,17 @@ pub enum ArgumentValue {
     Text(String),
     Number(Literal),
     Bool(bool),
+}
+
+impl fmt::Display for ArgumentValue {
+    /// Writes a text without quotes.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => f.write_str(text),
+            Self::Number(number) => number.fmt(f),
+            Self::Bool(value) => value.fmt(f),
+        }
+    }
 }
 
 /// Access of AI clients to a file.

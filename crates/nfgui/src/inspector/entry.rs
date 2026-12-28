@@ -125,15 +125,6 @@ fn int(of: &str, text: &str, range: &Bounds<i32>) -> Result<Literal, String> {
     within(of, text, ValueType::Int, Literal::to_i32, range)
 }
 
-/// Returns the default of a param as the file has it.
-pub(super) fn default(kind: &ParamKind) -> String {
-    match kind {
-        ParamKind::Float(param) => param.default.value.to_string(),
-        ParamKind::Int(param) => param.default.value.to_string(),
-        ParamKind::Bool { default } => default.value.to_string(),
-    }
-}
-
 /// Returns the range of a param; empty without one.
 pub(super) fn range(kind: &ParamKind) -> String {
     fn text<T>(param: &NumericParam<T>, show: impl Fn(&T) -> String) -> String {
@@ -145,22 +136,6 @@ pub(super) fn range(kind: &ParamKind) -> String {
         ParamKind::Float(param) => text(param, ToString::to_string),
         ParamKind::Int(param) => text(param, ToString::to_string),
         ParamKind::Bool { .. } => String::new(),
-    }
-}
-
-pub(super) fn quantity_of(kind: &ParamKind) -> Option<&QuantityText> {
-    match kind {
-        ParamKind::Float(param) => Some(&param.quantity.value),
-        ParamKind::Int(param) => Some(&param.quantity.value),
-        ParamKind::Bool { .. } => None,
-    }
-}
-
-pub(super) fn argument_text(value: &ArgumentValue) -> String {
-    match value {
-        ArgumentValue::Text(text) => text.clone(),
-        ArgumentValue::Number(number) => number.to_string(),
-        ArgumentValue::Bool(value) => value.to_string(),
     }
 }
 
@@ -375,7 +350,7 @@ impl Target {
             Self::BlockDoc(block) => graph.blocks.get(block)?.doc.clone()?,
             Self::Argument { block, argument } => {
                 let argument = graph.blocks.get(block)?.arguments.get(argument)?;
-                argument_text(&argument.value.value)
+                argument.value.value.to_string()
             }
             Self::Schedule(name, part) => {
                 let schedule = graph.schedules.get(name)?;
@@ -392,8 +367,8 @@ impl Target {
                 let param = graph.params.get(name)?;
                 match part {
                     ParamPart::Name => name.clone(),
-                    ParamPart::Quantity => quantity_of(&param.kind)?.to_string(),
-                    ParamPart::Default => default(&param.kind),
+                    ParamPart::Quantity => param.kind.quantity()?.to_string(),
+                    ParamPart::Default => param.kind.default_value().to_string(),
                     ParamPart::Range => range(&param.kind),
                     ParamPart::Doc => param.doc.clone()?,
                 }
@@ -407,7 +382,7 @@ impl Target {
             Self::Value(name) => match picture.project().value(name) {
                 Some((_, ParamValue::Number(number))) => number.to_string(),
                 Some((_, ParamValue::Bool(value))) => value.to_string(),
-                None => default(declaration(picture, name)?),
+                None => declaration(picture, name)?.default_value().to_string(),
             },
         })
     }

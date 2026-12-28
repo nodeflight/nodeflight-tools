@@ -140,7 +140,11 @@ pub(crate) fn paint_body<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Bloc
     }
     for text in block.inside.iter().chain(&block.beside) {
         let position = text.position + moved;
-        painter.text(position, alignment(text), text.size, &text.text);
+        let color = match text.ink.colour(background) {
+            Some([red, green, blue]) => Color32::from_rgb(red, green, blue),
+            None => painter.text_color(),
+        };
+        painter.colored_text(position, alignment(text), text.size, &text.text, color);
     }
     if let Some(sign) = &block.sign {
         let sign = shown_sign(sign, painter.transform.scale(), moved);

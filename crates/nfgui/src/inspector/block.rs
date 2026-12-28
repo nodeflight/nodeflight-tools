@@ -154,7 +154,7 @@ fn arguments(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interf
     }
     for name in unknown {
         let present = block.arguments.get(name);
-        let present = present.map(|a| entry::argument_text(&a.value.value));
+        let present = present.map(|a| a.value.value.to_string());
         fact(
             ui,
             name,
@@ -185,9 +185,7 @@ fn argument(
         .get(name)
         .map(|argument| &argument.value.value);
     let units = &form.picture.project().project().catalog().units;
-    let unit = kind
-        .quantity()
-        .map(|quantity| describe::unit(units, quantity));
+    let unit = kind.quantity().map(|quantity| units.symbol_of(quantity));
     let unit = unit.unwrap_or_default();
     let hints = Hints {
         caption: name,
@@ -232,7 +230,7 @@ fn argument(
         };
         return form.text(ui, &label, target, Shape::Line, hints);
     }
-    let shown = present.map_or_else(|| NONE.to_owned(), entry::argument_text);
+    let shown = present.map_or_else(|| NONE.to_owned(), ToString::to_string);
     let is_bool = matches!(kind, ArgumentKind::Const(_));
     form.choice(
         ui,
@@ -511,9 +509,9 @@ fn bind(picture: &Picture, block: &str, param: &str, from: Option<Name>) -> Outc
 /// Returns type, quantity, range and default of a param.
 pub(super) fn param_text(param: &Param) -> String {
     let kind = param.kind.value_type().to_string();
-    let quantity = entry::quantity_of(&param.kind).map(ToString::to_string);
+    let quantity = param.kind.quantity().map(ToString::to_string);
     let range = Some(entry::range(&param.kind)).filter(|range| !range.is_empty());
-    let default = format!("default {}", entry::default(&param.kind));
+    let default = format!("default {}", param.kind.default_value());
     let parts = [
         Some(kind),
         quantity.filter(|q| q != "1"),

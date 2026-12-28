@@ -216,9 +216,10 @@ module or graph. A block with a symbol has the lines below its name.
   `show` as well.
 - The value of a param depends on the instance that holds the block. A graph that is
   drawn by itself shows the value that all its instances have, `several values` when
-  they differ, and the default when the project has no instance of it.
-- The unit is the symbol that `units.nfunits` gives the quantity; a string, a bool and a
-  peripheral have none.
+  they differ, and the default when the project has no instance of it. The
+  [editor](../nfgui.md#shown-values) shows those of the instance that the user entered.
+- The unit is the symbol that `units.nfunits` gives the quantity. A string, a bool, a
+  peripheral and a quantity with a variable such as `x` have none.
 - The lines are in the order of the module description; for an instance, inports come
   before params, both in the order of the graph. The order in the file has no meaning.
   An edit of the list writes the names in this order, and after them those that the

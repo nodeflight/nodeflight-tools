@@ -22,7 +22,7 @@ use egui_flowgraph_geom::{
     Anchor, BlockOf, Diagram as _, Point, Rect, Scene, Side, TextAlign, Vec2, svg_port_names,
 };
 use nf_core::catalog::Module;
-use nf_core::model::{Block, BlockKind, Named, Source};
+use nf_core::model::{Block, BlockKind, Named};
 
 use crate::annotations::{Annotations, Mark, MarkKind};
 use crate::caution::DangerSign;
@@ -30,6 +30,7 @@ use crate::diagram::{GraphDiagram, Header, Item, Node, note_lines};
 use crate::dot::{self, ScheduleDot};
 use crate::figure::Figure;
 use crate::shape::Interface;
+use crate::shown::ValueLine;
 use crate::stripe::{ScheduleStyle, StripePart, largest_gap, stripe, styles};
 use crate::text::{BASELINE, FONT, Line, SMALL_FONT, Text, WIDGET_PORT_FONT};
 
@@ -394,7 +395,7 @@ fn texts<'a>(
                     Header::NameAndKind => header(item).to_vec(),
                     Header::Name => vec![name_line(item)],
                 },
-                params(item).map(param_line).collect(),
+                node.lines.iter().map(ValueLine::line).collect(),
             ];
             let lines = lines.concat();
             // As many lines as possible in the block, the first ones first.
@@ -434,27 +435,6 @@ fn name_line(block: &Block) -> Line {
     Line::new(block.name(), FONT)
 }
 
-/// Returns the inputs and params that follow a param of the graph, each with this
-/// param.
-fn params(block: &Block) -> impl Iterator<Item = (&str, &str)> {
-    let inputs = block.inputs.iter().filter_map(|input| match &input.source {
-        Source::Param(param) => Some((input.name(), param)),
-        Source::Wire { .. } => None,
-    });
-    let bindings = match &block.kind {
-        BlockKind::Module(_) => None,
-        BlockKind::Graph { bindings, .. } => Some(bindings),
-    };
-    let bindings = bindings.into_iter().flatten();
-    let bindings = bindings.map(|binding| (binding.name(), &binding.from));
-    let params = inputs.chain(bindings);
-    params.map(|(name, param)| (name, param.value.as_str()))
-}
-
-fn param_line((name, param): (&str, &str)) -> Line {
-    Line::new(format!("{name} = {param}"), SMALL_FONT)
-}
-
 /// Places the texts of a block with a symbol: those of the drawing inside, and below
 /// the block its name and the inputs whose param the drawing does not show.
 fn symbol_texts(
@@ -469,13 +449,22 @@ fn symbol_texts(
     let taken: Vec<Rect> = stripe.chain(names).collect();
     // Only a symbol for one input with a param has a place for the name.
     let is_link = |name: &str| module.links().any(|link| link.name == name);
-    let shown = params(item).find(|(input, _)| is_link(input));
-    let labels = node.labels(block, shown.map(|(_, param)| param), &taken);
+    let lines = node.lines.iter().enumerate();
+    let mut follows = lines.filter_map(|(index, line)| match line {
+        ValueLine::Follows { name, param, value } => Some((index, *name, *param, value)),
+        ValueLine::Own { .. } => None,
+    });
+    let shown = follows.find(|(_, input, ..)| is_link(input));
+    let labels = node.labels(block, shown.map(|(_, _, param, _)| param), &taken);
     let (inside, has_param) = labels.map_or((Vec::new(), false), |l| (l.texts, l.has_param));
 
     let name = name_line(item);
-    let params = params(item).filter(|param| !has_param || Some(*param) != shown);
-    let lines = std::iter::once(name).chain(params.map(param_line));
+    // The value of the param has its line whether the symbol has the name or not.
+    let drawn = shown.filter(|(.., value)| has_param && value.is_none());
+    let drawn = drawn.map(|(index, ..)| index);
+    let others = node.lines.iter().enumerate();
+    let others = others.filter(|(index, _)| Some(*index) != drawn);
+    let lines = std::iter::once(name).chain(others.map(|(_, line)| line.line()));
     let ports = block.ports.iter().map(|port| block.anchor(port));
     let wires = ports.filter(|port| port.side == Side::Bottom);
     let (x, align) = match wires.map(|port| port.position.x).reduce(f32::max) {

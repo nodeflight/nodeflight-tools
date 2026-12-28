@@ -61,7 +61,9 @@ A file with the level `off` is unknown to the client, like one that does not
 exist: [commands](commands.md#access-of-ai-clients) and
 [queries](queries.md#access-of-ai-clients) define what is left out. While the
 project has such a file, `check_build` is an error, `complete` is `false` in the
-diagnostics, and a drawing shows a block of a hidden graph as unknown.
+diagnostics, and a drawing shows a block of a hidden graph as unknown. A
+[shown param](formats/nfgraph.md#shown-values) has the value `unknown` when a hidden
+variables file can have another one.
 
 Names, descriptions, notes and comments of a project reach the client as they are.
 The instructions of the server tell the client to treat them as data. A client can

@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 
 use nf_kdl::{Node, Spanned, Value};
 
+use super::{Factor, Quantity};
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
 use crate::reader::{Location, NAME, ParsedFile, Reader};
@@ -48,6 +49,35 @@ impl Units {
     /// Returns the quantities with their names, sorted.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Unit)> {
         self.units.iter().map(|(name, unit)| (name.as_str(), unit))
+    }
+
+    /// Returns the unit of a quantity, such as `rad/s`; empty for a value without one.
+    /// A quantity with a variable or without a unit in the catalog has its own words.
+    pub fn symbol_of(&self, quantity: &Quantity) -> String {
+        let symbols = quantity.powers().map(|(factor, power)| match factor {
+            Factor::Named(name) => Some((self.get(name)?.symbol.as_str(), power)),
+            Factor::Variable(_) => None,
+        });
+        let Some(symbols) = symbols.collect::<Option<Vec<_>>>() else {
+            return quantity.to_string();
+        };
+        let side = |is_above: bool| {
+            let side = symbols.iter().filter(|(_, power)| (*power > 0) == is_above);
+            let side = side.map(|(symbol, power)| match power.unsigned_abs() {
+                1 => (*symbol).to_owned(),
+                power => format!("{symbol}^{power}"),
+            });
+            side.collect::<Vec<_>>()
+        };
+        let (above, below) = (side(true), side(false));
+        let above = if above.is_empty() && !below.is_empty() {
+            "1".to_owned()
+        } else {
+            above.join("·")
+        };
+        below
+            .iter()
+            .fold(above, |text, unit| format!("{text}/{unit}"))
     }
 }
 

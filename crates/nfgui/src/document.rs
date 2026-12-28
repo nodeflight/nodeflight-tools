@@ -24,11 +24,12 @@ use std::sync::Arc;
 use nf_app::command::Command;
 use nf_app::{
     Analysis, Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut,
-    Recovery, RestoredCut, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
+    Recovery, RestoredCut, Scope, Snapshot, StepId, Storage, StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::FileKind;
+use nf_core::model::Graph;
 use nf_diagram::{Edit, Mode, Picture};
 use nf_watch::{Status, Target, Watch};
 
@@ -81,7 +82,17 @@ enum Backup {
 struct CachedPicture {
     /// States of the texts and of the values of the compiler.
     versions: (Version, Option<Version>),
+    place: Place,
     picture: Arc<Picture>,
+}
+
+/// Instances of a graph whose values its picture shows, as in a [`Scope`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// Project path of the graph that a tab began with.
+    pub root: String,
+    /// Names of the blocks from there on, joined by `/`.
+    pub instance: String,
 }
 
 /// Graph as the window shows it.
@@ -116,6 +127,11 @@ pub enum OpenError {
     /// The path does not name a file, or has characters that are no Unicode text.
     Path(PathBuf),
     Project(Error),
+}
+
+/// Returns whether the picture of a graph depends on the [`Place`].
+fn has_values(graph: &Graph) -> bool {
+    graph.blocks.iter().any(|block| !block.shown.is_empty())
 }
 
 impl fmt::Display for OpenError {
@@ -265,8 +281,22 @@ impl Document {
     /// The marks and quantities are those of the last result of the compiler, so
     /// that they do not vanish for a moment after each edit.
     pub fn graph(&mut self, path: &str) -> Option<ShownGraph> {
+        // The place is the one of the tab that shows the graph, so that a change draws it
+        // once.
+        let place = match self.pictures.get(path) {
+            Some(cached) => cached.place.clone(),
+            None => Place {
+                root: path.to_owned(),
+                instance: String::new(),
+            },
+        };
+        self.graph_at(path, &place)
+    }
+
+    /// Returns the graph at a project path with the values that params have at `place`.
+    pub fn graph_at(&mut self, path: &str, place: &Place) -> Option<ShownGraph> {
         let shown = self.shown.as_ref()?;
-        let (file, _) = shown.graph(path)?;
+        let (file, graph) = shown.graph(path)?;
         let access = if !self.is_editable() {
             Access::Outdated
         } else if matches!(file.owner, GraphOwner::Library { .. }) {
@@ -278,15 +308,21 @@ impl Document {
         let versions = (shown.version(), analysis.map(|analysis| analysis.version));
         if let Some(cached) = self.pictures.get(path)
             && cached.versions == versions
+            && (cached.place == *place || !has_values(graph))
         {
             let picture = cached.picture.clone();
             return Some(ShownGraph { picture, access });
         }
         let annotations = analysis.map(|a| shown.annotations(path, &a.computed));
         let annotations = annotations.unwrap_or_default();
-        let picture = Arc::new(Picture::new(shown, path, &annotations)?);
+        let scope = Scope {
+            root: &place.root,
+            instance: &place.instance,
+        };
+        let picture = Arc::new(Picture::in_scope(shown, path, scope, &annotations)?);
         let cached = CachedPicture {
             versions,
+            place: place.clone(),
             picture: picture.clone(),
         };
         self.pictures.insert(path.to_owned(), cached);

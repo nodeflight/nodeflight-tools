@@ -34,14 +34,10 @@ use nf_kdl::{Document, Node};
 use super::{Pasting, read_params};
 use crate::command::{Command, Constant, ParamType};
 use crate::revision::Revisions;
-use crate::snapshot::{GraphOwner, Snapshot, target};
+use crate::snapshot::{Snapshot, target};
 
 /// Name of the node of a value.
 const NODE: &str = "value";
-/// Limit of the blocks that the search for the instances of a graph visits. Graphs that
-/// instantiate each other twice have an exponential number.
-const MAX_BLOCKS: usize = 100_000;
-
 /// Values of a [`super::GraphCopy`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Values {
@@ -255,22 +251,6 @@ fn node(value: &ParamValue) -> String {
     }
 }
 
-/// Returns a value for a message.
-pub(crate) fn shown(value: &ParamValue) -> String {
-    match value {
-        ParamValue::Number(number) => number.to_string(),
-        ParamValue::Bool(value) => value.to_string(),
-    }
-}
-
-pub(crate) fn default(kind: &ParamKind) -> ParamValue {
-    match kind {
-        ParamKind::Float(param) => ParamValue::Number(param.default.value.clone()),
-        ParamKind::Int(param) => ParamValue::Number(param.default.value.into()),
-        ParamKind::Bool { default } => ParamValue::Bool(default.value),
-    }
-}
-
 /// Compares two values as the firmware gets them, whatever their spelling.
 pub(crate) fn is_equal(a: &ParamValue, b: &ParamValue) -> bool {
     match (a, b) {
@@ -362,7 +342,7 @@ impl Snapshot {
             let given: Vec<Option<ParamValue>> = given.collect();
             let effective = given.iter().map(|value| {
                 let value = value.clone();
-                value.or_else(|| declared.map(default))
+                value.or_else(|| declared.map(ParamKind::default_value))
             });
             let effective: Vec<Option<ParamValue>> = effective.collect();
             let is_same = effective.windows(2).all(|pair| match (&pair[0], &pair[1]) {
@@ -458,7 +438,7 @@ impl Snapshot {
             }
             [] => return None,
         };
-        Some(default(&param.kind))
+        Some(param.kind.default_value())
     }
 
     /// Finds the param that `rest` names from `block` of the graph at `path` on. The
@@ -506,46 +486,7 @@ impl Snapshot {
     /// Returns the instances of the graph at `path`, as the start of the names in them:
     /// empty for the top graph, else with a `/` at the end.
     pub(crate) fn instances(&self, path: &str) -> Vec<String> {
-        let top = self.project().top();
-        if path == top.path() {
-            return vec![String::new()];
-        }
-        let mut found = Vec::new();
-        let mut blocks = 0;
-        // Each entry has the graphs that lead to it, which a valid project does not
-        // instantiate again.
-        let mut open = vec![(
-            String::new(),
-            GraphOwner::Top,
-            top.content(),
-            vec![top.path()],
-        )];
-        while let Some((prefix, owner, graph, trail)) = open.pop() {
-            blocks += graph.blocks.len();
-            if blocks > MAX_BLOCKS {
-                break;
-            }
-            for block in &graph.blocks {
-                let BlockKind::Graph { reference, .. } = &block.kind else {
-                    continue;
-                };
-                let Some((file, inner)) = target(self.project(), owner, &reference.value) else {
-                    continue;
-                };
-                if trail.contains(&file.path) {
-                    continue;
-                }
-                let prefix = format!("{prefix}{}/", block.name());
-                if file.path == path {
-                    found.push(prefix);
-                    continue;
-                }
-                let trail = trail.iter().copied().chain([file.path]).collect();
-                open.push((prefix, file.owner, inner, trail));
-            }
-        }
-        found.sort_unstable();
-        found
+        crate::shown::instances(self, path)
     }
 }
 
@@ -642,7 +583,7 @@ impl Pasting<'_> {
         if self.is_same && given.is_none() {
             return;
         }
-        let default = default(&declared.kind);
+        let default = declared.kind.default_value();
         let copied = given.unwrap_or(&default);
         if instances.is_empty() && !is_equal(copied, &default) {
             pasted.add(name, copied, Err(UnsetReason::NoInstance));
@@ -658,8 +599,8 @@ impl Pasting<'_> {
             };
             let kept = KeptValue {
                 name: source.to_string(),
-                present: shown(&present),
-                copied: shown(copied),
+                present: present.to_string(),
+                copied: copied.to_string(),
             };
             if !pasted.kept.contains(&kept) {
                 pasted.kept.push(kept);
@@ -674,7 +615,7 @@ impl Pasted {
             Ok(commands) => self.commands.extend(commands),
             Err(reason) => self.unset.push(UnsetValue {
                 name: name.to_owned(),
-                value: shown(value),
+                value: value.to_string(),
                 reason,
             }),
         }

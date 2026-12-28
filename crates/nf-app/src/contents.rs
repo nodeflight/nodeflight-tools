@@ -24,6 +24,7 @@ use nf_core::catalog::{LinkType, Module};
 use nf_core::model::{Block, Graph};
 use nf_layout::{Caution, GraphDiagram, Interface};
 
+use crate::shown::{Project, Scope, ScopeValues};
 use crate::{flagged, types};
 
 /// Blocks to name in the caution of a graph.
@@ -81,17 +82,24 @@ pub(crate) fn caution(contents: &dyn Contents, path: &str, graph: &Graph) -> Opt
 }
 
 /// Returns the diagram of a graph, as if the file at `path` had this content. A block
-/// whose module or graph is not known has the ports that the graph shows.
-pub(crate) fn diagram<'a>(
-    contents: &'a dyn Contents,
+/// whose module or graph is not known has the ports that the graph shows. `scope` decides
+/// on the values of the params.
+pub(crate) fn diagram<'a, P: Project>(
+    contents: &'a P,
     path: &str,
     graph: &'a Graph,
+    scope: Scope<'_>,
     caution_of: impl Fn(&'a str, &'a Graph) -> Option<Caution>,
 ) -> GraphDiagram<'a> {
     let diagram = GraphDiagram::new(graph, |block| {
         let content = contents.content(path, block);
         content.map_or(Interface::Unknown(graph), Into::into)
     });
+    let has_values = graph.blocks.iter().any(|block| !block.shown.is_empty());
+    let diagram = match has_values {
+        true => diagram.with_values(&ScopeValues::new(contents, scope)),
+        false => diagram,
+    };
     diagram.marked(
         |block| match contents.content(path, block)? {
             Content::Module(module, _) => Caution::of_module(module),

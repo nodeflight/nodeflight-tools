@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use nf_core::catalog::symbol::Symbol;
-use nf_core::catalog::{Catalog, Export, Listing};
+use nf_core::catalog::{Catalog, Export, Listing, Units};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{
@@ -31,6 +31,7 @@ use nf_core::netlist::{Files, ReadError};
 use crate::command::json::graph_reference;
 use crate::contents::{Content, Contents};
 use crate::revision::{Revision, Revisions};
+use crate::shown::{self, Given};
 use crate::storage::Storage;
 use crate::view::View;
 use crate::workspace::{Overlay, State};
@@ -377,6 +378,30 @@ impl Contents for Sources {
     fn content(&self, path: &str, block: &Block) -> Option<Content<'_>> {
         let (path, _) = self.graphs.get_key_value(path)?;
         self.interface(path, block).map(Into::into)
+    }
+}
+
+impl shown::Project for Sources {
+    fn top(&self) -> Option<(&str, &Graph)> {
+        let path = self.top()?;
+        Some((path, self.graph(path)?))
+    }
+
+    fn units(&self) -> Option<&Units> {
+        Some(&self.catalog.as_ref()?.units)
+    }
+
+    fn given(&self, name: &str) -> Given<'_> {
+        // The last file with a value applies.
+        for (_, content) in self.variables.iter().rev() {
+            let Some(content) = content else {
+                return Given::Unknown;
+            };
+            if let Some(value) = content.values.get(name) {
+                return Given::Value(&value.value.value);
+            }
+        }
+        Given::Missing
     }
 }
 

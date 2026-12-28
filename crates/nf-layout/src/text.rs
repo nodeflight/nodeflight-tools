@@ -18,6 +18,8 @@
 
 use egui_flowgraph_geom::{Point, Rect, TextAlign, TextDirection, TextPlace, escape_xml};
 
+use crate::stripe::Background;
+
 /// Height of block names, the default of the SVG export of the widget.
 pub(crate) const FONT: f32 = 12.0;
 /// Height of port names and of the other texts in and at a block.
@@ -29,17 +31,44 @@ pub(crate) const BASELINE: f32 = 0.35;
 /// Distance of two lines, relative to the height of the text.
 const LINE: f32 = 1.2;
 
+/// Colour of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ink {
+    /// The one of the outlines and names of the drawing.
+    Normal,
+    /// For a value that the file leaves to its default.
+    Weak,
+}
+
+impl Ink {
+    /// Returns red, green and blue on a background; `None` for the colour of the drawing.
+    ///
+    /// The weak colours are greys, since the others tell schedules apart.
+    pub fn colour(self, background: Background) -> Option<[u8; 3]> {
+        match (self, background) {
+            (Self::Normal, _) => None,
+            (Self::Weak, Background::Light) => Some([0x6b; 3]),
+            (Self::Weak, Background::Dark) => Some([0xa6; 3]),
+        }
+    }
+}
+
 /// One line of text.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Line {
     pub(crate) text: String,
     pub(crate) size: f32,
+    pub(crate) ink: Ink,
 }
 
 impl Line {
     pub(crate) fn new(text: impl Into<String>, size: f32) -> Self {
         let text = text.into();
-        Self { text, size }
+        Self {
+            text,
+            size,
+            ink: Ink::Normal,
+        }
     }
 
     pub(crate) fn width(&self) -> f32 {
@@ -52,10 +81,11 @@ impl Line {
 
     /// Returns the line with its place. `position` is at half the height.
     pub(crate) fn at(self, position: Point, align: TextAlign) -> Text {
-        let Self { text, size } = self;
+        let Self { text, size, ink } = self;
         Text {
             text,
             size,
+            ink,
             position,
             align,
         }
@@ -68,6 +98,7 @@ pub struct Text {
     pub text: String,
     /// Height of the font.
     pub size: f32,
+    pub ink: Ink,
     /// Point of the text that `align` names, at half the height.
     pub position: Point,
     pub align: TextAlign,
@@ -93,8 +124,12 @@ impl Text {
             TextAlign::Middle => "middle",
             TextAlign::End => "end",
         };
+        let colour = self.ink.colour(Background::Light);
+        let fill = colour.map_or_else(String::new, |[red, green, blue]| {
+            format!(r##" fill="#{red:02x}{green:02x}{blue:02x}""##)
+        });
         format!(
-            r#"<text x="{}" y="{}" font-size="{}" text-anchor="{anchor}"{attributes}>{}</text>"#,
+            r#"<text x="{}" y="{}" font-size="{}" text-anchor="{anchor}"{fill}{attributes}>{}</text>"#,
             number(self.position.x),
             // Renderers differ in their support of `dominant-baseline`.
             number(self.position.y + self.size * BASELINE),
@@ -121,5 +156,39 @@ pub(crate) fn number(value: f32) -> String {
     match text.trim_end_matches('0').trim_end_matches('.') {
         "-0" => "0".to_owned(),
         text => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns the luminance of WCAG 2.
+    fn luminance(colour: [u8; 3]) -> f32 {
+        let [red, green, blue] = colour.map(|part| {
+            let part = f32::from(part) / 255.0;
+            if part <= 0.04045 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    /// The fills are those of blocks, of the SVG export and of the canvas of egui.
+    #[test]
+    fn a_weak_text_is_readable_on_every_fill() {
+        for (background, fills) in [
+            (Background::Light, [255, 248]),
+            (Background::Dark, [60, 27]),
+        ] {
+            let colour = Ink::Weak.colour(background).expect("ink has a colour");
+            for fill in fills {
+                let (a, b) = (luminance(colour), luminance([fill; 3]));
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.5, "{background:?} {fill}: {contrast}");
+            }
+        }
     }
 }

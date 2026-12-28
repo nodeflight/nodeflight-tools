@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use nf_core::catalog::symbol::ParamLinks;
-use nf_core::catalog::{ArgumentKind, Direction};
+use nf_core::catalog::{ArgumentKind, Direction, Units};
 use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
@@ -35,6 +35,7 @@ use crate::contents::{self, Content, Contents};
 use crate::copy::free_name;
 use crate::edit;
 use crate::revision::{Revision, Revisions};
+use crate::shown::{self, Given, Project, Scope};
 
 /// Number of a state of a [`Workspace`](crate::Workspace). Each change of the
 /// loaded texts gives a new one, an undo as well.
@@ -83,6 +84,24 @@ impl Contents for Snapshot {
                 Content::Graph(file.path, graph)
             }
         })
+    }
+}
+
+impl Project for Snapshot {
+    fn top(&self) -> Option<(&str, &Graph)> {
+        let top = self.project.top();
+        Some((top.path(), top.content()))
+    }
+
+    fn units(&self) -> Option<&Units> {
+        Some(&self.project.catalog().units)
+    }
+
+    fn given(&self, name: &str) -> Given<'_> {
+        match self.value(name) {
+            Some((_, value)) => Given::Value(value),
+            None => Given::Missing,
+        }
     }
 }
 
@@ -203,11 +222,26 @@ impl Snapshot {
         self.diagram_of(path, graph)
     }
 
+    /// Returns the diagram of the graph at `path` with the values that params have in
+    /// some of its instances, while [`diagram`](Self::diagram) stands for all.
+    pub fn diagram_in(&self, path: &str, scope: Scope<'_>) -> Option<GraphDiagram<'_>> {
+        let (_, graph) = self.graph(path)?;
+        Some(self.drawn(path, graph, scope))
+    }
+
     /// Returns the diagram of `graph` as if the file at `path` had this content.
     pub fn diagram_of<'a>(&'a self, path: &str, graph: &'a Graph) -> Option<GraphDiagram<'a>> {
         self.graph(path)?;
+        let scope = Scope {
+            root: path,
+            instance: "",
+        };
+        Some(self.drawn(path, graph, scope))
+    }
+
+    fn drawn<'a>(&'a self, path: &str, graph: &'a Graph, scope: Scope<'_>) -> GraphDiagram<'a> {
         let caution = |path: &str, _: &_| self.caution(path).cloned();
-        Some(contents::diagram(self, path, graph, caution))
+        contents::diagram(self, path, graph, scope, caution)
     }
 
     /// Returns what a user has to know about the blocks in the graph at `path`, those in
@@ -257,22 +291,7 @@ impl Snapshot {
     /// of the blocks from the top graph down, joined by `/`, and is empty for the
     /// top graph. `None` when a block is no instance.
     pub fn project_param(&self, instance: &str, param: &str) -> Option<HierarchicalName> {
-        let mut path = self.project.top().path();
-        let mut blocks = Vec::new();
-        for name in instance.split('/').filter(|name| !name.is_empty()) {
-            let (_, graph) = self.graph(path)?;
-            blocks.push(graph.blocks.get(name)?);
-            path = self.target(path, name)?;
-        }
-        let mut param = param;
-        while let Some(BlockKind::Graph { bindings, .. }) = blocks.last().map(|block| &block.kind)
-            && let Some(binding) = bindings.get(param)
-        {
-            param = &binding.from.value;
-            blocks.pop();
-        }
-        let names = blocks.iter().map(|block| block.name()).chain([param]);
-        HierarchicalName::new(&names.collect::<Vec<_>>().join("/"))
+        HierarchicalName::new(&shown::origin(self, instance, param)?.name)
     }
 
     /// Returns the value that the variables files give a param of the project, with

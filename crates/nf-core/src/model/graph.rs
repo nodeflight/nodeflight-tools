@@ -22,8 +22,8 @@ use nf_kdl::Node;
 
 use super::items::named;
 use super::{
-    ArgumentValue, At, GraphReference, Items, Key, Name, Named, Orientation, Place, QuantityText,
-    Real, Side, WireReference,
+    ArgumentValue, At, GraphReference, Items, Key, Name, Named, Orientation, ParamValue, Place,
+    QuantityText, Real, Side, WireReference,
 };
 use crate::catalog::{Bounds, ValueType};
 use crate::schema::field::{Field, Keyword};
@@ -304,6 +304,24 @@ impl ParamKind {
             Self::Float(_) => ValueType::Float,
             Self::Int(_) => ValueType::Int,
             Self::Bool { .. } => ValueType::Bool,
+        }
+    }
+
+    /// Returns the value without a variables file.
+    pub fn default_value(&self) -> ParamValue {
+        match self {
+            Self::Float(param) => ParamValue::Number(param.default.value.clone()),
+            Self::Int(param) => ParamValue::Number(param.default.value.into()),
+            Self::Bool { default } => ParamValue::Bool(default.value),
+        }
+    }
+
+    /// Returns the quantity of a number; `None` for a bool.
+    pub fn quantity(&self) -> Option<&QuantityText> {
+        match self {
+            Self::Float(param) => Some(&param.quantity.value),
+            Self::Int(param) => Some(&param.quantity.value),
+            Self::Bool { .. } => None,
         }
     }
 

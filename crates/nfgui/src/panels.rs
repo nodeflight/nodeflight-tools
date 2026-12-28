@@ -26,7 +26,7 @@ use crate::bars::keyed;
 use crate::catalog::CatalogPanel;
 use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
-use crate::document::{Access, Document, Question, ShownGraph};
+use crate::document::{Access, Document, Place, Question, ShownGraph};
 use crate::inspector::{Inspector, View};
 use crate::pins::{self, PinPanel};
 use crate::stages::{self, StagePanel};
@@ -74,7 +74,11 @@ impl Content for Panels<'_> {
             return;
         };
         let graph = tab.graph().to_owned();
-        let Some(ShownGraph { picture, access }) = document.graph(&graph) else {
+        let place = Place {
+            root: tab.root().to_owned(),
+            instance: tab.instances().collect::<Vec<_>>().join("/"),
+        };
+        let Some(ShownGraph { picture, access }) = document.graph_at(&graph, &place) else {
             return;
         };
         if access == Access::Outdated {

@@ -31,6 +31,7 @@ use nf_core::model::{
 use crate::caution::Caution;
 use crate::figure::{self, Figure, Labels};
 use crate::shape::{Interface, Rectangle, Shape};
+use crate::shown::{self, Alone, ValueLine, Values};
 use crate::text::{FONT, Line};
 
 /// Graph with the descriptions of what its blocks instantiate.
@@ -92,6 +93,8 @@ pub(crate) struct Node<'a> {
     orientation: Orientation,
     ports: Vec<Port<'a>>,
     pub(crate) caution: Option<Caution>,
+    /// Lines below the name of a block.
+    pub(crate) lines: Vec<ValueLine<'a>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -119,7 +122,7 @@ impl<'a> GraphDiagram<'a> {
         let notes = notes.map(|(index, note)| Node::of_note(index, note));
         let inports = graph.inports.iter().map(Node::of_inport);
         let blocks = graph.blocks.iter();
-        let blocks = blocks.map(|block| Node::of_block(block, interface(block)));
+        let blocks = blocks.map(|block| Node::of_block(graph, block, interface(block)));
         let outports = graph.outports.iter().map(Node::of_outport);
         Self {
             graph,
@@ -159,6 +162,19 @@ impl<'a> GraphDiagram<'a> {
         self
     }
 
+    /// Adds what the shown values need of the project of the graph.
+    pub fn with_values(mut self, values: &dyn Values) -> Self {
+        for node in &mut self.nodes {
+            // The values take a search in the project.
+            if let Item::Block(block, interface) = node.item
+                && !block.shown.is_empty()
+            {
+                node.lines = shown::lines(self.graph, block, interface, values);
+            }
+        }
+        self
+    }
+
     /// Returns whether a wire carries a permit.
     pub fn is_arming(&self, wire: &WireOf<'_, Self>) -> bool {
         self.arming.iter().any(|own| source(own) == wire.source)
@@ -186,6 +202,7 @@ impl<'a> Node<'a> {
             orientation: Orientation::Right,
             ports: Vec::new(),
             caution: None,
+            lines: Vec::new(),
         }
     }
 
@@ -203,18 +220,22 @@ impl<'a> Node<'a> {
         Self::new(id, Item::Outport, &shape, Orientation::Right, ports)
     }
 
-    fn of_block(block: &'a Block, interface: Interface<'a>) -> Self {
+    fn of_block(graph: &'a Graph, block: &'a Block, interface: Interface<'a>) -> Self {
         let inputs = interface.inputs(block).into_iter();
         let inputs = inputs.map(|(name, side)| (PortId::Input(name), side));
         let outputs = interface.outputs(block).into_iter();
         let outputs = outputs.map(|(name, side)| (PortId::Output(name), side));
-        Self::new(
+        let node = Self::new(
             NodeId::Block(block.name()),
             Item::Block(block, interface),
             &Shape::of_block(block, interface),
             block.orientation,
             inputs.chain(outputs),
-        )
+        );
+        Self {
+            lines: shown::lines(graph, block, interface, &Alone),
+            ..node
+        }
     }
 
     /// Builds a node of a shape. `ports` are those of the shape in its order,
@@ -245,6 +266,7 @@ impl<'a> Node<'a> {
             orientation,
             ports: ports.collect(),
             caution: None,
+            lines: Vec::new(),
         }
     }
 

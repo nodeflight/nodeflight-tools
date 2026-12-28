@@ -23,7 +23,6 @@ use nf_core::model::{BlockKind, Named};
 use nf_diagram::{ItemId, Picture, PortId, WireId, WireQuantity};
 use nf_layout::MarkKind;
 
-use super::describe;
 use super::form::{Form, fact, section};
 use crate::bars::counted;
 
@@ -57,7 +56,7 @@ fn described(picture: &Picture, quantity: &WireQuantity) -> String {
     };
     let units = &picture.project().project().catalog().units;
     let parsed = nf_core::catalog::Quantity::parse(text).unwrap_or_default();
-    let unit = describe::unit(units, &parsed);
+    let unit = units.symbol_of(&parsed);
     if unit.is_empty() || unit == *text {
         text.clone()
     } else {
@@ -130,7 +129,7 @@ pub(super) fn several(ui: &mut Ui, picture: &Picture, items: &[ItemId], wires: &
         })
     });
     let arguments = arguments.map(|argument| {
-        let text = super::entry::argument_text(&argument.value.value);
+        let text = argument.value.value.to_string();
         (argument.name(), text)
     });
     common.extend(arguments);

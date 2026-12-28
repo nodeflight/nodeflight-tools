@@ -27,6 +27,7 @@ use egui_flowgraph::egui::{
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use nf_diagram::{ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture};
+use nf_layout::{Background, Ink};
 use support::{Memory, draw, open, open_with_symbols, text};
 
 const TEXT: &str = r#"schedule a priority=1
@@ -559,6 +560,35 @@ fn stripes_follow_the_theme() {
         // block and in the legend.
         assert_eq!(marks[0], 3, "{theme:?}");
         assert!(marks[1] > 4, "{theme:?} {}", marks[1]);
+    }
+}
+
+/// A default has the weak colour of `nf-layout` for the background, and a value of the
+/// file the one of the name.
+#[test]
+fn shown_values_follow_the_theme() {
+    let nodes = "block blk module=every { at 0 0; size 200 100; arg count=3; show real count; }\n";
+    for (theme, background) in [
+        (Theme::Light, Background::Light),
+        (Theme::Dark, Background::Dark),
+    ] {
+        let mut test = Test::new(nodes);
+        test.0.ctx.set_theme(theme);
+        test.0.run();
+        let colour = |wanted: &str| {
+            let mut shapes = test.0.output().shapes.iter();
+            let found = shapes.find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.text() == wanted => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            found.unwrap_or_else(|| panic!("{wanted} is not drawn"))
+        };
+        let [red, green, blue] = Ink::Weak.colour(background).expect("ink has a colour");
+        assert_eq!(colour("real = 0.5"), Color32::from_rgb(red, green, blue));
+        assert_eq!(colour("count = 3"), colour("blk"));
+        assert_ne!(colour("count = 3"), colour("real = 0.5"));
     }
 }
 

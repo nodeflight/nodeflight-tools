@@ -22,7 +22,7 @@
 use nf_core::model::{BlockKind, Name, ParamValue};
 
 use crate::command::Command;
-use crate::copy::values::{UnsetReason, UnsetValue, default, is_equal, misfit, shown};
+use crate::copy::values::{UnsetReason, UnsetValue, is_equal, misfit};
 use crate::revision::Revisions;
 use crate::snapshot::Snapshot;
 
@@ -67,7 +67,7 @@ impl Snapshot {
                 Ok(command) => unbinding.commands.push(command),
                 Err(reason) => unbinding.unset.push(UnsetValue {
                     name,
-                    value: shown(&value),
+                    value: value.to_string(),
                     reason,
                 }),
             }
@@ -87,8 +87,8 @@ impl Snapshot {
         let declared = &target.params.get(param)?.kind;
         let instances = self.instances(path);
         if instances.is_empty() {
-            let value = default(&graph.params.get(from)?.kind);
-            let is_lost = !is_equal(&value, &default(declared));
+            let value = graph.params.get(from)?.kind.default_value();
+            let is_lost = !is_equal(&value, &declared.default_value());
             let lost = is_lost.then(|| Unbound {
                 name: format!("{block}/{param}"),
                 value,
@@ -102,7 +102,7 @@ impl Snapshot {
             let name = format!("{instance}{block}/{param}");
             // A variables file can still have a value from before the binding.
             let after = self.value(&name).map(|(_, value)| value.clone());
-            let after = after.unwrap_or_else(|| default(declared));
+            let after = after.unwrap_or_else(|| declared.default_value());
             if is_equal(&value, &after) {
                 return None;
             }

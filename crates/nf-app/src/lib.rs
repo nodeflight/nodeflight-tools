@@ -121,6 +121,7 @@ mod policy;
 pub mod query;
 mod recovery;
 mod revision;
+mod shown;
 mod snapshot;
 mod stages;
 mod storage;
@@ -145,6 +146,7 @@ pub use pins::{
 pub use policy::Origin;
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
+pub use shown::Scope;
 pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;
 pub use storage::Storage;
