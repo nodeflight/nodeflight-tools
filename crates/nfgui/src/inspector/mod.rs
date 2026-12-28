@@ -109,7 +109,7 @@ pub struct Key {
 
 /// List of items in the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Section {
+pub enum Section {
     Schedule,
     Param,
     Inport,
@@ -123,11 +123,20 @@ pub struct Inspector {
     held: Option<Held>,
     /// Items of the lists that show their fields, by project path of the graph.
     expanded: BTreeSet<(String, Section, String)>,
-    /// Param of the selection that the next frame brings into view.
-    sought: Option<String>,
+    /// Place that the next frame brings into view.
+    sought: Option<Sought>,
     outgoing: Vec<Outgoing>,
     /// Refusals whose field is gone, for a message.
     lost: Vec<Refusal>,
+}
+
+/// Place in the fields of the selection.
+#[derive(Debug, PartialEq, Eq)]
+enum Sought {
+    /// Item in a list of the graph.
+    Entry(Section, String),
+    /// Param of the instance.
+    Binding(String),
 }
 
 /// Field that differs from the project.
@@ -352,16 +361,16 @@ impl Inspector {
         }
     }
 
-    /// Brings a param of the graph at a project path into view, with its fields.
-    pub fn seek_param(&mut self, graph: &str, param: &str) {
-        let place = (graph.to_owned(), Section::Param, param.to_owned());
+    /// Brings an item in a list of the graph at a project path into view, with its fields.
+    pub fn seek_entry(&mut self, graph: &str, section: Section, name: &str) {
+        let place = (graph.to_owned(), section, name.to_owned());
         self.expanded.insert(place);
-        self.sought = Some(param.to_owned());
+        self.sought = Some(Sought::Entry(section, name.to_owned()));
     }
 
     /// Brings a param of the selected instance into view.
     pub fn seek_binding(&mut self, param: &str) {
-        self.sought = Some(param.to_owned());
+        self.sought = Some(Sought::Binding(param.to_owned()));
     }
 
     /// Returns the name of the widget of an area whose change was refused.

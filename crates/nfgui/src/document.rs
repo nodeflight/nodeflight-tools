@@ -161,6 +161,9 @@ pub enum Question<'a> {
 pub struct Problems<'a> {
     /// The list is the one of the present texts.
     pub is_current: bool,
+    /// Shown state of the project that has the sites of the findings. `None` while they
+    /// belong to an earlier state.
+    pub version: Option<Version>,
     /// Errors, warnings and infos, in this order.
     pub list: &'a [Problem],
 }
@@ -273,15 +276,18 @@ impl Document {
     /// Returns the findings for the present texts, or those of an earlier state
     /// while the compiler runs.
     pub fn problems(&self) -> Problems<'_> {
+        let shown = self.shown.as_ref().map(Snapshot::version);
         if !self.load_problems.is_empty() {
             return Problems {
                 is_current: true,
+                version: shown,
                 list: &self.load_problems,
             };
         }
         let analysis = self.analysis.as_ref();
         Problems {
             is_current: analysis.is_some_and(|a| a.version == self.workspace.version()),
+            version: shown.filter(|shown| analysis.is_some_and(|a| a.version == *shown)),
             list: analysis.map_or(&[], |analysis| &analysis.problems),
         }
     }
@@ -330,7 +336,11 @@ impl Document {
             root: &place.root,
             instance: &place.instance,
         };
-        let picture = Arc::new(Picture::in_scope(shown, path, scope, &annotations)?);
+        let mut picture = Picture::in_scope(shown, path, scope, &annotations)?;
+        if let Some(analysis) = analysis {
+            picture = picture.with_faults(&analysis.faults);
+        }
+        let picture = Arc::new(picture);
         let cached = CachedPicture {
             versions,
             place: place.clone(),

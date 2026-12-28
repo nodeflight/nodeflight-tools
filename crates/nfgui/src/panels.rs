@@ -16,10 +16,9 @@
 
 //! Contents of the panels and of the graph area.
 
-use eframe::egui::{self, Button, Color32, Frame, Margin, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, Frame, Margin, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
-use nf_core::diagnostic::Severity;
 use nf_diagram::{CanvasEvent, ItemId, Picture};
 
 use crate::bars::keyed;
@@ -29,6 +28,7 @@ use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Place, Question, ShownGraph};
 use crate::inspector::{Inspector, VariablePanel, View};
 use crate::pins::{self, PinPanel};
+use crate::problems;
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
 
@@ -121,17 +121,12 @@ impl Content for Panels<'_> {
         if kind == PanelKind::Variables {
             return variables(ui, document, self.inspector, self.variables, self.requests);
         }
-        ScrollArea::both()
-            .auto_shrink(false)
-            .show(ui, |ui| match kind {
-                PanelKind::Project => files(ui, document, self.tabs, self.requests),
-                PanelKind::Problems => problems(ui, document),
-                PanelKind::Catalog
-                | PanelKind::Stages
-                | PanelKind::Pins
-                | PanelKind::Inspector
-                | PanelKind::Variables => {}
-            });
+        if kind == PanelKind::Problems {
+            return problems::show(ui, document, self.requests);
+        }
+        ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            files(ui, document, self.tabs, self.requests);
+        });
     }
 }
 
@@ -490,35 +485,5 @@ fn files(ui: &mut Ui, document: &Document, tabs: &Tabs, requests: &mut Vec<Reque
                 graph(ui, file.path, &format!("{library}/{name}"), requests);
             }
         }
-    }
-}
-
-fn problems(ui: &mut Ui, document: &Document) {
-    let problems = document.problems();
-    if problems.list.is_empty() {
-        ui.weak(if problems.is_current {
-            "No problems"
-        } else {
-            "Checking"
-        });
-        return;
-    }
-    for problem in problems.list {
-        let found = &problem.diagnostic;
-        let (icon, colour): (_, Color32) = match found.severity {
-            Severity::Error => (icon::X_CIRCLE, ui.visuals().error_fg_color),
-            Severity::Warning => (icon::WARNING, ui.visuals().warn_fg_color),
-            Severity::Info => (icon::INFO, ui.visuals().weak_text_color()),
-        };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(icon).color(colour));
-            let text = RichText::new(found.to_string());
-            let text = if problems.is_current {
-                text
-            } else {
-                text.weak()
-            };
-            ui.add(egui::Label::new(text).extend());
-        });
     }
 }

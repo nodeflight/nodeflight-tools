@@ -29,7 +29,7 @@ use nf_diagram::Picture;
 use super::dropdown::{self, Lines};
 use super::entry::{Outcome, Target};
 use super::shown::{self, Mark};
-use super::{Area, End, Field, Focus, Held, Inspector, Key, Sight};
+use super::{Area, End, Field, Focus, Held, Inspector, Key, Sight, Sought};
 use crate::bars::keyed;
 
 /// Width of the names beside the fields.
@@ -459,9 +459,9 @@ impl Form<'_> {
         }
     }
 
-    /// Scrolls to the place of the next widget when the window seeks this param.
-    pub(super) fn reveal(&mut self, ui: &Ui, param: &str) {
-        if self.inspector.sought.as_deref() == Some(param) {
+    /// Scrolls to the place of the next widget when the window seeks it.
+    pub(super) fn reveal(&mut self, ui: &Ui, place: &Sought) {
+        if self.inspector.sought.as_ref() == Some(place) {
             self.inspector.sought = None;
             ui.scroll_to_cursor(Some(Align::TOP));
         }

@@ -75,7 +75,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Pins | [Pins](#pins) and DMA streams in use, and unused peripherals. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
-| Panel Problems | Diagnostics of the project, as in `nfutil check` |
+| Panel Problems | [Diagnostics](#problems) of the project, as in `nfutil check`, and the number of each kind. A click on one shows the item that it is about |
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, and the numbers of errors and warnings |
 
@@ -467,7 +467,7 @@ that follows a param of the graph above has no value of its own and no row.
 
 | Column | Content |
 | - | - |
-| Name | A click opens the param in the panel Inspector: one of the top graph among the params of the graph, any other one at its instance |
+| Name | A click opens the param in the panel Inspector: one of the top graph among the params of the graph, any other one at its instance. A [problem](#problems) of its value leads to the same place |
 | Value | Field with the value in the [unit](#units) of the param, and the unit behind it |
 | Default | Default of the declaration, in the same unit |
 | Type, range | Such as `float, 0 to 500` |
@@ -504,6 +504,48 @@ every order. The project loads with such a value, and the netlist does not have 
 | `graph not known` | The graph of an instance in the name is missing, so the param can exist | None |
 
 The compiler reports the first two as `[variables warning]: Unknown parameter <name>`.
+
+### Problems
+
+The panel Problems lists the errors, then the warnings, then the infos, each with its file
+and position. A click on a line shows the item that it is about, and so does `Enter` or
+`Space` on a line with the focus. The text under the pointer names the item:
+
+| Problem | Shown |
+| - | - |
+| Block, port, label or tag | The graph in its tab, with the item selected and in view |
+| Input of a block | The same with its wire, or with the block when the graph shows no wire there |
+| Schedule or param of a graph | The panel Inspector with the fields of the item open |
+| Graph as a whole | The graph, and its fields in the panel Inspector |
+| Peripheral in the hardware file | The first block that uses it, or its marked line in the panel Pins |
+| Value in a variables file | The param, as by a click on its name in the panel [Variables](#variables): one of the top graph among the params of the graph, any other one at its instance |
+
+A graph opens in a tab of its own, unless the active tab shows it already.
+
+A line whose item the window does not have is no button, and the text under the pointer has
+the reason:
+
+| Text | Meaning |
+| - | - |
+| `The window shows no state with this text of the file` | The project does not load with the present text of the file, so the position can be the one of another item in the shown state |
+| `No item of a graph or a panel is at this place of the file` | The problem is in the project file, in a file of the catalog, or in a part of a file without an item |
+| `The project does not have the param` | A variables file has a value for an unknown name |
+| `The check of the last change is not done` | The list is the one of an earlier state |
+
+`[conflict error]: Changed project, problem not shown` tells that the project has changed
+since the click.
+
+A block with an error has a red disc with a cross at a corner, and one with a warning but no
+error an orange disc with an exclamation mark. An instance has the mark for a problem inside
+its graph as well, at any depth. The mark has a least size at a small zoom. The text under
+the pointer, on the mark or the block, lists the problems, with the file for one inside. An
+info gives no mark, and neither does the [warning](#blocks-with-a-warning) of a module, which
+lasts as long as the block. A problem of a peripheral marks the blocks that use it, and one of a
+value the instance in the top graph.
+
+After an edit, the marks are those of the last check until the next one is done. While the
+files have errors, they are those of the last state that loaded. `nfutil render` draws no
+marks.
 
 ## Inspector
 
@@ -642,8 +684,8 @@ have changed files:
 A reload of project files is one step of the undo history.
 
 A project file with a text error does not load. The window then shows the last
-state without the error, read-only, and the error in the panel Problems. Editing
-goes on after a reload of the repaired file.
+state without the error, read-only, and the error in the panel [Problems](#problems).
+Editing goes on after a reload of the repaired file.
 
 ## Recovery
 

@@ -31,7 +31,7 @@ use super::entry::{self, Outcome, Target};
 use super::form::{Form, Hints, Shape, description, fact, section};
 use super::shown::Mark;
 use super::values::{self, below};
-use super::{describe, peripheral, shown, stage, wire};
+use super::{Sought, describe, peripheral, shown, stage, wire};
 
 /// Text of a list without a value.
 pub(super) const NONE: &str = "none";
@@ -491,7 +491,7 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
         is_missing: false,
         mark: param.and_then(|_| Mark::of(form.picture, block, name)),
     };
-    form.reveal(ui, name);
+    form.reveal(ui, &Sought::Binding(name.to_owned()));
     form.choice(
         ui,
         &format!("Param {name}"),

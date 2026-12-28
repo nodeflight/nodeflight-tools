@@ -34,7 +34,7 @@ use nf_diagram::{ItemId, Picture, free_name};
 
 use super::entry::{self, Outcome, ParamPart, SchedulePart, Target};
 use super::form::{Form, Hints, Shape, fact, section};
-use super::{Section, block, values};
+use super::{Section, Sought, block, values};
 use crate::bars::keyed;
 
 fn captioned(caption: &str) -> Hints<'_> {
@@ -147,9 +147,7 @@ fn list(form: &mut Form<'_>, ui: &mut Ui, kind: Section, title: &str, names: &[&
     section(ui, title);
     let word = kind.word();
     for (index, name) in names.iter().enumerate() {
-        if kind == Section::Param {
-            form.reveal(ui, name);
-        }
+        form.reveal(ui, &Sought::Entry(kind, (*name).to_owned()));
         let place = (form.picture.path().to_owned(), kind, (*name).to_owned());
         let mut is_open = form.inspector.expanded.contains(&place);
         let buttons = [

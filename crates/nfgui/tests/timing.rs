@@ -171,6 +171,43 @@ fn catalog(editor: &mut Editor, name: &str) -> [Duration; 2] {
     times
 }
 
+/// Measures the lines of the panel Problems and the marks of their blocks.
+#[test]
+#[ignore = "measures time"]
+fn frames_with_100_problems() {
+    for count in [0, 100] {
+        let mut files = large::files();
+        let text = String::from_utf8(files[TOP].clone()).expect("file is UTF-8");
+        let argument = "arg schedule=fast\n";
+        let faulty = text.replacen(argument, "arg schedule=fast zz=1\n", count);
+        files.insert(TOP.to_owned(), faulty.into_bytes());
+        let place = Place::with(&files);
+        let mut editor = place.open();
+        assert!(editor.has_part(&format!("{count} errors, ")));
+        // The panel Inspector has the same content in both.
+        editor.select("gen0");
+        let times = (0..FRAMES).map(|_| frame(&mut editor)).collect();
+        let still = report(&format!("frame with {count} problems"), times);
+        let mut dropped = Vec::new();
+        for offset in [30.0, -30.0].into_iter().cycle().take(10) {
+            editor.grab("gen0", vec2(offset, 0.0));
+            let position = editor.center("gen0");
+            editor.harness.event(eframe::egui::Event::PointerButton {
+                pos: position,
+                button: eframe::egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+            dropped.push(frame(&mut editor) + frame(&mut editor));
+            editor.settle();
+        }
+        let name = format!("two frames of a drop with {count} problems");
+        report(&name, dropped);
+        assert!(editor.is_enabled("Undo"));
+        assert!(still < BUDGET, "{still:?}");
+    }
+}
+
 /// Measures the panel Variables with 2000 params, whose rows are laid out in view only.
 #[test]
 #[ignore = "measures time"]

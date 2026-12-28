@@ -28,8 +28,7 @@ use eframe::egui::{
 };
 use nf_app::command::Command;
 use nf_app::{
-    BatchError, Confirmation, LeftWire, LostStage, ParamPlace, Recovery, Revisions, Snapshot,
-    Version,
+    BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
 };
 use nf_core::Shown;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
@@ -47,6 +46,7 @@ use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
+use crate::jump::Parts;
 use crate::kept::{Kept, LeftTexts};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
@@ -321,30 +321,15 @@ impl App {
                 true
             }
             ViewCommand::ShowParam(param) => {
-                let place = shown.and_then(|project| project.param_place(&param));
-                let (Some(project), Some(place)) = (shown, place) else {
-                    return error(format!("Unknown param {param}"));
-                };
-                let top = project.project().top().path();
-                let outer = match &place {
-                    ParamPlace::Top { .. } => &[][..],
-                    ParamPlace::Instance { outer, .. } => outer,
-                };
-                self.tabs.open_instance(top, outer);
-                if let Some(tab) = self.tabs.active_mut() {
-                    match place {
-                        ParamPlace::Top { param } => {
-                            tab.canvas().deselect();
-                            self.inspector.seek_param(top, param);
-                        }
-                        ParamPlace::Instance { block, param, .. } => {
-                            tab.canvas().select(ItemId::Block(block.into()));
-                            self.inspector.seek_binding(param);
-                        }
+                return self.jump(|parts, document| parts.show_param(document, &param));
+            }
+            ViewCommand::ShowSite { version, site } => {
+                return self.jump(|parts, document| {
+                    if document.shown().map(Snapshot::version) != Some(version) {
+                        return Err("[conflict error]: Changed project, problem not shown".into());
                     }
-                }
-                self.dock.open(PanelKind::Inspector);
-                true
+                    parts.show(document, &site)
+                });
             }
             ViewCommand::Ascend { tab, depth } => self.tabs.ascend(tab, depth),
             ViewCommand::SelectTab(tab) => self.tabs.select(tab),
@@ -379,6 +364,23 @@ impl App {
         } else {
             error("Unknown tab".to_owned())
         }
+    }
+
+    /// Shows an item with the parts of the window that can have it.
+    fn jump(
+        &mut self,
+        show: impl FnOnce(&mut Parts<'_>, &mut Document) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(document) = &mut self.document else {
+            return Err("[view error]: No open project".to_owned());
+        };
+        let mut parts = Parts {
+            tabs: &mut self.tabs,
+            dock: &mut self.dock,
+            inspector: &mut self.inspector,
+            pins: &mut self.pins,
+        };
+        show(&mut parts, document)
     }
 
     /// Applies commands that no widget is behind, as one step.
@@ -1150,7 +1152,10 @@ impl App {
                 Request::Stage { project, .. } if Some(project.version()) == before => {
                     *project = shown.clone();
                 }
-                Request::Act { version, .. } if Some(*version) == before => {
+                Request::Act { version, .. }
+                | Request::View(ViewCommand::ShowSite { version, .. })
+                    if Some(*version) == before =>
+                {
                     *version = shown.version();
                 }
                 _ => {}

@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use egui_phosphor::regular as icon;
-use nf_app::{Snapshot, StepId, Version};
+use nf_app::{Site, Snapshot, StepId, Version};
 use nf_diagram::{
     Act, Alignment, Axis, Copied, Edit, ItemId, Labelling, Missing, Pasted, Point, Subsystem,
 };
@@ -52,6 +52,12 @@ pub enum ViewCommand {
     /// Shows a param of the netlist by its hierarchical name in the panel Inspector: one of
     /// the top graph among the params of the graph, any other one at its instance.
     ShowParam(String),
+    /// Shows the item that a finding is about. It is refused when the project has another
+    /// version by now.
+    ShowSite {
+        version: Version,
+        site: Site,
+    },
     /// Goes back to the graph below the first `depth` instances of a tab.
     Ascend {
         tab: TabId,

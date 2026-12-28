@@ -61,10 +61,20 @@ pub struct PinPanel {
     has_free: bool,
     /// Follows from the project and the choices above.
     list: Option<List>,
+    sought: Option<Sought>,
     press: Press,
     /// Button that the pointer has clicked and not left. The one of another peripheral
     /// takes its place, so a repeated click would remove that one.
     clicked: Option<Rect>,
+}
+
+/// Peripheral that the window has led the user to. Its lines are marked for as long as the
+/// project stays the same.
+#[derive(Debug)]
+struct Sought {
+    tag: String,
+    version: Version,
+    is_in_view: bool,
 }
 
 /// Lines for a state of the project.
@@ -89,6 +99,7 @@ enum Line {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Claim {
     name: String,
+    tag: String,
     /// Tag and slot.
     place: String,
     user: User,
@@ -132,6 +143,17 @@ impl Line {
         };
         let text = text.to_lowercase();
         words.iter().all(|word| text.contains(word))
+    }
+}
+
+impl Line {
+    /// Returns whether the line is about the peripheral under a tag.
+    fn is_of(&self, tag: &str) -> bool {
+        match self {
+            Self::Unused(unused) => unused.tag == tag,
+            Self::Claim(claim) => claim.tag == tag,
+            Self::Heading(_) | Self::Free(_) => false,
+        }
     }
 }
 
@@ -213,6 +235,7 @@ fn claims(allocation: &Allocation) -> Vec<Claim> {
         for user in users(claim.peripheral) {
             claims.push(Claim {
                 name: claim.resource.to_owned(),
+                tag: claim.peripheral.tag.clone(),
                 place: format!("{} {}", claim.peripheral.tag, claim.slot),
                 user,
                 is_conflict,
@@ -248,6 +271,7 @@ fn without_pins(allocation: &Allocation) -> Vec<Line> {
         users(peripheral).into_iter().map(move |user| {
             Line::Claim(Claim {
                 name: peripheral.tag.clone(),
+                tag: peripheral.tag.clone(),
                 place: place.clone(),
                 user,
                 is_conflict,
@@ -343,6 +367,17 @@ impl PinPanel {
         self.press.applied(before, project);
     }
 
+    /// Marks the lines of a peripheral, and brings the first one into view with the next
+    /// frame.
+    pub fn seek(&mut self, tag: &str, version: Version) {
+        self.filter.clear();
+        self.sought = Some(Sought {
+            tag: tag.to_owned(),
+            version,
+            is_in_view: false,
+        });
+    }
+
     pub fn show(&mut self, ui: &mut Ui, view: &View<'_>, requests: &mut Vec<Request>) {
         let pointer = ui.input(|input| input.pointer.latest_pos());
         let is_there = |place: &Rect| pointer.is_some_and(|pointer| place.contains(pointer));
@@ -377,23 +412,31 @@ impl PinPanel {
         }
         ui.spacing_mut().item_spacing.y = 0.0;
         let count = list.lines.len();
-        ScrollArea::vertical().auto_shrink(false).show_rows(
-            ui,
-            HEIGHT,
-            count,
-            |ui, range: Range<usize>| {
-                for index in range {
-                    let line = &list.lines[index];
-                    keyed(ui, (index, name(line)), |ui| {
-                        self.line(ui, view, line, requests)
-                    });
-                }
-            },
-        );
+        let version = view.project.version();
+        self.sought.take_if(|sought| sought.version != version);
+        let mut area = ScrollArea::vertical().auto_shrink(false);
+        if let Some(sought) = self.sought.as_mut().filter(|sought| !sought.is_in_view) {
+            sought.is_in_view = true;
+            let mut lines = list.lines.iter();
+            if let Some(index) = lines.position(|line| line.is_of(&sought.tag)) {
+                // The heading above stays on the window.
+                area = area.vertical_scroll_offset(index.saturating_sub(1) as f32 * HEIGHT);
+            }
+        }
+        area.show_rows(ui, HEIGHT, count, |ui, range: Range<usize>| {
+            for index in range {
+                let line = &list.lines[index];
+                keyed(ui, (index, name(line)), |ui| {
+                    self.line(ui, view, line, requests)
+                });
+            }
+        });
         self.list = Some(list);
     }
 
     fn line(&mut self, ui: &mut Ui, view: &View<'_>, line: &Line, requests: &mut Vec<Request>) {
+        let sought = self.sought.as_ref();
+        let is_sought = sought.is_some_and(|sought| line.is_of(&sought.tag));
         match line {
             Line::Heading(title) => heading(ui, title),
             Line::Claim(claim) => {
@@ -406,7 +449,7 @@ impl PinPanel {
                     User::Device => (None, false),
                 };
                 let style = Style {
-                    is_selected,
+                    is_selected: is_selected || is_sought,
                     is_error: claim.is_conflict,
                     sense: match block {
                         Some(_) => Sense::click(),
@@ -426,7 +469,7 @@ impl PinPanel {
                     requests.push(Request::View(ViewCommand::ShowHardware { block }));
                 }
             }
-            Line::Unused(unused) => self.unused(ui, view, unused, requests),
+            Line::Unused(unused) => self.unused(ui, view, unused, is_sought, requests),
             Line::Free(free) => {
                 let functions = free.functions.join(", ");
                 let texts = [free.name.as_str(), "", &functions];
@@ -446,11 +489,12 @@ impl PinPanel {
         ui: &mut Ui,
         view: &View<'_>,
         unused: &Unused,
+        is_selected: bool,
         requests: &mut Vec<Request>,
     ) {
         const BUTTON: f32 = 28.0;
         let style = Style {
-            is_selected: false,
+            is_selected,
             is_error: false,
             sense: Sense::hover(),
         };
