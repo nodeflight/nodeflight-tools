@@ -54,7 +54,7 @@ fn a_project_draws_its_top_graph_with_computed_marks() {
     assert!(svg.contains(">lp_gain</text>"));
     assert!(svg.contains(">Low-pass: lp = int(lp_gain * (gen - lp))."));
     assert!(
-        svg.contains("points=\"1200,90 1200,150 680,150 680,86 "),
+        svg.contains("points=\"1200,87 1200,150 680,150 680,93 "),
         "{svg}"
     );
     assert!(!svg.contains("stroke-dasharray"));

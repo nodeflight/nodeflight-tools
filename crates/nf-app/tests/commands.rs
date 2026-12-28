@@ -93,7 +93,7 @@ fn blocks_change_at_their_place() {
     assert_lines(
         &mut w,
         &format!(r#"{{"op": "move_block", {g}, "name": "lp_err", "at": [1, -2]}}"#),
-        &[system, "-    at 720 60", "+    at 1 -2"],
+        &[system, "-    at 720 67", "+    at 1 -2"],
     );
     assert_lines(
         &mut w,
@@ -294,7 +294,7 @@ fn wires_and_arguments_change_at_their_place() {
     }
     let new = text(&w, system);
     assert!(
-        new.contains("block filt module=print_f {\n    at 1240 70\n    input"),
+        new.contains("block filt module=print_f {\n    at 1240 67\n    input"),
         "{new}"
     );
 }
@@ -791,31 +791,31 @@ param lp_gain type=float quantity="1/time" default=10.0 min=0.0 max=500.0 {
     doc "Gain of the low-pass in 1/s; cut-off lp_gain / (2 pi) Hz, stable below 2000."
 }
 inport gen {
-    at 600 60
+    at 600 67
 }
 outport lp from="lp.out" {
-    at 1280 60
+    at 1280 67
 }
 
 block lp module=int_f {
-    at 1040 70
+    at 1040 67
     arg schedule=fast
     input in from="lp_rate.out"
 }
 // The feedback of the low-pass, routed by hand below the forward path
 block lp_err module=sub_f {
-    at 720 60
+    at 720 67
     arg schedule=fast
     input pos from="gen"
     input neg from="lp.out" {
-        via 1200 90
+        via 1200 87
         via 1200 150
         via 680 150
-        via 680 100
+        via 680 93
     }
 }
 block lp_rate module=mul_f {
-    at 880 70
+    at 880 67
     arg schedule=fast
     input a from="lp_err.out"
     input b param=lp_gain
@@ -839,7 +839,7 @@ fn a_subsystem_has_the_interface_of_its_blocks() {
     );
     let top = text(&w, "system.nfgraph");
     let instance = "block lowpass graph=\"pass\" {
-    at 720 60
+    at 720 67
     arg fast=fast
     param lp_gain from=lp_gain
     input gen from=\"gen.out\"

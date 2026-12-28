@@ -123,7 +123,7 @@ $ graph
     }
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352",
+    "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",
     "lib/nf-wave/sine_gen.nfgraph": "098c3e12fab5",
     "system.nfgraph": "5fdcab4602e6"
   }
@@ -168,7 +168,7 @@ $ graph wave/lowpass1
         "neg": {
           "from": "int.out",
           "side": "bottom",
-          "via": [[580, 70], [580, 130], [160, 130]]
+          "via": [[580, 70], [580, 130], [120, 130]]
         },
         "pos": {"from": "in"}
       }
@@ -215,7 +215,7 @@ $ graph wave/lowpass1
     }
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352"
+    "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834"
   }
 }
 $ block system.nfgraph lp
@@ -264,7 +264,7 @@ $ block system.nfgraph lp
     {"rate": {"fast": 1000, "slow": 100}, "place": {}, "quantity": {"lp.in": "1"}}
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352",
+    "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",
     "system.nfgraph": "5fdcab4602e6"
   }
 }
@@ -316,7 +316,7 @@ $ params
     }
   ],
   "revision": {
-    "lib/nf-wave/lowpass1.nfgraph": "3eee28c20352",
+    "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",
     "lib/nf-wave/sine_gen.nfgraph": "098c3e12fab5",
     "system.nfgraph": "5fdcab4602e6",
     "variables.nfvars": "70aff2be1ed1"

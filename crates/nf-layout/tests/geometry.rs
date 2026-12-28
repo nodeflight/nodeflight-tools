@@ -255,7 +255,7 @@ fn the_examples_do_not_overlap() {
 /// port to port, leave the ports outwards, and cross no node.
 #[test]
 fn hand_made_wires_meet_the_ports_and_avoid_the_blocks() {
-    let world = World::new();
+    let world = World::with_symbols();
     let mut names = Vec::new();
     for (path, graph) in &world.graphs {
         let shapes = world.shapes(graph);

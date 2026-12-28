@@ -96,7 +96,7 @@ Without a readable project file, the answer has only `file` and `revision`.
  "outport": [{"name": "out", "from": "int.out", "at": [620, 60]}],
  "block": [
    {"name": "err", "module": "sub_f", "at": [100, 50], "arg": {"schedule": "loop"},
-    "input": {"neg": {"from": "int.out", "side": "bottom", "via": [[580, 70], [580, 130], [160, 130]]}, "pos": {"from": "in"}}},
+    "input": {"neg": {"from": "int.out", "side": "bottom", "via": [[580, 70], [580, 130], [120, 130]]}, "pos": {"from": "in"}}},
    {"name": "int", "module": "int_f", "at": [420, 50], "arg": {"schedule": "loop"}, "input": {"in": {"from": "rate.out"}}},
    {"name": "rate", "module": "mul_f", "at": [260, 50], "arg": {"schedule": "loop"},
     "input": {"a": {"from": "err.out"}, "b": {"param": "gain"}}}],
@@ -147,7 +147,7 @@ Without `place`, a block of the project cannot be resolved: `delay` and
 
 ```json
 {"in": "system.nfgraph",
- "block": {"name": "lp", "module": "int_f", "at": [1040, 70], "arg": {"schedule": "fast"}, "input": {"in": {"from": "lp_rate.out"}}},
+ "block": {"name": "lp", "module": "int_f", "at": [1040, 67], "arg": {"schedule": "fast"}, "input": {"in": {"from": "lp_rate.out"}}},
  "interface": {"name": "int_f", "doc": "Integrates a float link over time.",
    "arg": [{"name": "schedule", "kind": "scheduler", "dir": "in", "doc": "Schedule that runs the integration."},
            {"name": "in", "kind": "link", "type": "float", "quantity": "x", "doc": "Value to integrate."}],

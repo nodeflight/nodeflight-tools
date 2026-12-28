@@ -9,26 +9,26 @@ block clock module=sch_sim {
     arg schedule=loop frequency=1000
 }
 block ctrl graph="pi" {
-    at 400 70
+    at 400 67
     arg loop=loop
     input e from="err.out"
 }
 block err module=sub_f {
-    at 220 60
+    at 220 67
     arg schedule=loop
     input pos from="setpoint.out"
     input neg from="sensor.out" {
         via 200 200
-        via 200 100
+        via 200 93
     }
 }
 block plant graph="wave/lowpass1" {
-    at 560 70
+    at 560 67
     arg loop=loop
     input in from="ctrl.u"
 }
 block probe module=sim_out {
-    at 760 70
+    at 760 67
     arg schedule=loop name=plant
     input value from="plant.out"
 }
@@ -37,7 +37,7 @@ block sensor graph="wave/lowpass1" {
     at 560 180 orient=left
     arg loop=loop
     input in from="plant.out" {
-        via 720 90
+        via 720 87
         via 720 200
     }
 }

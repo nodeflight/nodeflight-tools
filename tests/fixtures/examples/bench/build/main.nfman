@@ -52,5 +52,5 @@ source "catalog/modules/timebase.nfmod" sha256="7e6621e54ece6a4813e627e176f9e81d
 source "catalog/modules/trigonometry.nfmod" sha256="bd6f11cb1b479e7a6f54c121300937f369d79bab0ee4f6e70c654c39121860c1"
 source "catalog/modules/usb_msc.nfmod" sha256="d897628e25052c10b220f4c8032ecd8b4eb4c150dbc1c0ad8a8844d7abcc407d"
 source "catalog/units.nfunits" sha256="f83e72c17699a8004cf053d5c9757e63df309410a0551adadb4a92916d7580f7"
-source "system.nfgraph" sha256="8b4e651877dbc3a0d3b0c95ee91ccf3a0a25a63952b7b863d966086cb0a565cd"
+source "system.nfgraph" sha256="c3b1061e0d8ba22e9b0a78697a3381aa67bea809f3c266ef9c7866b63d7ab8b9"
 source "variables.nfvars" sha256="e0c653e95a12b9b2d64b5f8c238225653cd1deeeb96718f018ab3bc59b2074fa"

@@ -591,8 +591,6 @@ fn lowpass1_is_built_with_the_pointer() {
     editor.save();
     // An argument is not set with the pointer.
     let library = place.read("lib/nf-wave/lowpass1.nfgraph");
-    // The port of the symbol is not where the bends of the library end.
-    let library = library.replace("via 160 130", "via 120 130");
     let is_drawn = |line: &&str| !line.contains("//") && !line.contains("param=");
     let blocks = |text: &str| -> Vec<String> {
         let lines = text.lines().skip_while(|line| !line.starts_with("block"));

@@ -93,7 +93,7 @@ fn layout_alone_is_no_difference() {
     assert_diff(&[SYSTEM, &new], 0, &["layout: only layout changed"]);
     let listed = [
         "layout block gen at: 520 60 -> 520 70",
-        "layout lp_err.neg via: 1200 90, 1200 150, 680 150, 680 100 -> 1200 90, 1200 150, 670 150, 680 100",
+        "layout lp_err.neg via: 1200 87, 1200 150, 680 150, 680 93 -> 1200 87, 1200 150, 670 150, 680 93",
     ];
     assert_diff(&[SYSTEM, &new, "--layout"], 0, &listed);
 

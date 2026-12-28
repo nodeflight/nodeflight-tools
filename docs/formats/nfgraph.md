@@ -371,7 +371,7 @@ block err module=sub_f {
     input neg from="int.out" side=bottom {
         via 580 70
         via 580 130
-        via 160 130
+        via 120 130
     }
 }
 block int module=int_f {

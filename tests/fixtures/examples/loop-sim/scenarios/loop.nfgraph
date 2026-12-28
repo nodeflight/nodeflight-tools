@@ -7,22 +7,22 @@ inport setpoint quantity="1" {
     at 0 60
 }
 outport y from="plant.out" {
-    at 700 70
+    at 700 67
 }
 
 block ctrl graph="pi" {
-    at 280 70
+    at 280 57
     arg loop=loop
     input e from="err.out"
 }
 block err module=sub_f {
-    at 120 60
+    at 120 57
     arg schedule=loop
     input pos from="setpoint"
     input neg from="plant.out"
 }
 block plant graph="wave/lowpass1" {
-    at 460 70
+    at 460 57
     arg loop=loop
     input in from="ctrl.u"
 }

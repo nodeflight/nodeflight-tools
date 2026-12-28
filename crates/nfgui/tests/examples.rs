@@ -315,8 +315,6 @@ fn view(editor: &mut Editor, size: Vec2) {
 fn the_top_graph_of_bench_is_built() {
     let mut files = project("bench");
     let example = String::from_utf8(files[TOP].clone()).expect("graph is a text");
-    // The port of the symbol is not where the bends of the example end.
-    let example = example.replace("via 680 100", "via 680 86");
     files.insert(TOP.to_owned(), EMPTY.as_bytes().to_vec());
     let place = Place::with(&files);
     let mut editor = place.start(Some(&place.path("bench.nfproj")));
@@ -353,7 +351,7 @@ fn the_top_graph_of_bench_is_built() {
     let start = editor.center(&note.text);
     drag_freely(&mut editor, start, start + offset);
     // The feedback runs around the blocks at the smallest distance by itself.
-    bend(&mut editor, &map, (950, 126), (950, 150));
+    bend(&mut editor, &map, (950, 123), (950, 150));
     bend(&mut editor, &map, (1116, 125), (1200, 125));
     bend(&mut editor, &map, (704, 130), (680, 130));
     check(&mut editor, &place, TOP, &example);
@@ -363,9 +361,7 @@ fn the_top_graph_of_bench_is_built() {
 fn lowpass1_is_built() {
     const PATH: &str = "mine.nfgraph";
     let place = Place::new();
-    // The port of the symbol is not where the bends of the example end.
     let example = place.read("lib/nf-wave/lowpass1.nfgraph");
-    let example = example.replace("via 160 130", "via 120 130");
     let list = format!("graph mine \"{PATH}\"\nlibrary wave path");
     place.edit(support::PROJECT, "library wave path", &list);
     std::fs::write(place.path(PATH), EMPTY).expect("directory is writable");
