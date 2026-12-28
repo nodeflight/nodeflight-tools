@@ -17,8 +17,11 @@
 //! Documentation of the name at a position.
 
 use nf_core::Span;
-use nf_core::catalog::{Direction, LinkType, Quantity, RateSource, Units, ValueType};
-use nf_core::format::Format;
+use nf_core::catalog::{
+    Argument, ArgumentKind, Direction, DisplayUnit, LinkType, Measure, Module, Quantity,
+    RateSource, Units, ValueType,
+};
+use nf_core::format::{FileKind, Format};
 use nf_core::model::{Orientation, Side};
 use nf_core::netlist::Keyword;
 use nf_kdl::Node;
@@ -56,6 +59,10 @@ pub fn hover(snapshot: &Snapshot, path: &str, offset: usize) -> Option<Hover> {
     if let Some((word, text)) = input(snapshot, path, offset) {
         span.get_or_insert(word);
         texts.push(text);
+    }
+    if let Some((word, constant)) = constant(snapshot, path, offset) {
+        span.get_or_insert(word);
+        texts.extend(constant);
     }
     let Some(span) = span else {
         return side(&*snapshot.document(path).ok()?, offset);
@@ -127,6 +134,61 @@ fn input(snapshot: &Snapshot, path: &str, offset: usize) -> Option<(Span, String
     let name = format!("{block}.{input}");
     let text = section("input", &name, &facts.join(", "), "");
     Some((word, text + &lists))
+}
+
+/// Describes the constant whose value is at `offset`, or whose name is there in a graph,
+/// when its module chooses a unit: the argument, unless its name describes it already,
+/// and the value in the unit.
+fn constant(snapshot: &Snapshot, path: &str, offset: usize) -> Option<(Span, Vec<String>)> {
+    let document = snapshot.document(path).ok()?;
+    let contains = |span: Span| span.start <= offset && offset <= span.end;
+    let catalog = snapshot.catalog_of(path)?;
+    let known = catalog.known()?;
+    let text = |module: &Module, argument: &Argument, block: &str, value: &str| {
+        let ArgumentKind::Const(constant) = &argument.kind else {
+            return None;
+        };
+        let unit = constant.measure()?.unit()?;
+        let name = format!("{block}.{}", argument.name);
+        let value = section("value", &name, &describe::value(Some(unit), value), "");
+        Some((describe::argument(module, argument, known), value))
+    };
+    if document.kind() == Some(FileKind::Netlist) {
+        let mut statements = document.netlist().statements();
+        return statements.find_map(|statement| {
+            let [instance, module, words @ ..] = &statement.arguments[..] else {
+                return None;
+            };
+            if statement.keyword() != Ok(Keyword::Mod) {
+                return None;
+            }
+            let module = known.modules()?.get(&module.value)?;
+            let mut pairs = module.arguments.iter().zip(words);
+            let (argument, word) = pairs.find(|(_, word)| contains(word.span))?;
+            // The word describes its argument already.
+            let (_, value) = text(module, argument, &instance.value, &word.value)?;
+            Some((word.span, vec![value]))
+        });
+    }
+    if document.format() != Some(Format::Graph) {
+        return None;
+    }
+    let (block, node) = nodes_at(&document, offset)?;
+    if block.name().value.as_str() != "block" || node.name().value.as_str() != "arg" {
+        return None;
+    }
+    let module = known.modules()?.get(&text_of(block, "module")?)?;
+    node.props().find_map(|(key, value)| {
+        let is_at_key = key.span.is_some_and(contains);
+        let word = if is_at_key { key.span } else { value.span };
+        let word = word.filter(|span| contains(*span))?;
+        let mut arguments = module.arguments.iter();
+        let argument = arguments.find(|own| own.name == key.value.as_str())?;
+        let name = first_text(block)?;
+        let (argument, value) = text(module, argument, &name, &value.value.to_string())?;
+        let argument = (!is_at_key).then_some(argument);
+        Some((word, argument.into_iter().chain([value]).collect()))
+    })
 }
 
 /// Describes the property `side` at `offset`: the side of the port in the
@@ -241,8 +303,8 @@ enum FileOf {
 
 impl FileOf {
     fn of(path: &str) -> Self {
-        match nf_core::format::FileKind::of_path(path) {
-            Some(nf_core::format::FileKind::Netlist) => Self::Netlist,
+        match FileKind::of_path(path) {
+            Some(FileKind::Netlist) => Self::Netlist,
             _ => Self::Project,
         }
     }
@@ -332,9 +394,12 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
     match local.kind {
         LocalKind::Param => {
             facts.extend(text_of(node, "type"));
+            let unit = unit_of(node);
             facts.extend(property_quantity(node, units));
             for key in ["default", "min", "max"] {
-                facts.extend(node.prop(key).map(|value| format!("{key} {}", value.value)));
+                let value = node.prop(key);
+                let value = value.map(|own| describe::value(unit, &own.value.to_string()));
+                facts.extend(value.map(|value| format!("{key} {value}")));
             }
             if is_top && let Some(project) = project {
                 let mut value = None;
@@ -347,6 +412,7 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
                     let own = own.filter_map(|node| node.args().nth(1)).next_back();
                     value = own.map(|own| own.value.to_string()).or(value);
                 }
+                let value = value.map(|value| describe::value(unit, &value));
                 facts.extend(value.map(|value| format!("value {value}")));
             }
             let values = uses.values(|of| {
@@ -354,6 +420,7 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
                 // A param of an instance has a name of its own in each.
                 let is_own = of.owns(param, &local.name);
                 let bound = (!is_own).then(|| format!(" of `{param}`"));
+                let value = describe::value(unit, value);
                 Some(format!("value {value}{}", bound.unwrap_or_default()))
             });
             add_values("Value", values, &mut facts, &mut lists);
@@ -427,10 +494,20 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
     Some(text)
 }
 
-/// Returns the quantity that a node declares.
+/// Returns the quantity that a node declares, with its unit.
 fn property_quantity(node: &Node, units: Option<&Units>) -> Option<String> {
     let quantity = Quantity::parse(&text_of(node, "quantity")?)?;
-    Some(describe::quantity(&quantity, units))
+    let measure = Measure::new(quantity, unit_of(node))?;
+    Some(describe::measure(&measure, units))
+}
+
+/// Returns the unit that the declaration of a param chooses; `None` for one that it
+/// cannot have.
+pub fn unit_of(node: &Node) -> Option<DisplayUnit> {
+    let unit = DisplayUnit::parse(&text_of(node, "unit")?)?;
+    let quantity = Quantity::parse(&text_of(node, "quantity")?)?;
+    let is_float = text_of(node, "type").as_deref() == Some(ValueType::Float.as_str());
+    (is_float && DisplayUnit::fits(&quantity)).then_some(unit)
 }
 
 fn rate_text(rate: Option<&str>) -> String {

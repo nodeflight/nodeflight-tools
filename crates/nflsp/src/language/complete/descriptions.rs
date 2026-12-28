@@ -16,7 +16,7 @@
 
 //! Nodes and properties of the description files of the firmware.
 
-use nf_core::catalog::{LinkType, ResourceKind, ValueType};
+use nf_core::catalog::{DisplayUnit, LinkType, Quantity, ResourceKind, ValueType};
 use nf_core::format::Format;
 
 use super::place::OpenNode;
@@ -102,6 +102,10 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         .any(|key| node.property(key).is_some());
     let can_have_size =
         !is_limited && matches!(link_type, None | Some(LinkType::Value(ValueType::Float)));
+    // An incomplete node without a quantity can get the one that has units.
+    let quantity = node.property("quantity").map(Quantity::parse);
+    let can_have_unit = matches!(link_type, None | Some(LinkType::Value(ValueType::Float)))
+        && quantity.is_none_or(|own| own.is_some_and(|own| DisplayUnit::fits(&own)));
     let mut properties: Vec<Property> = match (format, parents, name) {
         (Format::Modules, ["module"], "arg") => match node.property("kind") {
             Some("peripheral") => vec![
@@ -188,6 +192,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
     if format == Format::Modules {
         properties.retain(|(key, _)| match *key {
             "size" => can_have_size,
+            "unit" => can_have_unit,
             "min" | "max" | "downsample" => !is_vector,
             _ => true,
         });
@@ -196,4 +201,9 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
 }
 
 const KINDS: &[&str] = &["peripheral", "scheduler", "link", "const", "string"];
-const NUMBER: [Property; 3] = [("quantity", &[]), ("min", &[]), ("max", &[])];
+const NUMBER: [Property; 4] = [
+    ("quantity", &[]),
+    ("unit", &["Hz", "rpm"]),
+    ("min", &[]),
+    ("max", &[]),
+];

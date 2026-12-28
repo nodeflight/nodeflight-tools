@@ -16,7 +16,7 @@
 
 //! Suggestions in netlists.
 
-use nf_core::catalog::{ArgumentKind, Constant, Omission, ValueType};
+use nf_core::catalog::{ArgumentKind, Constant, DisplayUnit, Measure, Omission, ValueType};
 use nf_core::netlist::{Content, Keyword};
 
 use super::{Completion, CompletionKind, Form, Suggestions};
@@ -216,13 +216,23 @@ fn argument(
                 Constant::Int { omission, .. } => default(omission),
             };
             if let Some(default) = default {
-                found.add(Form::Plain, CompletionKind::Word, &default, "default");
+                let unit = constant.measure().and_then(Measure::unit);
+                let detail = default_detail(unit, &default);
+                found.add(Form::Plain, CompletionKind::Word, &default, &detail);
             }
         }
         ArgumentKind::Text { .. } => {}
     }
     if argument.kind.is_optional() {
         found.add(Form::Plain, CompletionKind::Word, "-", "not used");
+    }
+}
+
+/// Returns the words beside a suggested default: its value in the chosen unit.
+pub fn default_detail(unit: Option<DisplayUnit>, value: &str) -> String {
+    match describe::converted(unit, value) {
+        Some(value) => format!("default, {value}"),
+        None => "default".to_owned(),
     }
 }
 

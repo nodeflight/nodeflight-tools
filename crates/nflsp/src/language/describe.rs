@@ -17,9 +17,10 @@
 //! Documentation of the items of a catalog, as Markdown.
 
 use nf_core::catalog::{
-    Argument, ArgumentKind, Bounds, Catalog, Constant, Factor, Module, Number, Omission, Output,
-    PeripheralType, Quantity, SchedulePort, Signal, Units,
+    Argument, ArgumentKind, Bounds, Catalog, Constant, DisplayUnit, Factor, Measure, Module,
+    Number, Omission, Output, PeripheralType, Quantity, SchedulePort, Signal, Units,
 };
+use nf_core::model::Literal;
 
 /// Returns the unit of a quantity, such as `rad/s²`; `None` for one without
 /// unit, with a variable or with a name that is not known.
@@ -73,41 +74,72 @@ pub fn quantity(quantity: &Quantity, units: Option<&Units>) -> String {
     }
 }
 
-fn range<T: Number>(bounds: &Bounds<T>) -> Option<String> {
-    (bounds.min.is_some() || bounds.max.is_some()).then(|| format!("range {bounds}"))
+/// Returns a quantity as [`quantity`] does, with the unit that its item chooses.
+pub fn measure(measure: &Measure, units: Option<&Units>) -> String {
+    match measure.unit() {
+        Some(unit) => format!("{} [{unit}]", measure.quantity()),
+        None => quantity(measure.quantity(), units),
+    }
 }
 
-fn numeric<T: Number>(
-    kind: &str,
-    of: &Quantity,
-    bounds: &Bounds<T>,
-    units: Option<&Units>,
-) -> Vec<String> {
-    let mut parts = vec![format!("{kind} {}", quantity(of, units))];
-    parts.extend(range(bounds));
+/// Returns a number of a file in the unit that its item chooses; `None` without one and
+/// for another value.
+pub fn converted(unit: Option<DisplayUnit>, value: &str) -> Option<String> {
+    let unit = unit?;
+    let value = Literal::parse(value)?.to_f32()?;
+    Some(format!("{} {unit}", unit.text(value)))
+}
+
+/// Returns a value of a file. With a chosen unit, the number of the file stands behind
+/// the converted one.
+pub fn value(unit: Option<DisplayUnit>, value: &str) -> String {
+    match converted(unit, value) {
+        Some(converted) => format!("{converted} ({value} rad/s)"),
+        None => value.to_owned(),
+    }
+}
+
+fn has_limit<T: Number>(bounds: &Bounds<T>) -> bool {
+    bounds.min.is_some() || bounds.max.is_some()
+}
+
+fn float(of: &Measure, bounds: &Bounds<f32>, units: Option<&Units>) -> Vec<String> {
+    let mut parts = vec![format!("float {}", measure(of, units))];
+    if has_limit(bounds) {
+        parts.push(match of.unit() {
+            Some(unit) => format!("range {} {unit} ({bounds} rad/s)", of.range(bounds)),
+            None => format!("range {bounds}"),
+        });
+    }
+    parts
+}
+
+fn int(of: &Quantity, bounds: &Bounds<i32>, units: Option<&Units>) -> Vec<String> {
+    let mut parts = vec![format!("int {}", quantity(of, units))];
+    parts.extend(has_limit(bounds).then(|| format!("range {bounds}")));
     parts
 }
 
 fn signal(signal: &Signal, units: Option<&Units>) -> Vec<String> {
     match signal {
-        Signal::Float(n) => numeric("float", n.quantity.quantity(), &n.range, units),
-        Signal::Floats { quantity: own, .. } => {
+        Signal::Float(n) => float(&n.quantity, &n.range, units),
+        Signal::Floats { quantity, .. } => {
             vec![format!(
                 "{} {}",
                 signal.link_type(),
-                quantity(own.quantity(), units)
+                measure(quantity, units)
             )]
         }
-        Signal::Int(n) => numeric("int", &n.quantity, &n.range, units),
+        Signal::Int(n) => int(&n.quantity, &n.range, units),
         Signal::Bool => vec!["bool".to_owned()],
         Signal::Arming => vec!["arming".to_owned()],
     }
 }
 
-fn omission<T: ToString>(omission: &Omission<T>) -> Option<String> {
+fn omission<T: ToString>(omission: &Omission<T>, unit: Option<DisplayUnit>) -> Option<String> {
     match omission {
         Omission::Invalid => None,
-        Omission::Default(value) => Some(format!("default {}", value.to_string())),
+        Omission::Default(own) => Some(format!("default {}", value(unit, &own.to_string()))),
         Omission::Dash => Some("optional".to_owned()),
     }
 }
@@ -140,14 +172,14 @@ pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
                     numeric: n,
                     omission: o,
                 } => (
-                    numeric("float", n.quantity.quantity(), &n.range, units),
-                    omission(o),
+                    float(&n.quantity, &n.range, units),
+                    omission(o, n.quantity.unit()),
                 ),
                 Constant::Int {
                     numeric: n,
                     omission: o,
-                } => (numeric("int", &n.quantity, &n.range, units), omission(o)),
-                Constant::Bool { omission: o } => (vec!["bool".to_owned()], omission(o)),
+                } => (int(&n.quantity, &n.range, units), omission(o, None)),
+                Constant::Bool { omission: o } => (vec!["bool".to_owned()], omission(o, None)),
             };
             ("const", parts, last)
         }

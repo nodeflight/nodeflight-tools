@@ -68,15 +68,23 @@ fn a_size_is_suggested_where_it_is_valid() {
     for (node, expected) in [
         (
             "arg a kind=link type=float |",
-            &["quantity", "min", "max", "downsample", "size", "optional"][..],
+            &[
+                "quantity",
+                "unit",
+                "min",
+                "max",
+                "downsample",
+                "size",
+                "optional",
+            ][..],
         ),
         (
             "arg a kind=link type=float size=4 |",
-            &["quantity", "optional"],
+            &["quantity", "unit", "optional"],
         ),
         (
             "arg a kind=link type=float min=0 |",
-            &["quantity", "max", "downsample", "optional"],
+            &["quantity", "unit", "max", "downsample", "optional"],
         ),
         (
             "arg a kind=link type=int |",
@@ -84,10 +92,13 @@ fn a_size_is_suggested_where_it_is_valid() {
         ),
         (
             "arg a kind=const type=float |",
-            &["quantity", "min", "max", "default", "optional"],
+            &["quantity", "unit", "min", "max", "default", "optional"],
         ),
-        ("output o type=float |", &["quantity", "min", "max", "size"]),
-        ("output o type=float size=4 |", &["quantity"]),
+        (
+            "output o type=float |",
+            &["quantity", "unit", "min", "max", "size"],
+        ),
+        ("output o type=float size=4 |", &["quantity", "unit"]),
         ("output o type=bool |", &[]),
         ("arg a kind=link type=float size=|", &[]),
     ] {

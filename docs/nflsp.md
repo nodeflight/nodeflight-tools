@@ -83,6 +83,22 @@ Execution order per instance:
 The hover of an `input` shows its computed quantity. The hover of a module starts with its
 `warning`, and so does its description in a completion.
 
+An argument, an output or a param with a chosen
+[unit](formats/descriptions.md#units-of-angular-velocities) shows its range, its default and
+its values in this unit. The number of the file follows in rad/s. A hover on a constant with a
+unit, in a graph or in a `mod` line of a netlist, has the value too:
+
+```text
+const float angle/time [rpm], range 0 to 10000 rpm (0 to 1047.1975 rad/s), default 100 rpm (10.471975 rad/s)
+
+**value** `osc.top`
+
+6000 rpm (628.31854 rad/s)
+```
+
+Completion inserts the number in rad/s, and has the converted one beside it, such as
+`default, 100 rpm`. A `var` line of a netlist has no unit, since it names no quantity.
+
 A [label](formats/nfgraph.md#labels) and its tags have uses in their graph only. In
 `"armed.front"`, the first part leads to the label and the second one to the tag. The
 hover of both shows the source of the label, its type with the size of a vector, its

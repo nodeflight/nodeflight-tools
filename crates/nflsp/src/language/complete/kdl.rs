@@ -19,19 +19,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use nf_core::catalog::{ArgumentKind, Class, Constant, Module, PeripheralFilter};
+use nf_core::catalog::{
+    ArgumentKind, Class, Constant, DisplayUnit, Measure, Module, PeripheralFilter,
+};
 use nf_core::compile::scenario::SignalType;
 use nf_core::format::{FileKind, Format};
 use nf_core::model::HierarchicalName;
 use nf_core::vocabulary::{self, ValueEntry};
 use nf_kdl::{Node, TokenKind};
 
-use super::netlist::default;
+use super::netlist::{default, default_detail};
 use super::place::{OpenNode, Place, Slot};
 use super::{Completion, CompletionKind, Form, Suggestions, descriptions};
 use crate::language::catalog::{CatalogSet, CatalogSource};
 use crate::language::describe;
 use crate::language::document::Document;
+use crate::language::hover::unit_of;
 use crate::language::label::Labels;
 use crate::language::path;
 use crate::language::project::{ProjectView, Scope, first_text, text_of};
@@ -540,18 +543,20 @@ impl Context<'_> {
         self.params(top, None, &BTreeSet::new(), &mut 0, &mut params);
         match index {
             0 => {
-                for (name, default) in params {
+                for param in params {
+                    let default = describe::value(param.unit, &param.default);
                     let detail = format!("default {default}");
                     // The canonical form quotes the name of a param of an
                     // instance only.
-                    found.add(Form::Bare, CompletionKind::Name, &name, &detail);
+                    found.add(Form::Bare, CompletionKind::Name, &param.name, &detail);
                 }
             }
             1 => {
                 let name = self.place.node().arguments.first();
-                let param = params.iter().find(|(param, _)| Some(param) == name);
-                if let Some((_, default)) = param {
-                    found.add(Form::Plain, CompletionKind::Word, default, "default");
+                let param = params.iter().find(|param| Some(&param.name) == name);
+                if let Some(param) = param {
+                    let detail = default_detail(param.unit, &param.default);
+                    found.add(Form::Plain, CompletionKind::Word, &param.default, &detail);
                 }
             }
             _ => {}
@@ -566,7 +571,7 @@ impl Context<'_> {
         instance: Option<&HierarchicalName>,
         bound: &BTreeSet<String>,
         count: &mut usize,
-        params: &mut Vec<(String, String)>,
+        params: &mut Vec<OpenParam>,
     ) {
         // Graphs with an error can contain each other.
         const MAX_INSTANCES: usize = 10_000;
@@ -583,7 +588,11 @@ impl Context<'_> {
             match (node.name().value.as_str(), first_text(node)) {
                 ("param", Some(param)) if !bound.contains(&param) => {
                     if let (Some(name), Some(default)) = (name(&param), node.prop("default")) {
-                        params.push((name.to_string(), default.value.to_string()));
+                        params.push(OpenParam {
+                            name: name.to_string(),
+                            default: default.value.to_string(),
+                            unit: unit_of(node),
+                        });
                     }
                 }
                 ("block", Some(block)) => drop(blocks.insert(block, node)),
@@ -643,8 +652,14 @@ impl Context<'_> {
         if self.is_description() {
             let properties = descriptions::properties(self.format, &parents, node);
             let property = properties.iter().find(|(name, _)| *name == key);
+            // The canonical form quotes the unit alone.
+            let form = if key == "unit" {
+                Form::Quoted
+            } else {
+                Form::Plain
+            };
             for word in property.into_iter().flat_map(|(_, words)| *words) {
-                found.add(Form::Plain, CompletionKind::Word, word, key);
+                found.add(form, CompletionKind::Word, word, key);
             }
             match (self.format, name, key) {
                 (Format::Modules, _, "quantity") => self.quantities(found),
@@ -915,7 +930,9 @@ impl Context<'_> {
                     Constant::Int { omission, .. } => default(omission),
                 };
                 if let Some(value) = value {
-                    found.add(Form::Plain, CompletionKind::Word, &value, "default");
+                    let unit = constant.measure().and_then(Measure::unit);
+                    let detail = default_detail(unit, &value);
+                    found.add(Form::Plain, CompletionKind::Word, &value, &detail);
                 }
             }
             _ => {}
@@ -939,6 +956,13 @@ impl Context<'_> {
             }
         }
     }
+}
+
+/// Param of a project that a variables file can give a value.
+struct OpenParam {
+    name: String,
+    default: String,
+    unit: Option<DisplayUnit>,
 }
 
 /// Returns the names of the items of one kind of a graph file.

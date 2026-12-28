@@ -454,7 +454,7 @@ fn description_files_suggest_their_words() {
         ("output o type=arming |", &[]),
         (
             "arg a |",
-            &["kind", "type", "quantity", "min", "max", "optional"],
+            &["kind", "type", "quantity", "unit", "min", "max", "optional"],
         ),
         (
             "arg a kind=|",
