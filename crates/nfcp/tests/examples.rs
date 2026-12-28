@@ -22,7 +22,7 @@ mod common;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use common::examples::EXAMPLES;
+use common::examples::numbered;
 use common::{exchange, name, path, unhex};
 use nfcp::cap::{self, Argument, ArgumentType, GetModuleArgument, Module, PeripheralType};
 use nfcp::error::Failure;
@@ -32,8 +32,8 @@ use nfcp::file::{
 use nfcp::frame::{self, Decoder, Received};
 use nfcp::identity::{BuildId, Commit, Configuration, Digest, Identity, LoadEnd};
 use nfcp::mgmt::{
-    Information, LogMessage, Rejection, RejectionKind, Reset, ResetRefusal, SessionId,
-    SessionInformation, SessionReply,
+    BootLoader, BootLoaderRefusal, Information, LogMessage, Rejection, RejectionKind, Reset,
+    ResetRefusal, SessionId, SessionInformation, SessionReply,
 };
 use nfcp::operation::{Operation, ReplyError};
 use nfcp::packet::{Call, Class, Packet};
@@ -46,7 +46,9 @@ const BOOT: &[u8] =
 
 /// Returns the packet of the example `E<number>`.
 fn packet(number: usize) -> Vec<u8> {
-    unhex(EXAMPLES[number - 1].packet)
+    let example = numbered().find(|&(candidate, _)| candidate == number);
+    let (_, example) = example.expect("example exists");
+    unhex(example.packet)
 }
 
 /// Decodes the example `number` as the reply to `operation`.
@@ -130,19 +132,19 @@ fn serial_argument() -> Argument {
 fn frames_of_all_examples() {
     let mut decoder = Decoder::new();
     decoder.push(0x7e);
-    for (index, example) in EXAMPLES.iter().enumerate() {
+    for (number, example) in numbered() {
         let packet = unhex(example.packet);
         let expected = unhex(example.frame);
-        assert_eq!(frame::crc16(&packet), example.crc, "E{}", index + 1);
-        assert_eq!(frame::encode(&packet), expected, "E{}", index + 1);
+        assert_eq!(frame::crc16(&packet), example.crc, "E{number}");
+        assert_eq!(frame::encode(&packet), expected, "E{number}");
         let received: Vec<Received> = expected.iter().filter_map(|&b| decoder.push(b)).collect();
-        assert_eq!(received, [Received::Packet(packet)], "E{}", index + 1);
+        assert_eq!(received, [Received::Packet(packet)], "E{number}");
     }
 }
 
 #[test]
 fn headers_of_all_examples() {
-    for number in 1..=EXAMPLES.len() {
+    for (number, _) in numbered() {
         let bytes = packet(number);
         assert_eq!(Packet::decode(&bytes).unwrap().encode(), bytes, "E{number}");
     }
@@ -245,6 +247,7 @@ fn requests() {
             }
             .encode(18),
         ),
+        (56, BootLoader.encode(28)),
     ];
     for (number, encoded) in checks {
         assert_eq!(encoded, packet(number), "E{number}");
@@ -337,6 +340,14 @@ fn replies() {
     assert_eq!(reply(35, &checksum), Ok(covered));
     let volume = VolumeName::new("ext").unwrap();
     assert_eq!(reply(37, &Export { volume: &volume }), Ok(()));
+    assert_eq!(reply(57, &BootLoader), Ok(Ok(())));
+    let unsupported = BootLoaderRefusal::Unsupported;
+    assert_eq!(reply(58, &BootLoader), Ok(Err(unsupported)));
+    let rejection = Rejection {
+        kind: RejectionKind::Operation,
+        header: [0x02, 5, 28],
+    };
+    assert_eq!(information(59), Information::Rejection(rejection));
 }
 
 /// Setup of the device of the examples.

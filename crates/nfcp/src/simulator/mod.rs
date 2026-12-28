@@ -66,6 +66,8 @@ pub struct Setup {
     /// Repeats the last reply to a repeated request (section 5.7 of the
     /// specification). A device without it executes the request again.
     pub stored_reply: bool,
+    /// Has a way into the boot loader of the chip.
+    pub has_boot_loader: bool,
     /// Time from a restart until the device receives requests.
     pub boot_time: Duration,
     /// Time of the load of the configuration after a restart.
@@ -103,6 +105,7 @@ impl Default for Setup {
             version: 1,
             latency: Duration::from_millis(1),
             stored_reply: true,
+            has_boot_loader: true,
             boot_time: Duration::from_millis(300),
             load_time: Duration::from_millis(500),
             load: LoadStatus::Complete,
@@ -195,6 +198,23 @@ impl Simulator {
     /// is lost.
     pub fn restart(&self) {
         self.lock().restart();
+    }
+
+    /// Returns the time at which the device started its boot loader; `None`
+    /// while the firmware runs. [`restart`](Self::restart) starts the firmware
+    /// again.
+    pub fn boot_loader_since(&self) -> Option<Duration> {
+        self.lock().device.boot_loader_since()
+    }
+
+    /// Replaces the volume of the same name, as another content of the flash
+    /// does.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the volume does not exist.
+    pub fn replace_volume(&self, volume: Volume) {
+        self.lock().device.files.replace_volume(volume);
     }
 
     /// Returns the number of restarts.

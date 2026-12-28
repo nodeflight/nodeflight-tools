@@ -250,6 +250,11 @@ impl Files {
         self.volumes[volume].put(path, content);
     }
 
+    pub fn replace_volume(&mut self, volume: Volume) {
+        let place = self.volumes.iter_mut().find(|v| v.name == volume.name);
+        *place.expect("volume of the name exists") = volume;
+    }
+
     pub fn eject(&mut self, name: &str) {
         for volume in &mut self.volumes {
             if volume.name == name {

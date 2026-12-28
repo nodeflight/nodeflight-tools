@@ -19,7 +19,7 @@
 use std::{fmt, io};
 
 use crate::file::{DevicePath, PathError};
-use crate::mgmt::{RejectionKind, ResetRefusal};
+use crate::mgmt::{BootLoaderRefusal, RejectionKind, ResetRefusal};
 
 /// Status code of a response other than `OK` (section 6 of the
 /// specification).
@@ -166,6 +166,8 @@ pub enum Error {
     },
     /// The device refused to restart.
     Reset(ResetRefusal),
+    /// The device refused to start its boot loader.
+    BootLoader(BootLoaderRefusal),
     /// The device did not return from a restart in time.
     RestartTimeout,
     /// The configuration was still loading at the timeout.
@@ -230,6 +232,7 @@ impl fmt::Display for Error {
                 write!(f, "[device error]: {operation}: {failure}")
             }
             Self::Reset(refusal) => write!(f, "[reset error]: {refusal}"),
+            Self::BootLoader(refusal) => write!(f, "[boot loader error]: {refusal}"),
             Self::RestartTimeout => f.write_str("[timeout error]: Device not back after restart"),
             Self::LoadTimeout => f.write_str("[timeout error]: Configuration still loading"),
             // The text of the source has the code.

@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Restart of the device and reconnection.
+//! Restart of the device, also in its boot loader, and reconnection.
 
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use super::{Client, Session};
 use crate::clock::Clock;
 use crate::error::Error;
 use crate::frame::Decoder;
-use crate::mgmt::{Reset, ResetRefusal};
+use crate::mgmt::{BootLoader, Reset, ResetRefusal};
 use crate::state::LoadStatus;
 use crate::transport::Transport;
 
@@ -105,7 +105,34 @@ impl UptimeSample {
     }
 }
 
+/// What is known after the request to start the boot loader was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootLoaderStart {
+    /// The device restarts in the boot loader.
+    Confirmed,
+    /// No valid reply arrived. Only the boot loader itself shows whether the
+    /// request took effect.
+    Unconfirmed,
+}
+
 impl<T: Transport, C: Clock> Session<'_, T, C> {
+    /// Requests the restart in the boot loader of the chip, which ends the
+    /// session. Sends the request once, also without a reply: the reply can be
+    /// lost, not the restart.
+    ///
+    /// After an error, the device has not restarted.
+    pub fn start_boot_loader(&mut self) -> Result<BootLoaderStart, Error> {
+        self.keep_alive()?;
+        match self.client.request_times(&BootLoader, 1) {
+            Ok(Ok(())) => Ok(BootLoaderStart::Confirmed),
+            Ok(Err(refusal)) => Err(Error::BootLoader(refusal)),
+            Err(Error::NoReply { .. } | Error::Transport(_) | Error::Decode { .. }) => {
+                Ok(BootLoaderStart::Unconfirmed)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Restarts the device, opens the transport and a new session, and waits
     /// until the configuration is loaded. Returns the end of the load.
     ///

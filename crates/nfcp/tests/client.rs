@@ -26,11 +26,12 @@ use nfcp::cap::{
     Argument, ArgumentType, LinkType, Module, Output, Peripheral, PeripheralType, Resource,
     ResourceOption,
 };
+use nfcp::client::BootLoaderStart;
 use nfcp::client::Comparison;
 use nfcp::error::{Error, Failure, ReplaceOutcome};
 use nfcp::file::{Attributes, Directory, Entry, EntryName, Existing, Kind, VolumeName};
 use nfcp::identity::{BuildId, Commit, Configuration, LoadEnd};
-use nfcp::mgmt::{LogMessage, ResetRefusal};
+use nfcp::mgmt::{BootLoaderRefusal, LogMessage, ResetRefusal};
 use nfcp::param::{Value, ValueType};
 use nfcp::simulator::{Port, Setup, Simulator, Volume};
 use nfcp::state::{LoadStatus, Schedule, Spans, Timing};
@@ -528,6 +529,53 @@ fn restart_refused() {
     );
     assert_eq!(simulator.restarts(), 0);
     session.identity().unwrap();
+}
+
+#[test]
+fn boot_loader_starts() {
+    // The port of a USB device disappears before the host reads the reply.
+    for (port, start) in [
+        (Port::Uart, BootLoaderStart::Confirmed),
+        (Port::UsbCdc, BootLoaderStart::Unconfirmed),
+    ] {
+        let simulator = Simulator::new(Setup { port, ..setup() });
+        simulator.advance(SECOND);
+        let mut client = client(&simulator);
+        let mut session = client.open().unwrap();
+        assert_eq!(session.start_boot_loader().unwrap(), start);
+        assert!(simulator.boot_loader_since().is_some());
+        simulator.advance(20 * SECOND);
+        client.open().unwrap_err();
+        simulator.restart();
+        assert_eq!(simulator.boot_loader_since(), None);
+        simulator.advance(SECOND);
+        client.reconnect(SECOND).unwrap();
+    }
+}
+
+#[test]
+fn boot_loader_refused() {
+    for (has_boot_loader, prohibited, refusal) in [
+        (true, true, BootLoaderRefusal::Blocked),
+        (false, true, BootLoaderRefusal::Unsupported),
+        (false, false, BootLoaderRefusal::Unsupported),
+    ] {
+        let simulator = Simulator::new(Setup {
+            has_boot_loader,
+            ..setup()
+        });
+        simulator.advance(SECOND);
+        simulator.set_prohibit_write(prohibited);
+        let mut client = client(&simulator);
+        let mut session = client.open().unwrap();
+        let error = session.start_boot_loader().unwrap_err();
+        assert!(
+            matches!(error, Error::BootLoader(found) if found == refusal),
+            "{error}"
+        );
+        assert_eq!(simulator.boot_loader_since(), None);
+        session.identity().unwrap();
+    }
 }
 
 #[test]

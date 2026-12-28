@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Class `MGMT`: sessions, log messages, rejected packets and restart
-//! (section 7.1 of the specification).
+//! Class `MGMT`: sessions, log messages, rejected packets, restart and boot
+//! loader (section 7.1 of the specification).
 
 use std::fmt;
 
@@ -131,6 +131,61 @@ impl Operation for Reset {
             1 => Err(ResetRefusal::NoSession),
             2 => Err(ResetRefusal::Blocked),
             result => Err(ResetRefusal::Unknown(result)),
+        })
+    }
+}
+
+/// Restarts the device in the boot loader of its chip.
+///
+/// The request is sent once: a repeated one can get
+/// [`NoSession`](BootLoaderRefusal::NoSession) although the first took effect.
+/// [`Session::start_boot_loader`](crate::Session::start_boot_loader) does so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootLoader;
+
+/// Reason of a device not to start its boot loader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootLoaderRefusal {
+    NoSession,
+    /// The prohibit-write input of the device is true. The request works once
+    /// the input is false.
+    Blocked,
+    /// The device has no way into a boot loader.
+    Unsupported,
+    /// Result that the specification reserves.
+    Unknown(u8),
+}
+
+impl fmt::Display for BootLoaderRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSession => f.write_str("Missing session"),
+            Self::Blocked => f.write_str("Blocked by prohibit-write input"),
+            Self::Unsupported => f.write_str("Not supported by device"),
+            Self::Unknown(result) => write!(f, "Unknown result {result}"),
+        }
+    }
+}
+
+impl Operation for BootLoader {
+    /// `Ok` when the device restarts in the boot loader.
+    type Reply = Result<(), BootLoaderRefusal>;
+    const CLASS: Class = Class::MGMT;
+    const OP: u8 = 5;
+    const NAME: &'static str = "MGMT BOOTLOADER";
+
+    fn encode_payload(&self, _payload: &mut Vec<u8>) {}
+
+    fn decode_reply(&self, payload: &[u8]) -> Result<Self::Reply, ReplyError> {
+        let mut fields = Fields::new(payload);
+        let result = fields.u8()?;
+        fields.end()?;
+        Ok(match result {
+            0 => Ok(()),
+            1 => Err(BootLoaderRefusal::NoSession),
+            2 => Err(BootLoaderRefusal::Blocked),
+            3 => Err(BootLoaderRefusal::Unsupported),
+            result => Err(BootLoaderRefusal::Unknown(result)),
         })
     }
 }

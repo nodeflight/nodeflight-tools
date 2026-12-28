@@ -52,9 +52,21 @@ impl Status {
 
 #[derive(Debug)]
 enum Phase {
-    Off { until: Duration },
-    Loading { started: Duration, until: Duration },
-    Loaded { started: Duration, end: LoadStatus },
+    /// NFCP does not run until the next restart.
+    BootLoader {
+        since: Duration,
+    },
+    Off {
+        until: Duration,
+    },
+    Loading {
+        started: Duration,
+        until: Duration,
+    },
+    Loaded {
+        started: Duration,
+        end: LoadStatus,
+    },
 }
 
 #[derive(Debug)]
@@ -67,6 +79,13 @@ struct Session {
 struct Exchange {
     request: Vec<u8>,
     reply: Vec<u8>,
+}
+
+/// Restart that a request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    Firmware,
+    BootLoader,
 }
 
 /// Reaction to a packet.
@@ -98,7 +117,7 @@ pub struct Device {
     last: Option<Exchange>,
     parameters: Vec<Parameter>,
     changes: u32,
-    restart_requested: bool,
+    restart_requested: Option<Restart>,
 }
 
 impl Device {
@@ -116,13 +135,13 @@ impl Device {
             last: None,
             parameters: setup.parameters.clone(),
             changes: 0,
-            restart_requested: false,
+            restart_requested: None,
             setup,
         }
     }
 
     pub fn is_off(&self) -> bool {
-        matches!(self.phase, Phase::Off { .. })
+        matches!(self.phase, Phase::Off { .. } | Phase::BootLoader { .. })
     }
 
     pub fn has_session(&self) -> bool {
@@ -137,23 +156,40 @@ impl Device {
         self.restarts += 1;
         self.session = None;
         self.last = None;
-        self.restart_requested = false;
+        self.restart_requested = None;
         self.files.restart();
         self.phase = Phase::Off {
             until: now + self.setup.boot_time,
         };
     }
 
-    /// Returns whether the last request restarts the device after its reply.
-    pub fn take_restart_request(&mut self) -> bool {
-        std::mem::take(&mut self.restart_requested)
+    /// Leaves the firmware for the boot loader.
+    pub fn start_boot_loader(&mut self, now: Duration) {
+        self.session = None;
+        self.last = None;
+        self.files.restart();
+        self.phase = Phase::BootLoader { since: now };
+    }
+
+    /// Returns the time at which the boot loader started; `None` while the
+    /// firmware runs.
+    pub fn boot_loader_since(&self) -> Option<Duration> {
+        match self.phase {
+            Phase::BootLoader { since } => Some(since),
+            _ => None,
+        }
+    }
+
+    /// Returns the restart of the device after the reply to the last request.
+    pub fn take_restart_request(&mut self) -> Option<Restart> {
+        self.restart_requested.take()
     }
 
     /// Returns the time of the next event of the device.
     pub fn next_timer(&self) -> Option<Duration> {
         let phase = match self.phase {
             Phase::Off { until } | Phase::Loading { until, .. } => Some(until),
-            Phase::Loaded { .. } => None,
+            Phase::Loaded { .. } | Phase::BootLoader { .. } => None,
         };
         let session = self.session.as_ref().map(|session| session.expires);
         phase.into_iter().chain(session).min()
@@ -184,7 +220,7 @@ impl Device {
                 };
                 false
             }
-            Phase::Loaded { .. } => false,
+            Phase::Loaded { .. } | Phase::BootLoader { .. } => false,
         }
     }
 
@@ -201,7 +237,7 @@ impl Device {
         };
         let class = first >> 2;
         let ops = match class {
-            0 => 5,
+            0 => 6,
             1 => 4,
             2 => 11,
             4 => 5,
@@ -251,8 +287,10 @@ impl Device {
             };
             let id = u32::from_be_bytes([a, b, c, d]);
             abort = self.session_id(id, now, &mut reply);
-        } else if class == 0 {
+        } else if class == 0 && op == 4 {
             reply.push(self.reset());
+        } else if class == 0 {
+            reply.push(self.boot_loader());
         } else if class == 1 {
             let Some(payload) = self.capability(op, request) else {
                 return Answer::none();
@@ -327,7 +365,23 @@ impl Device {
             return 2;
         }
         self.end_session();
-        self.restart_requested = true;
+        self.restart_requested = Some(Restart::Firmware);
+        0
+    }
+
+    /// Checks in the order of the specification: session, support, blocking.
+    fn boot_loader(&mut self) -> u8 {
+        if self.session.is_none() {
+            return 1;
+        }
+        if !self.setup.has_boot_loader {
+            return 3;
+        }
+        if self.blocks_writes() {
+            return 2;
+        }
+        self.end_session();
+        self.restart_requested = Some(Restart::BootLoader);
         0
     }
 
@@ -359,7 +413,7 @@ impl Device {
 
     fn load_state(&self) -> u8 {
         match &self.phase {
-            Phase::Off { .. } | Phase::Loading { .. } => 0,
+            Phase::BootLoader { .. } | Phase::Off { .. } | Phase::Loading { .. } => 0,
             Phase::Loaded { end, .. } => match end {
                 LoadStatus::Loading => 0,
                 LoadStatus::Complete => 1,
@@ -442,6 +496,7 @@ impl Device {
             2 => {
                 let started = match self.phase {
                     Phase::Off { until } => until,
+                    Phase::BootLoader { since } => since,
                     Phase::Loading { started, .. } | Phase::Loaded { started, .. } => started,
                 };
                 let uptime = now.saturating_sub(started).as_millis() as u32;
@@ -460,7 +515,9 @@ impl Device {
         let mut payload = vec![self.load_state()];
         let status = match &self.phase {
             Phase::Loaded { end, .. } => end,
-            Phase::Off { .. } | Phase::Loading { .. } => &LoadStatus::Loading,
+            Phase::BootLoader { .. } | Phase::Off { .. } | Phase::Loading { .. } => {
+                &LoadStatus::Loading
+            }
         };
         let (line, path, reason) = match status {
             LoadStatus::Loading | LoadStatus::Complete => {

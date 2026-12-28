@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Example packets E1 to E37 of section 10 of `docs/nfcp-specification.md` in
-//! `nodeflight-fw` at commit dfff8de, copied from the document.
+//! Example packets E1 to E37 and E56 to E59 of section 10 of
+//! `docs/nfcp-specification.md` in `nodeflight-fw`, copied from the document.
 
 /// Packet, its CRC and its frame, in hexadecimal.
 pub struct Example {
@@ -24,8 +24,13 @@ pub struct Example {
     pub frame: &'static str,
 }
 
-/// The examples in the order of the document, from E1.
-pub const EXAMPLES: [Example; 37] = [
+/// Returns the examples with their numbers, in the order of the document.
+pub fn numbered() -> impl Iterator<Item = (usize, &'static Example)> {
+    (1..).zip(&EXAMPLES).chain((56..).zip(&BOOT_LOADER))
+}
+
+/// The examples from E1.
+const EXAMPLES: [Example; 37] = [
     // E1. MGMT SESSION_ID request, seq 1, session 0x1234abcd
     Example {
         packet: "02 00 01 12 34 ab cd",
@@ -298,5 +303,33 @@ pub const EXAMPLES: [Example; 37] = [
         packet: "0b 0a 12 00",
         crc: 0xbccf,
         frame: "0b 0a 12 00 bc cf 7e",
+    },
+];
+
+/// The examples from E56.
+const BOOT_LOADER: [Example; 4] = [
+    // E56. MGMT BOOTLOADER request, seq 28
+    Example {
+        packet: "02 05 1c",
+        crc: 0x4228,
+        frame: "02 05 1c 42 28 7e",
+    },
+    // E57. MGMT BOOTLOADER response, the device restarts
+    Example {
+        packet: "03 05 1c 00",
+        crc: 0x3632,
+        frame: "03 05 1c 00 36 32 7e",
+    },
+    // E58. MGMT BOOTLOADER response, not supported
+    Example {
+        packet: "03 05 1c 03",
+        crc: 0x0651,
+        frame: "03 05 1c 03 06 51 7e",
+    },
+    // E59. Rejection of E56 by a firmware without the operation
+    Example {
+        packet: "00 03 02 05 1c",
+        crc: 0xd9f4,
+        frame: "00 03 02 05 1c d9 f4 7e",
     },
 ];

@@ -19,7 +19,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use super::device::{Answer, Device};
+use super::device::{Answer, Device, Restart};
 use super::faults::{Fault, Faults};
 use super::{Port, Request, Setup, wire};
 
@@ -209,9 +209,16 @@ impl Link {
             if let Some(reply) = reply {
                 self.reply(reply, &faults);
             }
-            if self.device.take_restart_request() {
-                self.send(self.device.setup.latency, &ABORT);
-                return self.restart();
+            match self.device.take_restart_request() {
+                None => {}
+                Some(Restart::Firmware) => {
+                    self.send(self.device.setup.latency, &ABORT);
+                    return self.restart();
+                }
+                Some(Restart::BootLoader) => {
+                    self.send(self.device.setup.latency, &ABORT);
+                    return self.start_boot_loader();
+                }
             }
         }
     }
@@ -281,6 +288,16 @@ impl Link {
 
     pub fn restart(&mut self) {
         self.device.restart(self.now);
+        self.disconnect();
+    }
+
+    /// Leaves the firmware for the boot loader, until the next restart.
+    pub fn start_boot_loader(&mut self) {
+        self.device.start_boot_loader(self.now);
+        self.disconnect();
+    }
+
+    fn disconnect(&mut self) {
         self.received.clear();
         if self.device.setup.port == Port::UsbCdc {
             self.port += 1;

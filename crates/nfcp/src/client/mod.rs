@@ -22,7 +22,7 @@ mod requests;
 mod restart;
 
 pub use files::{Comparison, StagedFile};
-pub use restart::UptimeSample;
+pub use restart::{BootLoaderStart, UptimeSample};
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -143,10 +143,19 @@ impl<T: Transport, C: Clock> Client<T, C> {
 
     /// Sends a request until its reply arrives.
     fn request<O: Operation>(&mut self, operation: &O) -> Result<O::Reply, Error> {
+        self.request_times(operation, ATTEMPTS)
+    }
+
+    /// Sends a request at most `attempts` times, until its reply arrives.
+    fn request_times<O: Operation>(
+        &mut self,
+        operation: &O,
+        attempts: u32,
+    ) -> Result<O::Reply, Error> {
         self.sequence = self.sequence.wrapping_add(1);
         let call = operation.call(self.sequence);
         let request = frame::encode(&operation.encode(self.sequence));
-        for _ in 0..ATTEMPTS {
+        for _ in 0..attempts {
             self.transport.write(&request)?;
             let deadline = self.clock.now() + REPLY_TIMEOUT;
             while let Some(reply) = self.next_reply(deadline)? {

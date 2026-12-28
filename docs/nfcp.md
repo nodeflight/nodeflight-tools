@@ -93,6 +93,14 @@ before and after, so a lost reply neither hides a restart nor claims one.
 unnoticed between them. Two samples of `Session::sample_uptime` show it, also
 across the sessions of a client: `first.is_before_restart(&second)`.
 
+### Boot loader
+
+`Session::start_boot_loader` sends `MGMT BOOTLOADER` once and never repeats it.
+`BootLoaderStart::Unconfirmed` means that no reply arrived: the device can have
+restarted all the same, and only the boot loader shows it. A refusal is
+`Error::BootLoader`. A firmware without the operation rejects the packet,
+`Error::Rejected`. NFCP does not run in the boot loader.
+
 ## Transport
 
 `Transport` has three methods: `read` with a timeout, `write`, and `reopen`. A
@@ -118,6 +126,9 @@ device did. `Setup::stored_reply` turns off the stored reply of section 5.7, whi
 not every firmware has. The simulator frames, encodes and decodes by code of its
 own. It shares the types of the data and the CRC-32 with the client.
 
+`boot_loader_since` returns when the device started its boot loader, and `restart`
+starts the firmware again. `Setup::has_boot_loader` turns off the operation.
+
 ## Errors
 
 | Type | Failure of |
@@ -125,7 +136,7 @@ own. It shares the types of the data and the CRC-32 with the client.
 | `Error` | A client operation. `failure()` returns the status that the device answered |
 | `ReplaceError` | `replace_file`, `stage_file` and `commit_file`: the `Error` and what is left on the device |
 | `DecodeError` | Decoding of a packet |
-| `Failure`, `ResetRefusal` | The device; `Unknown` keeps a number that the specification does not define |
+| `Failure`, `ResetRefusal`, `BootLoaderRefusal` | The device; `Unknown` keeps a number that the specification does not define |
 
 `NoReply` leaves open whether the device executed the request.
 

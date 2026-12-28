@@ -21,6 +21,7 @@ mod common;
 use std::time::Duration;
 
 use common::{client, content, name, path, setup};
+use nfcp::client::BootLoaderStart;
 use nfcp::error::{DecodeError, Error, Failure, ReplaceOutcome};
 use nfcp::file::{DevicePath, Existing};
 use nfcp::mgmt::{LogMessage, RejectionKind};
@@ -32,6 +33,7 @@ const SECOND: Duration = Duration::from_secs(1);
 
 const SESSION_ID: (u8, u8) = (0, 0);
 const RESET: (u8, u8) = (0, 4);
+const BOOTLOADER: (u8, u8) = (0, 5);
 const OPEN: (u8, u8) = (2, 2);
 const READ: (u8, u8) = (2, 3);
 const WRITE: (u8, u8) = (2, 4);
@@ -505,6 +507,28 @@ fn reset_that_never_arrives() {
     let error = session.restart(10 * SECOND).unwrap_err();
     assert!(matches!(error, Error::RestartTimeout), "{error}");
     assert_eq!(simulator.restarts(), 0);
+}
+
+#[test]
+fn boot_loader_request_is_sent_once() {
+    for fault in [
+        Fault::LoseRequest,
+        Fault::CorruptRequest,
+        Fault::LoseReply,
+        Fault::CorruptReply,
+    ] {
+        let simulator = Simulator::new(setup());
+        simulator.advance(Duration::from_secs(1));
+        let mut client = client(&simulator);
+        let mut session = client.open().unwrap();
+        // A second request would get through.
+        simulator.inject(fault.clone(), on(BOOTLOADER));
+        let start = session.start_boot_loader().unwrap();
+        assert_eq!(start, BootLoaderStart::Unconfirmed, "{fault:?}");
+        let arrived = !matches!(fault, Fault::LoseRequest | Fault::CorruptRequest);
+        assert_eq!(counts(&simulator, BOOTLOADER).0, usize::from(arrived));
+        assert_eq!(simulator.boot_loader_since().is_some(), arrived);
+    }
 }
 
 #[test]

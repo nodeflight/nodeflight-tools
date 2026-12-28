@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::examples::EXAMPLES;
+use common::examples::{Example, numbered};
 use common::{content, name, path, unhex};
 use nfcp::cap;
 use nfcp::error::DecodeError;
@@ -141,8 +141,9 @@ fn random_payloads() {
 #[test]
 fn mutated_frames() {
     let mut random = fastrand::Rng::with_seed(3);
+    let examples: Vec<&Example> = numbered().map(|(_, example)| example).collect();
     for _ in 0..5000 {
-        let example = &EXAMPLES[random.usize(..EXAMPLES.len())];
+        let example = random.choice(&examples).unwrap();
         let packet = unhex(example.packet);
         let mut bytes = vec![0x7e];
         bytes.extend(unhex(example.frame));
@@ -229,7 +230,7 @@ fn length_is_bounded() {
 
 /// Payload of the first reply E2.
 fn session_information() -> Vec<u8> {
-    unhex(EXAMPLES[1].packet)[3..].to_vec()
+    unhex(numbered().nth(1).unwrap().1.packet)[3..].to_vec()
 }
 
 #[test]
