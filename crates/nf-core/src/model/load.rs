@@ -27,8 +27,8 @@ use nf_kdl::Shown;
 use super::file::Failure;
 use super::{
     At, DevicePath, Digest, File, FileDigest, Graph, GraphEntry, Hardware, HierarchicalName, Items,
-    Library, LibraryEntry, Name, Named, Place, Project, ProjectPath, Scenario, SourceFile,
-    Variables, Waveform, rules,
+    Library, LibraryEntry, Name, Named, Place, Project, ProjectPath, RecordedChannel, Scenario,
+    SourceFile, Variables, Waveform, rules,
 };
 use crate::catalog::{Export, Listing, Origin, Sources};
 use crate::diagnostic::{self, Diagnostic, at_start};
@@ -315,7 +315,7 @@ impl LoadedScenario {
             .unwrap_or_default();
         let graphs = loader.graphs(&scenario, &content.graphs, ProjectPath::clone);
         for stimulus in &content.stimuli {
-            if let Waveform::Playback { path, .. } = &stimulus.waveform {
+            if let Waveform::Playback(RecordedChannel { path, .. }) = &stimulus.waveform {
                 loader.listed(&scenario, path);
             }
         }

@@ -289,23 +289,23 @@ block m module=motor { at 0 0; arg schedule=fast; input armed from=\"gate.out\";
     assert_eq!(simulated(motor, "record \"time.t\"\n"), NONE);
     assert_eq!(
         simulated(motor, "record \"gate.out\"\n"),
-        ["s.nfscen:5:8: error: [type error]: Expected float for gate.out, found arming"]
+        ["s.nfscen:5:8: error: [type error]: Expected float or bool for gate.out, found arming"]
     );
     assert_eq!(
         simulated(motor, "check \"gate.out\" { range max=1; }\n"),
-        ["s.nfscen:5:7: error: [type error]: Expected float for gate.out, found arming"]
+        ["s.nfscen:5:7: error: [type error]: Expected float or bool for gate.out, found arming"]
     );
     assert_eq!(
         simulated(
             motor,
             "cut gate\nstimulus \"gate.out\" { constant 1; }\nrecord \"time.t\"\n"
         ),
-        ["s.nfscen:6:10: error: [type error]: Expected float for gate.out, found arming"]
+        ["s.nfscen:6:10: error: [type error]: Expected float or bool for gate.out, found arming"]
     );
     // A stimulus is no way out, so none is asked for.
     assert_eq!(
         simulated(motor, "cut gate\nrecord \"time.t\"\n"),
-        ["s.nfscen:1:1: error: [type error]: Expected float for gate.out, found arming"]
+        ["s.nfscen:1:1: error: [type error]: Expected float or bool for gate.out, found arming"]
     );
 }
 

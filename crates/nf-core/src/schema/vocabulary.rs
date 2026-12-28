@@ -279,10 +279,10 @@ mod tests {
     #[test]
     fn a_stimulus_has_one_of_its_children() {
         let format = Format::Scenario;
-        assert_eq!(alternatives(format, &["stimulus"]).len(), 6);
+        assert_eq!(alternatives(format, &["stimulus"]).len(), 7);
         assert!(alternatives(format, &["check"]).is_empty());
         assert!(alternatives(format, &[]).is_empty());
         let names: Vec<_> = nodes(format, &["check"]).iter().map(|n| n.name).collect();
-        assert_eq!(names, ["range", "settle", "overshoot"]);
+        assert_eq!(names, ["range", "settle", "overshoot", "holds", "changes"]);
     }
 }

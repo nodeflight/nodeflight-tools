@@ -64,8 +64,8 @@ pub use manifest::{FileDigest, Firmware, Manifest, ManifestComments, Tool};
 pub use nf_kdl::Word as Key;
 pub use project::{Ai, CatalogEntry, Include, Level, LibraryEntry, Lock, Output, Project, Stage};
 pub use scenario::{
-    Check, Limit, LimitBounds, Scenario, ScenarioCatalog, ScenarioSchedule, ScheduleRates,
-    Stimulus, Waveform,
+    BoolLimit, BoolWaveform, Check, FloatLimit, FloatWaveform, Limit, LimitBounds, RecordedChannel,
+    Scenario, ScenarioCatalog, ScenarioSchedule, ScheduleRates, Stimulus, Waveform,
 };
 pub use variables::{VariableValue, Variables};
 

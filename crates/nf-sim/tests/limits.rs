@@ -18,13 +18,15 @@
 
 mod common;
 
-use common::{clock, microseconds, name};
+use common::{clock, float, microseconds, name};
 use nf_core::compile::bench::ScheduleClock;
-use nf_core::model::{Limit, Scenario, SourceFile, Waveform};
+use nf_core::compile::scenario::{InputValues, SignalType, ValueSource};
+use nf_core::model::{BoolLimit, FloatLimit, Limit, Scenario, SourceFile, Waveform};
 use nf_record::{Channel, Channels, Header, Reader, Sample, Type, Value, Writer};
 use nf_sim::{
-    Bounds, Clock, EmptyWindow, Outcome, Point, Recording, Signal, WaveformError, bounds, evaluate,
-    signal,
+    BoolLimitError, BoolOutcome, BoolSignal, Bounds, Change, ChangesOutcome, Clock, EmptyWindow,
+    FloatSignal, HoldsOutcome, MissingChange, Outcome, Point, Recording, Signal, WaveformError,
+    bounds, evaluate, evaluate_bool, signal,
 };
 
 /// Returns a scenario of 1 s with the content of a stimulus and a check.
@@ -40,9 +42,27 @@ fn scenario(stimulus: &str, check: &str) -> Scenario {
     Scenario::parse(&file).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
-fn limit(text: &str) -> Limit {
+fn limit(text: &str) -> FloatLimit {
     let check = scenario("constant 0", text).checks;
-    check.get("y").expect("check is there").limits[0].clone()
+    match &check.get("y").expect("check is there").limits[0] {
+        Limit::Float(limit) => limit.clone(),
+        other => panic!("{other:?} is for bools"),
+    }
+}
+
+fn bool_limit(text: &str) -> BoolLimit {
+    let check = scenario("constant 0", text).checks;
+    match &check.get("y").expect("check is there").limits[0] {
+        Limit::Bool(limit) => limit.clone(),
+        other => panic!("{other:?} is for floats"),
+    }
+}
+
+/// Checks a limit on bools at the runs of a clock for 1 s, `1` for true.
+fn on_bools(text: &str, clock: Clock, values: &str) -> Result<BoolOutcome, BoolLimitError> {
+    let runs = clock.runs(microseconds(1_000_000));
+    let values = values.chars().map(|value| value == '1');
+    evaluate_bool(&bool_limit(text), runs.zip(values))
 }
 
 /// Checks a limit on values at 10 Hz.
@@ -169,6 +189,183 @@ fn a_value_that_is_not_finite_fails() {
     }
 }
 
+fn change(time_ms: u64, value: bool) -> Change {
+    Change {
+        time_us: time_ms * 1000,
+        value,
+    }
+}
+
+#[test]
+fn a_bool_holds_in_its_time() {
+    let holds = |text: &str, values: &str| match on_bools(text, clock(10), values) {
+        Ok(BoolOutcome::Holds(outcome)) => outcome,
+        other => panic!("{text}: {other:?}"),
+    };
+    let failed = |time_ms, value| HoldsOutcome::Failed {
+        first: change(time_ms, value),
+    };
+    assert_eq!(holds("holds #true", "1111111111"), HoldsOutcome::Passed);
+    assert_eq!(holds("holds #false", "0000000000"), HoldsOutcome::Passed);
+    assert_eq!(holds("holds #true", "1110110111"), failed(300, false));
+    // Both ends belong to the time, and a change before or after it is none.
+    let values = "0001111100";
+    let inside = "holds #true after=0.3 until=0.7";
+    assert_eq!(holds(inside, values), HoldsOutcome::Passed);
+    let early = "holds #true after=0.2 until=0.7";
+    assert_eq!(holds(early, values), failed(200, false));
+    let late = "holds #true after=0.3 until=0.8";
+    assert_eq!(holds(late, values), failed(800, false));
+    let open = "holds #true after=0.3";
+    assert_eq!(holds(open, values), failed(800, false));
+    for (text, values) in [
+        ("holds #true after=0.31 until=0.39", values),
+        ("holds #true after=0.95", values),
+        ("holds #true", ""),
+        // The record ends before the time.
+        ("holds #true after=0.5", "00011"),
+    ] {
+        let expected = Err(BoolLimitError::EmptyWindow(EmptyWindow));
+        assert_eq!(on_bools(text, clock(10), values), expected, "{text}");
+    }
+}
+
+/// Returns the outcome of `changes` with the rest of the node.
+fn changes(node: &str, clock: Clock, values: &str) -> ChangesOutcome {
+    match on_bools(&format!("changes {node}"), clock, values) {
+        Ok(BoolOutcome::Changes(outcome)) => outcome,
+        other => panic!("{node}: {other:?}"),
+    }
+}
+
+fn missing(value: bool, start_ms: u64, end_ms: u64) -> ChangesOutcome {
+    ChangesOutcome::Missing(MissingChange {
+        value,
+        start_us: start_ms * 1000,
+        end_us: end_ms * 1000,
+    })
+}
+
+fn passed(changes: &[Change]) -> ChangesOutcome {
+    ChangesOutcome::Passed {
+        changes: changes.to_vec(),
+    }
+}
+
+#[test]
+fn a_bool_changes_at_the_times_and_at_no_other() {
+    use ChangesOutcome::Unexpected;
+    let at = |node: &str, values: &str| changes(node, clock(10), values);
+    let node = "0.3 0.7 from=#false within=0.0";
+    let expected = [change(300, true), change(700, false)];
+    assert_eq!(at(node, "0001111000"), passed(&expected));
+    for (values, first) in [
+        ("0011111000", Unexpected(change(200, true))),
+        ("0000111000", missing(true, 300, 300)),
+        ("0001111100", missing(false, 700, 700)),
+        ("0001011000", Unexpected(change(400, false))),
+        ("0001111011", Unexpected(change(800, true))),
+        ("0000000000", missing(true, 300, 300)),
+        ("1111111111", Unexpected(change(0, true))),
+        ("1110000111", Unexpected(change(0, true))),
+    ] {
+        assert_eq!(at(node, values), first, "{values}");
+    }
+}
+
+#[test]
+fn a_change_can_be_at_time_0() {
+    let at = |node: &str, values: &str| changes(node, clock(10), values);
+    let node = "0 from=#false within=0";
+    assert_eq!(at(node, "1111111111"), passed(&[change(0, true)]));
+    assert_eq!(at(node, "0111111111"), missing(true, 0, 0));
+    let late = "0 from=#false within=0.1";
+    assert_eq!(at(late, "0111111111"), passed(&[change(100, true)]));
+}
+
+#[test]
+fn a_change_has_a_delay_from_the_first_sample_on() {
+    let at = |node: &str, values: &str| changes(node, clock(10), values);
+    // The sum of 0.7 and 0.1 is below 0.8 as a binary64.
+    let node = "0.7 from=#false within=0.1";
+    assert_eq!(at(node, "0000000111"), passed(&[change(700, true)]));
+    assert_eq!(at(node, "0000000011"), passed(&[change(800, true)]));
+    assert_eq!(at(node, "0000000001"), missing(true, 700, 800));
+    let short = "0.7 from=#false within=0.0999";
+    assert_eq!(at(short, "0000000011"), missing(true, 700, 700));
+    // The delay counts from the sample at 0.4 s.
+    let between = "0.31 from=#true within=0.1";
+    assert_eq!(at(between, "1111100000"), passed(&[change(500, false)]));
+    assert_eq!(at(between, "1111110000"), missing(false, 400, 500));
+    assert_eq!(
+        at(between, "1110000000"),
+        ChangesOutcome::Unexpected(change(300, false))
+    );
+    // Only one change belongs to a time.
+    let wide = "0.2 from=#false within=0.5";
+    assert_eq!(
+        at(wide, "0001001000"),
+        ChangesOutcome::Unexpected(change(400, false))
+    );
+    // The simulation ends before the delay.
+    let last = "0.8 from=#false within=5";
+    assert_eq!(at(last, "0000000001"), passed(&[change(900, true)]));
+    assert_eq!(at(last, "0000000000"), missing(true, 800, 900));
+}
+
+#[test]
+fn a_slow_schedule_has_the_next_sample_of_a_time() {
+    // Runs at 0.3 s and 0.7 s.
+    let slow = clock(10).decimated(4).expect("factor is valid");
+    let node = "0.05 0.31 from=#false within=0.0";
+    let expected = [change(300, true), change(700, false)];
+    assert_eq!(changes(node, slow, "10"), passed(&expected));
+    assert_eq!(changes(node, slow, "11"), missing(false, 700, 700));
+    let error = |node: &str| match on_bools(&format!("changes {node}"), slow, "10") {
+        Err(error) => error.to_string(),
+        other => panic!("{node}: {other:?}"),
+    };
+    // Both times have the same sample.
+    assert_eq!(
+        error("0.1 0.2 from=#false within=0.0"),
+        "[check error]: Overlapping samples of times 0.1 and 0.2"
+    );
+    // The delay of the first change reaches the sample of the second one.
+    assert_eq!(
+        error("0.1 0.5 from=#false within=0.4"),
+        "[check error]: Overlapping samples of times 0.1 and 0.5"
+    );
+    assert_eq!(
+        error("0.1 0.71 from=#false within=0.0"),
+        "[check error]: Missing sample from time 0.71 on"
+    );
+}
+
+#[test]
+fn windows_of_changes_that_touch_do_not_overlap() {
+    let node = "0.2 0.4 from=#false within=0.1";
+    let expected = [change(300, true), change(400, false)];
+    assert_eq!(changes(node, clock(10), "0001000000"), passed(&expected));
+    let found = on_bools(
+        "changes 0.2 0.4 from=#false within=0.2",
+        clock(10),
+        "0001000000",
+    );
+    assert!(
+        matches!(found, Err(BoolLimitError::Overlap(..))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_change_needs_a_sample_at_or_after_its_time() {
+    let found = on_bools("changes 0.95 from=#false within=0", clock(10), "0000000000");
+    assert!(matches!(found, Err(BoolLimitError::MissingSample(_))));
+    // The record ends before the time.
+    let found = on_bools("changes 0.5 from=#false within=0", clock(10), "00000");
+    assert!(matches!(found, Err(BoolLimitError::MissingSample(_))));
+}
+
 #[test]
 fn a_decimated_schedule_has_its_own_times() {
     // Runs at 0.3 s and 0.7 s.
@@ -187,6 +384,25 @@ fn a_decimated_schedule_has_its_own_times() {
             worst
         })
     );
+}
+
+/// Returns the values of a waveform for a signal of a type.
+fn input_values(waveform: &Waveform, signal_type: SignalType) -> InputValues<'_> {
+    match (waveform, signal_type) {
+        (Waveform::Float(waveform), SignalType::Float) => {
+            InputValues::Float(ValueSource::Waveform(waveform))
+        }
+        (Waveform::Bool(waveform), SignalType::Bool) => {
+            InputValues::Bool(ValueSource::Waveform(waveform))
+        }
+        (Waveform::Playback(channel), SignalType::Float) => {
+            InputValues::Float(ValueSource::Playback(channel))
+        }
+        (Waveform::Playback(channel), SignalType::Bool) => {
+            InputValues::Bool(ValueSource::Playback(channel))
+        }
+        (waveform, _) => panic!("{waveform:?} is no {signal_type}"),
+    }
 }
 
 /// Returns a record of the channels `a` and `flag`, from number, step and value.
@@ -214,13 +430,16 @@ fn record(samples: &[(u32, u32, f32)]) -> Vec<u8> {
 fn a_record_has_one_sample_per_run() {
     // Runs at 3000, 7000 and 11000 us.
     let clock = clock(1000).decimated(4).expect("factor is valid");
-    let read = |samples: &[(u32, u32, f32)], channel: &str| {
+    let read_as = |samples: &[(u32, u32, f32)], channel: &str, signal_type| {
         let record = record(samples);
         let reader = Reader::new(&record[..]).expect("header is valid");
-        let recording = Recording::read(reader, clock, microseconds(12_000), [channel]);
-        recording
-            .map(|recording| recording.values(channel).to_vec())
-            .map_err(|error| error.to_string())
+        let channels = [(channel, signal_type)];
+        let recording = Recording::read(reader, clock, microseconds(12_000), channels);
+        recording.map_err(|error| error.to_string())
+    };
+    let read = |samples: &[(u32, u32, f32)], channel: &str| {
+        let recording = read_as(samples, channel, SignalType::Float);
+        recording.map(|recording| recording.floats(channel).to_vec())
     };
     let good = [(0, 0, 1.0), (1, 4000, 2.0), (2, 4000, 3.0)];
     assert_eq!(read(&good, "a"), Ok(vec![1.0, 2.0, 3.0]));
@@ -229,6 +448,17 @@ fn a_record_has_one_sample_per_run() {
     assert_eq!(
         read(&good, "flag"),
         error("Invalid type of channel flag, expected float, found bool")
+    );
+    let bools = read_as(&good, "flag", SignalType::Bool).expect("channel is a bool");
+    assert_eq!(bools.bools("flag"), [true; 3]);
+    assert!(bools.floats("flag").is_empty());
+    assert_eq!(
+        read_as(&good, "a", SignalType::Bool),
+        Err("[record error]: Invalid type of channel a, expected bool, found float".to_owned())
+    );
+    assert_eq!(
+        read_as(&good[..2], "flag", SignalType::Bool),
+        Err("[record error]: Expected 3 samples, found 2".to_owned())
     );
     assert_eq!(read(&good[..2], "a"), error("Expected 3 samples, found 2"));
     let more = [good[0], good[1], good[2], (3, 4000, 4.0)];
@@ -254,17 +484,26 @@ fn waveforms_are_signals() {
             .waveform
             .clone()
     };
-    let convert = |waveform: &Waveform, record: &[u8]| {
+    let convert_as = |waveform: &Waveform, signal_type, record: &[u8]| {
         let record = record.to_vec();
-        signal(waveform, duration, move |path| {
-            assert_eq!(path.as_str(), "../r.nfrec");
-            Ok(std::io::Cursor::new(record))
-        })
+        signal(
+            &input_values(waveform, signal_type),
+            duration,
+            move |path| {
+                assert_eq!(path.as_str(), "../r.nfrec");
+                Ok(std::io::Cursor::new(record))
+            },
+        )
     };
+    let convert =
+        |waveform: &Waveform, record: &[u8]| convert_as(waveform, SignalType::Float, record);
     let samples = |text: &str, record: &[u8]| -> Vec<f32> {
         let signal = convert(&given(text), record).expect("signal is valid");
         let stimulus = common::stimulus("u", clock(4), signal);
-        stimulus.samples(duration).map(|(_, value)| value).collect()
+        stimulus
+            .samples(duration)
+            .map(|(_, value)| float(value))
+            .collect()
     };
     assert_eq!(samples("constant 0.1", &[]), [0.1; 4]);
     assert_eq!(
@@ -294,12 +533,41 @@ fn waveforms_are_signals() {
         "[playback error]: Missing channel b in ../r.nfrec"
     );
     assert!(error(play, b"").starts_with("[format error]: "));
-    let missing = signal(&given(play), duration, |_| {
-        Err::<&[u8], _>(std::io::ErrorKind::NotFound.into())
-    });
+    let missing = signal(
+        &input_values(&given(play), SignalType::Float),
+        duration,
+        |_| Err::<&[u8], _>(std::io::ErrorKind::NotFound.into()),
+    );
     assert!(matches!(missing, Err(WaveformError::Open { .. })));
     assert!(matches!(
         convert(&given("constant 1"), &[]),
-        Ok(Signal::Constant(_))
+        Ok(Signal::Float(FloatSignal::Constant(_)))
     ));
+
+    let bool_signal = |text: &str| {
+        convert_as(&given(text), SignalType::Bool, &played).map_err(|error| error.to_string())
+    };
+    assert_eq!(
+        bool_signal("constant #true"),
+        Ok(BoolSignal::Constant(true).into())
+    );
+    assert_eq!(
+        bool_signal("switch 0.25 0.5 from=#true"),
+        Ok(BoolSignal::Switch {
+            from: true,
+            times: vec![common::time(0.25), common::time(0.5)],
+        }
+        .into())
+    );
+    assert!(matches!(
+        bool_signal(&play.replace("=a", "=flag")),
+        Ok(Signal::Bool(BoolSignal::Playback(_)))
+    ));
+    assert_eq!(
+        bool_signal(play),
+        Err(
+            "[playback error]: Invalid type of channel a, expected bool, found float in ../r.nfrec"
+                .to_owned()
+        )
+    );
 }

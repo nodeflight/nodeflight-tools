@@ -22,6 +22,7 @@ use std::fmt;
 use std::io::Read;
 
 use nf_core::Shown;
+use nf_core::compile::scenario::SignalType;
 use nf_record::{ReadError, Reader, Type, Value};
 
 use crate::clock::Clock;
@@ -30,7 +31,42 @@ use crate::value::SimulatedTime;
 /// Values of channels, one per run of the schedule from run 0 on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recording {
-    channels: BTreeMap<String, Vec<f32>>,
+    channels: BTreeMap<String, Values>,
+}
+
+/// Values of a channel.
+#[derive(Debug, Clone, PartialEq)]
+enum Values {
+    Float(Vec<f32>),
+    Bool(Vec<bool>),
+}
+
+/// Returns the type of the channel of a signal.
+pub(crate) fn record_type(signal_type: SignalType) -> Type {
+    match signal_type {
+        SignalType::Float => Type::Float,
+        SignalType::Bool => Type::Bool,
+    }
+}
+
+impl Values {
+    fn new(signal_type: SignalType) -> Self {
+        match signal_type {
+            SignalType::Float => Self::Float(Vec::new()),
+            SignalType::Bool => Self::Bool(Vec::new()),
+        }
+    }
+
+    /// Adds a value, or returns the expected type for one of another type.
+    fn push(&mut self, value: Value) -> Result<(), SignalType> {
+        match (self, value) {
+            (Self::Float(values), Value::Float(value)) => values.push(value),
+            (Self::Float(_), _) => return Err(SignalType::Float),
+            (Self::Bool(values), Value::Bool(value)) => values.push(value),
+            (Self::Bool(_), _) => return Err(SignalType::Bool),
+        }
+        Ok(())
+    }
 }
 
 /// Reason why a record is not the one of a complete run.
@@ -39,9 +75,10 @@ pub enum RecordingError {
     Read(ReadError),
     /// The record does not have the channel.
     Missing(String),
-    /// The channel is no `float`.
+    /// The channel has another type than the signal.
     Type {
         channel: String,
+        expected: SignalType,
         found: Type,
     },
     /// The numbers of the samples do not count from 0.
@@ -62,8 +99,8 @@ pub enum RecordingError {
 }
 
 impl Recording {
-    /// Reads the values of `names`, and checks that the record has one sample for
-    /// each run of the clock.
+    /// Reads the values of the channels `signals`, given by name and type, and
+    /// checks that the record has one sample for each run of the clock.
     ///
     /// The times of a record count from its first sample, so the times of the
     /// values are those of [`Clock::runs`].
@@ -71,16 +108,16 @@ impl Recording {
         mut record: Reader<R>,
         clock: Clock,
         duration: SimulatedTime,
-        names: impl IntoIterator<Item = &'n str>,
+        signals: impl IntoIterator<Item = (&'n str, SignalType)>,
     ) -> Result<Self, RecordingError> {
         let mut indices = Vec::new();
         let mut channels = BTreeMap::new();
-        for name in names {
+        for (name, signal_type) in signals {
             let mut found = record.header().channels.iter();
             let index = found.position(|channel| channel.name.as_str() == name);
             let index = index.ok_or_else(|| RecordingError::Missing(name.to_owned()))?;
             indices.push((name, index));
-            channels.insert(name.to_owned(), Vec::new());
+            channels.insert(name.to_owned(), Values::new(signal_type));
         }
         let mut runs = clock.run_times(duration);
         let mut start_us = None;
@@ -110,19 +147,17 @@ impl Recording {
                 continue;
             }
             for (name, index) in &indices {
-                let value = match sample.values.get(*index) {
-                    Some(Value::Float(value)) => *value,
-                    Some(value) => {
-                        return Err(RecordingError::Type {
-                            channel: (*name).to_owned(),
-                            found: value.value_type(),
-                        });
-                    }
-                    // A sample has a value for every channel.
-                    None => return Err(RecordingError::Missing((*name).to_owned())),
-                };
+                // A sample has a value for every channel.
+                let value = sample.values.get(*index).copied();
+                let value = value.ok_or_else(|| RecordingError::Missing((*name).to_owned()))?;
                 if let Some(values) = channels.get_mut(*name) {
-                    values.push(value);
+                    values
+                        .push(value)
+                        .map_err(|expected| RecordingError::Type {
+                            channel: (*name).to_owned(),
+                            expected,
+                            found: value.value_type(),
+                        })?;
                 }
             }
             count += 1;
@@ -137,9 +172,20 @@ impl Recording {
         Ok(Self { channels })
     }
 
-    /// Returns the values of a channel that was read; none for another name.
-    pub fn values(&self, channel: &str) -> &[f32] {
-        self.channels.get(channel).map_or(&[], Vec::as_slice)
+    /// Returns the values of a float channel that was read; none for another one.
+    pub fn floats(&self, channel: &str) -> &[f32] {
+        match self.channels.get(channel) {
+            Some(Values::Float(values)) => values,
+            Some(Values::Bool(_)) | None => &[],
+        }
+    }
+
+    /// Returns the values of a bool channel that was read; none for another one.
+    pub fn bools(&self, channel: &str) -> &[bool] {
+        match self.channels.get(channel) {
+            Some(Values::Bool(values)) => values,
+            Some(Values::Float(_)) | None => &[],
+        }
     }
 }
 
@@ -150,9 +196,13 @@ impl fmt::Display for RecordingError {
             Self::Missing(channel) => {
                 write!(f, "[record error]: Missing channel {}", Shown(channel))
             }
-            Self::Type { channel, found } => write!(
+            Self::Type {
+                channel,
+                expected,
+                found,
+            } => write!(
                 f,
-                "[record error]: Invalid type of channel {}, expected float, found {found}",
+                "[record error]: Invalid type of channel {}, expected {expected}, found {found}",
                 Shown(channel)
             ),
             Self::Number { expected, found } => {

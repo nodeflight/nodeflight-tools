@@ -188,6 +188,7 @@ pub(crate) enum Type {
     /// to binary32. The second can be infinite.
     FloatWithin(f64, f64),
     Bool,
+    FloatOrBool,
     ParamValue,
     ArgumentValue,
     Access,
@@ -470,6 +471,7 @@ impl Type {
             Self::Int | Self::IntWithin(..) => "int",
             Self::Float | Self::FloatWithin(..) => "float",
             Self::Bool => "bool",
+            Self::FloatOrBool => "float or bool",
             Self::ParamValue => "int, float or bool",
             Self::ArgumentValue => "argument value",
             Self::Access | Self::Orientation | Self::Side | Self::ParamKeyword => "keyword",
@@ -519,7 +521,8 @@ impl Type {
             Self::Int | Self::IntWithin(..) => is::<i32>(value),
             Self::Float | Self::FloatWithin(..) => is::<Real>(value),
             Self::Bool => is::<bool>(value),
-            Self::ParamValue => is::<ParamValue>(value),
+            // Every int is a valid spelling of a float.
+            Self::FloatOrBool | Self::ParamValue => is::<ParamValue>(value),
             Self::ArgumentValue => is::<ArgumentValue>(value),
             Self::Access => is::<Access>(value),
             Self::Orientation => is::<Orientation>(value),

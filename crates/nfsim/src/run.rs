@@ -17,6 +17,7 @@
 //! Run of a scenario.
 
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -25,20 +26,20 @@ use nf_core::Shown;
 use nf_core::catalog::Location;
 use nf_core::compile::OutputFile;
 use nf_core::compile::bench::{Bench, build};
-use nf_core::compile::scenario::resolve;
+use nf_core::compile::scenario::{SignalLimits, resolve};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::{FileKind, Format, unknown_suffix, unsupported_suffix};
-use nf_core::model::{LoadedScenario, ProjectPath, Scenario};
+use nf_core::model::{LoadedScenario, ProjectPath};
 use nf_core::output::OutputDirectory;
 use nf_record::Reader;
 use nf_sim::{
     Clock, Configuration, ConfigurationError, RecordError, Recording, SimulatedTime, Stimulus,
-    evaluate, signal,
+    evaluate, evaluate_bool, signal,
 };
 
 use crate::cli::RunArgs;
 use crate::firmware;
-use crate::report::{CheckedLimit, Report, Verdict};
+use crate::report::{CheckedLimit, LimitResult, Report, Verdict};
 use crate::{Failure, Status};
 
 const TEXT_REPORT: &str = "report.txt";
@@ -174,7 +175,7 @@ fn print_diagnostics(diagnostics: &[Diagnostic], log: &mut dyn Write) -> Result<
 
 /// Returns an error of the simulation at a place of the scenario, in the form of
 /// a diagnostic.
-fn failure_at(place: &Location, error: impl std::fmt::Display) -> Failure {
+fn failure_at(place: &Location, error: impl Display) -> Failure {
     let Location { path, position } = place;
     let (line, column) = (position.line, position.column);
     let path = Shown(path);
@@ -213,11 +214,10 @@ fn stimuli(
     directory: &Path,
 ) -> Result<Vec<Stimulus>, Failure> {
     let stimuli = bench.inputs.iter().map(|input| {
-        let stimulus = input.stimulus;
-        let place = loaded.scenario().location(stimulus.signal.span);
+        let place = loaded.scenario().location(input.signal.span);
         let open =
             |path: &ProjectPath| File::open(directory.join(path.as_str())).map(BufReader::new);
-        let signal = signal(&stimulus.waveform, duration, open);
+        let signal = signal(&input.values, duration, open);
         let signal = signal.map_err(|error| failure_at(&place, error))?;
         let channel = nf_record::Name::new(input.channel.as_str());
         let channel = channel.expect("bench has names of channels");
@@ -243,13 +243,12 @@ fn read_records(
             let error = format!("[record error]: Unknown schedule of {}", Shown(&name));
             return Err(Failure::Run(error));
         };
-        let failed =
-            |error: &dyn std::fmt::Display| Failure::Run(format!("{error} in {}", Shown(&name)));
+        let failed = |error: &dyn Display| Failure::Run(format!("{error} in {}", Shown(&name)));
         let file = File::open(path).map_err(|error| unreadable(path, &error))?;
         let reader = Reader::new(BufReader::new(file)).map_err(|error| failed(&error))?;
         let outputs = bench.outputs.iter();
         let outputs = outputs.filter(|output| *output.schedule == *schedule);
-        let channels = outputs.map(|output| output.channel.as_str());
+        let channels = outputs.map(|output| (output.channel.as_str(), output.limits.signal_type()));
         let recording = Recording::read(reader, *clock, duration, channels);
         let recording = recording.map_err(|error| failed(&error))?;
         recordings.insert(schedule.into_owned(), recording);
@@ -272,27 +271,39 @@ fn evaluate_checks<'s>(
     duration: SimulatedTime,
     recordings: &BTreeMap<String, Recording>,
 ) -> Result<Vec<CheckedLimit<'s>>, Failure> {
-    let Scenario { checks, .. } = loaded.scenario().content();
-    let mut result = Vec::new();
+    let checks = &loaded.scenario().content().checks;
+    let mut checked = Vec::new();
     for check in checks {
         let mut outputs = bench.outputs.iter();
         let output = outputs.find(|output| *output.signal == check.signal.value);
         let output = output.expect("bench records every checked signal");
+        let signal = output.signal;
+        let failed = |limit: &dyn Display, error: &dyn Display| {
+            let place = loaded.scenario().location(check.signal.span);
+            failure_at(&place, format!("{error}: {limit}"))
+        };
         let recording = &recordings[output.schedule.as_str()];
-        let clock = clock_of(clocks, &output.schedule);
-        for limit in &check.limits {
-            let values = recording.values(&output.channel).iter().copied();
-            let outcome = evaluate(limit, clock.runs(duration).zip(values));
-            let outcome = outcome.map_err(|error| {
-                let place = loaded.scenario().location(check.signal.span);
-                failure_at(&place, format!("{error}: {limit}"))
-            })?;
-            result.push(CheckedLimit {
-                signal: &check.signal.value,
-                limit,
-                outcome,
-            });
+        let runs = || clock_of(clocks, &output.schedule).runs(duration);
+        match &output.limits {
+            SignalLimits::Float(limits) => {
+                let values = recording.floats(&output.channel);
+                for &limit in limits {
+                    let outcome = evaluate(limit, runs().zip(values.iter().copied()));
+                    let outcome = outcome.map_err(|error| failed(limit, &error))?;
+                    let result = LimitResult::Float { limit, outcome };
+                    checked.push(CheckedLimit { signal, result });
+                }
+            }
+            SignalLimits::Bool(limits) => {
+                let values = recording.bools(&output.channel);
+                for &limit in limits {
+                    let outcome = evaluate_bool(limit, runs().zip(values.iter().copied()));
+                    let outcome = outcome.map_err(|error| failed(limit, &error))?;
+                    let result = LimitResult::Bool { limit, outcome };
+                    checked.push(CheckedLimit { signal, result });
+                }
+            }
         }
     }
-    Ok(result)
+    Ok(checked)
 }

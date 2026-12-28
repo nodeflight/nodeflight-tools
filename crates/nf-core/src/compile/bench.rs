@@ -18,20 +18,22 @@
 //!
 //! [`build`] changes a copy of the project of the scenario, and the compiler
 //! takes the result like any other project. The graph that runs becomes the top
-//! graph. Three modules of the simulation join it:
+//! graph. Modules of the simulation join it:
 //!
-//! - `sim_in_f` for each inport and each output of a block that is left out.
+//! - `sim_in_f` or `sim_in_b`, by the type, for each inport and each output of a
+//!   block that is left out.
 //! - `sch_sim` for each schedule that the scenario drives.
-//! - `sim_out_f` for each recorded signal. The graphs around a signal of an
-//!   instance get an outport for it, which gives no line in a netlist.
+//! - `sim_out_f` or `sim_out_b` for each recorded signal. The graphs around a
+//!   signal of an instance get an outport for it, which gives no line in a
+//!   netlist.
 //!
 //! A block of these modules has the place of an item in the files of the user,
 //! so every diagnostic of the compiler points there.
 //!
 //! The compiler orders the blocks of the graph before any of them is left out,
 //! and the bench keeps this order: the ones that run have the delays of the
-//! whole graph. A `sim_in_f` takes the turn of the block whose output it
-//! replaces.
+//! whole graph. A block that takes a value from outside has the turn of the block
+//! whose output it replaces.
 
 mod edit;
 mod unknown;
@@ -50,8 +52,8 @@ use super::device::Internal;
 use super::flatten::{End, Flat};
 use super::graphs::{GraphId, Graphs};
 use super::scenario::{
-    INPUT_MODULE, InputOrigin, OutputOrigin, ResolvedScenario, ScenarioInput, ScenarioOutput,
-    ScheduleFrequency, SchedulePriority,
+    INPUT_NAME, InputOrigin, InputValues, OutputOrigin, ResolvedScenario, ScenarioInput,
+    ScenarioOutput, ScheduleFrequency, SchedulePriority, SignalLimits, SignalType,
 };
 use super::stages::Stages;
 use super::timing::RATE_WARNING;
@@ -60,20 +62,18 @@ use super::{Resolution, order, timing};
 use crate::catalog::{ArgumentKind, Direction, Module};
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::{
-    ArgumentValue, At, BlockKind, BlockOrder, Check, File, Graph, GraphReference, HierarchicalName,
-    Items, Literal, LoadedProject, LoadedScenario, MAX_NAME_BYTES, Name, Named, ScheduleRole,
-    SignalParts, SignalReference, Stimulus, Variables, WireReference,
+    ArgumentValue, At, BlockKind, BlockOrder, File, Graph, GraphReference, HierarchicalName, Items,
+    Literal, LoadedProject, LoadedScenario, MAX_NAME_BYTES, Name, Named, ScheduleRole, SignalParts,
+    SignalReference, Variables, WireReference,
 };
 use crate::reader::SCENARIO;
 
-/// Output of [`INPUT_MODULE`].
+/// Output of the modules that take a value from outside.
 const INPUT_OUTPUT: &str = "out";
-/// Module that records its input, with the arguments for the name of the channel
-/// and the value.
-const OUTPUT_MODULE: (&str, &str, &str) = ("sim_out_f", "name", "value");
-/// Module like [`OUTPUT_MODULE`] for a bool. The names of both are unique
-/// together.
-const BOOL_OUTPUT_MODULE: &str = "sim_out_b";
+/// Arguments of the modules that record their input, with the name of the
+/// channel and the value. The names of all of them are unique together.
+const OUTPUT_NAME: &str = "name";
+const OUTPUT_VALUE: &str = "value";
 /// Module that drives a schedule in simulated time, with the argument for the
 /// rate.
 const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
@@ -82,7 +82,7 @@ const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
 const DIVIDER_MODULE: (&str, &str) = ("sch_decim", "decimation_factor");
 /// Argument of [`DIVIDER_MODULE`] with the rate of the schedule that it drives.
 const DIVIDED_RATE: &str = "out_frequency";
-/// Argument of the three modules of the simulation with their schedule.
+/// Argument of the modules of the simulation with their schedule.
 const SCHEDULE: &str = "schedule";
 
 /// Test bench of a scenario.
@@ -102,10 +102,12 @@ pub struct Bench<'s> {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// `sim_in_f` of a test bench.
+/// Input of a test bench, a `sim_in_f` or `sim_in_b`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchInput<'s> {
-    pub stimulus: &'s Stimulus,
+    /// Signal, with its place at the stimulus.
+    pub signal: &'s At<SignalReference>,
+    pub values: InputValues<'s>,
     /// Name of the channel that the firmware reads: the signal, or a shorter name
     /// for one that no channel can have.
     pub channel: String,
@@ -113,12 +115,11 @@ pub struct BenchInput<'s> {
     pub schedule: Name,
 }
 
-/// `sim_out_f` of a test bench.
+/// Recorded signal of a test bench, a `sim_out_f` or `sim_out_b`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchOutput<'s> {
     pub signal: &'s SignalReference,
-    /// `None` for a signal that is recorded only.
-    pub check: Option<&'s Check>,
+    pub limits: SignalLimits<'s>,
     /// Name of the channel in the record of the schedule: the signal, or another
     /// name where the graph records one of that name itself.
     pub channel: String,
@@ -179,7 +180,7 @@ pub fn build<'s>(
     loaded: &'s LoadedScenario,
     resolved: &ResolvedScenario<'s>,
 ) -> Result<Bench<'s>, Vec<Diagnostic>> {
-    let mut errors = missing_modules(loaded);
+    let mut errors = missing_modules(loaded, resolved);
     if resolved.schedules.is_empty() {
         let headline = format!("Missing schedule in {}", resolved.graph.path());
         let scenario = loaded.scenario();
@@ -197,11 +198,23 @@ pub fn build<'s>(
     Err(errors)
 }
 
-/// Reports the modules of the simulation that the catalog lacks.
-fn missing_modules(loaded: &LoadedScenario) -> Vec<Diagnostic> {
+/// Reports the modules of the simulation that the catalog lacks. Those for bools
+/// are needed by a scenario with bools alone.
+fn missing_modules(loaded: &LoadedScenario, resolved: &ResolvedScenario<'_>) -> Vec<Diagnostic> {
     let modules = &loaded.project().catalog().modules;
-    let needed = [INPUT_MODULE.0, OUTPUT_MODULE.0, SOURCE_MODULE.0].into_iter();
-    let missing = needed.filter(|name| modules.get(name).is_none());
+    let float = SignalType::Float;
+    let mut needed = vec![float.input_module(), float.output_module(), SOURCE_MODULE.0];
+    let mut inputs = resolved.inputs.iter();
+    if inputs.any(|input| input.values.signal_type() == SignalType::Bool) {
+        needed.push(SignalType::Bool.input_module());
+    }
+    let mut outputs = resolved.outputs.iter();
+    if outputs.any(|output| output.limits.signal_type() == SignalType::Bool) {
+        needed.push(SignalType::Bool.output_module());
+    }
+    let missing = needed
+        .into_iter()
+        .filter(|name| modules.get(name).is_none());
     let scenario = loaded.scenario();
     let path = &scenario.content().catalog.path;
     missing
@@ -256,7 +269,7 @@ struct StandIn<'s> {
 enum Feed {
     /// Block of the bench.
     Added(Name),
-    /// `sim_in_f` of a graph of the user.
+    /// Block of a graph of the user.
     Own(HierarchicalName),
 }
 
@@ -348,16 +361,16 @@ impl<'a, 's> Builder<'a, 's> {
         self.follow_drivers(&mut project, &recorders);
 
         let own = self.resolved.inputs.iter().filter_map(|input| {
-            let name = own.get(input.stimulus.name())?.clone();
+            let name = own.get(input.signal.value.as_str())?.clone();
             (input.origin == InputOrigin::Module).then(|| StandIn {
                 input: input.clone(),
-                channel: input.stimulus.name().to_owned(),
+                channel: input.signal.value.as_str().to_owned(),
                 feed: Feed::Own(name),
             })
         });
         inputs.extend(own);
         inputs.sort_by(|a, b| {
-            let signal = |input: &StandIn<'s>| &input.input.stimulus.signal.value;
+            let signal = |input: &StandIn<'s>| &input.input.signal.value;
             signal(a).cmp(signal(b))
         });
         let schedules = read(&project, |flat| {
@@ -375,7 +388,8 @@ impl<'a, 's> Builder<'a, 's> {
             inputs: inputs
                 .into_iter()
                 .map(|input| BenchInput {
-                    stimulus: input.input.stimulus,
+                    signal: input.input.signal,
+                    values: input.input.values,
                     channel: input.channel,
                     schedule: match &input.feed {
                         Feed::Added(name) => schedule(name),
@@ -387,7 +401,7 @@ impl<'a, 's> Builder<'a, 's> {
                 .into_iter()
                 .map(|recorder| BenchOutput {
                     signal: recorder.output.signal,
-                    check: recorder.output.check,
+                    limits: recorder.output.limits,
                     schedule: schedule(&recorder.block),
                     channel: recorder.channel,
                 })
@@ -463,7 +477,7 @@ impl<'a, 's> Builder<'a, 's> {
         let mut names = BTreeMap::new();
         let mut inputs = Vec::new();
         for input in &self.resolved.inputs {
-            let port = ports.get(input.stimulus.name());
+            let port = ports.get(input.signal.value.as_str());
             let Some(port) = port.filter(|_| input.origin == InputOrigin::Inport) else {
                 continue;
             };
@@ -483,7 +497,7 @@ impl<'a, 's> Builder<'a, 's> {
         inputs
     }
 
-    /// Adds a `sim_in_f` with the first schedule.
+    /// Adds a block for the values of an input, with the first schedule.
     fn stand_in(
         &mut self,
         input: &ScenarioInput<'s>,
@@ -491,15 +505,16 @@ impl<'a, 's> Builder<'a, 's> {
         span: Option<Span>,
         graph: &mut Graph,
     ) -> StandIn<'s> {
-        let channel = self.channels[input.stimulus.name()].clone();
+        let channel = self.channels[input.signal.value.as_str()].clone();
         let arguments = vec![
             (
                 SCHEDULE,
                 ArgumentValue::Text(self.first_schedule().to_string()),
             ),
-            (INPUT_MODULE.1, ArgumentValue::Text(channel.clone())),
+            (INPUT_NAME, ArgumentValue::Text(channel.clone())),
         ];
-        add(graph, block(&name, INPUT_MODULE.0, span, arguments, None));
+        let module = input.values.signal_type().input_module();
+        add(graph, block(&name, module, span, arguments, None));
         StandIn {
             input: input.clone(),
             channel,
@@ -691,7 +706,8 @@ impl<'a, 's> Builder<'a, 's> {
             let draft = &flat.draft;
             let mut found: BTreeMap<String, usize> = BTreeMap::new();
             for reader in &draft.blocks {
-                let is_reader = !self.is_cut(&reader.name) && reader.module.name != OUTPUT_MODULE.0;
+                let is_recorder = is_output_module(&reader.module.name);
+                let is_reader = !self.is_cut(&reader.name) && !is_recorder;
                 let Some(schedule) = reader.run_by().filter(|_| is_reader) else {
                     continue;
                 };
@@ -756,10 +772,11 @@ impl<'a, 's> Builder<'a, 's> {
                     SCHEDULE,
                     ArgumentValue::Text(self.first_schedule().to_string()),
                 ),
-                (OUTPUT_MODULE.1, ArgumentValue::Text(channel.clone())),
+                (OUTPUT_NAME, ArgumentValue::Text(channel.clone())),
             ];
-            let input = Some((OUTPUT_MODULE.2, wire));
-            let added = block(&name, OUTPUT_MODULE.0, span, arguments, input);
+            let input = Some((OUTPUT_VALUE, wire));
+            let module = output.limits.signal_type().output_module();
+            let added = block(&name, module, span, arguments, input);
             add(project.top.content_mut(), added);
             recorders.push(Recorder {
                 output: output.clone(),
@@ -774,11 +791,8 @@ impl<'a, 's> Builder<'a, 's> {
     fn recorded(&self, draft: &Draft<'_>) -> BTreeSet<String> {
         let blocks = draft.blocks.iter();
         let blocks = blocks.filter(|block| !self.is_cut(&block.name));
-        let modules = [OUTPUT_MODULE.0, BOOL_OUTPUT_MODULE];
-        let names = blocks.flat_map(|block| {
-            let name = |module| text(block, (module, OUTPUT_MODULE.1));
-            modules.into_iter().filter_map(name)
-        });
+        let recorders = blocks.filter(|block| is_output_module(&block.module.name));
+        let names = recorders.filter_map(|block| text(block, OUTPUT_NAME));
         names.map(str::to_owned).collect()
     }
 
@@ -794,7 +808,7 @@ impl<'a, 's> Builder<'a, 's> {
         let graph = self.resolved.graph.content();
         let of_inport = |port: &str| {
             let mut inputs = inputs.iter();
-            let input = inputs.find(|input| input.input.stimulus.name() == port)?;
+            let input = inputs.find(|input| input.input.signal.value.as_str() == port)?;
             match &input.feed {
                 Feed::Added(name) => Some(output_of(name.clone())),
                 Feed::Own(_) => None,
@@ -870,7 +884,7 @@ impl<'a, 's> Builder<'a, 's> {
             let inputs = self.resolved.inputs.iter();
             let signals = inputs.filter(|input| input.origin == InputOrigin::CutBlock);
             let drivers = signals.filter_map(|input| {
-                let signal = &input.stimulus.signal.value;
+                let signal = &input.signal.value;
                 let End::Output { block, .. } =
                     flat.source_end(root?, &wire_of(signal)?, |_, _| {})?
                 else {
@@ -907,7 +921,7 @@ impl<'a, 's> Builder<'a, 's> {
         reached
     }
 
-    /// Removes the blocks that are left out, and puts a `sim_in_f` in the place of
+    /// Removes the blocks that are left out, and puts a block in the place of
     /// each of their signals. Returns these with their signals.
     fn leave_out(
         &mut self,
@@ -930,7 +944,7 @@ impl<'a, 's> Builder<'a, 's> {
             .filter(|input| input.origin == InputOrigin::CutBlock)
             .collect();
         for input in &inputs {
-            let signal = &input.stimulus.signal.value;
+            let signal = &input.signal.value;
             let Some(WireReference::Output { block, output }) = wire_of(signal) else {
                 continue;
             };
@@ -938,7 +952,7 @@ impl<'a, 's> Builder<'a, 's> {
                 continue;
             };
             let is_of_block = |other: &&&ScenarioInput<'_>| {
-                let wire = wire_of(&other.stimulus.signal.value);
+                let wire = wire_of(&other.signal.value);
                 matches!(wire, Some(WireReference::Output { block: other, .. }) if other == block)
             };
             let name = if inputs.iter().filter(is_of_block).count() == 1 {
@@ -1138,7 +1152,7 @@ impl<'a, 's> Builder<'a, 's> {
 /// Names the channels of the inputs: by the signal, or a shorter name for one
 /// that no channel can have.
 fn input_channels<'s>(inputs: &[ScenarioInput<'s>]) -> BTreeMap<&'s str, String> {
-    let signals = inputs.iter().map(|input| input.stimulus.name());
+    let signals = inputs.iter().map(|input| input.signal.value.as_str());
     let (short, long): (Vec<_>, Vec<_>) =
         signals.partition(|signal| signal.len() <= MAX_NAME_BYTES);
     let mut taken: BTreeSet<String> = short.iter().map(|&signal| signal.to_owned()).collect();
@@ -1165,21 +1179,25 @@ fn read<R>(project: &LoadedProject, use_flat: impl FnOnce(&Flat<'_, '_>) -> R) -
     use_flat(&resolution.flat(project, &mut ignored))
 }
 
-/// Returns the names of the blocks of `sim_in_f` by their signal.
+/// Returns the names of the blocks that take a value from outside by their
+/// signal.
 fn own_inputs(draft: &Draft<'_>) -> BTreeMap<String, HierarchicalName> {
     let texts = draft.blocks.iter().filter_map(|block| {
-        let text = text(block, INPUT_MODULE)?;
+        SignalType::of_input_module(&block.module.name)?;
+        let text = text(block, INPUT_NAME)?;
         Some((text.to_owned(), block.name.clone()))
     });
     texts.collect()
 }
 
-/// Returns the text of an argument of a block of the module.
-fn text<'p>(
-    block: &FlatBlock<'p, Option<Argument<'p>>>,
-    (module, argument): (&str, &str),
-) -> Option<&'p str> {
-    let mut given = block.given().filter(|_| block.module.name == module);
+fn is_output_module(module: &str) -> bool {
+    let mut types = SignalType::ALL.into_iter();
+    types.any(|signal_type| signal_type.output_module() == module)
+}
+
+/// Returns the text of an argument of a block.
+fn text<'p>(block: &FlatBlock<'p, Option<Argument<'p>>>, argument: &str) -> Option<&'p str> {
+    let mut given = block.given();
     given.find_map(|(other, value)| match value {
         Argument::Text(text) if other.name == argument => Some(text),
         _ => None,

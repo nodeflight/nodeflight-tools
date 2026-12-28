@@ -18,13 +18,14 @@
 
 use std::io::Write;
 
-use nf_record::{Channel, Channels, Header, Name, Period, Sample, Type, Value, WriteError, Writer};
+use nf_record::{Channel, Channels, Header, Name, Period, Sample, Value, WriteError, Writer};
 
 use crate::clock::{Clock, Run};
+use crate::recording::record_type;
 use crate::signal::Signal;
 use crate::value::{SimulatedTime, ValueError};
 
-/// Signal for one input, a `sim_in_f`.
+/// Signal for one input, a `sim_in_f` or `sim_in_b` by its type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stimulus {
     input: Name,
@@ -38,7 +39,8 @@ impl Stimulus {
     ///
     /// A sine or chirp from half of the rate of the schedule on is an error: its
     /// samples show another frequency.
-    pub fn new(input: Name, clock: Clock, signal: Signal) -> Result<Self, ValueError> {
+    pub fn new(input: Name, clock: Clock, signal: impl Into<Signal>) -> Result<Self, ValueError> {
+        let signal = signal.into();
         let rate = clock.hertz();
         match signal.highest_frequency() {
             Some(frequency) if frequency >= rate / 2.0 => {
@@ -62,7 +64,7 @@ impl Stimulus {
     ///
     /// A sample at time 0 comes first, also when a decimated schedule has no run
     /// there: the firmware counts the times of a record from its first sample.
-    pub fn samples(&self, duration: SimulatedTime) -> impl Iterator<Item = (u64, f32)> {
+    pub fn samples(&self, duration: SimulatedTime) -> impl Iterator<Item = (u64, Value)> {
         let start = Run {
             time_us: 0,
             seconds: 0.0,
@@ -82,7 +84,7 @@ impl Stimulus {
     ) -> Result<(), WriteError> {
         let channel = Channel {
             name: self.input.clone(),
-            value_type: Type::Float,
+            value_type: record_type(self.signal.signal_type()),
         };
         let channels = Channels::new(vec![channel]).expect("one channel is within the limits");
         let header = Header {
@@ -97,7 +99,7 @@ impl Stimulus {
                 number,
                 // The clock keeps the step within the type.
                 time_us: u32::try_from(time_us - last_us).unwrap_or(u32::MAX),
-                values: vec![Value::Float(value)],
+                values: vec![value],
             })?;
             last_us = time_us;
         }

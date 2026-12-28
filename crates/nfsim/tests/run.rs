@@ -217,7 +217,7 @@ fn a_run_writes_reports_and_records() {
         assert!(read("out") == read("records"), "{name}");
     }
 
-    // The firmware gets the channels of the sim_in_f, with a sample at time 0.
+    // The firmware gets the channels of the inputs, with a sample at time 0.
     let mut received = Vec::new();
     for name in bench.names("received") {
         let record = fs::read(bench.path("received").join(name)).expect("record is readable");
@@ -288,6 +288,187 @@ checks
     );
     assert!(out.starts_with("s.nfscen: failed\n"), "{out}");
     assert_eq!(bench.names("out").len(), 4);
+}
+
+/// Bools of the graph `sim`: an input of `odd`, and a block of `fast`.
+const BOOLS: &str = r#"duration 0.02
+
+param gain 2.5
+
+stimulus arm {
+    switch 0.001 0.002 from=#false
+}
+stimulus u {
+    constant 1.0
+}
+stimulus v {
+    constant 1.0
+}
+stimulus w {
+    constant 1.0
+}
+
+check "over.out" {
+    holds #false until=0.004
+    changes 0.005 0.0102 from=#false within=0.001
+}
+"#;
+
+fn bool_bench(nodes: &str) -> Bench {
+    let bench = Bench::new(nodes);
+    let graph = bench.read("project/top.nfgraph")
+        + "block over module=threshold_f { at 0 600; arg schedule=fast level=0.5 hysteresis=0; input in from=\"u.out\"; }
+block arm module=sim_in_b { at 0 700; arg schedule=odd name=arm; }
+";
+    bench.write("project/top.nfgraph", &graph);
+    bench
+}
+
+/// Prepares records of a bool that changes at each of the times.
+fn prepare_changes(bench: &Bench, times_us: &[u64]) {
+    let value = |_: &str, time| {
+        let past = times_us.iter().filter(|change| **change <= time).count();
+        Value::Bool(past % 2 == 1)
+    };
+    bench.prepare_values(value, |_| {});
+}
+
+/// Returns the lines of the report after `checks`, and the checks of the JSON.
+fn checks(bench: &Bench, out: &str) -> (String, serde_json::Value) {
+    let (_, checks) = out.split_once("\nchecks\n").expect("report has checks");
+    let json = bench.read("out/report.json");
+    let document: serde_json::Value = serde_json::from_str(&json).expect("report is JSON");
+    (checks.to_owned(), document["checks"].clone())
+}
+
+#[test]
+fn a_report_names_the_changes_of_a_bool() {
+    let bench = bool_bench(BOOLS);
+    prepare_changes(&bench, &[5000, 12_000]);
+    let (code, out, err) = bench.run("out");
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{out}");
+    let (text, json) = checks(&bench, &out);
+    assert_eq!(
+        text,
+        "  over.out: passed, holds #false after=0 until=0.004
+  over.out: passed, changes 0.005 0.0102 from=#false within=0.001
+    changes: true at 0.005 s, false at 0.012 s
+"
+    );
+    assert_eq!(
+        json,
+        serde_json::json!([
+            {
+                "signal": "over.out",
+                "limit": "holds #false after=0 until=0.004",
+                "result": "passed",
+            },
+            {
+                "signal": "over.out",
+                "limit": "changes 0.005 0.0102 from=#false within=0.001",
+                "result": "passed",
+                "changes": [
+                    { "time": 0.005, "value": true },
+                    { "time": 0.012, "value": false },
+                ],
+            },
+        ])
+    );
+    // The firmware gets a channel of bools.
+    let mut values = Vec::new();
+    for name in bench.names("received") {
+        let record = fs::read(bench.path("received").join(name)).expect("record is readable");
+        let reader = Reader::new(&record[..]).expect("header is valid");
+        if reader.header().channels[0].name.as_str() == "arm" {
+            values.extend(reader.map(|sample| sample.expect("sample is valid").values[0]));
+        }
+    }
+    let expected = (0..60).map(|run| Value::Bool((3..6).contains(&run)));
+    assert_eq!(values, expected.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_report_names_the_first_difference_of_a_bool() {
+    for (times, holds, changes, first) in [
+        (
+            &[3000][..],
+            "failed, holds #false after=0 until=0.004\n    first true at 0.003 s\n",
+            "first difference: unexpected true at 0.003 s",
+            serde_json::json!({ "difference": "unexpected", "time": 0.003, "value": true }),
+        ),
+        (
+            &[7000],
+            "passed, holds #false after=0 until=0.004\n",
+            "first difference: missing true from 0.005 s to 0.006 s",
+            serde_json::json!({
+                "difference": "missing", "from": 0.005, "until": 0.006, "value": true
+            }),
+        ),
+        (
+            &[6000, 8000],
+            "passed, holds #false after=0 until=0.004\n",
+            "first difference: unexpected false at 0.008 s",
+            serde_json::json!({ "difference": "unexpected", "time": 0.008, "value": false }),
+        ),
+    ] {
+        let bench = bool_bench(BOOLS);
+        prepare_changes(&bench, times);
+        let (code, out, _) = bench.run("out");
+        assert_eq!(code, Some(1), "{out}");
+        assert!(out.starts_with("s.nfscen: failed\n"), "{out}");
+        let (text, json) = checks(&bench, &out);
+        let limit = "changes 0.005 0.0102 from=#false within=0.001";
+        assert_eq!(
+            text,
+            format!("  over.out: {holds}  over.out: failed, {limit}\n    {changes}\n")
+        );
+        assert_eq!(json[1]["result"], "failed");
+        assert_eq!(json[1]["first"], first);
+        if json[0]["result"] == "failed" {
+            let first = serde_json::json!({ "time": 0.003, "value": true });
+            assert_eq!(json[0]["first"], first);
+        }
+        assert!(!out.contains("worst"), "{out}");
+    }
+}
+
+#[test]
+fn a_check_of_a_bool_without_its_samples_is_an_error() {
+    let changes = "changes 0.005 0.0102 from=#false within=0.001";
+    for (to, error) in [
+        (
+            "changes 0.005 0.0102 from=#false within=0.006",
+            "Overlapping samples of times 0.005 and 0.0102",
+        ),
+        (
+            "changes 0.0051 0.0052 from=#false within=0",
+            "Overlapping samples of times 0.0051 and 0.0052",
+        ),
+        (
+            "changes 0.0195 from=#false within=0.001",
+            "Missing sample from time 0.0195 on",
+        ),
+    ] {
+        let bench = bool_bench(&BOOLS.replace(changes, to));
+        prepare_changes(&bench, &[5000, 12_000]);
+        check_error(
+            &bench,
+            &format!("s.nfscen:21:7: error: [check error]: {error}: {to}\n"),
+        );
+    }
+    let bench = bool_bench(&BOOLS.replace("until=0.004", "after=0.0041 until=0.0049"));
+    prepare_changes(&bench, &[5000, 12_000]);
+    check_error(
+        &bench,
+        "s.nfscen:21:7: error: [check error]: Missing samples in time of limit: holds #false after=0.0041 until=0.0049\n",
+    );
+    // A record with another type is not the one of the bench.
+    let bench = bool_bench(BOOLS);
+    bench.prepare(|_, _| 1.0, |_| {});
+    check_error(
+        &bench,
+        "[record error]: Invalid type of channel over.out, expected bool, found float in fast.nfrec\n",
+    );
 }
 
 #[test]

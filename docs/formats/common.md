@@ -283,7 +283,7 @@ These errors are not messages of the loader in this form:
 | `[schema error]: Unknown property <key>` | E | The property is not in the table for the node |
 | `[schema error]: Missing property <key>` | E | A required property is left out |
 | `[schema error]: Expected <n> arguments, found <m>` | E | Wrong number of arguments. `<n>` is `1 or more` for a list |
-| `[schema error]: Invalid <type> <value>` | E | The value is not of the type of the table. `<type>` is the name of the type, `int, float or bool` for a value of a param |
+| `[schema error]: Invalid <type> <value>` | E | The value is not of the type of the table. `<type>` is the name of the type, `int, float or bool` for a value of a param and `float or bool` for a `constant` |
 | `[range error]: Invalid value <value> of <item>, range <min> to <max>` | E | An `int` is outside the range of the table. `<item>` is the key of the property, or the node of an argument |
 | `[path error]: Invalid file name <path>` | E | See [Paths](#paths). At the item that names the file or its directory, and at `1:1` of the `.nfproj` file |
 | `[schema error]: Invalid keyword <value>, expected <list>` | E | `<list>` holds the keywords of the table, joined by a comma and a space |

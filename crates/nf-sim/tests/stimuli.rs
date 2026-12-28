@@ -20,26 +20,27 @@ mod common;
 
 use std::f64::consts::TAU;
 
-use common::{clock, level, microseconds, name, samples, stimulus, time};
+use common::{clock, float, level, microseconds, name, samples, stimulus, time};
 use nf_record::{Channel, Channels, Header, Reader, Sample, Type, Value, Writer};
 use nf_sim::{
-    Chirp, Clock, Frequency, Level, Playback, PlaybackError, Signal, SimulatedTime, Stimulus,
-    Swing, Time, ValueError, Window,
+    BoolSignal, Chirp, Clock, FloatSignal, Frequency, Level, Playback, PlaybackError,
+    SimulatedTime, Stimulus, Swing, Time, ValueError, Window,
 };
 
 /// Returns the samples of the first `duration` microseconds.
-fn sampled(clock: Clock, signal: Signal, duration: u64) -> Vec<(u64, f32)> {
+fn sampled(clock: Clock, signal: FloatSignal, duration: u64) -> Vec<(u64, f32)> {
     let stimulus = stimulus("u", clock, signal);
-    stimulus.samples(microseconds(duration)).collect()
+    let samples = stimulus.samples(microseconds(duration));
+    samples.map(|(time, value)| (time, float(value))).collect()
 }
 
 fn times(clock: Clock, duration: u64) -> Vec<u64> {
-    let samples = sampled(clock, Signal::Constant(level(1.0)), duration);
+    let samples = sampled(clock, FloatSignal::Constant(level(1.0)), duration);
     samples.into_iter().map(|(time, _)| time).collect()
 }
 
-fn step(at: f64) -> Signal {
-    Signal::Step {
+fn step(at: f64) -> FloatSignal {
+    FloatSignal::Step {
         at: time(at),
         from: level(-1.0),
         to: level(2.0),
@@ -144,9 +145,12 @@ fn a_step_at_a_run_is_at_that_run() {
                     .samples(duration)
                     .skip(run.saturating_sub(1) as usize);
                 if run > 0 {
-                    assert_eq!(last.next().map(|(_, value)| value), Some(-1.0));
+                    assert_eq!(
+                        last.next().map(|(_, value)| value),
+                        Some(Value::Float(-1.0))
+                    );
                 }
-                assert_eq!(last.next(), Some((microseconds, 2.0)));
+                assert_eq!(last.next(), Some((microseconds, Value::Float(2.0))));
             }
             if run > 200 {
                 break;
@@ -158,7 +162,7 @@ fn a_step_at_a_run_is_at_that_run() {
 #[test]
 fn a_ramp_is_exact_at_its_ends() {
     let window = Window::new(time(0.002), time(0.006)).expect("window is valid");
-    let signal = Signal::Ramp {
+    let signal = FloatSignal::Ramp {
         window,
         from: level(0.1),
         to: level(-0.7),
@@ -172,7 +176,7 @@ fn a_ramp_is_exact_at_its_ends() {
 
 #[test]
 fn a_sine_has_its_values_at_the_exact_times() {
-    let signal = Signal::Sine {
+    let signal = FloatSignal::Sine {
         frequency: hertz(50.0),
         swing: swing(2.0, 1.0),
     };
@@ -197,7 +201,7 @@ fn a_chirp_has_a_logarithmic_frequency() {
             duration,
             swing: swing(1.0, 0.0),
         };
-        let samples = sampled(clock(8000), Signal::Chirp(chirp), 2_500_000);
+        let samples = sampled(clock(8000), FloatSignal::Chirp(chirp), 2_500_000);
         // Sum of the frequency over small steps, by the rule of Simpson.
         let frequency = |t: f64| from * (to / from).powf(t.min(2.0) / 2.0);
         let mut periods = 0.0;
@@ -209,6 +213,48 @@ fn a_chirp_has_a_logarithmic_frequency() {
             periods += sum * h / 6.0;
         }
     }
+}
+
+/// Returns the bools at 10 Hz for 1 s, and those of the same stimulus read back
+/// from its record.
+fn bools(clock: Clock, signal: BoolSignal) -> Vec<bool> {
+    let bool_of = |value| match value {
+        Value::Bool(value) => value,
+        other => panic!("{other:?} is no bool"),
+    };
+    let duration = microseconds(1_000_000);
+    let first = stimulus("u", clock, signal);
+    let samples: Vec<_> = first.samples(duration).collect();
+    let mut record = Vec::new();
+    first
+        .write_record(duration, &mut record)
+        .expect("vector is writable");
+    let reader = Reader::new(&record[..]).expect("header is valid");
+    assert_eq!(reader.header().channels[0].value_type, Type::Bool);
+    let playback = Playback::<bool>::read(reader, &name("u"), Time::ZERO).expect("channel");
+    let again = stimulus("u", clock, BoolSignal::Playback(playback));
+    assert!(again.samples(duration).eq(samples.iter().copied()));
+    samples
+        .into_iter()
+        .map(|(_, value)| bool_of(value))
+        .collect()
+}
+
+#[test]
+fn a_switch_changes_at_each_time() {
+    let switch = |from, times: &[f64]| BoolSignal::Switch {
+        from,
+        times: times.iter().copied().map(time).collect(),
+    };
+    let (off, on) = (false, true);
+    assert_eq!(bools(clock(10), BoolSignal::Constant(on)), [on; 10]);
+    // The times 0.3 and 0.7 have no exact binary form.
+    let found = bools(clock(10), switch(off, &[0.3, 0.7]));
+    assert_eq!(found, [off, off, off, on, on, on, on, off, off, off]);
+    let found = bools(clock(5), switch(on, &[0.0, 0.3, 0.8]));
+    assert_eq!(found, [off, off, on, on, off]);
+    // Between two runs, two changes leave no trace.
+    assert_eq!(bools(clock(5), switch(on, &[0.3, 0.35])), [on; 5]);
 }
 
 /// Returns a record with the channels `a` (float), `b` (bool) and `c` (float).
@@ -232,16 +278,16 @@ fn record(values: [f32; 3]) -> Vec<u8> {
     writer.finish().expect("vector is writable")
 }
 
-fn playback(record: &[u8], channel: &str, offset: f64) -> Result<Playback, PlaybackError> {
+fn playback(record: &[u8], channel: &str, offset: f64) -> Result<Playback<f32>, PlaybackError> {
     let reader = Reader::new(record).expect("header is valid");
-    Playback::read(reader, &name(channel), time(offset))
+    Playback::<f32>::read(reader, &name(channel), time(offset))
 }
 
 #[test]
 fn a_recording_holds_its_values() {
     let record = record([1.0, 2.0, 3.0]);
     let values = |channel, offset| -> Vec<f32> {
-        let signal = Signal::Playback(playback(&record, channel, offset).expect("channel"));
+        let signal = FloatSignal::Playback(playback(&record, channel, offset).expect("channel"));
         let samples = sampled(clock(5000), signal, 1800);
         samples.into_iter().map(|(_, value)| value).collect()
     };
@@ -261,7 +307,7 @@ fn a_recording_holds_its_values() {
 
 #[test]
 fn a_recording_at_the_rate_of_the_schedule_is_repeated_exactly() {
-    let ramp = Signal::Ramp {
+    let ramp = FloatSignal::Ramp {
         window: Window::new(Time::ZERO, time(0.01)).expect("window is valid"),
         from: level(0.0),
         to: level(1.0),
@@ -272,7 +318,7 @@ fn a_recording_at_the_rate_of_the_schedule_is_repeated_exactly() {
     original
         .write_record(duration, &mut record)
         .expect("vector is writable");
-    let signal = Signal::Playback(playback(&record, "u", 0.0).expect("channel"));
+    let signal = FloatSignal::Playback(playback(&record, "u", 0.0).expect("channel"));
     let repeated = stimulus("u", clock(3000), signal);
     assert!(original.samples(duration).eq(repeated.samples(duration)));
 }
@@ -292,6 +338,15 @@ fn channels_that_cannot_be_played_are_errors() {
     assert_eq!(
         message(&record([1.0, 2.0, f32::NAN]), "c"),
         "[playback error]: Invalid value NaN of channel c at 1000 us, expected finite float"
+    );
+    let bools = |channel| {
+        let reader = Reader::new(&good[..]).expect("header is valid");
+        Playback::<bool>::read(reader, &name(channel), Time::ZERO)
+    };
+    assert!(bools("b").is_ok());
+    assert_eq!(
+        bools("c").expect_err("channel is refused").to_string(),
+        "[playback error]: Invalid type of channel c, expected bool, found float"
     );
     let samples = 3 * (8 + 3 * 4);
     let empty = &good[..good.len() - samples];
@@ -376,12 +431,12 @@ fn values_without_sense_are_errors() {
 
 #[test]
 fn a_sine_beyond_half_of_the_rate_is_an_error() {
-    let sine = |frequency| Signal::Sine {
+    let sine = |frequency| FloatSignal::Sine {
         frequency: hertz(frequency),
         swing: swing(1.0, 0.0),
     };
     let chirp = |from, to| {
-        Signal::Chirp(Chirp {
+        FloatSignal::Chirp(Chirp {
             from: hertz(from),
             to: hertz(to),
             duration: microseconds(1),

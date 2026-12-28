@@ -223,16 +223,24 @@ fn completion_offers_nodes_properties_and_names() {
         ),
         (
             "stimulus x { |",
-            &["chirp", "constant", "playback", "ramp", "sine", "step"],
+            &[
+                "chirp", "constant", "playback", "ramp", "sine", "step", "switch",
+            ],
         ),
         ("stimulus x { constant 1; |", &[]),
         ("stimulus x { ramp at=0 |", &["from", "to", "until"]),
-        ("check x { |", &["overshoot", "range", "settle"]),
+        (
+            "check x { |",
+            &["changes", "holds", "overshoot", "range", "settle"],
+        ),
         (
             "check x { range min=0; |",
-            &["overshoot", "range", "settle"],
+            &["changes", "holds", "overshoot", "range", "settle"],
         ),
         ("check x { range |", &["after", "max", "min", "until"]),
+        ("stimulus x { switch 0.1 |", &["from"]),
+        ("check x { holds #true |", &["after", "until"]),
+        ("check x { changes 0.1 |", &["from", "within"]),
         ("schedule |", &["loop"]),
         ("schedule loop |", &["frequency", "override", "priority"]),
         ("cut |", &["ctrl", "err", "plant"]),
@@ -278,7 +286,10 @@ fn a_bool_input_module_has_an_error_and_no_suggestion() {
     let found = found.iter().find(|(path, _)| *path == STEP);
     let (_, found) = found.expect("scenario has findings");
     let headlines: Vec<_> = found.iter().map(|f| f.headline.as_str()).collect();
-    assert_eq!(headlines, ["Expected float for setpoint, found bool"]);
+    assert_eq!(
+        headlines,
+        ["Expected bool for setpoint, found float of step"]
+    );
     let labels = labels(&memory, STEP, "record", "stimulus |\nrecord");
     assert_eq!(labels, Vec::<String>::new());
 }

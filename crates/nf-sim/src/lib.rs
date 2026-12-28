@@ -23,13 +23,15 @@
 //! 4. [`Identity`] checks that the records are of the expected firmware,
 //!    configuration and params.
 //! 5. [`Recording`] reads the values of a record, one per run of its schedule.
-//! 6. [`evaluate`] checks the values of a signal against a limit.
+//! 6. [`evaluate`] and [`evaluate_bool`] check the values of a signal against a
+//!    limit.
 //!
-//! [`signal`], [`Clock::of_schedule`] and [`evaluate`] take the items of a
+//! [`signal`], [`Clock::of_schedule`] and the checks take the items of a
 //! scenario and its test bench from `nf-core`.
 //!
 //! The process needs Unix, and is tested on Linux.
 
+mod bool_limit;
 mod clock;
 mod configuration;
 mod identity;
@@ -44,6 +46,9 @@ mod stimulus;
 mod value;
 mod waveform;
 
+pub use bool_limit::{
+    BoolLimitError, BoolOutcome, Change, ChangesOutcome, HoldsOutcome, MissingChange, evaluate_bool,
+};
 pub use clock::{Clock, Run};
 pub use configuration::{Configuration, ConfigurationError};
 pub use identity::{Identity, IdentityValue, Mismatch, RecordError};
@@ -53,7 +58,7 @@ pub use playback::{Playback, PlaybackError};
 #[cfg(unix)]
 pub use process::{Batch, Captured, End, MAX_CAPTURED_BYTES, Report, RunError, Running};
 pub use recording::{Recording, RecordingError};
-pub use signal::{Chirp, Signal, Swing, Window};
+pub use signal::{BoolSignal, Chirp, FloatSignal, Signal, Swing, Window};
 pub use stimulus::Stimulus;
 pub use value::{Frequency, Level, SimulatedTime, Time, ValueError};
 pub use waveform::{WaveformError, signal};

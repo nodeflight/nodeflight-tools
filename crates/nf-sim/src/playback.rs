@@ -21,6 +21,7 @@ use std::fmt;
 use std::io::Read;
 
 use nf_core::Shown;
+use nf_core::compile::scenario::SignalType;
 use nf_record::{Name, ReadError, Reader, Type, Value};
 
 use crate::value::Time;
@@ -30,11 +31,11 @@ use crate::value::Time;
 /// The value holds from one sample to the next. Before the first sample it is
 /// the first one, after the last sample the last one.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Playback {
-    first: f32,
+pub struct Playback<T> {
+    first: T,
     /// Later samples with their simulated time in microseconds, which never
     /// falls.
-    later: Vec<(u64, f32)>,
+    later: Vec<(u64, T)>,
 }
 
 /// Reason why a channel cannot be played back.
@@ -43,9 +44,10 @@ pub enum PlaybackError {
     Read(ReadError),
     /// The record does not have the channel.
     Missing(Name),
-    /// The channel is no `float`, the type of the inputs of a simulation.
+    /// The channel has another type than the input.
     Type {
         channel: Name,
+        expected: SignalType,
         found: Type,
     },
     /// A sample is not finite.
@@ -59,13 +61,50 @@ pub enum PlaybackError {
     Empty,
 }
 
-impl Playback {
-    /// Reads the channel `channel`. The first sample of the record is at the
+impl Playback<f32> {
+    /// Reads the float channel `channel`. The first sample of the record is at
+    /// the simulated time `offset`, rounded to the nearest microsecond.
+    pub fn read<R: Read>(
+        record: Reader<R>,
+        channel: &Name,
+        offset: Time,
+    ) -> Result<Self, PlaybackError> {
+        Self::read_with(record, channel, offset, |value| match value {
+            Value::Float(value) if value.is_finite() => Ok(value),
+            Value::Float(value) => Err(Refused::NotFinite(value)),
+            _ => Err(Refused::Type(SignalType::Float)),
+        })
+    }
+}
+
+impl Playback<bool> {
+    /// Reads the bool channel `channel`. The first sample of the record is at the
     /// simulated time `offset`, rounded to the nearest microsecond.
     pub fn read<R: Read>(
+        record: Reader<R>,
+        channel: &Name,
+        offset: Time,
+    ) -> Result<Self, PlaybackError> {
+        Self::read_with(record, channel, offset, |value| match value {
+            Value::Bool(value) => Ok(value),
+            _ => Err(Refused::Type(SignalType::Bool)),
+        })
+    }
+}
+
+/// Reason why a value cannot be played back.
+enum Refused {
+    /// The input has this type.
+    Type(SignalType),
+    NotFinite(f32),
+}
+
+impl<T: Copy> Playback<T> {
+    fn read_with<R: Read>(
         mut record: Reader<R>,
         channel: &Name,
         offset: Time,
+        convert: impl Fn(Value) -> Result<T, Refused>,
     ) -> Result<Self, PlaybackError> {
         let mut channels = record.header().channels.iter();
         let Some(index) = channels.position(|found| found.name == *channel) else {
@@ -76,22 +115,22 @@ impl Playback {
         let mut samples = record.by_ref().map(|sample| {
             let sample = sample.map_err(PlaybackError::Read)?;
             time_us = time_us.saturating_add(sample.time_us.into());
-            match sample.values.get(index) {
-                Some(Value::Float(value)) if value.is_finite() => {
-                    Ok((offset_us.saturating_add(time_us), *value))
-                }
-                Some(Value::Float(value)) => Err(PlaybackError::Value {
+            // A sample has a value for every channel.
+            let value = sample.values.get(index).copied();
+            let value = value.ok_or_else(|| PlaybackError::Missing(channel.clone()))?;
+            let converted = convert(value).map_err(|refused| match refused {
+                Refused::Type(expected) => PlaybackError::Type {
                     channel: channel.clone(),
-                    value: *value,
-                    time_us,
-                }),
-                Some(value) => Err(PlaybackError::Type {
-                    channel: channel.clone(),
+                    expected,
                     found: value.value_type(),
-                }),
-                // A sample has a value for every channel.
-                None => Err(PlaybackError::Missing(channel.clone())),
-            }
+                },
+                Refused::NotFinite(value) => PlaybackError::Value {
+                    channel: channel.clone(),
+                    value,
+                    time_us,
+                },
+            })?;
+            Ok((offset_us.saturating_add(time_us), converted))
         });
         let (_, first) = samples.next().ok_or(PlaybackError::Empty)??;
         Ok(Self {
@@ -101,7 +140,7 @@ impl Playback {
     }
 
     /// Returns the value at a time.
-    pub(crate) fn at(&self, time_us: u64) -> f32 {
+    pub(crate) fn at(&self, time_us: u64) -> T {
         let past = self.later.partition_point(|(time, _)| *time <= time_us);
         let last = past.checked_sub(1).and_then(|index| self.later.get(index));
         last.map_or(self.first, |(_, value)| *value)
@@ -117,9 +156,13 @@ impl fmt::Display for PlaybackError {
                 "[playback error]: Missing channel {}",
                 Shown(channel.as_str())
             ),
-            Self::Type { channel, found } => write!(
+            Self::Type {
+                channel,
+                expected,
+                found,
+            } => write!(
                 f,
-                "[playback error]: Invalid type of channel {}, expected float, found {found}",
+                "[playback error]: Invalid type of channel {}, expected {expected}, found {found}",
                 Shown(channel.as_str())
             ),
             Self::Value {

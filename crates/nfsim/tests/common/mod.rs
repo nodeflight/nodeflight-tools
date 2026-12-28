@@ -29,9 +29,7 @@ use std::sync::OnceLock;
 use nf_core::compile::bench::build;
 use nf_core::compile::scenario::resolve;
 use nf_core::model::LoadedScenario;
-use nf_record::{
-    BuildId, Channel, Channels, Digest, Header, Name, Reader, Sample, Type, Value, Writer,
-};
+use nf_record::{BuildId, Channel, Channels, Digest, Header, Name, Reader, Sample, Value, Writer};
 use nf_sim::{Clock, Configuration, SimulatedTime};
 use tempfile::TempDir;
 
@@ -177,6 +175,12 @@ impl Bench {
     /// Prepares the records of the stand-in: `value` gives the value of a channel
     /// at a time in microseconds, and `change` edits each header.
     pub fn prepare(&self, value: impl Fn(&str, u64) -> f32, change: impl Fn(&mut Header)) {
+        self.prepare_values(|name, time| Value::Float(value(name, time)), change);
+    }
+
+    /// Prepares records as [`Self::prepare`], with values of any type. A channel
+    /// has the type of its value at time 0.
+    pub fn prepare_values(&self, value: impl Fn(&str, u64) -> Value, change: impl Fn(&mut Header)) {
         let path = self.path("project/scenarios/s.nfscen");
         let loaded = LoadedScenario::open(&path).expect("scenario loads");
         let resolved = resolve(&loaded).expect("scenario is valid");
@@ -204,7 +208,7 @@ impl Bench {
             let channels: Vec<_> = outputs
                 .map(|output| Channel {
                     name: Name::new(output.channel.as_str()).expect("channel has a name"),
-                    value_type: Type::Float,
+                    value_type: value(&output.channel, 0).value_type(),
                 })
                 .collect();
             if channels.is_empty() {
@@ -228,7 +232,7 @@ impl Bench {
             let mut last = None;
             for (number, time) in (0..).zip(clock.run_times(duration)) {
                 let step = time - last.unwrap_or(time);
-                let values = names.iter().map(|name| Value::Float(value(name, time)));
+                let values = names.iter().map(|name| value(name, time));
                 let sample = Sample {
                     number,
                     time_us: step.try_into().expect("step is short"),

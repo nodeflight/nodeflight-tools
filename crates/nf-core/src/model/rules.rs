@@ -23,9 +23,10 @@ use nf_kdl::Shown;
 
 use super::simulation::is_finite_swing;
 use super::{
-    Access, ArgumentValue, At, BlockKind, Digest, File, Graph, Level, Library, Limit, Lock, Name,
-    NumericParam, Param, ParamKind, Project, ProjectPath, Real, Scenario, Source, SourceFile,
-    Waveform, WireReference,
+    Access, ArgumentValue, At, BlockKind, BoolLimit, BoolWaveform, Digest, File, FloatLimit,
+    FloatWaveform, Graph, Level, Library, Limit, Lock, Name, NumericParam, Param, ParamKind,
+    Project, ProjectPath, Real, RecordedChannel, Scenario, Source, SourceFile, Waveform,
+    WireReference,
 };
 use crate::catalog::{Bounds, Number};
 use crate::diagnostic::Diagnostic;
@@ -309,7 +310,7 @@ pub(super) fn scenario_suffixes(file: &File<Scenario>, errors: &mut Vec<Diagnost
     let graphs = scenario.graphs.iter().map(|graph| &graph.path);
     suffixes(file, graphs, Format::Graph, errors);
     for stimulus in &scenario.stimuli {
-        if let Waveform::Playback { path, .. } = &stimulus.waveform
+        if let Waveform::Playback(RecordedChannel { path, .. }) = &stimulus.waveform
             && format::suffix(&path.value) != Some(RECORD_SUFFIX)
         {
             let headline = format!("Expected suffix .{RECORD_SUFFIX}, found {}", path.value);
@@ -400,24 +401,66 @@ impl ScenarioRules<'_> {
         }
     }
 
+    /// Checks the times of changes: each needs a sample after it, or one at it,
+    /// and comes after the one before.
+    fn changes(&mut self, node: &str, times: &[At<Real>]) {
+        for time in times {
+            self.start(node, time);
+        }
+        for pair in times.windows(2) {
+            let [earlier, time] = pair else { continue };
+            if time.value.exact() <= earlier.value.exact() {
+                let headline = format!(
+                    "Invalid value {} of {node}, expected above {}",
+                    time.value, earlier.value
+                );
+                self.error(time, headline);
+            }
+        }
+    }
+
+    /// Checks the time of a limit, whose end may be left out.
+    fn time(&mut self, after: &At<Real>, until: Option<&At<Real>>) {
+        match until {
+            Some(until) => self.window("after", after, until),
+            None => self.start("after", after),
+        }
+    }
+
     fn waveform(&mut self, waveform: &Waveform) {
         match waveform {
-            Waveform::Constant(_) => {}
-            Waveform::Step { at, .. } => self.start("at", at),
-            Waveform::Ramp { at, until, .. } => self.window("at", at, until),
-            Waveform::Sine {
-                amplitude, offset, ..
-            }
-            | Waveform::Chirp {
-                amplitude, offset, ..
-            } => self.swing(amplitude, offset),
-            Waveform::Playback { start, .. } => self.start("start", start),
+            Waveform::Float(waveform) => match waveform {
+                FloatWaveform::Constant(_) => {}
+                FloatWaveform::Step { at, .. } => self.start("at", at),
+                FloatWaveform::Ramp { at, until, .. } => self.window("at", at, until),
+                FloatWaveform::Sine {
+                    amplitude, offset, ..
+                }
+                | FloatWaveform::Chirp {
+                    amplitude, offset, ..
+                } => self.swing(amplitude, offset),
+            },
+            Waveform::Bool(waveform) => match waveform {
+                BoolWaveform::Constant(_) => {}
+                BoolWaveform::Switch { times, .. } => self.changes("switch", times),
+            },
+            Waveform::Playback(RecordedChannel { start, .. }) => self.start("start", start),
         }
     }
 
     fn limit(&mut self, signal: &str, limit: &Limit) {
         match limit {
-            Limit::Range {
+            Limit::Float(limit) => self.float_limit(signal, limit),
+            Limit::Bool(BoolLimit::Holds { after, until, .. }) => {
+                self.time(after, until.as_ref());
+            }
+            Limit::Bool(BoolLimit::Changes { times, .. }) => self.changes("changes", times),
+        }
+    }
+
+    fn float_limit(&mut self, signal: &str, limit: &FloatLimit) {
+        match limit {
+            FloatLimit::Range {
                 bounds,
                 after,
                 until,
@@ -429,13 +472,10 @@ impl ScenarioRules<'_> {
                         format!("Invalid range {} to {} of {signal}", min.value, max.value);
                     self.error(min, headline);
                 }
-                match until {
-                    Some(until) => self.window("after", after, until),
-                    None => self.start("after", after),
-                }
+                self.time(after, until.as_ref());
             }
-            Limit::Settle { after, .. } => self.start("after", after),
-            Limit::Overshoot {
+            FloatLimit::Settle { after, .. } => self.start("after", after),
+            FloatLimit::Overshoot {
                 from, to, after, ..
             } => {
                 if from.value.exact() == to.value.exact() {

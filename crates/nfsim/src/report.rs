@@ -23,8 +23,11 @@ use std::fmt::{Display, Formatter, Result as FmtResult, Write};
 
 use nf_core::compile::bench::{Bench, BenchSchedule, FrequencyOrigin};
 use nf_core::compile::scenario::SchedulePriority;
-use nf_core::model::{Limit, SignalReference};
-use nf_sim::{Bounds, Identity, Outcome, Point, SimulatedTime, bounds};
+use nf_core::model::{BoolLimit, FloatLimit, SignalReference};
+use nf_sim::{
+    BoolOutcome, Bounds, Change, ChangesOutcome, HoldsOutcome, Identity, MissingChange, Outcome,
+    Point, SimulatedTime, bounds,
+};
 use serde::{Serialize, Serializer};
 
 /// Version of the JSON form.
@@ -44,13 +47,66 @@ pub struct Report<'a, 's> {
 /// Limit of a signal with its result.
 pub struct CheckedLimit<'s> {
     pub signal: &'s SignalReference,
-    pub limit: &'s Limit,
-    pub outcome: Outcome,
+    pub result: LimitResult<'s>,
+}
+
+/// Limit with its result, by the type of the signal.
+pub enum LimitResult<'s> {
+    Float {
+        limit: &'s FloatLimit,
+        outcome: Outcome,
+    },
+    Bool {
+        limit: &'s BoolLimit,
+        outcome: BoolOutcome,
+    },
+}
+
+impl LimitResult<'_> {
+    fn is_passed(&self) -> bool {
+        match self {
+            Self::Float { outcome, .. } => outcome.is_passed(),
+            Self::Bool { outcome, .. } => outcome.is_passed(),
+        }
+    }
+
+    /// Returns the node of the limit.
+    fn limit(&self) -> &dyn Display {
+        match self {
+            Self::Float { limit, .. } => limit,
+            Self::Bool { limit, .. } => limit,
+        }
+    }
+
+    /// Returns the values that decide the result; `None` for a passed `holds`.
+    fn details(&self) -> Option<String> {
+        match self {
+            Self::Float { limit, outcome } => Some(float_text(limit, *outcome)),
+            Self::Bool { outcome, .. } => bool_text(outcome),
+        }
+    }
+
+    fn to_json(&self) -> ResultJson {
+        match self {
+            Self::Float { limit, outcome } => {
+                let Bounds { min, max } = bounds(limit);
+                ResultJson::Float {
+                    min: min.is_finite().then_some(min),
+                    max: max.is_finite().then_some(max),
+                    outcome: (*outcome).into(),
+                }
+            }
+            Self::Bool { outcome, .. } => match outcome {
+                BoolOutcome::Holds(outcome) => ResultJson::Holds((*outcome).into()),
+                BoolOutcome::Changes(outcome) => ResultJson::Changes(outcome.into()),
+            },
+        }
+    }
 }
 
 impl Report<'_, '_> {
     pub fn verdict(&self) -> Verdict {
-        Verdict::of(self.checks.iter().all(|check| check.outcome.is_passed()))
+        Verdict::of(self.checks.iter().all(|check| check.result.is_passed()))
     }
 
     /// Returns the replaced values of the schedules.
@@ -90,7 +146,7 @@ impl Report<'_, '_> {
             writeln!(f, "\ninputs")?;
         }
         for input in &self.bench.inputs {
-            let signal = &input.stimulus.signal.value;
+            let signal = &input.signal.value;
             writeln!(f, "  {signal}: schedule {}", input.schedule)?;
         }
         writeln!(f, "\nrecords")?;
@@ -107,21 +163,11 @@ impl Report<'_, '_> {
             writeln!(f, "\nchecks")?;
         }
         for check in &self.checks {
-            let verdict = Verdict::of(check.outcome.is_passed()).as_str();
-            writeln!(f, "  {}: {verdict}, {}", check.signal, check.limit)?;
-            let bounds = bounds_text(bounds(check.limit));
-            match check.outcome {
-                Outcome::Passed { worst } => {
-                    writeln!(f, "    worst {}, {bounds}", point_text(worst))
-                }
-                Outcome::Failed { first, worst } => {
-                    let (first, worst) = (point_text(first), point_text(worst));
-                    writeln!(f, "    first {first}, worst {worst}, {bounds}")
-                }
-                Outcome::NotFinite { first } => {
-                    writeln!(f, "    not finite: {}", point_text(first))
-                }
-            }?;
+            let verdict = Verdict::of(check.result.is_passed()).as_str();
+            writeln!(f, "  {}: {verdict}, {}", check.signal, check.result.limit())?;
+            if let Some(details) = check.result.details() {
+                writeln!(f, "    {details}")?;
+            }
         }
         Ok(())
     }
@@ -133,7 +179,7 @@ impl Report<'_, '_> {
             priority: priority(schedule),
         });
         let inputs = self.bench.inputs.iter().map(|input| InputJson {
-            signal: &input.stimulus.signal.value,
+            signal: &input.signal.value,
             schedule: &input.schedule,
             channel: &input.channel,
         });
@@ -142,26 +188,10 @@ impl Report<'_, '_> {
             file: record_name(&output.schedule),
             channel: &output.channel,
         });
-        let checks = self.checks.iter().map(|check| {
-            let Bounds { min, max } = bounds(check.limit);
-            CheckJson {
-                signal: check.signal,
-                limit: check.limit.to_string(),
-                min: min.is_finite().then_some(min),
-                max: max.is_finite().then_some(max),
-                outcome: match check.outcome {
-                    Outcome::Passed { worst } => OutcomeJson::Passed {
-                        worst: worst.into(),
-                    },
-                    Outcome::Failed { first, worst } => OutcomeJson::Failed {
-                        first: first.into(),
-                        worst: worst.into(),
-                    },
-                    Outcome::NotFinite { first } => OutcomeJson::NotFinite {
-                        first: first.into(),
-                    },
-                },
-            }
+        let checks = self.checks.iter().map(|check| CheckJson {
+            signal: check.signal,
+            limit: check.result.limit().to_string(),
+            result: check.result.to_json(),
         });
         let document = Document {
             version: VERSION,
@@ -261,6 +291,52 @@ fn seconds(time_us: u64) -> f64 {
     time_us as f64 / 1e6
 }
 
+fn float_text(limit: &FloatLimit, outcome: Outcome) -> String {
+    let bounds = bounds_text(bounds(limit));
+    match outcome {
+        Outcome::Passed { worst } => format!("worst {}, {bounds}", point_text(worst)),
+        Outcome::Failed { first, worst } => {
+            let (first, worst) = (point_text(first), point_text(worst));
+            format!("first {first}, worst {worst}, {bounds}")
+        }
+        Outcome::NotFinite { first } => format!("not finite: {}", point_text(first)),
+    }
+}
+
+fn bool_text(outcome: &BoolOutcome) -> Option<String> {
+    Some(match outcome {
+        BoolOutcome::Holds(HoldsOutcome::Passed) => return None,
+        BoolOutcome::Holds(HoldsOutcome::Failed { first }) => {
+            format!("first {}", change_text(*first))
+        }
+        BoolOutcome::Changes(ChangesOutcome::Passed { changes }) => {
+            let changes: Vec<_> = changes.iter().copied().map(change_text).collect();
+            format!("changes: {}", changes.join(", "))
+        }
+        BoolOutcome::Changes(ChangesOutcome::Unexpected(change)) => {
+            format!("first difference: unexpected {}", change_text(*change))
+        }
+        BoolOutcome::Changes(ChangesOutcome::Missing(missing)) => {
+            let MissingChange {
+                value,
+                start_us,
+                end_us,
+            } = *missing;
+            let start = seconds(start_us);
+            if start_us == end_us {
+                format!("first difference: missing {value} at {start} s")
+            } else {
+                let end = seconds(end_us);
+                format!("first difference: missing {value} from {start} s to {end} s")
+            }
+        }
+    })
+}
+
+fn change_text(change: Change) -> String {
+    format!("{} at {} s", change.value, seconds(change.time_us))
+}
+
 fn point_text(point: Point) -> String {
     format!("{:?} at {} s", point.value, seconds(point.time_us))
 }
@@ -340,12 +416,23 @@ struct RecordJson<'a> {
 struct CheckJson<'a> {
     signal: &'a str,
     limit: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    min: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max: Option<f32>,
     #[serde(flatten)]
-    outcome: OutcomeJson,
+    result: ResultJson,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ResultJson {
+    Float {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        min: Option<f32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max: Option<f32>,
+        #[serde(flatten)]
+        outcome: OutcomeJson,
+    },
+    Holds(HoldsJson),
+    Changes(ChangesJson),
 }
 
 #[derive(Serialize)]
@@ -354,6 +441,98 @@ enum OutcomeJson {
     Passed { worst: PointJson },
     Failed { first: PointJson, worst: PointJson },
     NotFinite { first: PointJson },
+}
+
+impl From<Outcome> for OutcomeJson {
+    fn from(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::Passed { worst } => Self::Passed {
+                worst: worst.into(),
+            },
+            Outcome::Failed { first, worst } => Self::Failed {
+                first: first.into(),
+                worst: worst.into(),
+            },
+            Outcome::NotFinite { first } => Self::NotFinite {
+                first: first.into(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+enum HoldsJson {
+    Passed,
+    Failed { first: ChangeJson },
+}
+
+impl From<HoldsOutcome> for HoldsJson {
+    fn from(outcome: HoldsOutcome) -> Self {
+        match outcome {
+            HoldsOutcome::Passed => Self::Passed,
+            HoldsOutcome::Failed { first } => Self::Failed {
+                first: first.into(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+enum ChangesJson {
+    Passed { changes: Vec<ChangeJson> },
+    Failed { first: DifferenceJson },
+}
+
+impl From<&ChangesOutcome> for ChangesJson {
+    fn from(outcome: &ChangesOutcome) -> Self {
+        let first = match outcome {
+            ChangesOutcome::Passed { changes } => {
+                let changes = changes.iter().copied().map(ChangeJson::from);
+                return Self::Passed {
+                    changes: changes.collect(),
+                };
+            }
+            ChangesOutcome::Unexpected(change) => DifferenceJson::Unexpected((*change).into()),
+            ChangesOutcome::Missing(missing) => DifferenceJson::Missing {
+                from: seconds(missing.start_us),
+                until: seconds(missing.end_us),
+                value: missing.value,
+            },
+        };
+        Self::Failed { first }
+    }
+}
+
+/// First difference between the changes of a signal and those of its limit.
+#[derive(Serialize)]
+#[serde(tag = "difference", rename_all = "snake_case")]
+enum DifferenceJson {
+    Unexpected(ChangeJson),
+    Missing {
+        /// First time of the change in seconds.
+        from: f64,
+        /// Last time of the change in seconds.
+        until: f64,
+        value: bool,
+    },
+}
+
+#[derive(Serialize)]
+struct ChangeJson {
+    /// In seconds.
+    time: f64,
+    value: bool,
+}
+
+impl From<Change> for ChangeJson {
+    fn from(change: Change) -> Self {
+        Self {
+            time: seconds(change.time_us),
+            value: change.value,
+        }
+    }
 }
 
 #[derive(Serialize)]

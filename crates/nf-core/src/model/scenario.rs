@@ -94,6 +94,15 @@ pub struct Stimulus {
 /// Values of a [`Stimulus`] over time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Waveform {
+    Float(FloatWaveform),
+    Bool(BoolWaveform),
+    /// Values of the type of the signal, float or bool.
+    Playback(RecordedChannel),
+}
+
+/// Numbers over time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FloatWaveform {
     Constant(At<Real>),
     /// `from` before the time `at`, `to` from then on.
     Step {
@@ -125,26 +134,48 @@ pub enum Waveform {
         amplitude: At<Real>,
         offset: At<Real>,
     },
-    /// Channel of a record.
-    Playback {
-        path: At<ProjectPath>,
-        channel: At<ChannelName>,
-        /// Time of the first sample.
-        start: At<Real>,
+}
+
+/// Bools over time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoolWaveform {
+    Constant(At<bool>),
+    /// `from` before the first time, the other value from each time on.
+    Switch {
+        from: At<bool>,
+        /// At least one.
+        times: Vec<At<Real>>,
     },
+}
+
+/// Channel of a record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedChannel {
+    pub path: At<ProjectPath>,
+    pub channel: At<ChannelName>,
+    /// Time of the first sample.
+    pub start: At<Real>,
 }
 
 /// Limits of a signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub signal: At<SignalReference>,
-    /// At least one: ranges, then settling, then overshoot.
+    /// At least one, in the order of the canonical form. The type of the signal
+    /// allows those of one type only, which `resolve` checks.
     pub limits: Vec<Limit>,
 }
 
 /// Condition on the samples of a signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limit {
+    Float(FloatLimit),
+    Bool(BoolLimit),
+}
+
+/// Condition on numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FloatLimit {
     /// Every sample of the time lies within the bounds.
     Range {
         bounds: LimitBounds,
@@ -165,6 +196,27 @@ pub enum Limit {
         to: At<Real>,
         max: At<Real>,
         after: At<Real>,
+    },
+}
+
+/// Condition on bools.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoolLimit {
+    /// Every sample of the time has the value.
+    Holds {
+        value: At<bool>,
+        after: At<Real>,
+        /// `None` for the end of the scenario.
+        until: Option<At<Real>>,
+    },
+    /// The signal changes once per time, and not otherwise.
+    Changes {
+        /// At least one.
+        times: Vec<At<Real>>,
+        /// Value before the first change.
+        from: At<bool>,
+        /// Allowed delay in seconds, from the first sample at or after a time.
+        within: At<Real>,
     },
 }
 
@@ -223,7 +275,89 @@ impl LimitBounds {
     }
 }
 
-impl fmt::Display for Limit {
+impl Waveform {
+    /// Returns the name of the node.
+    pub fn node_name(&self) -> &'static str {
+        match self {
+            Self::Float(waveform) => match waveform {
+                FloatWaveform::Constant(_) => "constant",
+                FloatWaveform::Step { .. } => "step",
+                FloatWaveform::Ramp { .. } => "ramp",
+                FloatWaveform::Sine { .. } => "sine",
+                FloatWaveform::Chirp { .. } => "chirp",
+            },
+            Self::Bool(waveform) => match waveform {
+                BoolWaveform::Constant(_) => "constant",
+                BoolWaveform::Switch { .. } => "switch",
+            },
+            Self::Playback(_) => "playback",
+        }
+    }
+}
+
+impl FloatLimit {
+    /// Returns the name of the node.
+    pub fn node_name(&self) -> &'static str {
+        match self {
+            Self::Range { .. } => "range",
+            Self::Settle { .. } => "settle",
+            Self::Overshoot { .. } => "overshoot",
+        }
+    }
+}
+
+impl BoolLimit {
+    /// Returns the name of the node.
+    pub fn node_name(&self) -> &'static str {
+        match self {
+            Self::Holds { .. } => "holds",
+            Self::Changes { .. } => "changes",
+        }
+    }
+}
+
+/// Writes the first time, and the last one unless it is the end of the
+/// scenario.
+fn write_window(
+    f: &mut fmt::Formatter<'_>,
+    after: &At<Real>,
+    until: Option<&At<Real>>,
+) -> fmt::Result {
+    write!(f, " after={}", after.value)?;
+    match until {
+        Some(until) => write!(f, " until={}", until.value),
+        None => Ok(()),
+    }
+}
+
+impl fmt::Display for BoolLimit {
+    /// Writes the node as a file has it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Holds {
+                value,
+                after,
+                until,
+            } => {
+                write!(f, "holds #{}", value.value)?;
+                write_window(f, after, until.as_ref())
+            }
+            Self::Changes {
+                times,
+                from,
+                within,
+            } => {
+                f.write_str("changes")?;
+                for time in times {
+                    write!(f, " {}", time.value)?;
+                }
+                write!(f, " from=#{} within={}", from.value, within.value)
+            }
+        }
+    }
+}
+
+impl fmt::Display for FloatLimit {
     /// Writes the node as a file has it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -238,11 +372,7 @@ impl fmt::Display for Limit {
                         write!(f, " {key}={}", value.value)?;
                     }
                 }
-                write!(f, " after={}", after.value)?;
-                match until {
-                    Some(until) => write!(f, " until={}", until.value),
-                    None => Ok(()),
-                }
+                write_window(f, after, until.as_ref())
             }
             Self::Settle {
                 to,
@@ -337,10 +467,13 @@ impl Model for Scenario {
 
 /// Returns a node with the items as arguments; `None` without any.
 fn list<T: Field>(name: &str, items: &[At<T>]) -> Option<Node> {
-    let node = items
-        .iter()
-        .fold(Node::build(name), |node, item| node.argument(&item.value));
-    (!items.is_empty()).then_some(node)
+    (!items.is_empty()).then(|| arguments(Node::build(name), items))
+}
+
+/// Adds the items to a node as arguments.
+fn arguments<T: Field>(node: Node, items: &[At<T>]) -> Node {
+    let items = items.iter();
+    items.fold(node, |node, item| node.argument(&item.value))
 }
 
 impl ScenarioSchedule {
@@ -374,6 +507,58 @@ impl ScenarioSchedule {
 
 impl Waveform {
     fn read(stimulus: &View<'_>) -> Option<Self> {
+        if let Some(node) = stimulus.child("playback") {
+            return Some(Self::Playback(RecordedChannel {
+                path: node.argument(0)?,
+                channel: node.property("channel")?,
+                start: node.number_or_zero("start"),
+            }));
+        }
+        let float = FloatWaveform::read(stimulus).map(Self::Float);
+        float.or_else(|| BoolWaveform::read(stimulus).map(Self::Bool))
+    }
+
+    fn write(&self) -> Node {
+        match self {
+            Self::Float(waveform) => waveform.write(),
+            Self::Bool(waveform) => waveform.write(),
+            Self::Playback(RecordedChannel {
+                path,
+                channel,
+                start,
+            }) => Node::build("playback")
+                .argument(&path.value)
+                .with("channel", &channel.value)
+                .with("start", &start.value),
+        }
+    }
+}
+
+impl BoolWaveform {
+    /// Returns `None` for a stimulus with a waveform of another type.
+    fn read(stimulus: &View<'_>) -> Option<Self> {
+        if let Some(node) = stimulus.child("switch") {
+            return Some(Self::Switch {
+                from: node.property("from")?,
+                times: node.arguments()?,
+            });
+        }
+        stimulus.child_argument("constant").map(Self::Constant)
+    }
+
+    fn write(&self) -> Node {
+        match self {
+            Self::Constant(value) => Node::build("constant").argument(&value.value),
+            Self::Switch { from, times } => {
+                arguments(Node::build("switch"), times).with("from", &from.value)
+            }
+        }
+    }
+}
+
+impl FloatWaveform {
+    /// Returns `None` for a stimulus with a waveform of another type.
+    fn read(stimulus: &View<'_>) -> Option<Self> {
         if let Some(value) = stimulus.child_argument("constant") {
             Some(Self::Constant(value))
         } else if let Some(node) = stimulus.child("step") {
@@ -395,19 +580,13 @@ impl Waveform {
                 amplitude: node.property("amplitude")?,
                 offset: node.number_or_zero("offset"),
             })
-        } else if let Some(node) = stimulus.child("chirp") {
+        } else {
+            let node = stimulus.child("chirp")?;
             Some(Self::Chirp {
                 first: node.property("from")?,
                 last: node.property("to")?,
                 amplitude: node.property("amplitude")?,
                 offset: node.number_or_zero("offset"),
-            })
-        } else {
-            let node = stimulus.child("playback")?;
-            Some(Self::Playback {
-                path: node.argument(0)?,
-                channel: node.property("channel")?,
-                start: node.number_or_zero("start"),
             })
         }
     }
@@ -447,19 +626,68 @@ impl Waveform {
                 .with("to", &last.value)
                 .with("amplitude", &amplitude.value)
                 .with("offset", &offset.value),
-            Self::Playback {
-                path,
-                channel,
-                start,
-            } => Node::build("playback")
-                .argument(&path.value)
-                .with("channel", &channel.value)
-                .with("start", &start.value),
         }
     }
 }
 
 impl Limit {
+    fn read_all(check: &View<'_>) -> Option<Vec<Self>> {
+        let float = FloatLimit::read_all(check)?.into_iter().map(Self::Float);
+        let bool = BoolLimit::read_all(check)?.into_iter().map(Self::Bool);
+        let limits: Vec<Self> = float.chain(bool).collect();
+        (!limits.is_empty()).then_some(limits)
+    }
+
+    fn write(&self) -> Node {
+        match self {
+            Self::Float(limit) => limit.write(),
+            Self::Bool(limit) => limit.write(),
+        }
+    }
+}
+
+impl BoolLimit {
+    fn read_all(check: &View<'_>) -> Option<Vec<Self>> {
+        let mut limits: Vec<Self> = check.read_all("holds", |node| {
+            Some(Self::Holds {
+                value: node.argument(0)?,
+                after: node.number_or_zero("after"),
+                until: node.property("until"),
+            })
+        })?;
+        let changes: Vec<Self> = check.read_all("changes", |node| {
+            Some(Self::Changes {
+                times: node.arguments()?,
+                from: node.property("from")?,
+                within: node.property("within")?,
+            })
+        })?;
+        limits.extend(changes);
+        Some(limits)
+    }
+
+    fn write(&self) -> Node {
+        match self {
+            Self::Holds {
+                value,
+                after,
+                until,
+            } => Node::build("holds")
+                .argument(&value.value)
+                .with("after", &after.value)
+                .with_optional("until", until.as_ref().map(|until| &until.value)),
+            Self::Changes {
+                times,
+                from,
+                within,
+            } => arguments(Node::build("changes"), times)
+                .with("from", &from.value)
+                .with("within", &within.value),
+        }
+    }
+}
+
+impl FloatLimit {
     fn read_all(check: &View<'_>) -> Option<Vec<Self>> {
         let mut limits: Vec<Self> = check.read_all("range", |node| {
             let bounds = match (node.property("min"), node.property("max")) {
@@ -490,7 +718,7 @@ impl Limit {
             })
         })?;
         limits.extend(settling.into_iter().chain(overshoot));
-        (!limits.is_empty()).then_some(limits)
+        Some(limits)
     }
 
     fn write(&self) -> Node {

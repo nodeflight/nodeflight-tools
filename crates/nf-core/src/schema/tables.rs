@@ -333,10 +333,10 @@ pub(crate) static SCENARIO: Schema = Schema {
             .unique()
             .group(3)
             .constraints(&[Constraint::OneChild(&[
-                "constant", "step", "ramp", "sine", "chirp", "playback",
+                "constant", "step", "ramp", "sine", "chirp", "switch", "playback",
             ])])
             .children(&[
-                node("constant", &[Type::Float]),
+                node("constant", &[Type::FloatOrBool]),
                 node("step", &[]).properties(&[
                     required("at", FROM_ZERO),
                     or_zero("from", Type::Float),
@@ -359,6 +359,7 @@ pub(crate) static SCENARIO: Schema = Schema {
                     required("amplitude", Type::Float),
                     or_zero("offset", Type::Float),
                 ]),
+                NodeRule::list("switch", FROM_ZERO).properties(&[required("from", Type::Bool)]),
                 node("playback", &[Type::ProjectPath]).properties(&[
                     required("channel", Type::ChannelName),
                     or_zero("start", FROM_ZERO),
@@ -371,7 +372,13 @@ pub(crate) static SCENARIO: Schema = Schema {
             .repeated()
             .unique()
             .group(4)
-            .constraints(&[Constraint::AnyChild(&["range", "settle", "overshoot"])])
+            .constraints(&[Constraint::AnyChild(&[
+                "range",
+                "settle",
+                "overshoot",
+                "holds",
+                "changes",
+            ])])
             .children(&[
                 node("range", &[])
                     .repeated()
@@ -393,6 +400,12 @@ pub(crate) static SCENARIO: Schema = Schema {
                     required("max", FROM_ZERO),
                     required("after", FROM_ZERO),
                 ]),
+                node("holds", &[Type::Bool])
+                    .repeated()
+                    .properties(&[or_zero("after", FROM_ZERO), optional("until", FROM_ZERO)]),
+                NodeRule::list("changes", FROM_ZERO)
+                    .repeated()
+                    .properties(&[required("from", Type::Bool), required("within", FROM_ZERO)]),
             ]),
     ],
 };

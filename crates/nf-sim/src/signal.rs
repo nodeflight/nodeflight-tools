@@ -16,23 +16,45 @@
 
 //! Signals: values as functions of the simulated time, computed in `f64`.
 //!
-//! [`Signal::Constant`], [`Signal::Step`], [`Signal::Ramp`] and
-//! [`Signal::Playback`] use the operations of IEEE 754 alone, so they have the
-//! same values on every machine. [`Signal::Sine`] and [`Signal::Chirp`] use
-//! `sin`, `ln` and `exp_m1`, whose last bits the standard library leaves to the
-//! platform: after the rounding to `f32`, a sample can differ in its last bit
-//! between two platforms or versions of Rust.
+//! [`FloatSignal::Constant`], [`FloatSignal::Step`], [`FloatSignal::Ramp`] and
+//! [`FloatSignal::Playback`] use the operations of IEEE 754 alone, so they have
+//! the same values on every machine. [`FloatSignal::Sine`] and
+//! [`FloatSignal::Chirp`] use `sin`, `ln` and `exp_m1`, whose last bits the
+//! standard library leaves to the platform: after the rounding to `f32`, a sample
+//! can differ in its last bit between two platforms or versions of Rust.
 
 use std::f64::consts::TAU;
 
+use nf_core::compile::scenario::SignalType;
 use nf_core::model::simulation::is_finite_swing;
+use nf_record::Value;
 
+use crate::clock::Run;
 use crate::playback::Playback;
 use crate::value::{Frequency, Level, SimulatedTime, Time, ValueError};
 
 /// Value of an input over time.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Signal {
+    Float(FloatSignal),
+    Bool(BoolSignal),
+}
+
+/// Bool over time.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BoolSignal {
+    Constant(bool),
+    /// `from` before the first of the times, the other value from each time on.
+    Switch {
+        from: bool,
+        times: Vec<Time>,
+    },
+    Playback(Playback<bool>),
+}
+
+/// Number over time.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FloatSignal {
     Constant(Level),
     /// `from` before the time `at`, `to` from then on.
     Step {
@@ -52,7 +74,7 @@ pub enum Signal {
         swing: Swing,
     },
     Chirp(Chirp),
-    Playback(Playback),
+    Playback(Playback<f32>),
 }
 
 /// Time from a start to a later end.
@@ -133,9 +155,59 @@ impl Chirp {
     }
 }
 
+impl From<FloatSignal> for Signal {
+    fn from(signal: FloatSignal) -> Self {
+        Self::Float(signal)
+    }
+}
+
+impl From<BoolSignal> for Signal {
+    fn from(signal: BoolSignal) -> Self {
+        Self::Bool(signal)
+    }
+}
+
 impl Signal {
+    pub fn signal_type(&self) -> SignalType {
+        match self {
+            Self::Float(_) => SignalType::Float,
+            Self::Bool(_) => SignalType::Bool,
+        }
+    }
+
     /// Returns the highest frequency; `None` for a signal that is no sine.
     pub(crate) fn highest_frequency(&self) -> Option<f64> {
+        match self {
+            Self::Float(signal) => signal.highest_frequency(),
+            Self::Bool(_) => None,
+        }
+    }
+
+    /// Returns the value at a run.
+    pub(crate) fn at(&self, run: Run) -> Value {
+        match self {
+            Self::Float(signal) => Value::Float(signal.at(run)),
+            Self::Bool(signal) => Value::Bool(signal.at(run)),
+        }
+    }
+}
+
+impl BoolSignal {
+    fn at(&self, run: Run) -> bool {
+        match self {
+            Self::Constant(value) => *value,
+            Self::Switch { from, times } => {
+                let past = times.iter().filter(|time| time.seconds() <= run.seconds);
+                from ^ (past.count() % 2 == 1)
+            }
+            Self::Playback(playback) => playback.at(run.time_us),
+        }
+    }
+}
+
+impl FloatSignal {
+    /// Returns the highest frequency; `None` for a signal that is no sine.
+    fn highest_frequency(&self) -> Option<f64> {
         match self {
             Self::Sine { frequency, .. } => Some(frequency.hertz()),
             Self::Chirp(chirp) => Some(chirp.from.hertz().max(chirp.to.hertz())),
@@ -144,8 +216,8 @@ impl Signal {
     }
 
     /// Returns the value at a run, whose due time is given in both forms of
-    /// [`Run`](crate::clock::Run).
-    pub(crate) fn at(&self, run: crate::clock::Run) -> f32 {
+    /// [`Run`].
+    fn at(&self, run: Run) -> f32 {
         let seconds = run.seconds;
         let value = match self {
             Self::Constant(level) => level.get(),

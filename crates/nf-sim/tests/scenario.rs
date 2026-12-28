@@ -78,9 +78,13 @@ fn numbers_have_the_limits_of_the_simulation() {
             is_duration,
             "{number}"
         );
-        let start = format!("step at={number:?} to=1");
         let is_time = Time::from_seconds(number).is_ok() && number < 1.8e13;
-        assert_eq!(is_valid("1.8e13", &start, ""), is_time, "{number}");
+        for start in [
+            format!("step at={number:?} to=1"),
+            format!("switch {number:?} from=#false"),
+        ] {
+            assert_eq!(is_valid("1.8e13", &start, ""), is_time, "{start}");
+        }
         for offset in NUMBERS {
             let sine = format!("sine frequency=1 amplitude={number:?} offset={offset:?}");
             let is_swing = Swing::new(number, offset).is_ok();

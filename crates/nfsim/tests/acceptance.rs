@@ -167,3 +167,99 @@ fn two_runs_give_the_same_bytes() {
         assert!(read("first") == read("second"), "{name}");
     }
 }
+
+/// Arming gate with its three inputs, at a rate that keeps a permit valid.
+const ARMING_GRAPH: &str = "nodeflight-graph version=1
+schedule radio
+inport pre_arm { at 0 100; }
+inport arm { at 0 200; }
+inport prohibit { at 0 300; }
+outport armed from=\"show.out\" { at 600 200; }
+block gate module=arming_gate {
+    at 200 200
+    arg schedule=radio
+    input pre_arm from=\"pre_arm\"
+    input arm from=\"arm\"
+    input prohibit from=\"prohibit\"
+}
+block show module=arming_to_bool {
+    at 400 200
+    arg schedule=radio
+    input in from=\"gate.out\"
+}
+";
+
+/// Arms, is prohibited while armed, and arms again after the whole sequence.
+const ARMING: &str = "nodeflight-scenario version=1
+project \"loop-sim.nfproj\"
+catalog \"catalog\"
+graph arming \"arming.nfgraph\"
+test arming
+duration 1.0
+schedule radio frequency=100 priority=3
+stimulus pre_arm { switch 0.1 0.3 0.7 from=#false; }
+stimulus arm { switch 0.2 0.6 0.8 from=#false; }
+stimulus prohibit { switch 0.4 0.5 from=#false; }
+record pre_arm arm prohibit
+check armed {
+    holds #true after=0.2 until=0.39
+    holds #false after=0.4 until=0.79
+    changes 0.2 0.4 0.8 from=#false within=0.0
+}
+";
+
+#[test]
+fn a_gate_arms_after_each_whole_sequence() {
+    let Some(acceptance) = Acceptance::new("a_gate_arms_after_each_whole_sequence") else {
+        return;
+    };
+    let write = |name: &str, text: &str| {
+        let path = acceptance.path("examples/loop-sim").join(name);
+        fs::write(path, text).expect("file is written");
+    };
+    let run = |name: &str, code| {
+        let (found, out, err) =
+            acceptance.run(&[&format!("examples/loop-sim/{name}.nfscen")], name);
+        assert_eq!(found, Some(code), "{out}{err}");
+        out
+    };
+    write("arming.nfgraph", ARMING_GRAPH);
+    write("arming.nfscen", ARMING);
+    let changes = "    changes: true at 0.2 s, false at 0.4 s, true at 0.8 s\n";
+    let out = run("arming", 0);
+    assert!(out.contains(changes), "{out}");
+
+    // Without a second sequence, the end of `prohibit` does not arm.
+    let held = ARMING
+        .replace("0.1 0.3 0.7", "0.1")
+        .replace("0.2 0.6 0.8 from=#false;", "0.2 from=#false;");
+    write("held.nfscen", &held);
+    let out = run("held", 1);
+    let difference = "    first difference: missing true at 0.8 s\n";
+    assert!(out.contains(difference), "{out}");
+
+    // The other inputs: a module of the graph and a block that is left out. One
+    // plays back what the first run recorded.
+    let graph = ARMING_GRAPH
+        .replace("inport arm { at 0 200; }\n", "")
+        .replace("inport prohibit { at 0 300; }\n", "")
+        .replace("from=\"arm\"", "from=\"switch.out\"")
+        .replace("from=\"prohibit\"", "from=\"level.out\"")
+        + "block switch module=sim_in_b { at 0 200; arg schedule=radio name=arm; }
+block level module=threshold_f { at 0 300; arg schedule=radio level=0.5 hysteresis=0.0; input in from=\"zero.out\"; }
+block zero module=sim_in_f { at 0 400; arg schedule=radio name=zero; }
+";
+    write("others.nfgraph", &graph);
+    let playback = "playback \"../../arming/radio.nfrec\" channel=arm;";
+    let others = ARMING
+        .replace("arming.nfgraph", "others.nfgraph")
+        .replace("switch 0.2 0.6 0.8 from=#false;", playback)
+        .replace(
+            "stimulus prohibit",
+            "cut level zero\nstimulus \"level.out\"",
+        )
+        .replace("arm prohibit\n", "arm \"level.out\"\n");
+    write("others.nfscen", &others);
+    let out = run("others", 0);
+    assert!(out.contains(changes), "{out}");
+}

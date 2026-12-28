@@ -28,7 +28,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{clock, level, microseconds, samples, stimulus};
-use nf_sim::{Batch, End, Image, MAX_CAPTURED_BYTES, Report, RunError, Running, Signal, Stimulus};
+use nf_sim::{
+    Batch, End, FloatSignal, Image, MAX_CAPTURED_BYTES, Report, RunError, Running, Stimulus,
+};
 use tempfile::TempDir;
 
 const LONG: Duration = Duration::from_secs(60);
@@ -108,7 +110,7 @@ fn directory_of(running: &Running) -> PathBuf {
 fn a_finished_run_returns_its_records() {
     let mut bench = Bench::new("finish");
     bench.inputs = [("a", 1.0), ("b/c d", 2.0)]
-        .map(|(name, value)| stimulus(name, clock(1000), Signal::Constant(level(value))))
+        .map(|(name, value)| stimulus(name, clock(1000), FloatSignal::Constant(level(value))))
         .to_vec();
     let report = bench.run(LONG);
     let records = ["0.nfrec", "1.nfrec"].map(|name| bench.output().join(name));
@@ -257,7 +259,7 @@ fn runs_at_the_same_time_are_apart() {
         for index in 0..8_u8 {
             scope.spawn(move || {
                 let mut bench = Bench::new("finish");
-                let signal = Signal::Constant(level(f64::from(index)));
+                let signal = FloatSignal::Constant(level(f64::from(index)));
                 bench.inputs = vec![stimulus("u", clock(1000), signal)];
                 let End::Finished { records } = bench.run(LONG).end else {
                     panic!("run fails");
@@ -290,7 +292,7 @@ fn an_output_directory_with_files_is_an_error() {
 fn records_are_copied_together_or_not_at_all() {
     let mut bench = Bench::new("finish");
     bench.inputs = ["a", "b"]
-        .map(|name| stimulus(name, clock(1000), Signal::Constant(level(1.0))))
+        .map(|name| stimulus(name, clock(1000), FloatSignal::Constant(level(1.0))))
         .to_vec();
     let running = bench.start(LONG).expect("program starts");
     fs::create_dir(bench.output()).expect("directory");

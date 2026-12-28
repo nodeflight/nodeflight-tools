@@ -55,17 +55,17 @@ compiles it as [`nfbuild`](nfbuild.md) does. No file of the project changes.
 
 | Item of the scenario | Block of the test bench |
 | - | - |
-| Inport | `sim_in_f` on the schedule that reads it. Of several schedules, the fastest one, then the one with the highest priority |
-| Output of a block in `cut` | `sim_in_f` in the place of the block, on its schedule |
-| `sim_in_f` of the graph | The block itself, by its `name` |
-| Recorded or checked signal | `sim_out_f` on the schedule that computes it |
+| Inport | `sim_in_f`, for a bool `sim_in_b`, on the schedule that reads it. Of several schedules, the fastest one, then the one with the highest priority |
+| Output of a block in `cut` | `sim_in_f` or `sim_in_b` in the place of the block, on its schedule |
+| `sim_in_f` or `sim_in_b` of the graph | The block itself, by its `name` |
+| Recorded or checked signal | `sim_out_f`, for a bool `sim_out_b`, on the schedule that computes it |
 | `frequency` of a `schedule` | `sch_sim`; with `override=#true` in place of the source of the project |
 
 A signal of an instance, such as `ctrl/i.out`, needs no outport in its graph.
 
 The blocks that run keep the execution order of the graph with all of its
-blocks, and the inputs with a feedback delay are the same. A `sim_in_f` for an
-output of a `cut` block has the turn of that block: a reader before it gets the
+blocks, and the inputs with a feedback delay are the same. The block for an output
+of a `cut` block has the turn of that block: a reader before it gets the
 value of the run before, as on the device.
 
 Added blocks have names of their own. A signal gives its record channel its name.
@@ -107,7 +107,7 @@ are those of the catalog, the test bench and its params, and it has one sample
 for each run of its schedule at the expected time. Any difference is an error.
 
 [Limits](formats/nfscen.md#limits) defines when a check passes. The report has for
-each limit:
+each limit of a float:
 
 | Result | Values |
 | - | - |
@@ -116,6 +116,24 @@ each limit:
 | `failed`, not finite | `first`: the first sample that is not finite, at any time |
 
 Of equal samples, the first one is shown.
+
+For each limit of a bool, the report has:
+
+| Limit | Result | Values |
+| - | - | - |
+| `holds` | `passed` | None |
+| `holds` | `failed` | `first`: the first sample with the other value |
+| `changes` | `passed` | `changes`: every change, with the new value and the time of its first sample |
+| `changes` | `failed` | `first difference`: an `unexpected` change, or a `missing` one with the times of the first and the last sample that could have it |
+
+```
+checks
+  armed: passed, holds #false after=0.4 until=0.79
+  armed: passed, changes 0.2 0.4 0.8 from=#false within=0.0
+    changes: true at 0.2 s, false at 0.4 s, true at 0.8 s
+  gate: failed, changes 0.2 0.4 from=#false within=0.05
+    first difference: missing false from 0.4 s to 0.45 s
+```
 
 ## Several scenarios
 
@@ -192,9 +210,21 @@ bit between platforms.
 | `overrides` | List of replaced values: `schedule`, `item` (`frequency` or `priority`), and the values of `scenario` and `project`. The frequency of the project is `null` when its source does not tell one |
 | `inputs` | List with `signal`, `schedule` and `channel` |
 | `records` | List with `signal`, `file` and `channel` |
-| `checks` | List with one entry per limit: `signal`, `limit` as in the scenario, the bounds `min` and `max` as far as there are any, `result` (`passed`, `failed` or `not_finite`), `first` and `worst` with `time` in seconds and `value` |
+| `checks` | List with one entry per limit: `signal`, `limit` as in the scenario, the bounds `min` and `max` as far as there are any, `result` (`passed`, `failed` or `not_finite`), `first` and `worst` with `time` in seconds and `value`. A limit of a bool has [other keys](#json-of-a-bool) |
 
 A `value` that is not finite is the text `NaN`, `inf` or `-inf`.
+
+### JSON of a bool
+
+An entry of `checks` for a bool has `signal`, `limit` and `result` (`passed` or
+`failed`), and no `min`, `max` or `worst`. A `value` is `true` or `false`, a time is
+in seconds.
+
+| Limit | Result | Key | Value |
+| - | - | - | - |
+| `holds` | `failed` | `first` | `time` and `value` |
+| `changes` | `passed` | `changes` | List with `time` and `value` |
+| `changes` | `failed` | `first` | `difference` with `unexpected`, then `time` and `value`; or `difference` with `missing`, then `from`, `until` and `value` |
 
 ### JSON of the summary
 
@@ -260,8 +290,10 @@ directory of the scenario.
 | `[scenario error]: Invalid source <block> of schedule <name>, expected sch_sim or sch_decim` | The schedule does not follow the simulated time |
 | `[scenario error]: Invalid override of schedule <name>, expected <block> in cut` | The source drives another schedule too, or has outputs |
 | `[value error]: Invalid frequency <value> Hz, expected below half of schedule rate <rate> Hz` | The samples of a `sine` or `chirp` show another frequency |
-| `[playback error]: <headline>` | A record to play back lacks the channel, or has a value that is no finite `float` |
+| `[playback error]: <headline>` | A record to play back lacks the channel, has it with another type than the input, or has a `float` that is not finite |
 | `[check error]: Missing samples in time of limit: <limit>` | No run of the schedule is within the time |
+| `[check error]: Missing sample from time <time> on: <limit>` | No run of the schedule is at or after a time of `changes` |
+| `[check error]: Overlapping samples of times <time> and <time>: <limit>` | One run can have both changes: the schedule is too slow for the times, or `within` is too long |
 | `[run error]: Firmware not finished within <limit> s` | The process was ended after `--time-limit` |
 | `[run error]: <headline>` | The firmware ended with an error; its log precedes the message |
 | `[identity error]: Expected <value> <expected>, found <found> in <path>` | The record is of another firmware, configuration or set of params |

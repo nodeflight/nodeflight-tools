@@ -22,6 +22,7 @@
 //! blocks are checked when the graph that runs is compiled.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use nf_kdl::{Shown, Span};
 
@@ -30,18 +31,76 @@ use super::{value, variables};
 use crate::catalog::{ArgumentKind, Direction, LinkType, Modules, ValueType};
 use crate::diagnostic::{self, Diagnostic};
 use crate::model::{
-    ArgumentValue, At, Block, BlockKind, Check, File, Graph, LoadedScenario, Scenario,
-    ScenarioSchedule, ScheduleRole, SignalParts, SignalReference, Source, Stimulus, VariableValue,
+    ArgumentValue, At, Block, BlockKind, BoolLimit, BoolWaveform, Check, File, FloatLimit,
+    FloatWaveform, Graph, Limit, LoadedScenario, RecordedChannel, Scenario, ScenarioSchedule,
+    ScheduleRole, SignalParts, SignalReference, Source, Stimulus, VariableValue, Waveform,
     WireReference,
 };
 use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
 
-/// Module of the simulation that takes a float from outside, and its argument
-/// with the name of the signal.
-pub(super) const INPUT_MODULE: (&str, &str) = ("sim_in_f", "name");
-/// Module like [`INPUT_MODULE`] for a bool. The names of both are unique
-/// together.
-const BOOL_INPUT_MODULE: &str = "sim_in_b";
+/// Argument of the modules that take a value from outside with the name of the
+/// signal. The names of all of them are unique together.
+pub(super) const INPUT_NAME: &str = "name";
+
+/// Type of a signal that a scenario can set, record and check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalType {
+    Float,
+    Bool,
+}
+
+impl SignalType {
+    pub(super) const ALL: [Self; 2] = [Self::Float, Self::Bool];
+
+    /// Returns the type of a link; `None` for one that no scenario handles.
+    fn of(link_type: LinkType) -> Option<Self> {
+        match link_type {
+            LinkType::Value(ValueType::Float) => Some(Self::Float),
+            LinkType::Value(ValueType::Bool) => Some(Self::Bool),
+            LinkType::Value(ValueType::Int) | LinkType::Arming => None,
+        }
+    }
+
+    /// Returns the module of the simulation that takes a value from outside.
+    pub fn input_module(self) -> &'static str {
+        match self {
+            Self::Float => "sim_in_f",
+            Self::Bool => "sim_in_b",
+        }
+    }
+
+    /// Returns the module of the simulation that records its input.
+    pub fn output_module(self) -> &'static str {
+        match self {
+            Self::Float => "sim_out_f",
+            Self::Bool => "sim_out_b",
+        }
+    }
+
+    /// Returns the type whose values the module takes from outside.
+    pub fn of_input_module(module: &str) -> Option<Self> {
+        let mut types = Self::ALL.into_iter();
+        types.find(|signal_type| signal_type.input_module() == module)
+    }
+}
+
+impl From<SignalType> for LinkType {
+    fn from(signal_type: SignalType) -> Self {
+        Self::Value(match signal_type {
+            SignalType::Float => ValueType::Float,
+            SignalType::Bool => ValueType::Bool,
+        })
+    }
+}
+
+impl fmt::Display for SignalType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Float => "float",
+            Self::Bool => "bool",
+        })
+    }
+}
 
 /// Scenario whose names all have a meaning.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,7 +124,32 @@ pub struct ResolvedScenario<'s> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScenarioInput<'s> {
     pub origin: InputOrigin,
-    pub stimulus: &'s Stimulus,
+    /// Signal, with its place at the stimulus.
+    pub signal: &'s At<SignalReference>,
+    pub values: InputValues<'s>,
+}
+
+/// Values of an input, of the type of its signal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputValues<'s> {
+    Float(ValueSource<'s, FloatWaveform>),
+    Bool(ValueSource<'s, BoolWaveform>),
+}
+
+/// Where the values of an input come from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ValueSource<'s, W> {
+    Waveform(&'s W),
+    Playback(&'s RecordedChannel),
+}
+
+impl InputValues<'_> {
+    pub fn signal_type(&self) -> SignalType {
+        match self {
+            Self::Float(_) => SignalType::Float,
+            Self::Bool(_) => SignalType::Bool,
+        }
+    }
 }
 
 /// What an input of a scenario feeds.
@@ -84,8 +168,31 @@ pub enum InputOrigin {
 pub struct ScenarioOutput<'s> {
     pub signal: &'s SignalReference,
     pub origin: OutputOrigin,
-    /// `None` for a signal that is recorded only.
-    pub check: Option<&'s Check>,
+    pub limits: SignalLimits<'s>,
+}
+
+/// Limits of a signal, of its type, in the order of the check; none for a
+/// signal that is recorded only.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SignalLimits<'s> {
+    Float(Vec<&'s FloatLimit>),
+    Bool(Vec<&'s BoolLimit>),
+}
+
+impl SignalLimits<'_> {
+    pub fn signal_type(&self) -> SignalType {
+        match self {
+            Self::Float(_) => SignalType::Float,
+            Self::Bool(_) => SignalType::Bool,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Float(limits) => limits.is_empty(),
+            Self::Bool(limits) => limits.is_empty(),
+        }
+    }
 }
 
 /// Where a recorded signal comes from.
@@ -223,6 +330,9 @@ enum Found {
     Missing,
 }
 
+/// The signal has a type that no scenario handles, which is reported.
+struct Unsupported;
+
 /// Result of looking up an instance.
 #[derive(Debug, Clone, Copy)]
 enum Instance {
@@ -329,10 +439,8 @@ impl<'s> Resolver<'_, 's> {
                             let source = self.graphs.source(id);
                             self.errors
                                 .push(source.error(module.span, REFERENCE, headline));
-                        } else if module.value == INPUT_MODULE.0 {
-                            self.input_module(id, block, ValueType::Float, &mut signals);
-                        } else if module.value == BOOL_INPUT_MODULE {
-                            self.input_module(id, block, ValueType::Bool, &mut signals);
+                        } else if let Some(kind) = SignalType::of_input_module(&module.value) {
+                            self.input_module(id, block, kind, &mut signals);
                         }
                     }
                 }
@@ -346,10 +454,10 @@ impl<'s> Resolver<'_, 's> {
         &mut self,
         graph: GraphId,
         block: &Block,
-        value_type: ValueType,
+        signal_type: SignalType,
         signals: &mut Signals,
     ) {
-        let Some(argument) = block.arguments.get(INPUT_MODULE.1) else {
+        let Some(argument) = block.arguments.get(INPUT_NAME) else {
             // The argument is missing, which the compiler reports.
             return;
         };
@@ -366,7 +474,7 @@ impl<'s> Resolver<'_, 's> {
             self.errors.push(source.error(span, NAME, headline));
         } else {
             let origin = InputOrigin::Module;
-            let kind = Found::Type(value_type.into());
+            let kind = Found::Type(signal_type.into());
             signals.insert(name.clone(), Needed { origin, kind });
         }
     }
@@ -501,22 +609,27 @@ impl<'s> Resolver<'_, 's> {
                 );
                 continue;
             };
-            self.check_type(signal.span, &signal.value, needed.kind);
-            let origin = needed.origin;
-            inputs.push(ScenarioInput { origin, stimulus });
+            if let Some(values) = self.values(stimulus, needed.kind) {
+                inputs.push(ScenarioInput {
+                    origin: needed.origin,
+                    signal,
+                    values,
+                });
+            }
         }
         for (name, needed) in signals {
             if self.scenario.stimuli.get(name).is_some() {
                 continue;
             }
-            if needed.kind == Found::Type(LinkType::Arming) {
-                // No stimulus can give it, so a missing one is no advice.
-                self.check_type(self.file.header().span, name, needed.kind);
-            } else {
+            // No stimulus gives another type, so a missing one is no advice then.
+            if self
+                .signal_type(self.file.header().span, name, needed.kind)
+                .is_ok()
+            {
                 self.header_error(SCENARIO, format!("Missing stimulus {name}"));
             }
         }
-        inputs.sort_by(|a, b| a.stimulus.signal.value.cmp(&b.stimulus.signal.value));
+        inputs.sort_by(|a, b| a.signal.value.cmp(&b.signal.value));
         inputs
     }
 
@@ -536,12 +649,91 @@ impl<'s> Resolver<'_, 's> {
         })
     }
 
-    fn check_type(&mut self, span: Option<Span>, signal: &str, found: Found) {
-        if let Found::Type(kind) = found
-            && kind != LinkType::Value(ValueType::Float)
-        {
-            let headline = format!("Expected float for {signal}, found {kind}");
+    /// Returns the type of a signal; `None` when it is unknown. Reports a type
+    /// that no scenario handles.
+    fn signal_type(
+        &mut self,
+        span: Option<Span>,
+        signal: &str,
+        found: Found,
+    ) -> Result<Option<SignalType>, Unsupported> {
+        let Found::Type(kind) = found else {
+            return Ok(None);
+        };
+        let signal_type = SignalType::of(kind);
+        if signal_type.is_none() {
+            let headline = format!("Expected float or bool for {signal}, found {kind}");
             self.error(span, TYPE, headline);
+        }
+        signal_type.map(Some).ok_or(Unsupported)
+    }
+
+    /// Reports a waveform or limit of another type than its signal.
+    fn mismatch(&mut self, signal: &At<SignalReference>, expected: SignalType, found: &str) {
+        let headline = format!("Expected {expected} for {}, found {found}", signal.value);
+        self.error(signal.span, TYPE, headline);
+    }
+
+    /// Returns the values of a stimulus for a signal; `None` with an error when
+    /// their types differ. The waveform tells the type of a signal without one.
+    fn values(&mut self, stimulus: &'s Stimulus, found: Found) -> Option<InputValues<'s>> {
+        let signal = &stimulus.signal;
+        let expected = self.signal_type(signal.span, &signal.value, found).ok()?;
+        let node = stimulus.waveform.node_name();
+        match (&stimulus.waveform, expected) {
+            (Waveform::Float(_), Some(expected @ SignalType::Bool)) => {
+                self.mismatch(signal, expected, &format!("float of {node}"));
+                None
+            }
+            (Waveform::Bool(_), Some(expected @ SignalType::Float)) => {
+                self.mismatch(signal, expected, &format!("bool of {node}"));
+                None
+            }
+            (Waveform::Float(waveform), _) => {
+                Some(InputValues::Float(ValueSource::Waveform(waveform)))
+            }
+            (Waveform::Bool(waveform), _) => {
+                Some(InputValues::Bool(ValueSource::Waveform(waveform)))
+            }
+            (Waveform::Playback(channel), Some(SignalType::Bool)) => {
+                Some(InputValues::Bool(ValueSource::Playback(channel)))
+            }
+            (Waveform::Playback(channel), _) => {
+                Some(InputValues::Float(ValueSource::Playback(channel)))
+            }
+        }
+    }
+
+    /// Returns the limits of a check for a signal; reports those of another
+    /// type. The first limit tells the type of a signal without one.
+    fn limits(&mut self, check: &'s Check, expected: Option<SignalType>) -> SignalLimits<'s> {
+        let (mut floats, mut bools) = (Vec::new(), Vec::new());
+        for limit in &check.limits {
+            match limit {
+                Limit::Float(limit) => floats.push(limit),
+                Limit::Bool(limit) => bools.push(limit),
+            }
+        }
+        let first = match check.limits.first() {
+            Some(Limit::Bool(_)) => SignalType::Bool,
+            Some(Limit::Float(_)) | None => SignalType::Float,
+        };
+        let expected = expected.unwrap_or(first);
+        match expected {
+            SignalType::Float => {
+                for limit in bools {
+                    let found = format!("bool of {}", limit.node_name());
+                    self.mismatch(&check.signal, expected, &found);
+                }
+                SignalLimits::Float(floats)
+            }
+            SignalType::Bool => {
+                for limit in floats {
+                    let found = format!("float of {}", limit.node_name());
+                    self.mismatch(&check.signal, expected, &found);
+                }
+                SignalLimits::Bool(bools)
+            }
         }
     }
 
@@ -562,27 +754,56 @@ impl<'s> Resolver<'_, 's> {
                 self.error(item.span, REFERENCE, format!("Unknown signal {signal}"));
                 continue;
             }
-            // An input has the error at its stimulus.
-            if origin != OutputOrigin::Input {
-                self.check_type(item.span, signal, kind);
+            let is_unsupported =
+                matches!(kind, Found::Type(kind) if SignalType::of(kind).is_none());
+            if is_unsupported && origin == OutputOrigin::Input {
+                // The error is at its stimulus.
+                continue;
             }
+            let Ok(signal_type) = self.signal_type(item.span, signal, kind) else {
+                continue;
+            };
+            let limits = match (check, signal_type) {
+                (Some(check), signal_type) => self.limits(check, signal_type),
+                (None, Some(SignalType::Bool)) => SignalLimits::Bool(Vec::new()),
+                (None, _) => SignalLimits::Float(Vec::new()),
+            };
             outputs.push(ScenarioOutput {
                 signal,
                 origin,
-                check,
+                limits,
             });
         }
         outputs
     }
 
+    /// Returns the type of an input. Its stimulus tells the one that nothing else
+    /// does.
+    fn input_type(&self, signal: &str, signals: &Signals) -> Found {
+        let kind = signals
+            .get(signal)
+            .map_or(Found::Missing, |needed| needed.kind);
+        if kind != Found::Untyped {
+            return kind;
+        }
+        match self.scenario.stimuli.get(signal).map(|s| &s.waveform) {
+            Some(Waveform::Bool(_)) => Found::Type(SignalType::Bool.into()),
+            // A playback has the type of `values`.
+            Some(Waveform::Float(_) | Waveform::Playback(_)) => {
+                Found::Type(SignalType::Float.into())
+            }
+            None => Found::Untyped,
+        }
+    }
+
     /// Finds a signal to record. An outport comes before an input of its name.
     fn output(&self, signal: &SignalReference, signals: &Signals) -> (OutputOrigin, Found) {
         let input = || {
-            let needed = signals.get(signal.as_str()).copied();
+            let mut kind = self.input_type(signal, signals);
             // An output that nothing reads is an input with its stimulus alone.
-            let has_stimulus = self.scenario.stimuli.get(signal).is_some();
-            let needed = needed.or_else(|| self.unread(signal).filter(|_| has_stimulus));
-            let kind = needed.map_or(Found::Missing, |needed| needed.kind);
+            if kind == Found::Missing && self.scenario.stimuli.get(signal).is_some() {
+                kind = self.unread(signal).map_or(kind, |needed| needed.kind);
+            }
             (OutputOrigin::Input, kind)
         };
         match signal.parts() {
@@ -591,7 +812,7 @@ impl<'s> Resolver<'_, 's> {
                     return input();
                 };
                 let kind = match &port.from.value {
-                    WireReference::Inport(_) => Found::Untyped,
+                    WireReference::Inport(inport) => self.input_type(inport, signals),
                     WireReference::Output { block, output } => {
                         self.output_type(self.test, block, output)
                     }

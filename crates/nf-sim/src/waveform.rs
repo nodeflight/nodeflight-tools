@@ -20,11 +20,12 @@ use std::error::Error;
 use std::fmt;
 use std::io::{self, Read};
 
-use nf_core::model::{ProjectPath, Real, Waveform};
+use nf_core::compile::scenario::{InputValues, ValueSource};
+use nf_core::model::{BoolWaveform, FloatWaveform, ProjectPath, Real, RecordedChannel};
 use nf_record::{Name, Reader};
 
 use crate::playback::{Playback, PlaybackError};
-use crate::signal::{Chirp, Signal, Swing, Window};
+use crate::signal::{BoolSignal, Chirp, FloatSignal, Signal, Swing, Window};
 use crate::value::{Frequency, Level, SimulatedTime, Time, ValueError};
 
 /// Reason why a waveform gives no signal.
@@ -48,72 +49,106 @@ impl From<ValueError> for WaveformError {
     }
 }
 
-/// Returns the signal of a waveform in a simulation. `open` returns the content
-/// of the record to play back.
+/// Returns the signal of an input in a simulation. `open` returns the content of
+/// the record to play back.
 pub fn signal<R: Read>(
-    waveform: &Waveform,
+    values: &InputValues<'_>,
     duration: SimulatedTime,
     open: impl FnOnce(&ProjectPath) -> io::Result<R>,
 ) -> Result<Signal, WaveformError> {
+    Ok(match values {
+        InputValues::Float(ValueSource::Waveform(waveform)) => {
+            float_signal(waveform, duration)?.into()
+        }
+        InputValues::Float(ValueSource::Playback(channel)) => {
+            FloatSignal::Playback(playback(channel, open, Playback::<f32>::read)?).into()
+        }
+        InputValues::Bool(ValueSource::Waveform(waveform)) => bool_signal(waveform)?.into(),
+        InputValues::Bool(ValueSource::Playback(channel)) => {
+            BoolSignal::Playback(playback(channel, open, Playback::<bool>::read)?).into()
+        }
+    })
+}
+
+/// Opens a record, and reads a channel of it with `read`.
+fn playback<R: Read, T>(
+    source: &RecordedChannel,
+    open: impl FnOnce(&ProjectPath) -> io::Result<R>,
+    read: impl FnOnce(Reader<R>, &Name, Time) -> Result<Playback<T>, PlaybackError>,
+) -> Result<Playback<T>, WaveformError> {
+    let path = &source.path.value;
+    let record = open(path).map_err(|error| WaveformError::Open {
+        path: path.clone(),
+        error,
+    })?;
+    let failed = |error| WaveformError::Playback {
+        path: path.clone(),
+        error,
+    };
+    let record = Reader::new(record).map_err(|error| failed(PlaybackError::Read(error)))?;
+    let channel = Name::new(source.channel.value.as_str()).expect("names of channels agree");
+    let start = Time::from_seconds(source.start.value.exact())?;
+    read(record, &channel, start).map_err(failed)
+}
+
+fn bool_signal(waveform: &BoolWaveform) -> Result<BoolSignal, ValueError> {
+    Ok(match waveform {
+        BoolWaveform::Constant(value) => BoolSignal::Constant(value.value),
+        BoolWaveform::Switch { from, times } => {
+            let times = times.iter();
+            let times = times.map(|time| Time::from_seconds(time.value.exact()));
+            BoolSignal::Switch {
+                from: from.value,
+                times: times.collect::<Result<_, _>>()?,
+            }
+        }
+    })
+}
+
+fn float_signal(
+    waveform: &FloatWaveform,
+    duration: SimulatedTime,
+) -> Result<FloatSignal, ValueError> {
     let time = |value: &Real| Time::from_seconds(value.exact());
     let level = |value: &Real| Level::new(value.exact());
     let frequency = |value: &Real| Frequency::from_hertz(value.exact());
     let swing = |amplitude: &Real, offset: &Real| Swing::new(amplitude.exact(), offset.exact());
     Ok(match waveform {
-        Waveform::Constant(value) => Signal::Constant(level(&value.value)?),
-        Waveform::Step { at, from, to } => Signal::Step {
+        FloatWaveform::Constant(value) => FloatSignal::Constant(level(&value.value)?),
+        FloatWaveform::Step { at, from, to } => FloatSignal::Step {
             at: time(&at.value)?,
             from: level(&from.value)?,
             to: level(&to.value)?,
         },
-        Waveform::Ramp {
+        FloatWaveform::Ramp {
             at,
             until,
             from,
             to,
-        } => Signal::Ramp {
+        } => FloatSignal::Ramp {
             window: Window::new(time(&at.value)?, time(&until.value)?)?,
             from: level(&from.value)?,
             to: level(&to.value)?,
         },
-        Waveform::Sine {
+        FloatWaveform::Sine {
             frequency: hertz,
             amplitude,
             offset,
-        } => Signal::Sine {
+        } => FloatSignal::Sine {
             frequency: frequency(&hertz.value)?,
             swing: swing(&amplitude.value, &offset.value)?,
         },
-        Waveform::Chirp {
+        FloatWaveform::Chirp {
             first,
             last,
             amplitude,
             offset,
-        } => Signal::Chirp(Chirp {
+        } => FloatSignal::Chirp(Chirp {
             from: frequency(&first.value)?,
             to: frequency(&last.value)?,
             duration,
             swing: swing(&amplitude.value, &offset.value)?,
         }),
-        Waveform::Playback {
-            path,
-            channel,
-            start,
-        } => {
-            let path = &path.value;
-            let record = open(path).map_err(|error| WaveformError::Open {
-                path: path.clone(),
-                error,
-            })?;
-            let failed = |error| WaveformError::Playback {
-                path: path.clone(),
-                error,
-            };
-            let record = Reader::new(record).map_err(|error| failed(PlaybackError::Read(error)))?;
-            let channel = Name::new(channel.value.as_str()).expect("names of channels agree");
-            let playback = Playback::read(record, &channel, time(&start.value)?);
-            Signal::Playback(playback.map_err(failed)?)
-        }
     })
 }
 

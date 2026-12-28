@@ -27,12 +27,12 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{clock, firmware, fixture, level, microseconds, name, samples, stimulus, time};
+use common::{clock, firmware, fixture, float, level, microseconds, name, samples, stimulus, time};
 use nf_core::model::BuildId;
 use nf_record::Reader;
 use nf_sim::{
-    Batch, Clock, Configuration, End, Identity, Image, Playback, Report, Signal, SimulatedTime,
-    Stimulus, Window,
+    Batch, Clock, Configuration, End, FloatSignal, Identity, Image, Playback, Report,
+    SimulatedTime, Stimulus, Window,
 };
 use tempfile::TempDir;
 
@@ -86,8 +86,8 @@ fn slow() -> Clock {
     clock(1000).decimated(4).expect("factor is valid")
 }
 
-fn step(at: f64) -> Signal {
-    Signal::Step {
+fn step(at: f64) -> FloatSignal {
+    FloatSignal::Step {
         at: time(at),
         from: level(-1.0),
         to: level(0.3),
@@ -96,7 +96,7 @@ fn step(at: f64) -> Signal {
 
 /// Returns stimuli for the inputs of the fixture.
 fn inputs() -> [Stimulus; 3] {
-    let ramp = Signal::Ramp {
+    let ramp = FloatSignal::Ramp {
         window: Window::new(time(0.002), time(0.017)).expect("window is valid"),
         from: level(0.0),
         to: level(1.0),
@@ -175,7 +175,8 @@ fn records_have_the_expected_runs_and_values() {
         assert!(numbers.eq(0..count), "{schedule}");
 
         let samples = samples(&record);
-        let given: BTreeMap<u64, f32> = input.samples(duration).collect();
+        let given = input.samples(duration);
+        let given: BTreeMap<u64, f32> = given.map(|(time, value)| (time, float(value))).collect();
         let times: Vec<_> = clock.run_times(duration).collect();
         assert_eq!(samples.len(), times.len(), "{schedule}");
         for ((time, values), due) in samples.iter().zip(&times) {
@@ -208,8 +209,8 @@ fn a_record_of_a_run_is_an_input() {
     let [u, v, w] = inputs();
     let first = play(&[u.clone(), v, w.clone()], "first");
     let reader = Reader::new(&first[..]).expect("header is valid");
-    let playback = Playback::read(reader, &name("v"), time(0.0)).expect("channel is there");
-    let v = stimulus("v", clock(3000), Signal::Playback(playback));
+    let playback = Playback::<f32>::read(reader, &name("v"), time(0.0)).expect("channel is there");
+    let v = stimulus("v", clock(3000), FloatSignal::Playback(playback));
     assert!(play(&[u, v, w], "second") == first);
 }
 

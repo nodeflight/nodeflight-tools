@@ -24,10 +24,14 @@ use common::scenarios::{add, bench_files, load, loop_files};
 use nf_core::compile::bench::build;
 use nf_core::compile::compile;
 use nf_core::compile::scenario::{
-    InputOrigin, OutputOrigin, ScheduleFrequency, SchedulePriority, resolve,
+    InputOrigin, InputValues, OutputOrigin, ScenarioInput, ScheduleFrequency, SchedulePriority,
+    SignalLimits, SignalType, ValueSource, resolve,
 };
 use nf_core::format::Format;
-use nf_core::model::{Limit, LimitBounds, Real, Scenario, Waveform, canonical, check};
+use nf_core::model::{
+    BoolLimit, BoolWaveform, FloatLimit, FloatWaveform, Limit, LimitBounds, Real, RecordedChannel,
+    Scenario, Waveform, canonical, check,
+};
 
 /// Control loop by itself.
 const LOOP: &str = r#"nodeflight-scenario version=1
@@ -105,7 +109,7 @@ fn a_loop_by_itself_is_read() {
     assert_eq!(test.as_deref(), Some("loop_test"));
     assert!((scenario.duration.value.exact() - 1.0).abs() < f64::EPSILON);
     let stimulus = scenario.stimuli.get("setpoint").expect("signal is listed");
-    let Waveform::Step { at, from, to } = &stimulus.waveform else {
+    let Waveform::Float(FloatWaveform::Step { at, from, to }) = &stimulus.waveform else {
         panic!("{stimulus:?}");
     };
     // The nearest binary64 value, not the one of binary32.
@@ -117,7 +121,10 @@ fn a_loop_by_itself_is_read() {
     let limits = &scenario.checks.get("y").expect("signal is listed").limits;
     assert!(matches!(
         limits[..],
-        [Limit::Settle { .. }, Limit::Overshoot { .. }]
+        [
+            Limit::Float(FloatLimit::Settle { .. }),
+            Limit::Float(FloatLimit::Overshoot { .. })
+        ]
     ));
     let limits = &scenario
         .checks
@@ -125,11 +132,11 @@ fn a_loop_by_itself_is_read() {
         .expect("signal is listed")
         .limits;
     let [
-        Limit::Range {
+        Limit::Float(FloatLimit::Range {
             bounds,
             after,
             until: None,
-        },
+        }),
     ] = &limits[..]
     else {
         panic!("{limits:?}");
@@ -153,8 +160,182 @@ fn a_whole_project_is_read() {
         .get("imu.gyro_x")
         .expect("signal is listed");
     assert!(
-        matches!(&stimulus.waveform, Waveform::Playback { channel, .. }
+        matches!(&stimulus.waveform, Waveform::Playback(RecordedChannel { channel, .. })
         if channel.value.as_str() == "imu.gyro_x")
+    );
+}
+
+/// Scenario of bools alone.
+const BOOLS: &str = r#"nodeflight-scenario version=1
+
+project "p.nfproj"
+catalog "c"
+duration 1
+
+stimulus "arm" {
+    switch 0.2 0.6 0.8 from=#false
+}
+stimulus "prohibit" {
+    constant #false
+}
+
+check "armed" {
+    holds #false after=0.1 until=0.2
+    holds #true after=0.9
+    changes 0.2 0.4 0.8 from=#false within=0.0
+}
+"#;
+
+#[test]
+fn bools_are_read() {
+    let scenario = Scenario::parse(&file("s.nfscen", BOOLS)).expect("file is valid");
+    let waveform = |signal: &str| {
+        let stimulus = scenario.stimuli.get(signal).expect("signal is listed");
+        stimulus.waveform.clone()
+    };
+    let Waveform::Bool(BoolWaveform::Switch { from, times }) = waveform("arm") else {
+        panic!("{:?}", waveform("arm"));
+    };
+    let times: Vec<_> = times.iter().map(|time| time.value.exact()).collect();
+    assert_eq!((from.value, times), (false, vec![0.2, 0.6, 0.8]));
+    assert!(matches!(
+        waveform("prohibit"),
+        Waveform::Bool(BoolWaveform::Constant(value)) if !value.value
+    ));
+    let limits = &scenario
+        .checks
+        .get("armed")
+        .expect("signal is listed")
+        .limits;
+    let [
+        Limit::Bool(BoolLimit::Holds { until: Some(_), .. }),
+        Limit::Bool(BoolLimit::Holds { until: None, .. }),
+        Limit::Bool(BoolLimit::Changes { times, .. }),
+    ] = &limits[..]
+    else {
+        panic!("{limits:?}");
+    };
+    assert_eq!(times.len(), 3);
+    let shown = |limit: &Limit| match limit {
+        Limit::Float(limit) => limit.to_string(),
+        Limit::Bool(limit) => limit.to_string(),
+    };
+    let shown: Vec<_> = limits.iter().map(shown).collect();
+    assert_eq!(
+        shown,
+        [
+            "holds #false after=0.1 until=0.2",
+            "holds #true after=0.9",
+            "changes 0.2 0.4 0.8 from=#false within=0.0",
+        ]
+    );
+    assert_eq!(formatted(BOOLS), BOOLS);
+    let again = Scenario::parse(&file("s.nfscen", &scenario.to_text()));
+    assert_eq!(again.expect("text is valid"), scenario);
+    let source = BOOLS
+        .replace("0.2 0.6 0.8 from=#false", "from=#false 2e-1 0.6 0.8")
+        .replace("#true after=0.9", "until=1 #true after=0.0")
+        .replace(
+            "from=#false within=0.0\n",
+            "within=0.0 from=#false\n    range min=0\n",
+        );
+    let expected = BOOLS
+        .replace("#true after=0.9", "#true until=1")
+        .replace("    holds #false", "    range min=0\n    holds #false");
+    assert_eq!(formatted(&source), expected);
+}
+
+#[test]
+fn nodes_of_bools_follow_the_table() {
+    let missing =
+        |place: &str, key: &str| format!("{place}: [schema error]: Missing property {key}");
+    let from = missing("8:5", "from");
+    let within = missing("17:5", "within");
+    let from_of_check = missing("17:5", "from");
+    check_cases(
+        BOOLS,
+        &[
+            ("0.8 from=#false", "0.8", &[&from]),
+            (" within=0.0", "", &[&within]),
+            ("0.8 from=#false within", "0.8 within", &[&from_of_check]),
+            (
+                "switch 0.2 0.6 0.8",
+                "switch",
+                &["8:5: [schema error]: Expected 1 or more arguments, found 0"],
+            ),
+            (
+                "changes 0.2 0.4 0.8",
+                "changes",
+                &["17:5: [schema error]: Expected 1 or more arguments, found 0"],
+            ),
+            (
+                "holds #false",
+                "holds",
+                &["15:5: [schema error]: Expected 1 arguments, found 0"],
+            ),
+            (
+                "holds #false",
+                "holds 0",
+                &["15:11: [schema error]: Invalid bool 0"],
+            ),
+            (
+                "constant #false",
+                "constant off",
+                &["11:14: [schema error]: Invalid float or bool off"],
+            ),
+            (
+                "0.8 from=#false",
+                "0.8 from=0",
+                &["8:24: [schema error]: Invalid bool 0"],
+            ),
+            (
+                "0.2 0.6",
+                "0.2 #true",
+                &["8:16: [schema error]: Invalid float #true"],
+            ),
+            (
+                "0.2 0.6",
+                "-0.2 0.6",
+                &["8:12: [range error]: Invalid value -0.2 of switch, range 0 to inf"],
+            ),
+            (
+                "within=0.0",
+                "within=-1",
+                &["17:37: [range error]: Invalid value -1 of within, range 0 to inf"],
+            ),
+            // Times have a sample after them, and an order.
+            (
+                "0.6 0.8",
+                "0.6 1",
+                &["8:20: [range error]: Invalid value 1 of switch, expected below duration 1"],
+            ),
+            (
+                "0.6 0.8",
+                "0.8 0.6",
+                &["8:20: [range error]: Invalid value 0.6 of switch, expected above 0.8"],
+            ),
+            (
+                "0.4 0.8 from",
+                "0.4 0.4 from",
+                &["17:21: [range error]: Invalid value 0.4 of changes, expected above 0.4"],
+            ),
+            (
+                "0.4 0.8 from",
+                "0.4 1.5 from",
+                &["17:21: [range error]: Invalid value 1.5 of changes, expected below duration 1"],
+            ),
+            ("0.2 0.6", "0 0.6", &[]),
+            (
+                "until=0.2",
+                "until=0.1",
+                &["15:28: [range error]: Invalid value 0.1 of until, expected above after 0.1"],
+            ),
+            (
+                "after=0.9",
+                "after=1",
+                &["16:17: [range error]: Invalid value 1 of after, expected below duration 1"],
+            ),
+        ],
     );
 }
 
@@ -364,14 +545,14 @@ fn nodes_and_properties_follow_the_table() {
                 "    step at=0.1 from=0.0 to=1.0\n",
                 "",
                 &[
-                    "13:1: [schema error]: Expected one of constant, step, ramp, sine, chirp, playback",
+                    "13:1: [schema error]: Expected one of constant, step, ramp, sine, chirp, switch, playback",
                 ],
             ),
             (
                 "to=1.0\n}\nrecord",
                 "to=1.0\n    constant 1\n}\nrecord",
                 &[
-                    "13:1: [schema error]: Expected one of constant, step, ramp, sine, chirp, playback",
+                    "13:1: [schema error]: Expected one of constant, step, ramp, sine, chirp, switch, playback",
                 ],
             ),
             (
@@ -405,7 +586,9 @@ fn nodes_and_properties_follow_the_table() {
             (
                 "    range min=-10.0 max=10.0\n",
                 "",
-                &["22:1: [schema error]: Expected at least one of range, settle, overshoot"],
+                &[
+                    "22:1: [schema error]: Expected at least one of range, settle, overshoot, holds, changes",
+                ],
             ),
             (
                 "min=-10.0 max=10.0",
@@ -702,11 +885,11 @@ fn a_loop_resolves() {
         panic!("{:?}", resolved.inputs);
     };
     assert_eq!(input.origin, InputOrigin::Inport);
-    assert_eq!(input.stimulus.signal.value.as_str(), "setpoint");
+    assert_eq!(input.signal.value.as_str(), "setpoint");
     // `ctrl.u` is checked and recorded, and is there once.
     let outputs = resolved.outputs.iter();
     let outputs: Vec<_> = outputs
-        .map(|o| (o.signal.as_str(), o.origin, o.check.is_some()))
+        .map(|o| (o.signal.as_str(), o.origin, !o.limits.is_empty()))
         .collect();
     assert_eq!(
         outputs,
@@ -1183,13 +1366,12 @@ fn names_of_a_cut_project_are_checked() {
     );
 }
 
-#[test]
-fn signals_are_floats() {
-    let graph = "loop.nfgraph";
+/// Loop with a bool inport, a block with bool outputs and a reader of an int.
+fn bool_files() -> Files {
     let mut files = loop_files();
     edit(
         &mut files,
-        graph,
+        "loop.nfgraph",
         "block ctrl",
         "inport armed {\n    at 0 0\n}\nblock rx module=fport {\n    at 0 0\n}
 block link module=nfcp {\n    at 0 0\n    input prohibit_write from=armed\n}\nblock ctrl",
@@ -1198,31 +1380,170 @@ block link module=nfcp {\n    at 0 0\n    input prohibit_write from=armed\n}\nbl
         &mut files,
         "loop.nfscen",
         "record \"ctrl.u\"",
-        "stimulus armed { constant 1; }\nrecord \"ctrl.u\" \"rx.failsafe\" armed",
+        "stimulus armed { constant #true; }\nrecord \"ctrl.u\" \"rx.failsafe\" armed",
     );
-    assert_eq!(
-        findings(&files, "loop.nfscen"),
+    files
+}
+
+#[test]
+fn signals_are_floats_or_bools() {
+    let mut files = bool_files();
+    let scenario = "loop.nfscen";
+    let loaded = load(&files, scenario).expect("scenario loads");
+    let resolved = resolve(&loaded).unwrap_or_else(|errors| panic!("{:#?}", texts(&errors)));
+    let inputs = resolved.inputs.iter();
+    let inputs: Vec<_> = inputs
+        .map(|input| (input.signal.value.as_str(), input.values.signal_type()))
+        .collect();
+    let expected = [("armed", SignalType::Bool), ("setpoint", SignalType::Float)];
+    assert_eq!(inputs, expected);
+    let outputs = resolved.outputs.iter();
+    let outputs: Vec<_> = outputs
+        .map(|output| (output.signal.as_str(), output.limits.signal_type()))
+        .collect();
+    let expected = [
+        ("y", SignalType::Float),
+        ("ctrl.u", SignalType::Float),
+        ("rx.failsafe", SignalType::Bool),
+        ("armed", SignalType::Bool),
+    ];
+    assert_eq!(outputs, expected);
+    // The signal tells the type of a playback.
+    let playback = "playback \"r.nfrec\" channel=c";
+    edit(&mut files, scenario, "constant #true", playback);
+    edit(&mut files, scenario, "step at=0.1 to=1.0", playback);
+    // Its content is read by the run alone.
+    files.insert("r.nfrec".to_owned(), Vec::new());
+    let loaded = load(&files, scenario).expect("scenario loads");
+    let resolved = resolve(&loaded).unwrap_or_else(|errors| panic!("{:#?}", texts(&errors)));
+    assert!(matches!(
+        resolved.inputs[..],
         [
-            "loop.nfscen:19:10: error: [type error]: Expected float for armed, found bool",
-            "loop.nfscen:20:17: error: [type error]: Expected float for rx.failsafe, found bool",
+            ScenarioInput {
+                values: InputValues::Bool(ValueSource::Playback(_)),
+                ..
+            },
+            ScenarioInput {
+                values: InputValues::Float(ValueSource::Playback(_)),
+                ..
+            }
         ]
+    ));
+}
+
+#[test]
+fn the_types_of_a_scenario_are_those_of_its_signals() {
+    let scenario = "loop.nfscen";
+    check_changes(
+        &bool_files(),
+        scenario,
+        &[
+            (
+                scenario,
+                "constant #true",
+                "constant 1",
+                &[
+                    "loop.nfscen:19:10: [type error]: Expected bool for armed, found float of constant",
+                ],
+            ),
+            (
+                scenario,
+                "step at=0.1 to=1.0",
+                "switch 0.1 from=#false",
+                &[
+                    "loop.nfscen:16:10: [type error]: Expected float for setpoint, found bool of switch",
+                ],
+            ),
+            (
+                scenario,
+                "stimulus armed { constant #true; }\n",
+                "",
+                &["loop.nfscen:2:1: [scenario error]: Missing stimulus armed"],
+            ),
+            (
+                scenario,
+                "    settle",
+                "    holds #true\n    settle",
+                &["loop.nfscen:22:7: [type error]: Expected float for y, found bool of holds"],
+            ),
+            (
+                scenario,
+                "check \"y\"",
+                "check armed { range max=1; }\ncheck \"y\"",
+                &["loop.nfscen:22:7: [type error]: Expected bool for armed, found float of range"],
+            ),
+            (
+                scenario,
+                "check \"y\"",
+                "check \"rx.failsafe\" { holds #true; settle to=1 tolerance=0 after=0; }\ncheck \"y\"",
+                &[
+                    "loop.nfscen:22:7: [type error]: Expected bool for rx.failsafe, found float of settle",
+                ],
+            ),
+        ],
     );
-    // The type of an output whose module the catalog lacks is the one of its
-    // reader.
-    edit(&mut files, graph, "inport armed {\n    at 0 0\n}\n", "");
-    edit(&mut files, graph, "from=armed", "from=\"rx.any\"");
-    edit(&mut files, graph, "module=fport", "module=no_port");
-    edit(&mut files, "loop.nfscen", "duration", "cut rx\nduration");
+}
+
+#[test]
+fn a_stimulus_or_limit_tells_an_unknown_type() {
+    // Nothing reads the inport.
+    let mut files = loop_files();
+    edit(
+        &mut files,
+        "loop.nfgraph",
+        "block ctrl",
+        "inport unread { at 0 0; }\nblock ctrl",
+    );
     edit(
         &mut files,
         "loop.nfscen",
+        "record \"ctrl.u\"",
+        "stimulus unread { constant #true; }\nrecord \"ctrl.u\"\ncheck unread { holds #true; }",
+    );
+    check_changes(
+        &files,
+        "loop.nfscen",
+        &[(
+            "loop.nfscen",
+            "holds #true",
+            "range max=1",
+            &["loop.nfscen:21:7: [type error]: Expected bool for unread, found float of range"],
+        )],
+    );
+    let loaded = load(&files, "loop.nfscen").expect("scenario loads");
+    let resolved = resolve(&loaded).unwrap_or_else(|errors| panic!("{:#?}", texts(&errors)));
+    let limits = resolved.outputs.iter().map(|output| &output.limits);
+    let bools =
+        limits.filter(|limits| matches!(limits, SignalLimits::Bool(limits) if limits.len() == 1));
+    assert_eq!(bools.count(), 1);
+}
+
+#[test]
+fn a_reader_tells_the_type_of_an_unknown_output() {
+    // The type of an output whose module the catalog lacks is the one of its
+    // reader.
+    let mut files = bool_files();
+    let (graph, scenario) = ("loop.nfgraph", "loop.nfscen");
+    edit(&mut files, graph, "inport armed {\n    at 0 0\n}\n", "");
+    edit(&mut files, graph, "from=armed", "from=\"rx.any\"");
+    edit(&mut files, graph, "module=fport", "module=no_port");
+    edit(&mut files, scenario, "duration", "cut rx\nduration");
+    edit(
+        &mut files,
+        scenario,
         "stimulus armed",
         "stimulus \"rx.any\"",
     );
-    edit(&mut files, "loop.nfscen", " \"rx.failsafe\" armed", "");
-    assert_eq!(
-        findings(&files, "loop.nfscen"),
-        ["loop.nfscen:20:10: error: [type error]: Expected float for rx.any, found bool"]
+    edit(&mut files, scenario, " \"rx.failsafe\" armed", "");
+    check_changes(
+        &files,
+        scenario,
+        &[(
+            scenario,
+            "constant #true",
+            "constant 1.0",
+            &["loop.nfscen:20:10: [type error]: Expected bool for rx.any, found float of constant"],
+        )],
     );
 }
 

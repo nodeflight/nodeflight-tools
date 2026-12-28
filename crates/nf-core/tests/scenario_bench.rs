@@ -78,7 +78,7 @@ fn lines(bench: &Bench<'_>) -> Vec<String> {
 
 fn channels(bench: &Bench<'_>) -> Vec<String> {
     let inputs = bench.inputs.iter().map(|input| {
-        let signal = &input.stimulus.signal.value;
+        let signal = &input.signal.value;
         format!("{signal} < {} {}", input.schedule, input.channel)
     });
     let outputs = bench.outputs.iter();
@@ -861,31 +861,138 @@ fn a_sim_in_of_an_instance_is_an_input() {
 }
 
 #[test]
-fn a_bool_input_module_is_an_input_of_another_type() {
+fn a_bool_input_module_is_an_input() {
     let block = "block arm module=sim_in_b { at 0 0; arg schedule=fast name=arm; }\n";
     let top = DRIVEN.to_owned() + block;
-    let graph = files(&top, "", "record a.out");
+    let bench = |scenario: &str| files(&top, "", scenario);
     assert_eq!(
-        findings(&graph, "s.nfscen"),
+        findings(&bench("record a.out"), "s.nfscen"),
         ["s.nfscen:1:1: error: [scenario error]: Missing stimulus arm"]
     );
-    let stimulated = files(&top, "", "stimulus arm { constant 1.0; }\nrecord a.out arm");
     assert_eq!(
-        findings(&stimulated, "s.nfscen"),
-        ["s.nfscen:5:10: error: [type error]: Expected float for arm, found bool"]
+        findings(
+            &bench("stimulus arm { constant 1.0; }\nrecord a.out arm"),
+            "s.nfscen"
+        ),
+        ["s.nfscen:5:10: error: [type error]: Expected bool for arm, found float of constant"]
     );
+    let stimulated = bench("stimulus arm { constant #true; }\nrecord a.out arm");
+    with_bench(&stimulated, "s.nfscen", |bench| {
+        assert_eq!(
+            channels(bench),
+            ["arm < fast arm", "a.out > fast a.out", "arm > fast arm"]
+        );
+        let lines = lines(bench);
+        assert!(lines.contains(&"mod out_arm sim_out_b fast arm arm.out".to_owned()));
+        let inputs = lines.iter().filter(|line| line.contains(" sim_in_b "));
+        assert_eq!(inputs.count(), 1, "{lines:?}");
+    });
     // The names of both types are unique together.
     let float = block.replace("block arm module=sim_in_b", "block other module=sim_in_f");
     let twice = files(
-        &(top + &float),
+        &(top.clone() + &float),
         "",
-        "stimulus arm { constant 1.0; }\nrecord a.out",
+        "stimulus arm { constant #true; }\nrecord a.out",
     );
     let found = findings(&twice, "s.nfscen");
     let duplicates = found
         .iter()
         .filter(|line| line.contains("[name error]: Duplicate signal arm"));
     assert_eq!(duplicates.count(), 1, "{found:?}");
+}
+
+/// Graph with a gate that reads two bool inports and a bool of a block.
+const GATED: &str = "nodeflight-graph version=1
+schedule fast
+inport arm { at 0 0; }
+inport prohibit { at 0 0; }
+outport passed from=\"arm\" { at 0 0; }
+outport armed from=\"show.out\" { at 0 0; }
+block level module=threshold_f { at 0 0; arg schedule=fast level=0.5 hysteresis=0; input in from=\"source.out\"; }
+block source module=sim_in_f { at 0 0; arg schedule=fast name=source; }
+block gate module=arming_gate { at 0 0; arg schedule=fast; input pre_arm from=\"level.out\"; input arm from=\"arm\"; input prohibit from=\"prohibit\"; }
+block show module=arming_to_bool { at 0 0; arg schedule=fast; input in from=\"gate.out\"; }
+";
+
+/// Returns the files of a scenario of [`GATED`].
+fn gated(scenario: &str) -> Files {
+    let mut files = loop_files();
+    files.insert("gated.nfgraph".to_owned(), GATED.into());
+    let scenario = format!(
+        "nodeflight-scenario version=1
+project \"../loop-sim.nfproj\"
+catalog \"../catalog\"
+graph gated \"gated.nfgraph\"
+test gated
+duration 1.0
+schedule fast frequency=100 priority=3
+{scenario}"
+    );
+    files.insert("gated.nfscen".to_owned(), scenario.into());
+    files
+}
+
+#[test]
+fn bools_get_modules_of_their_type() {
+    let files = gated(
+        "cut level source
+stimulus arm { switch 0.2 from=#false; }
+stimulus prohibit { constant #false; }
+stimulus level.out { constant #true; }
+record passed level.out
+check armed { changes 0.2 from=#false within=0; }
+",
+    );
+    with_bench(&files, "gated.nfscen", |bench| {
+        assert_eq!(
+            lines(bench),
+            [
+                "sch fast 3",
+                "mod clock_fast sch_sim fast 100",
+                "mod arm sim_in_b fast arm",
+                "mod prohibit sim_in_b fast prohibit",
+                "mod level sim_in_b fast level.out",
+                "mod gate arming_gate fast level.out arm.out prohibit.out",
+                "mod show arming_to_bool fast gate.out",
+                "mod out_armed sim_out_b fast armed show.out",
+                "mod out_passed sim_out_b fast passed arm.out",
+                "mod out_level_out sim_out_b fast level.out level.out",
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_scenario_with_bools_needs_their_modules() {
+    let stimuli = "stimulus arm { constant #true; }
+stimulus prohibit { constant #false; }
+stimulus source { constant 1.0; }
+record armed
+";
+    let mut files = gated(stimuli);
+    for module in ["sim_in", "sim_out"] {
+        let path = format!("../catalog/modules/{module}.nfmod");
+        let bool_module = format!("module {module}_b");
+        edit(
+            &mut files,
+            &path,
+            &bool_module,
+            &format!("module other_{module}"),
+        );
+    }
+    assert_eq!(
+        findings(&files, "gated.nfscen"),
+        [
+            "gated.nfscen:3:9: error: [scenario error]: Missing module sim_in_b in ../catalog",
+            "gated.nfscen:3:9: error: [scenario error]: Missing module sim_out_b in ../catalog",
+        ]
+    );
+    // Floats alone need none of them.
+    let of_loop = findings(&files, "loop.nfscen");
+    assert!(
+        of_loop.iter().all(|line| !line.contains(" error: ")),
+        "{of_loop:?}"
+    );
 }
 
 #[test]

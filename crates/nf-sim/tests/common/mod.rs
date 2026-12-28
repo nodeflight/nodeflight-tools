@@ -89,8 +89,16 @@ pub fn clock(rate: u32) -> Clock {
     Clock::new(rate).expect("rate is valid")
 }
 
-pub fn stimulus(input: &str, clock: Clock, signal: Signal) -> Stimulus {
+pub fn stimulus(input: &str, clock: Clock, signal: impl Into<Signal>) -> Stimulus {
     Stimulus::new(name(input), clock, signal).expect("stimulus is valid")
+}
+
+/// Returns the number of a float channel.
+pub fn float(value: Value) -> f32 {
+    match value {
+        Value::Float(value) => value,
+        other => panic!("{other:?} is no float"),
+    }
 }
 
 /// Returns the samples of a record with float channels: time since the start
@@ -105,10 +113,7 @@ pub fn samples(record: &[u8]) -> Vec<(u64, Vec<f32>)> {
             ..
         } = sample.expect("sample is valid");
         time_us += u64::from(step);
-        let values = values.into_iter().map(|value| match value {
-            Value::Float(value) => value,
-            other => panic!("{other:?} is no float"),
-        });
+        let values = values.into_iter().map(float);
         (time_us, values.collect())
     });
     samples.collect()

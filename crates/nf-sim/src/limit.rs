@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Limits of a scenario on the values of a signal.
+//! Limits of a scenario on the values of a float signal.
 //!
 //! The values of the firmware are binary32, and so are the bounds that a limit
 //! gives: a signal that is set to `0.1` reaches the bound `0.1`. A bound that is
@@ -23,7 +23,7 @@
 use std::error::Error;
 use std::fmt;
 
-use nf_core::model::Limit;
+use nf_core::model::{At, FloatLimit, Real};
 
 use crate::clock::Run;
 
@@ -80,22 +80,22 @@ impl Outcome {
 }
 
 /// Returns the bounds that a limit gives.
-pub fn bounds(limit: &Limit) -> Bounds {
+pub fn bounds(limit: &FloatLimit) -> Bounds {
     match limit {
-        Limit::Range { bounds, .. } => Bounds {
+        FloatLimit::Range { bounds, .. } => Bounds {
             min: bounds
                 .min()
                 .map_or(f32::NEG_INFINITY, |min| min.value.get()),
             max: bounds.max().map_or(f32::INFINITY, |max| max.value.get()),
         },
-        Limit::Settle { to, tolerance, .. } => {
+        FloatLimit::Settle { to, tolerance, .. } => {
             let (to, tolerance) = (to.value.exact(), tolerance.value.exact());
             Bounds {
                 min: (to - tolerance) as f32,
                 max: (to + tolerance) as f32,
             }
         }
-        Limit::Overshoot { from, to, max, .. } => {
+        FloatLimit::Overshoot { from, to, max, .. } => {
             let (from, to) = (from.value.exact(), to.value.exact());
             let bound = (to + max.value.exact() * (to - from)) as f32;
             if to > from {
@@ -113,20 +113,26 @@ pub fn bounds(limit: &Limit) -> Bounds {
     }
 }
 
-/// Returns whether a time in seconds is one of the limit, whose ends belong to
+/// Returns whether a time in seconds is one of the limit.
+fn covers(limit: &FloatLimit, seconds: f64) -> bool {
+    match limit {
+        FloatLimit::Range { after, until, .. } => is_within(after, until.as_ref(), seconds),
+        FloatLimit::Settle { after, .. } | FloatLimit::Overshoot { after, .. } => {
+            is_within(after, None, seconds)
+        }
+    }
+}
+
+/// Returns whether a time in seconds lies between two others, which belong to
 /// it.
-fn covers(limit: &Limit, seconds: f64) -> bool {
-    let (after, until) = match limit {
-        Limit::Range { after, until, .. } => (after, until.as_ref()),
-        Limit::Settle { after, .. } | Limit::Overshoot { after, .. } => (after, None),
-    };
+pub(crate) fn is_within(after: &At<Real>, until: Option<&At<Real>>, seconds: f64) -> bool {
     let is_early = seconds < after.value.exact();
     !is_early && until.is_none_or(|until| seconds <= until.value.exact())
 }
 
 /// Checks a limit on all samples of a signal, in the order of time.
 pub fn evaluate(
-    limit: &Limit,
+    limit: &FloatLimit,
     samples: impl IntoIterator<Item = (Run, f32)>,
 ) -> Result<Outcome, EmptyWindow> {
     let bounds = bounds(limit);

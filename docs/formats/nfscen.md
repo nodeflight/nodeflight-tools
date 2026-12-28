@@ -39,11 +39,12 @@ Groups of the canonical form: `nodeflight-scenario`, `doc`; `project`,
 
 | Node | Parent | Arguments | Signal |
 | - | - | - | - |
-| `constant` | `stimulus` | float | The value |
+| `constant` | `stimulus` | float or bool | The value |
 | `step` | `stimulus` | none | `from` before the time `at`, `to` from then on |
 | `ramp` | `stimulus` | none | `from` until the time `at`, a straight line to `to` at the time `until`, then `to` |
 | `sine` | `stimulus` | none | `offset` plus a sine of the size `amplitude` that starts at phase 0 |
 | `chirp` | `stimulus` | none | As `sine`, with a frequency that goes logarithmically from `from` to `to` over the duration |
+| `switch` | `stimulus` | one or more floats from 0 | A bool: `from` before the first time, the other value from each time on |
 | `playback` | `stimulus` | path | Samples of one channel of a [record](README.md), `.nfrec`, whose first sample is at the time `start`. A value holds until the next sample; the first one also holds before `start` |
 
 | Node | Property | Type | Required | Meaning |
@@ -62,8 +63,15 @@ Groups of the canonical form: `nodeflight-scenario`, `doc`; `project`,
 | `chirp` | `to` | float from 0.000000001 | yes | Frequency in Hz |
 | `chirp` | `amplitude` | float | yes | Value |
 | `chirp` | `offset` | float | default 0 | Value |
+| `switch` | `from` | bool | yes | Value before the first time |
 | `playback` | `channel` | channel name | yes | Channel of the record |
 | `playback` | `start` | float from 0 | default 0 | Time of the first sample in the simulation |
+
+`constant` and `playback` have the type of the signal, `switch` is for a bool,
+and the others are for a float.
+
+Each run of a schedule reads the value at its time. Two times of a `switch`
+between the same two runs thus have no effect on that schedule.
 
 ### Limits
 
@@ -72,6 +80,13 @@ Groups of the canonical form: `nodeflight-scenario`, `doc`; `project`,
 | `range` | `check` | 0..n | file | Every sample from the time `after` to the time `until` is at least `min` and at most `max` |
 | `settle` | `check` | 0..n | file | Every sample from the time `after` on differs from `to` by at most `tolerance` |
 | `overshoot` | `check` | 0..n | file | No sample from the time `after` on passes `to`, seen from `from`, by more than `max` times the distance between `from` and `to` |
+
+| `holds` | `check` | 0..n | file | Every sample from the time `after` to the time `until` has the value of the argument, a bool |
+| `changes` | `check` | 0..n | file | The signal starts with `from`, changes once at each time of the arguments, and does not change at any other time of the run |
+
+`range`, `settle` and `overshoot` are for a float, `holds` and `changes` for a
+bool. `changes` has one or more times, floats from 0. A signal that never changes
+has a `holds` over the whole run.
 
 | Node | Property | Type | Required | Meaning |
 | - | - | - | - | - |
@@ -86,14 +101,26 @@ Groups of the canonical form: `nodeflight-scenario`, `doc`; `project`,
 | `overshoot` | `to` | float | yes | Value after the step |
 | `overshoot` | `max` | float from 0 | yes | Part of the size of the step: `0.1` is 10 % |
 | `overshoot` | `after` | float from 0 | yes | Time |
+| `holds` | `after` | float from 0 | default 0 | Time |
+| `holds` | `until` | float from 0 | no: the end of the simulation | Time |
+| `changes` | `from` | bool | yes | Value before the first change |
+| `changes` | `within` | float from 0 | yes | Allowed delay of each change in seconds |
 
 A `range` has `min`, `max` or both.
+
+The time of a change starts with the first sample at or after its argument, and
+ends with the last sample that comes at most `within` later than that one. A
+`within` of `0.0` thus stands for the first sample itself, whatever the rate of the
+schedule is. Between two samples, a delay counts in whole microseconds. A change
+at the time 0 is a first sample that differs from `from`. Two changes that share a
+sample are an error of the run.
 
 ## Rules
 
 - Times are seconds from the start of the simulation. Values are in the base
   unit of the quantity of the signal.
-- `at`, `after` and `start` are below the duration. `until` is above the `at` or
+- `at`, `after`, `start` and the times of `switch` and `changes` are below the
+  duration. The times of one `switch` or `changes` rise. `until` is above the `at` or
   `after` of its node and at most the duration.
 - `min` is at most `max`. `from` and `to` of an `overshoot` differ. The sum of
   the sizes of `amplitude` and `offset` is a finite `float`.
@@ -103,7 +130,8 @@ A `range` has `min`, `max` or both.
   numbers of the file and rounded to `float` once, so a signal that is set to
   `0.1` is within `max=0.1`. Both ends of a time belong to it.
 - A signal that is not finite at any time fails every `check` on it. A check
-  without a sample in its time is an error of the run. A scenario without `check`
+  without a sample in its time is an error of the run, and so is a time of
+  `changes` without a sample at or after it. A scenario without `check`
   runs, records and passes.
 - [`nfsim`](../nfsim.md) runs a scenario. `nfbuild` does not read scenarios, and a
   project does not list them.
@@ -129,15 +157,16 @@ These signals are inputs, and each needs a `stimulus`; there is no silent 0:
 
 - every inport of the graph that runs
 - every output of a block in `cut` that another block or an outport reads
-- the `name` of every module `sim_in_f`, also in an instance. A graph can thus
-  have the modules of the simulation itself
+- the `name` of every module `sim_in_f` and `sim_in_b`, also in an instance. A
+  graph can thus have the modules of the simulation itself
 
 A `stimulus` may also name an output of a `cut` block that nothing reads. `check`
 and `record` take inputs as well.
 
-Every signal is a `float`. A `sim_in_b` that runs is an input of the type
-`bool`, so no scenario can simulate a graph with one. A `sim_out_b` records its
-value beside the signals of the scenario.
+A signal is a `float` or a `bool`, and its `stimulus` and `check` have nodes of the
+same type. A permit of the type `arming` is no signal of a scenario: a block of
+`arming_to_bool` shows it as a `bool`. An input that nothing reads has the type of
+its waveform, a `float` for a `playback`.
 
 ### Blocks, schedules and params
 
@@ -159,15 +188,16 @@ value beside the signals of the scenario.
 
 | Error | Severity | Condition |
 | - | - | - |
-| `[schema error]: Expected one of constant, step, ramp, sine, chirp, playback` | E | A `stimulus` has no waveform, or a second one |
+| `[schema error]: Expected one of constant, step, ramp, sine, chirp, switch, playback` | E | A `stimulus` has no waveform, or a second one |
 | `[schema error]: Expected at least one of <list>` | E | A `schedule` without `frequency` and `priority`, a `range` without `min` and `max`, or a `check` without limits |
-| `[schema error]: Invalid signal <name>` | E | Also the `name` of a `sim_in_f` that is no signal |
+| `[schema error]: Invalid signal <name>` | E | Also the `name` of a `sim_in_f` or `sim_in_b` that is no signal |
 | `[name error]: Duplicate record <signal>` | E | A signal is recorded twice; `Duplicate cut <name>` for a block |
 | `[name error]: Duplicate graph <name>, also <project file>` | E | The project has a graph of the name |
 | `[name error]: Duplicate signal <name>` | E | A `sim_in_f` or `sim_in_b` has the name of another input |
 | `[path error]: Expected suffix <suffix>, found <path>` | E | `project`, `graph` or `playback` names another kind of file |
 | `[path error]: Duplicate file <path>` | E | Two `graph` nodes name one file |
-| `[range error]: Invalid value <value> of <key>, expected below duration <duration>` | E | `at`, `after` or `start` leaves no time for a sample |
+| `[range error]: Invalid value <value> of <key>, expected below duration <duration>` | E | `at`, `after`, `start`, or a time of `switch` or `changes`, leaves no time for a sample. For the times, `<key>` is the node |
+| `[range error]: Invalid value <value> of <node>, expected above <value>` | E | A time of `switch` or `changes` is not after the one before |
 | `[range error]: Invalid value <value> of until, expected above <key> <value>` | E | The window ends before it starts |
 | `[range error]: Invalid value <value> of until, expected at most duration <duration>` | E | The window ends after the simulation |
 | `[range error]: Invalid range <min> to <max> of <signal>` | E | The minimum is above the maximum |
@@ -183,7 +213,8 @@ value beside the signals of the scenario.
 | `[scenario error]: Missing stimulus <signal>` | E | An input without a `stimulus`; at the format node |
 | `[scenario error]: Missing <item> of schedule <name>` | E | Neither the project nor the scenario gives the `frequency` or `priority`; at the `schedule`, else at the format node |
 | `[scenario error]: Duplicate <item> of schedule <name>, expected override=#true` | E | The project has the `frequency` or `priority` too |
-| `[type error]: Expected float for <signal>, found <type>` | E | The signal is a `bool`, an `int` or an `arming`. An input or an output of the type `arming` cannot be simulated |
+| `[type error]: Expected <type> for <signal>, found <type> of <node>` | E | A waveform or limit has another type than the signal |
+| `[type error]: Expected float or bool for <signal>, found <type>` | E | The signal is an `int` or an `arming`, which cannot be simulated |
 
 A `param` has the errors of a [`value`](nfvars.md#errors) with an error for the
 wrong type or range. The files of the project have the errors of their formats
@@ -250,5 +281,36 @@ record "tf.out"
 check "lp.out" {
     settle to=1.0 tolerance=0.02 after=0.5
     overshoot from=0.0 to=1.0 max=0.01 after=0.1
+}
+```
+
+A scenario of an arming gate, whose graph has three `bool` inports and the outport
+`armed` of an `arming_to_bool`. It arms, is prohibited while armed, and arms again
+after the whole sequence:
+
+```kdl
+nodeflight-scenario version=1
+
+project "../loop-sim.nfproj"
+catalog "../catalog"
+graph arming "arming.nfgraph"
+test "arming"
+duration 1.0
+
+schedule radio frequency=100 priority=3
+
+stimulus "pre_arm" {
+    switch 0.1 0.3 0.7 from=#false
+}
+stimulus "arm" {
+    switch 0.2 0.6 0.8 from=#false
+}
+stimulus "prohibit" {
+    switch 0.4 0.5 from=#false
+}
+
+check "armed" {
+    holds #false after=0.4 until=0.79
+    changes 0.2 0.4 0.8 from=#false within=0.0
 }
 ```
