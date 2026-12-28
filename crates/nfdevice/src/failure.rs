@@ -33,6 +33,7 @@ pub enum Failure {
     Usage(String),
     Port(ConnectError),
     Device(Error),
+    BootLoader(nf_dfu::Error),
     Replace(ReplaceError),
     /// The command does not apply to the device or to its input. Whole
     /// messages, one per line.
@@ -64,6 +65,7 @@ impl Failure {
             Self::Device(error) | Self::Replace(ReplaceError { cause: error, .. }) => {
                 !is_silent(error) && !matches!(error, Error::Path(_))
             }
+            Self::BootLoader(error) => !matches!(error, nf_dfu::Error::Usb(_)),
             _ => false,
         };
         if is_finding { 1 } else { 2 }
@@ -83,6 +85,7 @@ impl Failure {
             Self::Usage(headline) => format!("[usage error]: {headline}"),
             Self::Port(error) => error.to_string(),
             Self::Device(error) => error.to_string(),
+            Self::BootLoader(error) => error.to_string(),
             Self::Replace(error) => error.to_string(),
             Self::Target(headline) => format!("[output error]: {headline}"),
             Self::Read(path, error) => read("read", path, error),
@@ -116,6 +119,18 @@ impl From<ConnectError> for Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         Self::Device(error)
+    }
+}
+
+impl From<nf_dfu::Error> for Failure {
+    fn from(error: nf_dfu::Error) -> Self {
+        Self::BootLoader(error)
+    }
+}
+
+impl From<nf_dfu::UsbError> for Failure {
+    fn from(error: nf_dfu::UsbError) -> Self {
+        Self::BootLoader(error.into())
     }
 }
 

@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 
 use nfcp::file::DevicePath;
 use nfcp::param::ParameterName;
@@ -31,7 +31,7 @@ use crate::console::Console;
 #[derive(Debug, Parser)]
 #[command(name = "nfdevice", version, disable_help_subcommand = true)]
 pub struct Cli {
-    /// Serial port of the device, required.
+    /// Serial port of the device, required except for `update --dfu`.
     #[arg(long, global = true, value_name = "PORT")]
     pub port: Option<PathBuf>,
     #[command(subcommand)]
@@ -56,6 +56,8 @@ pub enum Command {
     Put(PutArgs),
     /// Restarts the device and waits for the load of its configuration.
     Reset,
+    /// Replaces the firmware over the USB port of the device.
+    Update(UpdateArgs),
     /// Lists, reads and writes the parameters of the device.
     Vars(VarsArgs),
 }
@@ -139,6 +141,40 @@ pub struct PutArgs {
     /// File on the device.
     #[arg(value_name = "DEVICE_PATH", value_parser = device_path)]
     pub path: DevicePath,
+}
+
+#[derive(Debug, Args)]
+#[command(group = ArgGroup::new("content").required(true).args(["deployment", "restore"]))]
+pub struct UpdateArgs {
+    /// Output directory of the firmware build for the board.
+    #[arg(value_name = "DEPLOYMENT_DIR")]
+    pub deployment: Option<PathBuf>,
+    /// Writes a backup of the whole flash in place of a deployment.
+    #[arg(long, value_name = "BACKUP")]
+    pub restore: Option<PathBuf>,
+    /// Replaces /int with the one of the deployment. Without the option, /int
+    /// stays as it is.
+    #[arg(long, conflicts_with = "restore")]
+    pub int: bool,
+    /// Accepts a board with another name than the deployment, or without one.
+    #[arg(long, conflicts_with = "restore")]
+    pub other_board: bool,
+    /// Accepts a backup of another chip of the same target.
+    #[arg(long, conflicts_with = "deployment")]
+    pub other_chip: bool,
+    /// File for the backup of the flash. The default is a new file in the
+    /// current directory.
+    #[arg(long, value_name = "FILE")]
+    pub backup: Option<PathBuf>,
+    /// Accepts a port that is not known as the USB port of the device.
+    #[arg(long, conflicts_with = "dfu")]
+    pub other_port: bool,
+    /// Uses a device that is in the boot loader already, by its boot button.
+    #[arg(long)]
+    pub dfu: bool,
+    /// Target of the device in the boot loader, such as stm32f722xe.
+    #[arg(long, value_name = "TARGET", requires = "dfu")]
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -243,7 +279,13 @@ fn headline(error: &clap::Error) -> String {
             "Missing command".to_owned()
         }
         ErrorKind::MissingRequiredArgument => format!("Missing argument `{argument}`"),
-        ErrorKind::ArgumentConflict => format!("Duplicate argument `{argument}`"),
+        ErrorKind::ArgumentConflict => match context(ContextKind::PriorArg) {
+            // clap reports a repeated option as a conflict with itself.
+            prior if prior.is_empty() || prior == argument => {
+                format!("Duplicate argument `{argument}`")
+            }
+            prior => format!("Unexpected argument `{argument}` with `{prior}`"),
+        },
         ErrorKind::InvalidValue => format!("Missing value of `{argument}`"),
         ErrorKind::ValueValidation => {
             let reason = std::error::Error::source(error);

@@ -35,6 +35,7 @@ mod pull;
 mod reset;
 mod show;
 mod state;
+mod update;
 mod values;
 mod vars;
 
@@ -87,6 +88,9 @@ fn execute<C: Connector>(
     connector: &C,
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
+    if let Command::Update(arguments) = &cli.command {
+        return update::run(arguments, cli.port.as_deref(), connector, console);
+    }
     let port = Port::new(cli.port.as_deref(), connector)?;
     match &cli.command {
         Command::Deploy(arguments) => deploy::run(arguments, &port, console),
@@ -97,6 +101,7 @@ fn execute<C: Connector>(
         Command::Pull(arguments) => pull::run(arguments, &port, console),
         Command::Put(arguments) => files::put(arguments, &port, console),
         Command::Reset => reset::run(&port, console),
+        Command::Update(_) => unreachable!("update opens its port itself"),
         Command::Vars(arguments) => vars::run(arguments, &port, console),
     }
 }

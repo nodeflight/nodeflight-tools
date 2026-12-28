@@ -19,6 +19,7 @@
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
 
+pub mod board;
 #[path = "../../../nf-core/tests/common/mod.rs"]
 pub mod core;
 
@@ -40,6 +41,7 @@ use nf_core::netlist::{
     DeviceDirectory, Files, Instruction, Load, Netlist, PathMap, ReadError, SourceFile, VarValue,
     inspect, load,
 };
+use nf_dfu::UsbError;
 use nfcp::Transport;
 use nfcp::identity::{self, BuildId, Commit};
 use nfcp::param::{Parameter, ParameterName, Setting};
@@ -583,9 +585,38 @@ impl Transport for Wire {
     }
 }
 
+/// USB bus without a device in the boot loader.
+pub struct EmptyBus;
+
+impl nf_dfu::Bus for EmptyBus {
+    type Found = ();
+    type Device = nf_dfu::simulator::SimulatedDevice;
+
+    fn devices(&self) -> Result<Vec<()>, UsbError> {
+        Ok(Vec::new())
+    }
+
+    fn open(&self, (): &()) -> Result<Self::Device, UsbError> {
+        Err(UsbError::Disconnected)
+    }
+}
+
 impl Connector for Device {
     type Transport = Wire;
     type Clock = SimulatedClock;
+    type Bus = EmptyBus;
+
+    fn bus(&self) -> EmptyBus {
+        EmptyBus
+    }
+
+    fn usb_serial(&self, _: &Path) -> Option<String> {
+        None
+    }
+
+    fn ports_of(&self, _: &str) -> Vec<PathBuf> {
+        Vec::new()
+    }
 
     fn open(&self, port: &Path) -> Result<Wire, ConnectError> {
         if port != Path::new("sim") {

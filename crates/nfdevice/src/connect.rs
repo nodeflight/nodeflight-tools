@@ -17,7 +17,7 @@
 //! Ports and sessions.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nfcp::{Client, Clock, Session, Transport};
 
@@ -27,12 +27,23 @@ use crate::failure::Failure;
 pub trait Connector {
     type Transport: Transport;
     type Clock: Clock;
+    type Bus: nf_dfu::Bus;
 
     /// Opens the port at `port`.
     fn open(&self, port: &Path) -> Result<Self::Transport, ConnectError>;
 
     /// Returns the clock for the timeouts of the transport.
     fn clock(&self) -> Self::Clock;
+
+    /// Returns the USB devices that are in the boot loader.
+    fn bus(&self) -> Self::Bus;
+
+    /// Returns the serial number of the USB device that a port belongs to;
+    /// `None` for a port of another kind.
+    fn usb_serial(&self, port: &Path) -> Option<String>;
+
+    /// Returns the ports of the USB devices with a serial number.
+    fn ports_of(&self, serial: &str) -> Vec<PathBuf>;
 }
 
 /// Reason why a port cannot be opened. `Display` writes
@@ -72,6 +83,10 @@ impl<'a, C: Connector> Port<'a, C> {
     pub fn new(path: Option<&'a Path>, connector: &'a C) -> Result<Self, Failure> {
         let path = path.ok_or_else(|| Failure::Usage("Missing argument `--port <PORT>`".into()))?;
         Ok(Self { path, connector })
+    }
+
+    pub fn path(&self) -> &'a Path {
+        self.path
     }
 
     /// Opens the port. Sends nothing.

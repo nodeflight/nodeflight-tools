@@ -12,9 +12,13 @@ workspace = true
 [dependencies]
 clap.workspace = true
 nf-core.workspace = true
+nf-dfu.workspace = true
 nf-kdl.workspace = true
 nfcp.workspace = true
 serialport.workspace = true
 
 [dev-dependencies]
+fastrand.workspace = true
+nf-dfu = { workspace = true, features = ["simulator"] }
+nf-sim.workspace = true
 nfcp = { workspace = true, features = ["simulator"] }

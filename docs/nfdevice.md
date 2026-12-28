@@ -2,7 +2,8 @@
 
 Deploys the output of [`nfbuild`](nfbuild.md) to a device, and reads files, log,
 state and parameters of a device over the NodeFlight Control Protocol. The client
-is the crate [`nfcp`](nfcp.md).
+is the crate [`nfcp`](nfcp.md). [`update`](#update) replaces the firmware of the
+device.
 
 `--port` is the path of a serial port: the USB port of the device, or a UART,
 which runs at 230400 baud, 8N1. On Linux, the paths in `/dev/serial/by-id/` stay
@@ -22,6 +23,9 @@ nfdevice --port <port> reset
 nfdevice --port <port> ls <device path>
 nfdevice --port <port> get <device path> [<local>] [--force]
 nfdevice --port <port> put <local> <device path>
+nfdevice --port <port> update <deployment directory> [--int] [--other-board] [--other-port] [--backup <file>]
+nfdevice --port <port> update --restore <backup> [--other-chip] [--other-port] [--backup <file>]
+nfdevice [--port <port>] update (<deployment directory> | --restore <backup>) --dfu [--target <target>] ...
 ```
 
 `--port` may also follow the command. `nfdevice --help` and
@@ -368,6 +372,221 @@ directory. `-` is stdout. An existing file is an error; `--force` replaces it.
 file, compares its checksum and renames it, and replaces an existing file. The
 directory has to exist. `put` does not check netlists.
 
+## update
+
+Replaces the firmware of a board with an STM32 chip over its USB port. The boot
+loader in the ROM of the chip (USB ID 0483:df11) writes the flash; the device
+starts it on a request over NFCP, without the boot button.
+
+**The command has run against simulated devices only, not on a board yet.**
+
+```console
+$ nfdevice --port <port> update out/nucleo-f746zg
+[update info]: Kept /int/modules, descriptions of another firmware, --int replaces them
+target: stm32f746xg
+board: NUCLEO-F746ZG test bed
+build: b1aadf124c835d0e778935d305683970e9231c63
+boot loader: found
+flash: reading 1024 KiB
+backup: <current directory>/nodeflight-stm32f746xg-0ccda4f1ac54.nfbackup
+flash: writing 5 sectors, keep USB cable in
+flash: verified
+load: complete
+updated: <build ID of the deployment>
+```
+
+`<deployment directory>` is the output of the firmware build for the board, with
+`flash.hex` and `catalog/`. The program is replaced. The files of `/int` stay,
+unless `--int` replaces all of them with those of the deployment.
+
+| Option | Effect |
+| - | - |
+| `--int` | Replaces `/int` with the one of the deployment |
+| `--other-board` | Accepts a board with another name than the deployment, or a missing name on either side |
+| `--other-port` | Accepts a port that is not known as the USB port of the device. The USB port still has to be connected to this computer |
+| `--backup <file>` | File for the backup. The default is `nodeflight-<target>-<digits of its digest>.nfbackup` in the current directory |
+| `--restore <backup>` | Writes a [backup](#backup) in place of a deployment, with `/int` |
+| `--other-chip` | Accepts a backup of another chip of the same target |
+| `--dfu` | Uses a board that is in the boot loader already, see [Boot button](#boot-button) |
+| `--target <target>` | Target of the board, with `--dfu` |
+
+1. Reads the deployment. The build ID of the catalog, the one in the program and
+   the one in `/int/modules/build.id` have to be equal, and the netlists and the
+   board of `/int` the ones of the catalog. The catalog gives the sectors of the
+   flash and the region of `/int`.
+2. Compares target and board name of the device over NFCP.
+3. Checks the `/int` that the board has afterwards: `boot.nfnet` with the files
+   that it includes from `/int` has to load with the new firmware, and to have the
+   module `nfcp` on a USB port. Without that, the next update would need the boot
+   button. Files of other disks do not count; errors in them are a warning. Files
+   of a kept `/int` that differ from the deployment are listed, without
+   `/int/modules`.
+4. Checks that the port is the USB port of the device: its serial number is made of
+   the chip ID.
+5. Requests the boot loader once, when no other device is in it, and waits up to
+   10 s for exactly one device.
+6. Compares the sectors that the boot loader reports with those of the target, reads
+   the whole flash, compares the build ID in it with the one of the device, and
+   writes the backup.
+7. Erases the first sector. When something in the region of `/int` changes, erases
+   the first sector of the region next, before the rest of the region. Then erases
+   and writes the other sectors that differ, without the first 8 bytes of the
+   program and the boot sector of `/int`. Sectors behind a shorter program are
+   erased.
+8. Reads the whole flash and compares it, a kept `/int` included. A write-protected
+   sector reports no error by itself.
+9. Writes the boot sector of a changed `/int`, 512 bytes with the label of the disk,
+   and reads it again. Then writes the first 8 bytes of the flash, stack pointer and
+   reset vector, and reads them again.
+10. Starts the firmware, waits up to 20 s for it, on the same port or another port of
+    the device, and compares the build ID. The exit code is 1 when the load stopped.
+
+The command never erases the whole flash at once, never removes a read
+protection, which erases it as well, and never writes option bytes. It has no
+function for them.
+
+After an update that keeps `/int`, the module descriptions in `/int/modules` are
+those of the older firmware.
+
+### Backup
+
+Every update, also `--restore`, writes the content of the whole flash to a new file
+before the first change. An existing file is never replaced. When the file cannot be
+written, nothing changes and the old firmware starts again.
+
+A backup has a text header, an empty line, and the bytes of the flash:
+
+```text
+nodeflight-backup 1
+target stm32f746xg
+board NUCLEO-F746ZG test bed
+build-id b1aadf124c835d0e778935d305683970e9231c63
+chip-id <24 digits>
+layout 0x08000000 32K*4 128K 256K*3
+sha256 <64 digits>
+```
+
+`sha256` covers the lines before it and the bytes of the flash. `board`, `build-id`
+and `chip-id` are missing when they are not known. The chip ID is known over NFCP
+only.
+
+`--restore` refuses a backup of another target, one of another chip without
+`--other-chip`, and one whose program is incomplete.
+
+### Boot button
+
+`--dfu` serves a board whose firmware does not run, has no request for the boot
+loader, or is not NodeFlight. Hold the boot button while the board gets its power,
+then run:
+
+```sh
+nfdevice update <deployment directory> --dfu
+```
+
+Target and board name come from `board.nfboard` in the `/int` of the flash, and the
+checks are the same. `--port` only names the port of the new firmware for the
+comparison at the end. After a refusal, the boot loader keeps running for the
+next command.
+
+A flash without the disk of NodeFlight has another firmware, such as Betaflight.
+The **first installation** replaces the whole flash and needs the target from the
+user, who has to know the chip of the board:
+
+```sh
+nfdevice update <deployment directory> --dfu --int --target <target>
+```
+
+The sectors of the chip have to be those of the target. Chips of different targets
+can have the same sectors, such as the STM32F745xG and the STM32F746xG. The backup
+brings the other firmware back with `--restore`.
+
+After an interrupted `--int` or `--restore`, the disk can be missing too. The update
+needs the same options then.
+
+### After a failure
+
+The lines `device:` after an error tell what the board has, and give the commands
+for the ways back.
+
+| State | What to do |
+| - | - |
+| `not changed` | No firmware answered at the port. Check the port and the USB cable, or use the [boot button](#boot-button) |
+| `not changed, firmware runs` | Repeat the command after a correction |
+| `flash not changed, old firmware started` | Same |
+| `flash not changed, boot loader runs` | A reset or a power cycle starts the old firmware. The command goes on from the boot loader with `--dfu` |
+| `flash not changed, boot loader requested and not found` | Check the USB cable. The boot loader uses the first port with data, also a UART: disconnect a receiver and repeat after a power cycle |
+| `flash not changed, program incomplete before this command` | An earlier update was interrupted: repeat with `--dfu`, after an interrupted `--int` with `--dfu --int --target <target>` |
+| `program incomplete, only boot loader runs` | Repeat with the printed command, or restore the backup. After a loss of power, the boot button is needed first |
+| `program possibly incomplete` | Same. The device was gone before it told whether a change took place |
+| `flash complete, boot loader runs` | A reset or a power cycle starts the new firmware |
+| `flash complete, firmware started` | The firmware did not answer or has another build ID. Check the USB cable and the name of the port, reset the board, or restore the backup after the boot button |
+
+The start of the program is erased first and written last, so an interrupted update
+leaves no firmware that starts and is incomplete. A killed `nfdevice` prints
+nothing. When the board does not answer afterwards, repeat the command with `--dfu`.
+
+The boot sector of `/int` is missing as long as other parts of a changed `/int` are
+incomplete. An update without `--int` refuses such a flash and never keeps a part of
+`/int`. Repeat an interrupted `--int` with `--dfu --int --target <target>`.
+
+### Access to the boot loader
+
+On Linux, a user needs a udev rule for the boot loader. This rule gives access to
+the user at the computer; as `/etc/udev/rules.d/70-stm32-dfu.rules`:
+
+```text
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="df11", TAG+="uaccess"
+```
+
+```sh
+sudo udevadm control --reload
+```
+
+On Windows, the device needs the driver WinUSB, which programs such as Zadig
+install.
+
+The rule and the driver are not tested yet. This command tests the access with a
+board that the boot button brought into the boot loader. It reads the flash and
+always ends with an error, since no target has the name `none`; it writes neither
+the flash nor a backup:
+
+```console
+$ nfdevice update <deployment directory> --dfu --target none
+boot loader: found
+flash: reading 1024 KiB
+[compatibility error]: Target stm32f746xg in /int of device, other than --target none
+device: flash not changed, boot loader runs
+device: reset or power cycle starts firmware
+```
+
+### Errors of update
+
+| Message | Meaning |
+| - | - |
+| `[deployment error]` | Files of the deployment are missing, damaged or of different builds, or its own `/int` does not load |
+| `[backup error]` | The file of `--restore` is damaged, incomplete or no backup |
+| `[compatibility error]: Target ... of device` | Deployment or backup for another chip; no option accepts it |
+| `[compatibility error]: Board ... of device` | Other board name; `--other-board` accepts it |
+| `[compatibility error]: Chip ID ... of device` | Backup of another chip; `--other-chip` accepts it |
+| `[compatibility error]: Unusable /int of device with new firmware` | The errors before it tell the lines; `--int` replaces the files |
+| `[compatibility error]: Missing disk of NodeFlight in flash` | The flash has another firmware, or an `--int` or `--restore` was interrupted. Both need `--int --target`, see [first installation](#boot-button) |
+| `[compatibility error]: Damaged file system of /int` | `--int` with `--target` replaces it |
+| `[compatibility error]: Missing target in /int of device` | `--target` names it |
+| `[compatibility error]: Expected flash ...` | The chip in the boot loader has other sectors than the target |
+| `[compatibility error]: Expected build ID ... in flash` | The boot loader is the one of another board |
+| `[port error]: Port ... not known as USB port of device` | The boot loader appears at the USB port of the chip, not at a UART or a debug probe |
+| `[boot loader error]: Blocked by prohibit-write input` | The prohibit-write input of the module `nfcp` is true, or the configuration loads |
+| `[boot loader error]: Not supported by device`, `Unknown request` | The firmware has no request for the boot loader: use the boot button |
+| `[boot loader error]: Request without effect` | The request was lost. It is never sent twice: repeat the command |
+| `[boot loader error]: Read protection active` | The chip gives no access to its flash. Removing the protection erases the whole flash, which this command does not do |
+| `[usb error]: Unexpected device in boot loader` | A second board could not be told from the first: disconnect it |
+| `[usb error]: Several devices in boot loader` | Same |
+| `[usb error]: Missing device in boot loader` | The boot loader did not appear |
+| `[usb error]: Missing right to open`, `Missing WinUSB driver` | See [access](#access-to-the-boot-loader) |
+| `[usb error]: Device ... in use` | Another program has the boot loader open |
+| `[flash error]: Other content than written` | The comparison failed, such as with a write-protected sector |
+| `[update error]` | The new firmware did not answer in time, or has another build ID |
+
 ## Errors
 
 Diagnostics of project files and netlists have the
@@ -384,6 +603,7 @@ Diagnostics of project files and netlists have the
 | `digest error` | A local netlist is not the one of the manifest, or the device runs other digests than the build |
 | `manifest error`, `catalog error` | A manifest without `main.nfnet` or with an unexpected file; a catalog that is not the one of the build |
 | `compatibility error` | See [Compatibility](#compatibility) and [Same configuration](#same-configuration) |
+| `deployment error`, `backup error`, `boot loader error`, `usb error`, `flash error`, `update error` | See [Errors of update](#errors-of-update) |
 | `parameter error` | Unknown or repeated parameter, or invalid value |
 | `pull error` | A value cannot be put into the variables files |
 | `output error` | A local file exists already, or changed while the command ran |
@@ -402,4 +622,5 @@ Diagnostics of project files and netlists have the
 - `deploy` creates the directory of the build, and removes no file but its own
   temporary ones.
 - `pull` does not add or remove parameters of the graph.
+- `update` serves STM32 chips only, and has not run on a board yet.
 - A device without `/int/modules` takes builds of its own firmware only.

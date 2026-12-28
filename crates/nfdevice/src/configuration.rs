@@ -90,6 +90,41 @@ impl Files for BuildVolume<'_> {
     }
 }
 
+/// Calls `inspect` with the disks of the device, and `internal` in place of its
+/// `/int`.
+pub fn with_disks<T: Transport, C: Clock, R>(
+    session: &mut Session<'_, T, C>,
+    internal: impl Files,
+    inspect: impl FnOnce(&PathMap<'_>) -> R,
+) -> Result<R, Failure> {
+    let volumes = session.list(Directory::Root)?;
+    let session = RefCell::new(session);
+    let failure = RefCell::new(None);
+    let mut map = PathMap::default();
+    map.insert(DeviceDirectory::internal(), internal);
+    for entry in &volumes {
+        if let (EntryName::Whole(name), Kind::Directory) = (&entry.name, entry.attributes.kind)
+            && let Some(directory) = DeviceDirectory::new(&format!("/{name}"))
+            && directory != DeviceDirectory::internal()
+        {
+            let path = directory.as_str().to_owned();
+            let (session, failure) = (&session, &failure);
+            let files = Volume {
+                path,
+                session,
+                failure,
+            };
+            map.insert(directory, files);
+        }
+    }
+    let result = inspect(&map);
+    drop(map);
+    match failure.into_inner() {
+        Some(error) => Err(error.into()),
+        None => Ok(result),
+    }
+}
+
 /// Loads the configuration that starts at [`BOOT`] of the device.
 pub fn load_from<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,

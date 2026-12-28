@@ -17,12 +17,12 @@
 //! Serial ports of the host.
 
 use std::io::{self, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nfcp::{SystemClock, Transport};
 use nfdevice::{ConnectError, Connector};
-use serialport::SerialPort;
+use serialport::{SerialPort, SerialPortType};
 
 /// Rate of a UART of the device. A USB port ignores it.
 const BAUD_RATE: u32 = 230_400;
@@ -37,6 +37,7 @@ pub struct SerialPorts;
 impl Connector for SerialPorts {
     type Transport = Serial;
     type Clock = SystemClock;
+    type Bus = nf_dfu::usb::System;
 
     fn open(&self, port: &Path) -> Result<Serial, ConnectError> {
         let shown = port.display();
@@ -54,6 +55,38 @@ impl Connector for SerialPorts {
     fn clock(&self) -> SystemClock {
         SystemClock::new()
     }
+
+    fn bus(&self) -> nf_dfu::usb::System {
+        nf_dfu::usb::System
+    }
+
+    fn usb_serial(&self, port: &Path) -> Option<String> {
+        // The path can be a link, such as those of /dev/serial/by-id.
+        let same = |path: &Path| path == port || is_same_file(path, port);
+        let mut ports = usb_ports().into_iter();
+        ports.find(|(path, _)| same(path)).map(|(_, serial)| serial)
+    }
+
+    fn ports_of(&self, serial: &str) -> Vec<PathBuf> {
+        let ports = usb_ports().into_iter();
+        let ports = ports.filter(|(_, found)| found == serial);
+        ports.map(|(path, _)| path).collect()
+    }
+}
+
+/// Returns the USB ports with a serial number. A list that cannot be read is
+/// empty: the user can confirm the port by an option.
+fn usb_ports() -> Vec<(PathBuf, String)> {
+    let ports = serialport::available_ports().unwrap_or_default();
+    let serial = |port: serialport::SerialPortInfo| match port.port_type {
+        SerialPortType::UsbPort(usb) => Some((port.port_name.into(), usb.serial_number?)),
+        _ => None,
+    };
+    ports.into_iter().filter_map(serial).collect()
+}
+
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn open(path: &str) -> serialport::Result<Box<dyn SerialPort>> {

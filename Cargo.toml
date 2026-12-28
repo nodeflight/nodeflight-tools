@@ -50,6 +50,7 @@ egui_tiles = { version = "0.19.0", features = ["serde"] }
 fastrand = "2.5.0"
 nf-app = { path = "crates/nf-app" }
 nf-core = { path = "crates/nf-core" }
+nf-dfu = { path = "crates/nf-dfu" }
 nf-diagram = { path = "crates/nf-diagram" }
 nf-kdl = { path = "crates/nf-kdl" }
 nf-layout = { path = "crates/nf-layout" }

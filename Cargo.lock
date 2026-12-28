@@ -2519,8 +2519,11 @@ name = "nfdevice"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "fastrand",
  "nf-core",
+ "nf-dfu",
  "nf-kdl",
+ "nf-sim",
  "nfcp",
  "serialport",
 ]
