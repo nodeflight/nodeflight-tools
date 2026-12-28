@@ -52,7 +52,7 @@ block err module=sub_f {
     input neg from="int.out" side=bottom {
         via 580 70
         via 580 130
-        via 160 130
+        via 120 130
     }
 }
 block int module=int_f {
@@ -188,9 +188,9 @@ fn a_route_is_drawn_and_moved_and_cleared() {
         moved,
         [
             "-via 580 130",
-            "-via 160 130",
+            "-via 120 130",
             "+via 580 160",
-            "+via 160 160"
+            "+via 120 160"
         ]
     );
     let cleared = changed(BLOCKS, |editor| {
@@ -576,10 +576,11 @@ fn lowpass1_is_built_with_the_pointer() {
         editor.drag_at(editor.center(from), editor.center(to));
     }
     editor.choose(editor.center("err: neg"), "Port on side bottom");
-    // The feedback runs from (556, 70) over (556, 126) and (160, 126) by itself.
-    let ends = (at(&editor, 556.0, 100.0), at(&editor, 580.0, 100.0));
+    // The feedback runs from (496, 70) over (496, 106)
+    // and (120, 106) by itself.
+    let ends = (at(&editor, 496.0, 90.0), at(&editor, 580.0, 90.0));
     editor.drag_at(ends.0, ends.1);
-    let ends = (at(&editor, 370.0, 126.0), at(&editor, 370.0, 160.0));
+    let ends = (at(&editor, 370.0, 106.0), at(&editor, 370.0, 160.0));
     editor.grab_at(ends.0, ends.1);
     let end = at(&editor, 370.0, 134.0);
     editor.pointer(end);
@@ -587,6 +588,8 @@ fn lowpass1_is_built_with_the_pointer() {
     editor.save();
     // An argument is not set with the pointer.
     let library = place.read("lib/nf-wave/lowpass1.nfgraph");
+    // The port of the symbol is not where the bends of the library end.
+    let library = library.replace("via 160 130", "via 120 130");
     let is_drawn = |line: &&str| !line.contains("//") && !line.contains("param=");
     let blocks = |text: &str| -> Vec<String> {
         let lines = text.lines().skip_while(|line| !line.starts_with("block"));

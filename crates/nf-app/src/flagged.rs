@@ -71,7 +71,7 @@ pub(crate) fn find<'a>(
                 continue;
             };
             match content {
-                Content::Module(module) => {
+                Content::Module(module, _) => {
                     let is_flagged = module.class.is_some() || module.warning.is_some();
                     found.extend(is_flagged.then(|| FlaggedBlock {
                         graph: path,

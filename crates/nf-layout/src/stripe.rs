@@ -21,6 +21,7 @@ use nf_core::model::{Graph, Named};
 
 use crate::body::Outline;
 use crate::diagram::{GraphDiagram, Item, Node};
+use crate::figure::Area;
 use crate::text::FONT;
 
 /// Size of a stripe across its side.
@@ -173,8 +174,8 @@ fn part(rect: Rect, is_level: bool, from: f32, to: f32) -> Rect {
 impl<'a> GraphDiagram<'a> {
     /// Returns the stripe of a block of the diagram, one part per schedule in
     /// the order of the graph. Empty for inports, outports and notes, for blocks
-    /// without a known schedule, and for those without room between the names of
-    /// their ports.
+    /// without a known schedule, for those without room between the names of
+    /// their ports, and for symbols without straight sides.
     ///
     /// The stripe is inside the outline, along the first side without ports of
     /// top, bottom, left and right, else in the largest space between port
@@ -187,26 +188,43 @@ impl<'a> GraphDiagram<'a> {
     }
 }
 
+/// Returns the schedules of a node with their looks, in the order of the graph.
+pub(crate) fn styles<'a>(graph: &Graph, node: &Node<'a>) -> Vec<(ScheduleStyle, &'a str)> {
+    let Item::Block(block, interface) = node.item else {
+        return Vec::new();
+    };
+    let schedules = interface.schedules_of_outputs(block).into_iter();
+    let styles = schedules.filter_map(|name| Some((ScheduleStyle::of(graph, name)?, name)));
+    let mut styles: Vec<_> = styles.collect();
+    styles.sort_unstable();
+    styles
+}
+
 /// Returns the stripe of `node`, which `block` shows.
 pub(crate) fn stripe<'a>(
     graph: &Graph,
     node: &Node<'a>,
     block: &BlockOf<'_, GraphDiagram<'a>>,
 ) -> Vec<StripePart<'a>> {
-    let Item::Block(item, interface) = node.item else {
+    let Item::Block(_, interface) = node.item else {
         return Vec::new();
     };
-    let schedules = interface.schedules_of_outputs(item).into_iter();
-    let styles = schedules.filter_map(|name| Some((ScheduleStyle::of(graph, name)?, name)));
-    let mut styles: Vec<_> = styles.collect();
-    styles.sort_unstable();
+    let styles = styles(graph, node);
     if styles.is_empty() {
         return Vec::new();
     }
 
     let count = styles.len() as f32;
     let least = count * (MIN_LENGTH + PART_GAP) - PART_GAP;
-    let Some((rect, is_level)) = space(block, Outline::of(interface).width() / 2.0, least) else {
+    let edge = Edge {
+        line: Outline::of(interface).width() / 2.0,
+        corner: match node.figure(block).map(|figure| figure.border) {
+            None => CORNER,
+            Some(Area::Rectangle { radius, .. }) => radius.max(CORNER),
+            Some(Area::Circle { .. } | Area::Polygon(_)) => return Vec::new(),
+        },
+    };
+    let Some((rect, is_level)) = space(block, edge, &node.drawn_areas(block), least) else {
         return Vec::new();
     };
     let length = if is_level {
@@ -227,35 +245,48 @@ pub(crate) fn stripe<'a>(
     parts.collect()
 }
 
+/// Edge of a block, for a stripe along its inside.
+#[derive(Clone, Copy)]
+struct Edge {
+    /// Part of the outline inside the block.
+    line: f32,
+    /// Distance of a stripe to the corners.
+    corner: f32,
+}
+
 /// Returns the area of a stripe with the length `least` or more, and whether it
-/// is level. `outline` is the part of the outline inside the block.
-fn space(block: &BlockOf<'_, GraphDiagram<'_>>, outline: f32, least: f32) -> Option<(Rect, bool)> {
+/// is level. It keeps clear of the port names and of the areas `drawn`.
+fn space(
+    block: &BlockOf<'_, GraphDiagram<'_>>,
+    Edge { line, corner }: Edge,
+    drawn: &[Rect],
+    least: f32,
+) -> Option<(Rect, bool)> {
     let names = svg_port_names(block, FONT);
-    let names = names
-        .iter()
-        .map(|name| name.place.rect().expanded(NAME_GAP));
-    let names: Vec<Rect> = names.collect();
-    let inner = block.rect.expanded(-outline);
+    let names = names.iter().map(|name| name.place.rect());
+    let names = names.chain(drawn.iter().copied());
+    let names: Vec<Rect> = names.map(|rect| rect.expanded(NAME_GAP)).collect();
+    let inner = block.rect.expanded(-line);
     let (min, max) = (block.rect.min(), block.rect.max());
     let mut best: Option<(Rect, bool, f32)> = None;
     for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
         let is_level = matches!(side, Side::Top | Side::Bottom);
         let [a, b] = match side {
             Side::Top => [
-                Point::new(min.x + CORNER, inner.min().y),
-                Point::new(max.x - CORNER, inner.min().y + THICKNESS),
+                Point::new(min.x + corner, inner.min().y),
+                Point::new(max.x - corner, inner.min().y + THICKNESS),
             ],
             Side::Bottom => [
-                Point::new(min.x + CORNER, inner.max().y - THICKNESS),
-                Point::new(max.x - CORNER, inner.max().y),
+                Point::new(min.x + corner, inner.max().y - THICKNESS),
+                Point::new(max.x - corner, inner.max().y),
             ],
             Side::Left => [
-                Point::new(inner.min().x, min.y + CORNER),
-                Point::new(inner.min().x + THICKNESS, max.y - CORNER),
+                Point::new(inner.min().x, min.y + corner),
+                Point::new(inner.min().x + THICKNESS, max.y - corner),
             ],
             Side::Right => [
-                Point::new(inner.max().x - THICKNESS, min.y + CORNER),
-                Point::new(inner.max().x, max.y - CORNER),
+                Point::new(inner.max().x - THICKNESS, min.y + corner),
+                Point::new(inner.max().x, max.y - corner),
             ],
         };
         // A block that is smaller than its corners.

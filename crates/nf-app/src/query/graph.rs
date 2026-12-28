@@ -319,7 +319,7 @@ impl<S: Storage> Query<'_, '_, S> {
             if let Some(described) = self.sources.interface(path, block) {
                 files.extend(described.graph_path());
                 let kind = match described {
-                    Described::Module(_) => &mut interface.module,
+                    Described::Module(..) => &mut interface.module,
                     Described::Graph(..) => &mut interface.graph,
                 };
                 let ports = kind.entry(Sources::shown(block));
@@ -351,7 +351,7 @@ impl<S: Storage> Query<'_, '_, S> {
             revision: self.sources.revisions([path].into_iter().chain(target)),
             block: Block::new(block),
             interface: interface.map(|described| match described {
-                Described::Module(module) => BlockInterface::Module(Module::new(module)),
+                Described::Module(module, _) => BlockInterface::Module(Module::new(module)),
                 Described::Graph(path, graph) => BlockInterface::Graph(GraphHead::new(path, graph)),
             }),
             reader: readers(graph, name),
@@ -386,18 +386,18 @@ impl<S: Storage> Query<'_, '_, S> {
         }
     }
 
-    /// Returns the size of a block without a stored one.
+    /// Returns the size of a block that does not have it from the file.
     fn default_size(
         &self,
         path: &ProjectPath,
         graph: &model::Graph,
         block: &model::Block,
     ) -> Option<Size> {
-        if block.size.is_some() {
-            return None;
-        }
         let interface = self.sources.interface(path, block);
         let interface = interface.map_or(nf_layout::Interface::Unknown(graph), Into::into);
+        if block.size.is_some() && interface.symbol().is_none() {
+            return None;
+        }
         Some(Shape::of_block(block, interface).rectangle.size)
     }
 
@@ -555,7 +555,7 @@ fn number(text: &str) -> Option<Scalar> {
 impl Ports {
     fn of(described: Described<'_>) -> Self {
         match described {
-            Described::Module(module) => {
+            Described::Module(module, _) => {
                 let is_link = |kind: &ArgumentKind| matches!(kind, ArgumentKind::Link { .. });
                 let arguments = module.arguments.iter();
                 let (input, arg): (Vec<_>, Vec<_>) = arguments.partition(|a| is_link(&a.kind));

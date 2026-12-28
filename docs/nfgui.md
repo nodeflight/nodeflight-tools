@@ -75,7 +75,7 @@ dark there.
 | Move the selected blocks | Drag |
 | Delete the selection | `Delete` or `Backspace` |
 | Rename a block or a port, edit a note | `F2`, or a double click on a port or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
-| Resize a block | Drag of a corner of the selected block |
+| Resize a block | Drag of a corner of the selected block. Not for a block with a symbol |
 | Turn the selected blocks | `R` rotates, `F` flips |
 | Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` |
 | Duplicate the selection | `Ctrl+D` |
@@ -100,6 +100,10 @@ pointer is over it and no text field has the focus.
 
 The context menu also opens the graph of a block, gives a block the size of its
 ports, puts a port on a side of its block, and gives a wire its automatic route.
+
+A block of a module with a [symbol](formats/nfsym.md#in-a-diagram) is drawn as the symbol
+and has its size. An input that reads a param, or stops to, can change the symbol. The
+name of a port that shows a sign or nothing appears under the pointer.
 
 Blocks move on a grid of 10 and align with their neighbours. Bends that a move
 makes obsolete go in the same step. An edit of a graph that has changed since the

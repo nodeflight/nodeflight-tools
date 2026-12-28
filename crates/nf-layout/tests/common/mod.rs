@@ -19,9 +19,11 @@
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nf_core::catalog::symbol::ParamLinks;
 use nf_core::catalog::{Catalog, Descriptions};
 use nf_core::model::{
     Block, BlockKind, Graph, GraphReference, Point, Source, SourceFile, WireReference,
@@ -61,15 +63,49 @@ pub struct World {
 }
 
 impl World {
+    /// Every module is a rectangle, as with descriptions without a catalog directory.
     pub fn new() -> Self {
         let descriptions =
             Descriptions::read(&files("sim/catalog/modules", "nfmod")).expect("modules are valid");
+        Self::of(descriptions.into_catalog(None).expect("no target"))
+    }
+
+    /// The modules have the symbols of the catalog directory.
+    pub fn with_symbols() -> Self {
+        Self::edited(&[])
+    }
+
+    /// Does the same after replacements in files of the catalog, each once.
+    pub fn edited(edits: &[(&str, &str, &str)]) -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sim/catalog");
+        let mut paths = Vec::new();
+        for suffix in [
+            "nfcat", "nfunits", "nfmod", "nfsym", "nfperiph", "nfchip", "nfnet",
+        ] {
+            collect(&root, suffix, &mut paths);
+        }
+        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for path in &paths {
+            let name = path.strip_prefix(&root).expect("file is in the catalog");
+            let name = name.to_str().expect("path is UTF-8").to_owned();
+            files.insert(name, fs::read(path).expect("fixture is readable"));
+        }
+        for (path, from, to) in edits {
+            let bytes = files.get_mut(*path).expect("file exists");
+            let text = String::from_utf8(bytes.clone()).expect("file is UTF-8");
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            *bytes = text.replace(from, to).into_bytes();
+        }
+        Self::of(Catalog::export(&files).expect("catalog is valid"))
+    }
+
+    fn of(catalog: Catalog) -> Self {
         let read = |file: SourceFile| {
             let graph = Graph::parse(&file).expect("graph is valid");
             (file.name, graph)
         };
         Self {
-            catalog: descriptions.into_catalog(None).expect("no target"),
+            catalog,
             graphs: files("examples", "nfgraph").into_iter().map(read).collect(),
         }
     }
@@ -79,7 +115,11 @@ impl World {
         let found = match &block.kind {
             BlockKind::Module(name) => {
                 let modules = self.catalog.modules().expect("modules are described");
-                modules.get(&name.value).map(Interface::Module)
+                let module = modules.get(&name.value);
+                module.map(|module| {
+                    let links = ParamLinks::of_block(block, module);
+                    Interface::Module(module, self.catalog.symbol(&name.value, links))
+                })
             }
             BlockKind::Graph { reference, .. } => {
                 let (GraphReference::Own(name) | GraphReference::Library { graph: name, .. }) =

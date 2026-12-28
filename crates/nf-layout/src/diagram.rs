@@ -19,13 +19,17 @@
 use std::collections::BTreeSet;
 
 use egui_flowgraph_geom as geom;
-use egui_flowgraph_geom::{BlockOf, Diagram, Endpoint, PortNames, PortRefOf, Rect, Route, WireOf};
+use egui_flowgraph_geom::{
+    Anchor, BlockOf, Diagram, Endpoint, PortNames, PortRefOf, Rect, Route, WireOf,
+};
+use nf_core::catalog::symbol::{self, Symbol};
 use nf_core::model::{
     Block, Graph, Inport, Input, Named, Note, Orientation, Outport, Point, Side, Source,
     WireReference,
 };
 
 use crate::caution::Caution;
+use crate::figure::{self, Figure, Labels};
 use crate::shape::{Interface, Rectangle, Shape};
 use crate::text::{FONT, Line};
 
@@ -227,6 +231,60 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Returns the shape of the symbol at the place of `block`, which shows the node.
+    pub(crate) fn figure(&self, block: &BlockOf<'_, GraphDiagram<'_>>) -> Option<Figure> {
+        self.figure_in(block.rect)
+    }
+
+    fn figure_in(&self, rect: Rect) -> Option<Figure> {
+        let symbol = self.symbol()?;
+        Some(Figure::new(symbol, rect, self.orientation))
+    }
+
+    /// Returns the line that continues a wire from a port of the node, at its place in
+    /// the graph, to the outline of the symbol.
+    pub(crate) fn stub(&self, port: Anchor) -> Option<[geom::Point; 2]> {
+        self.figure_in(self.rect)?.stub(port)
+    }
+
+    /// Returns the texts of the symbol, with the name `param` that the block reads
+    /// where it has room beside `taken`.
+    pub(crate) fn labels(
+        &self,
+        block: &BlockOf<'_, GraphDiagram<'_>>,
+        param: Option<&str>,
+        taken: &[Rect],
+    ) -> Option<Labels> {
+        let (symbol, figure) = (self.symbol()?, self.figure(block)?);
+        let (rect, orientation) = (block.rect, self.orientation);
+        Some(figure::labels(
+            symbol,
+            &figure,
+            rect,
+            orientation,
+            param,
+            taken,
+        ))
+    }
+
+    /// Returns the areas of the drawing of the symbol, without the name of a param.
+    pub(crate) fn drawn_areas(&self, block: &BlockOf<'_, GraphDiagram<'_>>) -> Vec<Rect> {
+        let figure = self.figure(block).into_iter();
+        let shapes = figure.flat_map(|figure| figure.drawing);
+        let labels = self.labels(block, None, &[]).into_iter();
+        let texts = labels.flat_map(|labels| labels.texts);
+        let shapes = shapes.map(|shape| shape.bounds());
+        shapes.chain(texts.map(|text| text.rect())).collect()
+    }
+
+    /// Returns the symbol of a block that has one.
+    pub(crate) fn symbol(&self) -> Option<&'a Symbol> {
+        match self.item {
+            Item::Block(_, interface) => interface.symbol(),
+            Item::Note(_) | Item::Inport | Item::Outport => None,
+        }
+    }
+
     fn name(&self) -> &'a str {
         match (self.id, self.item) {
             (_, Item::Note(note)) => &note.text,
@@ -244,13 +302,19 @@ impl<'a> Diagram for GraphDiagram<'a> {
 
     fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
         self.nodes.iter().map(|node| {
+            let symbol = node.symbol();
             let ports = node.ports.iter().map(|port| {
                 let offset = port.offset;
                 let port_of = match port.id {
                     PortId::Input(name) => geom::Port::input(port.id, name, offset, ()),
                     PortId::Output(name) => geom::Port::output(port.id, name, offset, ()),
                 };
-                port_of.on_side(side(port.side))
+                let port_of = port_of.on_side(side(port.side));
+                // The sign is the only text of a port at a symbol.
+                match symbol {
+                    Some(symbol) => port_of.with_text(sign(symbol, port.id)),
+                    None => port_of,
+                }
             });
             let orientation = orientation(node.orientation);
             let block = geom::Block::new(node.id, node.name(), node.rect, orientation, ports);
@@ -282,6 +346,15 @@ impl<'a> Diagram for GraphDiagram<'a> {
     ) -> bool {
         false
     }
+}
+
+/// Returns the sign of a port, empty for one without.
+fn sign<'a>(symbol: &'a Symbol, port: PortId<'_>) -> &'a str {
+    let port = match port {
+        PortId::Input(name) => symbol.port(name),
+        PortId::Output(_) => None,
+    };
+    port.and_then(symbol::Port::sign).unwrap_or_default()
 }
 
 fn wire_of_input<'a>(

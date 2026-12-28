@@ -841,18 +841,26 @@ fn describe(
         response.on_hover_text_at_pointer(format!("quantity {quantity}"));
         return;
     }
+    if let Some(Hit::Port(port)) = hovered {
+        let block = picture.block(&port.block);
+        if let Some(name) = block.and_then(|block| block.hidden_name(&port.port)) {
+            response.on_hover_text_at_pointer(name);
+        }
+        return;
+    }
+    // The dot is beside its block.
+    let mut blocks = picture.blocks.iter().rev();
+    if let Some(schedule) = blocks.find_map(|block| block.schedules.at(point)) {
+        response.on_hover_text_at_pointer(format!("schedule {schedule}"));
+        return;
+    }
     let Some(Hit::Block(id)) = hovered else {
         return;
     };
     let Some(block) = picture.block(id) else {
         return;
     };
-    let mut parts = block.stripe.iter();
-    // A stripe is too thin to hit without a margin.
-    let part = parts.find(|part| part.rect.expanded(2.0).contains(point));
-    if let Some(part) = part {
-        response.on_hover_text_at_pointer(format!("schedule {}", part.schedule));
-    } else if !block.title.is_empty() {
+    if !block.title.is_empty() {
         response.on_hover_text_at_pointer(&block.title);
     }
 }

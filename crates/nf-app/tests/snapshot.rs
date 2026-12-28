@@ -77,9 +77,10 @@ fn a_new_block_of_every_part_is_valid() {
                         Shape::of_block(block, Interface::Graph(target))
                     }
                     None => {
-                        let modules = &changed.project().catalog().modules;
-                        let module = modules.get(part.name).expect("module exists");
-                        Shape::of_block(block, Interface::Module(module))
+                        let catalog = changed.project().catalog();
+                        let module = catalog.modules.get(part.name).expect("module exists");
+                        let interface = Interface::Module(module, catalog.symbol_of(block));
+                        Shape::of_block(block, interface)
                     }
                 };
                 assert_eq!(shape.rectangle.size, size, "{label}");

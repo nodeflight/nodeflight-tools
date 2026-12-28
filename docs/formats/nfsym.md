@@ -66,6 +66,25 @@ drawing, `port`. A symbol has at most 64 of them.
 - A file has a `.nfmod` file of the same name beside it. A catalog leaves out
   one without.
 
+## In a diagram
+
+- A block has the symbol without `when`, or the one with `when=param` while exactly
+  one of its inputs reads a param. See [descriptions](descriptions.md#symbol).
+- The size of the block is the one of the symbol: `width` by `height` for `right` and
+  `left`, `height` by `width` for `down` and `up`. `at` is its upper left corner.
+- The ports are on the box of the block, at the places of the
+  [layout](nfgraph.md#layout). A short line continues the wire where the outline is
+  not at the box.
+- A port with `text` shows it in place of its name, on every side that the port moves
+  to. The other ports show nothing.
+- `side` of a `port` is the place of an input without a wire. A wire without `side` is
+  on the left, whatever the symbol says, so a change of the catalog moves no wire.
+- `side` turns with the block as the [`side` of an input](nfgraph.md#layout) does: the
+  bottom of a block that faces right is the bottom of one that faces left, and the
+  right side of one that faces up or down.
+- `param-name` shows the name of the param. A name without room within the outline is
+  below the block, as `<input> = <param>`.
+
 ## Errors
 
 `nfutil check <file>.nfsym` and the language server report these errors, and

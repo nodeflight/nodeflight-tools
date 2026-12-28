@@ -149,7 +149,7 @@ fn ports_are_at_the_anchors_of_the_widget() {
 
 #[test]
 fn the_ports_of_the_examples_are_at_the_anchors_of_the_widget() {
-    let world = World::new();
+    let world = World::with_symbols();
     for (path, graph) in &world.graphs {
         let diagram = diagram(&world, graph);
         let mut count = graph.notes.len();

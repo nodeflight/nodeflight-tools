@@ -16,24 +16,30 @@
 
 //! What a drawing shows of a node beside its ports, for every kind of drawing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui_flowgraph_geom::{
     Anchor, BlockOf, Diagram as _, Point, Rect, Scene, Side, TextAlign, Vec2, svg_port_names,
 };
+use nf_core::catalog::Module;
 use nf_core::model::{Block, BlockKind, Named, Source};
 
 use crate::annotations::{Annotations, Mark, MarkKind};
 use crate::caution::DangerSign;
 use crate::diagram::{GraphDiagram, Item, Node, note_lines};
+use crate::dot::{self, ScheduleDot};
+use crate::figure::Figure;
 use crate::shape::Interface;
-use crate::stripe::{ScheduleStyle, StripePart, largest_gap, stripe};
+use crate::stripe::{ScheduleStyle, StripePart, largest_gap, stripe, styles};
 use crate::text::{BASELINE, FONT, Line, SMALL_FONT, Text, WIDGET_PORT_FONT};
 
 /// Distance between a block and the texts beside it.
 pub(crate) const GAP: f32 = 4.0;
+/// Distance between a symbol and its name below it. The name ends above a wire that
+/// runs around the block at the distance of the router, `DEFAULT_STUB`.
+const NAME_GAP: f32 = 2.0;
 /// Length of the arrowhead at an input, with a gap to what follows it.
-const ARROW: f32 = 10.0;
+pub(crate) const ARROW: f32 = 10.0;
 /// Least distance across and down between a text in a block and another one. Texts of
 /// the same size read as one when they are as close as two words or two lines.
 const CLEARANCE: Vec2 = Vec2::new(4.0, 3.0);
@@ -52,9 +58,7 @@ pub struct Body<'a> {
     /// Description of a block: what the user has to know before using it, what it
     /// instantiates, and its schedules. Empty for the other nodes.
     pub title: String,
-    /// Empty for a node without a schedule, as [`GraphDiagram::stripe`] returns
-    /// it.
-    pub stripe: Vec<StripePart<'a>>,
+    pub schedules: ScheduleMark<'a>,
     /// Texts inside the rectangle of the node.
     pub inside: Vec<Text>,
     /// Texts that have no room inside. Wires can cross them.
@@ -63,8 +67,18 @@ pub struct Body<'a> {
     pub sign: Option<DangerSign>,
 }
 
-/// Kind of the outline of a node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// What shows the schedules of a node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScheduleMark<'a> {
+    /// Stripe inside the outline, as [`GraphDiagram::stripe`] returns it: empty for a
+    /// node without a schedule.
+    Stripe(Vec<StripePart<'a>>),
+    /// Dot beside a symbol without straight sides.
+    Dot(ScheduleDot<'a>),
+}
+
+/// Outline of a node.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Outline {
     /// Text without outline.
     Note,
@@ -75,31 +89,34 @@ pub enum Outline {
     Graph,
     /// Neither the catalog nor the project has it: a dashed line.
     Unknown,
+    /// Module with a symbol.
+    Symbol(Figure),
 }
 
 impl Outline {
+    /// Returns the outline of a block without a symbol.
     pub(crate) fn of(interface: Interface<'_>) -> Self {
         match interface {
-            Interface::Module(_) => Self::Module,
+            Interface::Module(..) => Self::Module,
             Interface::Graph(_) => Self::Graph,
             Interface::Unknown(_) => Self::Unknown,
         }
     }
 
     /// Returns the width of the line, which is centred on the edges of the
-    /// rectangle; `0.0` for a note.
-    pub fn width(self) -> f32 {
+    /// shape; `0.0` for a note.
+    pub fn width(&self) -> f32 {
         match self {
             Self::Note => 0.0,
-            Self::Interface | Self::Module | Self::Unknown => 1.5,
+            Self::Interface | Self::Module | Self::Unknown | Self::Symbol(_) => 1.5,
             Self::Graph => 3.0,
         }
     }
 
-    /// Returns the radius of the corners.
-    pub fn radius(self) -> f32 {
+    /// Returns the radius of the corners of a rectangle. A symbol has its own.
+    pub fn radius(&self) -> f32 {
         match self {
-            Self::Note => 0.0,
+            Self::Note | Self::Symbol(_) => 0.0,
             Self::Interface => 10.0,
             Self::Module | Self::Graph | Self::Unknown => 4.0,
         }
@@ -110,7 +127,11 @@ impl Outline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LegendEntry {
     /// Schedule with its name, and its rate when it is known.
-    Schedule(ScheduleStyle, String),
+    Schedule {
+        style: ScheduleStyle,
+        look: ScheduleLook,
+        text: String,
+    },
     Mark(MarkKind),
     /// Wire that carries a permit.
     Arming,
@@ -118,11 +139,38 @@ pub enum LegendEntry {
     Danger,
 }
 
+/// Marks of a schedule that a graph has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleLook {
+    Stripe,
+    Dot,
+    Both,
+}
+
+impl ScheduleLook {
+    /// Returns the area of a stripe and the centre of a dot for a sample around
+    /// `center`, which has the size `size` when there is no dot.
+    pub fn sample(self, center: Point, size: Vec2) -> (Option<Rect>, Option<Point>) {
+        /// Part of the width for the dot and the space before it.
+        const DOT: f32 = 12.0;
+        let min = center + size * -0.5;
+        match self {
+            Self::Stripe => (Some(Rect::from_min_size(min, size)), None),
+            Self::Dot => (None, Some(center)),
+            Self::Both => {
+                let stripe = Rect::from_min_size(min, Vec2::new(size.x - DOT, size.y));
+                let dot = Point::new(min.x + size.x - DOT / 2.0 + 1.0, center.y);
+                (Some(stripe), Some(dot))
+            }
+        }
+    }
+}
+
 impl LegendEntry {
     /// Returns the text beside the sample.
     pub fn text(&self) -> &str {
         match self {
-            Self::Schedule(_, text) => text,
+            Self::Schedule { text, .. } => text,
             Self::Mark(MarkKind::Delay) => "value of the previous run",
             Self::Mark(MarkKind::Rate) => "rate transition",
             Self::Arming => "permit to arm",
@@ -204,7 +252,11 @@ impl<'a> GraphDiagram<'a> {
         let (outline, title) = match node.item {
             Item::Note(_) => (Outline::Note, String::new()),
             Item::Inport | Item::Outport => (Outline::Interface, String::new()),
-            Item::Block(item, interface) => (Outline::of(interface), title(item, interface)),
+            Item::Block(item, interface) => {
+                let symbol = node.figure(block).map(Outline::Symbol);
+                let outline = symbol.unwrap_or_else(|| Outline::of(interface));
+                (outline, title(item, interface))
+            }
         };
         let title = match &node.caution {
             Some(caution) => format!("{}\n{title}", caution.text),
@@ -213,10 +265,21 @@ impl<'a> GraphDiagram<'a> {
         let (inside, beside) = texts(block, node, &stripe);
         let is_dangerous = node.caution.as_ref().is_some_and(|own| own.is_dangerous);
         let sign = is_dangerous.then(|| DangerSign::place(block.rect, &beside));
+        let schedules = match (&outline, styles(self.graph(), node).first()) {
+            (Outline::Symbol(figure), Some((style, schedule))) if figure.has_dot() => {
+                let texts = beside.iter().map(Text::rect);
+                ScheduleMark::Dot(ScheduleDot {
+                    schedule,
+                    style: *style,
+                    center: dot::place(figure, block, texts.chain(sign.map(|sign| sign.rect()))),
+                })
+            }
+            _ => ScheduleMark::Stripe(stripe),
+        };
         Body {
             outline,
             title,
-            stripe,
+            schedules,
             inside,
             beside,
             sign,
@@ -233,20 +296,29 @@ impl<'a> GraphDiagram<'a> {
         scene: &Scene<'_, Self>,
         annotations: &Annotations,
     ) -> Vec<LegendEntry> {
-        let used = self.nodes().iter().flat_map(|node| match node.item {
-            Item::Block(block, interface) => interface.schedules_of_outputs(block),
-            Item::Note(_) | Item::Inport | Item::Outport => BTreeSet::new(),
-        });
-        let used: BTreeSet<&str> = used.collect();
+        // Whether the blocks of a schedule have a stripe, and whether they have a dot.
+        let mut used: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+        for (node, block) in self.nodes().iter().zip(scene.blocks()) {
+            let has_dot = node.figure(block).is_some_and(|figure| figure.has_dot());
+            for (_, name) in styles(self.graph(), node) {
+                let (stripe, dot) = used.entry(name).or_default();
+                *stripe |= !has_dot;
+                *dot |= has_dot;
+            }
+        }
         let schedules = self.graph().schedules.iter().map(Named::name);
-        let schedules = schedules.filter(|name| used.contains(name));
         let schedules = schedules.filter_map(|name| {
+            let look = match used.get(name)? {
+                (true, true) => ScheduleLook::Both,
+                (false, true) => ScheduleLook::Dot,
+                _ => ScheduleLook::Stripe,
+            };
             let text = match annotations.rate(name) {
                 Some(rate) => format!("{name}, {rate} Hz"),
                 None => name.to_owned(),
             };
             let style = ScheduleStyle::of(self.graph(), name)?;
-            Some(LegendEntry::Schedule(style, text))
+            Some(LegendEntry::Schedule { style, look, text })
         });
         // A wire without a port at an end is not drawn.
         let wires = scene.wires().iter().filter(|wire| {
@@ -279,7 +351,7 @@ fn title(block: &Block, interface: Interface<'_>) -> String {
     let prefix = match (interface, &block.kind) {
         (Interface::Unknown(_), BlockKind::Module(_)) => "unknown module ",
         (Interface::Unknown(_), BlockKind::Graph { .. }) => "unknown graph ",
-        (Interface::Module(_), _) => "module ",
+        (Interface::Module(..), _) => "module ",
         (Interface::Graph(_), _) => "graph ",
     };
     let schedules: Vec<&str> = interface.schedules_of_outputs(block).into_iter().collect();
@@ -312,8 +384,15 @@ fn texts<'a>(
         }
         Item::Inport => port_texts(rect, &block.name, Side::Left),
         Item::Outport => port_texts(rect, &block.name, Side::Right),
+        Item::Block(item, Interface::Module(module, Some(_))) => {
+            symbol_texts(block, node, item, module, stripe)
+        }
         Item::Block(item, _) => {
-            let lines = lines(item);
+            let lines = [
+                header(item).to_vec(),
+                params(item).map(param_line).collect(),
+            ];
+            let lines = lines.concat();
             // As many lines as possible in the block, the first ones first.
             let mut counts = (0..=lines.len()).rev();
             let inside = counts.find_map(|count| stack_inside(block, stripe, &lines[..count]));
@@ -342,13 +421,17 @@ fn port_texts(rect: Rect, name: &str, side: Side) -> (Vec<Text>, Vec<Text>) {
     }
 }
 
-/// Returns the texts of a block: its name, what it instantiates, and the inputs
-/// and params that follow a param of the graph.
-fn lines(block: &Block) -> Vec<Line> {
-    let mut lines = vec![
+/// Returns the name of a block and what it instantiates.
+fn header(block: &Block) -> [Line; 2] {
+    [
         Line::new(block.name(), FONT),
         Line::new(kind(block), SMALL_FONT),
-    ];
+    ]
+}
+
+/// Returns the inputs and params that follow a param of the graph, each with this
+/// param.
+fn params(block: &Block) -> impl Iterator<Item = (&str, &str)> {
     let inputs = block.inputs.iter().filter_map(|input| match &input.source {
         Source::Param(param) => Some((input.name(), param)),
         Source::Wire { .. } => None,
@@ -359,10 +442,44 @@ fn lines(block: &Block) -> Vec<Line> {
     };
     let bindings = bindings.into_iter().flatten();
     let bindings = bindings.map(|binding| (binding.name(), &binding.from));
-    let texts = inputs.chain(bindings);
-    let texts = texts.map(|(name, param)| format!("{name} = {}", param.value));
-    lines.extend(texts.map(|text| Line::new(text, SMALL_FONT)));
-    lines
+    let params = inputs.chain(bindings);
+    params.map(|(name, param)| (name, param.value.as_str()))
+}
+
+fn param_line((name, param): (&str, &str)) -> Line {
+    Line::new(format!("{name} = {param}"), SMALL_FONT)
+}
+
+/// Places the texts of a block with a symbol: those of the drawing inside, and below
+/// the block its name and the inputs whose param the drawing does not show.
+fn symbol_texts(
+    block: &BlockOf<'_, GraphDiagram<'_>>,
+    node: &Node<'_>,
+    item: &Block,
+    module: &Module,
+    stripe: &[StripePart<'_>],
+) -> (Vec<Text>, Vec<Text>) {
+    let stripe = stripe.iter().map(|part| part.rect);
+    let names = port_name_areas(block).into_iter().map(|(_, area)| area);
+    let taken: Vec<Rect> = stripe.chain(names).collect();
+    // Only a symbol for one input with a param has a place for the name.
+    let is_link = |name: &str| module.links().any(|link| link.name == name);
+    let shown = params(item).find(|(input, _)| is_link(input));
+    let labels = node.labels(block, shown.map(|(_, param)| param), &taken);
+    let (inside, has_param) = labels.map_or((Vec::new(), false), |l| (l.texts, l.has_param));
+
+    let [name, _] = header(item);
+    let params = params(item).filter(|param| !has_param || Some(*param) != shown);
+    let lines = std::iter::once(name).chain(params.map(param_line));
+    let ports = block.ports.iter().map(|port| block.anchor(port));
+    let wires = ports.filter(|port| port.side == Side::Bottom);
+    let (x, align) = match wires.map(|port| port.position.x).reduce(f32::max) {
+        // Beside the widest mark that the wire can have.
+        Some(wire) => (wire + MarkKind::Delay.half().x + MARK_GAP, TextAlign::Start),
+        None => (block.rect.center().x, TextAlign::Middle),
+    };
+    let start = Point::new(x, block.rect.max().y + NAME_GAP);
+    (inside, stack(lines.collect(), start, align))
 }
 
 /// Places lines in a block: below each other, else with the first two in one row.

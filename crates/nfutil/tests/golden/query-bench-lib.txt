@@ -195,7 +195,7 @@ $ graph wave/lowpass1
       "sub_f": {"arg": ["schedule"], "input": ["pos", "neg"], "output": ["out"]}
     }
   },
-  "default_size": {"err": [120, 40], "int": [120, 40], "rate": [120, 40]},
+  "default_size": {"err": [40, 40], "int": [120, 40], "rate": [80, 40]},
   "computed": [
     {
       "name": "lp",

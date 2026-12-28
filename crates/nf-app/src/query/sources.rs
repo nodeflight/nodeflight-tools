@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use nf_core::catalog::symbol::Symbol;
 use nf_core::catalog::{Catalog, Export, Listing};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::{FileKind, Format};
@@ -318,7 +319,10 @@ impl Sources {
         Some(match &block.kind {
             BlockKind::Module(module) => {
                 let catalog = self.catalog.as_ref()?;
-                Described::Module(catalog.modules.get(&module.value)?)
+                Described::Module(
+                    catalog.modules.get(&module.value)?,
+                    catalog.symbol_of(block),
+                )
             }
             BlockKind::Graph { reference, .. } => {
                 let (path, graph) = self.target(holder, &reference.value)?;
@@ -339,7 +343,8 @@ impl Sources {
 /// What a block instantiates.
 #[derive(Clone, Copy)]
 pub(super) enum Described<'a> {
-    Module(&'a nf_core::catalog::Module),
+    /// Module, and the symbol of the block, if any.
+    Module(&'a nf_core::catalog::Module, Option<&'a Symbol>),
     Graph(&'a ProjectPath, &'a Graph),
 }
 
@@ -347,7 +352,7 @@ impl<'a> Described<'a> {
     /// Returns the path of a graph; `None` for a module.
     pub(super) fn graph_path(self) -> Option<&'a ProjectPath> {
         match self {
-            Self::Module(_) => None,
+            Self::Module(..) => None,
             Self::Graph(path, _) => Some(path),
         }
     }
@@ -362,7 +367,7 @@ impl<'a> From<Described<'a>> for nf_layout::Interface<'a> {
 impl<'a> From<Described<'a>> for Content<'a> {
     fn from(described: Described<'a>) -> Self {
         match described {
-            Described::Module(module) => Self::Module(module),
+            Described::Module(module, symbol) => Self::Module(module, symbol),
             Described::Graph(path, graph) => Self::Graph(path, graph),
         }
     }

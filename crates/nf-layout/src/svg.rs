@@ -20,14 +20,16 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egui_flowgraph_geom::{
-    self as geom, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Scene, SvgElements, SvgStyle,
-    TextAlign, Vec2, WireOf, WireStyle, escape_xml,
+    self as geom, Anchor, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Scene, SvgElements,
+    SvgStyle, TextAlign, Vec2, WireOf, WireStyle, escape_xml,
 };
 
 use crate::annotations::{Annotations, MarkKind};
-use crate::body::{Body, GAP, LegendEntry, Outline, place_marks};
+use crate::body::{Body, GAP, LegendEntry, Outline, ScheduleMark, place_marks};
 use crate::caution::{ArmingWire, DANGER, DANGER_INK, DangerSign};
 use crate::diagram::{GraphDiagram, Node, NodeId};
+use crate::dot::DotPart;
+use crate::figure::{Area, Drawn, Figure};
 use crate::stripe::{Background, ScheduleStyle};
 use crate::text::{FONT, Line, SMALL_FONT, Text, number};
 
@@ -86,11 +88,17 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
             return BlockBody::Rectangle;
         };
         let body = self.diagram.body(node, block);
-        let mut elements = outline(block.rect, &body);
-        elements.extend(body.stripe.iter().map(|part| {
-            let title = format!("schedule {}", part.schedule);
-            stripe_element(part.style, part.rect, &title)
-        }));
+        let mut elements = outline(block, &body);
+        match &body.schedules {
+            ScheduleMark::Stripe(parts) => elements.extend(parts.iter().map(|part| {
+                let title = format!("schedule {}", part.schedule);
+                stripe_element(part.style, part.rect, &title)
+            })),
+            ScheduleMark::Dot(dot) => {
+                let title = format!("schedule {}", dot.schedule);
+                elements.push(dot_element(dot.style, dot.center, &title));
+            }
+        }
         let attributes = match body.outline {
             Outline::Note => NOTE,
             _ => "",
@@ -123,6 +131,14 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
         path: &Path,
     ) -> Option<SvgElements> {
         let mut drawing = Drawing::default();
+        if self.diagram.is_arming(wire) {
+            for (node, port) in [
+                (wire.source.block, path.source()),
+                (wire.target.block, path.target()),
+            ] {
+                drawing.stub(self.stub(&node, port));
+            }
+        }
         for mark in place_marks(path.target(), self.annotations.marks_of(&wire.id)) {
             drawing.symbol(mark.kind, mark.center, &mark.text);
         }
@@ -153,6 +169,14 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
     }
 }
 
+impl<'a> Style<'_, 'a> {
+    /// Returns the line that continues a wire from a port to the outline of its symbol.
+    fn stub(&self, node: &NodeId<'a>, port: Anchor) -> Option<[Point; 2]> {
+        let node = self.nodes.get(node)?;
+        node.stub(port)
+    }
+}
+
 fn arming() -> WireStyle {
     WireStyle {
         color: hex(ArmingWire::colour(Background::Light)).into(),
@@ -165,12 +189,14 @@ fn hex([red, green, blue]: [u8; 3]) -> String {
     format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
-/// Returns the elements of the outline of a node, none for a note.
-fn outline(rect: Rect, body: &Body<'_>) -> Vec<String> {
-    let colour = match body.outline {
+/// Returns the elements of the outline of a node, none for a note, and of a symbol
+/// also those of its drawing.
+fn outline(block: &BlockOf<'_, GraphDiagram<'_>>, body: &Body<'_>) -> Vec<String> {
+    let colour = match &body.outline {
         Outline::Note => return Vec::new(),
         Outline::Interface => INTERFACE,
         Outline::Module | Outline::Graph | Outline::Unknown => NEUTRAL,
+        Outline::Symbol(figure) => return figure_elements(figure, block, &body.title),
     };
     let dash = match body.outline {
         Outline::Unknown => r#" stroke-dasharray="4 3""#,
@@ -178,7 +204,105 @@ fn outline(rect: Rect, body: &Body<'_>) -> Vec<String> {
     };
     let [radius, width] = [body.outline.radius(), body.outline.width()].map(number);
     let attributes = format!(r#" rx="{radius}" stroke-width="{width}"{dash}"#);
-    vec![rectangle(rect, colour, &attributes, &body.title)]
+    vec![rectangle(block.rect, colour, &attributes, &body.title)]
+}
+
+/// Returns the elements of a symbol: the lines from the ports to its border, the
+/// border, and the drawing in it.
+fn figure_elements(
+    figure: &Figure,
+    block: &BlockOf<'_, GraphDiagram<'_>>,
+    title: &str,
+) -> Vec<String> {
+    let ports = block.ports.iter().map(|port| block.anchor(port));
+    let stubs = ports.filter_map(|port| figure.stub(port));
+    let width = number(Outline::Module.width());
+    let line = format!(r#" stroke="{}" stroke-width="{width}""#, NEUTRAL.line);
+    let mut elements: Vec<String> = stubs
+        .map(|stub| shape_element("path", &path_data(&stub), &line, ""))
+        .collect();
+    let filled = format!(r#" fill="{}"{line}"#, NEUTRAL.fill);
+    elements.push(area_element(&figure.border, &filled, title));
+    let open = format!(r#" fill="none"{line}"#);
+    elements.extend(figure.drawing.iter().map(|shape| match shape {
+        Drawn::Area(area) => area_element(area, &open, ""),
+        Drawn::Line(points) => shape_element("path", &path_data(points), &open, ""),
+        Drawn::Curve([start, a, b, end]) => {
+            let [start, a, b, end] = [start, a, b, end].map(place);
+            shape_element("path", &format!(r#"d="M{start}C{a} {b} {end}""#), &open, "")
+        }
+    }));
+    elements
+}
+
+fn area_element(area: &Area, attributes: &str, title: &str) -> String {
+    match area {
+        Area::Circle { center, radius } => {
+            let [x, y, radius] = [center.x, center.y, *radius].map(number);
+            let shape = format!(r#"cx="{x}" cy="{y}" r="{radius}""#);
+            shape_element("circle", &shape, attributes, title)
+        }
+        Area::Rectangle { rect, radius } => {
+            let (min, size) = (rect.min(), rect.size());
+            let [x, y, width, height, radius] = [min.x, min.y, size.x, size.y, *radius].map(number);
+            let shape =
+                format!(r#"x="{x}" y="{y}" width="{width}" height="{height}" rx="{radius}""#);
+            shape_element("rect", &shape, attributes, title)
+        }
+        Area::Polygon(corners) => {
+            let corners: Vec<String> = corners.iter().map(place).collect();
+            let shape = format!(r#"d="M{}Z""#, corners.join("L"));
+            shape_element("path", &shape, attributes, title)
+        }
+    }
+}
+
+/// Returns the attribute of an open line.
+fn path_data(points: &[Point]) -> String {
+    let points: Vec<String> = points.iter().map(place).collect();
+    format!(r#"d="M{}""#, points.join("L"))
+}
+
+fn place(point: &Point) -> String {
+    format!("{} {}", number(point.x), number(point.y))
+}
+
+fn shape_element(name: &str, shape: &str, attributes: &str, title: &str) -> String {
+    if title.is_empty() {
+        format!("<{name} {shape}{attributes}/>")
+    } else {
+        let title = escape_xml(title);
+        format!("<{name} {shape}{attributes}><title>{title}</title></{name}>")
+    }
+}
+
+/// Returns the group of a dot of a schedule.
+fn dot_element(style: ScheduleStyle, center: Point, title: &str) -> String {
+    let colour = hex(style.colour(Background::Light));
+    let parts = style.dot(center).into_iter().map(|part| match part {
+        DotPart::Disc { center, radius } => {
+            let area = Area::Circle { center, radius };
+            area_element(&area, &format!(r#" fill="{colour}""#), "")
+        }
+        DotPart::Ring {
+            center,
+            radius,
+            width,
+        } => {
+            let width = number(width);
+            let line = format!(r#" fill="none" stroke="{colour}" stroke-width="{width}""#);
+            area_element(&Area::Circle { center, radius }, &line, "")
+        }
+        DotPart::Half(corners) => {
+            area_element(&Area::Polygon(corners), &format!(r#" fill="{colour}""#), "")
+        }
+    });
+    let parts: String = parts.collect();
+    let title = match title {
+        "" => String::new(),
+        title => format!("<title>{}</title>", escape_xml(title)),
+    };
+    format!("<g>{title}{parts}</g>")
 }
 
 fn rectangle(rect: Rect, colour: Colour, attributes: &str, title: &str) -> String {
@@ -231,6 +355,18 @@ impl Drawing {
 
     fn include(&mut self, rect: Rect) {
         self.bounds = Some(self.bounds.map_or(rect, |bounds| bounds.union(&rect)));
+    }
+
+    /// Draws the end of a wire that carries a permit.
+    fn stub(&mut self, stub: Option<[Point; 2]>) {
+        let Some(line) = stub else {
+            return;
+        };
+        self.include(Rect::from_corners(line[0], line[1]));
+        let WireStyle { color, width, .. } = arming();
+        let line_style = format!(r#" stroke="{color}" stroke-width="{}""#, number(width));
+        let line = shape_element("path", &path_data(&line), &line_style, "");
+        self.elements.push(line);
     }
 
     fn text(&mut self, text: &Text, attributes: &str) {
@@ -297,10 +433,12 @@ impl Drawing {
             let min = start + Vec2::new(0.0, ROW * index as f32);
             let rect = Rect::from_min_size(min, SAMPLE);
             match entry {
-                LegendEntry::Schedule(style, _) => {
-                    let start = Point::new(rect.min().x, rect.center().y - STRIPE.y / 2.0);
-                    let stripe = Rect::from_min_size(start, STRIPE);
-                    self.elements.push(stripe_element(*style, stripe, ""));
+                LegendEntry::Schedule { style, look, .. } => {
+                    let (stripe, dot) = look.sample(rect.center(), STRIPE);
+                    let stripe = stripe.map(|stripe| stripe_element(*style, stripe, ""));
+                    self.elements.extend(stripe);
+                    let dot = dot.map(|center| dot_element(*style, center, ""));
+                    self.elements.extend(dot);
                     self.include(rect);
                 }
                 LegendEntry::Mark(kind) => self.symbol(*kind, rect.center(), ""),

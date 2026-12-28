@@ -27,6 +27,7 @@ use std::sync::Arc;
 use common::flat;
 use common::nested::Nested;
 use common::projects::Files;
+use common::symbols;
 use nf_app::{Basis, Origin, Workspace};
 use nf_diagram::{Edit, Picture};
 use nf_layout::Annotations;
@@ -42,13 +43,31 @@ pub type Memory = Workspace<Files>;
 /// Opens a project that has a graph with these nodes at [`PATH`], beside the graph
 /// `two`.
 pub fn open(nodes: &str) -> Memory {
+    open_files(files(nodes))
+}
+
+/// Opens the same project with symbols of the modules `gain` and `sum`.
+pub fn open_with_symbols(nodes: &str) -> Memory {
+    let mut files = files(nodes);
+    let symbols = symbols::files();
+    for path in [symbols::MODULES, symbols::PATH] {
+        files.insert(path.to_owned(), symbols[path].clone());
+    }
+    open_files(files)
+}
+
+fn files(nodes: &str) -> Files {
     let project = Nested {
         lists: "graph g \"g.nfgraph\"\ngraph two \"two.nfgraph\"",
         stages: "",
         top: "",
         files: &[(PATH, nodes), ("two.nfgraph", TWO)],
     };
-    let workspace = Workspace::open(project.files(), flat::NAME).expect("project opens");
+    project.files()
+}
+
+fn open_files(files: Files) -> Memory {
+    let workspace = Workspace::open(files, flat::NAME).expect("project opens");
     assert_eq!(workspace.load_errors(), []);
     workspace
 }

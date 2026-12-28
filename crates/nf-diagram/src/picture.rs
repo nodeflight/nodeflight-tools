@@ -20,14 +20,15 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use egui_flowgraph::geom::{
-    BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect, Route, Scene,
-    Vec2, WireOf,
+    Anchor, BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect,
+    Route, Scene, Vec2, WireOf,
 };
 use nf_app::{Revisions, Snapshot};
+use nf_core::catalog::symbol::Symbol;
 use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
-    Annotations, Connections, DangerSign, GraphDiagram, LegendEntry, Mark, NodeId, Outline,
-    PlacedMark, ScheduleStyle, Text, place_marks,
+    Annotations, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId, Outline,
+    PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks,
 };
 
 use crate::edit::reference;
@@ -112,17 +113,31 @@ pub(crate) struct Block {
     pub(crate) position: model::Point,
     pub(crate) rect: Rect,
     orientation: Orientation,
-    ports: Vec<Port<'static, PortId, ()>>,
+    pub(crate) ports: Vec<Port<'static, PortId, ()>>,
     port_names: PortNames,
     pub(crate) outline: Outline,
     pub(crate) title: String,
-    pub(crate) stripe: Vec<StripePart>,
+    pub(crate) schedules: Schedules,
     pub(crate) inside: Vec<Text>,
     pub(crate) beside: Vec<Text>,
     /// Sign of a dangerous block.
     pub(crate) sign: Option<DangerSign>,
     /// Stage of a block of the top graph; `None` when the project has one stage only.
     pub(crate) stage: Option<String>,
+}
+
+/// What shows the schedules of an item.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Schedules {
+    /// Empty for an item without a schedule.
+    Stripe(Vec<StripePart>),
+    /// Dot beside a symbol.
+    Dot {
+        schedule: String,
+        style: ScheduleStyle,
+        center: Point,
+        area: Rect,
+    },
 }
 
 /// Part of a stripe that belongs to one schedule.
@@ -146,6 +161,76 @@ struct Wire {
     quantity: WireQuantity,
     /// The wire carries a permit.
     is_arming: bool,
+}
+
+impl From<ScheduleMark<'_>> for Schedules {
+    fn from(mark: ScheduleMark<'_>) -> Self {
+        match mark {
+            ScheduleMark::Stripe(parts) => {
+                let parts = parts.into_iter().map(|part| StripePart {
+                    schedule: part.schedule.to_owned(),
+                    style: part.style,
+                    rect: part.rect,
+                });
+                Self::Stripe(parts.collect())
+            }
+            ScheduleMark::Dot(dot) => Self::Dot {
+                schedule: dot.schedule.to_owned(),
+                style: dot.style,
+                center: dot.center,
+                area: dot.rect(),
+            },
+        }
+    }
+}
+
+impl Schedules {
+    /// Returns the schedule whose mark is at `point`.
+    pub(crate) fn at(&self, point: Point) -> Option<&str> {
+        // The marks are too thin or too small to hit without a margin.
+        let is_at = |area: &Rect| area.expanded(2.0).contains(point);
+        match self {
+            Self::Stripe(parts) => {
+                let mut parts = parts.iter();
+                let part = parts.find(|part| is_at(&part.rect));
+                part.map(|part| part.schedule.as_str())
+            }
+            Self::Dot { schedule, area, .. } => is_at(area).then_some(schedule),
+        }
+    }
+}
+
+impl Block {
+    /// Returns the shape of the symbol; `None` for an item without one.
+    pub(crate) fn figure(&self) -> Option<&Figure> {
+        match &self.outline {
+            Outline::Symbol(figure) => Some(figure),
+            Outline::Note
+            | Outline::Interface
+            | Outline::Module
+            | Outline::Graph
+            | Outline::Unknown => None,
+        }
+    }
+
+    /// Returns the line that continues a wire from the port `port` to the outline of
+    /// the symbol. `at` is the place of the port, which moves with a dragged block.
+    pub(crate) fn stub(&self, port: &PortId, at: Anchor) -> Option<[Point; 2]> {
+        let figure = self.figure()?;
+        let port = self.ports.iter().find(|own| own.id == *port)?;
+        let own = Anchor {
+            position: self.rect.point_on_side(at.side, port.offset),
+            side: at.side,
+        };
+        let moved = at.position - own.position;
+        Some(figure.stub(own)?.map(|point| point + moved))
+    }
+
+    /// Returns the name of a port that shows a sign or nothing in its place.
+    pub(crate) fn hidden_name(&self, port: &PortId) -> Option<&str> {
+        let port = self.ports.iter().find(|own| own.id == *port)?;
+        port.text.is_some().then_some(&port.name)
+    }
 }
 
 impl Picture {
@@ -178,15 +263,7 @@ impl Picture {
             port_names: block.port_names,
             outline: body.outline,
             title: body.title,
-            stripe: body
-                .stripe
-                .into_iter()
-                .map(|part| StripePart {
-                    schedule: part.schedule.to_owned(),
-                    style: part.style,
-                    rect: part.rect,
-                })
-                .collect(),
+            schedules: body.schedules.into(),
             inside: body.inside,
             beside: body.beside,
             sign: body.sign,
@@ -261,6 +338,12 @@ impl Picture {
     /// Returns the content of the graph.
     pub fn graph(&self) -> Option<&Graph> {
         self.project.graph(&self.path).map(|(_, graph)| graph)
+    }
+
+    /// Returns the symbol of a block; `None` for a rectangle.
+    pub(crate) fn symbol(&self, block: &str) -> Option<&Symbol> {
+        let block = self.graph()?.blocks.get(block)?;
+        self.project().project().catalog().symbol_of(block)
     }
 
     /// Returns the start and the bends of a wire.
@@ -386,6 +469,7 @@ fn owned_port(port: Port<'_, nf_layout::PortId<'_>, ()>) -> Port<'static, PortId
     Port {
         id: port.id.into(),
         name: port.name.into_owned().into(),
+        text: port.text.map(|text| text.into_owned().into()),
         direction: port.direction,
         side: port.side,
         offset: port.offset,
@@ -423,6 +507,7 @@ impl Diagram for Picture {
             let ports = block.ports.iter().map(|port| Port {
                 id: port.id.clone(),
                 name: port.name.as_ref().into(),
+                text: port.text.as_deref().map(Into::into),
                 ..*port
             });
             let rect = block.rect;
@@ -463,8 +548,11 @@ impl Diagram for Picture {
         })
     }
 
-    /// Allows another size for blocks. The other items have none in the file.
+    /// Allows another size for blocks without a symbol, which has its own. The other
+    /// items have none in the file.
     fn min_size(&self, block: &BlockOf<'_, Self>) -> Option<Vec2> {
-        matches!(block.id, ItemId::Block(_)).then_some(MIN_SIZE)
+        let own = self.block(&block.id)?;
+        let is_free = matches!(own.id, ItemId::Block(_)) && own.figure().is_none();
+        is_free.then_some(MIN_SIZE)
     }
 }

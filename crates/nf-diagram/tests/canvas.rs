@@ -27,7 +27,7 @@ use egui_flowgraph::egui::{
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use nf_diagram::{ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture};
-use support::{Memory, draw, open, text};
+use support::{Memory, draw, open, open_with_symbols, text};
 
 const TEXT: &str = r#"schedule a priority=1
 schedule b priority=2
@@ -107,7 +107,10 @@ impl Test {
     }
 
     fn with_mode(text: &str, mode: Mode) -> Self {
-        let workspace = open(text);
+        Self::of(open(text), mode)
+    }
+
+    fn of(workspace: Memory, mode: Mode) -> Self {
         let window = Window {
             canvas: Canvas::default(),
             picture: draw(&workspace),
@@ -805,4 +808,152 @@ fn a_menu_arranges_the_selection_and_offers_a_subsystem() {
         panic!("{events:?}");
     };
     assert_eq!(subsystem.blocks()[0].as_str(), "i");
+}
+
+const SYMBOLS: &str = r#"schedule a
+param level type=float quantity="1" default=1
+param a_name_without_room type=float quantity="1" default=1
+block t module=elapsed {
+    at 0 0
+    arg s=a
+}
+block mul module=gain {
+    at 200 0
+    size 160 80
+    arg s=a
+}
+block add module=sum {
+    at 200 160
+    size 160 80
+    arg s=a
+}
+block amp module=gain {
+    at 0 160
+    arg s=a
+    input k param=level
+}
+"#;
+
+fn painted(test: &Test) -> Vec<String> {
+    let shapes = test.0.output().shapes.iter();
+    let texts = shapes.filter_map(|shape| match &shape.shape {
+        Shape::Text(text) => Some(text.galley.text().to_owned()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// Screen readers and the text under the pointer have the name of the port.
+#[test]
+fn a_port_of_a_symbol_shows_its_sign_and_keeps_its_name() {
+    let mut test = Test::of(open_with_symbols(SYMBOLS), Mode::Edit);
+    let before = painted(&test);
+    for sign in ["+", "\u{2212}", "level", "mul", "add", "amp"] {
+        assert_eq!(
+            before.iter().filter(|text| *text == sign).count(),
+            1,
+            "{sign}: {before:?}"
+        );
+    }
+    for name in ["gain", "sum", "a", "b", "c", "k", "in", "out"] {
+        // The legend has the schedule `a`.
+        let expected = usize::from(name == "a");
+        assert_eq!(
+            before.iter().filter(|text| *text == name).count(),
+            expected,
+            "{before:?}"
+        );
+    }
+    for name in [
+        "add: a", "add: b", "add: c", "add: out", "mul: k", "amp: in",
+    ] {
+        assert!(test.has(name), "{name}");
+    }
+    test.pointer(test.center("add: b"));
+    test.0.run_steps(60);
+    let after = painted(&test);
+    assert_eq!(
+        after.iter().filter(|text| *text == "b").count(),
+        1,
+        "{after:?}"
+    );
+}
+
+#[test]
+fn a_block_with_a_symbol_has_no_handles() {
+    let mut test = Test::of(open_with_symbols(SYMBOLS), Mode::Edit);
+    // Two units of 200 are the distance of the blocks.
+    let scale = (test.center("mul").x - test.center("t").x) / (220.0 - 60.0);
+    let rect = test.0.get_by_label("mul").rect();
+    assert!((rect.width() - 40.0 * scale).abs() < 0.5, "{rect} {scale}");
+    assert!(
+        !test
+            .menu(test.center("mul"))
+            .contains(&"Default size".to_owned())
+    );
+    test.key(Key::Escape);
+    test.click(test.center("mul"));
+    let corner = test.0.get_by_label("mul").rect().max;
+    test.pointer(corner);
+    test.press(corner, true);
+    for part in [20.0, 40.0] {
+        test.pointer(corner + vec2(part, part));
+    }
+    test.press(corner + vec2(40.0, 40.0), false);
+    test.0.run();
+    assert!(
+        !test
+            .labels()
+            .iter()
+            .any(|label| label.starts_with("Resize"))
+    );
+
+    let mut test = Test::of(open_with_symbols(SYMBOLS), Mode::Edit);
+    let end = test.drag("mul", vec2(30.0, 30.0));
+    test.press(end, false);
+    assert_eq!(test.labels(), ["Move mul"]);
+}
+
+/// A param at an input changes the outline at once.
+#[test]
+fn the_outline_follows_the_params() {
+    let test = Test::of(open_with_symbols(SYMBOLS), Mode::Edit);
+    let count = |test: &Test| {
+        let shapes = || test.0.output().shapes.iter().map(|shape| &shape.shape);
+        let has_corners = |s: &&Shape| matches!(s, Shape::Path(p) if p.closed && p.points.len() == 3 && p.fill != Color32::TRANSPARENT);
+        let circles = shapes().filter(|s| matches!(s, Shape::Circle(c) if c.radius > 15.0));
+        (circles.count(), shapes().filter(has_corners).count())
+    };
+    let bound = SYMBOLS.replace(
+        "size 160 80\n    arg s=a\n}\nblock add",
+        "arg s=a\n    input k param=level\n}\nblock add",
+    );
+    let other = Test::of(open_with_symbols(&bound), Mode::Edit);
+    let ((circles, corners), (fewer, more)) = (count(&test), count(&other));
+    assert_eq!((circles, fewer), (1, 0));
+    assert_eq!(more, corners + 1);
+}
+
+/// The dot is beside the outline, and the pointer on it finds the schedule.
+#[test]
+fn a_dot_names_its_schedule() {
+    let mut test = Test::of(open_with_symbols(SYMBOLS), Mode::Edit);
+    let block = test.0.get_by_label("mul").rect();
+    let scale = block.width() / 40.0;
+    // At 45 degrees, 5.5 units from the circle.
+    let away = (20.0 + 5.5) * scale * std::f32::consts::FRAC_1_SQRT_2;
+    let blue = Color32::from_rgb(0x1f, 0x5f, 0xa8);
+    test.0.ctx.set_theme(Theme::Light);
+    test.0.run();
+    let place = block.center() + vec2(away, -away);
+    let mut shapes = test.0.output().shapes.iter();
+    let is_dot = |shape: &Shape| matches!(shape, Shape::Circle(c) if c.fill == blue && c.center.distance(place) < 1.0);
+    assert!(shapes.any(|shape| is_dot(&shape.shape)));
+    test.pointer(place);
+    test.0.run_steps(60);
+    assert!(
+        painted(&test).contains(&"schedule a".to_owned()),
+        "{:?}",
+        painted(&test)
+    );
 }

@@ -22,8 +22,8 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_core::model::{
-    ArgumentValue, Block, BlockKind, Graph, NumericParam, ParamKind, Point, ScheduleRole, Side,
-    Source, SourceFile,
+    ArgumentValue, Block, BlockKind, Graph, NumericParam, ParamKind, Point, ScheduleRole, Source,
+    SourceFile,
 };
 use support::common::projects::{model_text, project};
 use support::{Editor, Place, TOP};
@@ -198,22 +198,40 @@ fn places(graph: &Graph) -> Vec<(String, Point)> {
 
 /// Drags the items to their places.
 fn arrange(editor: &mut Editor, map: &Map, places: &[(String, Point)]) {
-    // A block can lie on another one until that one is moved.
-    for _ in 0..3 {
+    let is_on_grid = |place: &Point| place.x % 10 == 0 && place.y % 10 == 0;
+    // The grid takes the rest of the way.
+    let tolerance = |place: &Point| {
+        if is_on_grid(place) {
+            2.0
+        } else {
+            map.scale / 2.0
+        }
+    };
+    // A block can lie on another one until that one is moved. Near its place, it can
+    // stay in line with a neighbour in place of the grid.
+    for round in 0..3 {
         for (name, place) in places {
             let offset = map.on_window(*place) - corner(editor, name);
-            if offset.length() > 2.0 {
+            if offset.length() <= tolerance(place) {
+                continue;
+            }
+            if round < 2 && is_on_grid(place) {
                 editor.drag(name, offset);
+            } else {
+                let start = editor.center(name);
+                drag_freely(editor, start, start + offset);
             }
         }
     }
     for (name, place) in places {
         let offset = map.on_window(*place) - corner(editor, name);
-        assert!(offset.length() < 2.0, "{name} {offset}");
+        assert!(offset.length() <= tolerance(place), "{name} {offset}");
     }
 }
 
-fn wires(editor: &mut Editor, graph: &Graph) {
+/// Wires the inputs. A port that its symbol puts on another side than the example goes
+/// to the side of the example.
+fn wires(editor: &mut Editor, place: &Place, path: &str, graph: &Graph) {
     for block in &graph.blocks {
         let name: &str = &block.name.value;
         for content in &block.inputs {
@@ -231,8 +249,12 @@ fn wires(editor: &mut Editor, graph: &Graph) {
                     };
                     let end = format!("{name}: {input}");
                     editor.drag_at(editor.center(&start), editor.center(&end));
-                    if *side == Side::Bottom {
-                        editor.choose(editor.center(&end), "Port on side bottom");
+                    editor.save();
+                    let built = parsed(path, &place.read(path));
+                    let block = built.blocks.get(name).expect("block is built");
+                    let present = block.inputs.get(input).map(|input| &input.source);
+                    if !matches!(present, Some(Source::Wire { side: own, .. }) if own == side) {
+                        editor.choose(editor.center(&end), &format!("Port on side {side}"));
                     }
                 }
             }
@@ -260,8 +282,9 @@ fn drag_freely(editor: &mut Editor, start: Pos2, end: Pos2) {
     };
     send(Event::PointerMoved(start));
     send(button(start, true));
-    for part in [0.5, 1.0] {
-        send(Event::PointerMoved(start + (end - start) * part));
+    // A short way alone is a click.
+    for place in [start + vec2(0.0, 12.0), start.lerp(end, 0.5), end] {
+        send(Event::PointerMoved(place));
     }
     send(button(end, false));
     editor.settle();
@@ -292,6 +315,8 @@ fn view(editor: &mut Editor, size: Vec2) {
 fn the_top_graph_of_bench_is_built() {
     let mut files = project("bench");
     let example = String::from_utf8(files[TOP].clone()).expect("graph is a text");
+    // The port of the symbol is not where the bends of the example end.
+    let example = example.replace("via 680 100", "via 680 86");
     files.insert(TOP.to_owned(), EMPTY.as_bytes().to_vec());
     let place = Place::with(&files);
     let mut editor = place.start(Some(&place.path("bench.nfproj")));
@@ -314,7 +339,7 @@ fn the_top_graph_of_bench_is_built() {
     editor.click("Fit");
     editor.settle();
     let map = Map::new(&mut editor, &place, TOP);
-    wires(&mut editor, &graph);
+    wires(&mut editor, &place, TOP, &graph);
     editor.click_at(map.on_window(Point { x: 500, y: 500 }));
     let [note] = graph.notes.as_slice() else {
         panic!("example has one note");
@@ -328,9 +353,9 @@ fn the_top_graph_of_bench_is_built() {
     let start = editor.center(&note.text);
     drag_freely(&mut editor, start, start + offset);
     // The feedback runs around the blocks at the smallest distance by itself.
-    bend(&mut editor, &map, (950, 136), (950, 150));
-    bend(&mut editor, &map, (1168, 125), (1200, 125));
-    bend(&mut editor, &map, (712, 130), (680, 130));
+    bend(&mut editor, &map, (950, 126), (950, 150));
+    bend(&mut editor, &map, (1116, 125), (1200, 125));
+    bend(&mut editor, &map, (704, 130), (680, 130));
     check(&mut editor, &place, TOP, &example);
 }
 
@@ -338,7 +363,9 @@ fn the_top_graph_of_bench_is_built() {
 fn lowpass1_is_built() {
     const PATH: &str = "mine.nfgraph";
     let place = Place::new();
+    // The port of the symbol is not where the bends of the example end.
     let example = place.read("lib/nf-wave/lowpass1.nfgraph");
+    let example = example.replace("via 160 130", "via 120 130");
     let list = format!("graph mine \"{PATH}\"\nlibrary wave path");
     place.edit(support::PROJECT, "library wave path", &list);
     std::fs::write(place.path(PATH), EMPTY).expect("directory is writable");
@@ -385,9 +412,9 @@ fn lowpass1_is_built() {
         .map(|port| (port.name.value.to_string(), port.position));
     places.extend(outports);
     arrange(&mut editor, &map, &places);
-    wires(&mut editor, &graph);
-    // The feedback leaves at 556 and runs back at 106 by itself.
+    wires(&mut editor, &place, PATH, &graph);
+    // The feedback leaves at 496 and runs back at 106 by itself.
     bend(&mut editor, &map, (370, 106), (370, 130));
-    bend(&mut editor, &map, (556, 100), (580, 100));
+    bend(&mut editor, &map, (496, 100), (580, 100));
     check(&mut editor, &place, PATH, &example);
 }

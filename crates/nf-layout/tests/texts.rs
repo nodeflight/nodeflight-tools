@@ -20,7 +20,7 @@ mod common;
 
 use common::{World, graph};
 use egui_flowgraph_geom::{Diagram, Rect, svg_port_names};
-use nf_layout::GraphDiagram;
+use nf_layout::{GraphDiagram, ScheduleMark};
 
 /// Least distance across or down, less the rounding errors.
 const ACROSS: f32 = 4.0 - 0.01;
@@ -59,8 +59,12 @@ fn check(world: &World, nodes: &str) -> (usize, usize) {
                 "{text} at port {name:?}: {nodes}"
             );
         }
-        for part in &body.stripe {
-            assert!(!place.overlaps(&part.rect), "{text} at stripe: {nodes}");
+        let marks: Vec<Rect> = match &body.schedules {
+            ScheduleMark::Stripe(parts) => parts.iter().map(|part| part.rect).collect(),
+            ScheduleMark::Dot(dot) => vec![dot.rect()],
+        };
+        for mark in &marks {
+            assert!(!place.overlaps(mark), "{text} at schedule: {nodes}");
         }
     }
     for text in &body.inside {

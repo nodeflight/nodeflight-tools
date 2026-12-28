@@ -296,5 +296,7 @@ fn interface<'a>(graph: &'a Graph, block: &Block, catalog: &'a Export) -> Interf
         BlockKind::Module(name) => catalog.modules.get(&name.value),
         BlockKind::Graph { .. } => None,
     };
-    module.map_or(Interface::Unknown(graph), Interface::Module)
+    module.map_or(Interface::Unknown(graph), |module| {
+        Interface::Module(module, catalog.symbol_of(block))
+    })
 }

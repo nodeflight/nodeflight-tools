@@ -101,10 +101,12 @@ fn bench_has_its_flow_from_left_to_right() {
 
 #[test]
 fn every_example_has_a_placement() {
-    let world = World::new();
-    for (_, graph) in &world.graphs {
-        let result = placed(&world, graph);
-        assert_eq!(placed(&world, &result), result);
+    for world in [World::new(), World::with_symbols()] {
+        for (path, graph) in &world.graphs {
+            let result = placed(&world, graph);
+            assert_eq!(placed(&world, &result), result);
+            assert_eq!(overlaps(&world.shapes(&result)), [], "{path}");
+        }
     }
 }
 

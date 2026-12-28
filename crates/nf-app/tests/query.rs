@@ -900,3 +900,29 @@ fn resources_in_use_have_their_blocks() {
     let found = user(&open(&files, "servo-wave.nfproj"), &["peripherals"]);
     assert_eq!(find(&found, "pin_a00").len(), 2);
 }
+
+/// The size of a symbol counts, whatever the file has.
+#[test]
+fn a_block_with_a_symbol_has_the_size_of_the_symbol() {
+    let mut files = projects::project("bench");
+    let graph = String::from_utf8_lossy(&files["system.nfgraph"]).into_owned();
+    let sized = graph
+        .replace("module=sub_f {\n", "module=sub_f {\n    size 120 60\n")
+        .replace(
+            "module=time_diff_f {\n",
+            "module=time_diff_f {\n    size 90 60\n",
+        );
+    files.insert("system.nfgraph".to_owned(), sized.into_bytes());
+    let answer = user(&open(&files, "bench.nfproj"), &["graph", "system.nfgraph"]);
+    let sizes = &answer["default_size"];
+    assert_eq!(sizes["lp_err"], json!([40, 40]));
+    // One of its inputs reads a param.
+    assert_eq!(sizes["gen_amp_m"], json!([80, 40]));
+    assert_eq!(sizes.get("tf"), None);
+    let mut blocks = list(&answer, "block").iter();
+    let block = blocks.find(|block| block["name"] == "lp_err");
+    assert_eq!(
+        block.expect("graph has the block")["size"],
+        json!([120, 60])
+    );
+}

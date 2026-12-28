@@ -19,6 +19,7 @@
 
 use std::collections::BTreeMap;
 
+use nf_core::catalog::symbol::Symbol;
 use nf_core::catalog::{LinkType, Module};
 use nf_core::model::{Block, Graph};
 use nf_layout::{Caution, GraphDiagram, Interface};
@@ -38,7 +39,8 @@ pub(crate) trait Contents {
 /// What a block instantiates.
 #[derive(Clone, Copy)]
 pub(crate) enum Content<'a> {
-    Module(&'a Module),
+    /// Module, and the symbol of the block, if any.
+    Module(&'a Module, Option<&'a Symbol>),
     /// Graph with its project path.
     Graph(&'a str, &'a Graph),
 }
@@ -46,7 +48,7 @@ pub(crate) enum Content<'a> {
 impl<'a> From<Content<'a>> for Interface<'a> {
     fn from(content: Content<'a>) -> Self {
         match content {
-            Content::Module(module) => Self::Module(module),
+            Content::Module(module, symbol) => Self::Module(module, symbol),
             Content::Graph(_, graph) => Self::Graph(graph),
         }
     }
@@ -92,7 +94,7 @@ pub(crate) fn diagram<'a>(
     });
     diagram.marked(
         |block| match contents.content(path, block)? {
-            Content::Module(module) => Caution::of_module(module),
+            Content::Module(module, _) => Caution::of_module(module),
             Content::Graph(path, graph) => caution_of(path, graph),
         },
         |source| types::of_source(contents, path, graph, source) == Some(LinkType::Arming),

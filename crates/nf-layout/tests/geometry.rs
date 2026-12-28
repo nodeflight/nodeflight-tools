@@ -243,10 +243,11 @@ fn extreme_positions_and_sizes_have_a_shape() {
 
 #[test]
 fn the_examples_do_not_overlap() {
-    let world = World::new();
-    assert_eq!(world.graphs.len(), 8);
-    for (path, graph) in &world.graphs {
-        assert_eq!(overlaps(&world.shapes(graph)), [], "{path}");
+    for world in [World::new(), World::with_symbols()] {
+        assert_eq!(world.graphs.len(), 8);
+        for (path, graph) in &world.graphs {
+            assert_eq!(overlaps(&world.shapes(graph)), [], "{path}");
+        }
     }
 }
 

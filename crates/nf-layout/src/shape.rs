@@ -18,6 +18,7 @@
 
 use std::collections::BTreeSet;
 
+use nf_core::catalog::symbol::{self, Symbol};
 use nf_core::catalog::{ArgumentKind, Direction, Module};
 use nf_core::model::{
     Argument, ArgumentValue, Block, Graph, Inport, MovedOutput, Named, Orientation, Outport, Point,
@@ -59,7 +60,8 @@ pub struct Shape {
 /// Description of what a block instantiates.
 #[derive(Debug, Clone, Copy)]
 pub enum Interface<'a> {
-    Module(&'a Module),
+    /// Module, and the symbol that the block has with its present inputs, if any.
+    Module(&'a Module, Option<&'a Symbol>),
     Graph(&'a Graph),
     /// Neither the catalog nor the project has it. The ports are those that the
     /// graph shows, which holds the block: the inputs of the block in the order
@@ -69,20 +71,30 @@ pub enum Interface<'a> {
 }
 
 impl<'a> Interface<'a> {
+    /// Returns the symbol of the block; `None` for a rectangle with its name.
+    pub fn symbol(self) -> Option<&'a Symbol> {
+        match self {
+            Self::Module(_, symbol) => symbol,
+            Self::Graph(_) | Self::Unknown(_) => None,
+        }
+    }
+
+    /// Returns the side of an input without a wire while the block faces right.
+    pub fn open_side(self, input: &str) -> Side {
+        let port = self.symbol().and_then(|symbol| symbol.port(input));
+        port.and_then(symbol::Port::side).unwrap_or(Side::INPUT)
+    }
+
     /// Returns the inputs of `block` that have a port, in the order of the
     /// description, with their sides while the block faces right.
     pub(crate) fn inputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
         let port = |name: &'a str| match block.inputs.get(name).map(|input| &input.source) {
             Some(Source::Wire { side, .. }) => Some((name, *side)),
             Some(Source::Param(_)) => None,
-            None => Some((name, Side::INPUT)),
+            None => Some((name, self.open_side(name))),
         };
         match self {
-            Self::Module(module) => {
-                let arguments = module.arguments.iter();
-                let links = arguments.filter(|a| matches!(a.kind, ArgumentKind::Link { .. }));
-                links.filter_map(|a| port(&a.name)).collect()
-            }
+            Self::Module(module, _) => module.links().filter_map(|a| port(&a.name)).collect(),
             Self::Graph(graph) => {
                 let inports = graph.inports.iter();
                 inports.filter_map(|i| port(i.name())).collect()
@@ -99,7 +111,7 @@ impl<'a> Interface<'a> {
     pub(crate) fn outputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
         let port = |name: &'a str| (name, block.output_side(name));
         match self {
-            Self::Module(module) => module.outputs.iter().map(|o| port(&o.name)).collect(),
+            Self::Module(module, _) => module.outputs.iter().map(|o| port(&o.name)).collect(),
             Self::Graph(graph) => graph.outports.iter().map(|o| port(o.name())).collect(),
             Self::Unknown(graph) => {
                 let moved = block.moved_outputs.iter().map(MovedOutput::name);
@@ -118,10 +130,12 @@ impl<'a> Interface<'a> {
 
     /// Returns the size of a new block, which has every input and no wire.
     pub fn default_size(self) -> Size {
+        if let Some(symbol) = self.symbol() {
+            return symbol_size(symbol, Orientation::default());
+        }
         let (inputs, outputs): (Vec<&str>, Vec<&str>) = match self {
-            Self::Module(module) => {
-                let links = module.arguments.iter();
-                let links = links.filter(|a| matches!(a.kind, ArgumentKind::Link { .. }));
+            Self::Module(module, _) => {
+                let links = module.links();
                 let outputs = module.outputs.iter().map(|o| o.name.as_str());
                 (links.map(|a| a.name.as_str()).collect(), outputs.collect())
             }
@@ -144,7 +158,7 @@ impl<'a> Interface<'a> {
     /// of, and of an instance those at its schedule ports.
     pub(crate) fn schedules_of_outputs(self, block: &'a Block) -> BTreeSet<&'a str> {
         match self {
-            Self::Module(_) => {
+            Self::Module(..) => {
                 let run_by = self.schedules(block, Direction::In);
                 let drives = self.schedules(block, Direction::Out);
                 run_by.into_iter().chain(drives).take(1).collect()
@@ -166,7 +180,7 @@ impl<'a> Interface<'a> {
 
     /// Returns the schedules that `block` names in arguments with a direction.
     pub(crate) fn schedules(self, block: &'a Block, direction: Direction) -> Vec<&'a str> {
-        let Self::Module(module) = self else {
+        let Self::Module(module, _) = self else {
             return Vec::new();
         };
         let arguments = module.arguments.iter().filter(|argument| {
@@ -257,18 +271,22 @@ impl Rectangle {
 }
 
 impl Shape {
-    /// Returns the shape of a block. Its stored size and orientation count
-    /// before the defaults.
+    /// Returns the shape of a block. A symbol has its own size; for a block without
+    /// one, the stored size and orientation count before the defaults.
     pub fn of_block(block: &Block, interface: Interface<'_>) -> Self {
         let inputs = interface.inputs(block);
         let outputs = interface.outputs(block);
-        let size = block.size.unwrap_or_else(|| {
-            let (width, height) = default_size(&inputs, &outputs);
-            match block.orientation {
-                Orientation::Right | Orientation::Left => size(width, height),
-                Orientation::Up | Orientation::Down => size(height, width),
+        let size = match (interface.symbol(), &block.size) {
+            (Some(symbol), _) => symbol_size(symbol, block.orientation),
+            (None, Some(stored)) => *stored,
+            (None, None) => {
+                let (width, height) = default_size(&inputs, &outputs);
+                match block.orientation {
+                    Orientation::Right | Orientation::Left => size(width, height),
+                    Orientation::Up | Orientation::Down => size(height, width),
+                }
             }
-        });
+        };
         let rectangle = Rectangle {
             position: block.position,
             size,
@@ -346,6 +364,13 @@ fn port_node(position: Point) -> Rectangle {
         position,
         size: size(PORT_NODE.0, PORT_NODE.1),
     }
+}
+
+/// Returns the size of a block with a symbol.
+fn symbol_size(symbol: &Symbol, orientation: Orientation) -> Size {
+    let symbol::Size { width, height } = symbol.size().turned(orientation);
+    // Multiples of 20 up to 200.
+    size(width as i32, height as i32)
 }
 
 /// Builds a size from sides that are at least 1.

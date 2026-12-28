@@ -713,7 +713,8 @@ graph.
 | Item | Drawing |
 | - | - |
 | Block of a module | Rectangle with thin outline: name, module, and one line `<input> = <param>` per input that reads a param |
-| Block of a graph | The same with thick outline; also `<param> = <param>` per binding |
+| Block of a module with a [symbol](formats/nfsym.md#in-a-diagram) | The symbol, with the name of the block below it. The title has the module |
+| Block of a graph | The rectangle with thick outline; also `<param> = <param>` per binding |
 | Unknown module or graph | Dashed outline, with the ports that the graph shows: inputs of the block, outputs that it places on a side, outputs that a wire reads |
 | Inport, outport | Rounded shape with its name |
 | Note | Grey text; automatic wires go around it |
@@ -726,6 +727,8 @@ graph.
   In a block that is too low for this, the name and the module are in one row.
 - Lines that do not fit into a block are beside it, on the first side without
   ports of bottom, top, right and left.
+- The name of a block with a symbol is to the right of the wire when a port is at the
+  bottom. Below it are the lines `<input> = <param>` that the symbol does not show.
 - Names of ports at the top or bottom are upright where they would overlap.
   Port names of a block that still overlap are smaller, down to half the size.
 - A stripe along the inside of a block shows its
@@ -734,6 +737,9 @@ graph.
   per schedule at its schedule ports, in the order of the file.
 - The stripe is at the first side without ports of top, bottom, left and right.
   With ports on every side, it is in the largest space between the port names.
+- A symbol with a circle or a polygon as outline has a dot in place of the stripe, at
+  the upper right of the outline. It is at the upper left, lower right or lower left
+  when a wire or a text is there.
 - Blocks without schedule or of an unknown module have no stripe, nor have blocks
   that are too small for one.
 - The schedules of a graph take eight colours in the order of the file: blue,
@@ -741,6 +747,8 @@ graph.
   them apart without colours: solid, dashed, dotted, dash-dotted, and again from
   the fifth. The ninth schedule is blue again, but dashed. The 33rd has the look
   of the first.
+- The dot has a form per pattern: a disc for solid, a ring for dashed, a ring with a
+  point for dotted, and a half-filled ring for dash-dotted.
 - A triangle with an exclamation mark at a corner of a block is the sign of a module of the
   [class](formats/descriptions.md#class-and-warning) `dangerous`, or of an instance that
   contains one at any depth. The title of the block begins with the warning, also for a
@@ -764,7 +772,7 @@ title of a mark, which browsers show under the pointer, has the details.
 - Below the top graph, a wire has the marks of all instances of the graph. The
   title begins with the name of the instance.
 - The legend below the diagram lists the schedules of the blocks with their
-  stripes, for the top graph also with their rates, and the marks in use, those of
+  stripes and dots, for the top graph also with their rates, and the marks in use, those of
   dangerous blocks and wires of the type `arming` included.
 - Without a resolution of every block of the project, or for a graph without
   instances, no wire has a mark.

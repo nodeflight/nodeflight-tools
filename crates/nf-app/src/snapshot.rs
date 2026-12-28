@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
+use nf_core::catalog::symbol::ParamLinks;
 use nf_core::catalog::{ArgumentKind, Direction};
 use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
@@ -70,8 +71,11 @@ impl Contents for Snapshot {
     fn content(&self, path: &str, block: &Block) -> Option<Content<'_>> {
         Some(match &block.kind {
             BlockKind::Module(module) => {
-                let modules = &self.project.catalog().modules;
-                Content::Module(modules.get(&module.value)?)
+                let catalog = self.project.catalog();
+                Content::Module(
+                    catalog.modules.get(&module.value)?,
+                    catalog.symbol_of(block),
+                )
             }
             BlockKind::Graph { reference, .. } => {
                 let (holder, _) = self.graph(path)?;
@@ -389,13 +393,16 @@ impl Snapshot {
         let (holder, graph) = self.graph(path)?;
         let (interface, base, runs_on): (_, _, Vec<&str>) = match &kind {
             NewBlockKind::Module(name) => {
-                let module = self.project.catalog().modules.get(name)?;
+                let catalog = self.project.catalog();
+                let module = catalog.modules.get(name)?;
+                // The new block reads no param.
+                let symbol = catalog.symbol(name, ParamLinks::of_count(0));
                 let arguments = module.arguments.iter().filter(|argument| {
                     let direction = Direction::In;
                     matches!(argument.kind, ArgumentKind::Schedule { direction: own, optional: false } if own == direction)
                 });
                 let names = arguments.map(|argument| argument.name.as_str());
-                (Interface::Module(module), name, names.collect())
+                (Interface::Module(module, symbol), name, names.collect())
             }
             NewBlockKind::Graph { reference, .. } => {
                 let (_, content) = target(&self.project, holder.owner, reference)?;

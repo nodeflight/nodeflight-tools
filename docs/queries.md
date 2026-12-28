@@ -104,7 +104,7 @@ Without a readable project file, the answer has only `file` and `revision`.
    "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
    "mul_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
    "sub_f": {"arg": ["schedule"], "input": ["pos", "neg"], "output": ["out"]}}},
- "default_size": {"err": [120, 40], "int": [120, 40], "rate": [120, 40]},
+ "default_size": {"err": [40, 40], "int": [60, 40], "rate": [80, 40]},
  "computed": [
    {"name": "lp", "schedule": {"loop": "fast"}, "param": {"gain": "lp/gain"},
     "rate": {"fast": 1000},
@@ -121,7 +121,9 @@ Without a readable project file, the answer has only `file` and `revision`.
   An empty list is left out. A module or graph that is not known is left out.
 - `default_size` has the sizes of the blocks without `size`, `[width, height]`.
   They follow from the ports of the block; for an unknown module or graph, from
-  the ports that the graph shows.
+  the ports that the graph shows. A block with a
+  [symbol](formats/nfsym.md#in-a-diagram) has the size of the symbol here, also when
+  the file has a `size`.
 
 `computed` has one item per instance of the graph; the top graph is one of
 itself. `[]` means that no block uses the graph. A graph that is used often has a
@@ -151,7 +153,7 @@ Without `place`, a block of the project cannot be resolved: `delay` and
            {"name": "in", "kind": "link", "type": "float", "quantity": "x", "doc": "Value to integrate."}],
    "output": [{"name": "out", "type": "float", "quantity": "x*time", "doc": "Sum of in * period over all runs."}]},
  "reader": {"out": ["filt.in", "lp_err.neg"]},
- "default_size": [120, 40],
+ "default_size": [60, 40],
  "computed": [{"rate": {"fast": 1000, "slow": 100}, "place": {"fast": {"lp": 6}}, "quantity": {"lp.in": "1/time"}}]}
 ```
 

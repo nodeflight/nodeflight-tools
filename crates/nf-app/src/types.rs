@@ -84,7 +84,7 @@ fn of_output(
 ) -> Option<LinkType> {
     let depth = depth.checked_sub(1)?;
     match contents.content(path, graph.blocks.get(block)?)? {
-        Content::Module(module) => {
+        Content::Module(module, _) => {
             let output = module.outputs.iter().find(|own| own.name == output)?;
             Some(output.signal.link_type())
         }
@@ -104,7 +104,7 @@ fn of_input(
 ) -> Option<LinkType> {
     let depth = depth.checked_sub(1)?;
     match contents.content(path, block)? {
-        Content::Module(module) => {
+        Content::Module(module, _) => {
             let argument = module.arguments.iter().find(|own| own.name == input)?;
             match &argument.kind {
                 ArgumentKind::Link { signal, .. } => Some(signal.link_type()),

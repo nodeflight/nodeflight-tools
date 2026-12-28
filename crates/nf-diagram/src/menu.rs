@@ -116,7 +116,8 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
             entries.insert(0, entry("Open graph", None, Choice::Open(name.to_string())));
         }
         let block = picture.graph().and_then(|graph| graph.blocks.get(name));
-        if block.is_some_and(|block| block.size.is_some()) {
+        let is_sized = block.is_some_and(|block| block.size.is_some());
+        if is_sized && picture.symbol(name).is_none() {
             let choice = Choice::DefaultSize(name.to_string());
             entries.push(entry("Default size", None, choice));
         }

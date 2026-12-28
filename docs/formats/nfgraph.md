@@ -168,6 +168,8 @@ wires, and types of ports.
   | `top` | top | top | left | left |
   | `bottom` | bottom | bottom | right | right |
 
+- An input without a wire has no `side` in the file. Its port is on the left, or on
+  the side that the [symbol](nfsym.md#in-a-diagram) of the module gives.
 - Port i of k on a side of length l is at i*l/(k+1), rounded down, from the
   top or left: first the inputs, then the outputs, both in the order of the
   description.
@@ -176,6 +178,8 @@ wires, and types of ports.
   number of ports of the top and the bottom side. The default height is
   20*(n+1), at least 40, with n of the left and the right side. For `up` and
   `down`, width and height are swapped. Inports and outports are 30 by 20.
+- A block of a module with a [symbol](nfsym.md#in-a-diagram) has the size of the
+  symbol. A `size` in the file has no meaning then.
 - `<name>` of `output` is an output of the module, or an outport of the
   instantiated graph. The canonical form leaves out an `output` node on the
   default side, unless a comment belongs to it. Such a node has no meaning,

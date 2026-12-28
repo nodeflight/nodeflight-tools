@@ -16,19 +16,20 @@
 
 //! Painting of the items of a graph, as the SVG drawings of `nf-layout` do.
 
+use egui_flowgraph::egui::epaint::{CircleShape, CubicBezierShape, RectShape};
 use egui_flowgraph::egui::{
-    self, Align, Align2, Color32, CornerRadius, Label, Layout, Painter, RichText, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
+    self, Align, Align2, Color32, CornerRadius, Label, Layout, Painter, Pos2, RichText, Sense,
+    Shape, Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
 };
 use egui_flowgraph::geom::WireOf;
-use egui_flowgraph::geom::{Point, Rect, TextAlign, Vec2};
+use egui_flowgraph::geom::{Anchor, Point, Rect, TextAlign, Vec2};
 use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter, WireStyle};
 use nf_layout::{
-    ArmingWire, Background, DANGER, DANGER_INK, DangerSign, LegendEntry, MarkKind, Outline,
-    ScheduleStyle, Text, place_marks,
+    Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure,
+    LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks,
 };
 
-use crate::picture::{Block, Picture};
+use crate::picture::{Block, Picture, Schedules};
 
 /// Lengths of the dashes and gaps of the outline of an unknown block.
 const DASH: [f32; 2] = [4.0, 3.0];
@@ -85,15 +86,17 @@ impl Appearance<Picture> for Look<'_> {
         let moved = painter.block.rect.min() - block.rect.min();
         outline(painter, block);
         let background = background(painter.visuals);
-        for part in &block.stripe {
-            let rect = Rect::from_min_size(part.rect.min() + moved, part.rect.size());
-            stripe(
-                painter.painter,
-                &painter.transform,
-                part.style,
-                rect,
-                background,
-            );
+        let (canvas, transform) = (painter.painter, &painter.transform);
+        match &block.schedules {
+            Schedules::Stripe(parts) => {
+                for part in parts {
+                    let rect = part.rect.translated(moved);
+                    stripe(canvas, transform, part.style, rect, background);
+                }
+            }
+            Schedules::Dot { style, center, .. } => {
+                dot(canvas, transform, *style, *center + moved, background);
+            }
         }
         for text in block.inside.iter().chain(&block.beside) {
             let position = text.position + moved;
@@ -118,6 +121,7 @@ impl Appearance<Picture> for Look<'_> {
     }
 
     fn decorate_wire(&self, wire: &WirePainter<'_, Picture>) {
+        self.continue_wire(wire);
         let marks = self.picture.marks(&wire.wire.id);
         if marks.is_empty() {
             return;
@@ -139,6 +143,32 @@ impl Appearance<Picture> for Look<'_> {
                 mark.center,
                 wire.visuals,
             );
+        }
+    }
+}
+
+impl Look<'_> {
+    /// Paints the lines between the ports of a wire and the outlines of symbols in the
+    /// style of a wire that looks different from the outlines. Another wire of the same
+    /// output does not cover them.
+    fn continue_wire(&self, wire: &WirePainter<'_, Picture>) {
+        let is_plain =
+            !wire.state.selected && !wire.state.hovered && !self.picture.is_arming(&wire.wire.id);
+        if is_plain {
+            return;
+        }
+        let ends = [
+            (&wire.wire.source, wire.path.source()),
+            (&wire.wire.target, wire.path.target()),
+        ];
+        for (end, at) in ends {
+            let block = self.picture.block(&end.block);
+            if let Some(line) = block.and_then(|block| block.stub(&end.port, at)) {
+                let width = wire.style.width * wire.transform.scale();
+                let line = line.map(|point| wire.transform.to_screen(point));
+                let stroke = Stroke::new(width, wire.style.color);
+                wire.painter.line_segment(line, stroke);
+            }
         }
     }
 }
@@ -203,7 +233,7 @@ fn outline(painter: &BlockPainter<'_, Picture>, block: &Block) {
     let mut stroke = painter.stroke();
     stroke.width *= block.outline.width() / Outline::Module.width();
     let (canvas, fill) = (painter.painter, painter.fill());
-    match block.outline {
+    match &block.outline {
         // A note shows only by a frame that it is selected or under the pointer.
         Outline::Note => {
             if painter.state.selected || painter.state.hovered {
@@ -218,6 +248,7 @@ fn outline(painter: &BlockPainter<'_, Picture>, block: &Block) {
         Outline::Module | Outline::Graph => {
             canvas.rect(rect, radius, fill, stroke, StrokeKind::Middle);
         }
+        Outline::Symbol(own) => figure(painter, own, block),
         Outline::Unknown => {
             canvas.rect_filled(rect, radius, fill);
             let corners = [
@@ -232,6 +263,104 @@ fn outline(painter: &BlockPainter<'_, Picture>, block: &Block) {
             canvas.extend(Shape::dashed_line(&corners, stroke, dash, gap));
         }
     }
+}
+
+/// Paints a symbol: the lines from the ports to its border, the border, which shows
+/// selection and hover, and the drawing in it.
+fn figure(painter: &BlockPainter<'_, Picture>, figure: &Figure, block: &Block) {
+    let (canvas, transform) = (painter.painter, &painter.transform);
+    let moved = painter.block.rect.min() - block.rect.min();
+    let place = |point: &Point| transform.to_screen(*point + moved);
+    let ink = Stroke::new(
+        WireStyle::new(painter.visuals).width * transform.scale(),
+        painter.text_color(),
+    );
+    for port in &block.ports {
+        let at = painter.block.orientation.canvas_side(port.side);
+        let port = Anchor {
+            position: block.rect.point_on_side(at, port.offset),
+            side: at,
+        };
+        if let Some(line) = figure.stub(port) {
+            canvas.line_segment(line.map(|point| place(&point)), ink);
+        }
+    }
+    canvas.add(area(
+        &figure.border,
+        place,
+        transform.scale(),
+        painter.fill(),
+        painter.stroke(),
+    ));
+    canvas.extend(figure.drawing.iter().map(|shape| match shape {
+        Drawn::Area(own) => area(own, place, transform.scale(), Color32::TRANSPARENT, ink),
+        Drawn::Line(points) => Shape::line(points.iter().map(place).collect(), ink),
+        Drawn::Curve(points) => {
+            let points = points.each_ref().map(place);
+            CubicBezierShape::from_points_stroke(points, false, Color32::TRANSPARENT, ink).into()
+        }
+    }));
+}
+
+fn area(
+    area: &Area,
+    place: impl Fn(&Point) -> Pos2,
+    scale: f32,
+    fill: Color32,
+    stroke: Stroke,
+) -> Shape {
+    match area {
+        Area::Circle { center, radius } => CircleShape {
+            center: place(center),
+            radius: radius * scale,
+            fill,
+            stroke,
+        }
+        .into(),
+        Area::Rectangle { rect, radius } => {
+            let rect = egui::Rect::from_min_max(place(&rect.min()), place(&rect.max()));
+            RectShape::new(rect, radius * scale, fill, stroke, StrokeKind::Middle).into()
+        }
+        Area::Polygon(corners) if fill == Color32::TRANSPARENT => {
+            Shape::closed_line(corners.iter().map(place).collect(), stroke)
+        }
+        // A border, which is convex.
+        Area::Polygon(corners) => {
+            Shape::convex_polygon(corners.iter().map(place).collect(), fill, stroke)
+        }
+    }
+}
+
+/// Paints the dot of a schedule around a point of the canvas.
+fn dot(
+    painter: &Painter,
+    transform: &Transform,
+    style: ScheduleStyle,
+    center: Point,
+    background: Background,
+) {
+    let [red, green, blue] = style.colour(background);
+    let colour = Color32::from_rgb(red, green, blue);
+    let scale = transform.scale();
+    painter.extend(style.dot(center).into_iter().map(|part| match part {
+        DotPart::Disc { center, radius } => {
+            Shape::circle_filled(transform.to_screen(center), radius * scale, colour)
+        }
+        DotPart::Ring {
+            center,
+            radius,
+            width,
+        } => {
+            let stroke = Stroke::new(width * scale, colour);
+            Shape::circle_stroke(transform.to_screen(center), radius * scale, stroke)
+        }
+        DotPart::Half(corners) => {
+            let corners = corners
+                .into_iter()
+                .map(|corner| transform.to_screen(corner));
+            Shape::convex_polygon(corners.collect(), colour, Stroke::NONE)
+        }
+    }));
 }
 
 /// Paints the marks of one schedule in an area of the canvas.
@@ -328,11 +457,15 @@ fn sample(ui: &Ui, rect: egui::Rect, entry: &LegendEntry) {
     let center = Point::default();
     let transform = egui_flowgraph::View::new(center, 1.0).transform(rect);
     match entry {
-        LegendEntry::Schedule(style, _) => {
-            let size = Vec2::new(STRIPE.x, STRIPE.y);
-            let area = Rect::from_min_size(center + size * -0.5, size);
+        LegendEntry::Schedule { style, look, .. } => {
+            let (area, dot_center) = look.sample(center, Vec2::new(STRIPE.x, STRIPE.y));
             let background = background(ui.visuals());
-            stripe(ui.painter(), &transform, *style, area, background);
+            if let Some(area) = area {
+                stripe(ui.painter(), &transform, *style, area, background);
+            }
+            if let Some(center) = dot_center {
+                dot(ui.painter(), &transform, *style, center, background);
+            }
         }
         LegendEntry::Mark(kind) => {
             symbol(ui.painter(), &transform, *kind, center, ui.visuals());

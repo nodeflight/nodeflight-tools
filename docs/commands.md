@@ -136,7 +136,7 @@ next one.
 
 | `op` | Effect |
 | - | - |
-| `connect` | Wires an input. A present wire or param is replaced. The side stays unless `side` is given; the bends are those of `via` |
+| `connect` | Wires an input. A present wire or param is replaced. The side stays unless `side` is given, and is `left` for an input without a wire, whatever the symbol of the module says; the bends are those of `via` |
 | `bind_input` | Lets an input read a param of the graph, in place of a wire |
 | `disconnect` | Removes the wire or the param of an input |
 | `set_via` | Sets the bends of a wire, from the source on; `[]` for an automatic route |
