@@ -111,6 +111,18 @@ pub fn arithmetic_of_bench(catalog: &Path) {
     }
 }
 
+/// Replaces a catalog directory with the catalog of `bench`, whose modules have
+/// their symbols.
+pub fn catalog_of_bench(catalog: &Path) {
+    fs::remove_dir_all(catalog).expect("directory is removed");
+    for (path, bytes) in tree(&fixtures().join("examples/bench/catalog")) {
+        let path = catalog.join(path);
+        let directory = path.parent().expect("file has a directory");
+        fs::create_dir_all(directory).expect("directory is writable");
+        fs::write(path, bytes).expect("file is written");
+    }
+}
+
 /// Files of a directory by their path below it.
 pub type Tree = BTreeMap<String, Vec<u8>>;
 
