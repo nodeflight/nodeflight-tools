@@ -28,6 +28,7 @@ use nf_diagram::Picture;
 
 use super::dropdown::{self, Lines};
 use super::entry::{Outcome, Target};
+use super::shown::{self, Mark};
 use super::{End, Field, Focus, Held, Inspector, Key, Sight, Subject};
 use crate::bars::keyed;
 use crate::tabs::TabId;
@@ -61,6 +62,8 @@ pub(super) struct Hints<'a> {
     pub(super) details: String,
     /// The compiler needs a value, and there is none.
     pub(super) is_missing: bool,
+    /// Box beside the caption, for a value that a block can show.
+    pub(super) mark: Option<Mark>,
 }
 
 /// Line of a list.
@@ -105,7 +108,7 @@ impl Form<'_> {
         hints: Hints<'_>,
     ) {
         let key = self.key(name);
-        row(ui, &hints, |ui| {
+        let mark = row(ui, &hints, self.is_editable, |ui| {
             let present = target.present(self.picture);
             if self.is_editable {
                 self.field(ui, &key, target, present, shape)
@@ -113,6 +116,7 @@ impl Form<'_> {
                 fixed(ui, name, &present)
             }
         });
+        self.marked(ui, &hints, mark);
         self.reason(ui, &key);
     }
 
@@ -265,7 +269,7 @@ impl Form<'_> {
     ) {
         let key = self.key(name);
         let filter = ui.scope_id().with((&key, "filter"));
-        row(ui, &hints, |ui| {
+        let mark = row(ui, &hints, self.is_editable, |ui| {
             if !self.is_editable {
                 return fixed(ui, name, present);
             }
@@ -306,6 +310,7 @@ impl Form<'_> {
             }
             shown.response
         });
+        self.marked(ui, &hints, mark);
         self.reason(ui, &key);
     }
 
@@ -325,6 +330,31 @@ impl Form<'_> {
         let response = keyed(ui, &key, |ui| ui.add_enabled(is_enabled, button));
         let response = response.on_hover_text(name);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, is_enabled, name));
+        self.press(key, &response, edit);
+    }
+
+    /// Shows a box with the name of its value in a line of its own.
+    pub(super) fn mark_line(&mut self, ui: &mut Ui, mark: &Mark) {
+        let response = mark.show(ui, None, self.is_editable);
+        self.press_mark(ui, mark, &response);
+    }
+
+    /// Takes a click on the box of a row.
+    fn marked(&mut self, ui: &mut Ui, hints: &Hints<'_>, response: Option<Response>) {
+        if let (Some(mark), Some(response)) = (&hints.mark, response) {
+            self.press_mark(ui, mark, &response);
+        }
+    }
+
+    fn press_mark(&mut self, ui: &mut Ui, mark: &Mark, response: &Response) {
+        let label = mark.label();
+        let key = self.key(&label);
+        self.press(key, response, |picture| mark.toggled(picture));
+        self.refusal(ui, &label);
+    }
+
+    /// Makes the edit of a button when it is clicked.
+    fn press(&mut self, key: Key, response: &Response, edit: impl FnOnce(&Picture) -> Outcome) {
         if response.clicked() {
             // A key has no press before the click.
             let picture = self.hold(&key);
@@ -442,19 +472,33 @@ fn line<T>(ui: &mut Ui, entry: &Entry<T>, is_present: bool) -> Response {
 }
 
 /// Shows a caption with a control, and the details under them.
-fn row(ui: &mut Ui, hints: &Hints<'_>, control: impl FnOnce(&mut Ui) -> Response) {
+/// Returns the box of the caption, if there is one.
+fn row(
+    ui: &mut Ui,
+    hints: &Hints<'_>,
+    is_editable: bool,
+    control: impl FnOnce(&mut Ui) -> Response,
+) -> Option<Response> {
+    let mut mark = None;
     ui.horizontal_top(|ui| {
         if !hints.caption.is_empty() {
             let caption = RichText::new(hints.caption).color(ui.visuals().weak_text_color());
-            let caption = unnamed(ui, caption, Some(CAPTION));
+            // The box takes its space from the caption, so that all fields have one place.
+            let taken = hints.mark.as_ref().map_or(0.0, |_| shown::BOX);
+            let caption = unnamed(ui, caption, Some(CAPTION), CAPTION - taken);
+            let area = caption.rect;
             // A long name is cut.
             let text = format!("{}\n{}", hints.caption, hints.doc);
             caption.on_hover_text(text.trim_end());
+            if let Some(own) = &hints.mark {
+                let rect = area.with_min_x(area.max.x - shown::BOX + shown::BOX_GAP);
+                mark = Some(own.show(ui, Some(rect), is_editable));
+            }
         }
         let layout = Layout::right_to_left(Align::Min);
         ui.with_layout(layout, |ui| {
             if !hints.unit.is_empty() {
-                unnamed(ui, RichText::new(hints.unit), None);
+                unnamed(ui, RichText::new(hints.unit), None, f32::INFINITY);
             }
             let response = control(ui);
             if hints.is_missing {
@@ -474,6 +518,7 @@ fn row(ui: &mut Ui, hints: &Hints<'_>, control: impl FnOnce(&mut Ui) -> Response
     } else if !hints.details.is_empty() {
         note(ui, RichText::new(&hints.details).weak());
     }
+    mark
 }
 
 fn note(ui: &mut Ui, text: RichText) {
@@ -482,8 +527,9 @@ fn note(ui: &mut Ui, text: RichText) {
 
 /// Paints a text beside a widget. A label would repeat the accessible name of the
 /// widget, and could be taken for an item of the graph with the same name.
-fn unnamed(ui: &mut Ui, text: RichText, width: Option<f32>) -> Response {
-    let limit = width.unwrap_or(f32::INFINITY);
+/// `width` is the one of the area, that of the text by default, and `limit` the one from
+/// which on the text is cut.
+fn unnamed(ui: &mut Ui, text: RichText, width: Option<f32>, limit: f32) -> Response {
     let text = WidgetText::from(text);
     let galley = text.into_galley(ui, Some(TextWrapMode::Truncate), limit, TextStyle::Body);
     let size = vec2(
@@ -525,7 +571,7 @@ pub(super) fn fact(ui: &mut Ui, caption: &str, name: &str, value: &str) {
         caption,
         ..Hints::default()
     };
-    row(ui, &hints, |ui| fixed(ui, name, value));
+    row(ui, &hints, false, |ui| fixed(ui, name, value));
 }
 
 /// Shows the title of a part of the panel.

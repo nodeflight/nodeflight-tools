@@ -82,6 +82,7 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
             None => format!("{param}, default"),
         },
         is_missing: false,
+        mark: None,
     };
     let target = Target::Value(param.clone());
     match kind {

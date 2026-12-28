@@ -29,6 +29,7 @@ mod entry;
 mod form;
 mod graph;
 mod peripheral;
+mod shown;
 mod stage;
 mod values;
 mod wire;
@@ -280,6 +281,7 @@ impl Inspector {
                     Subject::Several => {
                         wire::several(ui, picture, &items, &wires);
                         stage::show(&mut form, ui, &items);
+                        shown::several(&mut form, ui, &items);
                     }
                 }
             });

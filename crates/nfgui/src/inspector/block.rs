@@ -29,8 +29,9 @@ use nf_layout::Caution;
 
 use super::entry::{self, Outcome, Target};
 use super::form::{Form, Hints, Shape, description, fact, section};
+use super::shown::Mark;
 use super::values::{self, below};
-use super::{describe, peripheral, stage, wire};
+use super::{describe, peripheral, shown, stage, wire};
 
 /// Text of a list without a value.
 pub(super) const NONE: &str = "none";
@@ -105,6 +106,7 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, name: &str) {
     if let Interface::Graph(graph) = &interface {
         params(form, ui, block, graph);
     }
+    shown::unknown(form, ui, block);
     computed(form, ui, block);
 }
 
@@ -193,6 +195,11 @@ fn argument(
         doc,
         details: describe::argument(kind),
         is_missing: present.is_none() && describe::is_required(kind),
+        // A port of a graph can have the name of a param.
+        mark: match kind {
+            ArgumentKind::Schedule { .. } => None,
+            _ => Mark::of(form.picture, block, name),
+        },
     };
     let label = format!("Argument {name}");
     if matches!(kind, ArgumentKind::Peripheral { .. }) && form.is_top_graph() {
@@ -258,6 +265,8 @@ struct Port<'a> {
     doc: &'a str,
     details: String,
     is_required: bool,
+    /// The name stands for the input in `show`, not for a param of the graph.
+    can_show: bool,
 }
 
 fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface<'_>) {
@@ -270,6 +279,7 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
                     doc: &argument.doc,
                     details: describe::argument(kind),
                     is_required: !optional,
+                    can_show: true,
                 }),
                 _ => None,
             });
@@ -284,6 +294,7 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
                     .as_ref()
                     .map_or_else(String::new, |q| q.value.to_string()),
                 is_required: true,
+                can_show: graph.params.get(port.name()).is_none(),
             });
             ports.collect()
         }
@@ -297,6 +308,7 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
             doc: "",
             details: "Not known".to_owned(),
             is_required: false,
+            can_show: false,
         })
         .collect();
     if ports.is_empty() && unknown.is_empty() {
@@ -328,6 +340,10 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
         doc: port.doc,
         details: port.details.clone(),
         is_missing: source.is_none() && port.is_required,
+        mark: match port.can_show {
+            true => Mark::of(form.picture, block, port.name),
+            false => None,
+        },
     };
     let is_wire = matches!(source, Some(Source::Wire { .. }));
     form.choice(
@@ -466,6 +482,7 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
             None => "Not known".to_owned(),
         },
         is_missing: false,
+        mark: param.and_then(|_| Mark::of(form.picture, block, name)),
     };
     form.choice(
         ui,

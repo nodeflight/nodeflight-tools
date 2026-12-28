@@ -100,6 +100,7 @@ one, the panel shows the list.
 | Align, distribute | `Arrange` in the context menu, or in the menu of the window |
 | Add a graph to the project | `New graph` in the menu of the window or in the panel Project |
 | Add, move, rename, remove a stage | Buttons in the panel Stages |
+| Show a value in its block | Box at the argument, the input or the param in the panel Inspector |
 | Move blocks to another stage | `Stage` in the panel Inspector |
 | Give a hardware block other pins | Fields below its argument in the panel Inspector |
 | Find the block of a pin | Click on the pin in the panel Pins |
@@ -359,7 +360,7 @@ frequency, and two pins with the same number on different ports share an externa
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Port, note | Its fields |
 | Wire | Source, target and quantity, the delay of a feedback, and the change of the rate |
-| Several items | Their number, the arguments that have the same value in all blocks, and the stage of the blocks |
+| Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
 The row of a schedule, a param or a port has its name first. A summary of the type or the
 source takes the rest of the row, and is cut where it is too long. The whole text is then
@@ -390,6 +391,31 @@ value` adds the param for such a value.
 
 A change of the type of a param keeps its numbers where the new type has them. The type
 bool has no quantity and no range.
+
+### Shown values
+
+The box between a name and its field shows the value in the block, as
+[`show`](formats/nfgraph.md#shown-values) in the file. A new block shows none.
+
+| Row | Box |
+| - | - |
+| Argument, param of an instance | Yes |
+| Schedule | No, the block has a stripe or a dot for it |
+| Input | While it reads a param. An input with the name of a param of the graph has none |
+
+A default has a weaker color in the block than a value of the file. A value without space
+in the block stands beside it.
+
+Several selected blocks have one list with the values that any of them can show. A line in
+a box tells that the blocks differ. A click sets all blocks that have the value in one
+step, and shows it when they differ.
+
+A block can have a name in `show` that its module or graph does not have. The section
+`Shown values` lists it with a button that removes it.
+
+The value of a param is the one that the panel has for it. In a graph that was entered
+from the top graph, it is the one of this instance. In another graph, it is the one that
+all instances have, `several values` when they differ, and the default without an instance.
 
 ### Changes of a field
 

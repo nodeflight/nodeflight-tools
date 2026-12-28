@@ -20,7 +20,7 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use eframe::egui::accesskit::Role;
+use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use egui_phosphor::regular as icon;
@@ -1385,4 +1385,203 @@ block inner graph=part { at 200 400; arg run=fast; input permit from="gate.out";
     editor.select("gate");
     editor.push("Input arm");
     assert!(editor.has("param go"));
+}
+
+/// Returns the state of the box with a name; `None` without it.
+fn ticked(editor: &Editor, value: &str) -> Option<Toggled> {
+    use egui_kittest::kittest::NodeT;
+    let name = format!("Show {value} in block");
+    let node = editor.harness.query_by_label(&name)?;
+    node.accesskit_node().toggled()
+}
+
+fn tick<'a>(item: &'a str, value: &'a str) -> impl FnOnce(&mut Editor) + 'a {
+    move |editor| {
+        editor.select(item);
+        editor.push(&format!("Show {value} in block"));
+    }
+}
+
+#[test]
+fn a_box_shows_a_value_in_the_block() {
+    check(tick("const", "real"), &["+show real"]);
+    check(tick("scaled", "k"), &["+show k"]);
+    check(tick("port", "port"), &["+show port"]);
+    check(tick("part", "other"), &["+show other"]);
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    assert_eq!(ticked(&editor, "count"), Some(Toggled::False));
+    // The order of the description, not the one of the clicks.
+    for value in ["free", "count"] {
+        editor.push(&format!("Show {value} in block"));
+        assert_eq!(ticked(&editor, value), Some(Toggled::True));
+    }
+    editor.painted("count = 3");
+    editor.painted("free = none");
+    editor.save();
+    assert!(place.read(TOP).contains("show count free"));
+    editor.push("Show free in block");
+    editor.push("Show count in block");
+    editor.save();
+    assert!(!place.read(TOP).contains("show count"));
+}
+
+/// A schedule has a mark of its own, and an input a value while it reads a param.
+#[test]
+fn values_that_a_block_cannot_show_have_no_box() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("scaled");
+    assert_eq!(ticked(&editor, "k"), Some(Toggled::False));
+    assert_eq!(ticked(&editor, "in"), None);
+    assert_eq!(ticked(&editor, "s"), None);
+    editor.pick("Input k", "none");
+    assert_eq!(ticked(&editor, "k"), None);
+    editor.select("const");
+    assert_eq!(ticked(&editor, "on"), None);
+    editor.select("part");
+    assert_eq!(ticked(&editor, "loop"), None);
+    assert_eq!(ticked(&editor, "in"), None);
+}
+
+/// The fields of a panel have one left edge, with a box and without.
+#[test]
+fn a_box_does_not_shift_a_field() {
+    let place = place();
+    let mut editor = open(&place);
+    let left = |editor: &mut Editor, field: &str| {
+        editor.reveal(field);
+        editor.harness.get_by_label(field).rect().min.x
+    };
+    editor.select("scaled");
+    let (with, without) = (left(&mut editor, "Input k"), left(&mut editor, "Input in"));
+    assert_eq!(with, without);
+    assert_eq!(left(&mut editor, "Argument s"), without);
+    editor.push("Show k in block");
+    assert_eq!(left(&mut editor, "Input k"), without);
+}
+
+#[test]
+fn a_box_works_with_the_keyboard() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("const");
+    editor.reveal("Show real in block");
+    editor.harness.get_by_label("Show real in block").focus();
+    editor.settle();
+    editor.key(Modifiers::NONE, Key::Space);
+    editor.settle();
+    assert_eq!(ticked(&editor, "real"), Some(Toggled::True));
+    editor.key(Modifiers::NONE, Key::Space);
+    editor.settle();
+    assert_eq!(ticked(&editor, "real"), Some(Toggled::False));
+    // The next stop is the field of the argument.
+    editor.key(Modifiers::NONE, Key::Tab);
+    editor.settle();
+    assert!(editor.harness.get_by_label("Argument real").is_focused());
+}
+
+#[test]
+fn a_box_sets_all_selected_blocks_in_one_step() {
+    let place = place();
+    let mut editor = open(&place);
+    editor.apply(
+        r#"[{"op": "add_block", "in": "top.nfgraph", "name": "twin", "module": "every", "at": [0, 300], "arg": {"count": 4}},
+            {"op": "set_shown", "in": "top.nfgraph", "block": "twin", "name": "count", "shown": true}]"#,
+    );
+    editor.settle();
+    editor.save();
+    let before = place.read(TOP);
+    editor.select_all(&["const", "twin", "scaled"]);
+    assert!(editor.has("3 blocks"));
+    assert_eq!(ticked(&editor, "count"), Some(Toggled::Mixed));
+    assert_eq!(ticked(&editor, "real"), Some(Toggled::False));
+    // Only one of the blocks has it.
+    assert_eq!(ticked(&editor, "k"), Some(Toggled::False));
+    assert_eq!(ticked(&editor, "s"), None);
+    editor.push("Show count in block");
+    assert_eq!(ticked(&editor, "count"), Some(Toggled::True));
+    editor.save();
+    assert_eq!(changes(&before, &place.read(TOP)), ["+show count"]);
+    editor.undo();
+    editor.save();
+    assert_eq!(place.read(TOP), before);
+    editor.push("Show real in block");
+    editor.save();
+    let found = changes(&before, &place.read(TOP));
+    assert_eq!(found, ["-show count", "+show real", "+show real count"]);
+    editor.push("Show real in block");
+    editor.push("Show k in block");
+    editor.save();
+    assert_eq!(changes(&before, &place.read(TOP)), ["+show k"]);
+}
+
+#[test]
+fn a_box_belongs_to_the_view_that_it_was_pressed_in() {
+    let press = |editor: &mut Editor| {
+        editor.select("const");
+        editor.reveal("Show real in block");
+        let position = editor.center("Show real in block");
+        editor.pointer(position);
+        editor.button(position, true, Modifiers::NONE);
+    };
+    let release = |editor: &mut Editor| {
+        let position = editor.center("Show real in block");
+        editor.button(position, false, Modifiers::NONE);
+    };
+    let editor = interrupted(COUNT, press, release);
+    assert!(editor.has_part("[conflict error]: Changed file top.nfgraph"));
+    assert_eq!(ticked(&editor, "real"), Some(Toggled::False));
+}
+
+#[test]
+fn an_unknown_shown_name_can_be_removed() {
+    let mut files = files();
+    let top = String::from_utf8(files[TOP].clone()).expect("file is UTF-8");
+    assert!(top.contains("arg count=3"));
+    let top = top.replace("arg count=3", "arg count=3\n    show count gone");
+    files.insert(TOP.to_owned(), top.into_bytes());
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    editor.select("const");
+    assert_eq!(editor.value("Shown value gone"), "Not known");
+    editor.push("Remove shown value gone");
+    assert!(!editor.has("Shown value gone"));
+    editor.save();
+    assert!(place.read(TOP).contains("show count\n"));
+}
+
+/// A graph that the user entered from the top graph has the values of the instance, and
+/// one from the list of graphs those that all instances have.
+#[test]
+fn a_graph_shows_the_values_of_its_instance() {
+    let mut files = files();
+    for (path, from, to) in [
+        (
+            "part.nfgraph",
+            "    input k param=gain\n",
+            "    show k\n    input k param=gain\n",
+        ),
+        (
+            TOP,
+            "block port module=send {",
+            "block more graph=part {\n    at 400 300\n    arg loop=fast\n    input in from=\"time.t\"\n}\nblock port module=send {",
+        ),
+    ] {
+        let text = String::from_utf8(files[path].clone()).expect("file is UTF-8");
+        assert_eq!(text.matches(from).count(), 1, "{from}: {text}");
+        files.insert(path.to_owned(), text.replace(from, to).into_bytes());
+    }
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    editor.apply(r#"[{"op": "set_value", "in": "b.nfvars", "name": "part/gain", "value": 7.0}]"#);
+    editor.settle();
+    editor.double_click("part");
+    editor.painted("k = gain = 7");
+    editor.push("Graph above");
+    editor.double_click("more");
+    editor.painted("k = gain = 1.5");
+    open_part(&mut editor);
+    editor.painted("k = gain = several values");
 }

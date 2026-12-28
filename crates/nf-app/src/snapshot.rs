@@ -215,6 +215,24 @@ impl Snapshot {
         Some(target.path)
     }
 
+    /// Returns the names in `show` of a block that its module or its graph does not have;
+    /// none when neither is known.
+    pub fn unknown_shown(&self, path: &str, block: &str) -> Vec<&str> {
+        let block = self.graph(path).and_then(|(_, own)| own.blocks.get(block));
+        let Some(block) = block else {
+            return Vec::new();
+        };
+        let known: Vec<&str> = match self.content(path, block) {
+            Some(Content::Module(module, _)) => {
+                module.showable().map(|own| own.name.as_str()).collect()
+            }
+            Some(Content::Graph(_, graph)) => graph.showable().collect(),
+            None => return Vec::new(),
+        };
+        let shown = block.shown.iter().map(|name| name.value.as_str());
+        shown.filter(|name| !known.contains(name)).collect()
+    }
+
     /// Returns the diagram of the graph at `path`. A block whose module or graph
     /// is not known has the ports that the graph shows.
     pub fn diagram(&self, path: &str) -> Option<GraphDiagram<'_>> {
