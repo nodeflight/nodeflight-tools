@@ -872,12 +872,20 @@ impl Writer<'_> {
             });
         }
         let (block, input) = input(target)?;
+        // A present wire keeps its side.
+        let side = match self.0.wire(target) {
+            Some(_) => None,
+            None => self
+                .0
+                .symbol(block)
+                .and_then(|symbol| symbol.port(input)?.side()),
+        };
         Some(Command::Connect {
             graph,
             block: Name::new(block)?,
             input: Name::new(input)?,
             from,
-            side: None,
+            side,
             via: Vec::new(),
         })
     }

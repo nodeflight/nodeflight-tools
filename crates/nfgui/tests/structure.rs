@@ -131,7 +131,8 @@ fn a_wire_is_connected_and_moved_and_taken_away() {
         let ends = (port(editor, "err: out"), port(editor, "rate: b"));
         editor.drag_at(ends.0, ends.1);
     });
-    assert_eq!(connect, ["+input b from=\"err.out\""]);
+    // The symbol of the module has the input below.
+    assert_eq!(connect, ["+input b from=\"err.out\" side=bottom"]);
     // The other end of the wire at an outport.
     let outport = changed(BLOCKS, |editor| {
         let ends = (port(editor, "rate: out"), port(editor, "out: out"));
@@ -150,7 +151,10 @@ fn a_wire_is_connected_and_moved_and_taken_away() {
     });
     assert_eq!(
         reconnect,
-        ["-input a from=\"err.out\"", "+input b from=\"err.out\"",]
+        [
+            "-input a from=\"err.out\"",
+            "+input b from=\"err.out\" side=bottom",
+        ]
     );
     let away = changed(BLOCKS, |editor| {
         let start = port(editor, "rate: a");
@@ -575,8 +579,7 @@ fn lowpass1_is_built_with_the_pointer() {
     ] {
         editor.drag_at(editor.center(from), editor.center(to));
     }
-    editor.choose(editor.center("err: neg"), "Port on side bottom");
-    // The feedback runs from (496, 70) over (496, 106)
+    // The symbol puts the end below. The feedback runs from (496, 70) over (496, 106)
     // and (120, 106) by itself.
     let ends = (at(&editor, 496.0, 90.0), at(&editor, 580.0, 90.0));
     editor.drag_at(ends.0, ends.1);

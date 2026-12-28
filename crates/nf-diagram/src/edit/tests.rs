@@ -372,6 +372,50 @@ fn a_new_wire_goes_to_an_input_or_an_outport() {
     assert_eq!(translate(&draw(&open(TEXT)), &same), Ok(None));
 }
 
+/// Only the first wire of an input takes the side. The file decides afterwards.
+#[test]
+fn a_new_wire_takes_the_side_of_the_symbol() {
+    let connected = |mut workspace: Memory, action: &Action| {
+        let edit = translate(&draw(&workspace), action).expect("action is possible");
+        let edit = edit.expect("action has an effect");
+        apply(&mut workspace, &edit).expect("edit applies")
+    };
+    let connect = |target| Event::Connect {
+        source: inport(),
+        target,
+    };
+    let to_k = connect(input("a", "k"));
+    assert_eq!(
+        connected(open_with_symbols(TEXT), &to_k),
+        ["+input k from=\"u\" side=bottom"]
+    );
+    assert_eq!(connected(open(TEXT), &to_k), ["+input k from=\"u\""]);
+
+    let wired = TEXT.replace("input k from=\"u\" side=bottom", "input k from=\"u\"");
+    let present = Event::Connect {
+        source: output("a", "out"),
+        target: input("b", "k"),
+    };
+    assert_eq!(
+        connected(open_with_symbols(&wired), &present),
+        [
+            "-size 100 60",
+            "-input k from=\"u\"",
+            "+input k from=\"a.out\""
+        ]
+    );
+
+    let free = wired.replace("    input k from=\"u\"\n", "");
+    let moved = Event::Reconnect {
+        wire: input("b", "in"),
+        source: output("a", "out"),
+        target: input("b", "k"),
+    };
+    let lines = connected(open_with_symbols(&free), &moved);
+    let side = "+input k from=\"a.out\" side=bottom".to_owned();
+    assert!(lines.contains(&side), "{lines:?}");
+}
+
 /// The symbol has a size for each direction.
 #[test]
 fn a_rotation_of_a_symbol_writes_no_size() {

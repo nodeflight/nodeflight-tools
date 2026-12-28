@@ -103,7 +103,8 @@ ports, puts a port on a side of its block, and gives a wire its automatic route.
 
 A block of a module with a [symbol](formats/nfsym.md#in-a-diagram) is drawn as the symbol
 and has its size. An input that reads a param, or stops to, can change the symbol. The
-name of a port that shows a sign or nothing appears under the pointer.
+first wire to an input keeps the port on the side where the symbol has it. The name of
+a port that shows a sign or nothing appears under the pointer.
 
 Blocks move on a grid of 10 and align with their neighbours. Bends that a move
 makes obsolete go in the same step. An edit of a graph that has changed since the

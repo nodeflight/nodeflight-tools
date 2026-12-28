@@ -77,8 +77,9 @@ drawing, `port`. A symbol has at most 64 of them.
   not at the box.
 - A port with `text` shows it in place of its name, on every side that the port moves
   to. The other ports show nothing.
-- `side` of a `port` is the place of an input without a wire. A wire without `side` is
-  on the left, whatever the symbol says, so a change of the catalog moves no wire.
+- `side` of a `port` is the place of an input without a wire. The editor writes it as
+  the `side` of the first wire to the input. A wire without `side` is on the left,
+  whatever the symbol says, so a change of the catalog moves no wire.
 - `side` turns with the block as the [`side` of an input](nfgraph.md#layout) does: the
   bottom of a block that faces right is the bottom of one that faces left, and the
   right side of one that faces up or down.
