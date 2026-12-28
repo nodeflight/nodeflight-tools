@@ -35,6 +35,9 @@ pub enum State {
     Requested,
     /// In the boot loader, with a flash that this command did not change.
     BootLoader(Program),
+    /// In a boot loader that does not answer, with a flash that this command did
+    /// not change.
+    Unanswered(Program),
     /// Left the boot loader for the old firmware.
     Restarted,
     /// In the boot loader, after a change of the program that failed.
@@ -49,6 +52,7 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
     Unread,
+    /// The program is whole, by its start or because it ran before.
     Present,
     /// The start is erased, as after an interrupted update.
     Missing,
@@ -112,6 +116,17 @@ pub fn print(state: State, progress: &Progress, content: &str, console: &mut Con
             line("device: flash not changed, boot loader runs"),
             line(POWER),
             command("repeat", content),
+        ],
+        State::Unanswered(Program::Present) => vec![
+            line("device: flash not changed, boot loader does not answer"),
+            line(POWER),
+            command("repeat", content),
+        ],
+        State::Unanswered(Program::Unread | Program::Missing) => vec![
+            line("device: flash not changed, boot loader does not answer"),
+            line("device: keep power on, program possibly incomplete"),
+            command("repeat", content),
+            line(BUTTON),
         ],
         State::Restarted => vec![line("device: flash not changed, old firmware started")],
         State::Changing(changed) => vec![

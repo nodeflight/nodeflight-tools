@@ -28,7 +28,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nf_dfu::{Bus, Client as BootLoader, Layout, UsbError};
+use nf_dfu::{Bus, Client as BootLoader, Error as LoaderError, Layout, UsbError};
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
@@ -53,6 +53,9 @@ const START_TIME: Duration = Duration::from_secs(10);
 /// Time for a device that is there to become usable: the rules of the system
 /// for its access apply shortly after it appears.
 const OPEN_TIME: Duration = Duration::from_secs(3);
+
+/// Time for the boot loader to come back and to become usable after a USB reset.
+const RESET_TIME: Duration = Duration::from_secs(10);
 
 /// Time for the new firmware to answer.
 const RETURN_TIME: Duration = Duration::from_secs(20);
@@ -346,7 +349,12 @@ impl<C: Connector> Job<'_, C> {
         };
         *state = State::BootLoader(Program::Unread);
         console.line("boot loader: found")?;
-        let mut client = self.open(&found)?;
+        // An interrupted update leaves no firmware that runs.
+        let program = match &origin {
+            Some(_) => Program::Present,
+            None => Program::Unread,
+        };
+        let mut client = self.open(&found, program, state, console)?;
         let source = match (&origin, reach) {
             (Some(origin), _) => Source::Firmware(origin),
             (None, Reach::BootLoader { target, .. }) => Source::Flash { target: *target },
@@ -529,18 +537,67 @@ impl<C: Connector> Job<'_, C> {
         Err(missing())
     }
 
-    fn open(&self, found: &<C::Bus as Bus>::Found) -> Result<LoaderOf<C>, Failure> {
+    /// Opens the boot loader that was found and brings it into its idle state.
+    ///
+    /// Resets the device once when these first requests stall or time out: after
+    /// an interrupted write, a boot loader can answer nothing until a USB reset.
+    /// `program` is what is known about the flash.
+    fn open(
+        &self,
+        found: &<C::Bus as Bus>::Found,
+        program: Program,
+        state: &mut State,
+        console: &mut Console<'_>,
+    ) -> Result<LoaderOf<C>, Failure> {
+        let bus = self.connector.bus();
+        let start = |found: &<C::Bus as Bus>::Found| {
+            BootLoader::new(bus.open(found)?, self.connector.clock())
+        };
+        let error = match self.retry(OPEN_TIME, is_early, || start(found)) {
+            Err(error @ LoaderError::Usb(UsbError::Stall | UsbError::Timeout)) => error,
+            result => return Ok(result?),
+        };
+        *state = State::Unanswered(program);
+        let Some(port) = bus.port(found).filter(|_| bus.can_reset()) else {
+            return Err(error.into());
+        };
+        console.line("boot loader: no answer, USB reset")?;
+        bus.reset(found)?;
+        // The interface is missing until the system has configured the device.
+        let is_early = |error: &UsbError| is_early(error) || *error == UsbError::MissingInterface;
+        let client = self.retry(RESET_TIME, is_early, || {
+            let devices = bus.devices()?;
+            let mut devices = devices.iter();
+            match devices.find(|device| bus.port(device).as_ref() == Some(&port)) {
+                Some(found) => start(found),
+                None => Err(UsbError::Disconnected.into()),
+            }
+        });
+        let client = client.map_err(|error| match error {
+            LoaderError::Usb(UsbError::Disconnected) => Failure::refused(
+                "[usb error]: Missing device at same USB port after USB reset, 0483:df11",
+            ),
+            error => error.into(),
+        })?;
+        *state = State::BootLoader(Program::Unread);
+        Ok(client)
+    }
+
+    /// Repeats `start` for a time while the device is not usable yet.
+    fn retry(
+        &self,
+        time: Duration,
+        is_early: impl Fn(&UsbError) -> bool,
+        start: impl Fn() -> Result<LoaderOf<C>, LoaderError>,
+    ) -> Result<LoaderOf<C>, LoaderError> {
         let clock = self.connector.clock();
-        let deadline = clock.now() + OPEN_TIME;
+        let deadline = clock.now() + time;
         loop {
-            match self.connector.bus().open(found) {
-                Ok(device) => return Ok(BootLoader::new(device, clock)?),
-                Err(UsbError::Access | UsbError::Busy | UsbError::Disconnected)
-                    if clock.now() < deadline =>
-                {
+            match start() {
+                Err(LoaderError::Usb(error)) if is_early(&error) && clock.now() < deadline => {
                     clock.sleep(POLL_TIME);
                 }
-                Err(error) => return Err(error.into()),
+                result => return result,
             }
         }
     }
@@ -826,6 +883,14 @@ fn single<T>(mut devices: Vec<T>) -> Result<Option<T>, Failure> {
         ));
     }
     Ok(devices.pop())
+}
+
+/// Reports whether an error is one of a device that is not usable yet.
+fn is_early(error: &UsbError) -> bool {
+    matches!(
+        error,
+        UsbError::Access | UsbError::Busy | UsbError::Disconnected
+    )
 }
 
 fn missing() -> Failure {

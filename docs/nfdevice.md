@@ -449,7 +449,8 @@ unless `--int` replaces all of them with those of the deployment.
 4. Checks that the port is the USB port of the device: its serial number is made of
    the chip ID.
 5. Requests the boot loader once, when no other device is in it, and waits up to
-   10 s for exactly one device.
+   10 s for exactly one device. A boot loader that answers nothing gets one
+   [USB reset](#stuck-boot-loader).
 6. Compares the sectors that the boot loader reports with those of the target, reads
    the whole flash, compares the build ID in it with the one of the device, and
    writes the backup.
@@ -541,6 +542,7 @@ for the ways back.
 | `flash not changed, old firmware started` | Same |
 | `flash not changed, boot loader runs` | A reset or a power cycle starts the old firmware. The command goes on from the boot loader with `--dfu` |
 | `flash not changed, boot loader requested and not found` | Check the USB cable. The boot loader uses the first port with data, also a UART: disconnect a receiver and repeat after a power cycle |
+| `flash not changed, boot loader does not answer` | Keep the power on where the next line asks for it, and repeat the command. See [stuck boot loader](#stuck-boot-loader) |
 | `flash not changed, program incomplete before this command` | An earlier update was interrupted: repeat with `--dfu`, after an interrupted `--int` with `--dfu --int --target <target>` |
 | `program incomplete, only boot loader runs` | Repeat with the printed command, or restore the backup. After a loss of power, the boot button is needed first |
 | `program possibly incomplete` | Same. The device was gone before it told whether a change took place |
@@ -554,6 +556,40 @@ nothing. When the board does not answer afterwards, repeat the command with `--d
 The boot sector of `/int` is missing as long as other parts of a changed `/int` are
 incomplete. An update without `--int` refuses such a flash and never keeps a part of
 `/int`. Repeat an interrupted `--int` with `--dfu --int --target <target>`.
+
+### Stuck boot loader
+
+After an interrupted write, the boot loader of some chips can refuse every request
+or not answer at all. A USB reset ends that state without a loss of power. The state
+was seen on the STM32F722 and the STM32F746.
+
+When the first requests to the boot loader stall or time out, `update` resets the USB
+device once and goes on, also with `--dfu` and `--restore`:
+
+```text
+boot loader: found
+boot loader: no answer, USB reset
+flash: reading 512 KiB
+```
+
+The first requests read the names of the memories, select the flash and bring the
+boot loader into its idle state. A stall or a timeout after them ends the command
+without a reset, and so do all other errors. The reset does not change the flash.
+
+Only the device that was found gets the reset. Afterwards the command waits up to
+10 s for a device at the same USB port, the same bus and the same chain of port
+numbers, and never opens one at another port.
+
+With `--dfu`, an error at this point asks to keep the power on: the program can be
+incomplete, and after a loss of power only the boot button leads back to the boot
+loader. Without `--dfu`, the firmware ran just before, so a reset or a power cycle
+starts it again.
+
+| System | USB reset |
+| - | - |
+| Linux | Yes |
+| macOS | Yes, not tested |
+| Windows | No: the driver WinUSB does not offer it. The command ends with the error of the first request |
 
 ### Access to the boot loader
 
@@ -609,6 +645,8 @@ device: reset or power cycle starts firmware
 | `[usb error]: Unexpected device in boot loader` | A second board could not be told from the first: disconnect it |
 | `[usb error]: Several devices in boot loader` | Same |
 | `[usb error]: Missing device in boot loader` | The boot loader did not appear |
+| `[usb error]: No answer from device`, `Request refused by device` | The boot loader did not answer a request. At the first requests, the USB reset did not help or is not available, see [stuck boot loader](#stuck-boot-loader) |
+| `[usb error]: Missing device at same USB port after USB reset` | The device did not come back within 10 s, or at another port only |
 | `[usb error]: Missing right to open`, `Missing WinUSB driver` | See [access](#access-to-the-boot-loader) |
 | `[usb error]: Device ... in use` | Another program has the boot loader open |
 | `[flash error]: Other content than written` | The comparison failed, such as with a write-protected sector |
