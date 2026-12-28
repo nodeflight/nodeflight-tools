@@ -36,9 +36,18 @@ fn deploy(port: impl Transport, netlist: &[u8]) -> Result<(), Box<dyn std::error
 The modules above `transport` do no I/O. Their decoders accept any bytes without
 a panic.
 
-`cap::LinkType` is the type of a link or an output: a `ValueType` or `Arming`, value
-type 4. A constant with this type is `ArgumentType::Unknown`, and a parameter with it
-is a `DecodeError`, since a permit has no value.
+`cap::LinkType` is the type of a link or an output: a `ValueType`, `Arming` or
+`Floats`. A constant with one of the last two is `ArgumentType::Unknown`, and a
+parameter with it is a `DecodeError`: neither has a value in the protocol.
+
+| Value type | `LinkType` |
+| - | - |
+| 1 to 3 | `Value` |
+| 4 | `Arming` |
+| 0x82 to 0x90 | `Floats`: 0x80 plus the [size](formats/descriptions.md#vectors), 2 to 16 |
+
+Every other code, 0x80, 0x81 and 0x91 included, is unknown: `ArgumentType::Unknown` for
+an argument and a `DecodeError` for an output.
 
 ## Client and session
 

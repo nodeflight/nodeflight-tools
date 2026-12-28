@@ -294,12 +294,34 @@ pub enum LinkType {
     Value(ValueType),
     /// Permit to drive outputs.
     Arming,
+    /// Vector of `float` numbers.
+    Floats(VectorSize),
 }
+
+/// Number of values of a vector, 2 to 16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VectorSize(u8);
+
+impl VectorSize {
+    /// Checks a size; `None` outside of the limits.
+    pub fn new(size: u8) -> Option<Self> {
+        (2..=16).contains(&size).then_some(Self(size))
+    }
+
+    /// Returns the number of values.
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// Number of the value type of a vector without its size.
+const VECTOR: u8 = 0x80;
 
 impl LinkType {
     fn from_code(code: u8) -> Option<Self> {
         match code {
             4 => Some(Self::Arming),
+            VECTOR.. => VectorSize::new(code - VECTOR).map(Self::Floats),
             code => ValueType::from_code(code).map(Self::Value),
         }
     }
@@ -409,4 +431,47 @@ pub struct Module {
     pub name: String,
     pub arguments: Vec<Argument>,
     pub outputs: Vec<Output>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ArgumentType, LinkType, VectorSize};
+    use crate::error::DecodeError;
+    use crate::fields::Fields;
+    use crate::param::ValueType;
+
+    #[test]
+    fn a_vector_has_the_size_in_its_code() {
+        for code in 0..=u8::MAX {
+            let size = match code {
+                0x82..=0x90 => VectorSize::new(code - 0x80),
+                _ => None,
+            };
+            let expected = match code {
+                4 => Some(LinkType::Arming),
+                1..=3 => ValueType::from_code(code).map(LinkType::Value),
+                _ => size.map(LinkType::Floats),
+            };
+            let decoded = LinkType::decode(&mut Fields::new(&[code]));
+            let unknown = DecodeError::unknown_value_type(code);
+            assert_eq!(decoded, expected.ok_or(unknown), "{code:#x}");
+            let argument = |kind| ArgumentType::from_codes(kind, code);
+            let link = ArgumentType::Unknown {
+                kind: 2,
+                subtype: code,
+            };
+            assert_eq!(argument(2), expected.map_or(link, ArgumentType::Link));
+            if size.is_some() {
+                // Neither a constant nor a parameter is a vector.
+                let constant = ArgumentType::Unknown {
+                    kind: 4,
+                    subtype: code,
+                };
+                assert_eq!(argument(4), constant);
+                assert_eq!(ValueType::from_code(code), None);
+            }
+        }
+        let sizes = (0x82..=0x90).filter_map(LinkType::from_code);
+        assert_eq!(sizes.count(), 15);
+    }
 }

@@ -24,7 +24,7 @@ use std::time::Duration;
 use common::{client, content, name, path, setup};
 use nfcp::cap::{
     Argument, ArgumentType, LinkType, Module, Output, Peripheral, PeripheralType, Resource,
-    ResourceOption,
+    ResourceOption, VectorSize,
 };
 use nfcp::client::BootLoaderStart;
 use nfcp::client::Comparison;
@@ -122,6 +122,7 @@ fn capabilities() {
         kind: 9,
         subtype: 1,
     };
+    let vector = |size| LinkType::Floats(VectorSize::new(size).unwrap());
     let resources = vec![Resource {
         kind: 1,
         count: 2,
@@ -153,6 +154,7 @@ fn capabilities() {
             argument(true, ArgumentType::ScheduleOutput, "trigger"),
             argument(true, ArgumentType::Link(ValueType::Bool.into()), "enable"),
             argument(false, ArgumentType::Link(LinkType::Arming), "permit"),
+            argument(true, ArgumentType::Link(vector(16)), "coef"),
             argument(false, ArgumentType::String, "text"),
             argument(false, ArgumentType::Constant(ValueType::Int), "n"),
             argument(false, unknown, "later"),
@@ -165,6 +167,10 @@ fn capabilities() {
             Output {
                 kind: LinkType::Arming,
                 name: "armed".to_owned(),
+            },
+            Output {
+                kind: vector(2),
+                name: "pair".to_owned(),
             },
         ],
     }];
