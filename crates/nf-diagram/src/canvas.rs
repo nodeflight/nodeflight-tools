@@ -838,7 +838,10 @@ fn describe(
     if let Some(Hit::Wire { wire, .. }) = hovered
         && let Some(quantity) = picture.quantity(wire)
     {
-        response.on_hover_text_at_pointer(format!("quantity {quantity}"));
+        let vector = picture.vector(wire);
+        let vector = vector.map(|vector| format!(", {vector}"));
+        let vector = vector.unwrap_or_default();
+        response.on_hover_text_at_pointer(format!("quantity {quantity}{vector}"));
         return;
     }
     if let Some(Hit::Port(port)) = hovered {

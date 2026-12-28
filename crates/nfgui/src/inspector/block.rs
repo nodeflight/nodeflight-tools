@@ -357,7 +357,7 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
                 feeds.push((shown.clone(), Feed::Present));
             }
             let params = picture.graph().into_iter().flat_map(|graph| &graph.params);
-            // A permit comes from a module, so an input that takes one gets no param.
+            // A permit and a vector come from a module, so their inputs get no param.
             let kind = picture
                 .project()
                 .input_type(picture.path(), block.name(), port.name);

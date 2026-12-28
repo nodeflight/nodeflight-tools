@@ -24,6 +24,7 @@ use egui_flowgraph::geom::{
     Route, Scene, Vec2, WireOf,
 };
 use nf_app::{Revisions, Scope, Snapshot};
+use nf_core::catalog::LinkType;
 use nf_core::catalog::symbol::Symbol;
 use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
@@ -408,6 +409,13 @@ impl Picture {
     /// Returns what the compiler has found about the quantity of a wire.
     pub fn quantity(&self, wire: &WireId) -> Option<&WireQuantity> {
         Some(&self.wires[*self.wires_by_id.get(wire)?].quantity)
+    }
+
+    /// Returns the type of a wire that carries a vector; `None` for another wire.
+    pub fn vector(&self, wire: &WireId) -> Option<LinkType> {
+        let source = self.source(wire)?;
+        let link_type = quantity::type_of(&self.project, &self.path, source, wire);
+        link_type.filter(|link_type| link_type.size().is_some())
     }
 
     /// Returns whether a wire carries a permit.

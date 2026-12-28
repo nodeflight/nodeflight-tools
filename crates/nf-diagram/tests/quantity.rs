@@ -20,10 +20,11 @@ mod support;
 
 use egui_flowgraph::geom::Diagram;
 use nf_app::Workspace;
+use nf_core::catalog::{LinkType, VectorSize};
 use nf_diagram::{ItemId, Picture, PortId, WireId};
 use support::common::nested::project;
 use support::common::projects::Files;
-use support::common::{arming, flat};
+use support::common::{arming, filters, flat};
 
 const TOP: &str = r#"block time module=elapsed { at 0 0; arg s=fast; }
 block pulse module=every { at 0 100; arg count=3; }
@@ -151,6 +152,43 @@ block m module=motor { at 0 0; arg schedule=fast; input armed from="p.same"; }
         [
             "m.armed: - | none, arming",
             "outport same: - | none, arming"
+        ]
+    );
+}
+
+#[test]
+fn a_wire_with_a_vector_has_its_type() {
+    let nodes = [
+        filters::COEF,
+        filters::TIME,
+        &filters::notch("n", "fast", "p.same"),
+        "block p graph=pass { at 0 0; input coef from=\"nc.coef\"; }\n",
+    ]
+    .concat();
+    let pass = "inport coef { at 0 0; }\noutport same from=\"coef\" { at 0 0; }\n";
+    let files = filters::project(&nodes, &[("pass", pass)]);
+    let workspace = Workspace::open(files, flat::NAME).expect("project opens");
+    let snapshot = workspace.snapshot().expect("project loads");
+    let annotations = snapshot.annotations("top.nfgraph", &snapshot.analyse().computed);
+    let picture = Picture::new(&snapshot, "top.nfgraph", &annotations).expect("graph exists");
+    let wires = picture.wires().map(|wire| {
+        let quantity = picture.quantity(&wire.id).expect("wire exists");
+        (
+            name(&wire.id),
+            quantity.to_string(),
+            picture.vector(&wire.id),
+        )
+    });
+    let mut wires: Vec<_> = wires.collect();
+    wires.sort_by(|a, b| a.0.cmp(&b.0));
+    let coef = || "notch_coef".to_owned();
+    let vector = VectorSize::new(4).map(LinkType::Floats);
+    assert_eq!(
+        wires,
+        [
+            ("n.coef".to_owned(), coef(), vector),
+            ("n.in".to_owned(), "time".to_owned(), None),
+            ("p.coef".to_owned(), coef(), vector),
         ]
     );
 }

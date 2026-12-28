@@ -56,6 +56,9 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 | `none, arming` | A permit has no quantity |
 | `unknown` | The compiler reports none, as in a graph without an instance |
 
+For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as in
+`quantity notch_coef, float size 4`, and the inspector has it as `Type`.
+
 A wire to an outport has no label. Its quantity is the one of another wire from the
 same source, and `unknown` without such a wire.
 
@@ -170,7 +173,8 @@ the class has the text and no sign.
 ### Wires
 
 During the drag of a wire, the ports are marked that it can go to: those whose types
-and quantities fit all present wires, by the rules of the compiler. A drop on
+and quantities fit all present wires, by the rules of the compiler. A
+[vector](formats/descriptions.md#vectors) goes to blocks of its own schedule only. A drop on
 another port changes nothing. An input has one wire, and a new one replaces it.
 
 A wire of the type `arming`, a permit for motors, is magenta, wider than the others and
@@ -374,7 +378,7 @@ needs. An empty argument is left out of the file.
 
 The choice of an input has its present wire, the params that fit, and `none`. A param
 takes the place of the wire. A new wire is drawn in the graph. An input of the type
-`arming` takes no param.
+`arming` and an input of a vector take no param.
 
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last

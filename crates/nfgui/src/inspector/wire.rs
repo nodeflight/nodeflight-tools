@@ -75,6 +75,9 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
     if let Some(quantity) = picture.quantity(wire) {
         fact(ui, "Quantity", "Quantity", &described(picture, quantity));
     }
+    if let Some(vector) = picture.vector(wire) {
+        fact(ui, "Type", "Type", &vector.to_string());
+    }
     marks(ui, picture, wire);
     if let (ItemId::Block(block), PortId::Input(input)) = (&wire.block, &wire.port) {
         // Without a result of the compiler, nothing is known.

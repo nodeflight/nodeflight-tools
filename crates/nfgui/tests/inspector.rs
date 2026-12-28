@@ -26,7 +26,7 @@ use egui_kittest::kittest::Queryable;
 use egui_phosphor::regular as icon;
 use nf_core::model::SourceFile;
 use support::common::projects::model_text;
-use support::common::{arming, flat};
+use support::common::{arming, filters, flat};
 use support::{Editor, Files, Place, changes};
 
 const TOP: &str = "top.nfgraph";
@@ -1636,4 +1636,33 @@ fn a_graph_shows_the_values_of_its_instance() {
     editor.painted("k = gain = 1.5");
     open_part(&mut editor);
     editor.painted("k = gain = several values");
+}
+
+#[test]
+fn a_vector_has_its_size_in_every_text() {
+    let nodes = [
+        filters::COEF,
+        &filters::TIME.replace("at 0 0", "at 0 400"),
+        &filters::notch("n", "fast", "nc.coef").replace("at 0 0", "at 300 200"),
+        &filters::notch("m", "slow", "nc.coef").replace("at 0 0", "at 300 500"),
+    ]
+    .concat();
+    let place = Place::with(&filters::project(&nodes, &[]));
+    let mut editor = open(&place);
+    let (from, to) = (editor.center("nc: coef"), editor.center("n: coef"));
+    editor.click_at(from + (to - from) * 0.5);
+    assert_eq!(editor.value("Source"), "nc.coef");
+    assert_eq!(editor.value("Type"), "float size 4");
+    assert!(editor.value("Quantity").starts_with("notch_coef"));
+    editor.pointer(from + (to - from) * 0.5);
+    editor.wait(1.0);
+    assert!(editor.has_part("quantity notch_coef, float size 4"));
+    // The panel Problems has the reason of the other filter.
+    assert!(
+        editor.has_part("Invalid vector between schedules, m.coef on slow reads nc.coef on fast")
+    );
+
+    editor.select("n");
+    editor.push("Input coef");
+    assert!(!editor.has("param speed"));
 }
