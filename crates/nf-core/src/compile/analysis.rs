@@ -17,9 +17,8 @@
 //! What the compiler finds out about a project that may not compile yet, for
 //! tools that show or write projects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::design::{Argument, Design};
 use super::flatten::Flat;
 use super::stages::Stages;
 use super::{Resolution, order, quantity, timing};
@@ -40,13 +39,19 @@ pub struct Computed {
     pub places: BTreeMap<HierarchicalName, Placement>,
     /// Inputs that read a value of another run or of another schedule, by block
     /// and argument. Empty when a block cannot be resolved.
-    pub transfers: BTreeMap<(HierarchicalName, String), Transfer>,
+    pub transfers: BTreeMap<InputName, Transfer>,
+    /// Inputs in `transfers` that read a source outside of an instance at a lower
+    /// rate, by the instance, at any depth around them, and its inport.
+    pub lowered: BTreeMap<InputName, BTreeSet<InputName>>,
     /// Instances of each graph below the top graph, sorted by name, by the
     /// project path of the graph file.
     pub instances: BTreeMap<String, Vec<Instance>>,
     /// Values of the params, as in the output.
     pub values: BTreeMap<HierarchicalName, String>,
 }
+
+/// Block and argument, or instance and inport.
+pub type InputName = (HierarchicalName, String);
 
 /// Instance of a graph, with what the names of its interface stand for. A name
 /// with an error is not there.
@@ -106,7 +111,11 @@ pub fn computed(project: &LoadedProject) -> Computed {
     let values = draft.params.iter();
     let values = values.map(|param| (param.name.clone(), param.value.to_string()));
     let values = values.collect();
-    let (places, transfers) = execution(project, flat).unwrap_or_default();
+    let Execution {
+        places,
+        transfers,
+        lowered,
+    } = execution(project, flat).unwrap_or_default();
     Computed {
         rates,
         quantities: quantities.collect(),
@@ -114,16 +123,22 @@ pub fn computed(project: &LoadedProject) -> Computed {
         values,
         places,
         transfers,
+        lowered,
     }
 }
 
-type Places = BTreeMap<HierarchicalName, Placement>;
-type Transfers = BTreeMap<(HierarchicalName, String), Transfer>;
+/// Values that follow from the execution order, as in [`Computed`].
+#[derive(Default)]
+struct Execution {
+    places: BTreeMap<HierarchicalName, Placement>,
+    transfers: BTreeMap<InputName, Transfer>,
+    lowered: BTreeMap<InputName, BTreeSet<InputName>>,
+}
 
 /// Returns what follows from the execution order; `None` when a block cannot be
 /// resolved.
-fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<(Places, Transfers)> {
-    let design = complete(flat)?;
+fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<Execution> {
+    let (design, tree) = flat.complete()?;
     // A schedule runs the blocks of its stages in the order of loading.
     let mut counts: BTreeMap<_, usize> = BTreeMap::new();
     let mut places = BTreeMap::new();
@@ -142,11 +157,19 @@ fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<(Places, Tra
     let timing = timing::Timing::new(&design, &executions);
     let name = |schedule| design.schedule(schedule).name.value.clone();
     let mut transfers = BTreeMap::new();
+    let mut lowered: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for (id, block) in design.blocks() {
         for (argument, link) in block.links() {
+            let input = || (block.name.clone(), argument.name.to_string());
             let transfer = if timing.is_delayed(id, link) {
                 Transfer::Delay
             } else if let Some(transition) = timing.transition(id, link) {
+                if timing.is_lowering(transition) {
+                    for (instance, inport) in tree.inports(block, argument) {
+                        let inport = (instance.clone(), inport.to_string());
+                        lowered.entry(inport).or_default().insert(input());
+                    }
+                }
                 Transfer::Rate {
                     producer: name(transition.producer),
                     consumer: name(transition.consumer),
@@ -154,17 +177,14 @@ fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<(Places, Tra
             } else {
                 continue;
             };
-            transfers.insert((block.name.clone(), argument.name.to_string()), transfer);
+            transfers.insert(input(), transfer);
         }
     }
-    Some((places, transfers))
-}
-
-/// Returns the design of a project whose blocks are all resolved.
-fn complete<'p>(flat: Flat<'_, 'p>) -> Option<Design<'p, Argument<'p>>> {
-    flat.has_every_block()
-        .then(|| flat.draft.complete())
-        .flatten()
+    Some(Execution {
+        places,
+        transfers,
+        lowered,
+    })
 }
 
 /// Returns a quantity for every param of the project that is a number, by
@@ -195,7 +215,7 @@ pub fn param_quantities(project: &LoadedProject) -> BTreeMap<HierarchicalName, Q
 /// errors has an order.
 pub fn execution_order(project: &LoadedProject) -> Option<Vec<HierarchicalName>> {
     let resolution = Resolution::read(project, &mut Vec::new());
-    let design = complete(resolution.flat(project, &mut Vec::new()))?;
+    let (design, _) = resolution.flat(project, &mut Vec::new()).complete()?;
     let executions = order::order(&design, &Stages::read(project), &project.order);
     let blocks = executions.iter().flat_map(order::Execution::blocks);
     Some(blocks.map(|id| design.block(id).name.clone()).collect())

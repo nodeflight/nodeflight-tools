@@ -819,10 +819,16 @@ title of a mark, which browsers show under the pointer, has the details.
 | - | - | - |
 | `z⁻¹` in a frame | The input takes the [delay](formats/nfgraph.md#execution-order) of a feedback | `value of the previous run` |
 | Diamond | [Rate transition](formats/nfgraph.md#schedules-and-rates) | `from <schedule> at <rate> Hz to <schedule> at <rate> Hz`, or `at unknown rate` |
+| Diamond at an instance | The input leads to an input inside of the instance that reads at a lower rate | `<block>.<input>: from <schedule> at <rate> Hz to <schedule> at <rate> Hz` |
 
-- A mark is at the input that the infos and warnings of `check` name. A
-  transition that an instance reads through an inport has its mark in the graph
-  of the instance.
+- A mark is at the input that the infos and warnings of `check` name.
+- A transition that an instance reads through an inport has its mark in the graph
+  of the instance. If it has the `rate warning` of `check`, each instance around the
+  reader has a mark as well, at the input through which the wire enters. A
+  transition to a higher or an unknown rate has none there.
+- `<block>.<input>` in the title at an instance is the reader, with its hierarchical
+  name. If the input leads to several such readers, the title has the first one by
+  name, and ends with `, and <n> more inputs`.
 - Below the top graph, a wire has the marks of all instances of the graph. The
   title begins with the name of the instance.
 - The legend below the diagram lists the schedules of the blocks with their

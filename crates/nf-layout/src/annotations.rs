@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nf_core::compile::{Computed, Transfer};
+use nf_core::compile::{Computed, InputName, Transfer};
 
 use crate::diagram::{NodeId, WireId};
 
@@ -38,7 +38,8 @@ pub struct Annotations {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Mark {
     pub kind: MarkKind,
-    /// Description of the transfer, with the instance that it belongs to.
+    /// Description of the transfer, with the instance that it belongs to, or with
+    /// the input inside of the instance that the wire enters.
     pub text: String,
 }
 
@@ -47,7 +48,8 @@ pub struct Mark {
 pub enum MarkKind {
     /// The input takes the delay of a feedback.
     Delay,
-    /// The input reads an output of another schedule.
+    /// The input reads an output of another schedule, or leads to an input inside of
+    /// an instance that reads it at a lower rate.
     Rate,
 }
 
@@ -120,17 +122,11 @@ fn marks(
         if !is_drawn(instance) {
             continue;
         }
-        let (kind, text) = match transfer {
-            Transfer::Delay => (MarkKind::Delay, "value of the previous run".to_owned()),
-            Transfer::Rate { producer, consumer } => {
-                let schedule = |name: &str| match computed.rates.get(name) {
-                    Some(rate) => format!("{name} at {rate} Hz"),
-                    None => format!("{name} at unknown rate"),
-                };
-                let text = format!("from {} to {}", schedule(producer), schedule(consumer));
-                (MarkKind::Rate, text)
-            }
+        let kind = match transfer {
+            Transfer::Delay => MarkKind::Delay,
+            Transfer::Rate { .. } => MarkKind::Rate,
         };
+        let text = described(computed, transfer);
         let text = match instance {
             Some(instance) => format!("{instance}: {text}"),
             None => text,
@@ -138,7 +134,45 @@ fn marks(
         let key = (block.to_owned(), input.clone());
         marks.entry(key).or_default().insert(Mark { kind, text });
     }
+    for ((block, inport), readers) in &computed.lowered {
+        let (instance, block) = split(block);
+        if is_drawn(instance)
+            && let Some(text) = lowered(computed, readers)
+        {
+            let key = (block.to_owned(), inport.clone());
+            let kind = MarkKind::Rate;
+            marks.entry(key).or_default().insert(Mark { kind, text });
+        }
+    }
     marks
+}
+
+/// Describes how a value reaches its input.
+fn described(computed: &Computed, transfer: &Transfer) -> String {
+    let schedule = |name: &str| match computed.rates.get(name) {
+        Some(rate) => format!("{name} at {rate} Hz"),
+        None => format!("{name} at unknown rate"),
+    };
+    match transfer {
+        Transfer::Delay => "value of the previous run".to_owned(),
+        Transfer::Rate { producer, consumer } => {
+            format!("from {} to {}", schedule(producer), schedule(consumer))
+        }
+    }
+}
+
+/// Describes the first of the inputs that an input of an instance leads to, and
+/// counts the others.
+fn lowered(computed: &Computed, readers: &BTreeSet<InputName>) -> Option<String> {
+    let first = readers.first()?;
+    let transfer = described(computed, computed.transfers.get(first)?);
+    let (block, input) = first;
+    let others = match readers.len() - 1 {
+        0 => String::new(),
+        1 => ", and 1 more input".to_owned(),
+        count => format!(", and {count} more inputs"),
+    };
+    Some(format!("{block}.{input}: {transfer}{others}"))
 }
 
 /// Collects the quantities of the inputs in the instances that `is_drawn` accepts.

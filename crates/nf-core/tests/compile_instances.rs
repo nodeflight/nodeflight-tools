@@ -18,6 +18,8 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use common::flat::{build, output, report};
 use common::nested::{Nested, SOURCES, lines, project};
 use common::projects::{Files, load};
@@ -945,4 +947,139 @@ block v module=sum { at 0 0; arg s=s; input a from=\"t\"; }
         found.sort();
         assert_eq!(found, expected);
     }
+}
+
+/// Returns the inports with a reader inside at a lower rate, each with the
+/// readers. Checks that every reader has the warning of `check`.
+fn lowered(files: &Files) -> BTreeMap<String, Vec<String>> {
+    let (compiles, found) = report(files);
+    assert!(compiles, "{found:#?}");
+    let computed = computed(&load(files, "flat.nfproj").expect("project loads"));
+    let lowered = computed
+        .lowered
+        .iter()
+        .map(|((instance, inport), readers)| {
+            let readers = readers.iter().map(|key| {
+                assert!(computed.transfers.contains_key(key), "{key:?}");
+                let reader = format!("{}.{}", key.0, key.1);
+                let warning = format!("[rate warning]: {reader} reads ");
+                assert!(
+                    found.iter().any(|line| line.contains(&warning)),
+                    "{found:#?}"
+                );
+                reader
+            });
+            (format!("{instance}.{inport}"), readers.collect())
+        });
+    lowered.collect()
+}
+
+fn expected(lowered: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+    let texts = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect();
+    let lowered = lowered.iter();
+    lowered
+        .map(|(inport, readers)| ((*inport).to_owned(), texts(readers)))
+        .collect()
+}
+
+const READER: &str = "schedule loop
+inport in quantity=\"time\" { at 0 0; }
+block r module=wait { at 0 0; arg s=loop; input t from=\"in\"; }
+";
+
+/// Two sources, on `fast` and on `slow`.
+const TIMES: &str = "block f module=elapsed { at 0 0; arg s=fast; }
+block s module=elapsed { at 0 0; arg s=slow; }
+";
+
+/// Each instance has the result of its own schedules, and each level around the
+/// reader has one.
+#[test]
+fn inports_lead_to_readers_at_a_lower_rate() {
+    let outer = "schedule a
+schedule b
+inport x quantity=\"time\" { at 0 0; }
+inport y quantity=\"time\" { at 0 0; }
+block deep graph=reader { at 0 0; arg loop=b; input in from=\"x\"; }
+block near module=wait { at 0 0; arg s=a; input t from=\"y\"; }
+block again module=wait { at 0 0; arg s=a; input t from=\"y\"; }
+";
+    let instance = |name: &str, [a, b, x, y]: [&str; 4]| {
+        format!(
+            "block {name} graph=outer {{ at 0 0; arg a={a} b={b}; \
+             input x from=\"{x}.t\"; input y from=\"{y}.t\"; }}\n"
+        )
+    };
+    let top = [
+        TIMES.to_owned(),
+        instance("equal", ["fast", "slow", "s", "f"]),
+        instance("higher", ["fast", "fast", "s", "s"]),
+        instance("lower", ["slow", "slow", "f", "f"]),
+        instance("mixed", ["slow", "fast", "f", "f"]),
+    ];
+    let files = project(&top.concat(), &[("outer", outer), ("reader", READER)]);
+    assert_eq!(
+        lowered(&files),
+        expected(&[
+            ("lower.x", &["lower/deep/r.t"]),
+            ("lower.y", &["lower/again.t", "lower/near.t"]),
+            ("lower/deep.in", &["lower/deep/r.t"]),
+            ("mixed.y", &["mixed/again.t", "mixed/near.t"]),
+        ])
+    );
+}
+
+/// Only an instance that holds the reader has it inside.
+#[test]
+fn a_wire_through_an_instance_marks_the_inport_of_the_reader() {
+    let both = "schedule loop
+inport a quantity=\"time\" { at 0 0; }
+inport b quantity=\"time\" { at 0 0; }
+outport out from=\"a\" { at 0 0; }
+block r module=wait { at 0 0; arg s=loop; input t from=\"b\"; }
+";
+    let within = "schedule a
+schedule b
+block t module=elapsed { at 0 0; arg s=a; }
+block r graph=reader { at 0 0; arg loop=b; input in from=\"t.t\"; }
+";
+    let top = "block back graph=both { at 0 0; arg loop=slow; input a from=\"f.t\"; input b from=\"back.out\"; }
+block pass graph=both { at 0 0; arg loop=fast; input a from=\"f.t\"; input b from=\"f.t\"; }
+block view module=wait { at 0 0; arg s=slow; input t from=\"pass.out\"; }
+block within graph=within { at 0 0; arg a=fast b=slow; }
+";
+    let files = project(
+        &format!("{TIMES}{top}"),
+        &[("both", both), ("reader", READER), ("within", within)],
+    );
+    assert_eq!(
+        lowered(&files),
+        expected(&[
+            ("back.b", &["back/r.t"]),
+            ("within/r.in", &["within/r/r.t"])
+        ])
+    );
+}
+
+#[test]
+fn an_unknown_rate_is_not_lower() {
+    let reader = READER.replace("time", "1").replace("wait", "show");
+    let reader = reader.replace("input t", "input in");
+    let top = "schedule own priority=3
+block source module=trigger { at 0 0; arg p=ser s=own; }
+block i graph=reader { at 0 0; arg loop=slow; input in from=\"source.n\"; }
+";
+    let mut files = Nested {
+        lists: "hardware \"flat.nfhw\"\ngraph reader \"reader.nfgraph\"",
+        stages: "",
+        top: &format!("{SOURCES}{top}"),
+        files: &[("reader.nfgraph", &reader)],
+    }
+    .files();
+    let hardware = "nodeflight-hw version=1\nperipheral ser instance=uart2 pin_tx=pin_a02\n";
+    put(&mut files, "flat.nfhw", hardware);
+    assert_eq!(lowered(&files), BTreeMap::new());
+    let (_, found) = report(&files);
+    let info = "i/r.in reads source.n at 100 Hz from unknown rate";
+    assert!(found.iter().any(|line| line.contains(info)), "{found:#?}");
 }

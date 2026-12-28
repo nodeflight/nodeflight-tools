@@ -288,6 +288,70 @@ fn marks_belong_to_the_graph_of_the_wire() {
     assert!(titles(&Annotations::of_instances(&computed, "b.nfgraph")).is_empty());
 }
 
+/// The mark of an instance names what its input leads to, in the top graph and in
+/// a graph that has instances itself.
+#[test]
+fn an_input_of_an_instance_has_one_mark_for_its_readers() {
+    let world = World::new();
+    let name = |text: &str| Name::new(text).expect("name is valid");
+    let block = |text: &str| HierarchicalName::new(text).expect("name is valid");
+    let input = |text: &str| {
+        let (name, input) = text.split_once('.').expect("input has a block");
+        (block(name), input.to_owned())
+    };
+    let transfer = |text| {
+        let rate = Transfer::Rate {
+            producer: name("fast"),
+            consumer: name("slow"),
+        };
+        (input(text), rate)
+    };
+    let instance = Instance {
+        name: block("x"),
+        schedules: BTreeMap::new(),
+        params: BTreeMap::new(),
+    };
+    let readers = |texts: &[&str]| texts.iter().map(|text| input(text)).collect();
+    let computed = Computed {
+        rates: BTreeMap::from([
+            (name("fast"), "1000".to_owned()),
+            (name("slow"), "100".to_owned()),
+        ]),
+        transfers: ["i/a.p", "i/b.p", "i/b.q", "x/i/a.p", "x/i/b.p"]
+            .map(transfer)
+            .into(),
+        lowered: BTreeMap::from([
+            (input("i.in"), readers(&["i/b.q", "i/b.p", "i/a.p"])),
+            (input("x/i.in"), readers(&["x/i/a.p", "x/i/b.p"])),
+        ]),
+        instances: BTreeMap::from([("a.nfgraph".to_owned(), vec![instance])]),
+        ..Computed::default()
+    };
+    let nodes = "block i graph=\"wave/lowpass1\" { at 0 0; input in from=\"i.out\"; }";
+    let graph = graph(nodes);
+    let marks = |annotations: &Annotations| {
+        let diagram = GraphDiagram::new(&graph, |block| world.interface(&graph, block));
+        let svg = render_svg(&diagram, annotations);
+        assert_well_formed(&svg);
+        assert_eq!(texts(&svg).last(), Some(&"rate transition"));
+        // The second diamond is the one of the legend.
+        assert_eq!(
+            svg.matches("fill=\"#333333\" stroke=\"#ffffff\"").count(),
+            2
+        );
+        let marks = annotations.marks("i", "in");
+        marks.map(|mark| mark.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        marks(&Annotations::of_top(&computed)),
+        ["i/a.p: from fast at 1000 Hz to slow at 100 Hz, and 2 more inputs"]
+    );
+    assert_eq!(
+        marks(&Annotations::of_instances(&computed, "a.nfgraph")),
+        ["x/i/a.p: from fast at 1000 Hz to slow at 100 Hz, and 1 more input"]
+    );
+}
+
 /// Instances can give the same wire different quantities.
 #[test]
 fn a_wire_has_the_quantities_of_all_instances() {

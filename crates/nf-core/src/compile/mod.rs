@@ -65,7 +65,7 @@ pub use allocation::{
     PeripheralParts, PeripheralUse, SlotResource,
 };
 pub use analysis::{
-    Computed, Instance, Placement, Transfer, computed, execution_order, param_quantities,
+    Computed, InputName, Instance, Placement, Transfer, computed, execution_order, param_quantities,
 };
 use design::Draft;
 use device::{Definition, Internal, OutputPaths};

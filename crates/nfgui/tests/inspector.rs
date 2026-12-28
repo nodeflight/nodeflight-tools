@@ -737,6 +737,29 @@ fn a_wire_shows_its_ends_and_what_the_compiler_finds() {
     );
 }
 
+/// The inport of an instance hides a reader at a lower rate.
+#[test]
+fn an_input_of_an_instance_shows_the_rate_transition_inside() {
+    const INSIDE: &str = "part/keep.in: from fast at 1000 Hz to slow at 100 Hz";
+    let mut files = files();
+    let graph = GRAPH.replace("arg loop=fast;", "arg loop=slow;");
+    files.insert(TOP.to_owned(), canonical(TOP, &graph));
+    let place = Place::with(&files);
+    let mut editor = open(&place);
+    editor.select("part");
+    assert_eq!(editor.value("Rate transition"), INSIDE);
+    // The last part of the wire is level.
+    editor.click_at(editor.center("part: in") - vec2(25.0, 0.0));
+    assert_eq!(editor.value("Target"), "part.in");
+    assert_eq!(editor.value("Rate transition"), INSIDE);
+    assert!(!editor.has("Transfer"));
+
+    let place = self::place();
+    let mut editor = open(&place);
+    editor.select("part");
+    assert!(!editor.has("Rate transition"));
+}
+
 #[test]
 fn several_items_show_what_is_common() {
     let place = place();

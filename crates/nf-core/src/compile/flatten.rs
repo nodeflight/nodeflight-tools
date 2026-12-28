@@ -62,7 +62,7 @@ enum Missing {
 pub(super) struct InstanceId(usize);
 
 /// Instances of graphs.
-struct Tree<'a, 'p> {
+pub(super) struct Tree<'a, 'p> {
     /// By index of the graph.
     units: &'a [Unit<'p>],
     instances: Vec<Instance<'p>>,
@@ -178,10 +178,12 @@ impl WireNode<'_> {
     }
 }
 
-impl<'p> Flat<'_, 'p> {
-    /// Returns whether the draft has every block of the project.
-    pub(super) fn has_every_block(&self) -> bool {
-        self.missing.is_empty()
+impl<'a, 'p> Flat<'a, 'p> {
+    /// Returns the design with its instances; `None` when a block or an argument
+    /// has an error.
+    pub(super) fn complete(self) -> Option<(Design<'p, Argument<'p>>, Tree<'a, 'p>)> {
+        let draft = self.missing.is_empty().then_some(self.draft)?;
+        Some((draft.complete()?, self.tree))
     }
 
     /// Returns whether an item of the name may be in a part that is not known.
@@ -335,9 +337,33 @@ struct Trace<'p> {
     /// First input of the root on the way; `None` for a wire inside of an
     /// instance.
     top: Option<&'p Input>,
+    /// Instances that hold the input and are entered on the way, innermost
+    /// first, each with the index of its inport.
+    entered: Vec<(InstanceId, usize)>,
 }
 
 impl<'a, 'p> Tree<'a, 'p> {
+    /// Returns the inports through which a wire reaches an input of a block, one
+    /// per instance that holds the block and not the source, innermost first.
+    /// Each has the name of its instance.
+    pub(super) fn inports<A>(
+        &self,
+        block: &Block<'p, A>,
+        argument: &catalog::Argument,
+    ) -> Vec<(&HierarchicalName, &'p Name)> {
+        let trace = self
+            .holder(block)
+            .zip(block.input(argument))
+            .map(|(instance, input)| self.trace(instance, input));
+        let entered = trace.into_iter().flat_map(|trace| trace.entered);
+        let inports = entered.filter_map(|(instance, index)| {
+            let ports = self.unit(instance).source.content().inports.as_slice();
+            let name = self.instances[instance.0].name()?;
+            Some((name, &ports[index].name.value))
+        });
+        inports.collect()
+    }
+
     fn unit(&self, instance: InstanceId) -> &'a Unit<'p> {
         &self.units[self.instances[instance.0].graph.0]
     }
@@ -373,19 +399,20 @@ impl<'a, 'p> Tree<'a, 'p> {
         let mut at = instance;
         let is_root = |id: InstanceId| self.instances[id.0].name().is_none();
         let mut top = is_root(at).then_some(input);
+        let mut entered = Vec::new();
+        // Innermost instance around the input that the way has not left. A wire
+        // may pass through other instances, and return to one that it has left.
+        let mut inside = instance;
         let mut source = &input.source;
         // Only a wire without a driver returns to a place.
         let mut seen = BTreeSet::new();
-        loop {
+        let link = 'way: loop {
             let mut reference = match source {
                 Source::Param(name) => {
                     let mut params = self.unit(at).source.content().params.iter();
                     let index = params.position(|param| param.name.value == name.value);
                     let id = index.and_then(|index| self.instances[at.0].params[index]);
-                    return Trace {
-                        link: id.map(Link::Param),
-                        top,
-                    };
+                    break id.map(Link::Param);
                 }
                 Source::Wire { from, .. } => &from.value,
             };
@@ -393,17 +420,14 @@ impl<'a, 'p> Tree<'a, 'p> {
             let inport = loop {
                 match self.driver(at, reference) {
                     Some(Driver::Output(link)) => {
-                        return Trace {
-                            link: Some(link),
-                            top,
-                        };
+                        break 'way Some(link);
                     }
                     Some(Driver::Outport(instance, from)) => {
                         at = instance;
                         reference = from;
                     }
                     Some(Driver::Inport(_, inport)) => break inport,
-                    None => return Trace { link: None, top },
+                    None => break 'way None,
                 }
             };
             // Up to the graph that holds the instance.
@@ -413,14 +437,19 @@ impl<'a, 'p> Tree<'a, 'p> {
                 Some((parent, *input))
             });
             let Some((parent, input)) = fed.filter(|_| seen.insert((at, inport))) else {
-                return Trace { link: None, top };
+                break None;
             };
+            if at == inside {
+                entered.push((at, inport));
+                inside = parent;
+            }
             at = parent;
             source = &input.source;
             if is_root(at) {
                 top = top.or(Some(input));
             }
-        }
+        };
+        Trace { link, top, entered }
     }
 
     /// Finds what a wire of the graph of `instance` reads; `None` when an error

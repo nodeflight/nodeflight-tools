@@ -90,6 +90,14 @@ impl<'a, 'p> Timing<'a, 'p> {
         (producer != consumer).then_some(Transition { producer, consumer })
     }
 
+    /// Returns whether the reader of a transition runs at a lower rate than the
+    /// source. A rate that is not known is not lower.
+    pub(super) fn is_lowering(&self, transition: Transition) -> bool {
+        let number = |schedule| self.rate(schedule).and_then(Constant::number);
+        let rates = (number(transition.consumer), number(transition.producer));
+        matches!(rates, (Some(consumer), Some(producer)) if consumer < producer)
+    }
+
     /// Reports the delays and the rate transitions.
     pub(super) fn report(&self, diagnostics: &mut Vec<Diagnostic>) {
         for (id, block) in self.design.blocks() {
@@ -114,7 +122,7 @@ impl<'a, 'p> Timing<'a, 'p> {
                     let producer = self.rate(transition.producer);
                     let headline =
                         format!("{reads} at {} from {}", shown(consumer), shown(producer));
-                    if is_lower(consumer, producer) {
+                    if self.is_lowering(transition) {
                         let headline = format!("{headline} without low-pass");
                         push(Severity::Warning, RATE_WARNING, headline);
                     } else {
@@ -148,11 +156,6 @@ pub(super) fn rate<'p, A: Slot<'p>>(block: &Block<'p, A>) -> Option<Constant> {
         },
         _ => None,
     }
-}
-
-fn is_lower(consumer: Option<Constant>, producer: Option<Constant>) -> bool {
-    let number = |rate: Option<Constant>| rate.and_then(Constant::number);
-    matches!((number(consumer), number(producer)), (Some(a), Some(b)) if a < b)
 }
 
 fn shown(rate: Option<Constant>) -> String {

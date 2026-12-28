@@ -85,6 +85,36 @@ fn a_library_graph_has_the_marks_of_its_instances() {
     );
 }
 
+/// The input of an instance has the mark of the reader inside of it, and only of
+/// one at a lower rate.
+#[test]
+fn an_instance_shows_the_rate_transition_inside_of_it() {
+    let root = project("render-instance", "bench-lib");
+    let path = root.join("bench-lib.nfproj");
+    let inside = "low/err.pos: from fast at 1000 Hz to slow at 100 Hz";
+    let before = draw(&[text(&path)]);
+    assert!(!before.contains("/err.pos: "), "{before}");
+    edit(
+        &root.join("system.nfgraph"),
+        "block sine ",
+        "block low graph=\"wave/lowpass1\" {
+    at 440 200
+    arg loop=slow
+    input in from=\"lp.out\"
+}
+block sine ",
+    );
+    let svg = draw(&[text(&path)]);
+    assert_eq!(count(&svg, inside), 1, "{svg}");
+    // The input of `lp` leads to a reader at a higher rate.
+    assert_eq!(svg.matches("/err.pos: ").count(), 1, "{svg}");
+    // The diamond inside belongs to both instances.
+    let inner = draw(&[text(&path), "--graph", "wave/lowpass1"]);
+    let both = "low: from fast at 1000 Hz to slow at 100 Hz; \
+                lp: from slow at 100 Hz to fast at 1000 Hz";
+    assert_eq!(count(&inner, both), 1, "{inner}");
+}
+
 #[test]
 fn every_example_is_drawn_with_every_wire() {
     for (example, file, graph, wires) in [
