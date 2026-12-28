@@ -185,7 +185,7 @@ fn arguments_of(module: &Module) -> Vec<Signature<'_>> {
             name: &argument.name,
             shape: match &argument.kind {
                 ArgumentKind::Peripheral { accepts, .. } => Shape::Peripheral(*accepts),
-                ArgumentKind::Schedule { direction, .. } => Shape::Schedule(*direction),
+                ArgumentKind::Schedule { port, .. } => Shape::Schedule(port.direction()),
                 ArgumentKind::Link { signal, .. } => Shape::Link(signal.link_type()),
                 ArgumentKind::Const(constant) => Shape::Const(constant.value_type()),
                 ArgumentKind::Text { .. } => Shape::Text,

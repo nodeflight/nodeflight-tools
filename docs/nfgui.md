@@ -360,7 +360,7 @@ frequency, and two pins with the same number on different ports share an externa
 | Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note |
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Port, note | Its fields |
-| Wire | Source, target and quantity, the delay of a feedback, and the change of the rate, also one to a [lower rate inside of an instance](nfutil.md#drawing) that the wire enters |
+| Wire | Source, target and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
 | Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
 The row of a schedule, a param or a port has its name first. A summary of the type or the

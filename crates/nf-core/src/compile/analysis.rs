@@ -40,8 +40,8 @@ pub struct Computed {
     /// Inputs that read a value of another run or of another schedule, by block
     /// and argument. Empty when a block cannot be resolved.
     pub transfers: BTreeMap<InputName, Transfer>,
-    /// Inputs in `transfers` that read a source outside of an instance at a lower
-    /// rate, by the instance, at any depth around them, and its inport.
+    /// Inputs in `transfers` that read a source outside of an instance and have a rate
+    /// warning, by the instance, at any depth around them, and its inport.
     pub lowered: BTreeMap<InputName, BTreeSet<InputName>>,
     /// Instances of each graph below the top graph, sorted by name, by the
     /// project path of the graph file.
@@ -90,8 +90,8 @@ pub fn computed(project: &LoadedProject) -> Computed {
     let draft = &flat.draft;
     let mut rates = BTreeMap::new();
     for block in &draft.blocks {
-        for (_, schedule) in block.schedules(Direction::Out) {
-            if let Some(rate) = timing::rate(block) {
+        for (argument, schedule) in block.schedules(Direction::Out) {
+            if let Some(rate) = timing::rate(block, argument) {
                 let name = draft.schedule(schedule).name.value.clone();
                 rates.insert(name, rate.to_string());
             }
@@ -164,7 +164,7 @@ fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<Execution> {
             let transfer = if timing.is_delayed(id, link) {
                 Transfer::Delay
             } else if let Some(transition) = timing.transition(id, link) {
-                if timing.is_lowering(transition) {
+                if timing.needs_low_pass(argument, transition) {
                     for (instance, inport) in tree.inports(block, argument) {
                         let inport = (instance.clone(), inport.to_string());
                         lowered.entry(inport).or_default().insert(input());

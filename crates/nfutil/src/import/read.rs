@@ -127,8 +127,8 @@ impl<'c> Block<'c> {
     pub fn schedules(&self, direction: Direction) -> impl Iterator<Item = usize> {
         self.arguments().filter_map(
             move |(argument, item)| match (&argument.kind, &item.value) {
-                (ArgumentKind::Schedule { direction: own, .. }, Value::Schedule(schedule))
-                    if *own == direction =>
+                (ArgumentKind::Schedule { port, .. }, Value::Schedule(schedule))
+                    if port.direction() == direction =>
                 {
                     Some(*schedule)
                 }

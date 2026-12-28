@@ -20,7 +20,7 @@ or `sectors`.
 - A variable in the quantity of an output is in an argument, or is the whole
   quantity of an output of the module; see [Free quantities](#free-quantities).
 - An `int` limit or default is in the range of `int32_t`, and a `float` one
-  rounds to a finite binary32 value.
+  rounds to a finite binary32 value. A `rate` rounds to one above 0.
 - The comparison of `.nfboard` with the boot file and with the build of its
   deployment is left to the firmware build.
 
@@ -90,6 +90,25 @@ the description file, in the same directory.
 A symbol that is missing or has an error is a
 [warning](nfsym.md#symbols-of-a-catalog), and the block is a rectangle. It does
 not get the other symbol of the module.
+
+## Rates
+
+Two properties of an `arg` tell the tools how a module relates to the rate of a
+schedule. They are valid in every version of the format.
+
+```kdl
+arg schedule kind=scheduler dir=out rate=8000 { doc "Triggered after each sample."; }
+arg in kind=link type=float quantity="x" downsample=#true { doc "Value to log."; }
+```
+
+| Property | Valid on | Value | Meaning |
+| - | - | - | - |
+| `rate` | `kind=scheduler dir=out` | Integer or float above 0, in Hz | Nominal rate of the schedule, which the module fixes. Without it, a constant can give the [rate](nfgraph.md#schedules-and-rates) |
+| `downsample` | `kind=link`, every type | `#true` or `#false`, default `#false` | The input is meant to read single samples of a faster source. A transition to a lower rate gives a `rate info` in place of the [`rate warning`](nfgraph.md#errors) |
+
+- `optional=#true` is valid beside both.
+- The input of a low-pass filter is no such input: on a slower schedule, it reads
+  single samples before it filters.
 
 ## Optional properties of `.nfchip`
 
@@ -170,6 +189,8 @@ module sim_in_f {
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
 | `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |
 | `[schema error]: Unexpected <property> on arming <item>` | E | A permit has no quantity and no range |
+| `[schema error]: Unexpected rate on dir=in <item>` | E | The schedule has its rate from its source |
+| `[range error]: Invalid value <value> of rate, expected above 0` | E | The rate is 0 or negative |
 | `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol` or `type arming` |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
@@ -229,8 +250,8 @@ module sim_in_f {
 Two catalogs are compatible for a configuration when every module type that it
 uses has the same arguments and outputs in both, in the same order: name,
 kind, type, direction of a schedule, and whether the argument is optional.
-Documentation, `class`, `warning`, `symbol`, quantities, ranges and defaults do
-not count, since the firmware does not contain them.
+Documentation, `class`, `warning`, `symbol`, quantities, ranges, defaults, `rate`
+and `downsample` do not count, since the firmware does not contain them.
 
 | Error | Severity | Condition |
 | - | - | - |

@@ -27,9 +27,8 @@ use common::descriptions::{
     FAMILY, INDEX, MODULES, TYPES, UNITS, errors, export_files, file, replace,
 };
 use nf_core::catalog::{
-    ArgumentKind, Bounds, Catalog, Constant, Descriptions, Direction, InterfaceType, Listing,
-    Module, Modules, Omission, PeripheralFilter, Quantity, Resource, ResourceKind, Signal,
-    read_board,
+    ArgumentKind, Bounds, Catalog, Constant, Descriptions, InterfaceType, Listing, Module, Modules,
+    Omission, PeripheralFilter, Quantity, Resource, ResourceKind, SchedulePort, Signal, read_board,
 };
 use nf_core::diagnostic::Diagnostic;
 use nf_core::netlist::{
@@ -88,7 +87,7 @@ fn modules_have_typed_arguments() {
     assert_eq!(
         module.arguments[0].kind,
         ArgumentKind::Schedule {
-            direction: Direction::In,
+            port: SchedulePort::In,
             optional: false
         }
     );

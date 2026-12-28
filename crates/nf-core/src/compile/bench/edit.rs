@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_kdl::Span;
 
 use super::{INPUT_OUTPUT, SCHEDULE};
-use crate::catalog::{ArgumentKind, Direction, Modules};
+use crate::catalog::{Direction, Modules};
 use crate::model::{
     Argument, ArgumentValue, At, Block, BlockKind, Graph, GraphReference, Input, Items, Key,
     LoadedProject, MAX_NAME_BYTES, Name, Orientation, Outport, Place, Point, Side, Source,
@@ -69,13 +69,7 @@ pub(super) fn drives(block: &Block, schedule: &str, modules: &Modules) -> bool {
     let arguments = modules.get(&module.value).into_iter();
     let mut arguments = arguments.flat_map(|module| &module.arguments);
     arguments.any(|argument| {
-        let is_source = matches!(
-            argument.kind,
-            ArgumentKind::Schedule {
-                direction: Direction::Out,
-                ..
-            }
-        );
+        let is_source = argument.kind.direction() == Some(Direction::Out);
         let given = block.arguments.get(&argument.name);
         let given = given.map(|given| &given.value.value);
         is_source && matches!(given, Some(ArgumentValue::Text(text)) if text == schedule)

@@ -49,7 +49,7 @@ pub enum MarkKind {
     /// The input takes the delay of a feedback.
     Delay,
     /// The input reads an output of another schedule, or leads to an input inside of
-    /// an instance that reads it at a lower rate.
+    /// an instance that has a rate warning.
     Rate,
 }
 

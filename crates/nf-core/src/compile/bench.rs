@@ -59,7 +59,7 @@ use super::stages::Stages;
 use super::timing::RATE_WARNING;
 use super::value::Constant;
 use super::{Resolution, order, timing};
-use crate::catalog::{ArgumentKind, Direction, Module};
+use crate::catalog::{self, ArgumentKind, Direction, Module};
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::{
     ArgumentValue, At, BlockKind, BlockOrder, File, Graph, GraphReference, HierarchicalName, Items,
@@ -243,17 +243,27 @@ fn project_rate(draft: &Draft<'_>, schedule: &str) -> Option<f64> {
     let mut schedule = schedule;
     while seen.insert(schedule) {
         let mut blocks = draft.blocks.iter();
-        let source = blocks.find(|block| {
-            let mut driven = block.schedules(Direction::Out);
-            driven.any(|(_, id)| *draft.schedule(id).name.value == *schedule)
-        })?;
+        let (source, argument) =
+            blocks.find_map(|block| Some((block, driving_argument(draft, block, schedule)?)))?;
         if source.module.name != DIVIDER_MODULE.0 {
-            return Some(timing::rate(source)?.number()? / divisor);
+            return Some(timing::rate(source, argument)?.number()? / divisor);
         }
         divisor *= f64::from(integer(source, DIVIDER_MODULE.1)?);
         schedule = &draft.schedule(source.run_by()?).name.value;
     }
     None
+}
+
+/// Returns the argument by which a block is the source of a schedule; `None` when it
+/// is not its source.
+fn driving_argument<'p>(
+    draft: &Draft<'p>,
+    block: &FlatBlock<'p, Option<Argument<'p>>>,
+    schedule: &str,
+) -> Option<&'p catalog::Argument> {
+    let mut driven = block.schedules(Direction::Out);
+    let found = driven.find(|(_, id)| *draft.schedule(*id).name.value == *schedule);
+    found.map(|(argument, _)| argument)
 }
 
 /// Input of the bench, before its schedule is known.
@@ -533,7 +543,9 @@ impl<'a, 's> Builder<'a, 's> {
                 ScheduleFrequency::Scenario(_) => FrequencyOrigin::Scenario,
                 ScheduleFrequency::Override(_) => {
                     let source = self.sources(draft, resolved.name).next();
-                    let rate = source.and_then(timing::rate);
+                    let rate = source.and_then(|source| {
+                        timing::rate(source, driving_argument(draft, source, resolved.name)?)
+                    });
                     FrequencyOrigin::Override {
                         project: rate.and_then(Constant::number),
                     }
@@ -556,9 +568,7 @@ impl<'a, 's> Builder<'a, 's> {
         schedule: &str,
     ) -> impl Iterator<Item = &'d FlatBlock<'p, Option<Argument<'p>>>> {
         draft.blocks.iter().filter(move |block| {
-            let mut driven = block.schedules(Direction::Out);
-            let is_source = driven.any(|(_, id)| *draft.schedule(id).name.value == *schedule);
-            is_source && !self.is_cut(&block.name)
+            driving_argument(draft, block, schedule).is_some() && !self.is_cut(&block.name)
         })
     }
 

@@ -21,7 +21,8 @@ use std::collections::BTreeMap;
 
 use super::Builder;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, Direction, LinkType, Module, Numeric, Quantity, Signal, ValueType,
+    self, ArgumentKind, Bounds, LinkType, Module, Numeric, Quantity, SchedulePort, Signal,
+    ValueType,
 };
 use crate::compile::scenario::ScheduleFrequency;
 use crate::model::{ArgumentValue, Block, BlockKind, Graph, Name, Named, Source, WireReference};
@@ -70,25 +71,26 @@ impl Builder<'_, '_> {
                         && graph.schedules.get(text).is_some()
                     {
                         let is_source = id == self.test && self.is_only_source(block, text);
-                        let direction = if is_source {
-                            Direction::Out
+                        let port = if is_source {
+                            SchedulePort::Out { rate: None }
                         } else {
-                            Direction::In
+                            SchedulePort::In
                         };
                         let optional = true;
                         argument(
                             given.name.as_str(),
-                            ArgumentKind::Schedule {
-                                direction,
-                                optional,
-                            },
+                            ArgumentKind::Schedule { port, optional },
                         );
                     }
                 }
                 for input in &block.inputs {
                     let signal = signal(types.of_source(&input.source));
-                    let optional = true;
-                    argument(input.name(), ArgumentKind::Link { signal, optional });
+                    let kind = ArgumentKind::Link {
+                        signal,
+                        downsample: false,
+                        optional: true,
+                    };
+                    argument(input.name(), kind);
                 }
                 for (output, link_type) in types.outputs(block.name()) {
                     if !module.outputs.iter().any(|other| other.name == **output) {

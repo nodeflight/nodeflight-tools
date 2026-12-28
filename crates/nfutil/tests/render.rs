@@ -114,6 +114,18 @@ block sine ",
     let both = "low: from fast at 1000 Hz to slow at 100 Hz; \
                 lp: from slow at 100 Hz to fast at 1000 Hz";
     assert_eq!(count(&inner, both), 1, "{inner}");
+
+    // A reader of single samples has no warning, which the mark of the instance
+    // stands for. The transition inside stays.
+    let from = "arg pos kind=link type=float quantity=\"x\"";
+    edit(
+        &root.join("catalog/modules/arithmetic.nfmod"),
+        from,
+        &format!("{from} downsample=#true"),
+    );
+    let svg = draw(&[text(&path)]);
+    assert!(!svg.contains("/err.pos: "), "{svg}");
+    assert_eq!(draw(&[text(&path), "--graph", "wave/lowpass1"]), inner);
 }
 
 #[test]

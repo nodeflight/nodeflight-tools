@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use nf_core::catalog::symbol::ParamLinks;
-use nf_core::catalog::{ArgumentKind, Direction, Units};
+use nf_core::catalog::{Direction, Units};
 use nf_core::compile::{Allocation, Computed, Wiring, compile, computed};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
@@ -451,7 +451,7 @@ impl Snapshot {
                 let symbol = catalog.symbol(name, ParamLinks::of_count(0));
                 let arguments = module.arguments.iter().filter(|argument| {
                     let direction = Direction::In;
-                    matches!(argument.kind, ArgumentKind::Schedule { direction: own, optional: false } if own == direction)
+                    argument.kind.direction() == Some(direction) && !argument.kind.is_optional()
                 });
                 let names = arguments.map(|argument| argument.name.as_str());
                 (Interface::Module(module, symbol), name, names.collect())

@@ -55,7 +55,7 @@ fn omission<T: ToString>(omission: &Omission<T>) -> Option<String> {
 pub(super) fn argument(kind: &ArgumentKind) -> String {
     let word = match kind {
         ArgumentKind::Peripheral { accepts, .. } => format!("peripheral, {accepts}"),
-        ArgumentKind::Schedule { direction, .. } => format!("schedule, {direction}"),
+        ArgumentKind::Schedule { port, .. } => format!("schedule, {}", port.direction()),
         ArgumentKind::Text { .. } => "text".to_owned(),
         ArgumentKind::Link { signal: own, .. } => signal(own),
         ArgumentKind::Const(constant) => {

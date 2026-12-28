@@ -20,7 +20,7 @@
 use super::design::{Argument, Block, BlockId, Design, Link, ScheduleId, Slot};
 use super::order::Execution;
 use super::value::Constant;
-use crate::catalog::{ArgumentKind, Constant as ConstantKind, Direction, Quantity};
+use crate::catalog::{self, ArgumentKind, Direction, RateSource};
 use crate::diagnostic::{Diagnostic, Severity};
 
 /// Code of the warnings about rates.
@@ -46,8 +46,8 @@ impl<'a, 'p> Timing<'a, 'p> {
     pub(super) fn new(design: &'a Design<'p, Argument<'p>>, executions: &[Execution]) -> Self {
         let mut rates = vec![None; design.schedules.len()];
         for block in &design.blocks {
-            for (_, schedule) in block.schedules(Direction::Out) {
-                rates[schedule.0] = rate(block);
+            for (argument, schedule) in block.schedules(Direction::Out) {
+                rates[schedule.0] = rate(block, argument);
             }
         }
         // The blocks of an earlier stage run first in their schedule.
@@ -90,9 +90,26 @@ impl<'a, 'p> Timing<'a, 'p> {
         (producer != consumer).then_some(Transition { producer, consumer })
     }
 
-    /// Returns whether the reader of a transition runs at a lower rate than the
-    /// source. A rate that is not known is not lower.
-    pub(super) fn is_lowering(&self, transition: Transition) -> bool {
+    /// Returns whether a transition at the input `reader` loses values that it needs:
+    /// the reader runs at a lower rate than the source, and is not meant to read
+    /// single samples. A rate that is not known is not lower.
+    ///
+    /// The warning of the input and the mark at the instances around it follow
+    /// from this one rule.
+    pub(super) fn needs_low_pass(
+        &self,
+        reader: &catalog::Argument,
+        transition: Transition,
+    ) -> bool {
+        if matches!(
+            reader.kind,
+            ArgumentKind::Link {
+                downsample: true,
+                ..
+            }
+        ) {
+            return false;
+        }
         let number = |schedule| self.rate(schedule).and_then(Constant::number);
         let rates = (number(transition.consumer), number(transition.producer));
         matches!(rates, (Some(consumer), Some(producer)) if consumer < producer)
@@ -122,7 +139,7 @@ impl<'a, 'p> Timing<'a, 'p> {
                     let producer = self.rate(transition.producer);
                     let headline =
                         format!("{reads} at {} from {}", shown(consumer), shown(producer));
-                    if self.is_lowering(transition) {
+                    if self.needs_low_pass(argument, transition) {
                         let headline = format!("{headline} without low-pass");
                         push(Severity::Warning, RATE_WARNING, headline);
                     } else {
@@ -134,27 +151,18 @@ impl<'a, 'p> Timing<'a, 'p> {
     }
 }
 
-/// Returns the rate of the schedule that a block drives: the only constant with
-/// the quantity `1/time`.
-pub(super) fn rate<'p, A: Slot<'p>>(block: &Block<'p, A>) -> Option<Constant> {
-    let frequency = Quantity::parse("1/time");
-    let is_rate = |kind: &ArgumentKind| match kind {
-        ArgumentKind::Const(ConstantKind::Float { numeric, .. }) => {
-            Some(&numeric.quantity) == frequency.as_ref()
-        }
-        ArgumentKind::Const(ConstantKind::Int { numeric, .. }) => {
-            Some(&numeric.quantity) == frequency.as_ref()
-        }
-        _ => false,
-    };
-    let slots = block.module.arguments.iter().zip(&block.arguments);
-    let mut rates = slots.filter(|(argument, _)| is_rate(&argument.kind));
-    match (rates.next(), rates.next()) {
-        (Some((_, slot)), None) => match slot.value() {
+/// Returns the rate of the schedule that a block drives by the argument
+/// `schedule`; `None` when it is not known.
+pub(super) fn rate<'p, A: Slot<'p>>(
+    block: &Block<'p, A>,
+    schedule: &catalog::Argument,
+) -> Option<Constant> {
+    match block.module.rate_source(schedule)? {
+        RateSource::Module(rate) => Some(Constant::Float(rate.hertz())),
+        RateSource::Argument(index) => match block.arguments.get(index)?.value() {
             Some(Argument::Constant(rate)) => Some(rate),
             _ => None,
         },
-        _ => None,
     }
 }
 

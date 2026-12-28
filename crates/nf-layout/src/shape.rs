@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 
 use nf_core::catalog::symbol::{self, Symbol};
-use nf_core::catalog::{ArgumentKind, Direction, Module};
+use nf_core::catalog::{Direction, Module};
 use nf_core::model::{
     Argument, ArgumentValue, Block, Graph, Inport, MovedOutput, Named, Orientation, Outport, Point,
     Side, Size, Source, WireReference,
@@ -183,9 +183,10 @@ impl<'a> Interface<'a> {
         let Self::Module(module, _) = self else {
             return Vec::new();
         };
-        let arguments = module.arguments.iter().filter(|argument| {
-            matches!(argument.kind, ArgumentKind::Schedule { direction: own, .. } if own == direction)
-        });
+        let arguments = module
+            .arguments
+            .iter()
+            .filter(|argument| argument.kind.direction() == Some(direction));
         let names = arguments.filter_map(|argument| match block.arguments.get(&argument.name) {
             Some(Argument { value, .. }) => match &value.value {
                 ArgumentValue::Text(name) => Some(name.as_str()),

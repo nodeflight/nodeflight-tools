@@ -104,7 +104,9 @@ fn omission<T: ToString>(omission: &Omission<T>) -> Option<String> {
 pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
     let (word, mut parts, last) = match kind {
         ArgumentKind::Peripheral { accepts, .. } => ("peripheral", vec![accepts.to_string()], None),
-        ArgumentKind::Schedule { direction, .. } => ("schedule", vec![direction.to_string()], None),
+        ArgumentKind::Schedule { port, .. } => {
+            ("schedule", vec![port.direction().to_string()], None)
+        }
         ArgumentKind::Link { signal: s, .. } => ("link", signal(s, units), None),
         ArgumentKind::Const(constant) => {
             let (parts, last) = match constant {

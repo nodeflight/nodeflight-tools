@@ -379,11 +379,7 @@ impl<'c> Semantics<'c> {
             }
         }
         for (argument, word) in given() {
-            if let ArgumentKind::Schedule {
-                direction: Direction::Out,
-                ..
-            } = argument.kind
-            {
+            if argument.kind.direction() == Some(Direction::Out) {
                 if self.driven.contains(&word.value) || effects.driven.contains(&word.value) {
                     return Err(word.fault(FaultKind::ScheduleHasSource));
                 }

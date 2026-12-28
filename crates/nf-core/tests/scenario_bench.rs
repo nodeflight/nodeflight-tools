@@ -206,6 +206,10 @@ module board_clock {
     arg f kind=const type=int quantity="1/time" min=1 { doc "F."; }
     output n type=float quantity="1" { doc "N."; }
 }
+module board_fixed {
+    doc "Source of a schedule with a rate of its own."
+    arg s kind=scheduler dir=out rate=1000 { doc "S."; }
+}
 "#;
 
 /// Two schedules, the second one by the runs of the first one.
@@ -614,6 +618,32 @@ fn an_override_takes_the_place_of_the_source() {
             "slow 50/[]=50 Override { project: Some(100.0) } Project(1)",
         ],
     );
+}
+
+/// The simulation replaces a source whose module fixes the rate.
+#[test]
+fn a_rate_of_a_module_is_the_rate_of_the_project() {
+    let fixed = DRIVEN.replace("module=sch_sim", "module=board_fixed");
+    let fixed = fixed.replace("schedule=fast frequency=1000", "s=fast");
+    let half = "schedule fast frequency=500 override=#true\nrecord b.out";
+    let found = |top: &str| {
+        let mut files = files(top, "", half);
+        // The module of a source that is replaced is in both catalogs.
+        files.insert("sim/modules/board.nfmod".to_owned(), BOARD.into());
+        with_bench(&files, "s.nfscen", |bench| {
+            compiled(bench);
+            (schedules(bench).swap_remove(0), texts(&bench.warnings))
+        })
+    };
+    let replaced = "fast 500/[]=500 Override { project: Some(1000.0) } Project(2)";
+    let warning = "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz";
+    assert_eq!(
+        found(&fixed),
+        (replaced.to_owned(), vec![warning.to_owned()])
+    );
+    // The project has the wrong rate itself.
+    let wrong = fixed.replace("out_frequency=100", "out_frequency=200");
+    assert_eq!(found(&wrong), (replaced.to_owned(), Vec::new()));
 }
 
 #[test]

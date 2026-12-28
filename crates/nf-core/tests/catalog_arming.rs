@@ -56,7 +56,10 @@ fn a_module_has_class_warning_and_permits() {
     let module = modules(&catalog).get("m").expect("module exists");
     assert_eq!(module.class, Some(Class::Dangerous));
     assert_eq!(module.warning.as_deref(), Some("Mind the propeller."));
-    let ArgumentKind::Link { signal, optional } = &module.arguments[0].kind else {
+    let ArgumentKind::Link {
+        signal, optional, ..
+    } = &module.arguments[0].kind
+    else {
         panic!("{:?}", module.arguments[0]);
     };
     assert_eq!(signal.link_type(), LinkType::Arming);

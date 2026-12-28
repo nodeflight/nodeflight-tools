@@ -82,12 +82,14 @@ pub enum ArgumentKind {
         optional: bool,
     },
     /// Name of a schedule.
-    Schedule {
-        direction: Direction,
+    Schedule { port: SchedulePort, optional: bool },
+    /// Output of an instance, or a parameter.
+    Link {
+        signal: Signal,
+        /// The input is meant to read single samples of a faster source.
+        downsample: bool,
         optional: bool,
     },
-    /// Output of an instance, or a parameter.
-    Link { signal: Signal, optional: bool },
     /// Number, `true` or `false`.
     Const(Constant),
     /// Any word.
@@ -99,6 +101,32 @@ pub enum ArgumentKind {
 pub enum PeripheralFilter {
     Any,
     Only(InterfaceType),
+}
+
+/// What a schedule argument does with the schedule.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SchedulePort {
+    /// The schedule runs the module.
+    In,
+    /// The module is the source of the schedule.
+    Out {
+        /// `None` for a module that does not fix the rate.
+        rate: Option<Rate>,
+    },
+}
+
+/// Nominal rate of a schedule in Hz, finite and above 0. The firmware has it as
+/// a binary32 number as well. `Display` writes the number.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Rate(f32);
+
+/// Where the rate of a schedule is, that a block of a module drives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RateSource {
+    /// The module fixes the rate.
+    Module(Rate),
+    /// The value of the argument with this index is the rate.
+    Argument(usize),
 }
 
 /// Relation of a module to a schedule.
@@ -211,6 +239,36 @@ impl Module {
         Some(format!("{} uses {}: {text}", Shown(block), self.name))
     }
 
+    /// Returns where the rate is of the schedule that the argument `schedule` of the
+    /// module drives: the rate of the argument, else the only constant with the
+    /// quantity `1/time`. `None` for a rate that the description does not tell, and
+    /// for an argument that drives no schedule.
+    pub fn rate_source(&self, schedule: &Argument) -> Option<RateSource> {
+        let ArgumentKind::Schedule {
+            port: SchedulePort::Out { rate },
+            ..
+        } = schedule.kind
+        else {
+            return None;
+        };
+        if let Some(rate) = rate {
+            return Some(RateSource::Module(rate));
+        }
+        let frequency = Quantity::parse("1/time");
+        let arguments = self.arguments.iter().enumerate();
+        let mut constants = arguments.filter(|(_, argument)| match &argument.kind {
+            ArgumentKind::Const(constant) => {
+                let quantity = constant.quantity();
+                quantity.is_some() && quantity == frequency.as_ref()
+            }
+            _ => false,
+        });
+        match (constants.next(), constants.next()) {
+            (Some((index, _)), None) => Some(RateSource::Argument(index)),
+            _ => None,
+        }
+    }
+
     /// Returns the reasons why a control loop cannot have a block of the module; none for
     /// a module that it can have.
     pub fn top_roles(&self) -> Vec<TopRole> {
@@ -243,7 +301,7 @@ impl ArgumentKind {
         match self {
             Self::Peripheral { .. } => Some(TopRole::Hardware),
             Self::Schedule {
-                direction: Direction::Out,
+                port: SchedulePort::Out { .. },
                 ..
             } => Some(TopRole::ScheduleSource),
             Self::Schedule { .. } | Self::Link { .. } | Self::Const(_) | Self::Text { .. } => None,
@@ -256,6 +314,16 @@ impl ArgumentKind {
             Self::Link { signal, .. } => signal.quantity(),
             Self::Const(constant) => constant.quantity(),
             Self::Peripheral { .. } | Self::Schedule { .. } | Self::Text { .. } => None,
+        }
+    }
+
+    /// Returns the relation to a schedule; `None` for another kind.
+    pub fn direction(&self) -> Option<Direction> {
+        match self {
+            Self::Schedule { port, .. } => Some(port.direction()),
+            Self::Peripheral { .. } | Self::Link { .. } | Self::Const(_) | Self::Text { .. } => {
+                None
+            }
         }
     }
 
@@ -272,6 +340,34 @@ impl ArgumentKind {
                 Constant::Bool { omission } => matches!(omission, Omission::Dash),
             },
         }
+    }
+}
+
+impl SchedulePort {
+    /// Returns the relation of the module to the schedule.
+    pub fn direction(self) -> Direction {
+        match self {
+            Self::In => Direction::In,
+            Self::Out { .. } => Direction::Out,
+        }
+    }
+}
+
+impl Rate {
+    /// Checks a rate; `None` unless it is finite and above 0.
+    pub fn new(hertz: f32) -> Option<Self> {
+        (hertz.is_finite() && hertz > 0.0).then_some(Self(hertz))
+    }
+
+    /// Returns the rate in Hz.
+    pub fn hertz(self) -> f32 {
+        self.0
+    }
+}
+
+impl fmt::Display for Rate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -809,9 +905,9 @@ impl<'n> Item<'n> {
                 }
             }
             Kind::Scheduler => {
-                reader.properties(node, &["kind", "dir", "optional"]);
+                reader.properties(node, &["kind", "dir", "rate", "optional"]);
                 ArgumentKind::Schedule {
-                    direction: self.property(reader, "dir", &DIRECTIONS)?,
+                    port: self.schedule_port(reader)?,
                     optional: optional?,
                 }
             }
@@ -822,10 +918,23 @@ impl<'n> Item<'n> {
                 }
             }
             Kind::Link => {
-                let allowed = ["kind", "type", "quantity", "min", "max", "optional"];
+                let allowed = [
+                    "kind",
+                    "type",
+                    "quantity",
+                    "min",
+                    "max",
+                    "downsample",
+                    "optional",
+                ];
                 reader.properties(node, &allowed);
+                let downsample = match property(node, "downsample") {
+                    Some(value) => reader.bool(&value),
+                    None => Some(false),
+                };
                 ArgumentKind::Link {
                     signal: self.signal(reader)?,
+                    downsample: downsample?,
                     optional: optional?,
                 }
             }
@@ -837,6 +946,30 @@ impl<'n> Item<'n> {
                 ArgumentKind::Const(self.constant(reader, optional)?)
             }
         })
+    }
+
+    /// Reads the direction of a schedule, and the rate that only a source has.
+    fn schedule_port(&self, reader: &mut Reader<'_>) -> Option<SchedulePort> {
+        let direction = self.property(reader, "dir", &DIRECTIONS)?;
+        let rate = property(self.node, "rate");
+        match (direction, rate) {
+            (Direction::In, None) => Some(SchedulePort::In),
+            (Direction::In, Some(value)) => {
+                let headline = format!("Unexpected rate on dir=in {}", self.shown());
+                reader.error(value.span, SCHEMA, headline);
+                None
+            }
+            (Direction::Out, None) => Some(SchedulePort::Out { rate: None }),
+            (Direction::Out, Some(value)) => {
+                let rate = Rate::new(reader.number(&value)?);
+                if rate.is_none() {
+                    let shown = crate::reader::show(&value.value);
+                    let headline = format!("Invalid value {shown} of rate, expected above 0");
+                    reader.error(value.span, RANGE, headline);
+                }
+                rate.map(|rate| SchedulePort::Out { rate: Some(rate) })
+            }
+        }
     }
 
     /// Reads type, quantity and range of a link or an output.

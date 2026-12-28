@@ -990,13 +990,7 @@ impl<'s> Resolver<'_, 's> {
         let module = self.modules.get(module);
         let mut arguments = module.into_iter().flat_map(|module| &module.arguments);
         arguments.any(|other| {
-            let is_output = matches!(
-                other.kind,
-                ArgumentKind::Schedule {
-                    direction: Direction::Out,
-                    ..
-                }
-            );
+            let is_output = other.kind.direction() == Some(Direction::Out);
             other.name == argument && is_output
         })
     }

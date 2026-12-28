@@ -17,7 +17,7 @@
 //! Documentation of the name at a position.
 
 use nf_core::Span;
-use nf_core::catalog::{ArgumentKind, Direction, Quantity, Units};
+use nf_core::catalog::{Direction, Quantity, RateSource, Units};
 use nf_core::format::Format;
 use nf_core::model::{Orientation, Side};
 use nf_core::netlist::Keyword;
@@ -457,8 +457,8 @@ impl Snapshot {
             .cloned()
     }
 
-    /// Returns the rate in Hz of a schedule of a netlist: the only constant
-    /// with the quantity `1/time` of the instance that drives it.
+    /// Returns the rate in Hz of a schedule of a netlist, from the instance that
+    /// drives it.
     fn netlist_rate(&self, path: &str, schedule: &str) -> Option<String> {
         let load = self.load_of(path);
         let catalog = self.catalog_of(path)?;
@@ -470,25 +470,13 @@ impl Snapshot {
                 return None;
             }
             let module = catalog.module(&module.value)?;
-            let pairs = || module.arguments.iter().zip(words);
-            let is_driver = pairs().any(|(argument, word)| {
-                let direction = match &argument.kind {
-                    ArgumentKind::Schedule { direction, .. } => Some(*direction),
-                    _ => None,
-                };
-                direction == Some(Direction::Out) && word.value == schedule
-            });
-            if !is_driver {
-                return None;
-            }
-            let frequency = Quantity::parse("1/time");
-            let mut rates = pairs().filter(|(argument, _)| match &argument.kind {
-                ArgumentKind::Const(constant) => constant.quantity() == frequency.as_ref(),
-                _ => false,
-            });
-            match (rates.next(), rates.next()) {
-                (Some((_, word)), None) => Some(word.value.clone()),
-                _ => None,
+            let mut pairs = module.arguments.iter().zip(words);
+            let (driver, _) = pairs.find(|(argument, word)| {
+                argument.kind.direction() == Some(Direction::Out) && word.value == schedule
+            })?;
+            match module.rate_source(driver)? {
+                RateSource::Module(rate) => Some(rate.to_string()),
+                RateSource::Argument(index) => Some(words.get(index)?.value.clone()),
             }
         });
         rates.into_iter().next()

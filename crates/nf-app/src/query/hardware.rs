@@ -571,14 +571,13 @@ impl ArgumentKind {
                 accepts: accepts.to_string(),
                 optional: *optional,
             },
-            catalog::ArgumentKind::Schedule {
-                direction,
-                optional,
-            } => Self::Scheduler {
-                dir: *direction,
+            catalog::ArgumentKind::Schedule { port, optional } => Self::Scheduler {
+                dir: port.direction(),
                 optional: *optional,
             },
-            catalog::ArgumentKind::Link { signal, optional } => Self::Link {
+            catalog::ArgumentKind::Link {
+                signal, optional, ..
+            } => Self::Link {
                 signal: Signal::new(signal),
                 optional: *optional,
             },

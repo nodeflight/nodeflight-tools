@@ -17,7 +17,7 @@
 //! Sources of schedules.
 
 use super::design::{Block, Draft, ScheduleId};
-use crate::catalog::{ArgumentKind, Direction};
+use crate::catalog::Direction;
 use crate::diagnostic::Diagnostic;
 use crate::model::{ArgumentValue, BlockKind, LoadedProject};
 use crate::reader::GRAPH;
@@ -59,13 +59,7 @@ fn may_have_source(project: &LoadedProject, draft: &Draft<'_>, schedule: &str) -
     let has_faulty_output = |block: &Block<'_, Option<_>>| {
         let mut slots = block.module.arguments.iter().zip(&block.arguments);
         slots.any(|(argument, value)| {
-            let is_output = matches!(
-                argument.kind,
-                ArgumentKind::Schedule {
-                    direction: Direction::Out,
-                    ..
-                }
-            );
+            let is_output = argument.kind.direction() == Some(Direction::Out);
             is_output && value.is_none()
         })
     };

@@ -276,9 +276,10 @@ Annotations are comments directly above a line, words separated by one space:
 ### Schedules and rates
 
 - Every schedule has one source.
-- The rate of a schedule is the value, in Hz, of the `kind=const` argument
-  with `quantity="1/time"` of its source. It is unknown when the module does
-  not have exactly one such argument.
+- The rate of a schedule, in Hz, is the [`rate`](descriptions.md#rates) of the
+  argument of its source that names it. Without a `rate`, it is the value of the
+  `kind=const` argument with `quantity="1/time"` of the source. It is unknown when
+  the module does not have exactly one such argument.
 - A block is run by the schedule of its first argument of `kind=scheduler
   dir=in` that is not left out. The outputs of a block without one belong to the schedule that it
   is the source of; without that, to none.
@@ -356,7 +357,7 @@ nothing. A block that no such block reaches is furthest.
 | `[range error]: Invalid range <min> to <max> of <name>` | E | `min` above `max`, at `min`; or a bound param whose range is not within the inner one, at `from` of the binding, with range and name of the outer param |
 | `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
-| `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate |
+| `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate, at an input without [`downsample=#true`](descriptions.md#rates) |
 | `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
 | `[name error]: Duplicate show <name>` | E | `show` has a name twice; at the later one |
 | `[symbol info]: Unused size of <block>, fixed by symbol of <module>` | I | The block has a [symbol](nfsym.md#in-a-diagram); at the `size` node. Once per block of a graph file, as the module warning |
@@ -375,8 +376,9 @@ nothing. A block that no such block reaches is furthest.
   uses. A graph of a library that it does not use has none.
 - Rate and feedback diagnostics need the execution order: a project with an
   error does not have them.
-- No module description identifies a low-pass filter, so every transition to
-  a lower rate gives the warning.
+- No module description identifies a low-pass filter, so a transition from its
+  output to a lower rate gives the warning as well. Only the mark `downsample` of
+  the input that reads makes it an info.
 
 ## Example
 

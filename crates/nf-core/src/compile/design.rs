@@ -223,10 +223,7 @@ impl<'p, A: Slot<'p>> Block<'p, A> {
         direction: Direction,
     ) -> impl Iterator<Item = (&'p catalog::Argument, ScheduleId)> {
         self.given().filter_map(move |(argument, value)| {
-            let is_asked = matches!(
-                argument.kind,
-                catalog::ArgumentKind::Schedule { direction: own, .. } if own == direction
-            );
+            let is_asked = argument.kind.direction() == Some(direction);
             match value {
                 Argument::Schedule(schedule) if is_asked => Some((argument, schedule)),
                 _ => None,
