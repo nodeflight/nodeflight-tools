@@ -195,22 +195,24 @@ fn large_graph() {
     let sources: Vec<_> = wiring.all_sources().iter().collect();
     let targets: Vec<_> = wiring.all_targets().iter().collect();
     measure("targets of a source", sources.len(), |index| {
-        drop(black_box(wiring.targets(sources[index], None)))
+        drop(black_box(wiring.targets(sources[index], &[])))
     });
     measure("targets of a moved wire", targets.len(), |index| {
         let source = sources[index % sources.len()];
-        drop(black_box(wiring.targets(source, Some(targets[index]))))
+        drop(black_box(
+            wiring.targets(source, std::slice::from_ref(targets[index])),
+        ))
     });
     measure("sources of a target", targets.len(), |index| {
-        drop(black_box(wiring.sources(targets[index], None)))
+        drop(black_box(wiring.sources(targets[index], &[])))
     });
     let integral = WireReference::Output {
         block: Name::new("integral").expect("name is valid"),
         output: Name::new("out").expect("name is valid"),
     };
-    assert!(wiring.targets(&integral, None).len() < targets.len() / 2);
+    assert!(wiring.targets(&integral, &[]).len() < targets.len() / 2);
     measure("targets of the integral", 20, |_| {
-        drop(black_box(wiring.targets(&integral, None)))
+        drop(black_box(wiring.targets(&integral, &[])))
     });
     measure("changed_in_storage", 20, |_| drop(w.changed_in_storage()));
 }

@@ -35,10 +35,17 @@ pub struct Connections {
     held: Mutex<Option<Held>>,
 }
 
+/// End of a wire that reads a value, as the diagram has it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Target {
+    Reader(WireTarget),
+    Label(Name),
+}
+
 /// End that the last question was about, with every port that it goes with.
 #[derive(Debug)]
 struct Held {
-    replaced: Option<WireTarget>,
+    replaced: Option<Target>,
     end: End,
 }
 
@@ -46,13 +53,13 @@ struct Held {
 enum End {
     Source {
         source: WireReference,
-        targets: BTreeSet<WireTarget>,
+        targets: BTreeSet<Target>,
         /// Target of the first question. Another source for it tells that a drag
         /// holds the target.
-        first: WireTarget,
+        first: Target,
     },
     Target {
-        target: WireTarget,
+        target: Target,
         sources: BTreeSet<WireReference>,
     },
 }
@@ -71,25 +78,36 @@ impl Connections {
     ///
     /// A port of a block whose module or graph is not known takes every wire. The
     /// wire of an outport does not move to another target, since the outport needs
-    /// a source.
+    /// a source. Neither does the wire of a label that an outport reads. A wire to a
+    /// label has to suit all readers of the label, and does not come from a tag.
     pub fn can_connect(
         &self,
         source: WireId<'_>,
         target: WireId<'_>,
         replaced: Option<WireId<'_>>,
     ) -> bool {
-        let is_moved_outport = replaced.is_some_and(|replaced| {
-            matches!(replaced.block, NodeId::Outport(_)) && replaced != target
-        });
-        let ends = reference(source).zip(self::target(target));
-        let Some((source, target)) = ends.filter(|_| !is_moved_outport) else {
+        let Some((source, target)) = reference(source).zip(self::target(target)) else {
             return false;
         };
+        let replaced = replaced.and_then(self::target);
         let wiring = &self.wiring;
-        if !wiring.all_sources().contains(&source) || !wiring.all_targets().contains(&target) {
+        let freed = replaced.as_ref().map_or(&[][..], |end| self.readers(end));
+        let is_of_outport = |reader: &WireTarget| matches!(reader, WireTarget::Outport(_));
+        if replaced.as_ref().is_some_and(|end| *end != target) && freed.iter().any(is_of_outport) {
+            return false;
+        }
+        let is_tag = matches!(
+            &source,
+            WireReference::Output { block, .. } if wiring.label_readers(block).is_some()
+        );
+        let is_known = match &target {
+            Target::Reader(reader) => wiring.all_targets().contains(reader),
+            Target::Label(_) if is_tag => return false,
+            Target::Label(name) => wiring.label_readers(name).is_some(),
+        };
+        if !wiring.all_sources().contains(&source) || !is_known {
             return true;
         }
-        let replaced = replaced.and_then(self::target);
 
         // A panic leaves no partial value.
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,14 +115,22 @@ impl Connections {
         let end = match last.map(|held| held.end) {
             Some(end) if end.has(&source, &target) => end,
             Some(End::Source { first, .. }) if first == target => End::Target {
-                sources: wiring.sources(&target, replaced.as_ref()),
+                sources: match &target {
+                    Target::Reader(reader) => wiring.sources(reader, freed),
+                    Target::Label(name) => wiring.label_sources(name, freed),
+                },
                 target: target.clone(),
             },
-            _ => End::Source {
-                targets: wiring.targets(&source, replaced.as_ref()),
-                source: source.clone(),
-                first: target.clone(),
-            },
+            _ => {
+                let readers = wiring.targets(&source, freed).into_iter();
+                let labels = wiring.labels(&source, freed).into_iter();
+                let targets = readers.map(Target::Reader);
+                End::Source {
+                    targets: targets.chain(labels.map(Target::Label)).collect(),
+                    source: source.clone(),
+                    first: target.clone(),
+                }
+            }
         };
         let is_allowed = match &end {
             End::Source { targets, .. } => targets.contains(&target),
@@ -113,11 +139,19 @@ impl Connections {
         *held = Some(Held { replaced, end });
         is_allowed
     }
+
+    /// Returns the inputs and the outports that get their value by an end.
+    fn readers<'a>(&'a self, end: &'a Target) -> &'a [WireTarget] {
+        match end {
+            Target::Reader(reader) => std::slice::from_ref(reader),
+            Target::Label(name) => self.wiring.label_readers(name).unwrap_or_default(),
+        }
+    }
 }
 
 impl End {
     /// Returns whether the ports of this end answer a question.
-    fn has(&self, source: &WireReference, target: &WireTarget) -> bool {
+    fn has(&self, source: &WireReference, target: &Target) -> bool {
         match self {
             Self::Source { source: own, .. } => own == source,
             Self::Target { target: own, .. } => own == target,
@@ -140,17 +174,17 @@ fn reference(end: WireId<'_>) -> Option<WireReference> {
     }
 }
 
-fn target(end: WireId<'_>) -> Option<WireTarget> {
+fn target(end: WireId<'_>) -> Option<Target> {
     let PortId::Input(input) = end.port else {
         return None;
     };
     match end.block {
-        NodeId::Outport(name) => Some(WireTarget::Outport(Name::new(name)?)),
-        NodeId::Block(block) => Some(WireTarget::Input {
+        NodeId::Outport(name) => Some(Target::Reader(WireTarget::Outport(Name::new(name)?))),
+        NodeId::Block(block) => Some(Target::Reader(WireTarget::Input {
             block: Name::new(block)?,
             input: Name::new(input)?,
-        }),
-        // No check knows labels as the end of a wire.
-        NodeId::Note(_) | NodeId::Inport(_) | NodeId::Label(_) | NodeId::Tag { .. } => None,
+        })),
+        NodeId::Label(name) => Some(Target::Label(Name::new(name)?)),
+        NodeId::Note(_) | NodeId::Inport(_) | NodeId::Tag { .. } => None,
     }
 }

@@ -37,7 +37,7 @@ use super::resolve::MemberKind;
 use super::stages::{StageId, Stages};
 use super::vectors;
 use crate::catalog::{Argument, ArgumentKind, LinkType, Units};
-use crate::model::{LoadedProject, Name, Source, Tag, WireReference};
+use crate::model::{Graph, LoadedProject, Name, Source, Tag, WireReference};
 
 /// End of a wire in a graph that reads a value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,6 +65,8 @@ pub struct Wiring {
     /// Starts of wires that the graph offers.
     sources: BTreeSet<WireReference>,
     targets: BTreeSet<WireTarget>,
+    /// Readers of the tags of each label.
+    labels: BTreeMap<Name, Vec<WireTarget>>,
     /// One per flat netlist that has instances of the graph.
     netlists: Vec<Netlist>,
 }
@@ -188,6 +190,7 @@ impl Wiring {
         });
         let netlists = netlists.collect();
         Some(Self {
+            labels: label_readers(content),
             netlists,
             sources,
             targets,
@@ -205,13 +208,15 @@ impl Wiring {
         &self.targets
     }
 
+    /// Returns the inputs and the outports that read a label; `None` for a name that no
+    /// label has.
+    pub fn label_readers(&self, label: &str) -> Option<&[WireTarget]> {
+        self.labels.get(label).map(Vec::as_slice)
+    }
+
     /// Returns the targets that a wire from `source` can have. The wire
-    /// replaces the one that its target has now, and the one of `replaced`.
-    pub fn targets(
-        &self,
-        source: &WireReference,
-        replaced: Option<&WireTarget>,
-    ) -> BTreeSet<WireTarget> {
+    /// replaces the one that its target has now, and those of `replaced`.
+    pub fn targets(&self, source: &WireReference, replaced: &[WireTarget]) -> BTreeSet<WireTarget> {
         let mut allowed = self.targets.clone();
         for netlist in &self.netlists {
             netlist.retain_targets(&mut allowed, source, replaced);
@@ -221,23 +226,82 @@ impl Wiring {
 
     /// Returns the sources that a wire to `target` can have, under the rules of
     /// [`targets`](Self::targets).
-    pub fn sources(
+    pub fn sources(&self, target: &WireTarget, replaced: &[WireTarget]) -> BTreeSet<WireReference> {
+        self.common_sources(std::slice::from_ref(target), replaced)
+    }
+
+    /// Returns the labels that a wire from `source` can feed: every reader of the label
+    /// can take the source, all at once. A tag feeds no label.
+    pub fn labels(&self, source: &WireReference, replaced: &[WireTarget]) -> BTreeSet<Name> {
+        if self.is_tag(source) {
+            return BTreeSet::new();
+        }
+        let labels = self.labels.iter().filter(|(_, readers)| {
+            let mut netlists = self.netlists.iter();
+            netlists.all(|netlist| {
+                let mut assignment = netlist.assignment(readers.iter().chain(replaced));
+                netlist.can_feed(&mut assignment, source, readers)
+            })
+        });
+        labels.map(|(name, _)| name.clone()).collect()
+    }
+
+    /// Returns the sources that a wire to a label can have, under the rules of
+    /// [`labels`](Self::labels).
+    pub fn label_sources(&self, label: &str, replaced: &[WireTarget]) -> BTreeSet<WireReference> {
+        let readers = self.label_readers(label).unwrap_or_default();
+        let mut allowed = self.common_sources(readers, replaced);
+        allowed.retain(|source| !self.is_tag(source));
+        allowed
+    }
+
+    /// Returns the sources that can feed all of `targets` at once.
+    fn common_sources(
         &self,
-        target: &WireTarget,
-        replaced: Option<&WireTarget>,
+        targets: &[WireTarget],
+        replaced: &[WireTarget],
     ) -> BTreeSet<WireReference> {
         let mut allowed = self.sources.clone();
         for netlist in &self.netlists {
-            let left_out = [Some(target), replaced];
-            let left_out: Vec<_> = left_out.into_iter().flatten().collect();
-            let mut assignment = netlist.assignment(&left_out);
-            allowed.retain(|source| {
-                let added = netlist.added(source, target);
-                netlist.is_driven_in_order(&added) && agrees(&mut assignment, &added)
-            });
+            let mut assignment = netlist.assignment(targets.iter().chain(replaced));
+            allowed.retain(|source| netlist.can_feed(&mut assignment, source, targets));
         }
         allowed
     }
+
+    fn is_tag(&self, source: &WireReference) -> bool {
+        matches!(source, WireReference::Output { block, .. } if self.labels.contains_key(block))
+    }
+}
+
+/// Returns the readers of the tags of each label.
+fn label_readers(graph: &Graph) -> BTreeMap<Name, Vec<WireTarget>> {
+    let labels = graph.labels.iter();
+    let mut found: BTreeMap<Name, Vec<WireTarget>> = labels
+        .map(|label| (label.name.value.clone(), Vec::new()))
+        .collect();
+    let mut add = |from: &WireReference, target: &dyn Fn() -> WireTarget| {
+        let label = graph.label_of(from);
+        if let Some(readers) = label.and_then(|label| found.get_mut(&label.name.value)) {
+            readers.push(target());
+        }
+    };
+    for block in &graph.blocks {
+        for input in &block.inputs {
+            if let Source::Wire { from, .. } = &input.source {
+                add(&from.value, &|| WireTarget::Input {
+                    block: block.name.value.clone(),
+                    input: input.name.value.clone(),
+                });
+            }
+        }
+    }
+    for port in &graph.outports {
+        add(&port.from.value, &|| {
+            WireTarget::Outport(port.name.value.clone())
+        });
+    }
+    found
 }
 
 /// Returns the names of the outputs and the inputs of each block of a graph
@@ -372,8 +436,10 @@ impl Netlist {
 
     /// Solves the equations of the wires, without those of `left_out`. A wire
     /// that contradicts the ones before it does not count.
-    fn assignment(&self, left_out: &[&WireTarget]) -> Assignment {
-        let replaced = left_out.iter().flat_map(|target| self.replaced(target));
+    fn assignment<'t>(&self, left_out: impl IntoIterator<Item = &'t WireTarget>) -> Assignment {
+        let replaced = left_out
+            .into_iter()
+            .flat_map(|target| self.replaced(target));
         let replaced: BTreeSet<_> = replaced.collect();
         let wires = (0..self.wires.len()).filter(|wire| !replaced.contains(wire));
         let mut assignment = Assignment::default();
@@ -389,15 +455,27 @@ impl Netlist {
         }
     }
 
+    /// Returns whether wires from `source` to all of `targets` can join those of an
+    /// assignment.
+    fn can_feed(
+        &self,
+        assignment: &mut Assignment,
+        source: &WireReference,
+        targets: &[WireTarget],
+    ) -> bool {
+        let added = targets.iter().flat_map(|target| self.added(source, target));
+        let added: Vec<_> = added.collect();
+        self.is_driven_in_order(&added) && agrees(assignment, &added)
+    }
+
     /// Removes the targets that a wire from `source` cannot have.
     fn retain_targets(
         &self,
         allowed: &mut BTreeSet<WireTarget>,
         source: &WireReference,
-        replaced: Option<&WireTarget>,
+        replaced: &[WireTarget],
     ) {
-        let replaced: Vec<_> = replaced.into_iter().collect();
-        let mut assignment = self.assignment(&replaced);
+        let mut assignment = self.assignment(replaced);
         let mut open = Vec::new();
         allowed.retain(|target| {
             let added = self.added(source, target);
@@ -407,7 +485,7 @@ impl Netlist {
             if !agrees(&mut assignment, &added) {
                 // The wire that the target has now can be the obstacle.
                 let has_wire = self.replaced(target).next().is_some();
-                if !has_wire || replaced.contains(&target) {
+                if !has_wire || replaced.contains(target) {
                     return false;
                 }
                 open.push(target.clone());
@@ -417,9 +495,7 @@ impl Netlist {
         if open.is_empty() {
             return;
         }
-        let mut left_out: Vec<_> = open.iter().collect();
-        left_out.extend(&replaced);
-        let mut assignment = self.assignment(&left_out);
+        let mut assignment = self.assignment(open.iter().chain(replaced));
         self.retain_open(allowed, source, &open, &mut assignment);
     }
 

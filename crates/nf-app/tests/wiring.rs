@@ -158,8 +158,8 @@ fn with(workspace: &mut Memory, list: &[String], check: impl FnOnce(&Memory)) {
     }
 }
 
-/// Compares every pair of ends of the graphs of a project, and each wire that
-/// moves to another end. Returns the numbers of accepted and refused pairs.
+/// Compares every pair of ends of the graphs of a project, each wire that moves to
+/// another end, and every pair of a source and a label. Returns the numbers of accepted and refused pairs.
 fn compare(name: &str, files: &Files) -> [usize; 2] {
     let name = if name == "vectors" {
         support::flat::NAME
@@ -207,7 +207,9 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
             }
         }
         for (source, target, moved) in pairs.iter().step_by(pairs.len() / MAX_PAIRS + 1) {
-            let is_allowed = wiring.targets(source, *moved).contains(target);
+            let is_allowed = wiring
+                .targets(source, moved.map_or(&[], std::slice::from_ref))
+                .contains(target);
             let moved_end = moved.map(target_end);
             assert_eq!(
                 connections.can_connect(source_end(source), target_end(target), moved_end),
@@ -215,7 +217,9 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
                 "{path}: {source} to {target:?}"
             );
             assert_eq!(
-                wiring.sources(target, *moved).contains(source),
+                wiring
+                    .sources(target, moved.map_or(&[], std::slice::from_ref))
+                    .contains(source),
                 is_allowed,
                 "{path}: {source} to {target:?}"
             );
@@ -231,6 +235,44 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
                     is_allowed,
                     new.is_empty(),
                     "{path}: {source} to {target:?}, moved {moved:?}: {new:?}"
+                );
+            });
+            counts[usize::from(!is_allowed)] += 1;
+        }
+
+        let labels = graph.labels.iter().map(|label| label.name.value.clone());
+        let labels: Vec<_> = labels.collect();
+        let pairs = wiring
+            .all_sources()
+            .iter()
+            .flat_map(|source| labels.iter().map(move |label| (source, label)));
+        let pairs: Vec<_> = pairs.collect();
+        for (source, label) in pairs.iter().step_by(pairs.len() / MAX_PAIRS + 1) {
+            let is_allowed = wiring.labels(source, &[]).contains(*label);
+            let is_source = wiring.label_sources(label, &[]).contains(source);
+            assert_eq!(is_source, is_allowed, "{path}: {source} to label {label}");
+            let end = WireId::new(NodeId::Label(label), PortId::Input(label));
+            assert_eq!(
+                connections.can_connect(source_end(source), end, None),
+                is_allowed,
+                "{path}: {source} to label {label}"
+            );
+            if labels
+                .iter()
+                .any(|label| source.to_string().starts_with(&format!("{label}.")))
+            {
+                assert!(!is_allowed, "{path}: {source} to label {label}");
+                continue;
+            }
+            let change = format!(
+                r#"{{"op":"change_label","in":"{path}","name":"{label}","from":"{source}"}}"#
+            );
+            with(&mut workspace, &[change], |workspace| {
+                let new: Vec<_> = errors(workspace).difference(&before).cloned().collect();
+                assert_eq!(
+                    is_allowed,
+                    new.is_empty(),
+                    "{path}: {source} to label {label}: {new:?}"
                 );
             });
             counts[usize::from(!is_allowed)] += 1;
@@ -272,7 +314,7 @@ fn a_drag_can_hold_either_end() {
     let wiring = Wiring::of(snapshot.project(), path).expect("graph exists");
     let ask = |source: &WireReference, target: &WireTarget| {
         let is_allowed = connections.can_connect(source_end(source), target_end(target), None);
-        let expected = wiring.targets(source, None).contains(target);
+        let expected = wiring.targets(source, &[]).contains(target);
         assert_eq!(is_allowed, expected, "{source} to {target:?}");
     };
     for source in wiring.all_sources() {
