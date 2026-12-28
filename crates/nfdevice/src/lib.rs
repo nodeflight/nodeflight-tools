@@ -26,6 +26,7 @@ mod configuration;
 mod connect;
 mod console;
 mod deploy;
+mod descriptions;
 mod failure;
 mod files;
 mod info;

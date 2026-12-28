@@ -21,6 +21,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
+use common::Project;
 use common::board::{BOARD, Board, Build, CHIP, FLASH, LAYOUT, ORIGIN, SPLIT, TARGET, directories};
 use nf_dfu::UsbError;
 use nf_dfu::simulator::{Command, Presence};
@@ -193,6 +194,66 @@ fn the_boot_sector_of_int_is_erased_first_and_written_late() {
     let (last, others) = writes.split_last_chunk::<2>().map(|(o, l)| (l, o)).unwrap();
     assert_eq!(*last, [(SPLIT, 512), (0, 8)]);
     assert!(others.iter().all(|(start, _)| ![0, SPLIT].contains(start)));
+}
+
+/// Returns a project that is built for the firmware of a build.
+fn project_for(name: &str, build: &Build) -> Project {
+    let project = Project::new(name);
+    let id = "744a7209b991cf269fef8e51b1520e9775684dbd";
+    project.edit("catalog/catalog.nfcat", id, &build.id());
+    project.build();
+    project
+}
+
+#[test]
+fn a_deployment_after_an_update_does_not_trust_a_kept_int() {
+    let case = Case::new("update_deploy");
+    let old = project_for("update_deploy_old", &case.old);
+    let new = project_for("update_deploy_new", &case.new);
+    case.update(&[]).expect(0);
+
+    // The descriptions in `/int` are those of this build.
+    let output = case.board.deploy(&old.out()).expect(1);
+    let expected = "[compatibility error]: Other firmware aaaaaaaa in /int/modules/build.id of \
+                    device, needs nfdevice update --int or build of running firmware\n\
+                    device: no file written\n";
+    assert_eq!((output.out.as_str(), output.err.as_str()), ("", expected));
+
+    // The simulated board loads no netlist, so the end of the command fails.
+    let output = case.board.deploy(&new.out());
+    let expected = "firmware: as build\n/ext/nf/main.nfman: written\n";
+    assert!(output.out.starts_with(expected), "{}", output.out);
+
+    let case = Case::new("update_deploy_int");
+    case.update(&["--int"]).expect(0);
+    let output = case.board.deploy(&old.out());
+    let id = case.new.id();
+    let expected = format!("firmware: {id}, other than build, 10 modules compatible\n");
+    assert!(output.out.starts_with(&expected), "{}", output.out);
+}
+
+/// The files of a kept `/int/modules` are those of the older firmware.
+#[test]
+fn differences_in_modules_are_not_listed() {
+    let case = Case::with("update_modules", |old, new| {
+        let name = "modules/arithmetic.nfmod";
+        old.edit_internal(name, "Subtrahend.", "Number to subtract.");
+        old.internal
+            .insert("modules/old.nfmod".to_owned(), b"?".to_vec());
+        new.internal.remove("modules/logic.nfmod");
+    });
+    let expected = "[update info]: Kept /int/modules, descriptions of another firmware, \
+                    --int replaces them\n";
+    assert_eq!(case.update(&[]).expect(0).err, expected);
+
+    // The boot loader gives the files of the flash, with the modules.
+    let case = Case::with("update_modules_dfu", |old, _| {
+        let name = "modules/arithmetic.nfmod";
+        old.edit_internal(name, "Subtrahend.", "Number to subtract.");
+    });
+    case.board.press_button();
+    let output = case.update_dfu(&[]).expect(0);
+    assert!(output.err.starts_with(expected), "{}", output.err);
 }
 
 #[test]

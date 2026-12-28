@@ -364,6 +364,10 @@ impl Board {
         self.run_whole(&[&program, arguments].concat())
     }
 
+    pub fn deploy(&self, build: &str) -> Output {
+        self.run_whole(&["nfdevice", "--port", "usb0", "deploy", build])
+    }
+
     /// Runs a command line without a port.
     pub fn run_without_port(&self, arguments: &[&str]) -> Output {
         self.run_whole(&[&["nfdevice", "update"], arguments].concat())

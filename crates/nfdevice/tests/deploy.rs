@@ -20,7 +20,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{Device, Output, Project, bench};
+use common::{Device, ID_FILE, Output, Project, bench};
 
 const CONFIG: &str = "038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5";
 const PARAMETERS: &str = "a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5";
@@ -194,6 +194,105 @@ fn accepts_another_firmware_with_the_same_modules() {
             .out
             .contains("config of build: equal\nparameters of build: equal\n")
     );
+}
+
+/// Returns the files of `/int/modules` that the requests since `start` name.
+fn read_modules(device: &Device, start: usize) -> Vec<String> {
+    let requests = device.simulator().requests();
+    let texts = requests[start..]
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.packet).into_owned());
+    let names = texts.filter_map(|text| {
+        let (_, name) = text.split_once("/int/modules/")?;
+        let end = name.find(|c: char| !(c.is_ascii_alphanumeric() || "._".contains(c)));
+        Some(name[..end.unwrap_or(name.len())].to_owned())
+    });
+    names.collect()
+}
+
+/// End of the error for a device without descriptions of its program.
+const NEEDS: &str = ", needs nfdevice update --int or build of running firmware\n";
+
+#[test]
+fn reads_the_build_id_before_the_descriptions() {
+    let project = Project::new("deploy_id_first");
+    let device = Device::new(&project.root.join("catalog"));
+    device.set_build_id([0x11; 20]);
+    let start = device.simulator().requests().len();
+    device.run(&["deploy", &project.out()]).expect(0);
+    let names = read_modules(&device, start);
+    assert_eq!(names[0], "build.id");
+    assert!(names[1..].iter().any(|name| name == "arithmetic.nfmod"));
+    assert!(!names[1..].contains(&names[0]), "{names:?}");
+}
+
+/// Deploys a build of another firmware, and checks the error and that the
+/// command reads no description.
+#[track_caller]
+fn refused_without_descriptions(device: &Device, project: &Project, headline: &str) {
+    let start = device.simulator().requests().len();
+    // The catalog does not stand for the descriptions of the program.
+    let catalog = project.path("catalog");
+    let output = refused(device, &["deploy", &project.out(), "--catalog", &catalog]);
+    let error = format!("\n[compatibility error]: {headline}{NEEDS}device: no file written\n");
+    assert!(output.err.ends_with(&error), "{}", output.err);
+    let names = read_modules(device, start);
+    assert!(names.iter().all(|name| name == "build.id"), "{names:?}");
+}
+
+#[test]
+fn refuses_another_firmware_with_descriptions_of_no_known_program() {
+    let project = Project::new("deploy_unknown_modules");
+    let device = Device::new(&project.root.join("catalog"));
+    device.set_program_id([0xab; 20]);
+    let other = "Other firmware 744a7209 in /int/modules/build.id of device";
+    refused_without_descriptions(&device, &project, other);
+
+    let id = "ab".repeat(20);
+    for content in [
+        String::new(),
+        "\n".to_owned(),
+        format!("{}\n", &id[1..]),
+        format!("{id}a\n"),
+        id.clone(),
+        format!("{id}\n\n"),
+        format!("{id}\r\n"),
+        format!("{}\n", id.to_uppercase()),
+        format!("{}g\n", &id[1..]),
+    ] {
+        device.simulator().put(ID_FILE, content.as_bytes());
+        let damaged = "Damaged /int/modules/build.id on device";
+        refused_without_descriptions(&device, &project, damaged);
+    }
+
+    device.remove_internal(ID_FILE);
+    let missing = "Missing /int/modules/build.id on device";
+    refused_without_descriptions(&device, &project, missing);
+    device.remove_internal("/int/modules/");
+    refused_without_descriptions(&device, &project, "Missing /int/modules on device");
+}
+
+#[test]
+fn a_build_of_the_running_firmware_needs_no_descriptions() {
+    let project = Project::new("deploy_same_firmware");
+    let changes: [fn(&Device); 4] = [
+        |device| device.remove_internal("/int/modules/"),
+        |device| device.remove_internal(ID_FILE),
+        |device| device.simulator().put(ID_FILE, b"damaged"),
+        |device| {
+            let id = format!("{}\n", "22".repeat(20));
+            device.simulator().put(ID_FILE, id.as_bytes());
+        },
+    ];
+    for change in changes {
+        let device = Device::new(&project.root.join("catalog"));
+        change(&device);
+        let start = device.simulator().requests().len();
+        let output = device.run(&["deploy", &project.out()]).expect(0);
+        assert!(output.out.starts_with("firmware: as build\n"));
+        assert!(output.out.ends_with("deployed: bench\n"));
+        assert_eq!(read_modules(&device, start), [""; 0]);
+    }
 }
 
 #[test]

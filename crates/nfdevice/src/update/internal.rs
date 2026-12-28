@@ -30,6 +30,7 @@ use nfcp::{Clock, Session, Transport};
 
 use super::disk;
 use crate::configuration;
+use crate::descriptions::parse_build_id;
 use crate::failure::Failure;
 
 const BOARD: &str = "board.nfboard";
@@ -120,10 +121,7 @@ impl Internal {
     /// Returns the build ID of the program that the files were built with;
     /// `None` without a valid file.
     pub fn build_id(&self) -> Option<String> {
-        let text = std::str::from_utf8(self.file(BUILD_ID)?).ok()?;
-        let id = text.strip_suffix('\n')?;
-        let digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-        (id.len() == 40 && id.bytes().all(digit)).then(|| id.to_owned())
+        parse_build_id(self.file(BUILD_ID)?).map(str::to_owned)
     }
 
     /// Checks that a firmware loads the boot file with the files that it

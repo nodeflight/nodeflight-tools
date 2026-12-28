@@ -60,6 +60,9 @@ pub const FINAL: [&str; 4] = [
     "/ext/nf/main.nfnet",
 ];
 
+/// File with the build ID of the program that `/int` belongs to.
+pub const ID_FILE: &str = "/int/modules/build.id";
+
 pub fn bench() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/examples/bench")
 }
@@ -209,6 +212,8 @@ struct State {
     stop: RefCell<Option<Stop>>,
     /// Files of the card at each restart.
     cards: RefCell<Vec<Held>>,
+    /// Descriptions of the modules in the running program.
+    modules: Vec<SourceFile>,
     /// Number of writes of the host until the port is gone.
     unplug: Cell<Option<u32>>,
 }
@@ -226,6 +231,7 @@ impl Device {
 
     pub fn with_port(catalog: &Path, port: Port, stored_reply: bool) -> Self {
         let mut internal = Volume::read_only("int");
+        let mut modules = Vec::new();
         for (directory, target) in [("int", ""), ("modules", "modules/")] {
             for entry in fs::read_dir(catalog.join(directory)).unwrap() {
                 let entry = entry.unwrap();
@@ -234,14 +240,25 @@ impl Device {
                     continue;
                 }
                 let name = format!("{target}{}", entry.file_name().to_str().unwrap());
-                internal = internal.with_file(&name, &fs::read(entry.path()).unwrap());
+                let bytes = fs::read(entry.path()).unwrap();
+                internal = internal.with_file(&name, &bytes);
+                if directory == "modules" {
+                    let name = format!("/int/{name}");
+                    modules.push(SourceFile { name, bytes });
+                }
             }
         }
-        let units = fs::read(catalog.join("units.nfunits")).unwrap();
-        internal = internal.with_file("modules/units.nfunits", &units);
+        let name = "modules/units.nfunits";
+        let bytes = fs::read(catalog.join("units.nfunits")).unwrap();
+        internal = internal.with_file(name, &bytes);
+        modules.push(SourceFile {
+            name: format!("/int/{name}"),
+            bytes,
+        });
         let index = fs::read_to_string(catalog.join("catalog.nfcat")).unwrap();
         let after = |text: &str| index.split_once(text).unwrap().1;
         let build_id = after("build-id=\"").split('"').next().unwrap();
+        internal = internal.with_file("modules/build.id", format!("{build_id}\n").as_bytes());
         let id: Vec<u8> = (0..build_id.len() / 2)
             .map(|at| u8::from_str_radix(&build_id[2 * at..2 * at + 2], 16).unwrap())
             .collect();
@@ -265,6 +282,7 @@ impl Device {
             logs: RefCell::default(),
             stop: RefCell::default(),
             cards: RefCell::default(),
+            modules,
             unplug: Cell::default(),
         }));
         device.restart();
@@ -297,9 +315,28 @@ impl Device {
         self.update();
     }
 
+    /// Gives the program and `/int` another build ID.
     pub fn set_build_id(&self, id: [u8; 20]) {
+        self.set_program_id(id);
+        let id = BuildId::new(&id).unwrap();
+        self.simulator().put(ID_FILE, format!("{id}\n").as_bytes());
+    }
+
+    /// Gives the program another build ID and keeps `/int`.
+    pub fn set_program_id(&self, id: [u8; 20]) {
         self.simulator()
             .configure(|setup| setup.build_id = BuildId::new(&id).unwrap());
+    }
+
+    /// Removes the files of `/int` whose path starts with `path`.
+    pub fn remove_internal(&self, path: &str) {
+        let files = self.simulator().files().into_iter();
+        let kept = files.filter(|file| file.starts_with("/int/") && !file.starts_with(path));
+        let volume = kept.fold(Volume::read_only("int"), |volume, file| {
+            let bytes = self.simulator().file(&file).unwrap();
+            volume.with_file(&file["/int/".len()..], &bytes)
+        });
+        self.simulator().replace_volume(volume);
     }
 
     /// Stops every load that includes `path` at a line.
@@ -472,16 +509,7 @@ impl Device {
     }
 
     fn catalog(&self) -> Catalog {
-        let simulator = self.simulator();
-        let paths = simulator.files().into_iter();
-        let files: Vec<SourceFile> = paths
-            .filter(|path| path.starts_with("/int/modules/"))
-            .map(|name| SourceFile {
-                bytes: simulator.file(&name).unwrap(),
-                name,
-            })
-            .collect();
-        Descriptions::read(&files)
+        Descriptions::read(&self.0.modules)
             .unwrap()
             .into_catalog(None)
             .unwrap()

@@ -115,7 +115,7 @@ These checks come before the first write. There is no option to skip them.
 | Check | Refused |
 | - | - |
 | Digests | The device would not compute the digests of the manifest from its own `/int` files and the netlists of the build. The files of `/int` that differ are named. The check also runs for the same build ID, which does not cover the files of `/int` |
-| Modules | For another build ID: a module that the build uses is missing on the device or is not compatible |
+| Modules | For another build ID: the device has no [descriptions of its running program](#descriptions-of-the-running-program), or a module that the build uses is missing on the device or is not compatible |
 
 A module whose description file is the same as in the build is compatible. The
 manifest has only the digest of a description file, so for a changed file the
@@ -135,6 +135,31 @@ and build again.
 
 The target and the peripherals are not compared by themselves: a `per` line that
 the firmware does not accept stops the load.
+
+#### Descriptions of the running program
+
+The program and `/int` are written separately, so the files in `/int/modules` can
+describe the modules of another program, such as after an [`update`](#update)
+without `--int`. They count only if `/int/modules/build.id` has the build ID that
+the device reports. Without them, `deploy` accepts only builds of the running
+firmware:
+
+```console
+$ nfdevice --port <port> deploy build
+[compatibility error]: Other firmware 744a7209 in /int/modules/build.id of device, needs nfdevice update --int or build of running firmware
+device: no file written
+```
+
+| Start of the error | State of the device |
+| - | - |
+| `Missing /int/modules on device` | No directory with descriptions |
+| `Missing /int/modules/build.id on device` | Descriptions of an unknown program |
+| `Damaged /int/modules/build.id on device` | The file has other content than exactly 40 lowercase hexadecimal digits and a newline |
+| `Other firmware <digits> in /int/modules/build.id of device` | Descriptions of the program whose build ID starts with these digits |
+
+Either replace `/int` with [`update --int`](#update) and the deployment of the
+firmware, or import the catalog of the running firmware into the project and
+build again. `--catalog` does not replace the descriptions on the device.
 
 ### Failures
 
@@ -446,7 +471,8 @@ protection, which erases it as well, and never writes option bytes. It has no
 function for them.
 
 After an update that keeps `/int`, the module descriptions in `/int/modules` are
-those of the older firmware.
+those of the older firmware. `deploy` does not read them, and accepts only
+[builds of the new firmware](#descriptions-of-the-running-program).
 
 ### Backup
 
@@ -623,4 +649,6 @@ Diagnostics of project files and netlists have the
   temporary ones.
 - `pull` does not add or remove parameters of the graph.
 - `update` serves STM32 chips only, and has not run on a board yet.
-- A device without `/int/modules` takes builds of its own firmware only.
+- A device without [descriptions of its running
+  program](#descriptions-of-the-running-program) takes builds of its own firmware
+  only.

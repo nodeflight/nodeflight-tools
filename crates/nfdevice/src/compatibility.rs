@@ -22,17 +22,13 @@ use std::path::Path;
 use nf_core::catalog::{Descriptions, Listing, Modules};
 use nf_core::digest::Digest;
 use nf_core::netlist::{Directory, Files, Load, Loaded, SourceFile};
-use nfcp::error::Failure as Refusal;
-use nfcp::file::{DevicePath, EntryName, Kind};
 use nfcp::identity::Identity;
 use nfcp::{Clock, Session, Transport};
 
 use crate::build::Build;
 use crate::configuration::{self, External};
+use crate::descriptions::ModuleFiles;
 use crate::failure::Failure;
-
-/// Directory of the module descriptions on a device.
-const MODULES: &str = "/int/modules";
 
 /// Firmware that a build is compatible with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +54,16 @@ pub fn check<T: Transport, C: Clock>(
     if identity.build_id.to_string() == build.manifest.firmware.build_id.as_str() {
         return Ok(Firmware::Same);
     }
-    let modules = check_modules(session, build, catalog)?;
+    let files = match ModuleFiles::read(session, &identity.build_id)? {
+        ModuleFiles::Running(files) => files,
+        ModuleFiles::Unknown(cause) => {
+            return Err(Failure::refused(format!(
+                "[compatibility error]: {cause}, \
+                 needs nfdevice update --int or build of running firmware"
+            )));
+        }
+    };
+    let modules = check_modules(&files, build, catalog)?;
     Ok(Firmware::Other { modules })
 }
 
@@ -122,18 +127,17 @@ fn changed_internal(loaded: &Loaded, build: &Build) -> Vec<String> {
     messages
 }
 
-/// Compares the modules that the build uses with those of the device. Returns
-/// their number.
+/// Compares the modules that the build uses with those that the files of the
+/// device describe. Returns their number.
 ///
 /// A module with the same description file is the same. For another file, the
 /// manifest has the digest only, so the comparison needs the catalog.
-fn check_modules<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
+fn check_modules(
+    files: &[SourceFile],
     build: &Build,
     catalog: Option<&Path>,
 ) -> Result<usize, Failure> {
-    let files = read_descriptions(session)?;
-    let found = modules(&files)?;
+    let found = modules(files)?;
     let known: BTreeSet<[u8; 32]> = build
         .manifest
         .sources
@@ -196,36 +200,6 @@ fn check_modules<T: Transport, C: Clock>(
     } else {
         Err(Failure::Diagnostics(errors))
     }
-}
-
-/// Reads the module descriptions of the device, with their quantities.
-fn read_descriptions<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-) -> Result<Vec<SourceFile>, Failure> {
-    let directory = DevicePath::new(MODULES)?;
-    let entries = match session.list(&directory) {
-        Err(error) if error.failure() == Some(Refusal::NotFound) => {
-            return Err(Failure::refused(format!(
-                "[compatibility error]: Missing {MODULES} on device, firmware not comparable"
-            )));
-        }
-        entries => entries?,
-    };
-    let mut files = Vec::new();
-    for entry in entries {
-        let EntryName::Whole(name) = &entry.name else {
-            continue;
-        };
-        let is_file = matches!(entry.attributes.kind, Kind::File { .. });
-        if is_file && (name.ends_with(".nfmod") || name.ends_with(".nfunits")) {
-            let path = directory.join(name)?;
-            files.push(SourceFile {
-                bytes: session.read_file(&path)?,
-                name: path.to_string(),
-            });
-        }
-    }
-    Ok(files)
 }
 
 fn modules(files: &[SourceFile]) -> Result<Modules, Failure> {
