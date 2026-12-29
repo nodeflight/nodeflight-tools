@@ -16,7 +16,7 @@
 
 //! Contents of the panels and of the graph area.
 
-use eframe::egui::{Button, Frame, Margin, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, Frame, Id, Margin, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_diagram::{CanvasEvent, ItemId, Picture};
@@ -27,6 +27,7 @@ use crate::changes;
 use crate::command::{Action, Request, ViewCommand};
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Place, Question, ShownGraph};
+use crate::focus::{Focus, Part, revealing};
 use crate::inspector::{Inspector, VariablePanel, View};
 use crate::pins::{self, PinPanel};
 use crate::problems;
@@ -35,6 +36,9 @@ use crate::tabs::{Tab, Tabs, graph_name};
 
 /// Accessible name of the button that closes a tab, before the name of the tab.
 pub const CLOSE: &str = "Close";
+
+/// Distance between the content of a panel and the frame while it has the focus.
+const FRAME: f32 = 4.0;
 
 /// Parts of the window that the panels show.
 pub struct Panels<'a> {
@@ -46,6 +50,7 @@ pub struct Panels<'a> {
     pub stages: &'a mut StagePanel,
     pub pins: &'a mut PinPanel,
     pub variables: &'a mut VariablePanel,
+    pub focus: &'a mut Focus,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
     pub answer: &'a mut Option<OfferAnswer>,
@@ -60,29 +65,50 @@ pub enum OfferAnswer {
 
 impl Content for Panels<'_> {
     fn graphs(&mut self, ui: &mut Ui) {
+        let area = ui.max_rect();
+        let graph = self.graph(ui);
+        self.focus.show_graph(ui.ctx(), graph);
+        if graph.is_none() {
+            // The text or the buttons in place of a graph take the focus together.
+            self.focus.framed(ui, Part::Graph, area);
+        }
+        self.focus.end_part(ui.ctx(), Part::Graph);
+    }
+
+    fn panel(&mut self, ui: &mut Ui, kind: PanelKind) {
+        let part = Part::Panel(kind);
+        self.focus.framed(ui, part, ui.max_rect().expand(FRAME));
+        self.content(ui, kind);
+        self.focus.end_part(ui.ctx(), part);
+    }
+}
+
+impl Panels<'_> {
+    /// Shows the graph of the active tab. Returns its widget; `None` when the window has no
+    /// graph to show.
+    fn graph(&mut self, ui: &mut Ui) -> Option<Id> {
         let Some(document) = self.document.as_deref_mut() else {
-            return start(ui, self.recent, self.requests);
+            start(ui, self.recent, self.requests);
+            return None;
         };
         keyed(ui, "offer", |ui| offer(ui, document, self.answer));
         let Some(project) = document.shown() else {
             ui.centered_and_justified(|ui| ui.weak("The project has errors"));
-            return;
+            return None;
         };
         keyed(ui, "tabs", |ui| {
             tab_bar(ui, project, self.tabs, self.requests);
         });
         let Some(tab) = self.tabs.active_mut() else {
             ui.centered_and_justified(|ui| ui.weak("Open a graph from the panel Project"));
-            return;
+            return None;
         };
         let graph = tab.graph().to_owned();
         let place = Place {
             root: tab.root().to_owned(),
             instance: tab.instances().collect::<Vec<_>>().join("/"),
         };
-        let Some(ShownGraph { picture, access }) = document.graph_at(&graph, &place) else {
-            return;
-        };
+        let ShownGraph { picture, access } = document.graph_at(&graph, &place)?;
         if access == Access::Outdated {
             let text = "The project has errors. The graph shows the last state without them.";
             banner(ui, |ui| {
@@ -90,6 +116,9 @@ impl Content for Panels<'_> {
             });
         }
         tab.canvas().mark_stage(self.stages.take_marked());
+        if self.focus.take(ui, Part::Graph) {
+            tab.canvas().focus();
+        }
         // The widget keeps its state by the place in the window. Each graph has one.
         let salt = (
             tab.id(),
@@ -100,9 +129,10 @@ impl Content for Panels<'_> {
             let request = request(tab, &picture, access, event);
             self.requests.extend(request);
         }
+        tab.canvas().id()
     }
 
-    fn panel(&mut self, ui: &mut Ui, kind: PanelKind) {
+    fn content(&mut self, ui: &mut Ui, kind: PanelKind) {
         let Some(document) = self.document.as_deref_mut() else {
             ui.weak("No open project");
             return;
@@ -129,7 +159,7 @@ impl Content for Panels<'_> {
             return changes::show(ui, document, self.requests);
         }
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            files(ui, document, self.tabs, self.requests);
+            revealing(ui, |ui| files(ui, document, self.tabs, self.requests));
         });
     }
 }
@@ -200,6 +230,11 @@ pub fn request(
             let tab = tab.id();
             Some(Request::View(ViewCommand::SelectAll { tab, graph }))
         }
+        CanvasEvent::SelectNone => {
+            let tab = tab.id();
+            Some(Request::View(ViewCommand::SelectNone { tab, graph }))
+        }
+        CanvasEvent::Inspect => Some(Request::Inspect),
     }
 }
 

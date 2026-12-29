@@ -17,8 +17,8 @@
 //! Modules and graphs that a block can instantiate, as a list or as blocks.
 
 use eframe::egui::{
-    AtomExt as _, Button, DragAndDrop, Label, Rect, Response, RichText, Role, ScrollArea, Sense,
-    StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
+    AtomExt as _, Button, DragAndDrop, Key, Label, Rect, Response, RichText, Role, ScrollArea,
+    Sense, StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 use egui_phosphor::regular as icon;
 use nf_app::command::NewBlockKind;
@@ -28,6 +28,7 @@ use nf_diagram::{Addition, PartDrawing, Picture};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Request, ViewCommand};
+use crate::focus;
 use crate::tabs::graph_name;
 
 /// Accessible name of the search field.
@@ -147,8 +148,8 @@ impl CatalogPanel {
     }
 
     /// Shows the parts whose name or description has every word of the search. The user
-    /// drags one to the graph of `picture`; one with a double click is returned. A part
-    /// that the compiler refuses in the graph is dimmed and has the reason.
+    /// drags one to the graph of `picture`; one with a double click or the key Enter is
+    /// returned. A part that the compiler refuses in the graph is dimmed and has the reason.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -165,22 +166,24 @@ impl CatalogPanel {
             if groups.is_empty() {
                 ui.weak("No match");
             }
-            let mut chosen = None;
-            for (index, group) in groups.iter().enumerate() {
-                if index > 0 {
-                    ui.add_space(6.0);
-                }
-                ui.weak(&group.title);
-                let of_group = match &mut self.parts {
-                    Parts::List => list(ui, picture, &group.offers),
-                    Parts::Blocks(drawings) => {
-                        let drawings = Drawings::follow(drawings, picture);
-                        blocks(ui, picture, &group.offers, drawings)
+            focus::revealing(ui, |ui| {
+                let mut chosen = None;
+                for (index, group) in groups.iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(6.0);
                     }
-                };
-                chosen = chosen.or(of_group);
-            }
-            chosen
+                    ui.weak(&group.title);
+                    let of_group = match &mut self.parts {
+                        Parts::List => list(ui, picture, &group.offers),
+                        Parts::Blocks(drawings) => {
+                            let drawings = Drawings::follow(drawings, picture);
+                            blocks(ui, picture, &group.offers, drawings)
+                        }
+                    };
+                    chosen = chosen.or(of_group);
+                }
+                chosen
+            })
         });
         shown.inner
     }
@@ -309,7 +312,7 @@ fn accessible_name(part: &Part<'_>) -> String {
 
 /// Returns the text about a part beside the pointer: first what the user has to know.
 fn hover_text(part: &Part<'_>) -> String {
-    let help = "Drag to the graph or double-click to add";
+    let help = "Drag to the graph, or add with a double click or Enter";
     let warning = part.caution.as_ref().map(|own| own.text.as_str());
     let texts = [warning.unwrap_or_default(), part.doc.trim(), help].into_iter();
     let texts = texts.filter(|text| !text.is_empty());
@@ -317,18 +320,20 @@ fn hover_text(part: &Part<'_>) -> String {
 }
 
 /// Gives an available part its name, its text and its actions in every view. `response`
-/// senses clicks and drags. Returns the part when the user adds it by a double click.
+/// senses clicks and drags. Returns the part when the user adds it by a double click or the
+/// key Enter.
 fn act(response: Response, picture: &Picture, part: &Part<'_>) -> Option<Addition> {
     crate::bars::name(&response, &accessible_name(part));
     // The addition keeps the files of this moment, so it is made once per drag.
     if response.drag_started() {
         DragAndDrop::set_payload(&response.ctx, Addition::new(picture, part));
     }
-    // The keyboard can reach a part outside of the visible area.
-    if response.gained_focus() {
-        response.scroll_to_me(None);
-    }
-    let is_added = response.double_clicked();
+    let is_struck = || {
+        response
+            .ctx
+            .input(|input| focus::is_struck(input, Key::Enter))
+    };
+    let is_added = response.double_clicked() || response.has_focus() && is_struck();
     response.on_hover_text(hover_text(part));
     is_added.then(|| Addition::new(picture, part))
 }

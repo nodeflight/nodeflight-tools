@@ -35,6 +35,7 @@ use super::form::{Form, Hints};
 use super::{Area, Inspector, SCROLL_BAR, values};
 use crate::command::{Request, ViewCommand};
 use crate::document::Access;
+use crate::focus::revealing;
 
 /// Accessible name of the search field.
 const SEARCH: &str = "Search variables";
@@ -226,44 +227,46 @@ impl VariablePanel {
         let count = list.rows.len() + usize::from(refused.is_some());
         let area = ScrollArea::vertical().id_salt("rows").auto_shrink(false);
         area.show_rows(ui, HEIGHT, count, |ui, range| {
-            for index in range {
-                let rect = line(ui);
-                let index = match &refused {
-                    Some((row, widget)) if index == row + 1 => {
-                        reason(ui, rect, form, widget);
+            revealing(ui, |ui| {
+                for index in range {
+                    let rect = line(ui);
+                    let index = match &refused {
+                        Some((row, widget)) if index == row + 1 => {
+                            reason(ui, rect, form, widget);
+                            continue;
+                        }
+                        Some((row, _)) if index > *row => index - 1,
+                        _ => index,
+                    };
+                    let Some(variable) = list.row(index) else {
                         continue;
+                    };
+                    if let Some((row, widget)) = &refused
+                        && *row == index
+                        && let Some((_, true)) = form.reason(widget)
+                    {
+                        let below = rect.with_max_y(rect.bottom() + HEIGHT);
+                        ui.scroll_to_rect(below, None);
                     }
-                    Some((row, _)) if index > *row => index - 1,
-                    _ => index,
-                };
-                let Some(variable) = list.row(index) else {
-                    continue;
-                };
-                if let Some((row, widget)) = &refused
-                    && *row == index
-                    && let Some((_, true)) = form.reason(widget)
-                {
-                    let below = rect.with_max_y(rect.bottom() + HEIGHT);
-                    ui.scroll_to_rect(below, None);
+                    // The place of a row changes with the order, its identity does not.
+                    let id = ui.scope_id().with(variable.name().as_str());
+                    let builder = UiBuilder::new().max_rect(rect).scope_id(id);
+                    let mut ui = ui.new_child(builder);
+                    let row = Row {
+                        rect,
+                        is_resting: self.clicked.is_some(),
+                    };
+                    let button = match variable {
+                        Variable::Param(param) => row.param(&mut ui, form, param, requests),
+                        Variable::Stray(stray) => row.stray(&mut ui, form, stray),
+                    };
+                    if let Some(button) = button
+                        && button.clicked_by(eframe::egui::PointerButton::Primary)
+                    {
+                        self.clicked = Some(button.rect);
+                    }
                 }
-                // The place of a row changes with the order, its identity does not.
-                let id = ui.scope_id().with(variable.name().as_str());
-                let builder = UiBuilder::new().max_rect(rect).scope_id(id);
-                let mut ui = ui.new_child(builder);
-                let row = Row {
-                    rect,
-                    is_resting: self.clicked.is_some(),
-                };
-                let button = match variable {
-                    Variable::Param(param) => row.param(&mut ui, form, param, requests),
-                    Variable::Stray(stray) => row.stray(&mut ui, form, stray),
-                };
-                if let Some(button) = button
-                    && button.clicked_by(eframe::egui::PointerButton::Primary)
-                {
-                    self.clicked = Some(button.rect);
-                }
-            }
+            });
         });
     }
 }

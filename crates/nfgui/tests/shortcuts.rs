@@ -64,16 +64,22 @@ fn a_text_field_keeps_the_key_for_all() {
     assert_eq!(editor.value("Name"), "other");
 }
 
-/// A field that cannot be changed takes no focus, and a press on it is not for the graph.
 #[test]
-fn the_key_for_all_needs_the_pointer_over_the_graph() {
+fn the_key_for_all_needs_the_focus_or_the_pointer_over_the_graph() {
     let place = Place::new();
     let mut editor = place.open();
     editor.select("gen");
+    // The key takes the focus from the graph.
+    editor.key(Modifiers::NONE, Key::Escape);
     editor.pointer(editor.center("Catalog"));
     editor.key(Modifiers::COMMAND, Key::A);
     editor.steps(2);
     assert!(!editor.has("6 items selected") && editor.has("Name"));
+    editor.select("gen");
+    editor.pointer(editor.center("Catalog"));
+    editor.key(Modifiers::COMMAND, Key::A);
+    editor.steps(2);
+    assert!(editor.has("6 items selected"));
 }
 
 #[test]

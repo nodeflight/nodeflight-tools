@@ -27,6 +27,7 @@ use nf_diagram::{
 
 use crate::catalog::CatalogView;
 use crate::dock::PanelKind;
+use crate::focus::Step;
 use crate::stages::StageAct;
 use crate::tabs::TabId;
 
@@ -80,6 +81,11 @@ pub enum ViewCommand {
     ShowCatalog(CatalogView),
     /// Selects every item of the graph at a project path, in a tab that shows it.
     SelectAll {
+        tab: TabId,
+        graph: String,
+    },
+    /// Selects nothing in the graph at a project path, in a tab that shows it.
+    SelectNone {
         tab: TabId,
         graph: String,
     },
@@ -154,6 +160,10 @@ pub enum Request {
         item: ItemId,
         at: Point,
     },
+    /// Opens the panel Inspector and gives it the focus of the keyboard.
+    Inspect,
+    /// Gives the focus of the keyboard to another part of the window.
+    Step(Step),
     /// Asks for the name of a new graph of the project.
     NewGraph,
     /// Action on a stage of the project that the user saw.
@@ -185,14 +195,17 @@ pub enum Action {
     Client,
     Undo,
     Redo,
-    /// The keys belong to the graph under the pointer, and to a text field with the
-    /// focus.
+    /// The keys belong to the graph, and to a text field with the focus.
     Act(Act),
-    /// The key belongs to the graph under the pointer.
+    /// The key belongs to the graph.
     SelectAll,
+    /// The key belongs to the graph.
+    SelectNone,
     NewGraph,
     Up,
     Fit,
+    NextPanel,
+    PreviousPanel,
     Panel(PanelKind),
     Settings,
     Shortcuts,
@@ -238,7 +251,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 38] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
@@ -252,6 +265,7 @@ impl Action {
         Self::Act(Act::Paste),
         Self::Act(Act::Duplicate),
         Self::SelectAll,
+        Self::SelectNone,
         Self::Act(Act::Align(Alignment::Left)),
         Self::Act(Act::Align(Alignment::CenterX)),
         Self::Act(Act::Align(Alignment::Right)),
@@ -264,6 +278,8 @@ impl Action {
         Self::NewGraph,
         Self::Up,
         Self::Fit,
+        Self::NextPanel,
+        Self::PreviousPanel,
         Self::Panel(PanelKind::Project),
         Self::Panel(PanelKind::Catalog),
         Self::Panel(PanelKind::Stages),
@@ -276,9 +292,9 @@ impl Action {
         Self::Shortcuts,
     ];
 
-    /// Returns whether the graph under the pointer takes the keys of the action.
+    /// Returns whether the graph takes the keys of the action.
     pub fn is_of_graph(self) -> bool {
-        matches!(self, Self::Act(_) | Self::SelectAll)
+        matches!(self, Self::Act(_) | Self::SelectAll | Self::SelectNone)
     }
 
     pub fn label(self) -> &'static str {
@@ -293,9 +309,12 @@ impl Action {
             Self::Redo => "Redo",
             Self::Act(act) => act.label(),
             Self::SelectAll => "Select all",
+            Self::SelectNone => "Select nothing",
             Self::NewGraph => "New graph",
             Self::Up => "Graph above",
             Self::Fit => "Fit graph",
+            Self::NextPanel => "Next panel",
+            Self::PreviousPanel => "Previous panel",
             Self::Panel(PanelKind::Project) => "Panel Project",
             Self::Panel(PanelKind::Catalog) => "Panel Catalog",
             Self::Panel(PanelKind::Stages) => "Panel Stages",
@@ -333,9 +352,12 @@ impl Action {
             Self::Act(Act::Distribute(Axis::Y)) => icon::ROWS,
             Self::Act(Act::Subsystem) => icon::GRAPH,
             Self::SelectAll => icon::SELECTION_ALL,
+            Self::SelectNone => icon::SELECTION_SLASH,
             Self::NewGraph => icon::FILE_PLUS,
             Self::Up => icon::ARROW_UP,
             Self::Fit => icon::CORNERS_OUT,
+            Self::NextPanel => icon::CARET_RIGHT,
+            Self::PreviousPanel => icon::CARET_LEFT,
             Self::Panel(PanelKind::Project) => icon::TREE_STRUCTURE,
             Self::Panel(PanelKind::Catalog) => icon::BOOKS,
             Self::Panel(PanelKind::Stages) => icon::STACK,
@@ -368,6 +390,9 @@ impl Action {
                 vec![command(key)]
             }
             Self::SelectAll => vec![command(Key::A)],
+            Self::SelectNone => vec![shifted(Key::A)],
+            Self::NextPanel => vec![KeyboardShortcut::new(Modifiers::NONE, Key::F6)],
+            Self::PreviousPanel => vec![KeyboardShortcut::new(Modifiers::SHIFT, Key::F6)],
             Self::Shortcuts => vec![KeyboardShortcut::new(Modifiers::NONE, Key::F1)],
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
@@ -393,7 +418,13 @@ impl Action {
         let is_closed = situation.project == ProjectState::Closed;
         let needs_project = !matches!(
             self,
-            Self::NewProject | Self::Open | Self::Panel(_) | Self::Settings | Self::Shortcuts
+            Self::NewProject
+                | Self::Open
+                | Self::NextPanel
+                | Self::PreviousPanel
+                | Self::Panel(_)
+                | Self::Settings
+                | Self::Shortcuts
         );
         if is_closed && needs_project {
             return Err(NO_PROJECT);
@@ -447,6 +478,15 @@ impl Action {
                 }),
                 None => return Err("No open graph"),
             },
+            Self::SelectNone => match situation.tab.zip(situation.graph.as_ref()) {
+                Some(((tab, _), graph)) => Request::View(ViewCommand::SelectNone {
+                    tab,
+                    graph: graph.path.clone(),
+                }),
+                None => return Err("No open graph"),
+            },
+            Self::NextPanel => Request::Step(Step::Next),
+            Self::PreviousPanel => Request::Step(Step::Previous),
             Self::Settings => Request::View(ViewCommand::ShowSettings),
             Self::Shortcuts => Request::View(ViewCommand::ShowShortcuts),
             Self::NewGraph if situation.project != ProjectState::Editable => {
@@ -505,7 +545,9 @@ mod tests {
         let possible = possible.filter(|action| action.request(&situation).is_ok());
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
-        let expected = [Action::NewProject, Action::Open].into_iter().chain(panels);
+        let first = [Action::NewProject, Action::Open];
+        let steps = [Action::NextPanel, Action::PreviousPanel];
+        let expected = first.into_iter().chain(steps).chain(panels);
         let expected = expected.chain([Action::Settings, Action::Shortcuts]);
         assert_eq!(possible, expected.collect::<Vec<_>>());
     }

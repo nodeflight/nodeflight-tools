@@ -117,8 +117,8 @@ impl Guards {
         self.all().for_each(|guard| guard.begin(now));
     }
 
-    /// Ends a frame after its actions. `is_held` tells of a button that is down and of an
-    /// open menu.
+    /// Ends a frame after its actions. `is_held` tells of a button that is down, of a
+    /// movement with the arrow keys and of an open menu.
     pub fn end(&mut self, is_held: bool) {
         self.all().for_each(|guard| guard.end(is_held));
     }
@@ -157,6 +157,10 @@ impl Guards {
             Request::Label { .. } => ("Add label", SELECTION),
             Request::Rename { .. } => ("Rename", SELECTION),
             Request::View(ViewCommand::SelectAll { .. }) => (Action::SelectAll.label(), SELECTION),
+            Request::View(ViewCommand::SelectNone { .. }) => {
+                (Action::SelectNone.label(), SELECTION)
+            }
+            Request::Inspect => ("Go to panel Inspector", SELECTION),
             Request::View(ViewCommand::Ascend { .. }) => (Action::Up.label(), SELECTION),
             Request::NewProject
             | Request::ChooseProject
@@ -170,6 +174,7 @@ impl Guards {
             | Request::AskAgain
             | Request::ShowClient
             // Their results do not depend on the state.
+            | Request::Step(_)
             | Request::ChooseTheme(_)
             | Request::RestorePanels => return None,
         };

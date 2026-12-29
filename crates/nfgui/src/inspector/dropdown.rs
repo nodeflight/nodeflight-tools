@@ -24,6 +24,7 @@ use eframe::egui::{
 };
 
 use crate::bars::keyed;
+use crate::focus;
 
 /// Greatest height of the lines, for some more than a `ComboBox` shows.
 const HEIGHT: f32 = 320.0;
@@ -50,6 +51,7 @@ pub(super) fn show<R>(
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<Option<R>> {
     let id = ui.scope_id().with((key, "list"));
+    let was_open = Popup::is_id_open(ui.ctx(), id);
     let response = keyed(ui, key, |ui| button(ui, id, present));
     let popup = Popup::menu(&response).id(id);
     let last = popup.get_expected_size();
@@ -72,10 +74,11 @@ pub(super) fn show<R>(
             let area = area.min_scrolled_height(height);
             let shown = area.show(ui, |ui| {
                 ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-                contents(ui)
+                focus::revealing(ui, contents)
             });
             shown.inner
         });
+    focus::leave_menu(&response, id, was_open);
     let inner = shown.map(|shown| {
         ui.ctx()
             .accesskit_node_builder(id, |node| node.set_role(accesskit::Role::ListBox));

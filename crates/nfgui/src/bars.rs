@@ -31,6 +31,7 @@ use crate::client::{self, ClientAccess};
 use crate::command::{Action, Request, Situation, ViewCommand};
 use crate::dock::PanelKind;
 use crate::document::{Access, Document};
+use crate::focus;
 
 /// Accessible name of the menu button.
 pub const MENU: &str = "Menu";
@@ -60,10 +61,18 @@ pub fn top(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mu
     ui.horizontal_centered(|ui| {
         let menu = ui.add(Button::new(RichText::new(icon::LIST).size(ICON)).frame(false));
         name(&menu, MENU);
+        let list = egui::Popup::default_response_id(&menu);
+        let was_open = egui::Popup::is_id_open(ui.ctx(), list);
         egui::Popup::menu(&menu).show(|ui| {
             let height = ui.ctx().content_rect().bottom() - menu.rect.bottom();
+            let count = requests.len();
             scrolled(ui, height, |ui| self::menu(ui, situation, recent, requests));
+            if requests.len() > count {
+                // egui closes a menu only at a click of the pointer.
+                ui.close();
+            }
         });
+        focus::leave_menu(&menu, list, was_open);
         for group in [
             &[Action::Open, Action::Save, Action::Build][..],
             &[Action::Undo, Action::Redo],
@@ -235,7 +244,7 @@ pub fn shortcuts(ctx: &Context, situation: &Situation, requests: &mut Vec<Reques
             Action::Undo | Action::Redo | Action::Up | Action::Fit
         )
     };
-    // The graph takes its own keys while the pointer is over it.
+    // The graph takes its own keys.
     let actions = Action::ALL.into_iter().rev();
     let actions = actions.filter(|action| !action.is_of_graph());
     for action in actions.filter(|action| !is_typing || !is_of_text(action)) {

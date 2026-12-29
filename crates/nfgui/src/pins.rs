@@ -32,6 +32,7 @@ use nf_diagram::{Edit, ItemId};
 
 use crate::bars::{counted, keyed};
 use crate::command::{Request, ViewCommand};
+use crate::focus::revealing;
 use crate::inspector::user;
 use crate::press::Press;
 
@@ -424,12 +425,14 @@ impl PinPanel {
             }
         }
         area.show_rows(ui, HEIGHT, count, |ui, range: Range<usize>| {
-            for index in range {
-                let line = &list.lines[index];
-                keyed(ui, (index, name(line)), |ui| {
-                    self.line(ui, view, line, requests)
-                });
-            }
+            revealing(ui, |ui| {
+                for index in range {
+                    let line = &list.lines[index];
+                    keyed(ui, (index, name(line)), |ui| {
+                        self.line(ui, view, line, requests)
+                    });
+                }
+            });
         });
         self.list = Some(list);
     }

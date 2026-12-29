@@ -22,13 +22,24 @@ use crate::command::Action;
 
 /// Keys that the graph takes by itself, beside those of [`Action`].
 const GRAPH: &[(&str, &str)] = &[
+    ("Tab, Shift+Tab", "Select the next or the previous item"),
+    ("Arrows", "Move the selected items by a step of the grid"),
+    ("Enter", "Go to the panel Inspector"),
+    ("Shift+F10, menu key", "Open the context menu"),
     ("Delete, Backspace", "Delete the selection"),
     ("R", "Rotate the selected blocks"),
     ("F", "Flip the selected blocks"),
     ("F2", "Rename a block, a port or a label, edit a note"),
-    ("Escape", "Cancel a drag"),
+    ("Escape", "Cancel a drag or a movement"),
     ("Space + drag, middle button", "Move the view"),
     ("Alt during a drag", "Move without the grid"),
+];
+
+/// Keys of the widgets beside the graph.
+const PANELS: &[(&str, &str)] = &[
+    ("Tab, Shift+Tab", "Go to the next or the previous widget"),
+    ("Enter in the catalog", "Add a block"),
+    ("Page Up, Page Down", "Scroll this window"),
 ];
 
 const POINTER: &[(&str, &str)] = &[
@@ -67,7 +78,8 @@ pub fn content(ui: &mut Ui) {
     };
     group(ui, "Window", &of_actions(ui, window));
     let lines = [of_actions(ui, graph), owned(GRAPH)].concat();
-    group(ui, "Graph under the pointer", &lines);
+    group(ui, "Graph", &lines);
+    group(ui, "Panels", &owned(PANELS));
     let zoom = ui.ctx().format_modifiers(eframe::egui::Modifiers::COMMAND);
     let zoom = (format!("{zoom} + scroll"), "Zoom at the pointer".to_owned());
     group(ui, "Pointer", &[owned(POINTER), vec![zoom]].concat());

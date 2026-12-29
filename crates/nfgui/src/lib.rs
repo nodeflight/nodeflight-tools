@@ -42,6 +42,7 @@ mod consent;
 mod dialogs;
 mod dock;
 mod document;
+mod focus;
 mod guard;
 mod host;
 mod inspector;

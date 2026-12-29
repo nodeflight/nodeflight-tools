@@ -32,6 +32,7 @@ use nf_diagram::{Edit, ItemId, free_name};
 
 use crate::bars::{counted, keyed};
 use crate::command::Request;
+use crate::focus::revealing;
 use crate::press::Press;
 
 /// Most stages that a netlist can have.
@@ -478,11 +479,13 @@ impl StagePanel {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let order = "Order of loading, the most critical stage first";
             ui.add(Label::new(RichText::new(order).weak().small()).wrap());
-            for (index, stage) in stages.iter().enumerate() {
-                keyed(ui, ("stage", stage.name.as_str()), |ui| {
-                    self.stage(ui, view, &stages, index, requests);
-                });
-            }
+            revealing(ui, |ui| {
+                for (index, stage) in stages.iter().enumerate() {
+                    keyed(ui, ("stage", stage.name.as_str()), |ui| {
+                        self.stage(ui, view, &stages, index, requests);
+                    });
+                }
+            });
             if let [stage] = stages.as_slice() {
                 let text = format!(
                     "{} is the only stage. It has every block and cannot be removed.",

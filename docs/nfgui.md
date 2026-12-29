@@ -187,7 +187,8 @@ change of a setting counts.
 | Graph above | `Alt+Up` |
 | Fit graph | `Home` |
 | Select several blocks | Click with `Shift`, or a drag of a frame |
-| Move the selected blocks | Drag |
+| Select nothing | `Ctrl+Shift+A` |
+| Move the selected blocks | Drag, or the arrow keys |
 | Delete the selection | `Delete` or `Backspace` |
 | Rename a block, a port or a label, edit a note | `F2`, or a double click on a port, a label or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
 | Resize a block | Drag of a corner of the selected block. Not for a block with a symbol |
@@ -205,26 +206,30 @@ change of a setting counts.
 | Find the block of a pin | Click on the pin in the panel Pins |
 | Find a param and its fields | Click on its name in the panel [Variables](#variables) |
 | Remove an unused peripheral | Button in the panel Pins |
-| Connect | Drag from one port to another |
+| Connect | Drag from one port to another, or the choice of the input in the panel Inspector |
 | Move an end of a wire | Drag of the end to another port |
-| Disconnect | Drag of the end to an empty place |
+| Disconnect | Drag of the end to an empty place, or `none` in the choice of the input |
 | Draw the route of a wire | Drag of a segment |
-| Add a block | Drag from the catalog, or a double click there |
+| Add a block | Drag from the catalog, or a double click or `Enter` there |
 | Go from a tag to its [label](#labels) | Double click on the tag |
 | Add a label, replace a wire by a label | Context menu of an empty place, an output or a wire |
 | Connect an input to a label | Context menu of the input, or drag from a tag of the label |
 | Add a note | Context menu of an empty place, or the panel Inspector |
-| Context menu | Right click on a block, a wire, a port or an empty place |
+| Context menu | Right click on a block, a wire, a port or an empty place, or `Shift+F10` or the menu key for the selection |
+| Fields of the selection | `Enter` in the graph goes to the panel Inspector |
+| Go to the next or the previous panel | `F6`, `Shift+F6` |
 | Open or close a panel | `Panels` in the menu of the window |
 | Change the [settings](#settings) | `Settings` in the menu of the window |
 | List the shortcuts | `F1`, or `Keyboard shortcuts` in the menu of the window |
 
 The window with the shortcuts can stay open during the work. `Escape` closes it, unless a
 dialog is open or a text field has the focus. The same holds for the window with the settings.
-With both open, `Escape` closes the one in front.
+With both open, `Escape` closes the one in front. A drag, a movement with the arrow keys, an open
+menu and an open field in the graph take the key first.
 
-macOS has the command key in place of `Ctrl`. The keys for the graph work while the
-pointer is over it and no text field has the focus.
+macOS has the command key in place of `Ctrl`. The keys for the graph work while it has the
+[focus](#use-by-keyboard), wherever the pointer is. Without a focus in the window, they work
+while the pointer is over the graph. No key of the graph acts while a menu is open.
 
 The context menu also opens the graph of a block, gives a block the size of its
 ports, puts a port on a side of its block, and gives a wire its automatic route.
@@ -245,6 +250,42 @@ to the graph as it was when they began.
 
 A message at the place of the action gives the reason when an edit is refused. The
 graphs of libraries are read-only and refuse every change.
+
+### Use by keyboard
+
+A click on the graph gives it the focus, and so does `F6` in a window without a focus. The graph
+has a frame while it has the focus.
+
+| Key | Effect |
+| - | - |
+| `Tab`, `Shift+Tab` in the graph | Selects the next or the previous item. After the last one, the focus leaves the graph |
+| Arrows in the graph | Move the selected items by a step of the grid. A held key moves on, and its release makes one step of the undo history. `Escape` before it takes the movement back |
+| `Enter` in the graph | Goes to the panel Inspector, which opens when it is closed or behind another tab |
+| `Shift+F10`, menu key in the graph | Opens the context menu of the selection. The arrows go through its entries, `Enter` chooses one, `Escape` closes it |
+| `F6`, `Shift+F6` | Goes to the next or the previous panel |
+| `Tab`, `Shift+Tab` elsewhere | Goes to the next or the previous widget |
+| `Enter` on an entry of the catalog | Adds the block near the middle of the view |
+
+`F6` goes from the button bar through the visible panels, from left to right and from top to
+bottom, to the graph and the open windows with the settings and the shortcuts, and then to the
+button bar again. A panel behind another tab does not take part. The part has a frame, and the
+next `Tab` goes to its first widget. The text of a field is applied as with `Tab`. An open menu
+closes. The keys have no effect while a dialog is open.
+
+`Shift+Tab` from a panel leads to the tabs above it, where `Enter` shows another panel.
+
+The window with the settings or the shortcuts takes the focus when it opens. The focus goes back
+to its last place when this window, a dialog, a menu, a list or a field in the graph closes.
+`Page Up` and `Page Down` scroll the window with the shortcuts.
+
+A wire is drawn with the pointer only. By keyboard, the choice of an input in the panel
+[Inspector](#inspector) connects it. These actions need the pointer as well:
+
+- A selection of several items that is not the whole graph
+- A selection of a wire, and the context menu of a wire or a port
+- The size of a block
+- The places and the sizes of the panels
+- Texts under the pointer
 
 ### Blocks with a warning
 
@@ -616,10 +657,10 @@ the pointer. The choice for a schedule has the schedules of the graph. The choic
 peripheral is part of its [pins](#pins). A marked field misses a value that the compiler
 needs. An empty argument is left out of the file.
 
-The choice of an input has its present wire, the params that fit, and `none`. A param
-takes the place of the wire. A wire from a tag is shown as `wire label <name>`. A new
-wire is drawn in the graph. An input of the type `arming` and an input of a vector take
-no param.
+The choice of an input has its present wire, the params, outputs and inports that fit, and
+`none`. The chosen one takes the place of the present source. A new wire gets its automatic
+route. A wire from a tag is shown as `wire label <name>`. An input of the type `arming` and an
+input of a vector take no param.
 
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last
@@ -992,15 +1033,16 @@ depend on it:
 | - | - | - |
 | Edit, undo or redo | `Save`, `Undo`, `Redo` and the actions of the menu on the selection, such as `Duplicate` and `Align left` | `[conflict error]: Changed project, not applied: <action>` |
 | The same | Clicks and drags on the panels, whose rows can be at other places | `[conflict error]: Changed project, not applied: Click` |
-| Another selection or active graph, also when an edit removes a selected item | Every edit in the graph with a key, the menu or the pointer, `Rename`, `Create subsystem`, `Add label`, `Select all` and `Graph above`. Copies are possible | `[conflict error]: Changed selection, not applied: <action>` |
+| Another selection or active graph, also when an edit removes a selected item | Every edit in the graph with a key, the menu or the pointer, `Rename`, `Create subsystem`, `Add label`, `Select all`, `Select nothing`, `Graph above` and the way to the panel Inspector with `Enter`. Copies are possible | `[conflict error]: Changed selection, not applied: <action>` |
 | The same | Clicks and drags on the panels, which show the selection | `[conflict error]: Changed selection, not applied: Click` |
 | A panel that opens, closes or comes to the front, or a param that the inspector goes to | Clicks and drags on the panels, whose places are others | `[conflict error]: Changed panels, not applied: Click` |
 
 - Each further change begins the time again.
-- A button of the pointer that is down and an open menu of the window extend the time until they
-  end.
+- A button of the pointer that is down, a movement with the arrow keys and an open menu of the
+  window extend the time until they end.
 - For a hidden window, the time begins when the user sees it again.
-- A button that has the keyboard after the key Tab loses it with each of these changes.
+- A button that has the keyboard after the key Tab loses it with each of these changes. The graph
+  keeps it, since its keys are refused.
 
 ### Limits of the server
 

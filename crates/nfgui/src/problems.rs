@@ -24,6 +24,7 @@ use nf_core::diagnostic::Severity;
 use crate::bars::{counted, keyed};
 use crate::command::{Request, ViewCommand};
 use crate::document::{Document, Problems};
+use crate::focus::revealing;
 use crate::jump::description;
 
 /// Reason why no line leads anywhere while the compiler runs.
@@ -42,12 +43,14 @@ pub fn show(ui: &mut Ui, document: &Document, requests: &mut Vec<Request>) {
     }
     ui.weak(count(problems.list));
     ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-        for (index, problem) in problems.list.iter().enumerate() {
-            let text = problem.diagnostic.to_string();
-            keyed(ui, (index, &text), |ui| {
-                line(ui, &problems, problem, &text, requests);
-            });
-        }
+        revealing(ui, |ui| {
+            for (index, problem) in problems.list.iter().enumerate() {
+                let text = problem.diagnostic.to_string();
+                keyed(ui, (index, &text), |ui| {
+                    line(ui, &problems, problem, &text, requests);
+                });
+            }
+        });
     });
 }
 
@@ -92,9 +95,6 @@ fn line(
             Ok((site, version)) => {
                 let button = Button::new(rich).wrap_mode(TextWrapMode::Extend);
                 let button = ui.add(button.frame_when_inactive(false));
-                if button.gained_focus() {
-                    button.scroll_to_me(None);
-                }
                 if button.on_hover_text(description(site)).clicked() {
                     let site = site.clone();
                     let command = ViewCommand::ShowSite { version, site };

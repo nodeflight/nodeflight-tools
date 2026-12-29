@@ -91,6 +91,9 @@ impl Window {
             if *event == CanvasEvent::SelectAll {
                 self.canvas.select_all(&self.picture);
             }
+            if *event == CanvasEvent::SelectNone {
+                self.canvas.deselect();
+            }
             // The program asks for the name.
             if let CanvasEvent::Label(labelling) = event {
                 let edit = labelling.edit("made").expect("name is valid");
@@ -277,6 +280,11 @@ impl Test {
 
     fn text(&self) -> String {
         text(&self.0.state().workspace)
+    }
+
+    /// Returns the size of a step of the canvas on the window.
+    fn scale(&self) -> f32 {
+        (self.center("j").x - self.center("i").x) / 200.0
     }
 
     fn selected(&self) -> Vec<ItemId> {
@@ -490,6 +498,81 @@ fn a_field_renames_a_block() {
     test.key(Key::Escape);
     assert!(!test.has("Name of firs"));
     assert_eq!(test.labels(), ["Rename i to firs"]);
+}
+
+fn count(test: &Test, event: &CanvasEvent) -> usize {
+    let events = test.0.state().events.iter();
+    events.filter(|own| *own == event).count()
+}
+
+/// The pointer is outside of the window.
+#[test]
+fn the_keys_belong_to_the_graph_with_the_focus() {
+    let mut test = Test::new(TEXT);
+    test.window().canvas.focus();
+    test.0.run();
+    test.key(Key::Tab);
+    assert_eq!(test.selected(), [block("i")]);
+    test.key(Key::Tab);
+    assert_eq!(test.selected(), [ItemId::Note(0)]);
+    test.0.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    test.0.run();
+    assert_eq!(test.selected(), [block("i")]);
+    let (from, scale) = (test.center("i"), test.scale());
+    test.key(Key::ArrowRight);
+    test.key(Key::ArrowUp);
+    assert_eq!(test.labels(), ["Move i", "Move i"]);
+    let moved = test.center("i") - from;
+    assert!(
+        (moved - vec2(10.0, -10.0) * scale).length() < 0.1,
+        "{moved}"
+    );
+    test.0.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    test.0.run();
+    assert_eq!(test.selected().len(), 4);
+    let both = Modifiers::COMMAND | Modifiers::SHIFT;
+    test.0.key_press_modifiers(both, Key::A);
+    test.0.run();
+    assert!(test.selected().is_empty());
+    assert_eq!(count(&test, &CanvasEvent::Inspect), 0);
+    test.key(Key::Enter);
+    assert_eq!(count(&test, &CanvasEvent::Inspect), 1);
+}
+
+#[test]
+fn the_focus_comes_back_from_a_menu_and_a_field() {
+    let mut test = Test::new(TEXT);
+    test.window().canvas.focus();
+    test.0.run();
+    test.key(Key::Tab);
+    test.0.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    test.0.run();
+    assert!(test.has("Rename"));
+    // The arrows go through the entries, and Enter chooses one.
+    for _ in 0..20 {
+        if test.0.get_by_label("Rename").is_focused() {
+            break;
+        }
+        test.key(Key::ArrowDown);
+    }
+    test.key(Key::Enter);
+    assert!(test.has("Name of i") && test.labels().is_empty());
+    test.write("first");
+    test.key(Key::Enter);
+    assert_eq!(test.labels(), ["Rename i to first"]);
+    assert_eq!(count(&test, &CanvasEvent::Inspect), 0);
+    test.key(Key::Enter);
+    assert_eq!(count(&test, &CanvasEvent::Inspect), 1);
+
+    test.0.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    test.0.run();
+    test.key(Key::Escape);
+    assert!(!test.has("Rename"));
+    test.key(Key::R);
+    assert_eq!(
+        test.labels().last().map(String::as_str),
+        Some("Rotate first")
+    );
 }
 
 /// A click beside the field ends it as Enter does.
@@ -798,6 +881,8 @@ fn an_empty_clipboard_has_a_message() {
     let before = test.text();
     test.0.get_by_label(DISMISS).click();
     test.0.run();
+    // The graph takes a text while it has the focus.
+    test.key(Key::Escape);
     test.pointer(Pos2::new(-10.0, -10.0));
     test.0.event(Event::Paste("a".to_owned()));
     test.0.run();

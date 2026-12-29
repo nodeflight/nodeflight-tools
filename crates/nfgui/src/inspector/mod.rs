@@ -50,6 +50,7 @@ use nf_core::compile::Computed;
 use nf_diagram::{Edit, ItemId, Picture, WireId};
 
 use crate::document::{Access, Document};
+use crate::focus::revealing;
 use crate::tabs::TabId;
 use entry::{Outcome, Target};
 use form::Form;
@@ -297,7 +298,7 @@ impl Inspector {
             .show(ui, |ui| {
                 // The scroll bar covers no field.
                 ui.set_max_width(ui.available_width() - SCROLL_BAR);
-                match &subject {
+                revealing(ui, |ui| match &subject {
                     Subject::Graph => graph::show(&mut form, ui),
                     Subject::Item(ItemId::Block(name)) => block::show(&mut form, ui, name),
                     Subject::Item(ItemId::Inport(name)) => {
@@ -317,7 +318,7 @@ impl Inspector {
                         stage::show(&mut form, ui, &items);
                         shown::several(&mut form, ui, &items);
                     }
-                }
+                });
             });
     }
 

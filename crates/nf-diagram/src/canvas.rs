@@ -20,9 +20,10 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use egui_flowgraph::egui::{
-    self, Align, Area, Button, Context, Id, Key, Label, LayerId, Layout, Modifiers, Order, Popup,
-    PopupAnchor, PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, ScrollArea,
-    Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
+    self, Align, Area, Button, Context, Id, InputState, Key, Label, LayerId, Layout, Modifiers,
+    Order, PointerButton, Popup, PopupAnchor, PopupCloseBehavior, PopupKind, Pos2, Rect, Response,
+    RichText, Role, ScrollArea, Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo,
+    pos2, vec2,
 };
 use egui_flowgraph::geom::{self, Hit, Point, Scene, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
@@ -53,8 +54,12 @@ pub struct Canvas {
     state: State,
     /// Picture of the last frame, whose items the selection names.
     shown: Option<Arc<Picture>>,
-    /// A button was down on the canvas in the last frame, so that a drag can be
-    /// in progress.
+    /// Widget of the last frame.
+    id: Option<Id>,
+    /// The graph takes the focus of the keyboard in the next frame.
+    is_due: bool,
+    /// A button was down on the canvas in the last frame, or an arrow key with the focus
+    /// there, so that a drag or a movement can be in progress.
     is_pressed: bool,
     overlay: Overlay,
     /// Items of the last edit, which the next picture has when the edit applies.
@@ -92,6 +97,8 @@ enum Overlay {
         /// Picture that the menu was opened in. Its lines belong to it.
         picture: Arc<Picture>,
         lines: Vec<Line>,
+        /// No entry has got the focus of the keyboard yet.
+        is_new: bool,
     },
     Rename(Rename),
     /// Reason why an action had no effect.
@@ -155,6 +162,11 @@ pub enum CanvasEvent {
     /// The user pressed the key for the selection of every item, which
     /// [`Canvas::select_all`] carries out.
     SelectAll,
+    /// The user pressed the key for an empty selection, which [`Canvas::deselect`] carries
+    /// out.
+    SelectNone,
+    /// The user pressed the key that leads to the fields of the selection.
+    Inspect,
 }
 
 /// Items and wires with a place in the graph.
@@ -185,18 +197,37 @@ impl Canvas {
             labels: labels.cloned().collect(),
             shortened: RefCell::default(),
         };
+        let is_covered = matches!(self.overlay, Overlay::Menu { .. } | Overlay::Rename(_));
         let shown = Flowgraph::new(&**picture, &mut self.state)
             .appearance(&look)
             .grid(Some(GRID))
+            .focusable(true)
+            // An open menu or field gets the focus some frames later.
+            .keys(!is_covered)
             .id_salt("graph")
             .show(ui);
         let shortened = look.shortened.into_inner();
         let (response, transform) = (shown.response, shown.transform);
-        let was_pressed = self.is_pressed;
-        self.is_pressed = response.is_pointer_button_down_on();
-        if self.is_pressed {
-            leave_text(ui);
+        self.id = Some(response.id);
+        // The widget misses a press that ends in the same frame, as a tap on a touchpad does.
+        let buttons = [PointerButton::Primary, PointerButton::Secondary];
+        let is_clicked = buttons.iter().any(|button| response.clicked_by(*button));
+        if std::mem::take(&mut self.is_due) || is_clicked && !response.has_focus() {
+            response.request_focus();
+            ui.ctx().request_repaint();
         }
+        let has_focus = response.has_focus();
+        let was_pressed = self.is_pressed;
+        self.is_pressed =
+            response.is_pointer_button_down_on() || has_focus && ui.input(is_arrow_down);
+        // A menu that closes gives the focus back in this frame, and its key is not one for
+        // the graph.
+        let takes_keys = !is_covered
+            && !Popup::is_any_open(ui.ctx())
+            && match ui.memory(|memory| memory.focused()) {
+                Some(_) => has_focus,
+                None => response.contains_pointer(),
+            };
         paint::legend(ui, response.rect, picture.legend());
         let pointer = response
             .hover_pos()
@@ -214,16 +245,23 @@ impl Canvas {
         for event in shown.events {
             self.take(ui.ctx(), picture, mode, event, at, &mut events);
         }
-        let is_free = response.contains_pointer() && ui.memory(|memory| memory.focused().is_none());
-        if is_free && ui.input(|input| input.key_pressed(Key::F2)) {
+        if takes_keys && ui.input(|input| input.key_pressed(Key::F2)) {
             let selected: Vec<ItemId> = self.selected().into_iter().cloned().collect();
             if let [item] = selected.as_slice() {
                 let item = item.clone();
                 events.push(CanvasEvent::Rename { item, at });
             }
         }
-        if is_free && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
+        // The longer combination first, since egui ignores a further Shift.
+        let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
+        if takes_keys && ui.input_mut(|input| input.consume_key(shifted, Key::A)) {
+            events.push(CanvasEvent::SelectNone);
+        }
+        if takes_keys && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
             events.push(CanvasEvent::SelectAll);
+        }
+        if takes_keys && has_focus && ui.input(is_enter_struck) {
+            events.push(CanvasEvent::Inspect);
         }
         if let Some(point) = pointer
             && !self.is_pressed
@@ -281,13 +319,30 @@ impl Canvas {
         events.pop()
     }
 
+    /// Returns the widget of the last frame, which can have the focus of the keyboard.
+    pub fn id(&self) -> Option<Id> {
+        self.id
+    }
+
+    /// Gives the graph the focus of the keyboard with the next frame.
+    pub fn focus(&mut self) {
+        self.is_due = true;
+    }
+
+    /// Closes an open menu without a choice.
+    pub fn close_menu(&mut self) {
+        if matches!(self.overlay, Overlay::Menu { .. }) {
+            self.overlay = Overlay::None;
+        }
+    }
+
     /// Selects nothing.
     pub fn deselect(&mut self) {
         self.select_these(Vec::new(), Vec::new());
     }
 
-    /// Returns whether the user is in the middle of an action on the graph: a button is
-    /// down, a menu or a field is open, or a paste waits for the clipboard.
+    /// Returns whether the user is in the middle of an action on the graph: a button or an
+    /// arrow key is down, a menu or a field is open, or a paste waits for the clipboard.
     pub fn is_in_use(&self) -> bool {
         let is_open = matches!(self.overlay, Overlay::Menu { .. } | Overlay::Rename(_));
         self.is_pressed || is_open || self.paste.is_some()
@@ -650,6 +705,7 @@ impl Canvas {
                     at: position,
                     picture: picture.clone(),
                     lines: menu::lines(picture, target.as_ref(), &self.state.selection, position),
+                    is_new: true,
                 };
             }
             _ => {}
@@ -688,18 +744,32 @@ impl Canvas {
     ) {
         match std::mem::take(&mut self.overlay) {
             Overlay::None => {}
-            Overlay::Menu { at, picture, lines } => {
+            Overlay::Menu {
+                at,
+                picture,
+                lines,
+                mut is_new,
+            } => {
                 let mut is_open = true;
                 let mut chosen = None;
                 popup(ui, canvas, "menu", transform.to_screen(at))
                     .kind(PopupKind::Menu)
                     .open_bool(&mut is_open)
                     .layout(Layout::top_down_justified(Align::Min))
-                    .show(|ui| chosen = show_menu(ui, &lines));
+                    .show(|ui| chosen = show_menu(ui, &lines, &mut is_new));
                 if let Some(choice) = chosen {
+                    canvas.request_focus();
                     self.choose(ui.ctx(), &picture, mode, choice, at, events);
                 } else if is_open {
-                    self.overlay = Overlay::Menu { at, picture, lines };
+                    self.overlay = Overlay::Menu {
+                        at,
+                        picture,
+                        lines,
+                        is_new,
+                    };
+                } else {
+                    take_escape(ui);
+                    return_focus(ui, canvas);
                 }
             }
             Overlay::Rename(mut rename) => {
@@ -709,8 +779,12 @@ impl Canvas {
                 let rect = transform.rect_to_screen(block.rect);
                 match show_rename(ui, canvas, &mut rename, rect) {
                     Field::Open => self.overlay = Overlay::Rename(rename),
-                    Field::Cancelled => {}
+                    Field::Cancelled => {
+                        take_escape(ui);
+                        return_focus(ui, canvas);
+                    }
                     Field::Done => {
+                        return_focus(ui, canvas);
                         let Rename {
                             picture,
                             item,
@@ -724,17 +798,24 @@ impl Canvas {
                 }
             }
             Overlay::Message { at, text } => {
-                let mut is_open = true;
+                let (mut is_open, mut is_dismissed) = (true, false);
                 popup(ui, canvas, "message", transform.to_screen(at))
                     .close_behavior(PopupCloseBehavior::IgnoreClicks)
                     .open_bool(&mut is_open)
                     .show(|ui| {
                         if show_message(ui, &text) {
+                            is_dismissed = true;
                             ui.close();
                         }
                     });
                 if is_open {
                     self.overlay = Overlay::Message { at, text };
+                } else {
+                    // The key has taken the focus from the graph as well.
+                    let is_own = ui.memory(|memory| memory.had_focus_last_frame(canvas.id));
+                    if take_escape(ui) && is_own || is_dismissed {
+                        canvas.request_focus();
+                    }
                 }
             }
         }
@@ -802,7 +883,8 @@ impl Canvas {
         };
         let at = transform.to_canvas(pointer);
         if let Some(addition) = canvas.dnd_release_payload::<Addition>() {
-            leave_text(ui);
+            // The keys after the drag are meant for the graph.
+            canvas.request_focus();
             events.extend(self.drop(picture, mode, &addition, at));
         } else if let Some(addition) = canvas.dnd_hover_payload::<Addition>()
             && mode == Mode::Edit
@@ -817,12 +899,51 @@ impl Canvas {
     }
 }
 
-/// Takes the focus from a text field. egui leaves it there until a click ends
-/// elsewhere, but the keys after a drag are meant for the graph.
-fn leave_text(ui: &Ui) {
-    if ui.ctx().text_edit_focused() {
-        ui.memory_mut(|memory| memory.stop_text_input());
+/// Gives the graph the focus after a menu or a field over it, unless another widget has it
+/// or the user has clicked beside the graph.
+fn return_focus(ui: &Ui, canvas: &Response) {
+    let is_elsewhere = ui.input(|input| {
+        let position = input.pointer.interact_pos();
+        input.pointer.any_click() && !position.is_some_and(|p| canvas.rect.contains(p))
+    });
+    if !is_elsewhere && ui.memory(|memory| memory.focused().is_none()) {
+        canvas.request_focus();
+        ui.ctx().request_repaint();
     }
+}
+
+/// Takes the key Escape out of the input, so that it closes nothing else. Returns whether it
+/// was pressed.
+fn take_escape(ui: &Ui) -> bool {
+    ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+}
+
+fn is_arrow_down(input: &InputState) -> bool {
+    let arrows = [
+        Key::ArrowLeft,
+        Key::ArrowRight,
+        Key::ArrowUp,
+        Key::ArrowDown,
+    ];
+    arrows.iter().any(|key| input.key_down(*key))
+}
+
+/// Returns whether the key Enter goes down. The repeats of a held key belong to the widget
+/// that had the focus before.
+fn is_enter_struck(input: &InputState) -> bool {
+    let is_struck = |event: &egui::Event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+                ..
+            }
+        )
+    };
+    input.events.iter().any(is_struck)
 }
 
 fn popup<'a>(ui: &Ui, canvas: &Response, name: &str, at: Pos2) -> Popup<'a> {
@@ -837,22 +958,45 @@ fn popup<'a>(ui: &Ui, canvas: &Response, name: &str, at: Pos2) -> Popup<'a> {
     )
 }
 
-fn show_menu(ui: &mut Ui, lines: &[Line]) -> Option<Choice> {
+/// Shows the lines of a menu. The first entry gets the focus of the keyboard while `is_new`,
+/// which ends with that.
+fn show_menu(ui: &mut Ui, lines: &[Line], is_new: &mut bool) -> Option<Choice> {
     ui.set_width(200.0);
     let mut chosen = None;
+    // No widget keeps the focus in the pass that measures the menu.
+    let mut greet = |ui: &Ui, line: &Response| {
+        if !ui.is_sizing_pass() && std::mem::take(is_new) {
+            line.request_focus();
+            ui.ctx().request_repaint();
+        }
+    };
     for line in lines {
         let of_line = match line {
-            Line::Entry(entry) => show_entry(ui, entry),
+            Line::Entry(entry) => {
+                let button = show_entry(ui, entry);
+                greet(ui, &button);
+                button.clicked().then(|| entry.choice.clone())
+            }
             Line::Group { label, entries } => {
                 let shown = ui.menu_button(*label, |ui| {
                     ui.set_width(200.0);
                     let list = ScrollArea::vertical().max_height(GROUP_HEIGHT);
                     let shown = list.show(ui, |ui| {
-                        let shown = entries.iter().map(|entry| show_entry(ui, entry));
-                        shown.fold(None, Option::or)
+                        let mut chosen = None;
+                        for entry in entries {
+                            let button = show_entry(ui, entry);
+                            if button.gained_focus() {
+                                button.scroll_to_me(None);
+                            }
+                            if button.clicked() {
+                                chosen = Some(entry.choice.clone());
+                            }
+                        }
+                        chosen
                     });
                     shown.inner
                 });
+                greet(ui, &shown.response);
                 shown.inner.flatten()
             }
             Line::Dimmed { label, reason } => {
@@ -867,8 +1011,8 @@ fn show_menu(ui: &mut Ui, lines: &[Line]) -> Option<Choice> {
     chosen
 }
 
-/// Shows the button of an entry. Returns the choice when it is clicked.
-fn show_entry(ui: &mut Ui, entry: &Entry) -> Option<Choice> {
+/// Shows the button of an entry.
+fn show_entry(ui: &mut Ui, entry: &Entry) -> Response {
     let is_present = matches!(
         entry.choice,
         Choice::Side {
@@ -882,7 +1026,7 @@ fn show_entry(ui: &mut Ui, entry: &Entry) -> Option<Choice> {
     }
     let button = ui.add(button);
     button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &entry.label));
-    button.clicked().then(|| entry.choice.clone())
+    button
 }
 
 /// Shows the text of a message. Returns whether the user takes it away.

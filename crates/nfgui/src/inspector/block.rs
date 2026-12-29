@@ -23,6 +23,7 @@ use nf_core::catalog::{self, ArgumentKind, Constant};
 use nf_core::compile::Transfer;
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, HierarchicalName, Name, Named, Param, Source,
+    WireReference,
 };
 use nf_diagram::{ItemId, Picture, PortId, WireId};
 use nf_layout::Caution;
@@ -323,10 +324,11 @@ fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface
     }
 }
 
-/// Source that the user can choose for an input. A wire is drawn in the graph.
+/// Source that the user can choose for an input.
 enum Feed {
     Present,
     None,
+    Wire(WireReference),
     Param(String),
 }
 
@@ -374,11 +376,17 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
                 let name = param.name().to_owned();
                 (format!("param {name}"), Feed::Param(name))
             }));
+            let wires = picture.input_sources(block.name(), port.name).into_iter();
+            let wires = wires.map(|from| (format!("wire {from}"), Feed::Wire(from)));
+            feeds.extend(wires.filter(|(text, _)| *text != shown));
             feeds
         },
         |picture, feed| {
             let param = match feed {
                 Feed::Present => return Ok(None),
+                Feed::Wire(from) => {
+                    return Ok(picture.feed_input(block.name(), port.name, &from));
+                }
                 Feed::None => None,
                 Feed::Param(param) => Some(param),
             };

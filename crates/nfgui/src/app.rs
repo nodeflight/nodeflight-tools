@@ -53,6 +53,7 @@ use crate::dialogs::{
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
+use crate::focus::{self, Focus, Part};
 use crate::guard::{self, Guards, Scope};
 use crate::host::{DirectoryUse, FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
@@ -109,6 +110,8 @@ pub struct App {
     has_arrived: bool,
     dialog: Option<Dialog>,
     windows: SideWindows,
+    /// Focus of the keyboard.
+    focus: Focus,
     had_focus: bool,
     /// The user has decided about unsaved changes, and the window closes.
     is_closing: bool,
@@ -339,6 +342,7 @@ impl App {
             has_arrived: false,
             dialog: None,
             windows: SideWindows::default(),
+            focus: Focus::default(),
             had_focus: true,
             is_closing: false,
             title: String::new(),
@@ -430,12 +434,19 @@ impl App {
                     false
                 }
             }
+            ViewCommand::SelectNone { tab, graph } => match self.tabs.showing(tab, &graph) {
+                Some(tab) => {
+                    tab.canvas().deselect();
+                    true
+                }
+                None => false,
+            },
             ViewCommand::ShowShortcuts => {
-                self.windows.open(SideWindow::Shortcuts);
+                self.windows.open(SideWindow::Shortcuts, &mut self.focus);
                 true
             }
             ViewCommand::ShowSettings => {
-                self.windows.open(SideWindow::Settings);
+                self.windows.open(SideWindow::Settings, &mut self.focus);
                 true
             }
             ViewCommand::ShowCatalog(view) => {
@@ -951,6 +962,18 @@ impl App {
                 if let Err(error) = self.view(command) {
                     self.toasts.error(error);
                 }
+            }
+            Request::Inspect => {
+                self.dock.open(PanelKind::Inspector);
+                self.focus.go(Part::Panel(PanelKind::Inspector));
+            }
+            Request::Step(step) => {
+                // An open menu would stay over the part that gets the focus.
+                Popup::close_all(ctx);
+                if let Some(tab) = self.tabs.active_mut() {
+                    tab.canvas().close_menu();
+                }
+                self.focus.step(step);
             }
             Request::AskAgain => {
                 if let Some(document) = &mut self.document {
@@ -1785,6 +1808,9 @@ impl App {
             }
             consent.begin(now);
         }
+        if !is_open {
+            self.focus.cover(ctx, true);
+        }
         // Enter would press the button of a panel, or one of the dialog later.
         if !is_open && let Some(focus) = ctx.memory(|memory| memory.focused()) {
             ctx.memory_mut(|memory| memory.surrender_focus(focus));
@@ -1872,9 +1898,11 @@ impl App {
     }
 
     /// Takes the focus from a button of the panels after a change that a click there would
-    /// miss. The key for the button would press the one that takes its place.
+    /// miss. The key for the button would press the one that takes its place. The graph keeps
+    /// the focus, since the guards refuse its keys.
     fn release_button(&self, ctx: &Context) {
         if self.guards.against_click().is_some()
+            && !self.focus.is_on_graph(ctx)
             && !self.has_dialog()
             && !ctx.text_edit_focused()
             && !Popup::is_any_open(ctx)
@@ -2085,10 +2113,14 @@ impl eframe::App for App {
         let situation = self.situation();
         let mut requests = Vec::new();
         let mut answer = None;
+        self.focus.begin();
+        // A menu closes with the key Escape before the windows see it.
+        let had_menu = Popup::is_any_open(&ctx);
         if !self.has_dialog() {
             bars::shortcuts(&ctx, &situation, &mut requests);
         }
         Panel::top("buttons").exact_size(36.0).show(ui, |ui| {
+            self.focus.framed(ui, Part::Bar, ui.max_rect());
             bars::top(ui, &situation, &self.recent, &mut requests);
         });
         let shown = self.tabs.active().map(|tab| tab.graph().to_owned());
@@ -2097,6 +2129,7 @@ impl eframe::App for App {
         Panel::bottom("status").exact_size(26.0).show(ui, |ui| {
             bars::status(ui, self.document.as_ref(), access, &mut requests);
         });
+        self.focus.end_part(&ctx, Part::Bar);
         let mut panels = Panels {
             document: self.document.as_mut(),
             tabs: &mut self.tabs,
@@ -2106,6 +2139,7 @@ impl eframe::App for App {
             stages: &mut self.stages,
             pins: &mut self.pins,
             variables: &mut self.variables,
+            focus: &mut self.focus,
             requests: &mut requests,
             answer: &mut answer,
         };
@@ -2120,15 +2154,23 @@ impl eframe::App for App {
         });
         let has_dialog = self.has_dialog();
         let view = self.catalog.view();
-        self.windows.show(&ctx, has_dialog, view, &mut requests);
+        let is_covered = has_dialog || had_menu;
+        let focus = &mut self.focus;
+        self.windows
+            .show(&ctx, is_covered, view, focus, &mut requests);
+        self.focus.end();
+        self.focus.cover(&ctx, has_dialog);
         self.show_dialog(&ctx, now);
 
         for refusal in self.inspector.finish() {
             self.toasts.error(refusal);
         }
         self.refuse_overtaken(&mut requests);
-        // A click ends in the frame of the release, and a menu closes with it.
+        // A click ends in the frame of the release, and a menu closes with it. A movement of
+        // items with the arrow keys ends with their release.
+        let is_moving = self.focus.is_on_graph(&ctx) && ctx.input(focus::is_arrow_down);
         let is_held = ctx.input(|input| input.pointer.any_down()) || Popup::is_any_open(&ctx);
+        let is_held = is_held || is_moving;
         self.guards.end(is_held);
         if let Some(rest) = self.guards.rest(now) {
             // The next click has to find the panels without the shield.

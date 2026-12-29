@@ -285,7 +285,8 @@ fn the_keyboard_reaches_every_part() {
         let rect = editor.harness.get_by_label(last).rect();
         assert!(rect.top() > 60.0 && rect.bottom() < 760.0, "{view}: {rect}");
         editor.key(Modifiers::NONE, Key::Enter);
-        assert!(!editor.is_enabled("Undo"));
+        editor.settle();
+        assert!(editor.is_enabled("Undo"), "{view}: Enter adds the part");
     }
 }
 

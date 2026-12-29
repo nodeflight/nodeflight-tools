@@ -272,6 +272,20 @@ fn an_input_is_bound_and_released() {
 }
 
 #[test]
+fn an_input_is_wired_from_the_list() {
+    check(
+        pick("view", "Input in", "wire time.t"),
+        &["-input in from=\"scaled.out\"", "+input in from=\"time.t\""],
+    );
+    let place = place();
+    let mut editor = open(&place);
+    editor.select("scaled");
+    editor.push("Input in");
+    // The present wire is there once. The output of the block is a truth value.
+    assert!(editor.has("wire time.t") && !editor.has_part("wire const."));
+}
+
+#[test]
 fn a_block_gets_a_name_and_a_description() {
     let lines = changed_in(TOP, |editor| {
         editor.select("scaled");

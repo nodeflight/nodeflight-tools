@@ -31,6 +31,7 @@ use crate::bars::{counted, keyed};
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
 use crate::document::Document;
+use crate::focus::revealing;
 use crate::host::Wake;
 use crate::jump::description;
 
@@ -146,12 +147,16 @@ pub fn show(ui: &mut Ui, document: &mut Document, requests: &mut Vec<Request>) {
     let height = height + 2.0 * ui.spacing().button_padding.y;
     let area = ScrollArea::both().auto_shrink(false);
     area.show_rows(ui, height, lines.len(), |ui, rows| {
-        for index in rows {
-            keyed(ui, ("change", index), |ui| {
-                ui.set_height(height);
-                ui.horizontal_centered(|ui| line(ui, &lines[index], shown, is_current, requests));
-            });
-        }
+        revealing(ui, |ui| {
+            for index in rows {
+                keyed(ui, ("change", index), |ui| {
+                    ui.set_height(height);
+                    ui.horizontal_centered(|ui| {
+                        line(ui, &lines[index], shown, is_current, requests);
+                    });
+                });
+            }
+        });
     });
 }
 
@@ -181,9 +186,6 @@ fn line(
             let text = if is_current { text } else { text.weak() };
             let button = Button::new(text).wrap_mode(TextWrapMode::Extend);
             let button = ui.add(button.frame_when_inactive(false));
-            if button.gained_focus() {
-                button.scroll_to_me(None);
-            }
             let (command, hint) = match target {
                 ChangedItem::Site(site) => {
                     let hint = description(site);

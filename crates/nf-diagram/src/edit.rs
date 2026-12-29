@@ -226,6 +226,24 @@ impl Picture {
         Writer(self).bind_input(block, input, param)
     }
 
+    /// Returns the outputs and inports whose wire to an input of a block adds no error.
+    pub fn input_sources(&self, block: &str, input: &str) -> Vec<WireReference> {
+        self.sources_of(&input_end(block, input))
+    }
+
+    /// Wires an input of a block to another source, which takes the place of the present
+    /// one. The wire gets its automatic route.
+    pub fn feed_input(&self, block: &str, input: &str, from: &WireReference) -> Option<Edit> {
+        Writer(self).connect(&start(from), &input_end(block, input))
+    }
+
+    fn sources_of(&self, target: &WireId) -> Vec<WireReference> {
+        let starts = self.starts();
+        starts
+            .filter(|from| self.can_wire(&start(from), target))
+            .collect()
+    }
+
     /// Removes the binding of a param of an instance. The param keeps its value.
     pub fn unbind(&self, block: &Name, param: &Name) -> Edit {
         let unbinding = self.project().unbind(self.path(), block, param);
@@ -250,11 +268,7 @@ impl Picture {
     /// Returns the outputs and inports that can feed a label: every reader of the label
     /// takes them.
     pub fn label_sources(&self, label: &str) -> Vec<WireReference> {
-        let target = label_end(label);
-        let starts = self.starts();
-        starts
-            .filter(|from| self.can_wire(&start(from), &target))
-            .collect()
+        self.sources_of(&label_end(label))
     }
 
     /// Wires a label to another source, or takes the source away.
@@ -291,6 +305,10 @@ impl Picture {
     pub fn add_note(&self, near: Option<Point>) -> Option<Edit> {
         Writer(self).add_note(near)
     }
+}
+
+fn input_end(block: &str, input: &str) -> WireId {
+    WireId::new(ItemId::Block(block.into()), PortId::Input(input.into()))
 }
 
 /// Returns `base` or a numbered form of it that is not in use.

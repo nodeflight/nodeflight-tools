@@ -16,10 +16,11 @@
 
 //! Windows that stay open beside the work in the graph.
 
-use eframe::egui::{Align2, Context, Id, Key, LayerId, Order, ScrollArea, Window};
+use eframe::egui::{Align2, Context, Id, Key, LayerId, Order, ScrollArea, Ui, Window, vec2};
 
 use crate::catalog::CatalogView;
 use crate::command::Request;
+use crate::focus::{self, Focus, Part};
 use crate::{settings, shortcuts};
 
 /// Window that the user moves and closes.
@@ -30,7 +31,7 @@ pub enum SideWindow {
 }
 
 impl SideWindow {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Settings => "Settings",
@@ -46,70 +47,128 @@ impl SideWindow {
     }
 }
 
+/// Open window.
+#[derive(Debug)]
+struct Open {
+    window: SideWindow,
+    /// Widget that the window has taken the focus from.
+    before: Option<Id>,
+}
+
 /// Open windows.
 #[derive(Debug, Default)]
 pub struct SideWindows {
     /// Each window once.
-    open: Vec<SideWindow>,
-    /// Window that comes to the front in the next frame.
-    rising: Option<SideWindow>,
+    open: Vec<Open>,
     /// A text field had the focus in the last frame. egui takes the focus away at the key
     /// Escape before the window sees the key.
     was_typing: bool,
 }
 
 impl SideWindows {
-    /// Opens a window, or brings the open one to the front.
-    pub fn open(&mut self, window: SideWindow) {
-        if !self.open.contains(&window) {
-            self.open.push(window);
+    /// Opens a window. The focus brings one to the front.
+    pub fn open(&mut self, window: SideWindow, focus: &mut Focus) {
+        if !self.open.iter().any(|own| own.window == window) {
+            let before = None;
+            self.open.push(Open { window, before });
         }
-        self.rising = Some(window);
+        focus.go(Part::Window(window));
     }
 
-    /// Shows the open windows. The key Escape closes the front one, unless a dialog or a text
-    /// field has the key.
+    /// Shows the open windows. The key Escape closes the front one, unless a dialog, a menu, a
+    /// text field or a drag has the key, which `is_covered` tells of the first two.
     pub fn show(
         &mut self,
         ctx: &Context,
-        has_dialog: bool,
+        is_covered: bool,
         view: CatalogView,
+        focus: &mut Focus,
         requests: &mut Vec<Request>,
     ) {
         let was_typing = std::mem::replace(&mut self.was_typing, ctx.text_edit_focused());
-        let is_free = !has_dialog && !was_typing;
+        let is_free = !is_covered && !was_typing;
+        let is_free = is_free && !ctx.input(|input| input.pointer.any_down());
+        let mut closing = None;
         if is_free && ctx.input(|input| input.key_pressed(Key::Escape)) {
             let top = ctx.memory(|memory| memory.areas().top_layer_id(Order::Middle));
-            let front = self.open.iter().position(|own| Some(own.layer()) == top);
+            let layers = self.open.iter().map(|own| own.window);
+            let front = { layers }.find(|own| Some(own.layer()) == top);
             // egui also counts a window on top that is closed.
-            if let Some(index) = front.or(self.open.len().checked_sub(1)) {
-                self.open.remove(index);
+            closing = front.or(self.open.last().map(|own| own.window));
+        }
+        self.open.retain_mut(|Open { window, before }| {
+            let part = Part::Window(*window);
+            let layer = window.layer();
+            let mut is_open = closing != Some(*window);
+            if is_open {
+                if focus.is_due(part) {
+                    ctx.move_to_top(layer);
+                }
+                let has_focus = show(ctx, *window, before, &mut is_open, view, focus, requests);
+                focus.end_part(ctx, part);
+                if has_focus && let Some(rect) = ctx.memory(|own| own.area_rect(window.id())) {
+                    focus::frame(&ctx.layer_painter(layer), rect);
+                }
             }
-        }
-        if let Some(window) = self.rising.take().filter(|own| self.open.contains(own)) {
-            ctx.move_to_top(window.layer());
-        }
-        self.open.retain(|window| {
-            let mut is_open = true;
-            let frame = Window::new(window.title())
-                .id(window.id())
-                .open(&mut is_open)
-                .collapsible(false)
-                .pivot(Align2::CENTER_CENTER)
-                .default_pos(ctx.content_rect().center());
-            match window {
-                SideWindow::Shortcuts => {
-                    frame.default_size([500.0, 620.0]).show(ctx, |ui| {
-                        ScrollArea::vertical().show(ui, shortcuts::content);
-                    });
-                }
-                SideWindow::Settings => {
-                    frame.resizable(false).show(ctx, |ui| {
-                        settings::content(ui, view, requests);
-                    });
-                }
+            if !is_open {
+                focus::leave(ctx, layer, *before);
             }
             is_open
         });
+    }
+}
+
+/// Shows a window. `before` takes the widget with the focus when the window gets it. Returns
+/// whether the window has the focus as a whole.
+fn show(
+    ctx: &Context,
+    window: SideWindow,
+    before: &mut Option<Id>,
+    is_open: &mut bool,
+    view: CatalogView,
+    focus: &mut Focus,
+    requests: &mut Vec<Request>,
+) -> bool {
+    let part = Part::Window(window);
+    let mut place = |ui: &Ui| {
+        let is_new = focus.is_due(part) && !ui.is_sizing_pass();
+        if is_new && !focus::is_in(ctx, window.layer()) {
+            *before = focus::focused(ctx);
+        }
+        focus.place(ui, part, ui.max_rect())
+    };
+    let frame = Window::new(window.title())
+        .id(window.id())
+        .open(is_open)
+        .collapsible(false)
+        .pivot(Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center());
+    let shown = match window {
+        SideWindow::Shortcuts => frame.default_size([500.0, 620.0]).show(ctx, |ui| {
+            let has_focus = place(ui);
+            ScrollArea::vertical().show(ui, |ui| {
+                if has_focus {
+                    turn_pages(ui);
+                }
+                shortcuts::content(ui);
+            });
+            has_focus
+        }),
+        SideWindow::Settings => frame.resizable(false).show(ctx, |ui| {
+            let has_focus = place(ui);
+            settings::content(ui, view, requests);
+            has_focus
+        }),
+    };
+    shown.and_then(|shown| shown.inner) == Some(true)
+}
+
+/// Scrolls a text without widgets that could take the focus.
+fn turn_pages(ui: &Ui) {
+    let page = ui.clip_rect().height() * 0.9;
+    let count = |key| ui.input(|input| input.num_presses(key)) as f32;
+    let distance = page * (count(Key::PageUp) - count(Key::PageDown));
+    if distance != 0.0 {
+        ui.scroll_with_delta(vec2(0.0, distance));
     }
 }

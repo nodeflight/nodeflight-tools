@@ -256,6 +256,23 @@ fn an_input_is_bound_to_a_param_and_released() {
 }
 
 #[test]
+fn an_input_is_wired_to_a_source_that_fits() {
+    let mut workspace = open(TEXT);
+    let picture = draw(&workspace);
+    let sources = picture.input_sources("b", "k");
+    let texts: Vec<String> = sources.iter().map(ToString::to_string).collect();
+    assert!(texts.contains(&"a.out".to_owned()), "{texts:?}");
+    let from = sources.iter().find(|from| from.to_string() == "a.out");
+    let from = from.expect("output is a source");
+    let edit = picture.feed_input("b", "k", from).expect("wire is new");
+    assert_eq!(edit.label, "Connect a.out to b.k");
+    let lines = apply(&mut workspace, &edit).expect("edit applies");
+    let is_there = |start: &str| lines.iter().any(|line| line.starts_with(start));
+    assert!(is_there("+input k from=\"a.out\""), "{lines:?}");
+    assert!(draw(&workspace).feed_input("b", "k", from).is_none());
+}
+
+#[test]
 fn a_new_port_and_a_new_note_have_a_free_place_and_name() {
     let overlaps = |edit: Edit| {
         let mut workspace = open(TEXT);
