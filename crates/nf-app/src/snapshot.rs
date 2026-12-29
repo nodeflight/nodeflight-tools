@@ -22,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 
 use nf_core::catalog::symbol::ParamLinks;
 use nf_core::catalog::{Direction, Units};
-use nf_core::compile::{Allocation, Computed, WireTarget, Wiring, compile, computed};
+use nf_core::compile::{Allocation, Compiled, Computed, WireTarget, Wiring, compile, computed};
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, LoadedProject,
     Name, Named, Orientation, ParamValue, Point, Size,
@@ -184,17 +184,29 @@ impl Snapshot {
 
     /// Runs the compiler. For a thread beside the one of the window.
     pub fn analyse(&self) -> Analysis {
-        let diagnostics = match compile(&self.project) {
-            Ok(compiled) => compiled.diagnostics,
-            Err(diagnostics) => diagnostics,
+        self.compile().0
+    }
+
+    /// Runs the compiler once for its findings and its output, which a project with errors
+    /// does not have.
+    pub fn compile(&self) -> (Analysis, Option<Compiled>) {
+        let (diagnostics, compiled) = match compile(&self.project) {
+            Ok(compiled) => (compiled.diagnostics.clone(), Some(compiled)),
+            Err(diagnostics) => (diagnostics, None),
         };
         let problems = self.problems(diagnostics, |_| true);
-        Analysis {
+        let analysis = Analysis {
             version: self.version,
-            faults: Faults::new(self, &problems),
+            faults: self.faults(&problems),
             problems,
             computed: computed(&self.project),
-        }
+        };
+        (analysis, compiled)
+    }
+
+    /// Returns the errors and warnings among findings by block.
+    pub fn faults(&self, problems: &[Problem]) -> Faults {
+        Faults::new(self, problems)
     }
 
     /// Lists the graph files: the top graph, those of the project, then those of
