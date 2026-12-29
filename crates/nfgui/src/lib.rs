@@ -44,6 +44,7 @@ mod host;
 mod inspector;
 mod jump;
 mod kept;
+mod new_project;
 mod panels;
 mod pins;
 mod press;
@@ -67,7 +68,7 @@ pub use catalog::CatalogView;
 pub use claim::Elsewhere;
 pub use command::{Action, Request, ViewCommand};
 pub use dock::PanelKind;
-pub use host::{FileChoice, Host, System, Wake};
+pub use host::{DirectoryUse, FileChoice, Host, System, Wake};
 pub use start::{Destination, Invalid, Start};
 pub use tabs::TabId;
 

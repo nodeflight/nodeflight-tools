@@ -22,7 +22,7 @@
 #[path = "../../../nf-core/tests/common/mod.rs"]
 pub mod common;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -33,7 +33,7 @@ use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Sh
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_watch::{Change, ManualWatcher, Watch};
-use nfgui::{App, FileChoice, Host, Start, Wake};
+use nfgui::{App, DirectoryUse, FileChoice, Host, Start, Wake};
 use tempfile::TempDir;
 
 pub use common::projects::Files;
@@ -72,6 +72,7 @@ struct TestHost {
     watcher: ManualWatcher,
     /// Answer of a dialog of the system.
     choice: Rc<RefCell<Option<PathBuf>>>,
+    directory_use: Rc<Cell<Option<DirectoryUse>>>,
 }
 
 impl Host for TestHost {
@@ -84,7 +85,8 @@ impl Host for TestHost {
         Box::pin(async { choice })
     }
 
-    fn choose_directory(&self, directory: Option<&Path>) -> FileChoice {
+    fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice {
+        self.directory_use.set(Some(purpose));
         self.choose_project(directory)
     }
 
@@ -158,10 +160,12 @@ impl Place {
     pub fn start_at(state: &Path, start: Option<Start>) -> Editor {
         let watcher = ManualWatcher::default();
         let choice = Rc::new(RefCell::new(None));
+        let directory_use = Rc::new(Cell::new(None));
         let host = TestHost {
             state: state.to_owned(),
             watcher: watcher.clone(),
             choice: choice.clone(),
+            directory_use: directory_use.clone(),
         };
         let harness = Harness::builder()
             .with_size(vec2(1200.0, 760.0))
@@ -172,6 +176,7 @@ impl Place {
             harness,
             watcher,
             choice,
+            directory_use,
         };
         editor.settle();
         editor
@@ -189,6 +194,8 @@ pub struct Editor {
     pub harness: Harness<'static, App>,
     pub watcher: ManualWatcher,
     pub choice: Rc<RefCell<Option<PathBuf>>>,
+    /// What the last dialog of the system for a directory was for.
+    pub directory_use: Rc<Cell<Option<DirectoryUse>>>,
 }
 
 impl Editor {

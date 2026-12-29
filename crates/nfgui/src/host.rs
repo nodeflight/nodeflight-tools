@@ -30,6 +30,17 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// window polls it once per frame.
 pub type FileChoice = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 
+/// What a directory is for that the user chooses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryUse {
+    /// Takes the output of a build.
+    Output,
+    /// Takes a new project.
+    Project,
+    /// Has the catalog for a new project.
+    Catalog,
+}
+
 /// What the editor takes from its surroundings. Tests have an implementation with
 /// temporary directories and prepared answers.
 pub trait Host {
@@ -39,8 +50,8 @@ pub trait Host {
     /// Shows a dialog for a project file that starts in `directory`.
     fn choose_project(&self, directory: Option<&Path>) -> FileChoice;
 
-    /// Shows a dialog for the directory of a build that starts in `directory`.
-    fn choose_directory(&self, directory: Option<&Path>) -> FileChoice;
+    /// Shows a dialog for a directory that starts in `directory`.
+    fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice;
 
     /// Returns the directory for the files that the program keeps between runs;
     /// `None` when the user has none.
@@ -67,10 +78,16 @@ impl Host for System {
         Box::pin(async move { Some(choice.await?.path().to_owned()) })
     }
 
-    fn choose_directory(&self, directory: Option<&Path>) -> FileChoice {
+    fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice {
+        let (title, can_create) = match purpose {
+            DirectoryUse::Output => ("Directory of the output", true),
+            DirectoryUse::Project => ("Directory of the project", true),
+            // A new directory has no catalog.
+            DirectoryUse::Catalog => ("Directory of the catalog", false),
+        };
         let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Directory of the output")
-            .set_can_create_directories(true);
+            .set_title(title)
+            .set_can_create_directories(can_create);
         if let Some(directory) = directory {
             dialog = dialog.set_directory(directory);
         }

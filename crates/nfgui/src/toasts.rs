@@ -51,6 +51,8 @@ enum End {
     At(f64),
     /// An error, or a value that is lost, stays until the user has read it.
     Dismissed,
+    /// A result that the window shows nowhere else stays until the user has read it.
+    Read,
     /// A result with a digest stays, so that the user can copy it.
     Digest(Digest),
 }
@@ -63,6 +65,11 @@ impl Toasts {
     /// Shows a result for a few seconds.
     pub fn result(&mut self, text: impl Into<String>, now: f64) {
         self.push(text.into(), End::At(now + LIFETIME));
+    }
+
+    /// Shows a result that the window shows nowhere else.
+    pub fn lasting(&mut self, text: String) {
+        self.push(text, End::Read);
     }
 
     /// Shows a result with a digest, which has a line of its own, in place of an earlier
@@ -154,7 +161,7 @@ impl Toasts {
     fn expire(&mut self, now: f64) -> Option<f64> {
         let left = |toast: &Toast| match toast.end {
             End::At(time) => Some(time - now),
-            End::Dismissed | End::Digest(_) => None,
+            End::Dismissed | End::Read | End::Digest(_) => None,
         };
         self.0
             .retain(|toast| left(toast).is_none_or(|left| left > 0.0));
@@ -290,7 +297,7 @@ fn show(ui: &mut Ui, toast: &Toast) -> bool {
         ui.set_max_width(WIDTH);
         ui.horizontal(|ui| {
             match toast.end {
-                End::At(_) | End::Digest(_) => ui.label(icon::CHECK),
+                End::At(_) | End::Read | End::Digest(_) => ui.label(icon::CHECK),
                 End::Dismissed => ui.label(RichText::new(icon::WARNING_CIRCLE).color(colour)),
             };
             let button = ui.small_button(icon::X).on_hover_text(DISMISS);

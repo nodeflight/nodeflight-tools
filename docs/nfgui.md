@@ -23,9 +23,10 @@ nfgui [--graph <file> [--instance <instance>] [--block <block>]] [project.nfproj
 | 1 | The window cannot open, or another editor has the project open and does not answer |
 | 2 | Usage error, such as `--block` without `--graph` or a name that no project can have. No window opens |
 
-Without a project, the window offers the dialog for a project file and the recent
-projects. The editor has one project open at a time, and a project is open in
-[one editor](#one-editor-per-project) at a time.
+Without a project, the window offers the dialog for a project file, the one for
+a [new project](#new-projects) and the recent projects. The editor has one
+project open at a time, and a project is open in [one
+editor](#one-editor-per-project) at a time.
 
 An option takes its value as the next argument or after `=`. A value that begins with `-`
 needs `=`. An argument after `--` is a path, also when it starts with `-`.
@@ -145,6 +146,7 @@ one, the panel shows the list.
 
 | Action | Key or pointer |
 | - | - |
+| Create a [project](#new-projects) | `New project` in the menu of the window, or `New project...` in a window without a project |
 | Open project | `Ctrl+O` |
 | Save | `Ctrl+S` |
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
@@ -716,6 +718,40 @@ Each file has a line with its role and its path, and below it the lines that
 `Text changed, no item` stands for a file with another text and the same items, such as one
 with another comment. `Text changed, errors in file` stands for a file that cannot be read
 as its format.
+
+## New projects
+
+`New project` creates a project without blocks, with the files and the checks of
+[`nfutil new`](nfutil.md#new), and opens it. A dialog asks for the entries:
+
+| Entry | Content |
+| - | - |
+| `Name of the project` | Name of the project file and of the [stage](#stages), with the rules of [`nfutil import`](nfutil.md#names) |
+| `Directory of the project` | Empty directory, or a new one in an existing directory. It becomes the directory of the project and gets all of its files |
+| `Directory of the catalog` | [Catalog](formats/nfcat.md) of a firmware build. The project gets a copy |
+
+A field takes an absolute path, and `Choose...` beside it opens the dialog of the system.
+`Create` is dimmed until every entry is there, with the missing one under the pointer. `Enter`
+in a field does the same as `Create`, or goes to the missing entry. `Escape` and `Cancel`
+create nothing.
+
+After an error, nothing is written. The entries stay in the dialog with the reason, until one
+of them changes.
+
+| Error | Condition |
+| - | - |
+| `[name error]: Invalid project name <name>, expected <rule>` | The name breaks the rules |
+| `[path error]: Invalid project directory <path>, expected absolute path` | The path is relative. The same error exists for the `catalog directory` |
+| `[path error]: Invalid UTF-8 in <path>` | The dialog of the system has returned a path that is no text |
+| `[output error]: Expected empty directory, found files in <directory>` | The directory of the project has files |
+| `[catalog error]: Invalid catalog, <reason> in <file>` | The catalog has errors. The first one follows |
+| `[project error]: Cannot use catalog for project, <reason>` | The catalog conflicts with the project, such as by a stage with its name |
+| `[io error]` | A directory or a file cannot be read or written |
+
+The new project opens as any other one, so the question about
+[unsaved changes](#unsaved-changes) of the open project comes first. The new project is on the
+disk by then and stays there, also after `Cancel`. A message has its path until it is
+dismissed.
 
 ## Build
 

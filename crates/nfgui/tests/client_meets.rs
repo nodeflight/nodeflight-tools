@@ -200,8 +200,10 @@ fn hold(editor: &mut Editor, name: &str) {
 fn hold_entry(editor: &mut Editor, name: &str) {
     editor.click("Menu");
     let entries = editor.harness.query_all_by_label(name);
-    let entry = entries.last().expect("menu has the entry");
-    let position = entry.rect().center();
+    // The button bar has a button with the same name, which the menu can cover.
+    let places = entries.map(|entry| entry.rect());
+    let entry = places.max_by(|a, b| a.width().total_cmp(&b.width()));
+    let position = entry.expect("menu has the entry").center();
     editor.pointer(position);
     editor.button(position, true, Modifiers::NONE);
 }

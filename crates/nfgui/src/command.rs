@@ -84,6 +84,8 @@ pub enum ViewCommand {
 /// is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    /// Shows the dialog for a new project.
+    NewProject,
     ChooseProject,
     OpenProject(PathBuf),
     Save,
@@ -154,6 +156,7 @@ pub enum Request {
 /// Entry of the button bar, the menu and the shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    NewProject,
     Open,
     Save,
     Build,
@@ -213,7 +216,8 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
+        Self::NewProject,
         Self::Open,
         Self::Save,
         Self::Build,
@@ -256,6 +260,7 @@ impl Action {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::NewProject => "New project",
             Self::Open => "Open project",
             Self::Save => "Save",
             Self::Build => "Build",
@@ -282,6 +287,7 @@ impl Action {
 
     pub fn icon(self) -> &'static str {
         match self {
+            Self::NewProject => icon::FOLDER_PLUS,
             Self::Open => icon::FOLDER_OPEN,
             Self::Save => icon::FLOPPY_DISK,
             Self::Build => icon::HAMMER,
@@ -341,9 +347,12 @@ impl Action {
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
-            Self::Build | Self::ShowChanges | Self::Client | Self::NewGraph | Self::Panel(_) => {
-                Vec::new()
-            }
+            Self::NewProject
+            | Self::Build
+            | Self::ShowChanges
+            | Self::Client
+            | Self::NewGraph
+            | Self::Panel(_) => Vec::new(),
         }
     }
 
@@ -356,10 +365,15 @@ impl Action {
     pub fn request(self, situation: &Situation) -> Result<Request, &'static str> {
         const NO_PROJECT: &str = "No open project";
         let is_closed = situation.project == ProjectState::Closed;
-        if is_closed && !matches!(self, Self::Open | Self::Panel(_) | Self::Shortcuts) {
+        let needs_project = !matches!(
+            self,
+            Self::NewProject | Self::Open | Self::Panel(_) | Self::Shortcuts
+        );
+        if is_closed && needs_project {
             return Err(NO_PROJECT);
         }
         Ok(match self {
+            Self::NewProject => Request::NewProject,
             Self::Open => Request::ChooseProject,
             Self::Save if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::Save => Request::Save,
@@ -464,7 +478,7 @@ mod tests {
         let possible = possible.filter(|action| action.request(&situation).is_ok());
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
-        let expected = [Action::Open].into_iter().chain(panels);
+        let expected = [Action::NewProject, Action::Open].into_iter().chain(panels);
         let expected = expected.chain([Action::Shortcuts]);
         assert_eq!(possible, expected.collect::<Vec<_>>());
     }

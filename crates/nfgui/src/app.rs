@@ -50,10 +50,11 @@ use crate::dialogs::{
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
-use crate::host::{FileChoice, Host, Wake};
+use crate::host::{DirectoryUse, FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
 use crate::jump::Parts;
 use crate::kept::{Kept, LeftTexts, ProjectKey};
+use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
@@ -124,6 +125,11 @@ enum Purpose {
         project: ProjectKey,
         last: PathBuf,
     },
+    /// Directory for the entries of a new project.
+    NewProject {
+        dialog: NewProjectDialog,
+        target: Target,
+    },
 }
 
 /// Project that this editor may open.
@@ -161,6 +167,8 @@ enum Dialog {
     Add(Box<Proposal>),
     /// An edit removes labels or tags that inputs read.
     Lose(Box<Loss>),
+    /// A new project waits for its entries.
+    NewProject(NewProjectDialog),
     /// The user decides about the access of AI clients.
     Client(ClientDialog),
 }
@@ -724,9 +732,9 @@ impl App {
 
     /// Takes the answer of a dialog of the system.
     fn poll_choice(&mut self, ctx: &Context, now: f64) {
-        // The question about a build waits for its turn.
-        let is_for_build = |choice: &mut Choice| matches!(choice.purpose, Purpose::Build { .. });
-        if self.choice.as_mut().is_some_and(is_for_build) && self.has_dialog() {
+        // A question of the window that comes back waits for its turn.
+        let is_question = |choice: &mut Choice| !matches!(choice.purpose, Purpose::Project);
+        if self.choice.as_mut().is_some_and(is_question) && self.has_dialog() {
             return;
         }
         let Some(mut choice) = self.choice.take() else {
@@ -746,6 +754,10 @@ impl App {
                 if document.is_some_and(|document| *document.key() == project) {
                     self.ask_directory(Some(path.unwrap_or(last)));
                 }
+            }
+            (Purpose::NewProject { mut dialog, target }, path) => {
+                dialog.chosen(target, path);
+                self.dialog = Some(Dialog::NewProject(dialog));
             }
         }
     }
@@ -895,6 +907,12 @@ impl App {
                         purpose: Purpose::Project,
                         answer: self.host.choose_project(directory.as_deref()),
                     });
+                }
+            }
+            Request::NewProject => {
+                // The dialog of the system can come back to an earlier one.
+                if self.dialog.is_none() && self.choice.is_none() {
+                    self.dialog = Some(Dialog::NewProject(NewProjectDialog::default()));
                 }
             }
             Request::OpenProject(path) => self.choose(ctx, Start::of(path), now),
@@ -1370,6 +1388,7 @@ impl App {
             Some(Dialog::Remove(question)) => self.ask_removal(ctx, question, now),
             Some(Dialog::Add(proposal)) => self.ask_addition(ctx, proposal, now),
             Some(Dialog::Lose(loss)) => self.ask_loss(ctx, loss, now),
+            Some(Dialog::NewProject(dialog)) => self.ask_new_project(ctx, dialog, now),
             Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
             None => self.ask_conflict(ctx, now),
         }
@@ -1416,7 +1435,7 @@ impl App {
                     let mut existing = question.path.ancestors();
                     let start = existing.find(|path| path.is_dir());
                     self.choice = Some(Choice {
-                        answer: self.host.choose_directory(start),
+                        answer: self.host.choose_directory(DirectoryUse::Output, start),
                         purpose: Purpose::Build {
                             project: document.key().clone(),
                             last: question.path,
@@ -1439,6 +1458,39 @@ impl App {
             }
         }
         self.dialog = Some(Dialog::Build(question));
+    }
+
+    fn ask_new_project(&mut self, ctx: &Context, mut dialog: NewProjectDialog, now: f64) {
+        match dialog.ask(ctx) {
+            None => {}
+            Some(NewProjectAnswer::Cancel) => return,
+            Some(NewProjectAnswer::Choose(target)) => {
+                if self.choice.is_none() {
+                    let start = dialog.start(target);
+                    let start = start
+                        .or_else(|| bars::start_directory(self.document.as_ref(), &self.recent));
+                    let purpose = target.directory_use();
+                    self.choice = Some(Choice {
+                        answer: self.host.choose_directory(purpose, start.as_deref()),
+                        purpose: Purpose::NewProject { dialog, target },
+                    });
+                    return;
+                }
+            }
+            Some(NewProjectAnswer::Create) => {
+                if let Some(path) = dialog.create() {
+                    self.choose(ctx, Start::of(path.clone()), now);
+                    // Unsaved changes of the open project can keep it in the window.
+                    let document = self.document.as_ref();
+                    if !document.is_some_and(|document| document.is_at(&path)) {
+                        let path = path.display();
+                        self.toasts.lasting(format!("Created project {path}"));
+                    }
+                    return;
+                }
+            }
+        }
+        self.dialog = Some(Dialog::NewProject(dialog));
     }
 
     fn start_build(&mut self, directory: BuildDirectory) {
@@ -1767,6 +1819,7 @@ impl eframe::App for App {
                     | Request::Build
                     | Request::OpenProject(_)
                     | Request::ChooseProject
+                    | Request::NewProject
                     | Request::Act { .. }
                     | Request::NewGraph
                     | Request::Stage { .. }

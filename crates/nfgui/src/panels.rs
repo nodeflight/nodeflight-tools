@@ -336,6 +336,11 @@ fn start(ui: &mut Ui, recent: &[std::path::PathBuf], requests: &mut Vec<Request>
         {
             requests.push(Request::ChooseProject);
         }
+        let button = ui.button(format!("{}  New project...", icon::FOLDER_PLUS));
+        crate::bars::name(&button, "New project...");
+        if button.clicked() {
+            requests.push(Request::NewProject);
+        }
         if !recent.is_empty() {
             ui.add_space(16.0);
             ui.weak("Recent projects");
