@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+use egui_flowgraph::geom::CanConnect;
+
 use super::*;
 use crate::act::{Labelled, Labelling};
 use crate::support::{self, Memory, apply, draw, open};
@@ -345,7 +347,8 @@ fn an_outport_keeps_the_label_that_it_reads() {
     let picture = &*picture;
     let scene = Scene::new(picture);
     let port = |end: &WireId| scene.port(end).expect("port exists");
-    assert!(!picture.can_connect(port(&u), port(&input("e", "on")), Some(&label_end("l"))));
+    let answer = picture.can_connect(port(&u), port(&input("e", "on")), Some(&label_end("l")));
+    assert_eq!(answer, CanConnect::No);
 }
 
 #[test]

@@ -18,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use eframe::egui::Ui;
+use eframe::egui::{Label, RichText, Ui};
 use nf_core::catalog::{ArgumentKind, Measure};
 use nf_core::model::{ArgumentValue, BlockKind, Named};
 use nf_diagram::{ItemId, Picture, PortId, WireId, WireQuantity};
@@ -75,6 +75,12 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
     ui.strong("Wire");
     fact(ui, "Source", "Source", &end(source));
     fact(ui, "Target", "Target", &end(wire));
+    if let Some(fault) = picture.wire_fault(wire) {
+        for line in fault.lines() {
+            let text = RichText::new(line).color(ui.visuals().error_fg_color);
+            ui.add(Label::new(text).wrap());
+        }
+    }
     if let Some(quantity) = picture.quantity(wire) {
         fact(ui, "Quantity", "Quantity", &described(picture, quantity));
     }

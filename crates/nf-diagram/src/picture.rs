@@ -16,14 +16,15 @@
 
 //! Drawing of a graph that owns its content.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use egui_flowgraph::geom::{
-    Anchor, BlockOf, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf, Rect,
-    Route, Scene, Vec2, WireOf,
+    Anchor, BlockOf, CanConnect, Diagram, Endpoint, Orientation, Point, Port, PortNames, PortRefOf,
+    Rect, Route, Scene, Vec2, WireOf,
 };
-use nf_app::{Faults, Revisions, Scope, Snapshot};
+use nf_app::{Faults, GraphItem, Revisions, Scope, Snapshot};
 use nf_core::catalog::LinkType;
 use nf_core::catalog::symbol::Symbol;
 use nf_core::compile::WireTarget;
@@ -189,6 +190,8 @@ struct Wire {
     quantity: WireQuantity,
     /// The wire carries a permit.
     is_arming: bool,
+    /// Errors of the input, the outport or the label that the wire feeds.
+    fault: Option<String>,
 }
 
 impl From<ScheduleMark<'_>> for Schedules {
@@ -408,6 +411,7 @@ impl Picture {
                 placed,
                 quantity,
                 is_arming,
+                fault: None,
             }
         });
         let wires: Vec<Wire> = wires.collect();
@@ -426,7 +430,7 @@ impl Picture {
         }
     }
 
-    /// Marks the blocks that have errors or warnings.
+    /// Marks the blocks that have errors or warnings, and the wires that have errors.
     #[must_use]
     pub fn with_faults(mut self, faults: &Faults) -> Self {
         for block in &mut self.blocks {
@@ -438,6 +442,12 @@ impl Picture {
                 let others = block.surroundings();
                 FaultMark::place(fault.severity(), fault.text(), block.rect, &others)
             });
+        }
+        for (item, fault) in faults.ends(&self.path) {
+            let index = wire_end(item).and_then(|end| self.wires_by_id.get(&end));
+            if let Some(index) = index {
+                self.wires[*index].fault = Some(fault.text());
+            }
         }
         self
     }
@@ -510,6 +520,11 @@ impl Picture {
         link_type.filter(|link_type| link_type.size().is_some())
     }
 
+    /// Returns the errors of a wire, a line for each; `None` for a wire without one.
+    pub fn wire_fault(&self, wire: &WireId) -> Option<&str> {
+        self.wires[*self.wires_by_id.get(wire)?].fault.as_deref()
+    }
+
     /// Returns whether a wire carries a permit.
     pub fn is_arming(&self, wire: &WireId) -> bool {
         let index = self.wires_by_id.get(wire);
@@ -530,16 +545,15 @@ impl Picture {
     /// Returns whether a wire from a port to another one adds no error. It replaces the
     /// present wire of the target.
     pub(crate) fn can_wire(&self, source: &WireId, target: &WireId) -> bool {
-        self.allows(source, target, None)
+        self.connections().is_some_and(|connections| {
+            let answer = connections.can_connect(borrowed_end(source), borrowed_end(target), None);
+            answer == CanConnect::Yes
+        })
     }
 
-    fn allows(&self, source: &WireId, target: &WireId, replaced: Option<&WireId>) -> bool {
+    fn connections(&self) -> Option<&Connections> {
         let compute = || self.project.connections(&self.path);
-        let connections = self.connections.get_or_init(compute).as_ref();
-        connections.is_some_and(|connections| {
-            let replaced = replaced.map(borrowed_end);
-            connections.can_connect(borrowed_end(source), borrowed_end(target), replaced)
-        })
+        self.connections.get_or_init(compute).as_ref()
     }
 
     /// Returns the tags of a label that inputs or outports read, each with these.
@@ -728,6 +742,32 @@ pub(crate) fn start(from: &WireReference) -> WireId {
     }
 }
 
+/// Returns the end that a wire to an item of a graph has; `None` for an item that takes no
+/// wire.
+fn wire_end(item: &GraphItem) -> Option<WireId> {
+    match item {
+        GraphItem::Input { block, input } => {
+            let (block, input) = (block.as_str().into(), input.as_str().into());
+            Some(Endpoint::new(ItemId::Block(block), PortId::Input(input)))
+        }
+        GraphItem::Outport(name) => {
+            let name: Arc<str> = name.as_str().into();
+            Some(Endpoint::new(
+                ItemId::Outport(name.clone()),
+                PortId::Input(name),
+            ))
+        }
+        GraphItem::Label(name) => Some(label_end(name)),
+        GraphItem::Graph
+        | GraphItem::Schedule(_)
+        | GraphItem::Param(_)
+        | GraphItem::Inport(_)
+        | GraphItem::Tag { .. }
+        | GraphItem::Block(_)
+        | GraphItem::Note { .. } => None,
+    }
+}
+
 /// Returns the end of the wires to a label.
 pub(crate) fn label_end(label: &str) -> WireId {
     let name: Arc<str> = label.into();
@@ -758,14 +798,33 @@ impl Diagram for Picture {
         })
     }
 
-    /// Follows the compiler: a wire that would add an error is not allowed.
+    /// Follows the file format: a wire that would add an error is a mismatch.
     fn can_connect(
         &self,
         source: PortRefOf<'_, Self>,
         target: PortRefOf<'_, Self>,
         replaced: Option<&Self::WireId>,
-    ) -> bool {
-        self.allows(&source.endpoint(), &target.endpoint(), replaced)
+    ) -> CanConnect {
+        let (source, target) = (source.endpoint(), target.endpoint());
+        let replaced = replaced.map(borrowed_end);
+        self.connections().map_or(CanConnect::No, |connections| {
+            connections.can_connect(borrowed_end(&source), borrowed_end(&target), replaced)
+        })
+    }
+
+    /// Returns what the compiler will report about the wire.
+    fn mismatch_reason(
+        &self,
+        source: PortRefOf<'_, Self>,
+        target: PortRefOf<'_, Self>,
+        replaced: Option<&Self::WireId>,
+    ) -> Option<Cow<'_, str>> {
+        let (source, target) = (source.endpoint(), target.endpoint());
+        let replaced = replaced.map(borrowed_end);
+        let mismatch =
+            self.connections()?
+                .mismatch(borrowed_end(&source), borrowed_end(&target), replaced)?;
+        Some(mismatch.to_string().into())
     }
 
     /// Allows another size for blocks without a symbol, which has its own. The other

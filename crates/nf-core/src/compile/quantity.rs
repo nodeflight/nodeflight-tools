@@ -264,6 +264,12 @@ impl Assignment {
         }
     }
 
+    /// Writes what a product is by the equations, as an error does.
+    pub(super) fn shown(&self, product: &Product) -> String {
+        let solved = self.solve(product.clone());
+        solved.unwrap_or_else(|Overflow| product.clone()).shown()
+    }
+
     /// Returns the value of a variable.
     fn value(&self, variable: &Variable) -> Product {
         let own = || Product::of(variable.clone());

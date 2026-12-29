@@ -20,7 +20,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use egui_flowgraph_geom as geom;
 use egui_flowgraph_geom::{
-    Anchor, BlockOf, Diagram, Endpoint, PortNames, PortRefOf, Rect, Route, WireOf,
+    Anchor, BlockOf, CanConnect, Diagram, Endpoint, PortNames, PortRefOf, Rect, Route, WireOf,
 };
 use nf_core::catalog::symbol::{self, Symbol};
 use nf_core::model::{
@@ -459,8 +459,8 @@ impl<'a> Diagram for GraphDiagram<'a> {
         _source: PortRefOf<'_, Self>,
         _target: PortRefOf<'_, Self>,
         _replaced: Option<&Self::WireId>,
-    ) -> bool {
-        false
+    ) -> CanConnect {
+        CanConnect::No
     }
 }
 

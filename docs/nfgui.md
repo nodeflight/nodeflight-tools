@@ -360,13 +360,31 @@ the class has the text and no sign.
 
 ![Low-pass with its feedback wire: z⁻¹ marks an input that reads the previous run, and a diamond a wire between two rates](images/graph.png)
 
-During the drag of a wire, the ports are marked that it can go to: those whose types
-and quantities fit all present wires, by the rules of the compiler. A
-[vector](formats/descriptions.md#vectors) goes to blocks of its own schedule only. A drop on
-another port changes nothing. An input has one wire, and a new one replaces it.
+A wire goes from any output, inport or tag to any input, outport or label. An input has one
+wire, and a new one replaces it. During the drag, the ports that the wire can go to are
+marked:
+
+| Port | Mark | A drop there |
+| - | - | - |
+| The wire adds no error, by the rules of the compiler | In the colour of the selection | Draws the wire |
+| The wire adds an error: a type or a quantity that does not fit the present wires, a value of a later stage, a [vector](formats/descriptions.md#vectors) of another schedule, or a way that returns to itself without a module | Red, with the reason under the pointer once the wire is at the port | Draws the wire. The project does not build until the error is gone |
+| The file format has no such wire: from an output to an output, from an input to an input, from a tag to a label | None | Changes nothing |
+
+Near several ports, the wire takes the nearest one that fits, unless the pointer is on
+another one.
+
+A wire with an error is red once the compiler has reported it. The text under the pointer
+and the panel Inspector have the error. A wire has the errors of the input, the outport or
+the label that it leads to. The wire to an outport has the ones too that the value of the
+outport gives in another graph, with the file of that graph. A click on the error in the
+panel [Problems](#problems) leads to the wire there.
+
+The first reader of an inport in the file gives the inport its type. A later reader of
+another type has the error, also when its wire was there before the one of the first reader.
 
 A wire of the type `arming`, a permit for motors, is magenta, wider than the others and
-dashed. A bool is no permit: the module `arming_gate` makes one from switches.
+dashed. With an error it is red and keeps its dashes. A bool is no permit: the module
+`arming_gate` makes one from switches.
 
 An automatic wire goes around the blocks, and around the names and values beside them where
 a way of similar length and shape exists. It has the same route as in the drawing of
@@ -403,7 +421,8 @@ have a wide line around them.
   `Replace by wires` for a label without a source, `Connect to label` without a fitting
   label, and `Cut` and `Delete` for an item that an outport reads.
 - A wire that is drawn to a label becomes its source, and a wire from a tag gives the
-  signal to one more input. A label is marked as a target when the output fits every reader.
+  signal to one more input. A label is marked as a target that fits when the output fits
+  every reader.
 - A deleted tag takes its wires along, and a deleted label also its tags. When inputs lose
   their source by that, a question lists them. `Cancel` and `Escape` change nothing. When
   the project has changed since the question opened, only `Cancel` is possible.
@@ -692,9 +711,9 @@ Problems:
 | `Does not build: 2 errors, 1 warning` | The project has errors, or its files do not load. The text is red, is never cut, and stays while the next check runs |
 | `Checking` | The first check runs, or the one after a state without an error |
 
-After an edit, the marks are those of the last check until the next one is done. While the
-files have errors, they are those of the last state that loaded. `nfutil render` draws no
-marks.
+After an edit, the marks of blocks and wires are those of the last check until the next one
+is done. While the files have errors, they are those of the last state that loaded.
+`nfutil render` draws no marks.
 
 ## Inspector
 
@@ -706,7 +725,7 @@ marks.
 | Outport | Name, description, and the type and the quantity of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
 | Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers, and `none` |
 | Tag | Name and source of its label, and the inputs that read the tag |
-| Wire | Source, target and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
+| Wire | Source, target, [errors](#wires) and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
 | Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
 The row of a schedule, a param or a port has its name first. A summary of the type or the

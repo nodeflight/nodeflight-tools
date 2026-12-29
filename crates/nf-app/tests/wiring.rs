@@ -18,14 +18,14 @@
 
 mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nf_app::Origin;
-use nf_core::compile::{WireTarget, Wiring};
+use nf_core::compile::{Mismatch, WireTarget, Wiring, compile};
 use nf_core::diagnostic::Severity;
-use nf_core::model::{BlockKind, Source, WireReference};
-use nf_layout::{NodeId, PortId, WireId};
-use support::common::filters;
+use nf_core::model::{BlockKind, Name, Source, WireReference};
+use nf_layout::{CanConnect, NodeId, PortId, WireId};
+use support::common::{arming, filters};
 use support::{Files, Memory, commands, nested, projects};
 
 /// Pairs of ends that a graph is checked with. The pairs of a larger graph are
@@ -109,6 +109,29 @@ fn errors(workspace: &Memory) -> BTreeSet<String> {
         .collect()
 }
 
+/// Returns the answer for a wire that adds an error, or none.
+fn answer(is_allowed: bool) -> CanConnect {
+    if is_allowed {
+        CanConnect::Yes
+    } else {
+        CanConnect::Mismatch
+    }
+}
+
+/// Returns the word for a kind of mismatch.
+fn kind(mismatch: &Mismatch) -> &'static str {
+    match mismatch {
+        Mismatch::Type(_) => "type",
+        Mismatch::Quantity(_) => "quantity",
+        Mismatch::Undriven => "undriven",
+        Mismatch::LaterStage => "stage",
+        Mismatch::OtherSchedule => "schedule",
+    }
+}
+
+/// Wires of a kind that the output of the compiler is checked with, per project.
+const BUILDS: usize = 5;
+
 fn connect(graph: &str, source: &WireReference, target: &WireTarget) -> String {
     match target {
         WireTarget::Input { block, input } => format!(
@@ -159,8 +182,9 @@ fn with(workspace: &mut Memory, list: &[String], check: impl FnOnce(&Memory)) {
 }
 
 /// Compares every pair of ends of the graphs of a project, each wire that moves to
-/// another end, and every pair of a source and a label. Returns the numbers of accepted and refused pairs.
-fn compare(name: &str, files: &Files) -> [usize; 2] {
+/// another end, and every pair of a source and a label. Returns the numbers of accepted
+/// pairs, and of the others by the kind of their mismatch. No such wire gives a file.
+fn compare(name: &str, files: &Files) -> (usize, BTreeMap<&'static str, usize>) {
     let name = if name == "vectors" {
         support::flat::NAME
     } else {
@@ -168,7 +192,8 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
     };
     let mut workspace = support::open(files, name);
     let before = errors(&workspace);
-    let mut counts = [0, 0];
+    let mut accepted = 0;
+    let mut mismatches = BTreeMap::new();
     let project = workspace.loaded().expect("project loads");
     let own = project.graphs().map(|(_, file)| file.path().to_owned());
     let paths: Vec<_> = own.chain([project.top().path().to_owned()]).collect();
@@ -213,8 +238,14 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
             let moved_end = moved.map(target_end);
             assert_eq!(
                 connections.can_connect(source_end(source), target_end(target), moved_end),
-                is_allowed,
+                answer(is_allowed),
                 "{path}: {source} to {target:?}"
+            );
+            let mismatch = connections.mismatch(source_end(source), target_end(target), moved_end);
+            assert_eq!(
+                mismatch.is_none(),
+                is_allowed,
+                "{path}: {source} to {target:?}: {mismatch:?}"
             );
             assert_eq!(
                 wiring
@@ -236,8 +267,11 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
                     new.is_empty(),
                     "{path}: {source} to {target:?}, moved {moved:?}: {new:?}"
                 );
+                match &mismatch {
+                    None => accepted += 1,
+                    Some(mismatch) => count(&mut mismatches, mismatch, workspace),
+                }
             });
-            counts[usize::from(!is_allowed)] += 1;
         }
 
         let labels = graph.labels.iter().map(|label| label.name.value.clone());
@@ -253,7 +287,7 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
             assert_eq!(is_source, is_allowed, "{path}: {source} to label {label}");
             let end = WireId::new(NodeId::Label(label), PortId::Input(label));
             assert_eq!(
-                connections.can_connect(source_end(source), end, None),
+                connections.can_connect(source_end(source), end, None) == CanConnect::Yes,
                 is_allowed,
                 "{path}: {source} to label {label}"
             );
@@ -261,9 +295,12 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
                 .iter()
                 .any(|label| source.to_string().starts_with(&format!("{label}.")))
             {
-                assert!(!is_allowed, "{path}: {source} to label {label}");
+                let answer = connections.can_connect(source_end(source), end, None);
+                assert_eq!(answer, CanConnect::No, "{path}: {source} to label {label}");
                 continue;
             }
+            let mismatch = connections.mismatch(source_end(source), end, None);
+            assert_eq!(mismatch.is_none(), is_allowed, "{source} to label {label}");
             let change = format!(
                 r#"{{"op":"change_label","in":"{path}","name":"{label}","from":"{source}"}}"#
             );
@@ -274,11 +311,24 @@ fn compare(name: &str, files: &Files) -> [usize; 2] {
                     new.is_empty(),
                     "{path}: {source} to label {label}: {new:?}"
                 );
+                match &mismatch {
+                    None => accepted += 1,
+                    Some(mismatch) => count(&mut mismatches, mismatch, workspace),
+                }
             });
-            counts[usize::from(!is_allowed)] += 1;
         }
     }
-    counts
+    (accepted, mismatches)
+}
+
+/// Counts a mismatch. The compiler returns no file for the first ones of each kind.
+fn count(mismatches: &mut BTreeMap<&'static str, usize>, mismatch: &Mismatch, workspace: &Memory) {
+    let count = mismatches.entry(kind(mismatch)).or_default();
+    *count += 1;
+    if *count <= BUILDS {
+        let project = workspace.loaded().expect("project loads");
+        assert!(compile(project).is_err(), "{mismatch}");
+    }
 }
 
 #[test]
@@ -294,14 +344,58 @@ fn the_examples_accept_the_wires_that_compile() {
             (*name, run)
         });
         let runs: Vec<_> = runs.collect();
-        let mut total = [0, 0];
+        let mut total = (0, BTreeMap::new());
         for (name, run) in runs {
-            let [accepted, refused] = run.join().expect("no pair differs");
-            println!("{name}: {accepted} accepted, {refused} refused");
-            total = [total[0] + accepted, total[1] + refused];
+            let (accepted, mismatches) = run.join().expect("no pair differs");
+            println!("{name}: {accepted} accepted, {mismatches:?}");
+            total.0 += accepted;
+            for (kind, count) in mismatches {
+                *total.1.entry(kind).or_insert(0) += count;
+            }
         }
-        assert!(total[0] > 200 && total[1] > 200, "{total:?}");
+        assert!(total.0 > 200, "{total:?}");
+        for kind in ["type", "quantity", "undriven", "stage", "schedule"] {
+            assert!(total.1.contains_key(kind), "{kind} in {total:?}");
+        }
     });
+}
+
+/// The reader of the outport is in another graph, and has no value because of the type.
+#[test]
+fn a_wire_fits_an_outport_when_it_corrects_the_error() {
+    let part = r#"inport permit { at 0 0; }
+outport same from="source.high" { at 400 0; }
+schedule s
+block source module=every { at 200 100; arg count=3; }
+block other module=every { at 200 200; arg count=4; }
+block time module=elapsed { at 200 300; arg s=s; }
+"#;
+    let top = "block p graph=part { at 400 0; arg s=fast; input permit from=\"gate.out\"; }
+block m module=motor { at 600 0; arg schedule=fast; input armed from=\"p.same\"; }
+";
+    let files = arming::project(&format!("{}{top}", arming::GATE), &[("part", part)]);
+    let mut workspace = support::open(&files, support::flat::NAME);
+    assert_eq!(errors(&workspace).len(), 1);
+    let path = "part.nfgraph";
+    let snapshot = workspace.snapshot().expect("project loads");
+    let connections = snapshot.connections(path).expect("graph exists");
+    let wiring = Wiring::of(snapshot.project(), path).expect("graph exists");
+    let target = WireTarget::Outport(Name::new("same").expect("name is valid"));
+    let mut fitting = Vec::new();
+    for source in wiring.all_sources() {
+        let ends = (source_end(source), target_end(&target));
+        let fits = connections.can_connect(ends.0, ends.1, None) == CanConnect::Yes;
+        assert_eq!(connections.mismatch(ends.0, ends.1, None).is_none(), fits);
+        with(
+            &mut workspace,
+            &[connect(path, source, &target)],
+            |workspace| {
+                assert_eq!(errors(workspace).is_empty(), fits, "{source}");
+            },
+        );
+        fitting.extend(fits.then(|| source.to_string()));
+    }
+    assert_eq!(fitting, ["permit"]);
 }
 
 /// The check keeps the answers for one end, whichever end the questions share.
@@ -315,7 +409,7 @@ fn a_drag_can_hold_either_end() {
     let ask = |source: &WireReference, target: &WireTarget| {
         let is_allowed = connections.can_connect(source_end(source), target_end(target), None);
         let expected = wiring.targets(source, &[]).contains(target);
-        assert_eq!(is_allowed, expected, "{source} to {target:?}");
+        assert_eq!(is_allowed, answer(expected), "{source} to {target:?}");
     };
     for source in wiring.all_sources() {
         wiring.all_targets().iter().for_each(|t| ask(source, t));
@@ -337,19 +431,24 @@ fn ports_without_a_description_take_every_wire() {
         end("e", PortId::Output("high")),
         end("t", PortId::Output("t")),
     );
-    let allows = |source, target| connections.can_connect(source, target, None);
-    assert!(allows(bool, end("g", PortId::Input("in"))));
-    assert!(allows(
-        end("g", PortId::Output("out")),
-        end("w", PortId::Input("t"))
-    ));
-    assert!(!allows(bool, end("w", PortId::Input("t"))));
-    assert!(allows(time, end("w", PortId::Input("t"))));
-    // An input is no start of a wire.
-    assert!(!allows(
-        end("w", PortId::Input("t")),
-        end("w", PortId::Input("t"))
-    ));
+    let input = |block, port| end(block, PortId::Input(port));
+    let output = end("g", PortId::Output("out"));
+    let inport = WireId::new(NodeId::Inport("a"), PortId::Output("a"));
+    let label = WireId::new(NodeId::Label("l"), PortId::Input("l"));
+    for (source, target, expected) in [
+        (bool, input("g", "in"), CanConnect::Yes),
+        (output, input("w", "t"), CanConnect::Yes),
+        (bool, input("w", "t"), CanConnect::Mismatch),
+        (time, input("w", "t"), CanConnect::Yes),
+        // An input is no start of a wire, and an output no end.
+        (input("w", "t"), input("w", "t"), CanConnect::No),
+        (input("w", "t"), label, CanConnect::No),
+        (bool, output, CanConnect::No),
+        (bool, inport, CanConnect::No),
+    ] {
+        let answer = connections.can_connect(source, target, None);
+        assert_eq!(answer, expected, "{source:?} to {target:?}");
+    }
 }
 
 /// The file has no outport without a source.
@@ -360,6 +459,7 @@ fn the_wire_of_an_outport_keeps_its_target() {
     let connections = snapshot.connections("pass.nfgraph").expect("graph exists");
     let outport = |name| WireId::new(NodeId::Outport(name), PortId::Input(name));
     let inport = WireId::new(NodeId::Inport("a"), PortId::Output("a"));
-    assert!(connections.can_connect(inport, outport("x"), Some(outport("x"))));
-    assert!(!connections.can_connect(inport, outport("x"), Some(outport("y"))));
+    let moved = |from| connections.can_connect(inport, outport("x"), Some(outport(from)));
+    assert_eq!(moved("x"), CanConnect::Yes);
+    assert_eq!(moved("y"), CanConnect::No);
 }

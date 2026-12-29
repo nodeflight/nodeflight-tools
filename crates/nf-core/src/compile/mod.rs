@@ -75,7 +75,7 @@ use graphs::Graphs;
 use hardware::Peripherals;
 use resolve::Unit;
 use stages::Stages;
-pub use wiring::{WireTarget, Wiring};
+pub use wiring::{Difference, Mismatch, WireTarget, Wiring};
 
 /// Name of the compiler in its output.
 pub const TOOL: &str = "nfbuild";

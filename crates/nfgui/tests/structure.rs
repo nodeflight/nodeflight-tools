@@ -165,12 +165,32 @@ fn a_wire_is_connected_and_moved_and_taken_away() {
     assert_eq!(away, ["-input a from=\"err.out\""]);
 }
 
+/// The wire is one step like any other one. It has the reason of the compiler.
 #[test]
-fn a_wire_goes_only_to_a_port_that_fits() {
+fn a_wire_that_does_not_fit_is_drawn_with_its_error() {
+    let graph = BLOCKS.replace("module=nfcp {", "module=not_b {\n    arg schedule=loop");
+    let connect = changed(&graph, |editor| {
+        let ends = (editor.center("err: out"), editor.center("test: in"));
+        editor.drag_at(ends.0, ends.1);
+        // The block `rate` has an open input from the start.
+        assert!(editor.has_part("Does not build: 2 errors"));
+        let end = editor.center("test: in");
+        editor.pointer(end - vec2(12.0, 0.0));
+        editor.wait(1.0);
+        let error = "Expected bool for in, found float of err.out";
+        assert!(editor.has_part(&format!("error: {error}\nquantity ")));
+        editor.click_at(end - vec2(12.0, 0.0));
+        assert_eq!(editor.value("Target"), "test.in");
+        assert!(editor.has(&format!("error: {error}")));
+    });
+    assert_eq!(connect, ["+input in from=\"err.out\""]);
+}
+
+#[test]
+fn a_wire_goes_only_from_an_output_to_an_input() {
     let place = place(BLOCKS);
     let mut editor = open(&place);
-    // A truth value takes no number, and an input is no source.
-    for (from, to) in [("err: out", "test: prohibit_write"), ("rate: b", "int: in")] {
+    for (from, to) in [("rate: b", "int: in"), ("err: out", "rate: out")] {
         let ends = (editor.center(from), editor.center(to));
         editor.drag_at(ends.0, ends.1);
         assert!(!editor.is_enabled("Undo"), "{from} {to}");

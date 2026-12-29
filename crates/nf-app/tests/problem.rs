@@ -168,6 +168,40 @@ fn a_finding_leads_to_the_node_at_its_position() {
     assert!(count > 1000, "{count} findings");
 }
 
+/// An error about both ends of a wire counts for each outport that the value comes through.
+#[test]
+fn an_error_marks_the_ends_of_wires() {
+    let inner = "outport x from=\"l.a\" { at 0 0; }\noutport y from=\"e.high\" { at 0 0; }
+label l from=\"e.high\" { at 0 0; tag a { at 0 0; }; }
+block e module=every { at 0 0; arg count=3; }
+";
+    let outer = "outport x from=\"i.x\" { at 0 0; }\nblock i graph=inner { at 0 0; }\n";
+    let top = "block o graph=outer { at 0 0; }
+block w module=wait { at 0 0; arg s=fast; input t from=\"o.x\"; }
+block v module=wait { at 0 0; arg s=fast; input t from=\"o.none\"; }
+";
+    let files = nested::project(top, &[("inner", inner), ("outer", outer)]);
+    let workspace = support::open(&files, flat::NAME);
+    let faults = workspace
+        .snapshot()
+        .expect("project loads")
+        .analyse()
+        .faults;
+    let ends = |path: &str| {
+        let ends = faults.ends(path).iter();
+        let ends = ends.map(|(item, fault)| (described(item), fault.text()));
+        ends.collect::<Vec<_>>()
+    };
+    let error = "error: Expected float for t, found bool of o.x";
+    let own = |item: &str, text: &str| (item.to_owned(), text.to_owned());
+    let found = ends(TOP);
+    assert_eq!(found[0], own("input t of w", error));
+    assert_eq!((found.len(), &*found[1].0), (2, "input t of v"));
+    let error = format!("{error}, in {TOP}");
+    assert_eq!(ends("outer.nfgraph"), [own("outport x", &error)]);
+    assert_eq!(ends("inner.nfgraph"), [own("outport x", &error)]);
+}
+
 #[test]
 fn findings_of_the_other_files_have_items() {
     let files = flat::edited(&[

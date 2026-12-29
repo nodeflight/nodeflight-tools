@@ -283,24 +283,21 @@ fn dangerous_blocks_have_marks() {
     assert!(!editor.has_part("always (arming_always)"));
 }
 
-/// As for every wire between other types, the port is no target.
+/// The user can draw the wire. The project does not build with it, and the panel Problems
+/// names the way out.
 #[test]
-fn a_bool_does_not_go_to_an_input_for_a_permit() {
+fn a_bool_at_an_input_for_a_permit_is_an_error() {
     let place = place();
     let wire = "; input armed from=\"own.out\"; }";
     place.edit(TOP, wire, "; }");
     let mut editor = open(&place);
-    let (start, end) = (editor.center("switch: high"), editor.center("m: armed"));
-    editor.drag_at(start, end);
-    assert!(!editor.is_enabled("Undo") && !editor.has("Dismiss"));
-    let start = editor.center("gate: out");
-    editor.drag_at(start, end);
-    assert!(editor.is_enabled("Undo"));
-    editor.undo();
-    // Other commands can make the wire, and the panel Problems names the way out.
-    editor.apply(
-        r#"[{"op": "connect", "in": "top.nfgraph", "block": "m", "input": "armed", "from": "switch.high"}]"#,
-    );
+    let end = editor.center("m: armed");
+    editor.drag_at(editor.center("switch: high"), end);
     editor.settle();
+    assert!(editor.has_part("Does not build"));
+    assert!(editor.has_part("Expected arming for armed, found bool of switch.high"));
     assert!(editor.has_part("arming_gate"));
+    editor.drag_at(editor.center("gate: out"), end);
+    editor.settle();
+    assert!(!editor.has_part("Expected arming for armed"));
 }

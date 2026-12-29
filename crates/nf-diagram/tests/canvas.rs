@@ -347,20 +347,26 @@ fn a_drag_ends_when_the_items_change() {
 }
 
 #[test]
-fn a_wire_connects_the_ports_that_fit() {
+fn a_wire_connects_ports_whether_they_fit_or_not() {
     let text = WIRES.replace(" {\n        via 150 100\n        via 170 100\n    }", "");
     let text = text.replace("    input t from=\"t.t\"\n", "");
     let mut test = Test::new(&text);
     let from = |test: &Test, name: &str| test.center("w: t") - test.center(name);
     let offset = from(&test, "e: high");
     let end = test.drag("e: high", offset);
-    test.press(end, false);
+    // A tooltip is invisible in its first frame.
+    test.0.step();
     // A truth value is no time.
-    assert!(test.edits().is_empty() && test.text().ends_with(&text));
+    assert!(test.has("Expected float for w.t, found bool"));
+    test.press(end, false);
+    assert!(test.text().contains("input t from=\"e.high\""));
     let offset = from(&test, "t: t");
     let end = test.drag("t: t", offset);
     test.press(end, false);
-    assert_eq!(test.labels(), ["Connect t.t to w.t"]);
+    assert_eq!(
+        test.labels(),
+        ["Connect e.high to w.t", "Connect t.t to w.t"]
+    );
     assert!(test.text().contains("input t from=\"t.t\""));
 }
 

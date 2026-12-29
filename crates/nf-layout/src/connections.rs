@@ -19,7 +19,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use nf_core::compile::{WireTarget, Wiring};
+use egui_flowgraph_geom::CanConnect;
+use nf_core::compile::{Mismatch, WireTarget, Wiring};
 use nf_core::model::{Name, WireReference};
 
 use crate::diagram::{NodeId, PortId, WireId};
@@ -72,29 +73,32 @@ impl Connections {
         }
     }
 
-    /// Returns whether a wire from `source` to `target` adds no error. It
-    /// replaces the wire that the target has now, and `replaced`, whose end a
-    /// drag moves.
+    /// Tells whether a wire from `source` to `target` adds no error, adds one, or is none
+    /// that the file has. It replaces the wire that the target has now, and `replaced`,
+    /// whose end a drag moves.
     ///
-    /// A port of a block whose module or graph is not known takes every wire. The
-    /// wire of an outport does not move to another target, since the outport needs
-    /// a source. Neither does the wire of a label that an outport reads. A wire to a
-    /// label has to suit all readers of the label, and does not come from a tag.
+    /// A wire from an output or an inport to an input, an outport or a label is in the
+    /// format, whatever the compiler reports about it. A tag feeds no label. The wire of
+    /// an outport does not move to another target, since the outport needs a source.
+    /// Neither does the wire of a label that an outport reads.
+    ///
+    /// Every wire fits a port of a block whose module or graph is not known. A wire to a
+    /// label fits when all readers of the label can take it.
     pub fn can_connect(
         &self,
         source: WireId<'_>,
         target: WireId<'_>,
         replaced: Option<WireId<'_>>,
-    ) -> bool {
+    ) -> CanConnect {
         let Some((source, target)) = reference(source).zip(self::target(target)) else {
-            return false;
+            return CanConnect::No;
         };
         let replaced = replaced.and_then(self::target);
         let wiring = &self.wiring;
         let freed = replaced.as_ref().map_or(&[][..], |end| self.readers(end));
         let is_of_outport = |reader: &WireTarget| matches!(reader, WireTarget::Outport(_));
         if replaced.as_ref().is_some_and(|end| *end != target) && freed.iter().any(is_of_outport) {
-            return false;
+            return CanConnect::No;
         }
         let is_tag = matches!(
             &source,
@@ -102,11 +106,11 @@ impl Connections {
         );
         let is_known = match &target {
             Target::Reader(reader) => wiring.all_targets().contains(reader),
-            Target::Label(_) if is_tag => return false,
+            Target::Label(_) if is_tag => return CanConnect::No,
             Target::Label(name) => wiring.label_readers(name).is_some(),
         };
         if !wiring.all_sources().contains(&source) || !is_known {
-            return true;
+            return CanConnect::Yes;
         }
 
         // A panic leaves no partial value.
@@ -132,12 +136,33 @@ impl Connections {
                 }
             }
         };
-        let is_allowed = match &end {
+        let fits = match &end {
             End::Source { targets, .. } => targets.contains(&target),
             End::Target { sources, .. } => sources.contains(&source),
         };
         *held = Some(Held { replaced, end });
-        is_allowed
+        if fits {
+            CanConnect::Yes
+        } else {
+            CanConnect::Mismatch
+        }
+    }
+
+    /// Returns the rule that a [mismatch](CanConnect::Mismatch) breaks, for the arguments
+    /// of [`can_connect`](Self::can_connect).
+    ///
+    /// Each call solves the equations of the graph once, so it is for one port and not for
+    /// each.
+    pub fn mismatch(
+        &self,
+        source: WireId<'_>,
+        target: WireId<'_>,
+        replaced: Option<WireId<'_>>,
+    ) -> Option<Mismatch> {
+        let (source, target) = reference(source).zip(self::target(target))?;
+        let replaced = replaced.and_then(self::target);
+        let freed = replaced.as_ref().map_or(&[][..], |end| self.readers(end));
+        self.wiring.mismatch(&source, self.readers(&target), freed)
     }
 
     /// Returns the inputs and the outports that get their value by an end.

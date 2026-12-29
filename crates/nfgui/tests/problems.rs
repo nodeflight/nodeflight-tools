@@ -25,6 +25,7 @@ use nf_app::{GraphItem, Site, Workspace};
 use nf_core::model::Name;
 use nf_core::netlist::Directory;
 use nfgui::{PanelKind, ViewCommand};
+use support::common::{arming, flat};
 use support::{Editor, PROJECT, Place, TOP};
 
 const LOWPASS: &str = "lib/nf-wave/lowpass1.nfgraph";
@@ -371,6 +372,42 @@ fn a_mark_tells_the_problems_of_its_block() {
 }
 
 const ERROR: &str = "Does not build: 1 error";
+
+/// The outport of the graph gets a value that its reader in the top graph does not take.
+/// The wire in the graph and the one in the top graph have the error.
+#[test]
+fn an_error_in_another_graph_marks_the_wire_of_the_outport() {
+    let part = r#"inport permit { at 0 0; }
+outport same from="permit" { at 400 0; }
+block source module=every { at 200 100; arg count=3; }
+"#;
+    let top = "block p graph=part { at 400 0; input permit from=\"gate.out\"; }
+block m module=motor { at 600 0; arg schedule=fast; input armed from=\"p.same\"; }
+";
+    let files = arming::project(&format!("{}{top}", arming::GATE), &[("part", part)]);
+    let place = Place::with(&files);
+    let mut editor = place.start(Some(&place.path(flat::NAME)));
+    assert!(editor.has_part("No problems"));
+    editor.click("Project");
+    editor.click("Graph part");
+    editor.settle();
+    let ends = (editor.center("source: high"), editor.center("same: same"));
+    editor.drag_at(ends.0, ends.1);
+    assert!(editor.has_part(ERROR));
+
+    let error =
+        "error: Expected arming for armed, found bool of p.same, expected arming_gate between";
+    editor.click_at(ends.1 - vec2(12.0, 0.0));
+    assert_eq!(editor.value("Target"), "outport same");
+    assert!(editor.has(&format!("{error}, in top.nfgraph")));
+
+    follow(&mut editor, "Expected arming for armed");
+    assert_eq!(editor.value("Target"), "m.armed");
+    assert!(editor.has(error));
+    editor.undo();
+    editor.settle();
+    assert!(editor.has_part("No problems") && !editor.has(error));
+}
 
 #[test]
 fn the_status_bar_has_the_errors_at_any_width() {

@@ -58,6 +58,53 @@ impl fmt::Display for WireTarget {
     }
 }
 
+/// Rule of the compiler that a new wire breaks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mismatch {
+    /// The two ends have different types.
+    Type(Difference),
+    /// The two ends have different quantities.
+    Quantity(Difference),
+    /// Instances alone pass the value on, and no module gives it.
+    Undriven,
+    /// A block reads a value of a later stage.
+    LaterStage,
+    /// A block reads a vector of another schedule.
+    OtherSchedule,
+}
+
+/// Types or quantities of the ends of a wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    /// Input that expects another value: the target of the wire, or one that gets its
+    /// value by it, in the names of the project.
+    pub reader: String,
+    pub expected: String,
+    pub found: String,
+}
+
+impl fmt::Display for Difference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            reader,
+            expected,
+            found,
+        } = self;
+        write!(f, "Expected {expected} for {reader}, found {found}")
+    }
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Type(difference) | Self::Quantity(difference) => difference.fmt(f),
+            Self::Undriven => f.write_str("Missing module as source, wire returns to itself"),
+            Self::LaterStage => f.write_str("Invalid read of value from later stage"),
+            Self::OtherSchedule => f.write_str("Invalid vector between schedules"),
+        }
+    }
+}
+
 /// Ends of the wires of one graph, with the rules that a new wire has to meet
 /// in every instance of the graph.
 #[derive(Debug)]
@@ -92,6 +139,8 @@ struct Vectors {
 
 #[derive(Debug)]
 struct Wire {
+    /// Input that reads it, in the names of the project; empty for a binding.
+    name: String,
     reader: Port,
     source: Place,
     equations: Vec<Product>,
@@ -129,7 +178,11 @@ enum Place {
 }
 
 /// Wire that a check adds to a [`Netlist`].
+#[derive(Clone, Copy)]
 struct Added<'a> {
+    /// Name of the reader that an outport leads to; `None` when the target of the new
+    /// wire is the reader.
+    name: Option<&'a str>,
     reader: &'a Port,
     source: &'a Port,
 }
@@ -255,6 +308,29 @@ impl Wiring {
         allowed
     }
 
+    /// Returns the first rule that wires from `source` to all of `targets` break, under the
+    /// rules of [`targets`](Self::targets); `None` when they break none.
+    pub fn mismatch(
+        &self,
+        source: &WireReference,
+        targets: &[WireTarget],
+        replaced: &[WireTarget],
+    ) -> Option<Mismatch> {
+        self.netlists.iter().find_map(|netlist| {
+            let mut assignment = netlist.assignment(targets.iter().chain(replaced));
+            let added = targets.iter().map(|t| (t, netlist.added(source, t)));
+            let added: Vec<_> = added.collect();
+            let all: Vec<_> = added.iter().flat_map(|(_, added)| added).copied().collect();
+            let order = netlist.check_order(&all).err();
+            order.or_else(|| {
+                let mut wires = added
+                    .iter()
+                    .flat_map(|(target, added)| added.iter().map(move |wire| (*target, wire)));
+                wires.find_map(|(target, wire)| wire.contradiction(target, &mut assignment))
+            })
+        })
+    }
+
     /// Returns the sources that can feed all of `targets` at once.
     fn common_sources(
         &self,
@@ -349,9 +425,16 @@ impl Netlist {
         targets: &BTreeSet<WireTarget>,
     ) -> Self {
         let port = |end| Port::new(flat, units, end);
-        let wires = flat.wires.iter().map(|wire| {
+        // The compiler has no value for an input of the wrong type. Its wire still tells what
+        // reads an outport, and comes last, so it contradicts the others and not they it.
+        let hidden = flat.hidden_wires();
+        let flat_wires: Vec<_> = flat.wires.iter().chain(&hidden).collect();
+        let wires = flat_wires.iter().map(|wire| {
             let (reader, source) = (port(wire.reader), port(wire.source));
+            let name = flat.reader(wire);
+            let name = name.map(|block| format!("{block}.{}", wire.node.name()));
             Wire {
+                name: name.unwrap_or_default(),
                 equations: equations(&reader, &source),
                 source: source.place,
                 reader,
@@ -377,7 +460,7 @@ impl Netlist {
             }
         });
         let mut copies: Vec<_> = copies.collect();
-        for (index, wire) in flat.wires.iter().enumerate() {
+        for (index, wire) in flat_wires.iter().enumerate() {
             let WireNode::Input(input) = wire.node else {
                 continue;
             };
@@ -424,20 +507,33 @@ impl Netlist {
             let Some(source) = copy.sources.get(source) else {
                 continue;
             };
-            let readers: Vec<_> = match target {
-                WireTarget::Input { .. } => copy.inputs.get(target).into_iter().collect(),
+            match target {
+                WireTarget::Input { .. } => {
+                    added.extend(copy.inputs.get(target).map(|reader| Added {
+                        name: None,
+                        reader,
+                        source,
+                    }));
+                }
                 WireTarget::Outport(_) => {
                     let wires = copy.wires.get(target).into_iter().flatten();
-                    wires.map(|wire| &self.wires[*wire].reader).collect()
+                    added.extend(wires.map(|wire| {
+                        let Wire { name, reader, .. } = &self.wires[*wire];
+                        Added {
+                            name: Some(name),
+                            reader,
+                            source,
+                        }
+                    }));
                 }
-            };
-            added.extend(readers.into_iter().map(|reader| Added { reader, source }));
+            }
         }
         added
     }
 
     /// Solves the equations of the wires, without those of `left_out`. A wire
-    /// that contradicts the ones before it does not count.
+    /// that contradicts the ones before it does not count, and one with another type has no
+    /// say about the quantity.
     fn assignment<'t>(&self, left_out: impl IntoIterator<Item = &'t WireTarget>) -> Assignment {
         let replaced = left_out
             .into_iter()
@@ -451,9 +547,10 @@ impl Netlist {
 
     fn add(&self, assignment: &mut Assignment, wires: impl IntoIterator<Item = usize>) {
         for wire in wires {
-            for equation in &self.wires[wire].equations {
-                assignment.try_unify(equation.clone());
-            }
+            let equations = self.wires[wire].equations.iter();
+            let _ = equations
+                .cloned()
+                .all(|equation| assignment.try_unify(equation));
         }
     }
 
@@ -467,7 +564,7 @@ impl Netlist {
     ) -> bool {
         let added = targets.iter().flat_map(|target| self.added(source, target));
         let added: Vec<_> = added.collect();
-        self.is_driven_in_order(&added) && agrees(assignment, &added)
+        self.check_order(&added).is_ok() && agrees(assignment, &added)
     }
 
     /// Removes the targets that a wire from `source` cannot have.
@@ -481,7 +578,7 @@ impl Netlist {
         let mut open = Vec::new();
         allowed.retain(|target| {
             let added = self.added(source, target);
-            if !self.is_driven_in_order(&added) {
+            if self.check_order(&added).is_err() {
                 return false;
             }
             if !agrees(&mut assignment, &added) {
@@ -527,10 +624,10 @@ impl Netlist {
         }
     }
 
-    /// Returns whether a module, a param or a port of the root drives the new
-    /// wires, and no block reads a value of a later stage or a vector of another
-    /// schedule by them.
-    fn is_driven_in_order(&self, added: &[Added<'_>]) -> bool {
+    /// Checks that a module, a param or a port of the root drives the new wires, and
+    /// that no block reads a value of a later stage or a vector of another schedule by
+    /// them.
+    fn check_order(&self, added: &[Added<'_>]) -> Result<(), Mismatch> {
         // Only an inport of an instance passes a value on.
         let has_rule = |added: &Added<'_>| match added.source.place {
             Place::Inport(..) => true,
@@ -538,7 +635,7 @@ impl Netlist {
             Place::Block(_) | Place::Param => false,
         };
         if self.stages.is_empty() && !added.iter().any(has_rule) {
-            return true;
+            return Ok(());
         }
         let mut sources = BTreeMap::new();
         let mut readers: BTreeMap<Place, Vec<Place>> = BTreeMap::new();
@@ -556,41 +653,45 @@ impl Netlist {
                 sources.insert(wire.reader.place, wire.source.place);
             }
         }
-        added.iter().all(|wire| {
+        added.iter().try_for_each(|wire| {
             let mut driver = wire.source.place;
             let mut seen = BTreeSet::new();
             while let Some(source) = sources.get(&driver) {
                 if !seen.insert(driver) {
-                    return false;
+                    return Err(Mismatch::Undriven);
                 }
                 driver = *source;
             }
             let Place::Output(driver, output) = driver else {
-                return true;
+                return Ok(());
             };
             let stage = self.stages.get(&driver);
             let schedule = self.vectors.outputs.get(&(driver, output));
             if stage.is_none() && schedule.is_none() {
-                return true;
+                return Ok(());
             }
-            let is_valid = |reader: &BlockId| {
-                let is_later = stage.is_some() && self.stages.get(reader) < stage;
+            let check = |reader: &BlockId| {
                 let own = self.vectors.readers.get(reader);
-                let is_other = own.is_some() && schedule.is_some() && own != schedule;
-                !is_later && !is_other
+                if stage.is_some() && self.stages.get(reader) < stage {
+                    Err(Mismatch::LaterStage)
+                } else if own.is_some() && schedule.is_some() && own != schedule {
+                    Err(Mismatch::OtherSchedule)
+                } else {
+                    Ok(())
+                }
             };
             let mut open = vec![wire.reader.place];
             let mut seen = BTreeSet::new();
             while let Some(reader) = open.pop() {
                 match reader {
-                    Place::Block(block) if !is_valid(&block) => return false,
+                    Place::Block(block) => check(&block)?,
                     Place::Inport(..) if seen.insert(reader) => {
                         open.extend(readers.get(&reader).into_iter().flatten());
                     }
                     _ => {}
                 }
             }
-            true
+            Ok(())
         })
     }
 }
@@ -619,6 +720,26 @@ impl Vectors {
     }
 }
 
+impl Added<'_> {
+    /// Adds the wire to an assignment. Returns how its ends differ, when it cannot join.
+    fn contradiction(&self, target: &WireTarget, assignment: &mut Assignment) -> Option<Mismatch> {
+        let mut difference = |(reader, source): Pair<'_>| {
+            let equation = reader.clone().ratio(source)?;
+            if assignment.try_unify(equation) {
+                return None;
+            }
+            Some(Difference {
+                reader: self.name.map_or_else(|| target.to_string(), str::to_owned),
+                expected: assignment.shown(reader),
+                found: assignment.shown(source),
+            })
+        };
+        let (types, quantities) = pairs(self.reader, self.source);
+        let found = types.and_then(&mut difference).map(Mismatch::Type);
+        found.or_else(|| quantities.and_then(difference).map(Mismatch::Quantity))
+    }
+}
+
 /// Returns whether wires can join those of an assignment, all at once.
 fn agrees(assignment: &mut Assignment, added: &[Added<'_>]) -> bool {
     let mark = assignment.mark();
@@ -632,15 +753,21 @@ fn agrees(assignment: &mut Assignment, added: &[Added<'_>]) -> bool {
 
 /// Returns the products that are 1 when a wire has one type and one quantity.
 fn equations(reader: &Port, source: &Port) -> Vec<Product> {
-    let pairs = [
-        (&reader.link_type, &source.link_type),
-        (&reader.quantity, &source.quantity),
-    ];
-    let equations = pairs.into_iter().filter_map(|pair| match pair {
-        (Some(reader), Some(source)) => reader.clone().ratio(source),
-        _ => None,
-    });
+    let (types, quantities) = pairs(reader, source);
+    let equations = types.into_iter().chain(quantities);
+    let equations = equations.filter_map(|(reader, source)| reader.clone().ratio(source));
     equations.collect()
+}
+
+/// What the reader and the source of a wire ask for.
+type Pair<'a> = (&'a Product, &'a Product);
+
+/// Returns the types and the quantities of the ends of a wire, as far as both ends have
+/// one.
+fn pairs<'a>(reader: &'a Port, source: &'a Port) -> (Option<Pair<'a>>, Option<Pair<'a>>) {
+    let types = reader.link_type.as_ref().zip(source.link_type.as_ref());
+    let quantities = reader.quantity.as_ref().zip(source.quantity.as_ref());
+    (types, quantities)
 }
 
 impl Port {

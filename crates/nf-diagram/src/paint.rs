@@ -54,6 +54,9 @@ const FRAME: f32 = 6.0;
 /// Width of the line around the flags of the selected label.
 const RELATION: f32 = 3.0;
 
+/// Width of a wire with an error, the one of a permit.
+const FAULTY_WIRE: f32 = ArmingWire::WIDTH;
+
 /// Sample of the legend: its size, and the size of a stripe in it.
 const SAMPLE: egui::Vec2 = vec2(36.0, 14.0);
 const STRIPE: egui::Vec2 = vec2(36.0, 4.0);
@@ -116,10 +119,20 @@ impl Appearance<Picture> for Look<'_> {
     }
 
     fn wire_style(&self, wire: &WireOf<'_, Picture>, visuals: &Visuals) -> WireStyle {
-        if self.picture.is_arming(&wire.id) {
+        let style = if self.picture.is_arming(&wire.id) {
             arming(visuals)
         } else {
             WireStyle::new(visuals)
+        };
+        if self.picture.wire_fault(&wire.id).is_none() {
+            return style;
+        }
+        // The colour that the widget gives a drawn wire that does not fit. A permit keeps its
+        // dashes.
+        WireStyle {
+            color: visuals.error_fg_color,
+            width: style.width.max(FAULTY_WIRE),
+            ..style
         }
     }
 
@@ -200,9 +213,9 @@ impl Look<'_> {
     /// style of a wire that looks different from the outlines. Another wire of the same
     /// output does not cover them.
     fn continue_wire(&self, wire: &WirePainter<'_, Picture>) {
-        let is_plain =
-            !wire.state.selected && !wire.state.hovered && !self.picture.is_arming(&wire.wire.id);
-        if is_plain {
+        let id = &wire.wire.id;
+        let is_marked = self.picture.is_arming(id) || self.picture.wire_fault(id).is_some();
+        if !wire.state.selected && !wire.state.hovered && !is_marked {
             return;
         }
         let ends = [

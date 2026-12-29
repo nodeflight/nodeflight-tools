@@ -196,6 +196,16 @@ impl<'a, 'p> Flat<'a, 'p> {
         })
     }
 
+    /// Returns the wires that an error at their input or its block, such as another type,
+    /// keeps out of [`wires`](Self::wires).
+    pub(super) fn hidden_wires(&self) -> Vec<Wire<'p>> {
+        let mut wires = Vec::new();
+        for id in (0..self.tree.instances.len()).map(InstanceId) {
+            self.tree.hidden_wires(id, &mut wires);
+        }
+        wires
+    }
+
     /// Returns the instances of a graph, the root included.
     pub(super) fn instances_of(&self, graph: GraphId) -> impl Iterator<Item = InstanceId> {
         let instances = self.tree.instances.iter().enumerate();
@@ -621,6 +631,47 @@ impl<'a, 'p> Tree<'a, 'p> {
                         let source = self.source_end(instance, &input.source);
                         let reader = self.inport(child, *index);
                         add(WireNode::Input(input), Some(reader), source);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds the wires of the graph of `instance` whose inputs have no value.
+    fn hidden_wires(&self, instance: InstanceId, wires: &mut Vec<Wire<'p>>) {
+        let unit = self.unit(instance);
+        let mut add = |input: &'p Input, reader| {
+            if let Some(source) = self.source_end(instance, &input.source) {
+                wires.push(Wire {
+                    instance,
+                    graph: unit.source,
+                    node: WireNode::Input(input),
+                    reader,
+                    source,
+                });
+            }
+        };
+        let children = &self.instances[instance.0].children;
+        for (member, child) in unit.members.iter().zip(children) {
+            let given = &member.item.inputs;
+            match (&member.kind, *child) {
+                (MemberKind::Module { module, arguments }, Child::Module(block)) => {
+                    let operands = module.operands(member.item.input_names()).zip(arguments);
+                    let faulty = operands.filter(|(_, value)| value.is_none());
+                    for (Operand { argument, name }, _) in faulty {
+                        if let Some(input) = given.get(name) {
+                            add(input, End::Argument { block, argument });
+                        }
+                    }
+                }
+                (MemberKind::Instance(connections), Child::Instance(child)) => {
+                    let ports = self.unit(child).source.content().inports.iter();
+                    for (index, port) in ports.enumerate() {
+                        let is_valid = connections.inputs.iter().any(|(own, _)| *own == index);
+                        if let Some(input) = given.get(&port.name.value).filter(|_| !is_valid) {
+                            add(input, self.inport(child, index));
+                        }
                     }
                 }
                 _ => {}

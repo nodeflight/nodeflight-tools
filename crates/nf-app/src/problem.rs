@@ -26,7 +26,7 @@ use nf_core::compile::AllocatedPeripheral;
 use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::model::{
     At, Block, BlockKind, File, Graph, Hardware, HierarchicalName, Name, Param, ParamKind, Point,
-    ScheduleRole, Source, Variables,
+    ScheduleRole, Source, Variables, WireReference,
 };
 use nf_kdl::{LineIndex, Span};
 
@@ -93,8 +93,8 @@ pub enum Unplaced {
     Param,
 }
 
-/// Errors and warnings of a block, at least one, without the warning of its module. Those inside its graph count, at any
-/// depth.
+/// Errors and warnings of a block, or errors of a wire, at least one. Those inside the graph
+/// of a block count, at any depth, and the warning of its module does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     findings: Vec<Finding>,
@@ -104,16 +104,28 @@ pub struct Fault {
 struct Finding {
     severity: Severity,
     headline: String,
-    /// Project path of the graph below the block that has the finding.
-    inside: Option<String>,
+    /// Project path of the other graph that has the finding: one below the block, or one
+    /// around the graph of the wire.
+    elsewhere: Option<String>,
 }
 
-/// Faults of the blocks of every graph.
+/// Faults of the blocks and the wires of every graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Faults {
     /// By the project path of the graph and the name of the block.
     graphs: BTreeMap<String, BTreeMap<String, Fault>>,
+    /// Errors at the ends that wires feed, by the project path of the graph. An end can be
+    /// there without a wire.
+    ends: BTreeMap<String, Vec<(GraphItem, Fault)>>,
 }
+
+/// Codes of the errors about both ends of a wire.
+const OF_WIRES: [&str; 4] = [
+    "type error",
+    "quantity error",
+    "stage error",
+    "schedule error",
+];
 
 /// Items of a file by the offsets at which findings can be.
 struct Index<'a> {
@@ -167,9 +179,9 @@ impl Fault {
                 let Finding {
                     severity,
                     headline,
-                    inside,
+                    elsewhere,
                 } = finding;
-                match inside {
+                match elsewhere {
                     Some(graph) => format!("{severity}: {headline}, in {graph}"),
                     None => format!("{severity}: {headline}"),
                 }
@@ -201,7 +213,13 @@ impl Faults {
         self.graphs.get(graph)?.get(block)
     }
 
-    /// Collects the errors and warnings of the blocks of a project.
+    /// Returns the inputs, outports and labels of the graph at a project path that have
+    /// errors.
+    pub fn ends(&self, graph: &str) -> &[(GraphItem, Fault)] {
+        self.ends.get(graph).map_or(&[], Vec::as_slice)
+    }
+
+    /// Collects the errors and warnings of the blocks and the wires of a project.
     pub(crate) fn new(project: &Snapshot, problems: &[Problem]) -> Self {
         // Findings of each graph with their block, if they have one.
         let mut own: BTreeMap<&str, Vec<(Option<&str>, Finding)>> = BTreeMap::new();
@@ -218,7 +236,7 @@ impl Faults {
             let finding = || Finding {
                 severity: found.severity,
                 headline: found.headline.clone(),
-                inside: None,
+                elsewhere: None,
             };
             match &problem.site {
                 Ok(Site::Graph { graph, item }) => {
@@ -240,6 +258,7 @@ impl Faults {
         if own.is_empty() && at_top.is_empty() {
             return Self::default();
         }
+        let ends = faulty_ends(project, problems);
         let top = project.project().top().path();
         let mut inner: BTreeMap<&str, Vec<Finding>> = BTreeMap::new();
         let mut graphs = BTreeMap::new();
@@ -270,8 +289,96 @@ impl Faults {
                 graphs.insert(file.path.to_owned(), faults);
             }
         }
-        Self { graphs }
+        Self { graphs, ends }
     }
+}
+
+/// Collects the errors at the ends of wires by graph. An error about both ends of a wire
+/// from an instance counts for the outport of this instance too, down to the graph with the
+/// source.
+fn faulty_ends(
+    project: &Snapshot,
+    problems: &[Problem],
+) -> BTreeMap<String, Vec<(GraphItem, Fault)>> {
+    let mut found: BTreeMap<&str, Vec<(GraphItem, Vec<Finding>)>> = BTreeMap::new();
+    let mut add = |path, item: GraphItem, finding| {
+        let ends = found.entry(path).or_default();
+        match ends.iter_mut().find(|(own, _)| *own == item) {
+            Some((_, findings)) => findings.push(finding),
+            None => ends.push((item, vec![finding])),
+        }
+    };
+    for problem in problems {
+        let error = &problem.diagnostic;
+        let Ok(Site::Graph { graph: path, item }) = &problem.site else {
+            continue;
+        };
+        let is_end = matches!(
+            item,
+            GraphItem::Input { .. } | GraphItem::Outport(_) | GraphItem::Label(_)
+        );
+        if error.severity != Severity::Error || !is_end {
+            continue;
+        }
+        let finding = |elsewhere| Finding {
+            severity: error.severity,
+            headline: error.headline.clone(),
+            elsewhere,
+        };
+        add(path.as_str(), item.clone(), finding(None));
+        if OF_WIRES.contains(&error.code) {
+            for (path, outport) in outports_of(project, path, item) {
+                let item = GraphItem::Outport(outport.clone());
+                add(path, item, finding(Some(error.path.clone())));
+            }
+        }
+    }
+    let graphs = found.into_iter().map(|(path, ends)| {
+        let ends = ends.into_iter();
+        let ends = ends.filter_map(|(item, findings)| Some((item, Fault::new(findings)?)));
+        (path.to_owned(), ends.collect())
+    });
+    graphs.collect()
+}
+
+/// Returns the outports of instances that the wire to an input of a graph starts at, each
+/// with the project path of its graph. The source of one can be another instance.
+fn outports_of<'a>(
+    project: &'a Snapshot,
+    path: &'a str,
+    item: &GraphItem,
+) -> Vec<(&'a str, &'a Name)> {
+    let mut found = Vec::new();
+    let GraphItem::Input { block, input } = item else {
+        return found;
+    };
+    let source = project.graph(path).and_then(|(_, graph)| {
+        let input = graph.blocks.get(block)?.inputs.get(input)?;
+        match &input.source {
+            Source::Wire { from, .. } => Some((graph, &from.value)),
+            Source::Param(_) => None,
+        }
+    });
+    let (mut path, mut next) = (path, source);
+    while let Some((graph, from)) = next {
+        let WireReference::Output { block, output } = graph.direct(from) else {
+            break;
+        };
+        let outport = project.target(path, block).and_then(|target| {
+            let (_, graph) = project.graph(target)?;
+            Some((target, graph, graph.outports.get(output)?))
+        });
+        let Some((target, graph, outport)) = outport else {
+            break;
+        };
+        // A graph that contains itself is an error of the project, not an endless way.
+        if found.contains(&(target, &outport.name.value)) {
+            break;
+        }
+        found.push((target, &outport.name.value));
+        (path, next) = (target, Some((graph, &outport.from.value)));
+    }
+    found
 }
 
 /// Returns the findings of a graph and of those that it instantiates, at any depth.
@@ -290,7 +397,7 @@ fn findings_in(
         }
         let direct = own.get(path).into_iter().flatten();
         findings.extend(direct.map(|(_, finding)| Finding {
-            inside: Some(path.to_owned()),
+            elsewhere: Some(path.to_owned()),
             ..finding.clone()
         }));
         if let Some((_, graph)) = project.graph(path) {

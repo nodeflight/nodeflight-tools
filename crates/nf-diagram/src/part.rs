@@ -20,7 +20,7 @@ use std::iter;
 
 use egui_flowgraph::egui::{self, Painter, Visuals, vec2};
 use egui_flowgraph::geom::{
-    BlockOf, Diagram, PORT_MARK_LENGTH, PortRef, PortRefOf, Rect, Vec2, WireOf,
+    BlockOf, CanConnect, Diagram, PORT_MARK_LENGTH, PortRef, PortRefOf, Rect, Vec2, WireOf,
 };
 use egui_flowgraph::{Appearance, BlockPainter, View, paint_blocks};
 use nf_app::{Part, Snapshot};
@@ -145,8 +145,8 @@ impl Diagram for PartDrawing {
         _source: PortRefOf<'_, Self>,
         _target: PortRefOf<'_, Self>,
         _replaced: Option<&WireId>,
-    ) -> bool {
-        false
+    ) -> CanConnect {
+        CanConnect::No
     }
 }
 
