@@ -22,7 +22,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Weak};
 
-use eframe::egui::{ColorImage, Context};
+use eframe::egui::{Color32, ColorImage, Context, Rect};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::imageops::{self, FilterType as Scaling};
 use image::{ExtendedColorType, ImageEncoder, RgbImage};
@@ -67,8 +67,9 @@ impl DueShot {
     }
 
     /// Takes note of a frame. Once the next one shows the state of the call without a
-    /// movement, the renderer reads it. Returns `None` when nothing more is to do.
-    pub fn follow(self, ctx: &Context, now: f64) -> Option<Self> {
+    /// movement, the renderer reads it, and the places `private` are covered. Returns `None`
+    /// when nothing more is to do.
+    pub fn follow(self, ctx: &Context, now: f64, private: &[Rect]) -> Option<Self> {
         let (answer, since, frames) = match self {
             Self::New(answer) => (answer, now, 1),
             Self::Settling {
@@ -90,7 +91,11 @@ impl DueShot {
         }
         let answer = Arc::new(answer);
         let taken = Self::Taken(Arc::downgrade(&answer));
+        let scale = ctx.pixels_per_point();
+        let private: Vec<Rect> = private.iter().map(|place| *place * scale).collect();
         ctx.request_screenshot(move |image| {
+            let mut image = image;
+            cover(Arc::make_mut(&mut image), &private);
             // The call can have given up.
             let _ = answer.send(Shot::Taken(image));
         });
@@ -104,6 +109,21 @@ impl DueShot {
                 let _ = answer.send(Shot::Hidden);
             }
             Self::Taken(_) => {}
+        }
+    }
+}
+
+/// Paints over places of an image, given in its pixels.
+fn cover(image: &mut ColorImage, places: &[Rect]) {
+    let width = image.width();
+    for place in places {
+        let columns = [place.left().floor(), place.right().ceil()];
+        // A cast of a number below zero gives zero.
+        let [left, right] = columns.map(|x| (x as usize).min(width));
+        let rows = image.pixels_mut().chunks_exact_mut(width.max(1));
+        let rows = rows.take(place.bottom().ceil() as usize);
+        for row in rows.skip(place.top().floor() as usize) {
+            row[left..right.max(left)].fill(Color32::GRAY);
         }
     }
 }
@@ -174,13 +194,29 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_covers_places_also_beyond_its_sides() {
+        let (own, covered) = (Color32::WHITE, Color32::GRAY);
+        let mut image = ColorImage::filled([4, 3], own);
+        let place = |x, y| Rect::from_x_y_ranges(x, y);
+        cover(&mut image, &[place(1.5..=2.5, 1.0..=2.0)]);
+        let covered_row = [own, covered, covered, own];
+        let expected = [[own; 4], covered_row, [own; 4]].concat();
+        assert_eq!(image.pixels(), expected);
+        cover(
+            &mut image,
+            &[place(-5.0..=9.0, -5.0..=9.0), place(7.0..=9.0, 5.0..=6.0)],
+        );
+        assert_eq!(image.pixels(), [covered; 12]);
+    }
+
+    #[test]
     fn a_picture_waits_for_frames_and_for_the_end_of_a_fade() {
         let ready = |times: &[f64]| {
             let ctx = Context::default();
             let (due, _picture) = DueShot::new();
             let mut due = Some(due);
             let states = times.iter().map(|time| {
-                due = due.take().and_then(|due| due.follow(&ctx, *time));
+                due = due.take().and_then(|due| due.follow(&ctx, *time, &[]));
                 matches!(due, Some(DueShot::Taken(_)))
             });
             states.collect::<Vec<_>>()

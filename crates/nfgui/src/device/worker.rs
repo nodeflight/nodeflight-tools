@@ -1,0 +1,495 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Thread that owns the port of a device and does everything on it, one action after
+//! another.
+
+use std::convert::Infallible;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nf_device::connect::{ConnectError, Connector, PortInfo, close};
+use nf_device::failure::is_silent;
+use nf_device::state::State;
+use nfcp::client::UptimeSample;
+use nfcp::state::ChipId;
+use nfcp::{Client, Clock, Error, Session, Transport};
+
+use crate::host::Wake;
+
+/// Time between two readings of the state.
+pub const INTERVAL: Duration = Duration::from_secs(1);
+/// Time between two attempts to reach a device whose link is lost.
+const RETRY: Duration = Duration::from_secs(1);
+/// Longest wait on the port before the thread looks for its end.
+const SLICE: Duration = Duration::from_millis(50);
+/// Time for a device to confirm the end of its session.
+const FAREWELL: Duration = Duration::from_millis(300);
+/// Longest wait of the program for the end of the thread: the farewell with some time for
+/// the port. An operation of the system that takes longer ends with the program.
+const LAST_WAIT: Duration = Duration::from_millis(600);
+
+/// What the thread tells the window.
+#[derive(Debug)]
+pub enum Message {
+    /// The device answers for the first time.
+    Connected {
+        chip: Option<ChipId>,
+        reading: Reading,
+    },
+    /// The same device again, also after a lost link. `has_restarted` tells that it has
+    /// started anew since the last state.
+    State {
+        reading: Reading,
+        has_restarted: bool,
+    },
+    /// The device answers, and refuses to give its state.
+    Refused(String),
+    /// The device is out of reach. The thread tries again.
+    Lost(String),
+    /// The last message: the thread ends.
+    Ended(End),
+}
+
+/// State of a device with the time at which it was read.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    pub state: Box<State>,
+    pub at: Instant,
+}
+
+/// Reason why a connection ends by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    /// The port does not open, or no device answers there.
+    Failed(String),
+    /// The port leads to another chip than before.
+    OtherChip {
+        expected: Option<ChipId>,
+        found: Option<ChipId>,
+    },
+}
+
+/// Access to the devices of the host. Every [`Connector`] that threads can share gives it.
+pub trait DeviceAccess: Send + Sync {
+    /// Returns the ports of the host. Opens none of them.
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError>;
+
+    /// Serves the device at a port until the connection ends.
+    fn serve(&self, port: &Path, line: Line);
+}
+
+impl<C: Connector + Send + Sync> DeviceAccess for C {
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
+        Connector::ports(self)
+    }
+
+    fn serve(&self, port: &Path, line: Line) {
+        let Line { outbox, is_ended } = line;
+        let mut server = Server {
+            patience: Rc::new(Patience {
+                clock: self.clock(),
+                is_ended,
+            }),
+            outbox,
+            known: None,
+        };
+        if let Some(end) = server.run(self, port) {
+            server.outbox.send(Message::Ended(end));
+        }
+    }
+}
+
+/// Side of the thread in a connection.
+pub struct Line {
+    outbox: Outbox,
+    is_ended: Arc<AtomicBool>,
+}
+
+struct Outbox {
+    messages: Sender<Message>,
+    wake: Wake,
+}
+
+impl Outbox {
+    fn send(&self, message: Message) {
+        // The window can have ended the connection.
+        if self.messages.send(message).is_ok() {
+            (self.wake)();
+        }
+    }
+}
+
+/// Side of the window in a connection. The thread ends soon after this value.
+pub struct Worker {
+    messages: Receiver<Message>,
+    done: Leaving,
+    _hold: Hold,
+}
+
+/// Lets the connection go on for as long as it lives.
+struct Hold(Arc<AtomicBool>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Thread whose connection has ended, and which can still have the port.
+pub struct Leaving(Receiver<Infallible>);
+
+impl Leaving {
+    /// Waits a moment for the end of the thread, which ends its session on the device.
+    pub fn finish(self) {
+        let ended: Result<Infallible, RecvTimeoutError> = self.0.recv_timeout(LAST_WAIT);
+        let _ = ended;
+    }
+}
+
+impl Worker {
+    /// Starts a thread that opens the port. A port is exclusive, so the thread waits for the
+    /// one that can still have it.
+    pub fn start(
+        access: Arc<dyn DeviceAccess>,
+        port: PathBuf,
+        last: Option<Leaving>,
+        wake: Wake,
+    ) -> Self {
+        let (sender, messages) = channel();
+        let (done, end) = channel();
+        let is_ended = Arc::new(AtomicBool::new(false));
+        let line = Line {
+            outbox: Outbox {
+                messages: sender,
+                wake,
+            },
+            is_ended: is_ended.clone(),
+        };
+        thread::spawn(move || {
+            let _done: Sender<Infallible> = done;
+            if let Some(Leaving(last)) = last {
+                // Fails once the thread has ended.
+                let _ = last.recv();
+            }
+            access.serve(&port, line);
+        });
+        Self {
+            messages,
+            done: Leaving(end),
+            _hold: Hold(is_ended),
+        }
+    }
+
+    /// Returns the next message.
+    pub fn next(&self) -> Option<Message> {
+        self.messages.try_recv().ok()
+    }
+
+    /// Ends the connection. A request to the device that runs is given up.
+    pub fn end(self) -> Leaving {
+        self.done
+    }
+}
+
+/// Bounds the waits of the thread once the window has ended the connection.
+struct Patience<K> {
+    clock: K,
+    is_ended: Arc<AtomicBool>,
+}
+
+impl<K: Clock> Patience<K> {
+    fn is_ended(&self) -> bool {
+        self.is_ended.load(Ordering::Acquire)
+    }
+
+    /// Waits. Returns whether the connection goes on.
+    fn rest(&self, duration: Duration) -> bool {
+        let end = self.clock.now() + duration;
+        while !self.is_ended() {
+            let rest = end.saturating_sub(self.clock.now());
+            if rest.is_zero() {
+                return true;
+            }
+            self.clock.sleep(rest.min(SLICE));
+        }
+        false
+    }
+}
+
+/// Port whose waits end soon after the end of the connection.
+struct Interruptible<T, K> {
+    port: T,
+    patience: Rc<Patience<K>>,
+    /// Time at which the port has noticed the end of the connection.
+    noticed: Option<Duration>,
+}
+
+impl<T, K: Clock> Interruptible<T, K> {
+    /// Fails once after the end of the connection, which gives up the request that runs, and
+    /// again after the time for the farewell.
+    fn check(&mut self) -> io::Result<()> {
+        if !self.patience.is_ended() {
+            return Ok(());
+        }
+        let now = self.patience.clock.now();
+        match self.noticed {
+            None => {
+                self.noticed = Some(now);
+                let error = "Connection ended by user";
+                Err(io::Error::new(ErrorKind::ConnectionAborted, error))
+            }
+            Some(since) if now >= since + FAREWELL => Err(ErrorKind::TimedOut.into()),
+            Some(_) => Ok(()),
+        }
+    }
+}
+
+impl<T: Transport, K: Clock> Transport for Interruptible<T, K> {
+    fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        let end = self.patience.clock.now().saturating_add(timeout);
+        loop {
+            self.check()?;
+            let rest = end.saturating_sub(self.patience.clock.now());
+            let count = self.port.read(buffer, rest.min(SLICE))?;
+            if count > 0 || self.patience.clock.now() >= end {
+                return Ok(count);
+            }
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.check()?;
+        self.port.write(bytes)
+    }
+
+    fn reopen(&mut self) -> io::Result<()> {
+        self.check()?;
+        self.port.reopen()
+    }
+}
+
+/// Device of the connection.
+struct Known {
+    chip: Option<ChipId>,
+    uptime: UptimeSample,
+}
+
+/// End of the work in a session.
+enum Break {
+    Error(Error),
+    OtherChip(End),
+}
+
+impl From<Error> for Break {
+    fn from(error: Error) -> Self {
+        Self::Error(error)
+    }
+}
+
+/// What follows a session.
+enum Next {
+    /// The connection is over: the user has ended it, or for this reason.
+    End(Option<End>),
+    Reconnect,
+}
+
+/// The thread in its connection.
+struct Server<K> {
+    patience: Rc<Patience<K>>,
+    outbox: Outbox,
+    /// `None` until the first state.
+    known: Option<Known>,
+}
+
+impl<K: Clock> Server<K> {
+    /// Works until the connection ends. Returns the reason, unless the user has ended it.
+    fn run<C: Connector<Clock = K>>(&mut self, connector: &C, port: &Path) -> Option<End> {
+        if self.patience.is_ended() {
+            return None;
+        }
+        let port = match connector.open(port) {
+            Ok(port) => port,
+            Err(error) => return Some(End::Failed(error.to_string())),
+        };
+        let port = Interruptible {
+            port,
+            patience: self.patience.clone(),
+            noticed: None,
+        };
+        let mut client = Client::new(port, connector.clock());
+        let mut next = match client.open() {
+            Ok(session) => self.talk(session),
+            Err(error) => self.broken(&error),
+        };
+        // The same text comes again with each attempt.
+        let mut last: Option<String> = None;
+        loop {
+            if let Next::End(end) = next {
+                return end;
+            }
+            if !self.patience.rest(RETRY) {
+                return None;
+            }
+            next = match client.reconnect(Duration::ZERO) {
+                Ok(session) => {
+                    last = None;
+                    self.talk(session)
+                }
+                Err(_) if self.patience.is_ended() => Next::End(None),
+                Err(error) => {
+                    let text = error.to_string();
+                    if last.as_ref() != Some(&text) {
+                        self.outbox.send(Message::Lost(text.clone()));
+                        last = Some(text);
+                    }
+                    Next::Reconnect
+                }
+            };
+        }
+    }
+
+    /// Works in a session until it breaks, and ends it on a device that answers.
+    fn talk<T: Transport>(&mut self, mut session: Session<'_, T, K>) -> Next {
+        let Err(reason) = self.converse(&mut session);
+        if self.patience.is_ended() {
+            // The port has given up a request for the end of the connection, and gives the
+            // farewell a short time.
+            let _ = session.close();
+            return Next::End(None);
+        }
+        match reason {
+            Break::Error(error) => {
+                let next = self.broken(&error);
+                close(session, Some(&error));
+                next
+            }
+            Break::OtherChip(end) => {
+                close(session, None);
+                Next::End(Some(end))
+            }
+        }
+    }
+
+    /// Tells about an error that ends a session.
+    fn broken(&mut self, error: &Error) -> Next {
+        if self.patience.is_ended() {
+            return Next::End(None);
+        }
+        let text = error.to_string();
+        if self.known.is_none() {
+            return Next::End(Some(End::Failed(text)));
+        }
+        self.outbox.send(Message::Lost(text));
+        Next::Reconnect
+    }
+
+    /// Reads the state again and again.
+    fn converse<T: Transport>(
+        &mut self,
+        session: &mut Session<'_, T, K>,
+    ) -> Result<Infallible, Break> {
+        loop {
+            // The device behind the port can be another one after each start of a session.
+            let chip = match session.chip_id() {
+                Err(Error::SessionRestarted) => continue,
+                chip => chip?,
+            };
+            if let Some(known) = &self.known
+                && known.chip != chip
+            {
+                return Err(Break::OtherChip(End::OtherChip {
+                    expected: known.chip.clone(),
+                    found: chip,
+                }));
+            }
+            match self.watch(session, &chip) {
+                Err(Error::SessionRestarted) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    /// Reads the state of a chip until the session restarts or fails.
+    fn watch<T: Transport>(
+        &mut self,
+        session: &mut Session<'_, T, K>,
+        chip: &Option<ChipId>,
+    ) -> Result<Infallible, Error> {
+        let mut last_refusal = None;
+        loop {
+            match read(session) {
+                Ok((uptime, reading)) => {
+                    last_refusal = None;
+                    let chip = chip.clone();
+                    let known = self.known.replace(Known { chip, uptime });
+                    self.outbox.send(match known {
+                        None => Message::Connected {
+                            chip: self.known.as_ref().and_then(|known| known.chip.clone()),
+                            reading,
+                        },
+                        Some(known) => Message::State {
+                            has_restarted: known.uptime.is_before_restart(&uptime),
+                            reading,
+                        },
+                    });
+                }
+                Err(error) if self.known.is_none() || ends_session(&error) => return Err(error),
+                Err(error) => {
+                    let refusal = error.to_string();
+                    if last_refusal.as_ref() != Some(&refusal) {
+                        self.outbox.send(Message::Refused(refusal.clone()));
+                        last_refusal = Some(refusal);
+                    }
+                }
+            }
+            self.pause(session)?;
+        }
+    }
+
+    /// Keeps the session alive until the next reading is due.
+    fn pause<T: Transport>(&self, session: &mut Session<'_, T, K>) -> Result<(), Error> {
+        let end = self.patience.clock.now() + INTERVAL;
+        loop {
+            let rest = end.saturating_sub(self.patience.clock.now());
+            if rest.is_zero() {
+                return Ok(());
+            }
+            // The window does not show the log, whose lines would pile up in the client.
+            session.wait_log(rest.min(SLICE))?;
+        }
+    }
+}
+
+/// Returns whether nothing more can be asked in the session as it was.
+fn ends_session(error: &Error) -> bool {
+    is_silent(error) || matches!(error, Error::SessionRestarted)
+}
+
+fn read<T: Transport, K: Clock>(
+    session: &mut Session<'_, T, K>,
+) -> Result<(UptimeSample, Reading), Error> {
+    let uptime = session.sample_uptime()?;
+    let state = Box::new(State::read(session)?);
+    let at = Instant::now();
+    Ok((uptime, Reading { state, at }))
+}

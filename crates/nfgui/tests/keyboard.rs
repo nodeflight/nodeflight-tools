@@ -360,6 +360,25 @@ fn a_key_goes_through_the_parts() {
     assert_eq!(graph.map(|graph| (graph + 1) % parts.len()), Some(window));
 }
 
+/// The panel takes part in front of its place, and has its button by keyboard.
+#[test]
+fn the_panel_of_the_device_is_a_part() {
+    let place = Place::new();
+    let mut editor = place.open();
+    editor.click("Device");
+    let parts = round(&mut editor, NONE);
+    assert!(parts.contains(&"Device panel".to_owned()), "{parts:?}");
+    assert!(!parts.contains(&INSPECTOR.to_owned()), "{parts:?}");
+    step_to(&mut editor, "Device panel");
+    press(&mut editor, Key::Tab);
+    assert_eq!(focused(&editor), "Connect...");
+    press(&mut editor, Key::Enter);
+    assert!(editor.has("Connect device"));
+    press(&mut editor, Key::Escape);
+    assert!(!editor.has("Connect device"));
+    assert_eq!(focused(&editor), "Connect...");
+}
+
 /// The entry is applied as with the key Tab.
 #[test]
 fn a_key_leaves_a_text_field_and_a_menu() {

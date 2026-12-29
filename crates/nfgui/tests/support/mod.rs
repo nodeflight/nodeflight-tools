@@ -27,6 +27,7 @@ use std::fs;
 use std::future::poll_fn;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -36,8 +37,9 @@ use eframe::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use nf_device::connect::{ConnectError, PortInfo};
 use nf_watch::{Change, ManualWatcher, Watch};
-use nfgui::{App, DirectoryUse, FileChoice, Host, Start, Wake};
+use nfgui::{App, DeviceAccess, DirectoryUse, FileChoice, Host, Line, Start, Wake};
 use tempfile::TempDir;
 
 pub use common::projects::Files;
@@ -71,7 +73,21 @@ pub struct Place {
     pub state: TempDir,
 }
 
+/// Computer without a port.
+struct NoPorts;
+
+impl DeviceAccess for NoPorts {
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
+        Ok(Vec::new())
+    }
+
+    fn serve(&self, port: &Path, _line: Line) {
+        panic!("{} is no port", port.display());
+    }
+}
+
 struct TestHost {
+    devices: Arc<dyn DeviceAccess>,
     state: PathBuf,
     watcher: ManualWatcher,
     /// Answer of a dialog of the system.
@@ -100,6 +116,10 @@ impl Host for TestHost {
     fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice {
         self.directory_use.set(Some(purpose));
         self.choose_project(directory)
+    }
+
+    fn devices(&self) -> Arc<dyn DeviceAccess> {
+        self.devices.clone()
     }
 
     fn state_directory(&self) -> Option<PathBuf> {
@@ -170,11 +190,21 @@ impl Place {
 
     /// Opens the editor as the arguments of the program do.
     pub fn start_at(state: &Path, start: Option<Start>) -> Editor {
+        Self::start_with(state, start, Arc::new(NoPorts))
+    }
+
+    /// Opens the editor on a computer with other ports.
+    pub fn start_with(
+        state: &Path,
+        start: Option<Start>,
+        devices: Arc<dyn DeviceAccess>,
+    ) -> Editor {
         let watcher = ManualWatcher::default();
         let choice = Rc::new(RefCell::new(None));
         let is_choosing = Rc::new(Cell::new(false));
         let directory_use = Rc::new(Cell::new(None));
         let host = TestHost {
+            devices,
             state: state.to_owned(),
             watcher: watcher.clone(),
             choice: choice.clone(),

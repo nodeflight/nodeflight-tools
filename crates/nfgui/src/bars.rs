@@ -19,8 +19,8 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Align, AsIdSalt, Button, Context, Frame, Layout, Response, RichText, ScrollArea, Ui,
-    UiBuilder, WidgetInfo,
+    self, Align, AsIdSalt, Button, Context, Frame, Layout, Rect, Response, RichText, ScrollArea,
+    Ui, UiBuilder, WidgetInfo,
 };
 use egui_phosphor::regular as icon;
 use nf_core::diagnostic::Severity;
@@ -29,6 +29,7 @@ use nf_watch::Status;
 
 use crate::client::{self, ClientAccess};
 use crate::command::{Action, Request, Situation, ViewCommand};
+use crate::device;
 use crate::dock::PanelKind;
 use crate::document::{Access, Document};
 use crate::focus;
@@ -262,16 +263,22 @@ pub fn shortcuts(ctx: &Context, situation: &Situation, requests: &mut Vec<Reques
     }
 }
 
-/// Shows the state of the project, with details under the pointer.
+/// Shows the state of the project and of the device, with details under the pointer. The place
+/// of the latter goes to `private`.
 pub fn status(
     ui: &mut Ui,
     document: Option<&Document>,
     access: Option<Access>,
+    device: device::View<'_>,
     requests: &mut Vec<Request>,
+    private: &mut Vec<Rect>,
 ) {
     ui.horizontal_centered(|ui| {
         let Some(document) = document else {
             ui.weak("No open project");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self::device(ui, device, requests, private);
+            });
             return;
         };
         let path = document.path().display().to_string();
@@ -336,8 +343,22 @@ pub fn status(
                 let command = ViewCommand::OpenPanel(PanelKind::Problems);
                 requests.push(Request::View(command));
             }
+            self::device(ui, device, requests, private);
         });
     });
+}
+
+/// Shows the connection with the device.
+fn device(
+    ui: &mut Ui,
+    device: device::View<'_>,
+    requests: &mut Vec<Request>,
+    private: &mut Vec<Rect>,
+) {
+    let place = device::status(ui, device, requests);
+    if device.device.is_private() {
+        private.push(place);
+    }
 }
 
 /// Shows the access of AI clients while there is one, or that it has failed.

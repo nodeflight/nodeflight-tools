@@ -24,8 +24,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    CentralPanel, Context, Event, FontDefinitions, Frame, Panel, Popup, Ui, UserAttentionType,
-    ViewportCommand,
+    CentralPanel, Context, Event, FontDefinitions, Frame, Panel, Popup, Rect, Ui,
+    UserAttentionType, ViewportCommand,
 };
 use nf_app::command::Command;
 use nf_app::{
@@ -46,6 +46,7 @@ use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::consent::{Consent, ConsentAnswer};
+use crate::device::{self, Chooser, Device};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
@@ -58,7 +59,7 @@ use crate::guard::{self, Guards, Scope};
 use crate::host::{DirectoryUse, FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
 use crate::jump::{self, Parts};
-use crate::kept::{Kept, LeftTexts, ProjectKey};
+use crate::kept::{Kept, LastBoard, LeftTexts, ProjectKey};
 use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::picture::DueShot;
@@ -86,6 +87,10 @@ pub struct App {
     /// Reads of a later stage before a change of the stages, whose result of the
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
+    /// Belongs to the window, whatever project is open.
+    device: Device,
+    /// Places in the last frame that show the device. Pictures for AI clients leave them out.
+    private: Vec<Rect>,
     /// Changes by AI clients that the user can have missed.
     guards: Guards,
     document: Option<Document>,
@@ -188,6 +193,8 @@ enum Dialog {
     NewProject(NewProjectDialog),
     /// The user decides about the access of AI clients.
     Client(ClientDialog),
+    /// The user chooses the port of a device.
+    Connect(Chooser),
 }
 
 /// Edit that waits for the user to confirm which inputs lose their source.
@@ -316,9 +323,12 @@ impl App {
         // egui has the theme of an earlier run in its own state.
         ctx.set_theme(kept.theme());
         let (inbox, visits) = mpsc::channel();
+        let wake: Wake = Arc::new(move || frame.request_repaint());
         let mut app = Self {
+            device: Device::new(host.devices(), wake.clone()),
+            private: Vec::new(),
             host,
-            wake: Arc::new(move || frame.request_repaint()),
+            wake,
             recent: kept.recent(),
             catalog: CatalogPanel::new(kept.catalog_view()),
             dock: Dock::new(kept.panels()),
@@ -730,6 +740,7 @@ impl App {
                     build.finish();
                 }
                 self.end_document();
+                self.device.finish();
                 self.is_closing = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
@@ -920,6 +931,7 @@ impl App {
                 Some(document) if document.is_editable() => ProjectState::Editable,
                 Some(_) => ProjectState::ReadOnly,
             },
+            has_device: self.device.is_on(),
             // A save takes the text of a field along.
             has_unsaved: self.inspector.is_typing()
                 || document.is_some_and(|document| !document.unsaved().is_empty()),
@@ -987,6 +999,14 @@ impl App {
                     self.dialog = Some(Dialog::Client(dialog));
                 }
             }
+            Request::ChooseDevice => {
+                if self.dialog.is_none() {
+                    let document = self.document.as_ref();
+                    let last = document.and_then(|own| self.kept.last_board(own.key()));
+                    self.dialog = Some(Dialog::Connect(self.device.chooser(last)));
+                }
+            }
+            Request::Disconnect => self.device.disconnect(),
             Request::ChooseTheme(theme) => {
                 ctx.set_theme(theme);
                 if let Err(error) = self.kept.write_theme(theme) {
@@ -1466,8 +1486,37 @@ impl App {
             Some(Dialog::Lose(loss)) => self.ask_loss(ctx, loss, now),
             Some(Dialog::NewProject(dialog)) => self.ask_new_project(ctx, dialog, now),
             Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
+            Some(Dialog::Connect(chooser)) => self.ask_port(ctx, chooser),
             None if self.has_own_dialog() => self.ask_conflict(ctx, now),
             None => self.ask_consent(ctx, now),
+        }
+    }
+
+    /// Opens the port that the user confirms.
+    fn ask_port(&mut self, ctx: &Context, mut chooser: Chooser) {
+        let (choice, place) = chooser.ask(ctx);
+        self.private.push(place);
+        match choice {
+            None => self.dialog = Some(Dialog::Connect(chooser)),
+            Some(device::Choice::Cancel) => {}
+            Some(device::Choice::Connect(port)) => {
+                self.device.connect(port);
+                self.dock.open(PanelKind::Device);
+                // The panels have the frame of the state before.
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Takes the messages of the device. The open project remembers the board that answers.
+    fn poll_device(&mut self) {
+        if let Some(port) = self.device.poll()
+            && let Some(document) = &self.document
+            && let Err(error) = self
+                .kept
+                .write_last_board(document.key(), LastBoard::of(&port))
+        {
+            self.toasts.error(error);
         }
     }
 
@@ -1794,7 +1843,9 @@ impl App {
             return;
         };
         let due = std::mem::take(shots).into_iter();
-        *shots = due.filter_map(|shot| shot.follow(ctx, now)).collect();
+        *shots = due
+            .filter_map(|shot| shot.follow(ctx, now, &self.private))
+            .collect();
         if !shots.is_empty() {
             ctx.request_repaint();
         }
@@ -2115,6 +2166,7 @@ impl eframe::App for App {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.answer_visits(ctx);
+        self.poll_device();
         self.answer_clients(ctx);
         if is_hidden(ctx) {
             self.refuse_shots();
@@ -2136,9 +2188,16 @@ impl eframe::App for App {
         self.follow();
         self.begin_consent(&ctx, now, is_back);
 
+        let verdict = self.device.verdict(self.document.as_ref());
+
         // Everything that the user can click names the state from here on, and the
         // requests are carried out after the last widget.
         let situation = self.situation();
+        let device = device::View {
+            device: &self.device,
+            verdict: verdict.as_ref(),
+        };
+        self.private.clear();
         let mut requests = Vec::new();
         let mut answer = None;
         self.focus.begin();
@@ -2155,7 +2214,15 @@ impl eframe::App for App {
         let access = shown.zip(self.document.as_mut());
         let access = access.and_then(|(path, document)| Some(document.graph(&path)?.access));
         Panel::bottom("status").exact_size(26.0).show(ui, |ui| {
-            bars::status(ui, self.document.as_ref(), access, &mut requests);
+            let document = self.document.as_ref();
+            bars::status(
+                ui,
+                document,
+                access,
+                device,
+                &mut requests,
+                &mut self.private,
+            );
         });
         self.focus.end_part(&ctx, Part::Bar);
         let mut panels = Panels {
@@ -2167,6 +2234,8 @@ impl eframe::App for App {
             stages: &mut self.stages,
             pins: &mut self.pins,
             variables: &mut self.variables,
+            device,
+            private: &mut self.private,
             focus: &mut self.focus,
             requests: &mut requests,
             answer: &mut answer,

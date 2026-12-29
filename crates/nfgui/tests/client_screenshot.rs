@@ -21,19 +21,24 @@ mod support;
 
 #[path = "support/ai.rs"]
 mod ai;
+#[path = "support/device.rs"]
+mod device;
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use eframe::egui::{Key, Modifiers, ViewportId, vec2};
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, Modifiers, Rect, ViewportId, vec2};
+use egui_kittest::kittest::Queryable;
 use image::RgbImage;
 use serde_json::{Value, json};
 use support::{Editor, PROJECT, Place, TOP};
 
 use ai::client::Client;
 use ai::items;
+use device::{Bench, usb};
 
 const HIDDEN: &str = "[view error]: Cannot take screenshot, window hidden";
 const MOVE: &str =
@@ -163,6 +168,71 @@ fn a_picture_shows_the_part_with_the_focus() {
         assert!(picture == shown(&mut editor));
         holders.push(holder);
     }
+}
+
+/// Returns the colour that a place has all over; `None` for one with several colours.
+fn color_of(picture: &RgbImage, place: Rect) -> Option<[u8; 3]> {
+    let place = place.shrink(2.0);
+    let columns = place.left() as u32..place.right() as u32;
+    let mut colors = columns.flat_map(|x| {
+        let rows = place.top() as u32..place.bottom() as u32;
+        rows.map(move |y| picture.get_pixel(x, y).0)
+    });
+    let first = colors.next().expect("place has pixels");
+    colors.all(|color| color == first).then_some(first)
+}
+
+/// Clients learn nothing of the device. The panel, the text in the status bar and the dialog
+/// with the ports are covered, and the rest of the window is not.
+#[test]
+fn a_picture_has_nothing_of_the_device() {
+    const COVER: Option<[u8; 3]> = Some([160; 3]);
+    let place = ai::place();
+    let bench = Bench::running("gui_picture", &place);
+    let mut editor = bench.open(&place);
+    let client = ai::admit(&mut editor, "Read");
+    editor.wait(10.0);
+    let button = |editor: &Editor, name: &str| {
+        let node = editor.harness.get_by_role_and_label(Role::Button, name);
+        node.rect()
+    };
+
+    // Without a device, there is nothing to cover.
+    editor.click("Device");
+    let bar = button(&editor, "Not connected");
+    let picture = shoot(&mut editor, &client);
+    assert!(picture == shown(&mut editor));
+    assert_eq!(color_of(&picture, bar), None);
+
+    bench.set_ports(vec![usb("sim", "Probe", "77")]);
+    device::ask(&mut editor);
+    let radio = editor.harness.get_by_role(Role::RadioButton).rect();
+    let picture = shoot(&mut editor, &client);
+    assert_eq!(color_of(&picture, radio), COVER);
+    assert_eq!(color_of(&shown(&mut editor), radio), None);
+    editor.press("Cancel");
+
+    bench.connect(&mut editor);
+    let bar = button(&editor, "nodeflight-stm32f746xg: runs the project");
+    let chip = editor.harness.get_by_label("a1b2").rect();
+    let end = button(&editor, "Disconnect");
+    let graph = editor.harness.get_by_label("gen").rect();
+    let picture = shoot(&mut editor, &client);
+    for private in [bar, chip, end] {
+        assert_eq!(color_of(&picture, private), COVER, "{private}");
+        assert_eq!(color_of(&shown(&mut editor), private), None);
+    }
+    assert_eq!(color_of(&picture, graph), None);
+
+    // Behind another tab, only the status bar has something of it.
+    editor.click("Inspector");
+    let picture = shoot(&mut editor, &client);
+    assert_eq!(color_of(&picture, bar), COVER);
+    assert_eq!(
+        color_of(&picture, editor.harness.get_by_label("gen").rect()),
+        None
+    );
+    assert_ne!(color_of(&picture, chip), COVER);
 }
 
 #[test]

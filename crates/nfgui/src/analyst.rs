@@ -16,12 +16,52 @@
 
 //! Compiler beside the window.
 
+use std::cell::OnceCell;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use nf_app::{Analysis, Snapshot};
+use nf_core::compile::Compiled;
+use nf_device::build::Build;
 
 use crate::host::Wake;
+
+/// Result of the compiler for a state of the project.
+pub struct Analysed {
+    pub findings: Analysis,
+    /// `None` for a project with errors.
+    output: Option<Output>,
+}
+
+/// Output of the compiler.
+struct Output {
+    compiled: Compiled,
+    /// Follows from the output. Only a connected device needs it, and then in each frame.
+    build: OnceCell<Result<Build, Vec<String>>>,
+}
+
+impl Analysed {
+    /// Runs the compiler once.
+    fn new(snapshot: &Snapshot) -> Self {
+        let (findings, compiled) = snapshot.compile();
+        let output = compiled.map(|compiled| Output {
+            compiled,
+            build: OnceCell::new(),
+        });
+        Self { findings, output }
+    }
+
+    /// Returns the output as a build, or the reasons why its files do not belong together.
+    /// `None` for a project with errors. `project` is the path of the project in messages.
+    pub fn build(&self, project: &Path) -> Option<Result<&Build, &[String]>> {
+        let Output { compiled, build } = self.output.as_ref()?;
+        let build = build.get_or_init(|| {
+            Build::of_project(project, compiled).map_err(|failure| failure.messages())
+        });
+        Some(build.as_ref().map_err(Vec::as_slice))
+    }
+}
 
 /// Thread that runs the compiler on snapshots of a project.
 ///
@@ -29,7 +69,7 @@ use crate::host::Wake;
 /// a fast series of edits leaves no backlog. The thread ends with this value.
 pub struct Analyst {
     snapshots: Sender<Snapshot>,
-    results: Receiver<Analysis>,
+    results: Receiver<Analysed>,
 }
 
 impl Analyst {
@@ -40,7 +80,7 @@ impl Analyst {
         thread::spawn(move || {
             while let Ok(first) = waiting.recv() {
                 let last = waiting.try_iter().last().unwrap_or(first);
-                if finished.send(last.analyse()).is_err() {
+                if finished.send(Analysed::new(&last)).is_err() {
                     return;
                 }
                 wake();
@@ -57,7 +97,7 @@ impl Analyst {
     }
 
     /// Returns the last result since the last call.
-    pub fn poll(&self) -> Option<Analysis> {
+    pub fn poll(&self) -> Option<Analysed> {
         self.results.try_iter().last()
     }
 }

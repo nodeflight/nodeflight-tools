@@ -50,6 +50,8 @@ pub enum PanelKind {
     Pins,
     /// Fields of the selection.
     Inspector,
+    /// Connected device.
+    Device,
     /// Diagnostics.
     Problems,
     /// Values of all params.
@@ -60,12 +62,13 @@ pub enum PanelKind {
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Project,
         Self::Catalog,
         Self::Stages,
         Self::Pins,
         Self::Inspector,
+        Self::Device,
         Self::Problems,
         Self::Variables,
         Self::Changes,
@@ -79,6 +82,7 @@ impl PanelKind {
             Self::Stages => "Stages",
             Self::Pins => "Pins",
             Self::Inspector => "Inspector",
+            Self::Device => "Device",
             Self::Problems => "Problems",
             Self::Variables => "Variables",
             Self::Changes => "Changes",
@@ -100,6 +104,9 @@ const BELOW: [PanelKind; 3] = [
     PanelKind::Variables,
     PanelKind::Changes,
 ];
+
+/// Panels of the group at the right of both.
+const RIGHT: [PanelKind; 2] = [PanelKind::Inspector, PanelKind::Device];
 
 /// Content of the window beside its bars.
 pub trait Content {
@@ -226,8 +233,8 @@ impl Dock {
 
     /// Adds a panel at its place in the default arrangement: the files, the catalog,
     /// the stages and the pins as tabs at the left of the window, the diagnostics, the
-    /// variables and the unsaved changes as tabs below the graphs, the inspector at the
-    /// right of both. Its tab comes to the front.
+    /// variables and the unsaved changes as tabs below the graphs, the inspector and the
+    /// device as tabs at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
@@ -235,7 +242,7 @@ impl Dock {
             return;
         }
         // Behind the last open panel before it in the group, else before the next one.
-        let groups: [&[PanelKind]; 2] = [&LEFT, &BELOW];
+        let groups: [&[PanelKind]; 3] = [&LEFT, &BELOW, &RIGHT];
         let neighbours = groups.into_iter().flat_map(|group| {
             let place = group.iter().position(|own| *own == kind);
             place.into_iter().flat_map(move |place| {
@@ -285,7 +292,7 @@ impl Dock {
                     self.split(graphs, group, LinearDir::Vertical, 0.8);
                 }
             }
-            PanelKind::Inspector => {
+            PanelKind::Inspector | PanelKind::Device => {
                 let Some(graphs) = graphs_group(tiles) else {
                     return;
                 };
@@ -535,17 +542,17 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes) Inspector)";
+    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes) Inspector Device)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
         for order in [
-            [0, 1, 2, 3, 4, 5, 6, 7],
-            [7, 6, 5, 4, 3, 2, 1, 0],
-            [1, 2, 0, 3, 4, 7, 6, 5],
-            [3, 0, 6, 4, 1, 5, 7, 2],
-            [4, 7, 2, 5, 0, 3, 6, 1],
+            [0, 1, 2, 3, 4, 5, 6, 7, 8],
+            [8, 7, 6, 5, 4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 4, 8, 7, 6, 5],
+            [3, 0, 6, 4, 1, 5, 7, 2, 8],
+            [4, 7, 2, 8, 5, 0, 3, 6, 1],
         ] {
             let mut dock = Dock::default();
             for index in order {
@@ -578,6 +585,7 @@ mod tests {
         assert_eq!(dock.take_change(), None);
         dock.close(PanelKind::Stages);
         dock.close(PanelKind::Inspector);
+        dock.close(PanelKind::Device);
         dock.open(PanelKind::Pins);
         dock.open(PanelKind::Problems);
         let change = dock.take_change().expect("panels have changed");
@@ -607,6 +615,7 @@ mod tests {
             "stages",
             "pins",
             "inspector",
+            "device",
             "problems",
             "variables",
             "changes",

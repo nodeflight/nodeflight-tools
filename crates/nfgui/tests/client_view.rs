@@ -210,6 +210,27 @@ fn a_panel_opens_and_closes() {
     assert_eq!(set("variables", true), (true, true));
 }
 
+/// The panel is there, and clients neither learn of it nor open or close it.
+#[test]
+fn the_panel_of_the_device_is_unknown_to_a_client() {
+    let (_place, mut editor, client) = open("Read");
+    assert!(editor.has("Device"));
+    let mut set = |open: bool| {
+        let arguments = json!({"panel": "device", "open": open});
+        let answer = ai::during(&mut editor, || client.call("set_panel", &arguments));
+        ai::error(answer)
+    };
+    for is_open in [true, false] {
+        let error = set(is_open);
+        assert!(error.starts_with("[argument error]: "), "{error}");
+    }
+    assert!(editor.has("Device"));
+    let before = view(&client);
+    assert!(!before.to_string().contains("device"), "{before}");
+    editor.click("Device");
+    assert_eq!(view(&client), before);
+}
+
 /// The client shows and hides nothing under the hands of the user, whose action goes on.
 #[test]
 fn the_view_stays_while_the_user_is_in_an_action() {

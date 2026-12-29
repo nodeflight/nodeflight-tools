@@ -43,19 +43,20 @@ impl From<Panel> for PanelKind {
     }
 }
 
-impl From<PanelKind> for Panel {
-    fn from(kind: PanelKind) -> Self {
-        match kind {
-            PanelKind::Project => Self::Project,
-            PanelKind::Catalog => Self::Catalog,
-            PanelKind::Stages => Self::Stages,
-            PanelKind::Pins => Self::Pins,
-            PanelKind::Inspector => Self::Inspector,
-            PanelKind::Problems => Self::Problems,
-            PanelKind::Variables => Self::Variables,
-            PanelKind::Changes => Self::Changes,
-        }
-    }
+/// Returns the panel as clients know it; `None` for the one of the device, of which they learn
+/// nothing.
+fn known(kind: PanelKind) -> Option<Panel> {
+    Some(match kind {
+        PanelKind::Project => Panel::Project,
+        PanelKind::Catalog => Panel::Catalog,
+        PanelKind::Stages => Panel::Stages,
+        PanelKind::Pins => Panel::Pins,
+        PanelKind::Inspector => Panel::Inspector,
+        PanelKind::Problems => Panel::Problems,
+        PanelKind::Variables => Panel::Variables,
+        PanelKind::Device => return None,
+        PanelKind::Changes => Panel::Changes,
+    })
 }
 
 /// Returns what the window shows of the present project.
@@ -68,7 +69,7 @@ pub fn of(document: &mut Document, tabs: &mut Tabs, dock: &Dock) -> Sight {
         selection: selection(document, tabs),
     });
     let kinds = PanelKind::ALL.into_iter();
-    let panels = kinds.filter(|kind| dock.is_open(*kind)).map(Panel::from);
+    let panels = kinds.filter(|kind| dock.is_open(*kind)).filter_map(known);
     Sight {
         open,
         active,

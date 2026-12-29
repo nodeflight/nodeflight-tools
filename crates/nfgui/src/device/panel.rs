@@ -1,0 +1,262 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Panel with the state of the device, and its line in the status bar.
+
+use std::time::Duration;
+
+use eframe::egui::{Button, Grid, Label, Rect, RichText, ScrollArea, Ui, WidgetInfo};
+use egui_phosphor::regular as icon;
+use nf_device::connect::{PortInfo, PortKind};
+use nf_device::show;
+use nfcp::state::ChipId;
+
+use super::compare::{Basis, Relation, Verdict};
+use super::worker::End;
+use super::{Board, Cause, Device, Link};
+use crate::bars::counted;
+use crate::command::{Request, ViewCommand};
+use crate::dock::PanelKind;
+use crate::focus::revealing;
+
+/// Width of the names of the values.
+const NAMES: f32 = 64.0;
+/// Least width of the text in the status bar. In less, the icon stands alone.
+const LEAST: f32 = 70.0;
+
+/// Device as the window shows it in a frame.
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub device: &'a Device,
+    /// Comparison with the open project; `None` without a present state.
+    pub verdict: Option<&'a Verdict>,
+}
+
+/// Shows the connection.
+pub fn show(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) {
+    let View { device, verdict } = view;
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        revealing(ui, |ui| match &device.link {
+            Link::Disconnected(cause) => {
+                ui.label("Not connected");
+                if let Cause::Ended { port, end } = cause {
+                    error(ui, ended(port, end));
+                }
+                ui.add_space(4.0);
+                let button = ui.button("Connect...");
+                let button = button.on_hover_text("Choose the port of a device");
+                if button.clicked() {
+                    requests.push(Request::ChooseDevice);
+                }
+            }
+            Link::Opening { port, .. } => {
+                ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
+                disconnect(ui, requests);
+            }
+            Link::Connected {
+                port,
+                board,
+                refusal,
+                ..
+            } => {
+                if let Some(verdict) = verdict {
+                    compared(ui, verdict);
+                }
+                if let Some(reason) = refusal {
+                    error(ui, format!("Device gives no state: {reason}"));
+                }
+                disconnect(ui, requests);
+                ui.separator();
+                state(ui, port, board);
+                schedules(ui, board);
+            }
+            Link::Lost {
+                port, board, error, ..
+            } => {
+                let path = port.path.display();
+                self::error(ui, format!("Link to device lost, next attempts at {path}"));
+                ui.add(Label::new(RichText::new(error).weak()).wrap());
+                disconnect(ui, requests);
+                ui.separator();
+                ui.weak("Last state");
+                state(ui, port, board);
+                schedules(ui, board);
+            }
+        });
+    });
+}
+
+fn error(ui: &mut Ui, text: String) {
+    let text = RichText::new(text).color(ui.visuals().error_fg_color);
+    ui.add(Label::new(text).wrap());
+}
+
+fn disconnect(ui: &mut Ui, requests: &mut Vec<Request>) {
+    ui.add_space(4.0);
+    if ui.button("Disconnect").clicked() {
+        requests.push(Request::Disconnect);
+    }
+}
+
+/// Returns why a connection has ended.
+fn ended(port: &PortInfo, end: &End) -> String {
+    match end {
+        End::Failed(error) => error.clone(),
+        End::OtherChip { expected, found } => {
+            let [expected, found] = [expected, found].map(chip);
+            let path = port.path.display();
+            format!(
+                "[device error]: Connection ended, other device at {path}: expected chip ID \
+                 {expected}, found {found}"
+            )
+        }
+    }
+}
+
+fn chip(chip: &Option<ChipId>) -> String {
+    chip.as_ref().map_or("none".to_owned(), ChipId::to_string)
+}
+
+/// Tells how the device compares with the project.
+fn compared(ui: &mut Ui, verdict: &Verdict) {
+    let relation = &verdict.relation;
+    let color = match relation {
+        Relation::Same(_) => ui.visuals().strong_text_color(),
+        Relation::Stopped | Relation::NoOutput(_) => ui.visuals().error_fg_color,
+        Relation::OtherValues(_)
+        | Relation::UnknownValues(_)
+        | Relation::OtherConfiguration(_)
+        | Relation::ProjectErrors => ui.visuals().warn_fg_color,
+        Relation::NoProject | Relation::Loading | Relation::Checking => ui.visuals().text_color(),
+    };
+    ui.add(Label::new(RichText::new(relation.text()).color(color)).wrap());
+    if relation.basis() == Some(Basis::Unsaved) {
+        let text = "Compared with the unsaved changes of the project";
+        ui.add(Label::new(RichText::new(text).weak()).wrap());
+    }
+    if let Some(firmware) = &verdict.firmware {
+        let text = format!(
+            "Other firmware than the catalog of the project: device {}, catalog {}",
+            firmware.device, firmware.catalog
+        );
+        let text = RichText::new(text).color(ui.visuals().warn_fg_color);
+        ui.add(Label::new(text).wrap());
+    }
+}
+
+/// Shows the values of the state with the words of `nfdevice info`.
+fn state(ui: &mut Ui, port: &PortInfo, board: &Board) {
+    let state = board.state();
+    if let Some(age) = board.age() {
+        // A silent device wakes the window no more.
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let text = format!("State is {} s old", age.as_secs());
+        ui.colored_label(ui.visuals().warn_fg_color, text);
+    } else {
+        ui.ctx().request_repaint_after(super::FRESH);
+    }
+    let port = match &port.kind {
+        PortKind::Usb(device) => format!("{}\n{device}", port.path.display()),
+        PortKind::Other => port.path.display().to_string(),
+    };
+    let load = show::load(&state.load);
+    let mut rows = vec![
+        ("Target", state.target.clone()),
+        ("Chip ID", chip(&board.chip)),
+        ("Port", port),
+        ("Build", state.identity.build_id.to_string()),
+        ("Load", load),
+        ("Uptime", show::seconds(state.health.uptime)),
+        ("Reset", state.health.reset_cause.to_string()),
+        ("Heap", show::heap(&state.health)),
+    ];
+    if board.restarts > 0 {
+        let restarts = counted(board.restarts, "restart");
+        rows.push(("Restarts", format!("{restarts} since the connection")));
+    }
+    for (name, value) in rows {
+        ui.horizontal_top(|ui| {
+            let start = ui.cursor().left();
+            ui.weak(name);
+            ui.add_space((start + NAMES - ui.cursor().left()).max(0.0));
+            ui.add(Label::new(value).wrap());
+        });
+    }
+}
+
+fn schedules(ui: &mut Ui, board: &Board) {
+    let schedules = &board.state().schedules;
+    if schedules.is_empty() {
+        return;
+    }
+    ui.separator();
+    // The table can be wider than the panel.
+    ScrollArea::horizontal().show(ui, |ui| {
+        let grid = Grid::new("schedules").striped(true);
+        grid.show(ui, |ui| {
+            for title in show::SCHEDULE_TITLES {
+                ui.weak(title);
+            }
+            ui.end_row();
+            for schedule in schedules {
+                for value in show::schedule(schedule) {
+                    ui.label(value);
+                }
+                ui.end_row();
+            }
+        });
+    });
+}
+
+/// Shows the connection in the rest of the status bar. Returns its place.
+pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect {
+    let View { device, verdict } = view;
+    let visuals = ui.visuals();
+    let (error, warning) = (visuals.error_fg_color, visuals.warn_fg_color);
+    let (text, color) = match &device.link {
+        Link::Disconnected(Cause::User) => ("Not connected".to_owned(), None),
+        Link::Disconnected(Cause::Ended { .. }) => ("Connection ended".to_owned(), Some(error)),
+        Link::Opening { .. } => ("Connecting".to_owned(), None),
+        Link::Connected { board, .. } => {
+            let relation = verdict.map(|verdict| &verdict.relation);
+            let color = match relation {
+                Some(Relation::Stopped) => Some(error),
+                Some(Relation::OtherValues(_) | Relation::OtherConfiguration(_)) => Some(warning),
+                _ => None,
+            };
+            let short = relation.map_or("connected", Relation::short);
+            (format!("{}: {short}", board.state().target), color)
+        }
+        Link::Lost { board, .. } => (format!("{}: link lost", board.state().target), Some(error)),
+    };
+    let rich = if ui.available_width() < LEAST {
+        RichText::new(icon::PLUGS)
+    } else {
+        RichText::new(format!("{} {text}", icon::PLUGS))
+    };
+    let rich = color
+        .into_iter()
+        .fold(rich, |rich, color| rich.color(color));
+    let button = Button::new(rich).truncate().frame_when_inactive(false);
+    let button = ui.add(button);
+    button.widget_info(|| WidgetInfo::labeled(eframe::egui::Role::Button, true, &text));
+    let place = button.rect;
+    if button.on_hover_text(text).clicked() {
+        let command = ViewCommand::OpenPanel(PanelKind::Device);
+        requests.push(Request::View(command));
+    }
+    place
+}

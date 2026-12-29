@@ -78,10 +78,11 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Pins | [Pins](#pins) and DMA streams in use, and unused peripherals. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
+| Panel Device | Connected [device](#device), its state, and how it compares with the project. The panel is a tab behind the panel Inspector at first |
 | Panel Problems | [Diagnostics](#problems) of the project, as in `nfutil check`, and the number of each kind. A click on one shows the item that it is about |
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
-| Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, and the numbers of errors and warnings |
+| Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, the [device](#device), and the numbers of errors and warnings |
 
 A drag of its tab moves a panel. A drop as a tab of the graph area, or of a whole row or
 column of panels has no effect. An entry of the submenu `Panels` opens a panel, or closes an
@@ -186,6 +187,7 @@ change of a setting counts.
 | Save | `Ctrl+S` |
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
 | List the [unsaved changes](#unsaved-changes) | `Show changes` in the menu of the window, or the panel Changes |
+| Connect a [device](#device) | `Connect device` in the menu of the window, or `Connect...` in the panel Device |
 | Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Graph above | `Alt+Up` |
@@ -895,6 +897,79 @@ until it is dismissed or another build ends.
 
 A build does not send anything to a device.
 
+## Device
+
+The editor connects to a device over a serial port, shows its state and compares it with the
+open project. It only reads: nothing is written to the device. A window has one device at a
+time, with or without a project, and keeps it when another project opens.
+
+### Connect
+
+`Connect device` in the menu of the window, or `Connect...` in the panel Device, opens a
+dialog with the serial ports of the computer by path, manufacturer, product and serial number.
+Those of USB devices come first. `List again` reads the list anew.
+
+The editor opens no port before the press of `Connect` in the dialog. The device that was
+connected last while the project was open is selected and marked with `last used with this
+project`. The editor knows it by its USB serial number, also at another path, and a port
+without one by the path. The device belongs to the project that is open when it answers for the
+first time. Without a project, nothing is remembered.
+
+A port has one user. While the editor is connected, `nfdevice` cannot use the port, and a port
+that another program has open gives an error in the panel.
+
+`Disconnect` ends the connection at once, also while the device is silent. So does the end of
+the program, which waits less than a second for the device to end its session.
+
+### State of the device
+
+The editor reads the state once per second. The panel has the values of
+[`nfdevice info`](nfdevice.md#info) with the same units:
+
+| Line | Content |
+| - | - |
+| `Target` | Target of the firmware |
+| `Chip ID` | Unique ID of the chip, `none` for a target without one |
+| `Port` | Path, and the names of the USB device |
+| `Build` | Build ID of the firmware |
+| `Load` | `complete`, `loading`, or `stopped at` with the place and the reason |
+| `Uptime`, `Reset`, `Heap` | Time since the start, cause of the last reset, use of the heap |
+| `Restarts` | Number of restarts since the connection, when there was one |
+| Table | Schedules with the number of runs, the last and the longest period and execution time in microseconds |
+
+`State is <n> s old` appears when the last state is older than 3 s.
+
+| Event | Effect |
+| - | - |
+| The device is silent, or the port is gone | The panel shows `Link to device lost` with the reason and the last state. The editor tries the same port each second until `Disconnect` |
+| The device comes back | The connection goes on. A restart counts in `Restarts` |
+| Another chip answers at the port | `[device error]: Connection ended, other device at <port>: expected chip ID <id>, found <id>`. The editor asks the other device for nothing but the ID |
+| The port does not open, or nothing answers at the first attempt | The connection ends, and the panel has the reason |
+
+### Comparison with the project
+
+The panel and the status bar tell how the device compares with the project as the window shows
+it. With unsaved changes, the panel adds `Compared with the unsaved changes of the project`.
+The comparison is the one of the digests in [`nfdevice info`](nfdevice.md#info):
+
+| Panel | Status bar, after the target | Condition |
+| - | - | - |
+| `Device runs this project` | `runs the project` | Both digests are equal |
+| `Device runs this configuration with other values` | `other values` | The netlists are equal, and params have been set on the running device |
+| `Device runs this configuration, its values are not known` | `values not known` | The firmware reports no digest of its values |
+| `Device runs another configuration: blocks, wires or start values differ` | `other configuration` | The digest of the netlists differs |
+| `Project has errors, so it cannot be compared` | `project has errors` | |
+| `Checking the project, comparison follows` | `comparing` | The compiler runs |
+| `Load still runs, comparison follows` | `loading` | |
+| `Load stopped, device runs no complete configuration` | `load stopped` | |
+| `No open project to compare with` | `connected` | |
+
+The digest of the netlists covers the values that params have at the start. A value that is
+edited in the project therefore makes another configuration, not other values.
+
+The line `Other firmware than the catalog of the project` appears beside each of them when the
+build IDs differ.
+
 ## AI client
 
 An AI client on the same computer can work on the open project beside the user. It sees the
@@ -1015,6 +1090,7 @@ panel, with the [tools for the window](nfmcp.md#tools-for-the-window). This is n
 the project and no step of the undo history.
 
 - The window does not come to the front, and the keyboard stays where it is.
+- A client learns nothing of a connected [device](#device), and does not know the panel Device.
 - Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
   keys act on this selection, as on one of the user. See
   [Actions just after a change](#actions-just-after-a-change).
@@ -1049,6 +1125,8 @@ client, like everything that the client reads.
   do not limit it.
 - Other windows, the desktop and dialogs of the system, such as the one to choose a file, are
   not in it.
+- The [device](#device) is not in it: the panel Device, its text in the status bar and the dialog
+  with the ports are covered in grey.
 - The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
   and nothing else changes.
 - The token of the client is never in it: the dialog `AI client` puts the token on the clipboard
@@ -1102,8 +1180,8 @@ file, which a save and a discard remove. After a crash, the editor offers the
 texts when the project opens again, and names the files that others have changed
 since. `Restore` is one step of the undo history and writes no project file.
 
-The recovery files, the recent projects, the directory of the last build of each project,
-the [settings](#settings), the token for an [AI client](#ai-client) and the size and position
+The recovery files, the recent projects, the directory of the last build and the last
+[device](#device) of each project, the [settings](#settings), the token for an [AI client](#ai-client) and the size and position
 of the window are in the state directory of the user:
 
 | System | Directory |

@@ -16,7 +16,7 @@
 
 //! Contents of the panels and of the graph area.
 
-use eframe::egui::{Button, Frame, Id, Margin, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, Frame, Id, Margin, Rect, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_diagram::{CanvasEvent, ItemId, Picture};
@@ -25,6 +25,7 @@ use crate::bars::keyed;
 use crate::catalog::CatalogPanel;
 use crate::changes;
 use crate::command::{Action, Request, ViewCommand};
+use crate::device;
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Place, Question, ShownGraph};
 use crate::focus::{Focus, Part, revealing};
@@ -50,6 +51,9 @@ pub struct Panels<'a> {
     pub stages: &'a mut StagePanel,
     pub pins: &'a mut PinPanel,
     pub variables: &'a mut VariablePanel,
+    pub device: device::View<'a>,
+    /// Gets the places that AI clients do not see.
+    pub private: &'a mut Vec<Rect>,
     pub focus: &'a mut Focus,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
@@ -133,6 +137,12 @@ impl Panels<'_> {
     }
 
     fn content(&mut self, ui: &mut Ui, kind: PanelKind) {
+        if kind == PanelKind::Device {
+            if self.device.device.is_private() {
+                self.private.push(ui.max_rect().expand(FRAME));
+            }
+            return device::show(ui, self.device, self.requests);
+        }
         let Some(document) = self.document.as_deref_mut() else {
             ui.weak("No open project");
             return;

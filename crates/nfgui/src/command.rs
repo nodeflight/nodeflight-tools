@@ -178,6 +178,10 @@ pub enum Request {
     AskAgain,
     /// Shows the dialog for the access of AI clients.
     ShowClient,
+    /// Shows the dialog for the port of a device.
+    ChooseDevice,
+    /// Ends the connection with the device.
+    Disconnect,
     /// Shows the window in this theme, also in later runs.
     ChooseTheme(ThemePreference),
     /// Puts every panel at its default place.
@@ -192,6 +196,7 @@ pub enum Action {
     Save,
     Build,
     ShowChanges,
+    Connect,
     Client,
     Undo,
     Redo,
@@ -237,6 +242,8 @@ pub struct ActiveGraph {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Situation {
     pub project: ProjectState,
+    /// The window has a device, or tries to reach one.
+    pub has_device: bool,
     pub has_unsaved: bool,
     /// Reason why the project cannot be built.
     pub build_barrier: Option<&'static str>,
@@ -251,12 +258,13 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
         Self::Build,
         Self::ShowChanges,
+        Self::Connect,
         Self::Client,
         Self::Undo,
         Self::Redo,
@@ -285,6 +293,7 @@ impl Action {
         Self::Panel(PanelKind::Stages),
         Self::Panel(PanelKind::Pins),
         Self::Panel(PanelKind::Inspector),
+        Self::Panel(PanelKind::Device),
         Self::Panel(PanelKind::Problems),
         Self::Panel(PanelKind::Variables),
         Self::Panel(PanelKind::Changes),
@@ -304,6 +313,7 @@ impl Action {
             Self::Save => "Save",
             Self::Build => "Build",
             Self::ShowChanges => "Show changes",
+            Self::Connect => "Connect device",
             Self::Client => "AI client",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -320,6 +330,7 @@ impl Action {
             Self::Panel(PanelKind::Stages) => "Panel Stages",
             Self::Panel(PanelKind::Pins) => "Panel Pins",
             Self::Panel(PanelKind::Inspector) => "Panel Inspector",
+            Self::Panel(PanelKind::Device) => "Panel Device",
             Self::Panel(PanelKind::Problems) => "Panel Problems",
             Self::Panel(PanelKind::Variables) => "Panel Variables",
             Self::Panel(PanelKind::Changes) => "Panel Changes",
@@ -335,6 +346,7 @@ impl Action {
             Self::Save => icon::FLOPPY_DISK,
             Self::Build => icon::HAMMER,
             Self::ShowChanges | Self::Panel(PanelKind::Changes) => icon::GIT_DIFF,
+            Self::Connect => icon::PLUGS_CONNECTED,
             Self::Client => icon::ROBOT,
             Self::Undo => icon::ARROW_COUNTER_CLOCKWISE,
             Self::Redo => icon::ARROW_CLOCKWISE,
@@ -363,6 +375,7 @@ impl Action {
             Self::Panel(PanelKind::Stages) => icon::STACK,
             Self::Panel(PanelKind::Pins) => icon::CPU,
             Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
+            Self::Panel(PanelKind::Device) => icon::PLUGS,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
             Self::Panel(PanelKind::Variables) => icon::TABLE,
             Self::Settings => icon::GEAR,
@@ -400,6 +413,7 @@ impl Action {
             Self::NewProject
             | Self::Build
             | Self::ShowChanges
+            | Self::Connect
             | Self::Client
             | Self::NewGraph
             | Self::Settings
@@ -420,6 +434,7 @@ impl Action {
             self,
             Self::NewProject
                 | Self::Open
+                | Self::Connect
                 | Self::NextPanel
                 | Self::PreviousPanel
                 | Self::Panel(_)
@@ -440,6 +455,8 @@ impl Action {
             },
             Self::ShowChanges if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
+            Self::Connect if situation.has_device => return Err("Device is connected"),
+            Self::Connect => Request::ChooseDevice,
             Self::Client => Request::ShowClient,
             Self::Undo => match &situation.undo {
                 Some((step, _)) => Request::Undo(*step),
@@ -545,7 +562,7 @@ mod tests {
         let possible = possible.filter(|action| action.request(&situation).is_ok());
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
-        let first = [Action::NewProject, Action::Open];
+        let first = [Action::NewProject, Action::Open, Action::Connect];
         let steps = [Action::NextPanel, Action::PreviousPanel];
         let expected = first.into_iter().chain(steps).chain(panels);
         let expected = expected.chain([Action::Settings, Action::Shortcuts]);

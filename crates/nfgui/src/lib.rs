@@ -26,6 +26,9 @@
 //!
 //! AI clients work beside the window on the same project, through a server of `nf-mcp` in
 //! threads of its own. The window takes their edits between two frames.
+//!
+//! The port of a device belongs to a thread of its own, which the window never waits for. It
+//! sends the state of the device as messages.
 
 mod analyst;
 mod app;
@@ -39,6 +42,7 @@ mod claim;
 mod client;
 mod command;
 mod consent;
+mod device;
 mod dialogs;
 mod dock;
 mod document;
@@ -76,6 +80,7 @@ pub use app::App;
 pub use catalog::CatalogView;
 pub use claim::Elsewhere;
 pub use command::{Action, Request, ViewCommand};
+pub use device::{DeviceAccess, Line};
 pub use dock::PanelKind;
 pub use host::{DirectoryUse, FileChoice, Host, System, Wake};
 pub use start::{Destination, Invalid, Start};

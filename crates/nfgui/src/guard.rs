@@ -173,6 +173,8 @@ impl Guards {
             | Request::View(_)
             | Request::AskAgain
             | Request::ShowClient
+            | Request::ChooseDevice
+            | Request::Disconnect
             // Their results do not depend on the state.
             | Request::Step(_)
             | Request::ChooseTheme(_)

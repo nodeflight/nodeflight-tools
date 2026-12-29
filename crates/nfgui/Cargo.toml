@@ -17,10 +17,12 @@ egui_tiles.workspace = true
 image.workspace = true
 nf-app.workspace = true
 nf-core.workspace = true
+nf-device.workspace = true
 nf-diagram.workspace = true
 nf-layout.workspace = true
 nf-mcp = { workspace = true, features = ["http"] }
 nf-watch.workspace = true
+nfcp.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,4 +30,10 @@ serde_json.workspace = true
 [dev-dependencies]
 base64.workspace = true
 egui_kittest.workspace = true
+fastrand.workspace = true
+nf-dfu = { workspace = true, features = ["simulator"] }
+nf-sim.workspace = true
+nfcp = { workspace = true, features = ["simulator"] }
+# The tests share the simulated devices of nfdevice.
+nfdevice.workspace = true
 tempfile.workspace = true

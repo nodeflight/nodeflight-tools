@@ -23,19 +23,19 @@ use std::sync::Arc;
 
 use nf_app::command::Command;
 use nf_app::{
-    Analysis, Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut,
-    Problem, Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version,
-    Workspace,
+    Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut, Problem,
+    Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::format::FileKind;
 use nf_core::model::Graph;
 use nf_core::netlist::Directory;
+use nf_device::build::Build;
 use nf_diagram::{Edit, Mode, Picture};
 use nf_mcp::{Held, Sight};
 use nf_watch::{Status, Target, Watch};
 
-use crate::analyst::Analyst;
+use crate::analyst::{Analysed, Analyst};
 use crate::changes::{Changes, Comparison};
 use crate::claim::Lease;
 use crate::client::{self, ClientAccess, EditAnswer, Inquiry, Level, Project, Proposal};
@@ -64,7 +64,7 @@ pub struct Document {
     /// Findings that keep the present texts from loading.
     load_problems: Vec<Problem>,
     /// Last result of the compiler, which can belong to an earlier state.
-    analysis: Option<Analysis>,
+    analysis: Option<Analysed>,
     analyst: Analyst,
     comparison: Comparison,
     watcher: Box<dyn Watch>,
@@ -189,6 +189,17 @@ pub struct Problems<'a> {
     pub list: &'a [Problem],
 }
 
+/// Output of the compiler for the present state of the project.
+pub enum Compiled<'a> {
+    /// The compiler runs. The output of an earlier state is there when that had one.
+    Checking(Option<&'a Build>),
+    /// There is none, since the project has errors.
+    Errors,
+    /// The files do not belong together, for these reasons.
+    Invalid(&'a [String]),
+    Built(&'a Build),
+}
+
 /// Reason why a save does not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveError {
@@ -299,7 +310,7 @@ impl Document {
     /// Returns the values of the last result of the compiler, which can belong to an
     /// earlier state.
     pub fn computed(&self) -> Option<&Computed> {
-        self.analysis.as_ref().map(|analysis| &analysis.computed)
+        self.analysis.as_ref().map(|own| &own.findings.computed)
     }
 
     /// Returns the findings for the present texts, or those of an earlier state
@@ -313,11 +324,29 @@ impl Document {
                 list: &self.load_problems,
             };
         }
-        let analysis = self.analysis.as_ref();
+        let analysis = self.analysis.as_ref().map(|own| &own.findings);
         Problems {
             is_current: analysis.is_some_and(|a| a.version == self.workspace.version()),
             version: shown.filter(|shown| analysis.is_some_and(|a| a.version == *shown)),
             list: analysis.map_or(&[], |analysis| &analysis.problems),
+        }
+    }
+
+    /// Returns the output of the compiler for the present texts.
+    pub fn compiled(&self) -> Compiled<'_> {
+        if !self.load_problems.is_empty() {
+            return Compiled::Errors;
+        }
+        let Some(analysed) = &self.analysis else {
+            return Compiled::Checking(None);
+        };
+        let is_current = analysed.findings.version == self.workspace.version();
+        match analysed.build(&self.path) {
+            Some(Ok(build)) if is_current => Compiled::Built(build),
+            Some(Ok(build)) => Compiled::Checking(Some(build)),
+            _ if !is_current => Compiled::Checking(None),
+            None => Compiled::Errors,
+            Some(Err(reasons)) => Compiled::Invalid(reasons),
         }
     }
 
@@ -350,7 +379,7 @@ impl Document {
         } else {
             Access::Edit
         };
-        let analysis = self.analysis.as_ref();
+        let analysis = self.analysis.as_ref().map(|own| &own.findings);
         let versions = (shown.version(), analysis.map(|analysis| analysis.version));
         if let Some(cached) = self.pictures.get(path)
             && cached.versions == versions

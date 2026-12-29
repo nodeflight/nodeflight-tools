@@ -1,0 +1,319 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Simulated device at a port, whose time passes only when a test lets it.
+
+// Every test binary compiles the module and uses a part of it.
+#![allow(dead_code)]
+
+// The module of the device has its own copy of the fixtures of the editor.
+#[allow(clippy::duplicate_mod)]
+#[path = "../../../nfdevice/tests/common/mod.rs"]
+pub mod common;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use nf_device::connect::{ConnectError, Connector, PortInfo, PortKind, UsbDevice};
+use nfcp::simulator::SimulatedClock;
+use nfcp::{Clock, Transport};
+use nfgui::Start;
+
+use super::support::{Editor, PROJECT, Place};
+pub use common::{Device, Project};
+
+/// Path of the port of the device.
+pub const PORT: &str = "sim";
+/// Real time after which a condition counts as missed.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+struct State {
+    device: Device,
+    ports: Mutex<Vec<PortInfo>>,
+    /// Paths that were opened.
+    opened: Mutex<Vec<PathBuf>>,
+    /// Time of the simulation that the thread can use; `None` lets it run on.
+    limit: Mutex<Option<Duration>>,
+    /// The device answers nothing.
+    is_silent: Mutex<bool>,
+}
+
+/// Computer with a simulated device. Clones refer to the same one.
+#[derive(Clone)]
+pub struct Bench(Arc<State>);
+
+/// Returns a port of a USB device.
+pub fn usb(path: &str, product: &str, serial: &str) -> PortInfo {
+    PortInfo {
+        path: path.into(),
+        kind: PortKind::Usb(UsbDevice {
+            vendor_id: 0x0483,
+            product_id: 0x374b,
+            manufacturer: Some("Maker".to_owned()),
+            product: Some(product.to_owned()),
+            serial: Some(serial.to_owned()),
+        }),
+    }
+}
+
+/// Returns a port without a description.
+pub fn uart(path: &str) -> PortInfo {
+    PortInfo {
+        path: path.into(),
+        kind: PortKind::Other,
+    }
+}
+
+impl Bench {
+    pub fn new(device: Device) -> Self {
+        device.simulator().configure(|setup| {
+            // A reply needs no time of the simulation.
+            setup.latency = Duration::ZERO;
+            setup.chip_id = vec![0xa1, 0xb2];
+        });
+        Self(Arc::new(State {
+            limit: Mutex::new(Some(device.simulator().clock().now())),
+            device,
+            ports: Mutex::new(vec![uart("ttyS0"), usb(PORT, "Probe", "77")]),
+            opened: Mutex::default(),
+            is_silent: Mutex::default(),
+        }))
+    }
+
+    /// Returns a bench whose device runs the project of a place as it is on the disk. `name`
+    /// is the one of the test.
+    pub fn running(name: &str, place: &Place) -> Self {
+        Self::new(Device::running(&project(name, place)))
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.0.device
+    }
+
+    pub fn set_ports(&self, ports: Vec<PortInfo>) {
+        *self.0.ports.lock().unwrap() = ports;
+    }
+
+    /// Returns the paths of the ports that were opened, in this order.
+    pub fn opened(&self) -> Vec<PathBuf> {
+        self.0.opened.lock().unwrap().clone()
+    }
+
+    pub fn silence(&self, is_silent: bool) {
+        *self.0.is_silent.lock().unwrap() = is_silent;
+    }
+
+    /// Lets some time of the simulation pass.
+    pub fn pass(&self, duration: Duration) {
+        let now = self.0.device.simulator().clock().now();
+        *self.0.limit.lock().unwrap() = Some(now + duration);
+    }
+
+    /// Lets the time of the simulation pass as fast as the thread waits.
+    pub fn run_on(&self) {
+        *self.0.limit.lock().unwrap() = None;
+    }
+
+    /// Returns the part of a wait that can pass now.
+    fn granted(&self, wanted: Duration) -> Duration {
+        match *self.0.limit.lock().unwrap() {
+            None => wanted,
+            Some(limit) => {
+                let now = self.0.device.simulator().clock().now();
+                limit.saturating_sub(now).min(wanted)
+            }
+        }
+    }
+
+    pub fn open(&self, place: &Place) -> Editor {
+        self.start(place, Some(Start::of(place.path(PROJECT))))
+    }
+
+    pub fn start(&self, place: &Place, start: Option<Start>) -> Editor {
+        Place::start_with(place.state.path(), start, Arc::new(self.clone()))
+    }
+
+    /// Opens the editor with the project of a place, and connects the device.
+    pub fn connected(&self, place: &Place) -> Editor {
+        let mut editor = self.open(place);
+        self.connect(&mut editor);
+        editor
+    }
+
+    pub fn connect(&self, editor: &mut Editor) {
+        ask(editor);
+        let port = editor.harness.query_all_by_role(Role::RadioButton);
+        let port = port.filter_map(|node| node.accesskit_node().label());
+        let port = { port }.find(|port| port.starts_with(PORT));
+        editor.press_radio(&port.expect("port is in the list"));
+        editor.steps(2);
+        editor.press("Connect");
+        editor.until(|editor| editor.has("Target"));
+        editor.settle();
+    }
+
+    /// Lets the time of a reading pass, until the window shows what is asked for.
+    #[track_caller]
+    pub fn pass_until(&self, editor: &mut Editor, is_shown: impl Fn(&Editor) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        while !is_shown(editor) {
+            assert!(
+                Instant::now() < end,
+                "not in the window:\n{}",
+                editor.texts()
+            );
+            self.pass(Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(1));
+            editor.steps(1);
+        }
+    }
+}
+
+/// Builds the project of a place in a directory of its own.
+pub fn project(name: &str, place: &Place) -> Project {
+    let files = super::support::common::projects::project("bench-lib");
+    let files = files
+        .into_keys()
+        .map(|path| {
+            let bytes = std::fs::read(place.path(&path)).expect("file is readable");
+            (path, bytes)
+        })
+        .collect();
+    Project::of(name, PROJECT, &files)
+}
+
+/// Opens the dialog for the port, and waits for the list.
+pub fn ask(editor: &mut Editor) {
+    editor.press("Menu");
+    editor.press("Connect device");
+    editor.until(|editor| editor.has("List again") && !editor.has("Listing the ports"));
+}
+
+impl Editor {
+    /// Returns the texts of the window, one per line.
+    pub fn texts(&self) -> String {
+        let labels = self.harness.query_all_by_role(Role::Label);
+        let texts = labels.filter_map(|node| {
+            let node = node.accesskit_node();
+            node.value().or_else(|| node.label())
+        });
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    /// Waits for another thread until the window shows something.
+    #[track_caller]
+    pub fn until(&mut self, is_shown: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            self.steps(2);
+            if is_shown(self) {
+                return;
+            }
+            assert!(Instant::now() < end, "not in the window:\n{}", self.texts());
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Port of a [`Bench`].
+pub struct Wire {
+    inner: common::Wire,
+    bench: Bench,
+}
+
+impl Transport for Wire {
+    fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        let granted = self.bench.granted(timeout);
+        let count = self.inner.read(buffer, granted)?;
+        if count == 0 && granted.is_zero() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        Ok(count)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if *self.bench.0.is_silent.lock().unwrap() {
+            return Ok(());
+        }
+        self.inner.write(bytes)
+    }
+
+    fn reopen(&mut self) -> io::Result<()> {
+        self.inner.reopen()
+    }
+}
+
+pub struct BenchClock {
+    inner: SimulatedClock,
+    bench: Bench,
+}
+
+impl Clock for BenchClock {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        let granted = self.bench.granted(duration);
+        if granted.is_zero() {
+            thread::sleep(Duration::from_millis(1));
+        } else {
+            self.inner.sleep(granted);
+        }
+    }
+}
+
+impl Connector for Bench {
+    type Transport = Wire;
+    type Clock = BenchClock;
+    type Bus = common::EmptyBus;
+
+    fn open(&self, port: &Path) -> Result<Wire, ConnectError> {
+        self.0.opened.lock().unwrap().push(port.to_owned());
+        Ok(Wire {
+            inner: self.0.device.open(port)?,
+            bench: self.clone(),
+        })
+    }
+
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
+        Ok(self.0.ports.lock().unwrap().clone())
+    }
+
+    fn clock(&self) -> BenchClock {
+        BenchClock {
+            inner: self.0.device.clock(),
+            bench: self.clone(),
+        }
+    }
+
+    fn bus(&self) -> common::EmptyBus {
+        common::EmptyBus
+    }
+
+    fn usb_serial(&self, _: &Path) -> Option<String> {
+        None
+    }
+
+    fn ports_of(&self, _: &str) -> Vec<PathBuf> {
+        Vec::new()
+    }
+}

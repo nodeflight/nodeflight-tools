@@ -230,7 +230,8 @@ sizes in pixels, as width and height:
 - `size` is that of the picture, `window` that of the window, and `scale` the ratio of both. A
   window whose longer side has more than 1568 pixels is scaled down.
 - The picture has what the user sees in the window: the graph and the panels, open dialogs and
-  menus, and texts that are not entered yet. It has nothing of other windows.
+  menus, and texts that are not entered yet. It has nothing of other windows, and
+  what the window shows of a [device](nfgui.md#device) is covered.
 - It shows the state after the last answer to the client, or a newer one. The window takes it
   0.2 s after the call at the earliest, when a new dialog is no longer transparent.
 - The call is a read. It works while the user is in the middle of an action.

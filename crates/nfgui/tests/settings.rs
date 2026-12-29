@@ -164,6 +164,34 @@ fn a_damaged_arrangement_gives_the_default_places() {
     }
 }
 
+/// The arrangement of an editor without the panel Device stays as it is, and the panel opens
+/// beside the inspector.
+#[test]
+fn an_arrangement_without_a_panel_loads() {
+    let place = Place::new();
+    let tabs = |before: &[&str], active: &str| json!({"tabs": {"before": before, "active": active, "after": []}});
+    let settings = json!({"panels": {"row": [
+        {"share": 2000, "part": tabs(&["project"], "pins")},
+        {"share": 5500, "part": "graphs"},
+        {"share": 2500, "part": tabs(&[], "inspector")},
+    ]}});
+    store(&place, &settings);
+    let mut editor = place.open();
+    assert_eq!(panels(&editor), ["Project", "Pins", "Inspector"]);
+    editor.steps(10);
+    assert_eq!(stored(&place), settings);
+
+    let before = canvas(&editor);
+    switch(&mut editor, "Device");
+    let [inspector, device] = ["Inspector", "Device"].map(|title| editor.center(title));
+    assert!(device.x > inspector.x && (device.y - inspector.y).abs() < 1.0);
+    assert!(distance(canvas(&editor), before) < 0.1);
+    assert!(editor.has("Connect..."), "the panel is in front");
+    let stored = stored(&place);
+    let part = &stored["panels"]["row"][2]["part"];
+    assert_eq!(*part, tabs(&["inspector"], "device"));
+}
+
 /// A file that a person has changed can have parts without space.
 #[test]
 fn parts_without_space_do_no_harm() {
@@ -171,7 +199,14 @@ fn parts_without_space_do_no_harm() {
     let tabs = |kind| json!({"tabs": {"before": [], "active": kind, "after": []}});
     for (graphs, others) in [(1, 65535), (65535, 1)] {
         let cell = |share, part| json!({"share": share, "part": part});
-        let kinds = ["project", "catalog", "stages", "pins", "inspector"];
+        let kinds = [
+            "project",
+            "catalog",
+            "stages",
+            "pins",
+            "inspector",
+            "device",
+        ];
         let mut row = vec![cell(graphs, json!("graphs"))];
         row.extend(kinds.map(|kind| cell(others, tabs(kind))));
         let column = ["problems", "variables", "changes"].map(|kind| cell(others, tabs(kind)));

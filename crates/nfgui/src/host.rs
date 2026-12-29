@@ -21,7 +21,10 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use nf_device::serial::SerialPorts;
 use nf_watch::{DiskWatcher, Watch};
+
+use crate::device::DeviceAccess;
 
 /// Asks for a frame of the window, from any thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -52,6 +55,9 @@ pub trait Host {
 
     /// Shows a dialog for a directory that starts in `directory`.
     fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice;
+
+    /// Returns the access to the devices at the ports of the computer.
+    fn devices(&self) -> Arc<dyn DeviceAccess>;
 
     /// Returns the directory for the files that the program keeps between runs;
     /// `None` when the user has none.
@@ -93,6 +99,10 @@ impl Host for System {
         }
         let choice = dialog.pick_folder();
         Box::pin(async move { Some(choice.await?.path().to_owned()) })
+    }
+
+    fn devices(&self) -> Arc<dyn DeviceAccess> {
+        Arc::new(SerialPorts)
     }
 
     fn state_directory(&self) -> Option<PathBuf> {
