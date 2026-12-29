@@ -2,6 +2,8 @@
 
 MCP server for one NodeFlight project. An AI client reads the whole project, checks
 the build, and edits the files that the user allows with [edit commands](commands.md).
+A project that is open in the editor has a server [there](nfgui.md#ai-client), with the
+same tools and [some differences](#server-of-the-editor).
 
 ```sh
 nfmcp --access <read|edit> <project.nfproj>
@@ -128,6 +130,24 @@ The tools that change the project:
 
 `tools/list` names the commands but not their fields, which would add more than
 20 kB to every session. `get_command_schema` has them.
+
+## Server of the editor
+
+[`nfgui`](nfgui.md#ai-client) has the same tools for the project that it has open:
+
+| | `nfmcp` | `nfgui` |
+| - | - | - |
+| Connection | stdin and stdout of a process that the client starts | HTTP on `127.0.0.1` with a token |
+| Consent of the user | `--access` | Dialog, for the open project only |
+| State that the client reads | Files on the disk | State of the window, with unsaved changes |
+| `apply_commands`, `undo`, `redo` | Save the files | Leave the files unsaved. No tool saves them |
+| Step of a client | Ends with the server | Is in the undo history of the user, with a mark |
+| Files that others have changed | Are read before each call | Refuse each edit until the user has chosen |
+| Sessions | One | Several, with one undo history |
+
+The instructions of each server describe its side of the table. The editor has
+[errors of its own](nfgui.md#edits-of-a-client), and none of `[project error]: Cannot read
+project`, `[save error]` and `[io error]`.
 
 ## Errors
 

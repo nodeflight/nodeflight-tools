@@ -78,7 +78,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Problems | [Diagnostics](#problems) of the project, as in `nfutil check`, and the number of each kind. A click on one shows the item that it is about |
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
-| Status bar | Unsaved changes, read-only graphs, changed files, and the numbers of errors and warnings |
+| Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, and the numbers of errors and warnings |
 
 A drag of its tab moves a panel. A closed panel opens at its default place. The
 arrangement is not stored.
@@ -149,6 +149,7 @@ one, the panel shows the list.
 | Save | `Ctrl+S` |
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
 | List the [unsaved changes](#unsaved-changes) | `Show changes` in the menu of the window, or the panel Changes |
+| Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Graph above | `Alt+Up` |
 | Fit graph | `Home` |
@@ -765,6 +766,105 @@ until it is dismissed or another build ends.
 
 A build does not send anything to a device.
 
+## AI client
+
+An AI client on the same computer can work on the open project beside the user. It sees the
+present state with the unsaved changes, and its edits show in the window at once. The editor
+is a server for the Model Context Protocol then, with the [tools](nfmcp.md#tools) of `nfmcp`.
+For a project that is not open in an editor, there is [`nfmcp`](nfmcp.md).
+
+The access is off when a project opens, and the editor does not store it. It ends with the
+project, also when another one opens in the window. `AI client` in the menu of the window opens
+the dialog:
+
+| Part | Function |
+| - | - |
+| `Off` | No access, and no server |
+| `Read` | The client reads every input file of the project. What it reads goes to the service behind the client |
+| `Edit` | The client also changes the files that the [`ai` node](formats/nfproj.md#ai-access) of the project file gives the level `edit` |
+| `Address` | Address of the server, `http://127.0.0.1:<port>/mcp` |
+| `Port` | 17613 by default, 1024 to 65535. The editor keeps another choice. It changes while the access is off |
+| `Copy configuration` | Puts the configuration of the client on the clipboard, with the token |
+| `New token` | Makes the token invalid and ends all sessions. Each client needs the new configuration |
+| `Use free port` | Takes any free port until the access ends. It appears when another program, such as a second editor, has the port |
+
+A choice of the level applies at once. Sessions stay when it changes between `Read` and
+`Edit`. The dialog tells when the project file gives no file the level `edit`, as without an
+`ai` node, with the error that a change gets. A client reads everything and changes nothing then.
+
+The status bar shows `AI client` with the level and the time since the last call while the
+access is on, and `failed` when the server cannot start. The reason is under the pointer, and a
+click opens the dialog.
+
+### Configuration of the client
+
+1. Choose `Read` or `Edit` in the dialog.
+2. Press `Copy configuration` and put the text into the configuration of the client:
+
+   ```json
+   {
+     "mcpServers": {
+       "nodeflight-editor": {
+         "headers": {
+           "Authorization": "Bearer <token>"
+         },
+         "type": "http",
+         "url": "http://127.0.0.1:17613/mcp"
+       }
+     }
+   }
+   ```
+
+3. Start or reconnect the client.
+
+The configuration stays valid for later runs of the editor and for other projects, until
+`New token` or another port. The client gets an answer only while the access is on.
+
+### Edits of a client
+
+- An edit is one step of the undo history. The tooltips of the buttons
+  `Undo` and `Redo` name it with the mark `(AI client)`, as in `Add low-pass (AI client)`. The
+  user can undo it like any other step.
+- It stays unsaved until the user saves. The client has no tool for that. The recovery file has
+  it like a change of the user.
+- The client can undo its own last step while no other step came after it.
+- An edit is made from a state of the project. When the user has changed the project in the
+  meantime, the edit starts again from the new state. It is refused when a file that it is about
+  has another [revision](commands.md#revisions).
+- An action that the user has begun, such as a drag, an open dialog or a text in a field, belongs
+  to the state in which it began. After an edit of the client in between, it changes nothing,
+  and the reason is at the place of the action.
+- A block with a [warning](#blocks-with-a-warning) is refused. Only the user can confirm it.
+
+An edit waits up to 5 s for the window. These errors of an edit are about the editor:
+
+| Error | Condition |
+| - | - |
+| `[conflict error]: Cannot edit, files changed on disk, choice of user in editor first` | The question of [Files](#files) has no answer yet, also after `Later` or `Decide later` |
+| `[conflict error]: Cannot edit, answer of user to question in editor first` | A question about unsaved changes is open, before a build or another project |
+| `[conflict error]: Cannot edit, project changed during each attempt, edit dropped` | The user changed the project during five attempts |
+| `[editor error]: Missing answer of window, edit dropped` | The window has shown no frame for 5 s. The edit does not come later |
+| `[access error]: Cannot access project, access ended` | The user has ended the access during the call |
+
+### Limits of the server
+
+- It listens on `127.0.0.1` only, so another computer does not reach it.
+- Each request needs the token. The token has 256 random bits and is in the file `client-token`
+  of the [state directory](#recovery), which only the user can read. A file that others can
+  read counts as none, and `New token` replaces it. All editors of the user have the same token.
+  Every program of the user can read the file, like the project itself.
+- A request with a `Host` other than the address, or from a page of another origin, is refused
+  before anything else. This keeps web pages in a browser away.
+- A request has at most 1 MiB. There are at most 16 sessions, and one ends after an hour without
+  a call.
+- The token needs the random numbers of a Unix system. On Windows, the server does not start.
+
+| Error in the dialog | Condition |
+| - | - |
+| `[port error]: Invalid port, range 1024 to 65535` | The field has no such number |
+| `[io error]: Cannot listen, port <port> in use` | Another program has the port |
+| `[io error]: Cannot start server, <reason>` | The system refuses the server |
+
 ## Recovery
 
 A few seconds after a change, the editor writes the unsaved texts to a recovery
@@ -773,7 +873,8 @@ texts when the project opens again, and names the files that others have changed
 since. `Restore` is one step of the undo history and writes no project file.
 
 The recovery files, the recent projects, the directory of the last build of each project,
-the view of the catalog and the settings of the window are in the state directory of the user:
+the view of the catalog, the port and the token for an [AI client](#ai-client) and the settings
+of the window are in the state directory of the user:
 
 | System | Directory |
 | - | - |
