@@ -21,30 +21,18 @@ use std::path::Path;
 
 use nf_core::compile::compile;
 use nf_core::model::{File, LoadedProject, SourceFile, Variables};
-use nf_core::netlist::{Load, Loaded, Statement};
 use nf_device::build::Build;
-use nf_device::configuration::{self, External};
 use nf_device::connect::{Connector, Port};
-use nf_device::{compatibility, restart, values};
+use nf_device::difference::{self, Change, Difference, ProjectChange, SinceStart};
+use nf_device::values;
 use nf_kdl::{Float, Integer, Node, Text, Word};
-use nfcp::identity::{Configuration, Digest, LoadEnd};
 use nfcp::param::Value;
-use nfcp::state::LoadStatus;
-use nfcp::{Clock, Error, Session, Transport};
 
 use crate::cli::PullArgs;
 use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
 use crate::{Status, local, show};
-
-/// Value of the device for the project.
-#[derive(Debug, Clone, PartialEq)]
-struct Change {
-    name: String,
-    old: Value,
-    new: Value,
-}
 
 /// Variables file with new values.
 struct Edit<'p> {
@@ -67,10 +55,8 @@ pub fn run<C: Connector>(
     let deployed = arguments.build.as_deref().map(Build::read).transpose()?;
 
     let changes = connect::session(port, |session| {
-        let ours = compatibility::check_digests(session, &own)?;
-        let running = running(session, &ours, deployed.as_ref())?;
-        check_same(&ours, &running)?;
-        compare(session, &ours, &running, arguments.all, console)
+        let difference = difference::compare(session, &own, deployed.as_ref())?;
+        select(difference, arguments.all, console)
     })?;
     if changes.is_empty() {
         console.line("variables: unchanged")?;
@@ -103,173 +89,39 @@ pub fn run<C: Connector>(
     Ok(Status::Success)
 }
 
-/// Returns the configuration that the device runs, with the values from its
-/// start. The device reports only the digest, so the files come from the
-/// project, from `--build`, or from the device, where they may have changed
-/// since the start.
-fn running<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-    ours: &Loaded,
-    deployed: Option<&Build>,
-) -> Result<Loaded, Failure> {
-    let load = restart::wait_loaded(session)?;
-    if load == LoadStatus::Loading {
-        return Err(Error::LoadTimeout.into());
-    }
-    let digest = match session.identity()?.configuration {
-        Configuration::Loaded {
-            end: LoadEnd::Complete,
-            config_digest,
-            ..
-        } => config_digest,
-        _ => {
-            let load = show::load(&load);
-            return Err(Failure::refused(format!(
-                "[load error]: Load of device {load}"
-            )));
-        }
-    };
-    let is_running = |loaded: &Loaded| Digest(*loaded.config_digest().as_bytes()) == digest;
-    if deployed.is_none() && is_running(ours) {
-        return Ok(ours.clone());
-    }
-    let (external, reason) = match deployed {
-        Some(build) => (External::Build(build), "other than build of --build"),
-        None => (
-            External::Device,
-            "other than files of device, comparison needs --build",
-        ),
-    };
-    match configuration::load_from(session, external) {
-        Ok(Load::Complete(loaded)) if is_running(&loaded) => Ok(loaded),
-        Ok(_) | Err(nf_device::Failure::Incompatible(_)) => Err(Failure::refused(format!(
-            "[compatibility error]: Device runs configuration {digest}, {reason}"
-        ))),
-        Err(failure) => Err(failure.into()),
-    }
-}
-
-/// Returns the values of the `var` lines outside of `/int`, or of those in it.
-fn vars(loaded: &Loaded, is_internal: bool) -> impl Iterator<Item = (&str, Value)> {
-    let internal: Vec<&str> = loaded
-        .files()
-        .iter()
-        .filter(|file| is_in_firmware(file.device_path.as_deref()))
-        .flat_map(|file| file.netlist.statements())
-        .filter(|statement| statement.name.value == "var")
-        .filter_map(|statement| Some(statement.arguments.first()?.value.as_str()))
-        .collect();
-    let vars = loaded
-        .vars()
-        .filter(move |(name, _)| internal.contains(name) == is_internal);
-    vars.map(|(name, value)| (name, values::of_var(value)))
-}
-
-/// Reports whether the firmware image holds a file. The start file of a load
-/// has no path and is one of them.
-fn is_in_firmware(path: Option<&str>) -> bool {
-    path.is_none_or(|path| path.trim_start_matches('/').starts_with("int/"))
-}
-
-/// Compares every executed line, apart from the values of the parameters of
-/// the project. The ranges are part of the comparison, so that every value of
-/// the device is a valid one of the project.
-fn check_same(ours: &Loaded, running: &Loaded) -> Result<(), Failure> {
-    let names: Vec<&str> = vars(ours, false).map(|(name, _)| name).collect();
-    let lines = |loaded: &Loaded| -> Vec<(String, String)> {
-        let files = loaded.files().iter();
-        let lines = files.flat_map(|file| {
-            let place = file.device_path.as_deref().unwrap_or(configuration::BOOT);
-            let statements = file.netlist.statements();
-            statements.map(move |statement| (place.to_owned(), statement))
-        });
-        lines
-            .map(|(place, statement)| (place, text(statement, &names)))
-            .collect()
-    };
-    let (ours, running) = (lines(ours), lines(running));
-    let mut pairs = ours.iter().zip(&running);
-    let (expected, found) = match pairs.find(|(ours, running)| ours.1 != running.1) {
-        Some((ours, running)) => (Some(ours), Some(running)),
-        None if ours.len() == running.len() => return Ok(()),
-        None => (ours.get(running.len()), running.get(ours.len())),
-    };
-    let show = |line: Option<&(String, String)>| match line {
-        Some((place, text)) => format!("`{text}` in {place}"),
-        None => "end of configuration".to_owned(),
-    };
-    Err(Failure::Refused(vec![
-        "[compatibility error]: Device runs other configuration than project".to_owned(),
-        format!("project: {}", show(expected)),
-        format!("device: {}", show(found)),
-    ]))
-}
-
-/// Returns the words of a line, with `*` for the value of a parameter in
-/// `names`.
-fn text(statement: &Statement, names: &[&str]) -> String {
-    let mut words: Vec<&str> = statement.words().map(|word| word.value.as_str()).collect();
-    if let ["var", name, _, value, ..] = words.as_mut_slice()
-        && names.contains(name)
-    {
-        *value = "*";
-    }
-    words.join(" ")
-}
-
-/// Returns the values that differ from the project, and prints those that stay
-/// out of it.
-fn compare<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-    ours: &Loaded,
-    running: &Loaded,
+/// Returns the changes to take. Prints the values that stay out of the project.
+fn select(
+    difference: Difference,
     all: bool,
     console: &mut Console<'_>,
 ) -> Result<Vec<Change>, Failure> {
-    let parameters = session.parameters()?;
-    let values: BTreeMap<&str, Value> = parameters
-        .iter()
-        .map(|parameter| (parameter.name.as_str(), parameter.setting.value()))
-        .collect();
-    let start: BTreeMap<&str, Value> = vars(running, false).collect();
     let mut changes = Vec::new();
-    let mut missing = Vec::new();
-    for (name, old) in vars(ours, false) {
-        let (Some(new), Some(start)) = (values.get(name), start.get(name)) else {
-            missing.push(format!(
-                "[parameter error]: Missing parameter {name} on device"
-            ));
-            continue;
-        };
-        if values::is_same(old, *new) {
+    for ProjectChange {
+        change,
+        since_start,
+    } in difference.project
+    {
+        if since_start == SinceStart::Changed || all {
+            changes.push(change);
             continue;
         }
-        if values::is_same(*start, *new) && !all {
-            let (old, new) = (show::value(old), show::value(*new));
-            console.message(format!(
-                "[pull info]: Kept {name} {old} of project, {new} of device unchanged since \
-                 its start, taken with --all"
-            ));
-            continue;
-        }
-        changes.push(Change {
-            name: name.to_owned(),
-            old,
-            new: *new,
-        });
+        let Change { name, old, new } = change;
+        let (old, new) = (show::value(old), show::value(new));
+        console.message(format!(
+            "[pull info]: Kept {name} {old} of project, {new} of device unchanged since \
+             its start, taken with --all"
+        ));
     }
-    if !missing.is_empty() {
-        return Err(Failure::Refused(missing));
+    if !difference.missing.is_empty() {
+        let names = difference.missing.iter();
+        let message = |name| format!("[parameter error]: Missing parameter {name} on device");
+        return Err(Failure::Refused(names.map(message).collect()));
     }
-    for (name, old) in vars(running, true) {
-        if let Some(new) = values.get(name)
-            && !values::is_same(old, *new)
-        {
-            let (old, new) = (show::value(old), show::value(*new));
-            console.message(format!(
-                "[pull info]: Changed parameter {name} of firmware, {old} -> {new}, not in project"
-            ));
-        }
+    for Change { name, old, new } in difference.firmware {
+        let (old, new) = (show::value(old), show::value(new));
+        console.message(format!(
+            "[pull info]: Changed parameter {name} of firmware, {old} -> {new}, not in project"
+        ));
     }
     Ok(changes)
 }

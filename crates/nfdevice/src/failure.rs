@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use nf_core::diagnostic::Diagnostic;
 use nf_device::ConnectError;
 use nf_device::compatibility::Incompatible;
+use nf_device::difference::Reference;
 use nf_device::failure::is_silent;
 use nfcp::Error;
 use nfcp::error::ReplaceError;
@@ -117,6 +118,15 @@ pub fn messages(failure: &nf_device::Failure) -> Vec<String> {
                 )
             };
             names.iter().map(message).collect()
+        }
+        Failure::UnknownConfiguration { found, reference } => {
+            let reason = match reference {
+                Reference::Device => "files of device, comparison needs --build",
+                Reference::Deployed => "build of --build",
+            };
+            vec![format!(
+                "[compatibility error]: Device runs configuration {found}, other than {reason}"
+            )]
         }
         failure => failure.messages(),
     }

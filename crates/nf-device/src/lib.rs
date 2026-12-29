@@ -26,6 +26,7 @@ pub mod configuration;
 pub mod connect;
 pub mod deploy;
 pub mod descriptions;
+pub mod difference;
 pub mod failure;
 pub mod load;
 pub mod observer;

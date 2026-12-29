@@ -23,10 +23,14 @@ use nf_core::diagnostic::Diagnostic;
 use nfcp::Error;
 use nfcp::error::ReplaceError;
 use nfcp::file::PathError;
+use nfcp::identity::Digest;
+use nfcp::state::LoadStatus;
 
 use crate::build::BuildError;
 use crate::compatibility::Incompatible;
+use crate::difference::{OtherConfiguration, Reference};
 use crate::load::StoppedLoad;
+use crate::show;
 use crate::state::{Compared, ComparedDigest, ConfigurationComparison};
 
 /// Reason why the work with a device ended early.
@@ -54,6 +58,18 @@ pub enum Failure {
     LoadRestarted,
     /// The device completed the load, and runs something else than the build.
     OtherDigests(Box<ConfigurationComparison>),
+    /// The device has no complete configuration to compare with.
+    NotLoaded(LoadStatus),
+    /// The device runs another configuration than the files at hand, so its
+    /// values from the start are not known.
+    UnknownConfiguration {
+        /// Digest that the device reports.
+        found: Digest,
+        /// Files that were compared.
+        reference: Reference,
+    },
+    /// The device runs another configuration than the project.
+    OtherConfiguration(Box<OtherConfiguration>),
 }
 
 impl Failure {
@@ -79,6 +95,19 @@ impl Failure {
             Self::StoppedLoad(load) => load.messages(),
             Self::LoadRestarted => vec!["[load error]: Load restarted".to_owned()],
             Self::OtherDigests(comparison) => other_digests(comparison),
+            Self::NotLoaded(load) => {
+                vec![format!("[load error]: Load of device {}", show::load(load))]
+            }
+            Self::UnknownConfiguration { found, reference } => {
+                let reason = match reference {
+                    Reference::Device => "files of device, comparison needs deployed build",
+                    Reference::Deployed => "deployed build",
+                };
+                vec![format!(
+                    "[compatibility error]: Device runs configuration {found}, other than {reason}"
+                )]
+            }
+            Self::OtherConfiguration(other) => other.messages(),
         }
     }
 

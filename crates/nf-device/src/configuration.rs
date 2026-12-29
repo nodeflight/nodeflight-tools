@@ -34,7 +34,7 @@ pub const BOOT: &str = "/int/boot.nfnet";
 
 /// Source of the files beside those of `/int`.
 #[derive(Clone, Copy)]
-pub enum External<'a> {
+pub(crate) enum External<'a> {
     /// The device itself.
     Device,
     /// A build in place of the files of the device.
@@ -137,7 +137,7 @@ pub fn with_disks<T: Transport, C: Clock, R>(
 }
 
 /// Loads the configuration that starts at [`BOOT`] of the device.
-pub fn load_from<T: Transport, C: Clock>(
+pub(crate) fn load_from<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
     external: External<'_>,
 ) -> Result<Load, Failure> {
@@ -183,7 +183,7 @@ pub fn load_from<T: Transport, C: Clock>(
 }
 
 /// Reports whether a load includes the file `path` of the device.
-pub fn loads(loaded: &Loaded, path: &DevicePath) -> bool {
+pub(crate) fn loads(loaded: &Loaded, path: &DevicePath) -> bool {
     // The file system skips repeated separators.
     let components = |path: &str| -> Vec<String> {
         let parts = path.split('/').filter(|part| !part.is_empty());

@@ -177,7 +177,7 @@ pub fn check<T: Transport, C: Clock>(
 
 /// Loads the files of the build with those of `/int` of the device, and checks
 /// that the digests are those of the manifest. Returns the configuration.
-pub fn check_digests<T: Transport, C: Clock>(
+pub(crate) fn check_digests<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
     build: &Build,
 ) -> Result<Loaded, Failure> {
