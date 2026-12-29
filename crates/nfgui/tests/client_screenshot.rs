@@ -31,7 +31,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, Rect, ViewportId, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use image::RgbImage;
 use serde_json::{Value, json};
 use support::{Editor, PROJECT, Place, TOP};
@@ -233,6 +233,116 @@ fn a_picture_has_nothing_of_the_device() {
         None
     );
     assert_ne!(color_of(&picture, chip), COVER);
+}
+
+/// The lines of a device stay in the window without a connection, and so does a file of it.
+#[test]
+fn a_picture_has_neither_the_log_nor_a_file_of_the_device() {
+    const COVER: Option<[u8; 3]> = Some([160; 3]);
+    let place = ai::place();
+    let bench = Bench::running("gui_picture_log", &place);
+    let simulator = bench.device().simulator();
+    simulator.put("/ext/log/a.txt", b"secret\nsecond line\n");
+    let mut editor = bench.open(&place);
+    let client = ai::admit(&mut editor, "Read");
+    editor.wait(10.0);
+    let covers = |editor: &mut Editor, texts: &[&str]| {
+        editor.pointer(eframe::egui::Pos2::ZERO);
+        editor.settle();
+        let places: Vec<Rect> = texts.iter().map(|text| place_of(editor, text)).collect();
+        let picture = shoot(editor, &client);
+        for (text, place) in texts.iter().zip(places) {
+            assert_eq!(color_of(&picture, place), COVER, "{text}");
+            assert_eq!(color_of(&shown(editor), place), None, "{text}");
+        }
+    };
+
+    bench.connect(&mut editor);
+    editor.click("Log");
+    simulator.log("main", "secret of the log");
+    bench.pass_until(&mut editor, |editor| editor.has_part("secret of the log"));
+    covers(&mut editor, &["secret of the log", "-- Connected --"]);
+
+    for (button, next) in [
+        ("Open files", "Open /ext"),
+        ("Open /ext", "Open /ext/log"),
+        ("Open /ext/log", "Show /ext/log/a.txt"),
+        ("Show /ext/log/a.txt", "second line"),
+    ] {
+        editor.click("Device");
+        editor.reveal(button);
+        editor.press(button);
+        bench.pass_until(&mut editor, |editor| {
+            editor.has_part(next) || button_place(editor, next).is_some()
+        });
+    }
+    covers(&mut editor, &["second line", "/ext/log/a.txt", "19 bytes"]);
+    editor.key(Modifiers::NONE, Key::Escape);
+
+    editor.press("Disconnect");
+    covers(&mut editor, &["secret of the log"]);
+}
+
+/// A tooltip can lie outside of the place that it belongs to.
+#[test]
+fn a_picture_has_no_tooltip_of_the_device() {
+    const COVER: Option<[u8; 3]> = Some([160; 3]);
+    const NAME: &str = "a-name-too-long-for-a-row-of-the-tree-in-panel";
+    let place = ai::place();
+    let bench = Bench::running("gui_picture_tooltip", &place);
+    let simulator = bench.device().simulator();
+    simulator.put(&format!("/ext/{NAME}"), b"");
+    let mut editor = bench.open(&place);
+    let client = ai::admit(&mut editor, "Read");
+    editor.wait(10.0);
+    bench.connect(&mut editor);
+    let covers = |editor: &mut Editor, button: &str, text: &str| {
+        // The line about the age of the state moves the rows below it.
+        editor.wait(4.0);
+        let own = button_place(editor, button).expect("button is there");
+        editor.pointer(own.center());
+        editor.wait(2.0);
+        let tooltip = place_of(editor, text);
+        assert!(!own.intersects(tooltip), "{text}");
+        let picture = shoot(editor, &client);
+        assert_eq!(color_of(&picture, tooltip), COVER, "{text}");
+        assert_eq!(color_of(&shown(editor), tooltip), None, "{text}");
+    };
+    let status = "nodeflight-stm32f746xg: runs the project";
+    covers(&mut editor, status, status);
+
+    for (button, next) in [
+        ("Open files", "Open /ext".to_owned()),
+        ("Open /ext", format!("Show /ext/{NAME}")),
+    ] {
+        editor.click("Device");
+        editor.reveal(button);
+        editor.press(button);
+        bench.pass_until(&mut editor, |editor| button_place(editor, &next).is_some());
+    }
+    let file = format!("Show /ext/{NAME}");
+    editor.reveal(&file);
+    covers(&mut editor, &file, NAME);
+}
+
+fn button_place(editor: &Editor, name: &str) -> Option<Rect> {
+    let mut found = editor
+        .harness
+        .query_all_by_role_and_label(Role::Button, name);
+    found.next().map(|node| node.rect())
+}
+
+/// Returns the place of the last text that contains a part.
+fn place_of(editor: &Editor, part: &str) -> Rect {
+    let labels = editor.harness.query_all_by_role(Role::Label);
+    let mut labels = labels.filter(|node| {
+        let node = node.accesskit_node();
+        let text = node.value().or_else(|| node.label());
+        text.is_some_and(|text| text.contains(part))
+    });
+    let last = labels.next_back();
+    last.unwrap_or_else(|| panic!("no {part}:\n{}", editor.texts()))
+        .rect()
 }
 
 #[test]

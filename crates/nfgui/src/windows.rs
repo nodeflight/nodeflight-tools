@@ -16,18 +16,20 @@
 
 //! Windows that stay open beside the work in the graph.
 
-use eframe::egui::{Align2, Context, Id, Key, LayerId, Order, ScrollArea, Ui, Window, vec2};
+use eframe::egui::{Align2, Context, Id, Key, LayerId, Order, Rect, ScrollArea, Ui, Window, vec2};
 
 use crate::catalog::CatalogView;
 use crate::command::Request;
 use crate::focus::{self, Focus, Part};
-use crate::{settings, shortcuts};
+use crate::{device, settings, shortcuts};
 
 /// Window that the user moves and closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideWindow {
     Shortcuts,
     Settings,
+    /// File of the device.
+    File,
 }
 
 impl SideWindow {
@@ -35,6 +37,7 @@ impl SideWindow {
         match self {
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Settings => "Settings",
+            Self::File => "File of the device",
         }
     }
 
@@ -53,6 +56,13 @@ struct Open {
     window: SideWindow,
     /// Widget that the window has taken the focus from.
     before: Option<Id>,
+}
+
+/// What the windows show.
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    pub catalog: CatalogView,
+    pub device: &'a device::Device,
 }
 
 /// Open windows.
@@ -76,14 +86,16 @@ impl SideWindows {
     }
 
     /// Shows the open windows. The key Escape closes the front one, unless a dialog, a menu, a
-    /// text field or a drag has the key, which `is_covered` tells of the first two.
+    /// text field or a drag has the key, which `is_covered` tells of the first two. `private`
+    /// gets the places that AI clients do not see.
     pub fn show(
         &mut self,
         ctx: &Context,
         is_covered: bool,
-        view: CatalogView,
+        shown: Shown<'_>,
         focus: &mut Focus,
         requests: &mut Vec<Request>,
+        private: &mut Vec<Rect>,
     ) {
         let was_typing = std::mem::replace(&mut self.was_typing, ctx.text_edit_focused());
         let is_free = !is_covered && !was_typing;
@@ -104,13 +116,20 @@ impl SideWindows {
                 if focus.is_due(part) {
                     ctx.move_to_top(layer);
                 }
-                let has_focus = show(ctx, *window, before, &mut is_open, view, focus, requests);
+                let has_focus = show(ctx, *window, before, &mut is_open, shown, focus, requests);
+                let place = ctx.memory(|memory| memory.area_rect(window.id()));
+                if *window == SideWindow::File {
+                    private.extend(place);
+                }
                 focus.end_part(ctx, part);
-                if has_focus && let Some(rect) = ctx.memory(|own| own.area_rect(window.id())) {
+                if has_focus && let Some(rect) = place {
                     focus::frame(&ctx.layer_painter(layer), rect);
                 }
             }
             if !is_open {
+                if *window == SideWindow::File {
+                    requests.push(Request::Device(device::Act::CloseFile));
+                }
                 focus::leave(ctx, layer, *before);
             }
             is_open
@@ -125,7 +144,7 @@ fn show(
     window: SideWindow,
     before: &mut Option<Id>,
     is_open: &mut bool,
-    view: CatalogView,
+    shown: Shown<'_>,
     focus: &mut Focus,
     requests: &mut Vec<Request>,
 ) -> bool {
@@ -156,7 +175,12 @@ fn show(
         }),
         SideWindow::Settings => frame.resizable(false).show(ctx, |ui| {
             let has_focus = place(ui);
-            settings::content(ui, view, requests);
+            settings::content(ui, shown.catalog, requests);
+            has_focus
+        }),
+        SideWindow::File => frame.default_size([640.0, 480.0]).show(ctx, |ui| {
+            let has_focus = place(ui);
+            device::show_file(ui, shown.device.file(), requests);
             has_focus
         }),
     };

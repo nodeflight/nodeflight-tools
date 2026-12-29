@@ -17,6 +17,7 @@
 //! Thread that owns the port of a device and does everything on it, one action after
 //! another.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
@@ -31,11 +32,14 @@ use nf_core::digest::Digest;
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
 use nf_device::failure::is_silent;
 use nf_device::state::State;
-use nfcp::client::UptimeSample;
-use nfcp::file::DevicePath;
+use nfcp::client::{FileRead, Logged, UptimeSample};
+use nfcp::file::{DevicePath, Entry, EntryName, List};
 use nfcp::state::ChipId;
 use nfcp::{Client, Clock, Error, Session, Transport};
 
+use super::content::Content;
+use super::files::Folder;
+use super::log::{self, Gap};
 use crate::host::Wake;
 use crate::kept::LastBoard;
 
@@ -51,16 +55,55 @@ const FAREWELL: Duration = Duration::from_millis(300);
 /// the port. An operation of the system that takes longer ends with the program.
 const LAST_WAIT: Duration = Duration::from_millis(600);
 
-/// Work of the thread for the window. Each one has its [`Answer`].
+/// Time between two messages about the progress of a file.
+const PROGRESS: Duration = Duration::from_millis(100);
+/// Largest file that the thread reads for the window, in bytes.
+pub const LARGEST: u32 = 16 * 1024 * 1024;
+
+/// Number of a request, which its answers have as well. The window can have asked for the same
+/// thing again in the meantime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket(pub u64);
+
+/// Work of the thread for the window. Each one except [`Request::Cancel`] has its [`Answer`].
+/// None of them writes on the device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// Reads a file of the device for its digest.
     Digest(DevicePath),
+    List {
+        ticket: Ticket,
+        folder: Folder,
+    },
+    /// Reads a file for the window, in place of the one that is read now.
+    Read {
+        ticket: Ticket,
+        path: DevicePath,
+    },
+    /// Ends the last [`Request::Read`], which has no further answer.
+    Cancel,
 }
 
-/// Result of a [`Request`].
+/// Result of a [`Request`], or a part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
+    /// Entries of a directory in the order of their names.
+    Listing {
+        ticket: Ticket,
+        folder: Folder,
+        entries: Result<Vec<Entry>, String>,
+    },
+    /// Bytes of a file that the thread has so far, and its size.
+    Progress {
+        ticket: Ticket,
+        read: u32,
+        size: u32,
+    },
+    /// The last answer for a file.
+    Content {
+        ticket: Ticket,
+        content: Result<Content, String>,
+    },
     /// Digest of the content, or the refusal of the device.
     Digest {
         path: DevicePath,
@@ -86,6 +129,8 @@ pub enum Message {
     /// The device answers, and refuses to give its state.
     Refused(String),
     Answer(Answer),
+    /// Log of the device since the last message of this kind, in the order of its arrival.
+    Log(Vec<log::Entry>),
     /// The device is out of reach. The thread tries again.
     Lost(String),
     /// The last message: the thread ends.
@@ -139,16 +184,16 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
             outbox,
             is_ended,
         } = line;
+        let clock = self.clock();
         let mut server = Server {
-            patience: Rc::new(Patience {
-                clock: self.clock(),
-                is_ended,
-            }),
+            start: clock.now(),
+            patience: Rc::new(Patience { clock, is_ended }),
             port: port.clone(),
             requests,
             outbox,
             known: None,
-            unanswered: None,
+            held: Some(Held::First),
+            waiting: VecDeque::new(),
         };
         if let Some(end) = server.run(self) {
             server.outbox.send(Message::Ended(end));
@@ -380,8 +425,46 @@ enum Miss {
     Silent(String),
 }
 
+/// Why the thread holds the lines of a session back. The first state tells whether the device
+/// is the same one, and whether it has restarted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// The session is the first one of the connection.
+    First,
+    /// The link was lost.
+    Lost,
+    /// The device has begun a new session on the same link.
+    Renewed,
+}
+
+/// Requests of the window whose work takes several requests to the device. The thread does one
+/// of these at a time, and what else is due between them.
+#[derive(Default)]
+struct Work {
+    listings: VecDeque<Listing>,
+    transfer: Option<Transfer>,
+}
+
+/// Directory whose entries arrive one by one.
+struct Listing {
+    ticket: Ticket,
+    folder: Folder,
+    entries: Vec<Entry>,
+}
+
+/// File that is open on the device.
+struct Transfer {
+    ticket: Ticket,
+    file: FileRead,
+    data: Vec<u8>,
+    /// Time of the last message about the progress.
+    told: Duration,
+}
+
 /// The thread in its connection.
 struct Server<K> {
+    /// Time of the clock from which the times of the log count.
+    start: Duration,
     patience: Rc<Patience<K>>,
     /// Port at which the device was last.
     port: PortInfo,
@@ -389,8 +472,11 @@ struct Server<K> {
     outbox: Outbox,
     /// `None` until the first state.
     known: Option<Known>,
-    /// Request that a new session of the device has interrupted.
-    unanswered: Option<Request>,
+    /// `None` while the window gets each line of the log.
+    held: Option<Held>,
+    /// Files whose digests wait: the device has one open file, and a new session interrupts a
+    /// read.
+    waiting: VecDeque<DevicePath>,
 }
 
 impl<K: Clock> Server<K> {
@@ -521,6 +607,7 @@ impl<K: Clock> Server<K> {
         }
         match reason {
             Break::Error(error) => {
+                self.pass_log(&mut session);
                 let next = self.broken(&error);
                 close(session, Some(&error));
                 next
@@ -542,8 +629,12 @@ impl<K: Clock> Server<K> {
             return Next::End(Some(End::Failed(text)));
         }
         // The window asks again when the device is back.
-        self.unanswered = None;
+        self.waiting.clear();
         self.requests.try_iter().for_each(drop);
+        // A session that ends before its first state was no return of the device.
+        if self.held.replace(Held::Lost).is_none() {
+            self.tell_log(&[Gap::Lost], Vec::new());
+        }
         self.outbox.send(Message::Lost(text));
         Next::Reconnect
     }
@@ -556,7 +647,10 @@ impl<K: Clock> Server<K> {
         loop {
             // The device behind the port can be another one after each start of a session.
             let chip = match session.chip_id() {
-                Err(Error::SessionRestarted) => continue,
+                Err(Error::SessionRestarted) => {
+                    self.renewed(session);
+                    continue;
+                }
                 chip => chip?,
             };
             if let Some(known) = &self.known
@@ -569,17 +663,42 @@ impl<K: Clock> Server<K> {
                 }));
             }
             match self.watch(session, &chip) {
-                Err(Error::SessionRestarted) => {}
+                Err(Error::SessionRestarted) => self.renewed(session),
                 Err(error) => return Err(error.into()),
             }
         }
     }
 
-    /// Reads the state of a chip until the session restarts or fails.
+    /// Takes note that the device has begun a new session.
+    fn renewed<T: Transport, C: Clock>(&mut self, session: &mut Session<'_, T, C>) {
+        if self.held.is_none() {
+            let lines = session.take_ended_logs();
+            self.tell_log(&[], lines);
+            self.held = Some(Held::Renewed);
+        }
+    }
+
+    /// Serves a chip until the session restarts or fails.
     fn watch<T: Transport, C: Clock>(
         &mut self,
         session: &mut Session<'_, T, C>,
         chip: &Option<ChipId>,
+    ) -> Result<Infallible, Error> {
+        let mut work = Work::default();
+        let result = self.serve(session, chip, &mut work);
+        if let Err(error) = &result {
+            // The open file is gone with the session.
+            work.fail(&self.outbox, error);
+        }
+        result
+    }
+
+    /// Reads the state again and again, and does the work of the window in between.
+    fn serve<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        chip: &Option<ChipId>,
+        work: &mut Work,
     ) -> Result<Infallible, Error> {
         let mut last_refusal = None;
         loop {
@@ -588,20 +707,25 @@ impl<K: Clock> Server<K> {
                     last_refusal = None;
                     let chip = chip.clone();
                     let known = self.known.replace(Known { chip, uptime });
+                    let has_restarted = known
+                        .as_ref()
+                        .is_some_and(|known| known.uptime.is_before_restart(&uptime));
+                    self.release_log(session, has_restarted);
                     self.outbox.send(match known {
                         None => Message::Connected {
                             chip: self.known.as_ref().and_then(|known| known.chip.clone()),
                             reading,
                         },
-                        Some(known) => Message::State {
+                        Some(_) => Message::State {
                             path: self.port.path.clone(),
-                            has_restarted: known.uptime.is_before_restart(&uptime),
+                            has_restarted,
                             reading,
                         },
                     });
                 }
                 Err(error) if self.known.is_none() || ends_session(&error) => return Err(error),
                 Err(error) => {
+                    self.release_log(session, false);
                     let refusal = error.to_string();
                     if last_refusal.as_ref() != Some(&refusal) {
                         self.outbox.send(Message::Refused(refusal.clone()));
@@ -609,53 +733,289 @@ impl<K: Clock> Server<K> {
                     }
                 }
             }
-            self.pause(session)?;
+            self.pause(session, work)?;
         }
     }
 
-    /// Carries out requests until the next reading is due, and keeps the session alive.
+    /// Works until the next reading is due, and keeps the session alive.
     fn pause<T: Transport, C: Clock>(
         &mut self,
         session: &mut Session<'_, T, C>,
+        work: &mut Work,
     ) -> Result<(), Error> {
         let end = self.patience.clock.now() + INTERVAL;
         loop {
-            while let Some(request) = self
-                .unanswered
-                .take()
-                .or_else(|| self.requests.try_recv().ok())
-            {
-                self.carry_out(session, request)?;
-            }
+            self.accept(session, work)?;
+            let is_busy = self.step(session, work)?;
+            self.pass_log(session);
             let rest = end.saturating_sub(self.patience.clock.now());
             if rest.is_zero() {
                 return Ok(());
             }
-            // The window does not show the log, whose lines would pile up in the client.
-            session.wait_log(rest.min(SLICE))?;
+            if !is_busy {
+                session.pause(rest.min(SLICE))?;
+                self.pass_log(session);
+            }
         }
     }
 
-    fn carry_out<T: Transport, C: Clock>(
+    /// Takes the requests of the window.
+    fn accept<T: Transport, C: Clock>(
         &mut self,
         session: &mut Session<'_, T, C>,
-        request: Request,
+        work: &mut Work,
     ) -> Result<(), Error> {
-        let answer = match &request {
-            Request::Digest(path) => match session.read_file(path) {
-                Err(error) if ends_session(&error) => {
-                    self.unanswered = Some(request);
-                    return Err(error);
+        while let Ok(request) = self.requests.try_recv() {
+            match request {
+                Request::Digest(path) => self.waiting.push_back(path),
+                Request::List { ticket, folder } => work.listings.push_back(Listing {
+                    ticket,
+                    folder,
+                    entries: Vec::new(),
+                }),
+                Request::Read { ticket, path } => {
+                    // The request has left the channel: also a failed close needs its answer.
+                    let closed = work.cancel(session).map_err(Refusal::from);
+                    match closed.and_then(|()| open(session, &path)) {
+                        Ok(file) => {
+                            self.outbox.send(Message::Answer(Answer::Progress {
+                                ticket,
+                                read: 0,
+                                size: file.size(),
+                            }));
+                            work.transfer = Some(Transfer {
+                                ticket,
+                                file,
+                                data: Vec::new(),
+                                told: self.patience.clock.now(),
+                            });
+                        }
+                        Err(refusal) => {
+                            let (text, end) = refusal.into_parts();
+                            let content = Err(text);
+                            let answer = Answer::Content { ticket, content };
+                            self.outbox.send(Message::Answer(answer));
+                            if let Some(error) = end {
+                                return Err(error);
+                            }
+                        }
+                    }
                 }
-                content => Answer::Digest {
-                    path: path.clone(),
-                    digest: content.map(Digest::of).map_err(|error| error.to_string()),
-                },
-            },
+                Request::Cancel => work.cancel(session)?,
+            }
+        }
+        // The read for a digest would close the file of the transfer.
+        while work.transfer.is_none()
+            && let Some(path) = self.waiting.pop_front()
+        {
+            self.digest(session, path)?;
+        }
+        Ok(())
+    }
+
+    fn digest<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        path: DevicePath,
+    ) -> Result<(), Error> {
+        let digest = match session.read_file(&path) {
+            Err(error) if ends_session(&error) => {
+                self.waiting.push_front(path);
+                return Err(error);
+            }
+            content => content.map(Digest::of).map_err(|error| error.to_string()),
         };
+        let answer = Answer::Digest { path, digest };
         self.outbox.send(Message::Answer(answer));
         Ok(())
     }
+
+    /// Sends one request to the device for the work. Returns whether there was any.
+    fn step<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        work: &mut Work,
+    ) -> Result<bool, Error> {
+        // A listing is short, and does not disturb the open file.
+        if let Some(listing) = work.listings.front_mut() {
+            let end = match listing.next(session) {
+                Ok(true) => return Ok(true),
+                Ok(false) => Ok(()),
+                Err(error) if ends_session(&error) => return Err(error),
+                Err(error) => Err(error.to_string()),
+            };
+            if let Some(listing) = work.listings.pop_front() {
+                self.outbox.send(Message::Answer(listing.answer(end)));
+            }
+            return Ok(true);
+        }
+        let Some(transfer) = &mut work.transfer else {
+            return Ok(false);
+        };
+        let ticket = transfer.ticket;
+        let content = match session.read_part(&mut transfer.file) {
+            Ok(part) => {
+                transfer.data.extend(part);
+                if !transfer.file.is_complete() {
+                    let now = self.patience.clock.now();
+                    if now >= transfer.told + PROGRESS {
+                        transfer.told = now;
+                        self.outbox.send(Message::Answer(Answer::Progress {
+                            ticket,
+                            read: transfer.file.position(),
+                            size: transfer.file.size(),
+                        }));
+                    }
+                    return Ok(true);
+                }
+                Ok(Content::new(std::mem::take(&mut transfer.data)))
+            }
+            Err(error) if ends_session(&error) => return Err(error),
+            Err(error) => Err(error.to_string()),
+        };
+        let answer = Answer::Content { ticket, content };
+        self.outbox.send(Message::Answer(answer));
+        work.cancel(session)?;
+        Ok(true)
+    }
+
+    /// Gives the window the lines that have arrived, unless they are held back.
+    fn pass_log<T: Transport, C: Clock>(&self, session: &mut Session<'_, T, C>) {
+        if self.held.is_none() {
+            self.tell_log(&[], session.take_timed_logs());
+        }
+    }
+
+    /// Gives the window the lines behind the gap that has held them back.
+    fn release_log<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        has_restarted: bool,
+    ) {
+        let gaps: &[Gap] = match (self.held.take(), has_restarted) {
+            (Some(Held::First), _) => &[Gap::Connected],
+            (Some(Held::Lost), false) | (Some(Held::Renewed), false) => &[Gap::Reconnected],
+            (Some(Held::Lost), true) => &[Gap::Reconnected, Gap::Restarted],
+            (Some(Held::Renewed) | None, true) => &[Gap::Restarted],
+            (None, false) => &[],
+        };
+        self.tell_log(gaps, session.take_timed_logs());
+    }
+
+    fn tell_log(&self, gaps: &[Gap], lines: Vec<Logged>) {
+        if gaps.is_empty() && lines.is_empty() {
+            return;
+        }
+        let since = |at: Duration| at.saturating_sub(self.start);
+        // The gap is before its lines, also in time.
+        let now = lines.first().map(|line| line.at);
+        let now = since(now.unwrap_or_else(|| self.patience.clock.now()));
+        let gaps = gaps.iter().map(|gap| log::Entry::gap(now, *gap));
+        let lines = lines.iter();
+        let lines = lines.map(|line| log::Entry::line(since(line.at), &line.message));
+        self.outbox.send(Message::Log(gaps.chain(lines).collect()));
+    }
+}
+
+impl Work {
+    /// Ends the read of a file, and closes the file on the device.
+    fn cancel<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<(), Error> {
+        let Some(transfer) = self.transfer.take() else {
+            return Ok(());
+        };
+        match session.close_file(transfer.file) {
+            Err(error) if ends_session(&error) => Err(error),
+            // A file that was open for a read has nothing to lose.
+            _ => Ok(()),
+        }
+    }
+
+    /// Answers what the end of the session leaves undone.
+    fn fail(self, outbox: &Outbox, error: &Error) {
+        let error = error.to_string();
+        for listing in self.listings {
+            let answer = listing.answer(Err(error.clone()));
+            outbox.send(Message::Answer(answer));
+        }
+        if let Some(Transfer { ticket, .. }) = self.transfer {
+            let content = Err(error);
+            let answer = Answer::Content { ticket, content };
+            outbox.send(Message::Answer(answer));
+        }
+    }
+}
+
+impl Listing {
+    /// Requests the next entry. Returns whether there was one.
+    fn next<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<bool, Error> {
+        let index = u16::try_from(self.entries.len()).map_err(|_| Error::DirectoryTooLong)?;
+        let directory = self.folder.directory();
+        let entry = session.call(&List { index, directory })?;
+        let is_entry = entry.is_some();
+        self.entries.extend(entry);
+        Ok(is_entry)
+    }
+
+    fn answer(mut self, end: Result<(), String>) -> Answer {
+        self.entries.sort_by(|a, b| name(a).cmp(name(b)));
+        Answer::Listing {
+            ticket: self.ticket,
+            folder: self.folder,
+            entries: end.map(|()| self.entries),
+        }
+    }
+}
+
+fn name(entry: &Entry) -> &str {
+    let (EntryName::Whole(name) | EntryName::Cut(name)) = &entry.name;
+    name
+}
+
+/// Why a file is not open.
+enum Refusal {
+    Device(Error),
+    /// Size of the file.
+    TooLarge(u32),
+}
+
+impl From<Error> for Refusal {
+    fn from(error: Error) -> Self {
+        Self::Device(error)
+    }
+}
+
+impl Refusal {
+    /// Returns the text, and the error when it ends the session.
+    fn into_parts(self) -> (String, Option<Error>) {
+        match self {
+            Self::Device(error) => (error.to_string(), Some(error).filter(ends_session)),
+            Self::TooLarge(size) => {
+                let limit = LARGEST / (1024 * 1024);
+                let text = format!("[file error]: File too large, {size} bytes, limit {limit} MiB");
+                (text, None)
+            }
+        }
+    }
+}
+
+/// Opens a file, unless it is too large for the window.
+fn open<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+    path: &DevicePath,
+) -> Result<FileRead, Refusal> {
+    let file = session.open_file(path)?;
+    let size = file.size();
+    if size > LARGEST {
+        session.close_file(file)?;
+        return Err(Refusal::TooLarge(size));
+    }
+    Ok(file)
 }
 
 /// Returns whether nothing more can be asked in the session as it was.

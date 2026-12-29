@@ -43,7 +43,7 @@ impl From<Panel> for PanelKind {
     }
 }
 
-/// Returns the panel as clients know it; `None` for the one of the device, of which they learn
+/// Returns the panel as clients know it; `None` for those of the device, of which they learn
 /// nothing.
 fn known(kind: PanelKind) -> Option<Panel> {
     Some(match kind {
@@ -54,7 +54,7 @@ fn known(kind: PanelKind) -> Option<Panel> {
         PanelKind::Inspector => Panel::Inspector,
         PanelKind::Problems => Panel::Problems,
         PanelKind::Variables => Panel::Variables,
-        PanelKind::Device => return None,
+        PanelKind::Device | PanelKind::Log => return None,
         PanelKind::Changes => Panel::Changes,
     })
 }

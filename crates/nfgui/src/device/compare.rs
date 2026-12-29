@@ -273,7 +273,7 @@ impl Place {
         let Some(expected) = digest_of(build, path) else {
             return unknown(format!("Project has no file {path}"));
         };
-        match files.get(path) {
+        match files.digests.get(path) {
             None | Some(DeviceFile::Asked) => {
                 return unknown(format!("Comparing {path} with the project"));
             }

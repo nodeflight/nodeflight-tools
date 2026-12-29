@@ -26,6 +26,7 @@ use nf_diagram::{
 };
 
 use crate::catalog::CatalogView;
+use crate::device;
 use crate::dock::PanelKind;
 use crate::focus::Step;
 use crate::stages::StageAct;
@@ -182,6 +183,8 @@ pub enum Request {
     ChooseDevice,
     /// Ends the connection with the device.
     Disconnect,
+    /// Acts on the files or the log of the device.
+    Device(device::Act),
     /// Shows the window in this theme, also in later runs.
     ChooseTheme(ThemePreference),
     /// Puts every panel at its default place.
@@ -258,7 +261,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
@@ -297,6 +300,7 @@ impl Action {
         Self::Panel(PanelKind::Problems),
         Self::Panel(PanelKind::Variables),
         Self::Panel(PanelKind::Changes),
+        Self::Panel(PanelKind::Log),
         Self::Settings,
         Self::Shortcuts,
     ];
@@ -334,6 +338,7 @@ impl Action {
             Self::Panel(PanelKind::Problems) => "Panel Problems",
             Self::Panel(PanelKind::Variables) => "Panel Variables",
             Self::Panel(PanelKind::Changes) => "Panel Changes",
+            Self::Panel(PanelKind::Log) => "Panel Log",
             Self::Settings => "Settings",
             Self::Shortcuts => "Keyboard shortcuts",
         }
@@ -378,6 +383,7 @@ impl Action {
             Self::Panel(PanelKind::Device) => icon::PLUGS,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
             Self::Panel(PanelKind::Variables) => icon::TABLE,
+            Self::Panel(PanelKind::Log) => icon::SCROLL,
             Self::Settings => icon::GEAR,
             Self::Shortcuts => icon::KEYBOARD,
         }

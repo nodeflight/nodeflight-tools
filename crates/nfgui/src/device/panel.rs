@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Board, Cause, Device, Link};
+use super::{Board, Cause, Device, Link, files};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -76,6 +76,7 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 port,
                 board,
                 refusal,
+                files,
                 ..
             } => {
                 if let Some(verdict) = verdict {
@@ -91,6 +92,8 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                     self::place(ui, place, document, requests);
                 }
                 schedules(ui, board);
+                ui.separator();
+                files::show(ui, &files.folders, device.file(), requests);
             }
             Link::Lost {
                 port, board, error, ..

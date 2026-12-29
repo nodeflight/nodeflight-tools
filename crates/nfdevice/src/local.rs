@@ -16,12 +16,11 @@
 
 //! Files of the host.
 
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io::{self, Read};
 use std::path::Path;
 
-pub use nf_device::local::create;
+pub use nf_device::local::{create, replace};
 
 use crate::failure::Failure;
 
@@ -38,30 +37,4 @@ pub fn read(path: &Path) -> Result<Vec<u8>, Failure> {
         fs::read(path)
     };
     bytes.map_err(|error| nf_device::Failure::Read(path.to_owned(), error).into())
-}
-
-/// Replaces the content of an existing file. Other programs see the old or the
-/// new content, never a part. A symbolic link stays one.
-pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let path = fs::canonicalize(path)?;
-    let permissions = fs::metadata(&path)?.permissions();
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = path.with_file_name(name);
-    let mut options = OpenOptions::new();
-    let mut file = options.write(true).create_new(true).open(&temporary)?;
-    let write = || {
-        // First the permissions: the content of a private file stays private.
-        file.set_permissions(permissions)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, &path)
-    };
-    let result = write();
-    if result.is_err() {
-        // The first error is the one to report.
-        let _ = fs::remove_file(&temporary);
-    }
-    result
 }

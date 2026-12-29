@@ -94,6 +94,7 @@ struct TestHost {
     choice: Rc<RefCell<Option<PathBuf>>>,
     is_choosing: Rc<Cell<bool>>,
     directory_use: Rc<Cell<Option<DirectoryUse>>>,
+    copy_name: Rc<RefCell<Option<String>>>,
 }
 
 impl Host for TestHost {
@@ -116,6 +117,11 @@ impl Host for TestHost {
     fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice {
         self.directory_use.set(Some(purpose));
         self.choose_project(directory)
+    }
+
+    fn choose_copy(&self, name: &str) -> FileChoice {
+        self.copy_name.replace(Some(name.to_owned()));
+        self.choose_project(None)
     }
 
     fn devices(&self) -> Arc<dyn DeviceAccess> {
@@ -203,6 +209,7 @@ impl Place {
         let choice = Rc::new(RefCell::new(None));
         let is_choosing = Rc::new(Cell::new(false));
         let directory_use = Rc::new(Cell::new(None));
+        let copy_name = Rc::new(RefCell::new(None));
         let host = TestHost {
             devices,
             state: state.to_owned(),
@@ -210,6 +217,7 @@ impl Place {
             choice: choice.clone(),
             is_choosing: is_choosing.clone(),
             directory_use: directory_use.clone(),
+            copy_name: copy_name.clone(),
         };
         let theme = Cell::new(ThemePreference::default());
         let harness = Harness::builder()
@@ -231,6 +239,7 @@ impl Place {
             choice,
             is_choosing,
             directory_use,
+            copy_name,
         };
         editor.settle();
         editor
@@ -252,6 +261,8 @@ pub struct Editor {
     pub is_choosing: Rc<Cell<bool>>,
     /// What the last dialog of the system for a directory was for.
     pub directory_use: Rc<Cell<Option<DirectoryUse>>>,
+    /// Name that the last dialog of the system for a copy has proposed.
+    pub copy_name: Rc<RefCell<Option<String>>>,
 }
 
 impl Editor {

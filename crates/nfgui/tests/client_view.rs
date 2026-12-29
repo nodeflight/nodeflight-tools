@@ -210,25 +210,30 @@ fn a_panel_opens_and_closes() {
     assert_eq!(set("variables", true), (true, true));
 }
 
-/// The panel is there, and clients neither learn of it nor open or close it.
+/// The panels are there, and clients neither learn of them nor open or close them.
 #[test]
-fn the_panel_of_the_device_is_unknown_to_a_client() {
+fn the_panels_of_the_device_are_unknown_to_a_client() {
     let (_place, mut editor, client) = open("Read");
-    assert!(editor.has("Device"));
-    let mut set = |open: bool| {
-        let arguments = json!({"panel": "device", "open": open});
-        let answer = ai::during(&mut editor, || client.call("set_panel", &arguments));
-        ai::error(answer)
-    };
-    for is_open in [true, false] {
-        let error = set(is_open);
-        assert!(error.starts_with("[argument error]: "), "{error}");
+    for (panel, tab) in [("device", "Device"), ("log", "Log")] {
+        assert!(editor.has(tab));
+        let mut set = |open: bool| {
+            let arguments = json!({"panel": panel, "open": open});
+            let answer = ai::during(&mut editor, || client.call("set_panel", &arguments));
+            ai::error(answer)
+        };
+        for is_open in [true, false] {
+            let error = set(is_open);
+            assert!(error.starts_with("[argument error]: "), "{error}");
+        }
+        assert!(editor.has(tab));
+        let before = view(&client);
+        assert!(
+            !before.to_string().contains(&format!("\"{panel}\"")),
+            "{before}"
+        );
+        editor.click(tab);
+        assert_eq!(view(&client), before, "{panel}");
     }
-    assert!(editor.has("Device"));
-    let before = view(&client);
-    assert!(!before.to_string().contains("device"), "{before}");
-    editor.click("Device");
-    assert_eq!(view(&client), before);
 }
 
 /// The client shows and hides nothing under the hands of the user, whose action goes on.

@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
+use eframe::egui::{Align2, Area, Context, Frame, Id, LayerId, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
 use nf_app::{LeftWire, LostStage, ScenarioState, SlotChange, StepId, UnsetValue};
 use nf_core::digest::Digest;
@@ -92,6 +92,11 @@ impl End {
 /// Messages of the window, the oldest first.
 #[derive(Debug, Default)]
 pub struct Toasts(Vec<Toast>);
+
+/// Returns the layer of the messages, which is among those of the tooltips.
+pub fn layer() -> LayerId {
+    LayerId::new(Order::Tooltip, Id::unique("toasts"))
+}
 
 impl Toasts {
     /// Shows a result for a few seconds.
@@ -291,7 +296,7 @@ impl Toasts {
             return;
         }
         let mut dismissed = None;
-        let area = Area::new(Id::unique("toasts")).order(Order::Tooltip);
+        let area = Area::new(layer().id).order(layer().order);
         let area = area.anchor(Align2::CENTER_BOTTOM, vec2(0.0, -40.0));
         area.show(ctx, |ui| {
             for (index, toast) in self.0.iter().enumerate() {

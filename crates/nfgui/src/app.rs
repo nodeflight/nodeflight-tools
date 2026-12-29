@@ -25,7 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    CentralPanel, Context, Event, FontDefinitions, Frame, Panel, Popup, Rect, Ui,
+    CentralPanel, Context, Event, FontDefinitions, Frame, Order, Panel, Popup, Rect, Ui,
     UserAttentionType, ViewportCommand,
 };
 use nf_app::command::Command;
@@ -35,6 +35,7 @@ use nf_app::{
 use nf_core::Shown;
 use nf_core::diagnostic::Severity;
 use nf_core::output::BuildDirectory;
+use nf_device::local;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
 use nf_mcp::Busy;
 
@@ -71,8 +72,8 @@ use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel}
 use crate::start::{Destination, Start};
 use crate::tabs::{Tab, TabId, Tabs};
 use crate::theme;
-use crate::toasts::Toasts;
-use crate::windows::{SideWindow, SideWindows};
+use crate::toasts::{self, Toasts};
+use crate::windows::{self, SideWindow, SideWindows};
 
 /// Editor with one project.
 pub struct App {
@@ -90,6 +91,7 @@ pub struct App {
     late_reads: Option<Vec<String>>,
     /// Belongs to the window, whatever project is open.
     device: Device,
+    log: device::LogPanel,
     /// Places in the last frame that show the device. Pictures for AI clients leave them out.
     private: Vec<Rect>,
     /// Changes by AI clients that the user can have missed.
@@ -148,6 +150,8 @@ enum Purpose {
         project: ProjectKey,
         last: PathBuf,
     },
+    /// Place for a copy of a file of the device.
+    Copy(Arc<device::Content>),
     /// Directory for the entries of a new project.
     NewProject {
         dialog: NewProjectDialog,
@@ -335,6 +339,7 @@ impl App {
         let wake: Wake = Arc::new(move || frame.request_repaint());
         let mut app = Self {
             device: Device::new(host.devices(), wake.clone()),
+            log: device::LogPanel::default(),
             private: Vec::new(),
             host,
             wake,
@@ -824,6 +829,15 @@ impl App {
                     self.ask_directory(Some(path.unwrap_or(last)));
                 }
             }
+            (Purpose::Copy(_), None) => {}
+            // The messages name no file: AI clients see them, and nothing of the device.
+            (Purpose::Copy(content), Some(path)) => match local::write(&path, content.bytes()) {
+                Ok(()) => self.toasts.result("Saved copy", now),
+                Err(error) => {
+                    let error = format!("[io error]: Cannot write copy, {}", error.kind());
+                    self.toasts.error(error);
+                }
+            },
             (Purpose::NewProject { mut dialog, target }, path) => {
                 dialog.chosen(target, path);
                 self.dialog = Some(Dialog::NewProject(dialog));
@@ -1023,6 +1037,7 @@ impl App {
                 }
             }
             Request::Disconnect => self.device.disconnect(),
+            Request::Device(act) => self.act_on_device(ctx, act, now),
             Request::ChooseTheme(theme) => {
                 ctx.set_theme(theme);
                 if let Err(error) = self.kept.write_theme(theme) {
@@ -1538,6 +1553,33 @@ impl App {
         }
     }
 
+    fn act_on_device(&mut self, ctx: &Context, act: device::Act, now: f64) {
+        match act {
+            device::Act::OpenFolder(folder) => self.device.open_folder(folder),
+            device::Act::CloseFolder(folder) => self.device.close_folder(&folder),
+            device::Act::ReadFile(path) => {
+                if self.device.read_file(path) {
+                    self.windows.open(SideWindow::File, &mut self.focus);
+                }
+            }
+            device::Act::CancelRead => self.device.cancel_read(),
+            device::Act::CloseFile => self.device.close_file(),
+            device::Act::SaveCopy => {
+                if let (None, Some((content, name))) = (&self.choice, self.device.copy()) {
+                    self.choice = Some(Choice {
+                        purpose: Purpose::Copy(content),
+                        answer: self.host.choose_copy(&name),
+                    });
+                }
+            }
+            device::Act::CopyLog(lines) => {
+                ctx.copy_text(lines);
+                self.toasts.result("Copied log", now);
+            }
+            device::Act::ClearLog => self.device.clear_log(),
+        }
+    }
+
     /// Takes the messages of the device. The open project remembers the board that answers, and
     /// the new path of its board.
     fn poll_device(&mut self) {
@@ -1885,9 +1927,11 @@ impl App {
         let Some(shots) = self.document.as_mut().and_then(Document::shots_mut) else {
             return;
         };
+        let mut private = self.private.clone();
+        private.extend(private_tooltips(ctx, &self.private));
         let due = std::mem::take(shots).into_iter();
         *shots = due
-            .filter_map(|shot| shot.follow(ctx, now, &self.private))
+            .filter_map(|shot| shot.follow(ctx, now, &private))
             .collect();
         if !shots.is_empty() {
             ctx.request_repaint();
@@ -2205,6 +2249,22 @@ fn is_hidden(ctx: &Context) -> bool {
     ctx.input(|input| input.viewport().visible() == Some(false))
 }
 
+/// Returns the places of the tooltips of private places. They can lie outside of these.
+fn private_tooltips(ctx: &Context, private: &[Rect]) -> Vec<Rect> {
+    let pointer = ctx.pointer_hover_pos();
+    if !pointer.is_some_and(|pointer| private.iter().any(|place| place.contains(pointer))) {
+        return Vec::new();
+    }
+    ctx.memory(|memory| {
+        let layers = memory.areas().visible_layer_ids().into_iter();
+        let tooltips =
+            layers.filter(|layer| layer.order == Order::Tooltip && *layer != toasts::layer());
+        tooltips
+            .filter_map(|layer| memory.area_rect(layer.id))
+            .collect()
+    })
+}
+
 impl eframe::App for App {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
@@ -2281,6 +2341,7 @@ impl eframe::App for App {
             pins: &mut self.pins,
             variables: &mut self.variables,
             device,
+            log: &mut self.log,
             private: &mut self.private,
             focus: &mut self.focus,
             requests: &mut requests,
@@ -2296,11 +2357,15 @@ impl eframe::App for App {
             }
         });
         let has_dialog = self.has_dialog();
-        let view = self.catalog.view();
+        let shown = windows::Shown {
+            catalog: self.catalog.view(),
+            device: &self.device,
+        };
         let is_covered = has_dialog || had_menu;
         let focus = &mut self.focus;
+        let private = &mut self.private;
         self.windows
-            .show(&ctx, is_covered, view, focus, &mut requests);
+            .show(&ctx, is_covered, shown, focus, &mut requests, private);
         self.focus.end();
         self.focus.cover(&ctx, has_dialog);
         self.show_dialog(&ctx, now);

@@ -78,10 +78,11 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Pins | [Pins](#pins) and DMA streams in use, and unused peripherals. The panel is a tab behind the panel Project at first |
 | Graph area | Open graphs. A double click on a block with a graph opens that graph; the names above the graph lead back |
 | Panel Inspector | Fields of the selection, or of the graph when nothing is selected |
-| Panel Device | Connected [device](#device), its state, and how it compares with the project. The panel is a tab behind the panel Inspector at first |
+| Panel Device | Connected [device](#device), its state, how it compares with the project, and its [files](#files-of-the-device). The panel is a tab behind the panel Inspector at first |
 | Panel Problems | [Diagnostics](#problems) of the project, as in `nfutil check`, and the number of each kind. A click on one shows the item that it is about |
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
+| Panel Log | [Lines](#log-of-the-device) that the connected device logs. The panel is a tab behind the panel Problems at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, the [device](#device), and the numbers of errors and warnings |
 
 A drag of its tab moves a panel. A drop as a tab of the graph area, or of a whole row or
@@ -188,6 +189,8 @@ change of a setting counts.
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
 | List the [unsaved changes](#unsaved-changes) | `Show changes` in the menu of the window, or the panel Changes |
 | Connect a [device](#device) | `Connect device` in the menu of the window, or `Connect...` in the panel Device |
+| Read the [log](#log-of-the-device) of the device | The panel Log |
+| Show a [file of the device](#files-of-the-device), save a copy | `Files` in the panel Device |
 | Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Graph above | `Alt+Up` |
@@ -933,9 +936,9 @@ A build does not send anything to a device.
 
 ## Device
 
-The editor connects to a device over a serial port, shows its state and compares it with the
-open project. It only reads: nothing is written to the device. A window has one device at a
-time, with or without a project, and keeps it when another project opens.
+The editor connects to a device over a serial port, shows its state, its log and its files, and
+compares it with the open project. It only reads: nothing is written to the device. A window has
+one device at a time, with or without a project, and keeps it when another project opens.
 
 ### Connect
 
@@ -1031,6 +1034,78 @@ there is no item:
 The mark goes with a change of the project that changes the file, with the connection, and with
 a load that does not stop there. A move of a block changes no file. A stop at the links or at
 the schedules has a reason and no line.
+
+### Log of the device
+
+The panel Log has the lines that the device logs, the oldest first, also those that arrive
+during a request. The device keeps no log for later: the lines from before the connection are
+not there.
+
+The time in front of a line is the time of its arrival at the computer, in seconds since the
+press of `Connect`. The device sends no time with a line. The lines of one transfer have
+nearly the same time.
+
+| Mark | Condition |
+| - | - |
+| `-- Connected --` | A connection begins |
+| `-- Link lost --` | The device is silent, or the port is gone |
+| `-- Connected again, log lines missed --` | The device answers again. Its lines from between are lost |
+| `-- Device restarted, first log lines missed --` | The device has restarted. Its lines from before the new session are lost |
+
+Lines that arrive before the device has given its ID and its state wait for them, so the mark
+is in front of its lines. The lines of another chip do not appear. When the link is lost again
+before the device has given both, these lines are dropped.
+
+| Element | Effect |
+| - | - |
+| Search | Only the lines with the text are in the list, without regard to upper and lower case, and the matches are marked. `<n> of <m>` counts them. The search does not look at the times |
+| `Follow` | The list scrolls with the new lines. A scroll upwards turns it off, and one to the end turns it on. While it is off, the lines in view stay at their places |
+| `Clear` | Removes every line |
+| `Copy` | Copies the lines of the list with their times, with a search only the matching ones |
+
+- The text of the lines can be selected.
+- The panel holds 10000 lines and marks. The oldest ones go first, and `<n> older lines gone`
+  counts them.
+- The lines stay after the end of the connection, until `Clear` or the end of the program. A
+  new connection adds its lines below.
+- Control characters appear as an escape, such as `\u{1b}`.
+
+### Files of the device
+
+The section `Files` of the panel Device shows the files of the connected device as a tree with
+the name, the size in bytes and `read-only`. The section is closed at first. The editor reads a
+directory when it opens, and again with the button beside its name; it reads none by itself.
+
+| Entry | Meaning |
+| - | - |
+| Name with `...` at the end | The device has cut the name. The entry cannot be opened |
+| Name with `…` at the end | The panel has no space for the rest of the name. The tooltip has all of it |
+| `[device error]: ...` below a directory | The device does not give its entries. The other directories stay |
+
+A click on a file opens the window `File of the device`, which has one file at a time. During
+the read, it shows the number of bytes, and `Cancel` ends the read. So does closing the window.
+
+| Content | View |
+| - | - |
+| UTF-8 without control characters, except tabs and ends of lines | Text with line numbers. A line shows its first 2000 characters |
+| Any other | Bytes in hexadecimal and as ASCII, of the first 64 KiB |
+
+`Save copy...` writes the whole file to a path that a dialog of the system asks for. The dialog
+asks before it replaces a file.
+
+| Text | Condition |
+| - | - |
+| `[file error]: File too large, <n> bytes, limit 16 MiB` | The editor reads no larger file. `nfdevice get` copies it |
+| `[file error]: Read cancelled by user` | `Cancel` |
+| `Read before the last restart, load or loss of the link` | The content can be out of date. A click on the file reads it again |
+| `[io error]: Cannot write copy, <reason>` | The copy is not written |
+
+- A restart, another load and a lost link close the tree, as its entries can be others. They end
+  a read with an error.
+- A device has one open file. The read for a [stopped load](#stopped-load) therefore waits for
+  the end of the read of the user. Directories, the state and the log go on during a read.
+- The log and the state can be a little later during a read, since a device answers one request
+  at a time.
 
 ## AI client
 
@@ -1152,7 +1227,8 @@ panel, with the [tools for the window](nfmcp.md#tools-for-the-window). This is n
 the project and no step of the undo history.
 
 - The window does not come to the front, and the keyboard stays where it is.
-- A client learns nothing of a connected [device](#device), and does not know the panel Device.
+- A client learns nothing of a connected [device](#device), and does not know the panels Device
+  and Log.
 - Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
   keys act on this selection, as on one of the user. See
   [Actions just after a change](#actions-just-after-a-change).
@@ -1187,9 +1263,9 @@ client, like everything that the client reads.
   do not limit it.
 - Other windows, the desktop and dialogs of the system, such as the one to choose a file, are
   not in it.
-- The [device](#device) is not in it: the panel Device, its text in the status bar and the dialog
-  with the ports are covered in grey. The mark of a block at which a load has stopped is there,
-  without its reason.
+- The [device](#device) is not in it: the panels Device and Log, the window with a file of the
+  device, its text in the status bar, their tooltips and the dialog with the ports are covered in
+  grey. The mark of a block at which a load has stopped is there, without its reason.
 - The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
   and nothing else changes.
 - The token of the client is never in it: the dialog `AI client` puts the token on the clipboard

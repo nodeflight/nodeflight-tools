@@ -52,6 +52,7 @@ pub struct Panels<'a> {
     pub pins: &'a mut PinPanel,
     pub variables: &'a mut VariablePanel,
     pub device: device::View<'a>,
+    pub log: &'a mut device::LogPanel,
     /// Gets the places that AI clients do not see.
     pub private: &'a mut Vec<Rect>,
     pub focus: &'a mut Focus,
@@ -143,6 +144,13 @@ impl Panels<'_> {
                 self.private.push(ui.max_rect().expand(FRAME));
             }
             return device::show(ui, self.device, document, self.requests);
+        }
+        if kind == PanelKind::Log {
+            let device = self.device.device;
+            if device.is_log_private() {
+                self.private.push(ui.max_rect().expand(FRAME));
+            }
+            return self.log.show(ui, device, self.requests);
         }
         let Some(document) = self.document.as_deref_mut() else {
             ui.weak("No open project");

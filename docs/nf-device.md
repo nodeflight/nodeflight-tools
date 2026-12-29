@@ -55,7 +55,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `restart` | Restart, and the wait for the end of a load |
 | `values`, `show` | Syntax, type and range of a value; texts of a load, a log line, a value, the heap and a schedule |
 | `load` | `StoppedLoad`: place, reason, item of the project and log; `Stop::of` finds the item for a load status |
-| `local` | `create`: a new file of the host, never in place of another one |
+| `local` | Files of the host. `create`: a new file, never in place of another one; `replace`: another content for an existing file in one step; `write`: one of both |
 | `observer` | `Observer` and `Reason`, for work that reports its progress |
 | `failure` | `Failure`, the reasons why work with a device ends early |
 
