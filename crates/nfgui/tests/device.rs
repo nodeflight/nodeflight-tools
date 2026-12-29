@@ -626,7 +626,7 @@ fn the_interface_tells_two_ports_of_a_device_apart() {
     bench.set_ports(vec![port("new", 2), port("other", 0)]);
     let mut editor = bench.open(&place);
     ask(&mut editor);
-    let last = format!("other, Maker Probe, serial 77{LAST}");
+    let last = format!("other, Maker Probe, serial 77, interface 0{LAST}");
     assert!(is_chosen(&editor, &last));
 }
 
@@ -675,6 +675,97 @@ fn a_port_without_a_serial_number_keeps_its_path() {
     bench.move_to(PORT);
     bench.pass_until(&mut editor, |editor| editor.has(RUNS));
     assert!(bench.opened().iter().all(|port| port == Path::new(PORT)));
+}
+
+#[test]
+fn the_list_is_in_the_order_of_the_numbers() {
+    let place = Place::new();
+    let bench = Bench::running("gui_order", &place);
+    let port = |path: &str, serial, interface| usb_port(path, "Probe", serial, Some(interface));
+    let listed = [
+        uart("ttyS10"),
+        port("ttyACM10", "77", 0),
+        uart("ttyS2"),
+        port("ttyACM2", "77", 2),
+        port("ttyACM1", "78", 0),
+    ];
+    bench.set_ports(listed.to_vec());
+    let mut editor = bench.open(&place);
+    ask(&mut editor);
+    let mut ports: Vec<(f32, String)> = Vec::new();
+    for radio in editor.harness.query_all_by_role(Role::RadioButton) {
+        let label = radio.accesskit_node().label().expect("port has a name");
+        ports.push((radio.rect().top(), label));
+    }
+    ports.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let ports: Vec<&str> = ports.iter().map(|(_, port)| port.as_str()).collect();
+    // The interface is there for a device with several ports.
+    let expected = [
+        "ttyACM1, Maker Probe, serial 78",
+        "ttyACM2, Maker Probe, serial 77, interface 2",
+        "ttyACM10, Maker Probe, serial 77, interface 0",
+        "ttyS2",
+        "ttyS10",
+    ];
+    assert_eq!(ports, expected);
+}
+
+#[test]
+fn a_long_list_shows_the_proposed_port() {
+    let place = Place::new();
+    let bench = Bench::running("gui_long", &place);
+    let mut editor = bench.connected(&place);
+    editor.press("Disconnect");
+    let others = (0..40).map(|index| usb(&format!("a{index}"), "Other", "78"));
+    bench.set_ports(others.chain([usb(PORT, "Probe", "77")]).collect());
+    ask(&mut editor);
+    editor.wait(1.0);
+    let place = |role, name: &str| editor.harness.get_by_role_and_label(role, name).rect();
+    let proposed = place(Role::RadioButton, &format!("{PROBE}{LAST}"));
+    let first = place(Role::RadioButton, "a0, Maker Other, serial 78");
+    let heading = editor.harness.get_by_label("Port of the device:").rect();
+    let button = place(Role::Button, "List again");
+    assert!(proposed.top() > heading.bottom() && proposed.bottom() < button.top());
+    assert!(first.bottom() < heading.top());
+}
+
+#[test]
+fn a_silent_port_names_the_other_one_of_the_device() {
+    let place = Place::new();
+    let bench = Bench::running("gui_sibling", &place);
+    let port = |path: &str, interface| usb_port(path, "Probe", "77", Some(interface));
+    let connect = |editor: &mut Editor| {
+        ask(editor);
+        let name = editor.harness.query_all_by_role(Role::RadioButton);
+        let mut names = name.filter_map(|node| node.accesskit_node().label());
+        let name = names.find(|name| name.starts_with("log"));
+        drop(names);
+        editor.press_radio(&name.expect("port is in the list"));
+        editor.steps(2);
+        editor.press("Connect");
+    };
+    let mut editor = bench.open(&place);
+    let silent = "[timeout error]: No reply to MGMT SESSION_ID";
+    for (ports, line) in [
+        (
+            vec![port("log", 2), port(PORT, 0)],
+            Some("Device has another port: sim"),
+        ),
+        (
+            vec![port("log", 2), port(PORT, 0), port("third", 4)],
+            Some("Device has other ports: sim, third"),
+        ),
+        (vec![port("log", 2)], None),
+    ] {
+        bench.set_ports(ports);
+        connect(&mut editor);
+        bench.pass_until(&mut editor, |editor| editor.has(silent));
+        match line {
+            Some(line) => assert!(editor.has(line), "{}", editor.texts()),
+            None => assert!(!editor.has_part("Device has")),
+        }
+    }
+    assert!(bench.opened().iter().all(|port| port == Path::new("log")));
 }
 
 #[test]

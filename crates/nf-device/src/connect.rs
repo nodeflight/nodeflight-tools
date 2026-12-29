@@ -86,6 +86,12 @@ impl PortInfo {
             PortKind::Other => None,
         }
     }
+
+    /// Returns whether both are ports of one USB device, by its serial number.
+    pub fn is_sibling(&self, other: &Self) -> bool {
+        let is_same_device = self.usb_serial().is_some() && self.usb_serial() == other.usb_serial();
+        is_same_device && self.path != other.path
+    }
 }
 
 /// Writes manufacturer, product and serial number, or the USB IDs of a device without

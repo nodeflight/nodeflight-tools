@@ -16,6 +16,7 @@
 
 //! Panel with the state of the device, and its line in the status bar.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui::{Button, Grid, Label, Rect, RichText, ScrollArea, Ui, WidgetInfo};
@@ -56,6 +57,9 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 ui.label("Not connected");
                 if let Cause::Ended(end) = cause {
                     error(ui, ended(end));
+                    if let End::Silent { others, .. } = end {
+                        self::others(ui, others);
+                    }
                 }
                 ui.add_space(4.0);
                 let button = ui.button("Connect...");
@@ -122,7 +126,7 @@ fn disconnect(ui: &mut Ui, requests: &mut Vec<Request>) {
 /// Returns why a connection has ended.
 fn ended(end: &End) -> String {
     match end {
-        End::Failed(error) => error.clone(),
+        End::Failed(error) | End::Silent { error, .. } => error.clone(),
         End::OtherChip {
             path,
             expected,
@@ -136,6 +140,21 @@ fn ended(end: &End) -> String {
             )
         }
     }
+}
+
+/// Names the other ports of a silent device.
+fn others(ui: &mut Ui, others: &[PathBuf]) {
+    let paths: Vec<String> = others
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let name = match paths.len() {
+        0 => return,
+        1 => "another port",
+        _ => "other ports",
+    };
+    let text = format!("Device has {name}: {}", paths.join(", "));
+    ui.add(Label::new(text).wrap());
 }
 
 fn chip(chip: &Option<ChipId>) -> String {

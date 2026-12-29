@@ -16,13 +16,14 @@
 
 //! Question for the port of a device.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use eframe::egui::{
-    Button, Context, Id, Label, Modal, RadioButton, Rect, RichText, ScrollArea, TextWrapMode, Ui,
+    Align, Button, Context, Id, Label, Modal, RadioButton, Rect, RichText, ScrollArea,
+    TextWrapMode, Ui,
 };
 use nf_device::connect::{ConnectError, PortInfo, PortKind};
 
@@ -33,6 +34,31 @@ use crate::kept::LastBoard;
 
 /// Largest height of the list of ports.
 const HEIGHT: f32 = 260.0;
+
+/// Part of a path, in the order of the list: ttyACM2 comes before ttyACM10.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    /// Digits without leading zeros, after their count. A serial number in a path can be too
+    /// long for an integer.
+    Number(usize, String),
+    Text(String),
+}
+
+fn parts(path: &Path) -> Vec<Part> {
+    let path = path.to_string_lossy();
+    let chars: Vec<char> = path.chars().collect();
+    let runs = chars.chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit());
+    let parts = runs.map(|run| {
+        let text: String = run.iter().collect();
+        if run[0].is_ascii_digit() {
+            let digits = text.trim_start_matches('0');
+            Part::Number(digits.len(), digits.to_owned())
+        } else {
+            Part::Text(text)
+        }
+    });
+    parts.collect()
+}
 
 /// Answer to the question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +110,7 @@ impl Ports {
             }
             Ok(Err(error)) => Self::Failed(error.to_string()),
             Ok(Ok(mut ports)) => {
-                ports.sort_by_key(|port| port.kind == PortKind::Other);
+                ports.sort_by_cached_key(|port| (port.kind == PortKind::Other, parts(&port.path)));
                 Self::Listed(ports)
             }
         };
@@ -158,6 +184,11 @@ impl Chooser {
                 let mut text = port.path.display().to_string();
                 if let PortKind::Usb(device) = &port.kind {
                     text = format!("{text}, {device}");
+                    if let Some(interface) = device.interface
+                        && ports.iter().any(|other| other.is_sibling(port))
+                    {
+                        text += &format!(", interface {interface}");
+                    }
                 }
                 if Some(port) == proposed {
                     text += " (last used with this project)";
@@ -168,6 +199,7 @@ impl Chooser {
                 let is_first = is_selected || (selected.is_none() && index == 0);
                 if self.is_new && is_first {
                     radio.request_focus();
+                    radio.scroll_to_me(Some(Align::Center));
                 }
                 if radio.clicked() {
                     clicked = Some(port.path.clone());

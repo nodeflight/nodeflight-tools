@@ -907,7 +907,8 @@ time, with or without a project, and keeps it when another project opens.
 
 `Connect device` in the menu of the window, or `Connect...` in the panel Device, opens a
 dialog with the serial ports of the computer by path, manufacturer, product and serial number.
-Those of USB devices come first. `List again` reads the list anew.
+Those of USB devices come first. The ports of a device with several ones, such as a second one
+for its log, also have the number of their USB interface. `List again` reads the list anew.
 
 The editor opens no port before the press of `Connect` in the dialog. The device that was
 connected last while the project was open is selected and marked with `last used with this
@@ -944,7 +945,7 @@ The editor reads the state once per second. The panel has the values of
 | The device is silent, or the port is gone | The panel shows `Link to device lost` with the reason and the last state. The editor looks for the device each second until `Disconnect` |
 | The device comes back | The connection goes on, also at another path. A restart counts in `Restarts` |
 | Another chip answers at the port, such as another board at the same debug probe | `[device error]: Connection ended, other chip at <port>: expected ID <id>, found <id>`. The editor asks the other device for nothing but the ID |
-| The port does not open, or nothing answers at the first attempt | The connection ends, and the panel has the reason |
+| The port does not open, or nothing answers at the first attempt | The connection ends, and the panel has the reason. Below a silent port, it names the other ports of the same USB device |
 
 A USB device that restarts can get another path. The editor therefore looks for a lost device at
 the port with its USB serial number and interface number, and opens no port of another device.

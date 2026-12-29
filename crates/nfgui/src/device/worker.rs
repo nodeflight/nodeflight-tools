@@ -102,8 +102,14 @@ pub struct Reading {
 /// Reason why a connection ends by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
-    /// The port does not open, or no device answers there.
+    /// The port does not open, or the device at it refuses the connection.
     Failed(String),
+    /// Nothing answers at the port.
+    Silent {
+        error: String,
+        /// Paths of the other ports of the same USB device.
+        others: Vec<PathBuf>,
+    },
     /// The port leads to another chip than before.
     OtherChip {
         path: PathBuf,
@@ -367,6 +373,13 @@ enum Next {
     Reconnect,
 }
 
+/// Reason why an attempt has no session.
+enum Miss {
+    Failed(String),
+    /// The port opens, and nothing answers there.
+    Silent(String),
+}
+
 /// The thread in its connection.
 struct Server<K> {
     patience: Rc<Patience<K>>,
@@ -390,7 +403,11 @@ impl<K: Clock> Server<K> {
         let mut next = match self.attempt(connector, chosen) {
             Ok(next) => next,
             Err(_) if self.patience.is_ended() => return None,
-            Err(error) => return Some(End::Failed(error)),
+            Err(Miss::Failed(error)) => return Some(End::Failed(error)),
+            Err(Miss::Silent(error)) => {
+                let others = self.others(connector);
+                return Some(End::Silent { error, others });
+            }
         };
         // The same text comes again with each attempt.
         let mut last: Option<String> = None;
@@ -416,6 +433,17 @@ impl<K: Clock> Server<K> {
                 }
             };
         }
+    }
+
+    /// Returns the paths of the other ports of the USB device.
+    fn others<C: Connector>(&self, connector: &C) -> Vec<PathBuf> {
+        if self.port.usb_serial().is_none() {
+            return Vec::new();
+        }
+        // Without a list, the error of the port stands alone.
+        let ports = connector.ports().unwrap_or_default().into_iter();
+        let others = ports.filter(|port| port.is_sibling(&self.port));
+        others.map(|port| port.path).collect()
     }
 
     /// Looks once for the device whose link is lost. Returns the error of its first port when no
@@ -447,7 +475,7 @@ impl<K: Clock> Server<K> {
         for path in paths {
             match self.attempt(connector, path) {
                 Ok(next) => return Ok(next),
-                Err(error) => errors.push(error),
+                Err(Miss::Failed(error) | Miss::Silent(error)) => errors.push(error),
             }
             if self.patience.is_ended() {
                 break;
@@ -464,8 +492,9 @@ impl<K: Clock> Server<K> {
         &mut self,
         connector: &C,
         path: PathBuf,
-    ) -> Result<Next, String> {
-        let port = connector.open(&path).map_err(|error| error.to_string())?;
+    ) -> Result<Next, Miss> {
+        let port = connector.open(&path);
+        let port = port.map_err(|error| Miss::Failed(error.to_string()))?;
         let port = Interruptible {
             port,
             patience: self.patience.clone(),
@@ -473,7 +502,10 @@ impl<K: Clock> Server<K> {
         };
         let patience = self.patience.clone();
         let mut client = Client::new(port, &*patience);
-        let session = client.open().map_err(|error| error.to_string())?;
+        let session = client.open().map_err(|error| match error {
+            Error::NoReply { .. } => Miss::Silent(error.to_string()),
+            error => Miss::Failed(error.to_string()),
+        })?;
         self.port.path = path;
         Ok(self.talk(session))
     }
