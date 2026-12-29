@@ -24,16 +24,19 @@ mod compare;
 mod panel;
 mod worker;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nf_core::digest::Digest;
 use nf_device::connect::PortInfo;
 use nf_device::state::State;
+use nfcp::file::DevicePath;
 use nfcp::state::ChipId;
 
 use crate::document::Document;
 use crate::host::Wake;
-use worker::{End, Leaving, Message, Reading, Worker};
+use worker::{Answer, End, Leaving, Message, Reading, Request, Worker};
 
 pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
@@ -50,6 +53,7 @@ pub struct Device {
     link: Link,
     /// Thread of the last connection, which can still have its port.
     leaving: Option<Leaving>,
+    origins: compare::Origins,
 }
 
 /// State of the connection.
@@ -64,6 +68,7 @@ enum Link {
         port: PortInfo,
         worker: Worker,
         board: Board,
+        files: DeviceFiles,
         /// Reason of the device for no state since the one of the board.
         refusal: Option<String>,
     },
@@ -95,6 +100,17 @@ struct Board {
     restarts: usize,
 }
 
+/// Files of the device by their paths, as far as the window has asked for them since the
+/// last load.
+type DeviceFiles = BTreeMap<String, DeviceFile>;
+
+/// What is known of the content of a file.
+enum DeviceFile {
+    Asked,
+    Read(Digest),
+    Unreadable(String),
+}
+
 impl Device {
     pub fn new(access: Arc<dyn DeviceAccess>, wake: Wake) -> Self {
         Self {
@@ -102,6 +118,7 @@ impl Device {
             wake,
             link: Link::Disconnected(Cause::User),
             leaving: None,
+            origins: compare::Origins::default(),
         }
     }
 
@@ -163,12 +180,32 @@ impl Device {
         found
     }
 
-    /// Compares the device with the open project. `None` without a present state.
-    pub fn verdict(&self, document: Option<&Document>) -> Option<Verdict> {
-        match &self.link {
-            Link::Connected { board, .. } => Some(Verdict::new(&board.reading.state, document)),
-            Link::Disconnected(_) | Link::Opening { .. } | Link::Lost { .. } => None,
+    /// Compares the device with the open project, and asks it for what that needs. `None`
+    /// without a present state.
+    pub fn verdict(&mut self, document: Option<&Document>) -> Option<Verdict> {
+        let Link::Connected {
+            worker,
+            board,
+            files,
+            ..
+        } = &mut self.link
+        else {
+            return None;
+        };
+        let state = &*board.reading.state;
+        if let Some(path) = compare::wanted_file(state, document)
+            && !files.contains_key(path)
+        {
+            let file = match DevicePath::new(path) {
+                Ok(path) => {
+                    worker.ask(Request::Digest(path));
+                    DeviceFile::Asked
+                }
+                Err(error) => DeviceFile::Unreadable(error.to_string()),
+            };
+            files.insert(path.to_owned(), file);
         }
+        Some(Verdict::new(state, files, document, &mut self.origins))
     }
 }
 
@@ -198,6 +235,7 @@ impl Link {
                     reading,
                     restarts: 0,
                 },
+                files: DeviceFiles::new(),
                 refusal: None,
             },
             (
@@ -209,6 +247,7 @@ impl Link {
                     port,
                     worker,
                     mut board,
+                    mut files,
                     ..
                 },
                 Message::State {
@@ -216,11 +255,16 @@ impl Link {
                     has_restarted,
                 },
             ) => {
+                // Another load can be one of other files.
+                if has_restarted || board.reading.state.load != reading.state.load {
+                    files.clear();
+                }
                 board.take(reading, has_restarted);
                 Self::Connected {
                     port,
                     worker,
                     board,
+                    files,
                     refusal: None,
                 }
             }
@@ -241,6 +285,7 @@ impl Link {
                     port,
                     worker,
                     board,
+                    files: DeviceFiles::new(),
                     refusal: None,
                 }
             }
@@ -249,6 +294,7 @@ impl Link {
                     port,
                     worker,
                     board,
+                    files,
                     ..
                 },
                 Message::Refused(reason),
@@ -256,8 +302,29 @@ impl Link {
                 port,
                 worker,
                 board,
+                files,
                 refusal: Some(reason),
             },
+            (
+                Self::Connected {
+                    port,
+                    worker,
+                    board,
+                    mut files,
+                    refusal,
+                },
+                Message::Answer(Answer::Digest { path, digest }),
+            ) => {
+                let file = digest.map_or_else(DeviceFile::Unreadable, DeviceFile::Read);
+                files.insert(path.to_string(), file);
+                Self::Connected {
+                    port,
+                    worker,
+                    board,
+                    files,
+                    refusal,
+                }
+            }
             (
                 Self::Connected {
                     port,
@@ -278,8 +345,8 @@ impl Link {
                 board,
                 error,
             },
-            // The thread sends no state or loss before the device is known, and no
-            // refusal while it is lost.
+            // The thread sends no state, answer or loss before the device is known, and no
+            // answer or refusal while it is lost.
             (link, _) => link,
         }
     }

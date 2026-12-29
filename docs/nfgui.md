@@ -970,6 +970,28 @@ edited in the project therefore makes another configuration, not other values.
 The line `Other firmware than the catalog of the project` appears beside each of them when the
 build IDs differ.
 
+### Stopped load
+
+When the load of the device has stopped at a line of a netlist, the panel names the item of the
+project that the line comes from, as in `Show block filt in system.nfgraph`. A click shows it
+as in the panel [Problems](#problems), and its block has the mark of an error with the reason.
+
+The line belongs to an item only when the file on the device has the content that the project
+compiles to. The editor reads the file from the device for that. Otherwise the panel tells why
+there is no item:
+
+| Text | Condition |
+| - | - |
+| `File <file> of the device differs from the one of the project, so the item of the line is not known` | The project has changed since, or is another one |
+| `Project has no file <file>` | The file is one of the firmware or of another project |
+| `Cannot compare <file> with the project: <error>` | The device does not give the file |
+| `Line comes from no item of the project` | The compiler has written the line by itself |
+| `Project has errors, so the item of the line is not known` | |
+
+The mark goes with a change of the project that changes the file, with the connection, and with
+a load that does not stop there. A move of a block changes no file. A stop at the links or at
+the schedules has a reason and no line.
+
 ## AI client
 
 An AI client on the same computer can work on the open project beside the user. It sees the
@@ -1126,7 +1148,8 @@ client, like everything that the client reads.
 - Other windows, the desktop and dialogs of the system, such as the one to choose a file, are
   not in it.
 - The [device](#device) is not in it: the panel Device, its text in the status bar and the dialog
-  with the ports are covered in grey.
+  with the ports are covered in grey. The mark of a block at which a load has stopped is there,
+  without its reason.
 - The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
   and nothing else changes.
 - The token of the client is never in it: the dialog `AI client` puts the token on the clipboard

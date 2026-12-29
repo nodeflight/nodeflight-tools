@@ -55,7 +55,7 @@ pub enum Stop {
 
 impl Stop {
     /// Returns the stop of a load of `build`; `None` for one that did not stop.
-    pub(crate) fn of(status: LoadStatus, build: &Build) -> Option<Self> {
+    pub fn of(status: LoadStatus, build: &Build) -> Option<Self> {
         Some(match status {
             LoadStatus::Loading | LoadStatus::Complete => return None,
             LoadStatus::StoppedAtFile { path, reason } => Self::AtFile { path, reason },

@@ -27,10 +27,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nf_core::digest::Digest;
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
 use nf_device::failure::is_silent;
 use nf_device::state::State;
 use nfcp::client::UptimeSample;
+use nfcp::file::DevicePath;
 use nfcp::state::ChipId;
 use nfcp::{Client, Clock, Error, Session, Transport};
 
@@ -40,13 +42,30 @@ use crate::host::Wake;
 pub const INTERVAL: Duration = Duration::from_secs(1);
 /// Time between two attempts to reach a device whose link is lost.
 const RETRY: Duration = Duration::from_secs(1);
-/// Longest wait on the port before the thread looks for its end.
+/// Longest wait on the port before the thread looks for requests and for its end.
 const SLICE: Duration = Duration::from_millis(50);
 /// Time for a device to confirm the end of its session.
 const FAREWELL: Duration = Duration::from_millis(300);
 /// Longest wait of the program for the end of the thread: the farewell with some time for
 /// the port. An operation of the system that takes longer ends with the program.
 const LAST_WAIT: Duration = Duration::from_millis(600);
+
+/// Work of the thread for the window. Each one has its [`Answer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// Reads a file of the device for its digest.
+    Digest(DevicePath),
+}
+
+/// Result of a [`Request`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Digest of the content, or the refusal of the device.
+    Digest {
+        path: DevicePath,
+        digest: Result<Digest, String>,
+    },
+}
 
 /// What the thread tells the window.
 #[derive(Debug)]
@@ -64,6 +83,7 @@ pub enum Message {
     },
     /// The device answers, and refuses to give its state.
     Refused(String),
+    Answer(Answer),
     /// The device is out of reach. The thread tries again.
     Lost(String),
     /// The last message: the thread ends.
@@ -104,14 +124,20 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
     }
 
     fn serve(&self, port: &Path, line: Line) {
-        let Line { outbox, is_ended } = line;
+        let Line {
+            requests,
+            outbox,
+            is_ended,
+        } = line;
         let mut server = Server {
             patience: Rc::new(Patience {
                 clock: self.clock(),
                 is_ended,
             }),
+            requests,
             outbox,
             known: None,
+            unanswered: None,
         };
         if let Some(end) = server.run(self, port) {
             server.outbox.send(Message::Ended(end));
@@ -121,6 +147,7 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
 
 /// Side of the thread in a connection.
 pub struct Line {
+    requests: Receiver<Request>,
     outbox: Outbox,
     is_ended: Arc<AtomicBool>,
 }
@@ -141,6 +168,7 @@ impl Outbox {
 
 /// Side of the window in a connection. The thread ends soon after this value.
 pub struct Worker {
+    requests: Sender<Request>,
     messages: Receiver<Message>,
     done: Leaving,
     _hold: Hold,
@@ -175,10 +203,12 @@ impl Worker {
         last: Option<Leaving>,
         wake: Wake,
     ) -> Self {
+        let (requests, waiting) = channel();
         let (sender, messages) = channel();
         let (done, end) = channel();
         let is_ended = Arc::new(AtomicBool::new(false));
         let line = Line {
+            requests: waiting,
             outbox: Outbox {
                 messages: sender,
                 wake,
@@ -194,10 +224,17 @@ impl Worker {
             access.serve(&port, line);
         });
         Self {
+            requests,
             messages,
             done: Leaving(end),
             _hold: Hold(is_ended),
         }
+    }
+
+    /// Asks for some work. The answer comes as a message, unless the link is lost before.
+    pub fn ask(&self, request: Request) {
+        // A thread that has ended has told so.
+        let _ = self.requests.send(request);
     }
 
     /// Returns the next message.
@@ -316,9 +353,12 @@ enum Next {
 /// The thread in its connection.
 struct Server<K> {
     patience: Rc<Patience<K>>,
+    requests: Receiver<Request>,
     outbox: Outbox,
     /// `None` until the first state.
     known: Option<Known>,
+    /// Request that a new session of the device has interrupted.
+    unanswered: Option<Request>,
 }
 
 impl<K: Clock> Server<K> {
@@ -399,11 +439,14 @@ impl<K: Clock> Server<K> {
         if self.known.is_none() {
             return Next::End(Some(End::Failed(text)));
         }
+        // The window asks again when the device is back.
+        self.unanswered = None;
+        self.requests.try_iter().for_each(drop);
         self.outbox.send(Message::Lost(text));
         Next::Reconnect
     }
 
-    /// Reads the state again and again.
+    /// Reads the state again and again, and does what the window asks for.
     fn converse<T: Transport>(
         &mut self,
         session: &mut Session<'_, T, K>,
@@ -466,10 +509,17 @@ impl<K: Clock> Server<K> {
         }
     }
 
-    /// Keeps the session alive until the next reading is due.
-    fn pause<T: Transport>(&self, session: &mut Session<'_, T, K>) -> Result<(), Error> {
+    /// Carries out requests until the next reading is due, and keeps the session alive.
+    fn pause<T: Transport>(&mut self, session: &mut Session<'_, T, K>) -> Result<(), Error> {
         let end = self.patience.clock.now() + INTERVAL;
         loop {
+            while let Some(request) = self
+                .unanswered
+                .take()
+                .or_else(|| self.requests.try_recv().ok())
+            {
+                self.carry_out(session, request)?;
+            }
             let rest = end.saturating_sub(self.patience.clock.now());
             if rest.is_zero() {
                 return Ok(());
@@ -477,6 +527,27 @@ impl<K: Clock> Server<K> {
             // The window does not show the log, whose lines would pile up in the client.
             session.wait_log(rest.min(SLICE))?;
         }
+    }
+
+    fn carry_out<T: Transport>(
+        &mut self,
+        session: &mut Session<'_, T, K>,
+        request: Request,
+    ) -> Result<(), Error> {
+        let answer = match &request {
+            Request::Digest(path) => match session.read_file(path) {
+                Err(error) if ends_session(&error) => {
+                    self.unanswered = Some(request);
+                    return Err(error);
+                }
+                content => Answer::Digest {
+                    path: path.clone(),
+                    digest: content.map(Digest::of).map_err(|error| error.to_string()),
+                },
+            },
+        };
+        self.outbox.send(Message::Answer(answer));
+        Ok(())
     }
 }
 

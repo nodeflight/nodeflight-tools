@@ -313,6 +313,118 @@ fn a_restart_shows_and_the_load_that_follows() {
     assert!(editor.has("1 restart since the connection"));
 }
 
+/// Lines of the netlist: one of a block of the top graph, one inside an instance, and one
+/// without an item.
+const FILT: u32 = 39;
+const INT: u32 = 23;
+const SCHEDULE: u32 = 5;
+const NETLIST: &str = "/ext/nf/bench_lib.nfnet";
+const REASON: &str = "Cannot start block";
+
+/// Returns whether the mark beside a block of the open graph names a stopped load.
+fn is_marked(editor: &mut Editor, block: &str) -> bool {
+    let place = editor.harness.get_by_label(block).rect();
+    editor.pointer(place.right_top() + vec2(12.0, -5.0));
+    editor.wait(1.0);
+    let has = editor.has_part("error: Load of device stopped, Cannot start block");
+    editor.pointer(editor.harness.ctx.content_rect().left_top());
+    editor.wait(0.5);
+    has
+}
+
+#[test]
+fn a_stopped_load_marks_its_block() {
+    let place = Place::new();
+    let bench = Bench::running("gui_stop", &place);
+    let device = bench.device();
+    device.stop_at(NETLIST, FILT, REASON);
+    device.restart();
+    device.simulator().advance(Duration::from_secs(1));
+    let mut editor = bench.connected(&place);
+    let jump = "Show block filt in system.nfgraph";
+    bench.pass_until(&mut editor, |editor| editor.has(jump));
+    assert!(editor.has(&format!("stopped at {NETLIST}:{FILT}: {REASON}")));
+    assert!(editor.has("Load stopped, device runs no complete configuration"));
+    assert!(has_status(&editor, &target("load stopped")));
+    assert!(is_marked(&mut editor, "filt"));
+    assert!(!is_marked(&mut editor, "sine"));
+    editor.press(jump);
+    // The panel is a tab behind the one that the selection fills.
+    editor.press("Inspector");
+    assert_eq!(editor.value("Name"), "filt");
+    open_panel(&mut editor);
+
+    // A move changes no line, so the mark stays.
+    editor.drag("filt", vec2(0.0, 40.0));
+    editor.until(|editor| editor.has(jump));
+    assert!(is_marked(&mut editor, "filt"));
+
+    editor.apply(OTHER_ARGUMENT);
+    editor.settle();
+    let differs = format!("File {NETLIST} of the device differs from the one of the project");
+    assert!(editor.has_part(&differs));
+    assert!(!editor.has(jump) && !is_marked(&mut editor, "filt"));
+    editor.undo();
+    editor.settle();
+    assert!(is_marked(&mut editor, "filt"));
+
+    // A stop inside an instance marks the instance.
+    device.stop_at(NETLIST, INT, REASON);
+    device.restart();
+    let inside = "Show block int in lib/nf-wave/lowpass1.nfgraph";
+    bench.pass_until(&mut editor, |editor| editor.has(inside));
+    assert!(is_marked(&mut editor, "lp"));
+    assert!(!is_marked(&mut editor, "filt"));
+
+    device.stop_at(NETLIST, SCHEDULE, REASON);
+    device.restart();
+    let none = "Line comes from no item of the project";
+    bench.pass_until(&mut editor, |editor| editor.has(none));
+
+    device.stop_no_more();
+    device.restart();
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    assert!(!is_marked(&mut editor, "lp"));
+}
+
+#[test]
+fn the_mark_ends_with_the_connection() {
+    let place = Place::new();
+    let bench = Bench::running("gui_stop_end", &place);
+    bench.device().stop_at(NETLIST, FILT, REASON);
+    bench.device().restart();
+    bench.device().simulator().advance(Duration::from_secs(1));
+    let mut editor = bench.connected(&place);
+    bench.pass_until(&mut editor, |editor| {
+        editor.has("Show block filt in system.nfgraph")
+    });
+    assert!(is_marked(&mut editor, "filt"));
+    editor.press("Disconnect");
+    assert!(!is_marked(&mut editor, "filt"));
+}
+
+#[test]
+fn a_stop_in_another_file_has_a_text_only() {
+    let place = Place::new();
+    let bench = Bench::running("gui_stop_other", &place);
+    place.edit("system.nfgraph", "every=10", "every=12");
+    let device = bench.device();
+    device.stop_at(NETLIST, FILT, REASON);
+    device.restart();
+    device.simulator().advance(Duration::from_secs(1));
+    let mut editor = bench.connected(&place);
+    let differs = format!("File {NETLIST} of the device differs from the one of the project");
+    bench.pass_until(&mut editor, |editor| editor.has_part(&differs));
+    assert!(editor.has(&format!("stopped at {NETLIST}:{FILT}: {REASON}")));
+    assert!(!is_marked(&mut editor, "filt"));
+
+    // A file that no project has.
+    device.stop_at("/int/boot.nfnet", 1, REASON);
+    device.restart();
+    let text = "Project has no file /int/boot.nfnet";
+    bench.pass_until(&mut editor, |editor| editor.has(text));
+}
+
 #[test]
 fn a_stop_without_a_line_has_its_reason() {
     use nfcp::state::LoadStatus;
@@ -338,6 +450,7 @@ fn a_stop_without_a_line_has_its_reason() {
         let simulator = bench.device().simulator();
         simulator.configure(|setup| setup.load = load);
         bench.pass_until(&mut editor, |editor| editor.has(text));
+        assert!(!editor.has_part("Line comes") && !editor.has_part("Comparing"));
     }
 }
 

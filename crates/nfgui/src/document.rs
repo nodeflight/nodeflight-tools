@@ -16,6 +16,7 @@
 
 //! Open project with everything that belongs to it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -66,6 +67,8 @@ pub struct Document {
     /// Last result of the compiler, which can belong to an earlier state.
     analysis: Option<Analysed>,
     analyst: Analyst,
+    /// Finding of a connected device about an item of the project.
+    mark: Option<Problem>,
     comparison: Comparison,
     watcher: Box<dyn Watch>,
     disk: Disk,
@@ -244,6 +247,7 @@ impl Document {
             load_problems: Vec::new(),
             analysis: None,
             analyst: Analyst::new(wake.clone()),
+            mark: None,
             comparison: Comparison::new(wake.clone()),
             watcher: host.watcher(wake),
             disk: Disk::Unchanged,
@@ -350,6 +354,15 @@ impl Document {
         }
     }
 
+    /// Marks the blocks of a finding of the connected device beside those of the compiler, in
+    /// place of the last one.
+    pub fn set_mark(&mut self, mark: Option<Problem>) {
+        if self.mark != mark {
+            self.mark = mark;
+            self.pictures.clear();
+        }
+    }
+
     /// Returns the graph at a project path; `None` when the project does not have
     /// it.
     ///
@@ -396,7 +409,14 @@ impl Document {
         };
         let mut picture = Picture::in_scope(shown, path, scope, &annotations)?;
         if let Some(analysis) = analysis {
-            picture = picture.with_faults(&analysis.faults);
+            let faults = match &self.mark {
+                None => Cow::Borrowed(&analysis.faults),
+                Some(mark) => {
+                    let problems = analysis.problems.iter().chain([mark]);
+                    Cow::Owned(shown.faults(&problems.cloned().collect::<Vec<_>>()))
+                }
+            };
+            picture = picture.with_faults(&faults);
         }
         let picture = Arc::new(picture);
         let cached = CachedPicture {

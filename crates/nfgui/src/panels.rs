@@ -138,10 +138,11 @@ impl Panels<'_> {
 
     fn content(&mut self, ui: &mut Ui, kind: PanelKind) {
         if kind == PanelKind::Device {
+            let document = self.document.as_deref();
             if self.device.device.is_private() {
                 self.private.push(ui.max_rect().expand(FRAME));
             }
-            return device::show(ui, self.device, self.requests);
+            return device::show(ui, self.device, document, self.requests);
         }
         let Some(document) = self.document.as_deref_mut() else {
             ui.weak("No open project");

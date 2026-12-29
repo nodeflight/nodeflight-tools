@@ -24,13 +24,15 @@ use nf_device::connect::{PortInfo, PortKind};
 use nf_device::show;
 use nfcp::state::ChipId;
 
-use super::compare::{Basis, Relation, Verdict};
+use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
 use super::{Board, Cause, Device, Link};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
+use crate::document::Document;
 use crate::focus::revealing;
+use crate::jump::description;
 
 /// Width of the names of the values.
 const NAMES: f32 = 64.0;
@@ -46,7 +48,7 @@ pub struct View<'a> {
 }
 
 /// Shows the connection.
-pub fn show(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) {
+pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: &mut Vec<Request>) {
     let View { device, verdict } = view;
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         revealing(ui, |ui| match &device.link {
@@ -81,6 +83,9 @@ pub fn show(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) {
                 disconnect(ui, requests);
                 ui.separator();
                 state(ui, port, board);
+                if let Some(place) = verdict.and_then(|verdict| verdict.place.as_ref()) {
+                    self::place(ui, place, document, requests);
+                }
                 schedules(ui, board);
             }
             Link::Lost {
@@ -194,6 +199,33 @@ fn state(ui: &mut Ui, port: &PortInfo, board: &Board) {
             ui.add_space((start + NAMES - ui.cursor().left()).max(0.0));
             ui.add(Label::new(value).wrap());
         });
+    }
+}
+
+/// Leads to the item at which the load has stopped, or tells why there is none.
+fn place(ui: &mut Ui, place: &Place, document: Option<&Document>, requests: &mut Vec<Request>) {
+    ui.add_space(4.0);
+    match place {
+        Place::Unknown(reason) => {
+            ui.add(Label::new(RichText::new(reason).weak()).wrap());
+        }
+        Place::Item { site, .. } => {
+            let text = format!("{} {}", icon::ARROW_SQUARE_OUT, description(site));
+            let button = ui.add(Button::new(text).wrap());
+            button.widget_info(|| {
+                let role = eframe::egui::Role::Button;
+                WidgetInfo::labeled(role, true, description(site))
+            });
+            let shown = document.and_then(Document::shown);
+            if button.clicked()
+                && let Some(shown) = shown
+            {
+                requests.push(Request::View(ViewCommand::ShowSite {
+                    version: shown.version(),
+                    site: site.clone(),
+                }));
+            }
+        }
     }
 }
 

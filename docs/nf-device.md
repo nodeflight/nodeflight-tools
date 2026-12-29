@@ -51,7 +51,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
 | `restart` | Restart, and the wait for the end of a load |
 | `values`, `show` | Syntax, type and range of a value; texts of a load, a log line, a value, the heap and a schedule |
-| `load` | `StoppedLoad`: place, reason, item of the project and log |
+| `load` | `StoppedLoad`: place, reason, item of the project and log; `Stop::of` finds the item for a load status |
 | `local` | `create`: a new file of the host, never in place of another one |
 | `observer` | `Observer` and `Reason`, for work that reports its progress |
 | `failure` | `Failure`, the reasons why work with a device ends early |

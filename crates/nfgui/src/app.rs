@@ -46,7 +46,7 @@ use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::consent::{Consent, ConsentAnswer};
-use crate::device::{self, Chooser, Device};
+use crate::device::{self, Chooser, Device, Verdict};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
@@ -2189,6 +2189,9 @@ impl eframe::App for App {
         self.begin_consent(&ctx, now, is_back);
 
         let verdict = self.device.verdict(self.document.as_ref());
+        if let Some(document) = &mut self.document {
+            document.set_mark(verdict.as_ref().and_then(Verdict::problem).cloned());
+        }
 
         // Everything that the user can click names the state from here on, and the
         // requests are carried out after the last widget.
