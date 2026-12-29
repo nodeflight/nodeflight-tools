@@ -49,6 +49,7 @@ load: complete
 config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
 uptime: 12.541 s
+reset: power-on
 heap: 1024 of 65536 bytes
 schedule  runs   period us  max   exec us  max
 fast      12001  1000       1012  41       58
@@ -64,12 +65,16 @@ parameters of build: equal
 | `load` | `complete`, `loading`, or `stopped at` with path, line and reason |
 | `config` | Digest of the executed lines |
 | `parameters` | Digest of the present values of all parameters |
+| `reset` | Cause of the last start of the device: `power-on`, `brown-out`, `pin`, `software`, `watchdog` or `unknown`. The documentation of the firmware tells which ones a chip can report. After `deploy`, `reset` and `update` it is `software` |
 | `schedule` | Last and longest period and execution time; `-` before the first run |
 
 `<build>` names the output directory of `nfbuild` or its `main.nfman`, and adds
 the last three lines. `differs` is followed by the digest of the build. The
 exit code is 1 when anything differs, also for the firmware alone, and when the
 load stopped. `vars set` changes the digest of the parameters only.
+
+`info`, `reset` and `deploy` need a firmware that reports the cause of its last start,
+and end with `[protocol error]` at an older one. [`update`](#update) works with both.
 
 ## deploy
 

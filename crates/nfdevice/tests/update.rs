@@ -470,6 +470,18 @@ fn a_file_of_int_that_cannot_be_read_is_an_error() {
     case.assert_refused_before(case.update(&[]), message);
 }
 
+/// A firmware of another version can answer `STATE GET_HEALTH` in another form, and has
+/// to stay replaceable.
+#[test]
+fn an_update_does_not_ask_for_the_health() {
+    let case = Case::new("update_health");
+    let trigger = Trigger::on(4, 2).times(u32::MAX);
+    case.board.nfcp().inject(Fault::RejectOperation, trigger);
+    case.update(&[]).expect(0);
+    assert!(case.board.flash() == case.kept());
+    assert_eq!(case.board.run(&["info"]).code, 1);
+}
+
 /// A device without an answer cannot be asked for the boot loader either.
 #[test]
 fn a_device_that_stops_answering_at_the_card_is_an_error() {

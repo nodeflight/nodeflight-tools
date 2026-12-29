@@ -58,6 +58,7 @@ pub fn run<C: Connector>(
             ("config", or_none(config.map(|d| d.to_string()))),
             ("parameters", or_none(parameters.map(|d| d.to_string()))),
             ("uptime", show::seconds(health.uptime)),
+            ("reset", health.reset_cause.to_string()),
             ("heap", used),
         ] {
             console.line(format!("{name}: {value}"))?;

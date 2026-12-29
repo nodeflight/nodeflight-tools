@@ -66,6 +66,7 @@ uptime: ";
     assert!(
         output.out.ends_with(
             " s
+reset: software
 heap: 1024 of 65536 bytes
 schedule  runs  period us  max  exec us  max
 fast      0     -          -    -        -

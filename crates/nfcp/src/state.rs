@@ -141,6 +141,46 @@ pub struct Health {
     pub heap_size: u32,
     /// Bytes of the heap in use.
     pub heap_used: u32,
+    pub reset_cause: ResetCause,
+}
+
+/// Reason of the last start of the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetCause {
+    /// The device cannot tell, or the specification does not define its number.
+    Unknown,
+    PowerOn,
+    BrownOut,
+    Pin,
+    Software,
+    Watchdog,
+}
+
+impl From<u8> for ResetCause {
+    fn from(code: u8) -> Self {
+        match code {
+            1 => Self::PowerOn,
+            2 => Self::BrownOut,
+            3 => Self::Pin,
+            4 => Self::Software,
+            5 => Self::Watchdog,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Writes the name that the log of the device has.
+impl fmt::Display for ResetCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unknown => "unknown",
+            Self::PowerOn => "power-on",
+            Self::BrownOut => "brown-out",
+            Self::Pin => "pin",
+            Self::Software => "software",
+            Self::Watchdog => "watchdog",
+        })
+    }
 }
 
 impl Operation for GetHealth {
@@ -157,6 +197,7 @@ impl Operation for GetHealth {
             uptime: Duration::from_millis(fields.u32()?.into()),
             heap_size: fields.u32()?,
             heap_used: fields.u32()?,
+            reset_cause: fields.u8()?.into(),
         };
         fields.end()?;
         Ok(health)

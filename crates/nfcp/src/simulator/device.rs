@@ -501,10 +501,10 @@ impl Device {
                 };
                 let uptime = now.saturating_sub(started).as_millis() as u32;
                 let fields = [uptime, self.setup.heap_size, self.setup.heap_used];
-                Ok(fields
-                    .iter()
-                    .flat_map(|field| field.to_be_bytes())
-                    .collect())
+                // Power-on, or a restart by software.
+                let reset_cause = if self.restarts == 0 { 1 } else { 4 };
+                let fields = fields.iter().flat_map(|field| field.to_be_bytes());
+                Ok(fields.chain([reset_cause]).collect())
             }
             3 => self.schedule(u16::from_be_bytes([request[0], request[1]])),
             _ => Ok(self.setup.chip_id.clone()),

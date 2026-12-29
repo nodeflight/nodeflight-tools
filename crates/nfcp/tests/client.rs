@@ -32,9 +32,10 @@ use nfcp::error::{Error, Failure, ReplaceOutcome};
 use nfcp::file::{Attributes, Directory, Entry, EntryName, Existing, Kind, VolumeName};
 use nfcp::identity::{BuildId, Commit, Configuration, LoadEnd};
 use nfcp::mgmt::{BootLoaderRefusal, LogMessage, ResetRefusal};
+use nfcp::operation::Operation;
 use nfcp::param::{Value, ValueType};
 use nfcp::simulator::{Port, Setup, Simulator, Volume};
-use nfcp::state::{LoadStatus, Schedule, Spans, Timing};
+use nfcp::state::{GetHealth, LoadStatus, ResetCause, Schedule, Spans, Timing};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -103,6 +104,7 @@ fn state() {
     let health = session.health().unwrap();
     assert!((3 * SECOND..4 * SECOND).contains(&health.uptime));
     assert_eq!((health.heap_size, health.heap_used), (65536, 1024));
+    assert_eq!(health.reset_cause, ResetCause::PowerOn);
     assert_eq!(session.schedules().unwrap(), schedules);
     let chip_id = session.chip_id().unwrap().unwrap();
     assert_eq!(chip_id.to_string(), "0102ab");
@@ -518,7 +520,32 @@ fn restart_on_both_ports() {
         );
         assert_eq!(simulator.restarts(), 1);
         assert_eq!(session.parameter(&kp).unwrap(), Value::Float(1.5));
-        assert!(session.health().unwrap().uptime < 5 * SECOND);
+        let health = session.health().unwrap();
+        assert!(health.uptime < 5 * SECOND);
+        assert_eq!(health.reset_cause, ResetCause::Software);
+    }
+}
+
+#[test]
+fn reset_causes() {
+    let mut payload = vec![0, 0, 0, 0x30, 0x39, 0, 1, 0, 0, 0, 0, 4, 0];
+    // The answer of a firmware without the cause.
+    assert!(GetHealth.decode_reply(&payload).is_err());
+    payload.push(0);
+    for (code, name) in [
+        (0, "unknown"),
+        (1, "power-on"),
+        (2, "brown-out"),
+        (3, "pin"),
+        (4, "software"),
+        (5, "watchdog"),
+        (6, "unknown"),
+        (255, "unknown"),
+    ] {
+        payload[13] = code;
+        let health = GetHealth.decode_reply(&payload).unwrap();
+        assert_eq!(health.uptime, Duration::from_millis(12345));
+        assert_eq!(health.reset_cause.to_string(), name);
     }
 }
 
