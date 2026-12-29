@@ -34,7 +34,7 @@ use super::block::include_position;
 use super::source::Kind;
 use super::{Draft, Outcome, tree};
 use crate::command::BlocksOfStage;
-use crate::error::Refusal;
+use crate::error::Error;
 
 /// Returns the name of a `stage` node.
 fn name_of(stage: &Node) -> String {
@@ -46,8 +46,8 @@ fn position(stages: &[Node], name: &Name) -> Outcome<usize> {
     found.ok_or_else(|| unknown_stage(name))
 }
 
-fn unknown_stage(name: &Name) -> Refusal {
-    Refusal::new(format!("Unknown stage {name}"))
+fn unknown_stage(name: &Name) -> Error {
+    Error::edit(format!("Unknown stage {name}"))
 }
 
 /// Refuses a name that another stage has, also in another case, since each names
@@ -55,13 +55,13 @@ fn unknown_stage(name: &Name) -> Refusal {
 fn expect_free<'n>(stages: impl IntoIterator<Item = &'n Node>, name: &Name) -> Outcome {
     let mut stages = stages.into_iter();
     if stages.any(|stage| name_of(stage).eq_ignore_ascii_case(name)) {
-        return Err(Refusal::new(format!("Duplicate stage {name}")));
+        return Err(Error::edit(format!("Duplicate stage {name}")));
     }
     Ok(())
 }
 
-fn missing_block(stage: &str) -> Refusal {
-    Refusal::new(format!("Missing block in stage {stage}"))
+fn missing_block(stage: &str) -> Error {
+    Error::edit(format!("Missing block in stage {stage}"))
 }
 
 /// Returns the `include` node of a stage.
@@ -85,11 +85,11 @@ fn included(stage: &Node) -> Vec<Name> {
 fn expect_all(present: &[Name], named: &[Name], stage: &Name) -> Outcome {
     if let Some(block) = named.iter().find(|block| !present.contains(block)) {
         let headline = format!("Unexpected block {block} in delete, not in stage {stage}");
-        return Err(Refusal::new(headline));
+        return Err(Error::edit(headline));
     }
     if let Some(block) = present.iter().find(|block| !named.contains(block)) {
         let headline = format!("Missing block {block} in delete, in stage {stage}");
-        return Err(Refusal::new(headline));
+        return Err(Error::edit(headline));
     }
     Ok(())
 }
@@ -191,7 +191,7 @@ impl Draft<'_> {
         let at = position(&stages, name)?;
         if self.project().output.stages.is_empty() {
             let headline = format!("Cannot remove stage {name}, only stage");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         let mut blocks = if at == 0 {
             self.blocks_of_first()?
@@ -207,7 +207,7 @@ impl Draft<'_> {
             None if blocks.is_empty() => {}
             None => {
                 let headline = format!("Missing target for blocks of stage {name}");
-                return Err(Refusal::new(headline));
+                return Err(Error::edit(headline));
             }
             Some(BlocksOfStage::Merge(into)) if is_only => {
                 if into != project {
@@ -218,7 +218,7 @@ impl Draft<'_> {
             Some(BlocksOfStage::Merge(into)) => {
                 if into == name {
                     let headline = format!("Cannot merge stage {name} into itself");
-                    return Err(Refusal::new(headline));
+                    return Err(Error::edit(headline));
                 }
                 let target = position(&stages, into)?;
                 self.address(&self.project().top.value);
@@ -293,7 +293,7 @@ impl Draft<'_> {
         match self.function(&|_, text| text.to_owned()) {
             Err(reason) if is_compiled => {
                 let headline = format!("Cannot rename stage {name}, {reason}");
-                Err(Refusal::from_project(headline))
+                Err(Error::edit(headline))
             }
             _ => Ok(()),
         }
@@ -304,7 +304,7 @@ impl Draft<'_> {
         let at = position(&stages, stage)?;
         self.check_blocks(blocks, "blocks")?;
         if blocks.is_empty() {
-            return Err(Refusal::new("Missing block in blocks".to_owned()));
+            return Err(Error::edit("Missing block in blocks".to_owned()));
         }
         if at > 0 {
             include(&mut stages[at], blocks)?;
@@ -364,7 +364,7 @@ impl Draft<'_> {
         errors
             .find(|error| !present.contains(error))
             .map_or(Ok(()), |reason| {
-                Err(Refusal::new(format!("Invalid change of {path}, {reason}")))
+                Err(Error::edit(format!("Invalid change of {path}, {reason}")))
             })
     }
 
@@ -380,7 +380,7 @@ impl Draft<'_> {
         for block in blocks {
             self.block(graph, block)?;
             if !seen.insert(block) {
-                return Err(Refusal::new(format!("Duplicate block {block} in {field}")));
+                return Err(Error::edit(format!("Duplicate block {block} in {field}")));
             }
         }
         Ok(())

@@ -55,7 +55,7 @@ use nf_core::netlist::{Files, ReadError};
 use nf_kdl::Document;
 
 use crate::command::{Command, Setting, WireChange, graph_reference};
-use crate::error::{ACCESS, BatchError, EDIT, Error, Refusal};
+use crate::error::{ACCESS, BatchError, Error};
 use crate::policy::Policy;
 use crate::revision::{Basis, Revisions};
 use crate::storage::Storage;
@@ -64,7 +64,7 @@ pub(crate) use lock::lock;
 pub use lock::{LockChange, LockError, Locked, Relock};
 use source::{Content, Kind, Source};
 
-type Outcome<T = ()> = Result<T, Refusal>;
+type Outcome<T = ()> = Result<T, Error>;
 
 /// Files of a project with the changes of a batch so far.
 pub(crate) struct Draft<'w> {
@@ -162,12 +162,11 @@ fn check_paths(draft: &Draft<'_>) -> Outcome {
     for path in draft.sources.keys() {
         let Ok(place) = draft.storage.resolve(path) else {
             let headline = format!("Cannot resolve {path}");
-            return Err(Refusal::from_files(headline, vec![path.clone()]));
+            return Err(Error::edit(headline));
         };
         if let Some(other) = resolved.insert(place, path) {
             let headline = format!("Cannot edit project, {other} and {path} name one file");
-            let files = vec![other.clone(), path.clone()];
-            return Err(Refusal::from_files(headline, files));
+            return Err(Error::edit(headline));
         }
     }
     Ok(())
@@ -270,16 +269,16 @@ pub(crate) fn apply(
 ) -> Result<Edited, BatchError> {
     if commands.is_empty() {
         let headline = "Missing command in batch".to_owned();
-        return Err(Error::new(EDIT, headline).into());
+        return Err(Error::edit(headline).into());
     }
     let mut draft = Draft::new(base, policy, storage, present)?;
     let start = draft.sources.clone();
-    check_paths(&draft).map_err(|refusal| refusal.error)?;
-    if let Err(refusal) = draft.run_all(commands) {
-        return Err(BatchError::at(draft.command, commands.len(), refusal.error));
+    check_paths(&draft)?;
+    if let Err(error) = draft.run_all(commands) {
+        return Err(BatchError::at(draft.command, commands.len(), error));
     }
-    if let Some((index, refusal)) = draft.unresolved() {
-        return Err(BatchError::at(index, commands.len(), refusal.error));
+    if let Some((index, error)) = draft.unresolved() {
+        return Err(BatchError::at(index, commands.len(), error));
     }
     if let Basis::Complete(revisions) = basis {
         draft
@@ -290,7 +289,7 @@ pub(crate) fn apply(
     let loaded = draft.loaded.take();
     let project = loaded.map_or_else(|| draft.load(), Ok).map_err(|errors| {
         let reason = errors.first().map_or("", |error| &error.headline);
-        Error::new(EDIT, format!("Invalid batch, {reason}"))
+        Error::edit(format!("Invalid batch, {reason}"))
     })?;
     let mut stages = draft.stages;
     stages.retain(|before, after| after.as_ref() != Some(before));
@@ -325,8 +324,7 @@ pub(crate) fn refusal(base: &LoadedProject, commands: &[Command]) -> Option<Erro
         Ok(draft) => draft,
         Err(error) => return Some(error),
     };
-    let refusal = draft.run_all(commands).err()?;
-    Some(refusal.error)
+    draft.run_all(commands).err()
 }
 
 impl<'w> Draft<'w> {
@@ -337,7 +335,7 @@ impl<'w> Draft<'w> {
         present: &'w dyn Files,
     ) -> Result<Self, Error> {
         let file = base.project();
-        let error = |path: &str| Error::new(EDIT, format!("Cannot read {path}"));
+        let error = |path: &str| Error::edit(format!("Cannot read {path}"));
         let project = ProjectPath::new(file.path()).ok_or_else(|| error(file.path()))?;
         let mut sources = BTreeMap::new();
         let own = own_files(file.content()).map(|(path, kind)| (path.clone(), kind));
@@ -384,7 +382,7 @@ impl<'w> Draft<'w> {
         let missing = addressed.iter().filter(|(path, _)| is_missing(path));
         match missing.min_by_key(|(_, command)| **command) {
             Some((path, command)) => {
-                let error = Error::new(EDIT, format!("Missing revision of {path}"));
+                let error = Error::edit(format!("Missing revision of {path}"));
                 Err((*command, error))
             }
             None => Ok(()),
@@ -772,7 +770,7 @@ impl<'w> Draft<'w> {
     fn graph(&self, path: &ProjectPath) -> Outcome<&Graph> {
         match self.sources.get(path).map(|source| &source.content) {
             Some(Content::Graph(graph)) => Ok(graph),
-            _ => Err(Refusal::new(format!("Unknown graph {path}"))),
+            _ => Err(Error::edit(format!("Unknown graph {path}"))),
         }
     }
 
@@ -797,7 +795,7 @@ impl<'w> Draft<'w> {
     /// Finds the graph that a command names, by the path of its file or by its
     /// name in the project file.
     fn graph_path(&self, target: &str) -> Outcome<ProjectPath> {
-        let unknown = || Refusal::new(format!("Unknown graph {}", Shown(target)));
+        let unknown = || Error::edit(format!("Unknown graph {}", Shown(target)));
         let own = self.graph_paths().into_iter().find(|path| path == target);
         if let Some(path) = own {
             self.address(&path);
@@ -850,7 +848,7 @@ impl<'w> Draft<'w> {
     /// that the storage resolves.
     fn is_below(&self, path: &ProjectPath, directory: &ProjectPath) -> Outcome<bool> {
         let resolve = |path: &ProjectPath| {
-            let error = |_| Refusal::new(format!("Cannot resolve {path}"));
+            let error = |_| Error::edit(format!("Cannot resolve {path}"));
             self.storage.resolve(path).map_err(error)
         };
         let (file, below) = (resolve(path)?, resolve(directory)?);
@@ -866,13 +864,13 @@ impl<'w> Draft<'w> {
         change: impl FnOnce(&mut Document) -> Outcome,
     ) -> Outcome {
         let Some(source) = self.sources.get(path) else {
-            return Err(Refusal::new(format!("Unknown file {path}")));
+            return Err(Error::edit(format!("Unknown file {path}")));
         };
         if let Reading::AfterRun(changed) = &mut self.reading {
             let (present, document) =
                 changed.get_or_insert_with(|| (path.clone(), source.document.clone()));
             if present != path {
-                return Err(Refusal::new(format!("Unexpected file {path}")));
+                return Err(Error::edit(format!("Unexpected file {path}")));
             }
             return change(document);
         }
@@ -890,7 +888,7 @@ impl<'w> Draft<'w> {
             && access_nodes(&changed.document) != access_nodes(&source.document)
         {
             let headline = format!("Cannot change ai node of {path}");
-            return Err(Error::new(ACCESS, headline).into());
+            return Err(Error::new(ACCESS, headline));
         }
         self.set_source(path, changed);
         Ok(())
@@ -903,7 +901,7 @@ impl<'w> Draft<'w> {
         let is_same = |other: &ProjectPath| other.eq_ignore_ascii_case(path);
         let is_missing = matches!(self.present.read(path), Err(ReadError::Missing));
         if self.sources.keys().any(is_same) || !is_missing {
-            return Err(Refusal::new(format!("Duplicate file {path}")));
+            return Err(Error::edit(format!("Duplicate file {path}")));
         }
         let file = SourceFile {
             name: path.to_string(),
@@ -1012,7 +1010,7 @@ impl<'w> Draft<'w> {
 
     /// Returns the first reference that the batch has added and that leads
     /// nowhere, with the index of its command.
-    fn unresolved(&mut self) -> Option<(usize, Refusal)> {
+    fn unresolved(&mut self) -> Option<(usize, Error)> {
         for (index, path, reference) in std::mem::take(&mut self.pending) {
             // The look-up addresses files on behalf of this command.
             self.command = index;
@@ -1068,8 +1066,8 @@ impl<'w> Draft<'w> {
     }
 }
 
-fn unknown_reference(reference: &Pending) -> Refusal {
-    Refusal::new(match reference {
+fn unknown_reference(reference: &Pending) -> Error {
+    Error::edit(match reference {
         Pending::Source(from) | Pending::LabelSource(from) => format!("Unknown source {from}"),
         Pending::Param(param) => format!("Unknown param {param}"),
     })
@@ -1079,13 +1077,13 @@ fn item_names<T: nf_core::model::Named>(items: &Items<T>) -> Vec<&str> {
     items.iter().map(nf_core::model::Named::name).collect()
 }
 
-fn library_file(path: &str, library: &str) -> Refusal {
-    Refusal::new(format!("Cannot change {path}, file of library {library}"))
+fn library_file(path: &str, library: &str) -> Error {
+    Error::edit(format!("Cannot change {path}, file of library {library}"))
 }
 
-fn invalid_result(path: &ProjectPath, errors: &[Diagnostic]) -> Refusal {
+fn invalid_result(path: &ProjectPath, errors: &[Diagnostic]) -> Error {
     let reason = errors.first().map_or("", |error| &error.headline);
-    Refusal::new(format!("Invalid change of {path}, {reason}"))
+    Error::edit(format!("Invalid change of {path}, {reason}"))
 }
 
 /// Returns the text of the `ai` nodes with their comments.
@@ -1174,7 +1172,7 @@ mod tests {
                 node.set_prop(tree::word("default")?, tree::bare("read"));
                 Ok(())
             });
-            let error = result.err().map(|refusal| refusal.error.to_string());
+            let error = result.err().map(|error| error.to_string());
             assert_eq!(error.as_deref(), expected);
         }
     }

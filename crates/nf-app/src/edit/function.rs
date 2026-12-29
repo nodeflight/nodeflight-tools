@@ -29,7 +29,7 @@ use nf_core::model::Name;
 
 use super::names::{Item, Symbol};
 use super::{Draft, Outcome};
-use crate::error::Refusal;
+use crate::error::Error;
 
 /// Part of a netlist line that is a name of the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +162,6 @@ impl Draft<'_> {
             Ok(_) => "changed delay of feedback loop".to_owned(),
             Err(error) => error,
         };
-        Err(Refusal::from_project(format!("Cannot {action}, {reason}")))
+        Err(Error::edit(format!("Cannot {action}, {reason}")))
     }
 }

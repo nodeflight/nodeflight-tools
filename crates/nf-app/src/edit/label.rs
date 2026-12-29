@@ -35,7 +35,7 @@ use super::{Draft, Outcome, Pending, Target};
 use crate::command::{
     ChangedLabel, LabelWire, NewLabel, NewTag, Setting, WireChange, wire_reference,
 };
-use crate::error::Refusal;
+use crate::error::Error;
 use crate::labels::{free_tags, names_label, readers, reference};
 
 /// Distance of a new label from its source, and of a new tag from its reader.
@@ -104,21 +104,21 @@ fn beside(port: &Port) -> Point {
     }
 }
 
-fn unknown_label(name: &Name) -> Refusal {
-    Refusal::new(format!("Unknown label {name}"))
+fn unknown_label(name: &Name) -> Error {
+    Error::edit(format!("Unknown label {name}"))
 }
 
-fn duplicate_reader(reader: &WireTarget) -> Refusal {
-    Refusal::new(format!("Duplicate reader {reader}"))
+fn duplicate_reader(reader: &WireTarget) -> Error {
+    Error::edit(format!("Duplicate reader {reader}"))
 }
 
 /// Refuses the name of a block or of another label for a label.
 pub fn expect_free(graph: &Graph, name: &Name) -> Outcome {
     if graph.labels.get(name).is_some() {
-        return Err(Refusal::new(format!("Duplicate label {name}")));
+        return Err(Error::edit(format!("Duplicate label {name}")));
     }
     if graph.blocks.get(name).is_some() {
-        return Err(Refusal::new(format!("Duplicate label {name}, also block")));
+        return Err(Error::edit(format!("Duplicate label {name}, also block")));
     }
     Ok(())
 }
@@ -133,7 +133,7 @@ fn expect_no_outport(
         Some(port) => {
             let port = &port.name.value;
             let headline = format!("Cannot {action}, read by outport {port}");
-            Err(Refusal::new(headline))
+            Err(Error::edit(headline))
         }
         None => Ok(()),
     }
@@ -225,7 +225,7 @@ impl Draft<'_> {
     fn expect_tag(&self, graph: &Graph, label: &Name, name: &Name) -> Outcome {
         match self.label(graph, label)?.tags.get(name) {
             Some(_) => Ok(()),
-            None => Err(Refusal::new(format!("Unknown tag {name} of label {label}"))),
+            None => Err(Error::edit(format!("Unknown tag {name} of label {label}"))),
         }
     }
 
@@ -266,7 +266,7 @@ impl Draft<'_> {
             WireChange::Route(_) if label.source.is_some() => {}
             WireChange::Route(_) => {
                 let headline = format!("Unexpected via on label {name}, missing source");
-                return Err(Refusal::new(headline));
+                return Err(Error::edit(headline));
             }
             WireChange::Clear => {
                 let is_read = |from: &WireReference| names_label(graph, name, from);
@@ -316,11 +316,11 @@ impl Draft<'_> {
         let name = match new.name {
             Some(name) if label.tags.get(name).is_some() => {
                 let headline = format!("Duplicate tag {name} of label {}", new.label);
-                return Err(Refusal::new(headline));
+                return Err(Error::edit(headline));
             }
             Some(name) => name.clone(),
             None => free_tags(graph, new.label).next().ok_or_else(|| {
-                Refusal::new(format!("Missing name for tag of label {}", new.label))
+                Error::edit(format!("Missing name for tag of label {}", new.label))
             })?,
         };
         for (index, reader) in new.readers.iter().enumerate() {
@@ -335,7 +335,7 @@ impl Draft<'_> {
         let at = new.at.or_else(|| port.as_ref().map(beside));
         let tag = NewTag {
             at: at.ok_or_else(|| {
-                Refusal::new(format!("Missing place of tag in label {}", new.label))
+                Error::edit(format!("Missing place of tag in label {}", new.label))
             })?,
             orient: new
                 .orient
@@ -411,7 +411,7 @@ impl Draft<'_> {
             return Err(names_a_label(from, name));
         }
         if !self.has_source(graph, from) {
-            return Err(Refusal::new(format!("Unknown source {from}")));
+            return Err(Error::edit(format!("Unknown source {from}")));
         }
         let wired = readers(graph).filter(|(_, own)| *own == from);
         let mut wired: Vec<WireTarget> = wired.map(|(reader, _)| reader).collect();
@@ -422,13 +422,13 @@ impl Draft<'_> {
                 }
                 if !wired.contains(reader) {
                     let headline = format!("Unexpected reader {reader}, not wired to {from}");
-                    return Err(Refusal::new(headline));
+                    return Err(Error::edit(headline));
                 }
             }
             wired.retain(|reader| wanted.contains(reader));
         }
         if wired.is_empty() {
-            return Err(Refusal::new(format!("Missing wire of {from}")));
+            return Err(Error::edit(format!("Missing wire of {from}")));
         }
 
         let source = self.source_port(graph, from)?;
@@ -474,7 +474,7 @@ impl Draft<'_> {
         let graph = self.graph(&path)?;
         let Some(source) = &self.label(graph, name)?.source else {
             let headline = format!("Cannot replace label {name} by wires, missing source");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         };
         let from = source.from.value.clone();
         let own = readers(graph).filter(|(_, from)| {
@@ -524,7 +524,7 @@ impl Draft<'_> {
                 (block.map(|block| self.shape(graph, block)), output)
             }
         };
-        let shape = shape.ok_or_else(|| Refusal::new(format!("Unknown source {from}")))?;
+        let shape = shape.ok_or_else(|| Error::edit(format!("Unknown source {from}")))?;
         Ok(port(&shape, &shape.outputs, name, Side::OUTPUT))
     }
 
@@ -536,7 +536,7 @@ impl Draft<'_> {
             }
             WireTarget::Outport(name) => {
                 let port = graph.outports.get(name);
-                let error = || Refusal::new(format!("Unknown outport {name}"));
+                let error = || Error::edit(format!("Unknown outport {name}"));
                 (Shape::of_outport(port.ok_or_else(error)?), name)
             }
         };
@@ -572,8 +572,8 @@ fn place(node: &mut Node, at: Option<Point>, to: Option<Orientation>) -> Outcome
 }
 
 /// Refuses a tag as the source of a label.
-pub fn names_a_label(from: &WireReference, label: &Name) -> Refusal {
-    Refusal::new(format!(
+pub fn names_a_label(from: &WireReference, label: &Name) -> Error {
+    Error::edit(format!(
         "Invalid source {from} of label {label}, names label"
     ))
 }

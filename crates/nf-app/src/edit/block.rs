@@ -31,7 +31,7 @@ use super::names::{Symbol, expect_no_label};
 use super::tree::{self, Slot};
 use super::{Draft, Interface, Outcome, Pending};
 use crate::command::{NewBlock, NewBlockKind, NewInput, wire_reference};
-use crate::error::Refusal;
+use crate::error::Error;
 
 /// Returns a block at the origin without arguments, bindings and wires.
 pub fn bare(name: &Name, kind: &NewBlockKind) -> Block {
@@ -93,8 +93,8 @@ fn slot(block: &Node, kind: &str, names: Option<&[&str]>, name: &str) -> Slot {
     later.map_or(Slot::Last, Slot::Index)
 }
 
-fn unknown(kind: &str, name: &str, interface: &Interface<'_>) -> Refusal {
-    Refusal::new(format!("Unknown {kind} {name} of {}", interface.shown))
+fn unknown(kind: &str, name: &str, interface: &Interface<'_>) -> Error {
+    Error::edit(format!("Unknown {kind} {name} of {}", interface.shown))
 }
 
 fn expect(names: &[&str], kind: &str, name: &str, interface: &Interface<'_>) -> Outcome {
@@ -153,7 +153,7 @@ fn set_argument(
 fn expect_showable(name: &str, interface: &Interface<'_>) -> Outcome {
     // Of the names that a block has, a schedule alone has no value to show.
     if interface.arguments.contains(&name) && !interface.showable.contains(&name) {
-        return Err(Refusal::new(format!("Cannot show schedule {name}")));
+        return Err(Error::edit(format!("Cannot show schedule {name}")));
     }
     expect(&interface.showable, "argument", name, interface)
 }
@@ -181,7 +181,7 @@ fn set_binding(block: &mut Node, names: Option<&[&str]>, name: &Name, from: &Nam
 impl Draft<'_> {
     pub(super) fn block<'g>(&self, graph: &'g Graph, name: &str) -> Outcome<&'g Block> {
         let block = graph.blocks.get(name);
-        block.ok_or_else(|| Refusal::new(format!("Unknown block {name}")))
+        block.ok_or_else(|| Error::edit(format!("Unknown block {name}")))
     }
 
     /// Changes the node of a block.
@@ -226,10 +226,9 @@ impl Draft<'_> {
         let path = self.graph_path(graph)?;
         let block = self.block(self.graph(&path)?, name)?;
         let symbol = self.base.catalog().symbol_of(block);
-        if let Some(symbol) = symbol.filter(|_| size.is_some()) {
+        if symbol.is_some() && size.is_some() {
             let headline = format!("Cannot resize block {name}, size fixed by symbol");
-            let file = ProjectPath::new(&symbol.location().path);
-            return Err(Refusal::from_files(headline, file.into_iter().collect()));
+            return Err(Error::edit(headline));
         }
         self.edit_block_at(&path, name, |node| tree::set_size(node, size))
     }
@@ -238,7 +237,7 @@ impl Draft<'_> {
         let path = self.graph_path(&new.graph)?;
         let graph = self.graph(&path)?;
         if graph.blocks.get(&new.name).is_some() {
-            return Err(Refusal::new(format!("Duplicate block {}", new.name)));
+            return Err(Error::edit(format!("Duplicate block {}", new.name)));
         }
         expect_no_label(graph, &new.name)?;
         let mut node = tree::named("block", &new.name)?;
@@ -332,14 +331,11 @@ impl Draft<'_> {
         match (&block.kind, self.target(block)) {
             (BlockKind::Module(module), None) => {
                 let headline = format!("Unknown module {}", module.value);
-                let index = self.base.catalog().modules.iter().next();
-                let files = index.map(|module| module.location.path.to_string());
-                let files = files.and_then(|path| ProjectPath::new(&path));
-                Err(Refusal::from_files(headline, files.into_iter().collect()))
+                Err(Error::edit(headline))
             }
             (BlockKind::Graph { reference, .. }, None) => {
                 let headline = format!("Unknown graph {}", reference.value);
-                Err(Refusal::new(headline))
+                Err(Error::edit(headline))
             }
             _ => Ok(()),
         }
@@ -360,7 +356,7 @@ impl Draft<'_> {
             let label = label.unwrap_or_default();
             let port = &port.name.value;
             let headline = format!("Cannot remove block {name}, read by outport {port}{label}");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         self.remove_values(&path, Symbol::Block, name)?;
         if self.is_top(&path) {
@@ -493,7 +489,7 @@ impl Draft<'_> {
             None => return Err(unconnected(block, input)),
             Some(nf_core::model::Source::Param(_)) => {
                 let headline = format!("Unexpected {what} on input {input}, reads param");
-                return Err(Refusal::new(headline));
+                return Err(Error::edit(headline));
             }
             Some(nf_core::model::Source::Wire { .. }) => {}
         }
@@ -555,7 +551,7 @@ impl Draft<'_> {
         let arguments = &self.block(self.graph(&path)?, block)?.arguments;
         if arguments.get(arg).is_none() {
             let headline = format!("Unknown argument {arg} in block {block}");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         self.edit_block_at(&path, block, |node| {
             let children = node.children_mut();
@@ -609,7 +605,7 @@ impl Draft<'_> {
         let path = self.graph_path(graph)?;
         let content = self.block(self.graph(&path)?, block)?;
         if matches!(content.kind, BlockKind::Module(_)) {
-            return Err(Refusal::new(format!("Unexpected param on block {block}")));
+            return Err(Error::edit(format!("Unexpected param on block {block}")));
         }
         let interface = self.interface(content);
         if let Some(interface) = &interface {
@@ -630,7 +626,7 @@ impl Draft<'_> {
         };
         if !is_bound {
             let headline = format!("Unbound param {param} in block {block}");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         self.edit_block_at(&path, block, |node| {
             remove_child(node, "param", param);
@@ -673,8 +669,8 @@ fn pending(input: &NewInput) -> Pending {
     }
 }
 
-fn unconnected(block: &Name, input: &Name) -> Refusal {
-    Refusal::new(format!("Unconnected input {input} of block {block}"))
+fn unconnected(block: &Name, input: &Name) -> Error {
+    Error::edit(format!("Unconnected input {input} of block {block}"))
 }
 
 fn remove_child(block: &mut Node, kind: &str, name: &str) {

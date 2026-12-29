@@ -24,7 +24,7 @@ use super::names::{Item, Symbol};
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, block};
 use crate::command::{Constant, NewParam, ParamType, Setting};
-use crate::error::Refusal;
+use crate::error::Error;
 
 /// Properties of a `param` node in canonical order.
 const PARAM: &[&str] = &["type", "quantity", "unit", "default", "min", "max"];
@@ -102,8 +102,7 @@ pub fn set_kind(node: &mut Node, kind: &ParamKind) -> Outcome {
     let (word, quantity, default, limits): (_, _, Value, Option<[Value; 2]>) = match kind {
         ParamKind::Float(param) => {
             let limits = param.limits.as_ref();
-            let limits =
-                limits.map(|l| Ok::<_, Refusal>([real(&l.min.value)?, real(&l.max.value)?]));
+            let limits = limits.map(|l| Ok::<_, Error>([real(&l.min.value)?, real(&l.max.value)?]));
             let default = real(&param.default.value)?;
             (
                 "float",
@@ -115,7 +114,7 @@ pub fn set_kind(node: &mut Node, kind: &ParamKind) -> Outcome {
         ParamKind::Int(param) => {
             let limits = param.limits.as_ref();
             let limits =
-                limits.map(|l| Ok::<_, Refusal>([integer(l.min.value)?, integer(l.max.value)?]));
+                limits.map(|l| Ok::<_, Error>([integer(l.min.value)?, integer(l.max.value)?]));
             let default = integer(param.default.value)?;
             ("int", Some(&param.quantity), default, limits.transpose()?)
         }
@@ -167,7 +166,7 @@ impl Draft<'_> {
             name,
         };
         if self.is_defined(&item) {
-            return Err(Refusal::new(format!("Duplicate {word} {name}")));
+            return Err(Error::edit(format!("Duplicate {word} {name}")));
         }
         let mut node = tree::named(word, name)?;
         fill(&mut node)?;
@@ -252,7 +251,7 @@ impl Draft<'_> {
         } else {
             format!("Cannot remove {word} {name}, used by {by} in {path}")
         };
-        Err(Refusal::from_files(headline, vec![path]))
+        Err(Error::edit(headline))
     }
 
     /// Removes the `output` nodes of the instances of a graph that place an
@@ -367,10 +366,10 @@ impl Draft<'_> {
     ) -> Outcome {
         let path = self.graph_path(graph)?;
         let Some(note) = self.graph(&path)?.notes.get(index) else {
-            return Err(Refusal::new(format!("Unknown note {index}")));
+            return Err(Error::edit(format!("Unknown note {index}")));
         };
         if note.text != expected {
-            return Err(Refusal::new(format!("Unexpected text of note {index}")));
+            return Err(Error::edit(format!("Unexpected text of note {index}")));
         }
         self.edit(&path, |document| {
             let nodes = document.nodes_mut();
@@ -378,7 +377,7 @@ impl Draft<'_> {
             let mut notes = notes.filter(|(_, node)| tree::kind(node) == "note");
             match notes.nth(index) {
                 Some((place, _)) => change(nodes, place),
-                None => Err(Refusal::new(format!("Unknown note {index}"))),
+                None => Err(Error::edit(format!("Unknown note {index}"))),
             }
         })
     }

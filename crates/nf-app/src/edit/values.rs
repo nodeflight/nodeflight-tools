@@ -27,7 +27,7 @@ use super::source::{Content, Kind};
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, Target, own_files};
 use crate::command::Constant;
-use crate::error::Refusal;
+use crate::error::Error;
 
 impl Draft<'_> {
     /// Returns the variables files in the order of the project file.
@@ -51,7 +51,7 @@ impl Draft<'_> {
             paths.retain(|path| path == file);
             if paths.is_empty() {
                 let headline = format!("Unknown variables file {}", Shown(file));
-                return Err(Refusal::new(headline));
+                return Err(Error::edit(headline));
             }
         }
         // The place of the value depends on all of them.
@@ -86,7 +86,7 @@ impl Draft<'_> {
         let paths = self.candidates(file)?;
         let present = paths.iter().rfind(|path| self.has_value(path, name));
         let Some(path) = present.or(paths.last()).cloned() else {
-            return Err(Refusal::new("Missing variables file".to_owned()));
+            return Err(Error::edit("Missing variables file".to_owned()));
         };
         let value = tree::constant(value)?;
         self.edit(&path, |document| {
@@ -107,7 +107,7 @@ impl Draft<'_> {
         let paths = self.candidates(file)?;
         let present = paths.iter().rfind(|path| self.has_value(path, name));
         let Some(path) = present.cloned() else {
-            return Err(Refusal::new(format!("Unknown value {name}")));
+            return Err(Error::edit(format!("Unknown value {name}")));
         };
         self.edit(&path, |document| {
             let nodes = document.nodes_mut();
@@ -155,7 +155,7 @@ impl Draft<'_> {
                 self.address(path);
                 Ok(path.clone())
             }
-            None => Err(Refusal::new("Missing hardware file".to_owned())),
+            None => Err(Error::edit("Missing hardware file".to_owned())),
         }
     }
 
@@ -172,7 +172,7 @@ impl Draft<'_> {
             name,
         };
         if self.is_defined(&item) {
-            return Err(Refusal::new(format!("Duplicate peripheral {name}")));
+            return Err(Error::edit(format!("Duplicate peripheral {name}")));
         }
         let mut node = tree::named("peripheral", name)?;
         node.set_prop(tree::word("instance")?, tree::bare(instance));
@@ -206,7 +206,7 @@ impl Draft<'_> {
             for (slot, resource) in slots {
                 if resource.is_none() && node.prop(slot).is_none() {
                     let headline = format!("Unknown slot {slot} of peripheral {name}");
-                    return Err(Refusal::new(headline));
+                    return Err(Error::edit(headline));
                 }
                 set_slot(node, slot, resource.as_ref())?;
             }
@@ -233,7 +233,7 @@ impl Draft<'_> {
 
 fn set_slot(node: &mut Node, slot: &Name, resource: Option<&Name>) -> Outcome {
     if slot.as_str() == "instance" {
-        return Err(Refusal::new("Invalid slot instance".to_owned()));
+        return Err(Error::edit("Invalid slot instance".to_owned()));
     }
     match resource {
         Some(resource) => node.set_prop(tree::word(slot)?, tree::bare(resource)),

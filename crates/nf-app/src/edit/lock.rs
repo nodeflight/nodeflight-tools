@@ -25,7 +25,7 @@ use nf_kdl::Document;
 use super::source::{Kind, Source};
 use super::tree::{self, Slot};
 use super::{Outcome, invalid_result};
-use crate::error::{AI, EDIT, Error, Refusal};
+use crate::error::{AI, Error};
 
 /// Present locks to write again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +157,7 @@ pub(crate) fn lock(
     }
     result.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let unreadable = || Error::new(EDIT, format!("Cannot read {}", file.path()));
+    let unreadable = || Error::edit(format!("Cannot read {}", file.path()));
     let project = ProjectPath::new(file.path()).ok_or_else(unreadable)?;
     let input = base.inputs().find(|input| input.name == file.path());
     let input = input.ok_or_else(unreadable)?;
@@ -165,13 +165,13 @@ pub(crate) fn lock(
     let source = source.map_err(|_| unreadable())?;
     let mut document = source.document.clone();
     for lock in &result {
-        write(&mut document, lock).map_err(|refusal| refusal.error)?;
+        write(&mut document, lock)?;
     }
     let text = if document == source.document {
         input.bytes.clone()
     } else {
         let changed = source.with(&project, &document);
-        let changed = changed.map_err(|errors| invalid_result(&project, &errors).error)?;
+        let changed = changed.map_err(|errors| invalid_result(&project, &errors))?;
         changed.file.bytes.clone()
     };
     Ok(Relocked {
@@ -184,7 +184,7 @@ pub(crate) fn lock(
 /// Writes a lock into the tree of the project file.
 fn write(document: &mut Document, lock: &Locked) -> Outcome {
     let digest = lock.digest.to_string();
-    let missing = || Refusal::new(format!("Cannot change lock of {}", lock.path));
+    let missing = || Error::edit(format!("Cannot change lock of {}", lock.path));
     let ai = tree::child(document.nodes_mut(), "ai").ok_or_else(missing)?;
     match lock.change {
         LockChange::Unchanged => Ok(()),

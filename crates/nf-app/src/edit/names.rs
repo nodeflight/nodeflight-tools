@@ -23,7 +23,7 @@ use nf_kdl::{Document, Node};
 use super::source::Content;
 use super::{Draft, Outcome, block, tree};
 use crate::command::wire_reference;
-use crate::error::Refusal;
+use crate::error::Error;
 use crate::labels::names_label;
 
 /// Kind of a named item.
@@ -101,7 +101,7 @@ pub fn label_from<'g>(graph: &'g Graph, from: &WireReference) -> Option<&'g Name
 /// Refuses the name of a label for a block: a wire could mean either of them.
 pub fn expect_no_label(graph: &Graph, block: &Name) -> Outcome {
     match graph.labels.get(block) {
-        Some(_) => Err(Refusal::new(format!("Duplicate block {block}, also label"))),
+        Some(_) => Err(Error::edit(format!("Duplicate block {block}, also label"))),
         None => Ok(()),
     }
 }
@@ -414,7 +414,7 @@ impl<'w> Draft<'w> {
                         let module = &module.value;
                         let block = &block.name.value;
                         // The name in the file tells what the catalog lacks.
-                        return Err(Refusal::from_project(format!(
+                        return Err(Error::edit(format!(
                             "Uncertain use of {word} {name}, unknown module {module} of block {block}"
                         )));
                     };
@@ -464,7 +464,7 @@ impl<'w> Draft<'w> {
             return Ok(());
         }
         let headline = format!("Unknown {} {}", item.symbol.word(), item.name);
-        Err(Refusal::new(headline))
+        Err(Error::edit(headline))
     }
 
     /// Returns the paths of the files that can use an item.
@@ -509,7 +509,7 @@ impl<'w> Draft<'w> {
         let word = symbol.word();
         let renamed = Item { name: to, ..item };
         if self.is_defined(&renamed) {
-            return Err(Refusal::new(format!("Duplicate {word} {to}")));
+            return Err(Error::edit(format!("Duplicate {word} {to}")));
         }
         if symbol == Symbol::Block {
             expect_no_label(self.graph(scope)?, to)?;
@@ -522,7 +522,7 @@ impl<'w> Draft<'w> {
             let (uses, _) = self.uses(&path, renamed, None)?;
             if let Some(found) = uses.first() {
                 let headline = format!("Cannot rename {word} {name}, {to} used by {}", found.by);
-                return Err(Refusal::from_files(headline, vec![path]));
+                return Err(Error::edit(headline));
             }
         }
         // The netlist has no name of a label.

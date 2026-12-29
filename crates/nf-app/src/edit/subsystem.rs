@@ -46,7 +46,7 @@ use super::source::Kind;
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, interface};
 use crate::command::{LabelWire, NewLabel, NewTag, wire_reference};
-use crate::error::Refusal;
+use crate::error::Error;
 use crate::labels::{readers, reference};
 
 /// Parts of the command.
@@ -412,20 +412,20 @@ impl Draft<'_> {
     fn new_graph_path(&self, name: &Name, path: Option<&InnerPath>) -> Outcome<ProjectPath> {
         if self.project().graphs.get(name).is_some() {
             let headline = format!("Duplicate graph {name}");
-            return Err(Refusal::from_files(headline, vec![self.project.clone()]));
+            return Err(Error::edit(headline));
         }
         let default = format!("{name}.nfgraph");
         let path = path.map_or(default.as_str(), |path| path.as_str());
-        let error = || Refusal::new(format!("Invalid path {path}"));
+        let error = || Error::edit(format!("Invalid path {path}"));
         let project_path = ProjectPath::new(path).ok_or_else(error)?;
         if !path.ends_with(".nfgraph") {
             let headline = format!("Expected suffix nfgraph, found {path}");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         self.policy.check_create(&project_path, self.storage)?;
         if self.is_below(&project_path, &self.project().catalog.path.value)? {
             let headline = format!("Invalid path {path}, in catalog directory");
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         Ok(project_path)
     }
@@ -436,7 +436,7 @@ impl Draft<'_> {
         for name in request.blocks {
             let block = self.block(graph, name)?;
             if !moved.insert(name.clone()) {
-                return Err(Refusal::new(format!("Duplicate block {name} in blocks")));
+                return Err(Error::edit(format!("Duplicate block {name} in blocks")));
             }
             let BlockKind::Module(module) = &block.kind else {
                 continue;
@@ -444,7 +444,7 @@ impl Draft<'_> {
             let Some(module) = self.base.catalog().modules.get(&module.value) else {
                 let module = &module.value;
                 let headline = format!("Cannot move block {name}, unknown module {module}");
-                return Err(Refusal::from_project(headline));
+                return Err(Error::edit(headline));
             };
             for argument in &module.arguments {
                 let reason = match argument.kind.top_role() {
@@ -453,21 +453,21 @@ impl Draft<'_> {
                     None => continue,
                 };
                 let headline = format!("Cannot move block {name}, {reason}");
-                return Err(Refusal::from_project(headline));
+                return Err(Error::edit(headline));
             }
         }
         if moved.is_empty() {
-            return Err(Refusal::new("Missing block in blocks".to_owned()));
+            return Err(Error::edit("Missing block in blocks".to_owned()));
         }
         let name = request.name;
         if graph.blocks.get(name).is_some() && !moved.contains(name) {
-            return Err(Refusal::new(format!("Duplicate block {name}")));
+            return Err(Error::edit(format!("Duplicate block {name}")));
         }
         if self.is_top(&request.graph) {
             let stages: BTreeSet<_> = moved.iter().map(|block| self.stage_of(block)).collect();
             if stages.len() > 1 {
                 let headline = "Cannot move blocks of several stages".to_owned();
-                return Err(Refusal::from_files(headline, vec![self.project.clone()]));
+                return Err(Error::edit(headline));
             }
         }
         Ok(moved)
@@ -541,10 +541,10 @@ impl Draft<'_> {
         let taken = outports.iter().map(|(_, name)| name.clone()).collect();
         outports.extend(name_ports(outputs, taken, "out"));
         if let Some(param) = params.iter().find(|p| graph.params.get(p).is_none()) {
-            return Err(Refusal::new(format!("Unknown param {param}")));
+            return Err(Error::edit(format!("Unknown param {param}")));
         }
         if let Some(name) = schedules.iter().find(|s| graph.schedules.get(s).is_none()) {
-            return Err(Refusal::new(format!("Unknown schedule {name}")));
+            return Err(Error::edit(format!("Unknown schedule {name}")));
         }
         let in_order = graph.schedules.iter().map(|item| &item.name.value);
         let schedules = in_order.filter(|name| schedules.contains(*name));

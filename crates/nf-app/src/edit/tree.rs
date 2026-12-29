@@ -24,7 +24,7 @@ use nf_core::model::{ArgumentValue, Literal, Name, Point, Size};
 use nf_kdl::{Float, Integer, Node, Text, Value, Word};
 
 use crate::command::Constant;
-use crate::error::Refusal;
+use crate::error::Error;
 
 /// Nodes of a graph file in canonical order.
 pub const GRAPH: &[&str] = &[
@@ -70,7 +70,7 @@ pub enum Slot {
     Last,
 }
 
-type Change = Result<(), Refusal>;
+type Change = Result<(), Error>;
 
 /// Returns the name of a node, the first word.
 pub fn kind(node: &Node) -> &str {
@@ -112,16 +112,16 @@ pub fn child<'n>(nodes: &'n mut [Node], of_kind: &str) -> Option<&'n mut Node> {
     nodes.iter_mut().find(|node| kind(node) == of_kind)
 }
 
-pub fn word(text: &str) -> Result<Word, Refusal> {
-    Word::new(text).ok_or_else(|| Refusal::new(format!("Invalid name {}", nf_core::Shown(text))))
+pub fn word(text: &str) -> Result<Word, Error> {
+    Word::new(text).ok_or_else(|| Error::edit(format!("Invalid name {}", nf_core::Shown(text))))
 }
 
-pub fn node(kind: &str) -> Result<Node, Refusal> {
+pub fn node(kind: &str) -> Result<Node, Error> {
     word(kind).map(Node::new)
 }
 
 /// Builds a node with one string as argument.
-pub fn named(kind: &str, name: &Name) -> Result<Node, Refusal> {
+pub fn named(kind: &str, name: &Name) -> Result<Node, Error> {
     let mut node = node(kind)?;
     node.push_arg(bare(name));
     Ok(node)
@@ -140,7 +140,7 @@ fn integer(value: i32) -> Value {
 }
 
 /// Returns the KDL value of a number.
-pub fn number(literal: &Literal) -> Result<Value, Refusal> {
+pub fn number(literal: &Literal) -> Result<Value, Error> {
     match literal.to_i32() {
         Some(value) => Ok(integer(value)),
         None => real(literal),
@@ -148,13 +148,13 @@ pub fn number(literal: &Literal) -> Result<Value, Refusal> {
 }
 
 /// Returns the KDL value of a number with a fraction.
-pub fn real(literal: &Literal) -> Result<Value, Refusal> {
+pub fn real(literal: &Literal) -> Result<Value, Error> {
     let float = literal.to_f32().and_then(Float::from_f32);
-    let error = || Refusal::new(format!("Invalid number {literal}"));
+    let error = || Error::edit(format!("Invalid number {literal}"));
     float.map(Value::Float).ok_or_else(error)
 }
 
-pub fn constant(constant: &Constant) -> Result<Value, Refusal> {
+pub fn constant(constant: &Constant) -> Result<Value, Error> {
     match constant {
         Constant::Number(literal) => number(literal),
         Constant::Bool(value) => Ok(Value::Bool(*value)),
@@ -162,7 +162,7 @@ pub fn constant(constant: &Constant) -> Result<Value, Refusal> {
 }
 
 /// Returns the KDL value of an argument. A string is bare when it is a name.
-pub fn argument_value(value: &ArgumentValue) -> Result<Value, Refusal> {
+pub fn argument_value(value: &ArgumentValue) -> Result<Value, Error> {
     match value {
         ArgumentValue::Text(text) if Name::new(text).is_some() => Ok(bare(text)),
         ArgumentValue::Text(text) => Ok(quoted(text)),
@@ -218,7 +218,7 @@ pub fn insert(nodes: &mut Vec<Node>, order: &[&str], node: Node, slot: Slot) -> 
         Slot::Last => peers.len(),
         Slot::Index(index) if index > peers.len() => {
             let headline = format!("Invalid index {index} of {own}, range 0 to {}", peers.len());
-            return Err(Refusal::new(headline));
+            return Err(Error::edit(headline));
         }
         Slot::Index(index) => index,
         Slot::Sorted => {
@@ -276,7 +276,7 @@ pub fn set_doc(nodes: &mut Vec<Node>, order: &[&str], doc: Option<&str>) -> Chan
 }
 
 /// Builds a node with two integers as arguments.
-pub fn pair(kind: &str, first: i32, second: i32) -> Result<Node, Refusal> {
+pub fn pair(kind: &str, first: i32, second: i32) -> Result<Node, Error> {
     let mut node = node(kind)?;
     node.push_arg(integer(first));
     node.push_arg(integer(second));

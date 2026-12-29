@@ -18,13 +18,11 @@
 
 use std::fmt;
 
-use nf_core::model::ProjectPath;
-
 use crate::additions::Additions;
 
 /// Code of the compiler for the same findings.
 pub(crate) const AI: &str = "ai error";
-pub(crate) const EDIT: &str = "edit error";
+const EDIT: &str = "edit error";
 pub(crate) const CONFIRMATION: &str = "confirmation error";
 pub(crate) const COPY: &str = "copy error";
 pub(crate) const CONFLICT: &str = "conflict error";
@@ -46,6 +44,11 @@ pub struct Error {
 impl Error {
     pub(crate) fn new(code: &'static str, headline: String) -> Self {
         Self { code, headline }
+    }
+
+    /// Builds the error of a command that does not apply.
+    pub(crate) fn edit(headline: String) -> Self {
+        Self::new(EDIT, headline)
     }
 
     /// Returns the code without brackets, such as `edit error`.
@@ -121,52 +124,3 @@ impl fmt::Display for BatchError {
 }
 
 impl std::error::Error for BatchError {}
-
-/// Files whose content the text of an error can disclose, beside those that
-/// the command names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Evidence {
-    Files(Vec<ProjectPath>),
-    /// Every input of the project.
-    Project,
-}
-
-/// Error of a command before the check of what its reader may see.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Refusal {
-    pub(crate) error: Error,
-    pub(crate) evidence: Evidence,
-}
-
-impl Refusal {
-    /// Builds an error that discloses nothing but the file that the command
-    /// names.
-    pub(crate) fn new(headline: String) -> Self {
-        Self::from_files(headline, Vec::new())
-    }
-
-    /// Builds an error that discloses content of `files`.
-    pub(crate) fn from_files(headline: String, files: Vec<ProjectPath>) -> Self {
-        Self {
-            error: Error::new(EDIT, headline),
-            evidence: Evidence::Files(files),
-        }
-    }
-
-    /// Builds an error that can disclose content of every input.
-    pub(crate) fn from_project(headline: String) -> Self {
-        Self {
-            error: Error::new(EDIT, headline),
-            evidence: Evidence::Project,
-        }
-    }
-}
-
-impl From<Error> for Refusal {
-    fn from(error: Error) -> Self {
-        Self {
-            error,
-            evidence: Evidence::Files(Vec::new()),
-        }
-    }
-}

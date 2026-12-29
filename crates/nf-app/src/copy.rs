@@ -47,7 +47,7 @@ use crate::command::{
     Command, LabelWire, NewBinding, NewBlock, NewBlockKind, NewInput, NewLabel, NewOutput,
     NewParam, NewTag,
 };
-use crate::error::{COPY, EDIT, Error};
+use crate::error::{COPY, Error};
 use crate::labels::{free_tags, reference, taken_tags};
 use crate::misplaced::Misplaced;
 use crate::revision::{Revision, Revisions};
@@ -434,7 +434,7 @@ impl Snapshot {
     /// A tag without its label becomes one more tag of the label in the graph of the copy,
     /// and is left out in every other one. Fails when nothing else is in the copy.
     pub fn paste(&self, path: &str, copy: &GraphCopy, offset: Point) -> Result<Paste, Error> {
-        let error = |headline: String| Error::new(EDIT, headline);
+        let error = Error::edit;
         let (_, graph) = self
             .graph(path)
             .ok_or_else(|| error(format!("Unknown graph {}", Shown(path))))?;
