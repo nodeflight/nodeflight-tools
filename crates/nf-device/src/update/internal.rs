@@ -20,17 +20,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nf_core::catalog::{Board, Catalog, read_board};
-use nf_core::diagnostic::Severity;
+use nf_core::diagnostic::{Diagnostic, Severity};
 use nf_core::netlist::{
     DeviceDirectory, Files, Inspection, Instruction, PathMap, ReadError, SourceFile, inspect,
 };
-use nf_device::configuration::{self, Unreadable};
-use nf_device::descriptions::parse_build_id;
 use nfcp::error::Failure as Refusal;
 use nfcp::file::{DevicePath, EntryName, Kind};
 use nfcp::{Clock, Session, Transport};
 
 use super::disk;
+use super::refused::Refused;
+use crate::configuration::{self, Unreadable};
+use crate::descriptions::parse_build_id;
 use crate::failure::Failure;
 
 const BOARD: &str = "board.nfboard";
@@ -47,6 +48,52 @@ const NFCP: &str = "nfcp";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Internal(BTreeMap<String, Vec<u8>>);
 
+/// Reason why a firmware does not work with the files of a `/int`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unusable {
+    /// The boot file is missing.
+    MissingBoot,
+    /// The firmware does not load the boot file with its includes.
+    Errors(Vec<Diagnostic>),
+    /// The device has no NFCP on its USB port, which the next update needs.
+    MissingNfcp,
+}
+
+impl Unusable {
+    pub(super) fn messages(&self) -> Vec<String> {
+        match self {
+            Self::MissingBoot => {
+                let boot = configuration::BOOT;
+                vec![format!("[compatibility error]: Missing {boot}")]
+            }
+            Self::Errors(errors) => errors.iter().map(ToString::to_string).collect(),
+            Self::MissingNfcp => {
+                let message = "[compatibility error]: Missing module nfcp on USB port in /int";
+                vec![message.to_owned()]
+            }
+        }
+    }
+}
+
+/// File of `/int` on a device that differs from the one of a deployment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    /// Path below `/int`.
+    pub path: String,
+    pub kind: DifferenceKind,
+}
+
+/// How a file of a device differs from the one of a deployment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DifferenceKind {
+    /// Both have the file, with another content.
+    OtherContent,
+    /// The deployment does not have the file.
+    MissingInDeployment,
+    /// The device does not have the file.
+    MissingOnDevice,
+}
+
 /// Serves the files as the file system of the device does, which ignores case.
 impl Files for &Internal {
     fn name(&self, path: &str) -> String {
@@ -61,10 +108,8 @@ impl Files for &Internal {
 impl Internal {
     /// Reads the files from the region of `/int` in a flash. `None` when the
     /// region has no disk of the firmware.
-    pub fn from_flash(region: &[u8]) -> Result<Option<Self>, Failure> {
-        let files = disk::read(region).map_err(|disk::Damaged| {
-            Failure::refused("[compatibility error]: Damaged file system of /int")
-        })?;
+    pub fn from_flash(region: &[u8]) -> Result<Option<Self>, Refused> {
+        let files = disk::read(region).map_err(|disk::Damaged| Refused::DamagedInternal)?;
         Ok(files.map(Self))
     }
 
@@ -126,26 +171,23 @@ impl Internal {
 
     /// Checks that a firmware loads the boot file with the files that it
     /// includes from `/int`, and that the device then has NFCP on its USB port.
-    /// Files of other disks do not count. The error has whole messages.
-    pub fn check(&self, catalog: &Catalog) -> Result<(), Vec<String>> {
+    /// Files of other disks do not count.
+    pub fn check(&self, catalog: &Catalog) -> Result<(), Unusable> {
         let mut map = PathMap::default();
         map.insert(DeviceDirectory::internal(), self);
         let Some(inspection) = self.inspect(&map, catalog) else {
-            let boot = configuration::BOOT;
-            return Err(vec![format!("[compatibility error]: Missing {boot}")]);
+            return Err(Unusable::MissingBoot);
         };
         let errors = inspection.diagnostics.iter();
         let errors = errors.filter(|found| found.severity == Severity::Error);
-        let errors: Vec<String> = errors.map(ToString::to_string).collect();
+        let errors: Vec<Diagnostic> = errors.cloned().collect();
         if !errors.is_empty() {
-            return Err(errors);
+            return Err(Unusable::Errors(errors));
         }
         if has_nfcp_on_usb(&inspection, catalog) {
             Ok(())
         } else {
-            Err(vec![
-                "[compatibility error]: Missing module nfcp on USB port in /int".to_owned(),
-            ])
+            Err(Unusable::MissingNfcp)
         }
     }
 
@@ -164,7 +206,7 @@ impl Internal {
         &self,
         session: &mut Session<'_, T, C>,
         catalog: &Catalog,
-    ) -> Result<Result<Vec<String>, Unreadable>, Failure> {
+    ) -> Result<Result<Vec<Diagnostic>, Unreadable>, Failure> {
         let inspection =
             match configuration::with_disks(session, self, |map| self.inspect(map, catalog))? {
                 Ok(inspection) => inspection,
@@ -175,12 +217,12 @@ impl Internal {
         // `check` covers those of `/int`. A missing file is one of them.
         let errors = diagnostics
             .filter(|found| found.severity == Severity::Error && !found.path.starts_with("/int/"));
-        Ok(Ok(errors.map(|found| found.to_string()).collect()))
+        Ok(Ok(errors.collect()))
     }
 
     /// Compares the files, without the module descriptions, with those of
-    /// another build. Returns whole messages.
-    pub fn differences(&self, other: &Self) -> Vec<String> {
+    /// a deployment, `other`.
+    pub fn differences(&self, other: &Self) -> Vec<Difference> {
         let paths: BTreeSet<&String> = self.0.keys().chain(other.0.keys()).collect();
         let modules = format!("{MODULES}/");
         let is_module = |path: &str| {
@@ -188,16 +230,17 @@ impl Internal {
             head.is_some_and(|head| head.eq_ignore_ascii_case(&modules))
         };
         let paths = paths.into_iter().filter(|path| !is_module(path));
-        let message = |path: &String| match (self.file(path), other.file(path)) {
-            (Some(own), Some(other)) if own == other => None,
-            (Some(_), Some(_)) => Some(format!("Kept /int/{path}, other content in deployment")),
-            (Some(_), None) => Some(format!("Kept /int/{path}, missing in deployment")),
-            (None, _) => Some(format!("Missing /int/{path} on device, new in deployment")),
+        let difference = |path: &String| {
+            let kind = match (self.file(path), other.file(path)) {
+                (Some(own), Some(other)) if own == other => return None,
+                (Some(_), Some(_)) => DifferenceKind::OtherContent,
+                (Some(_), None) => DifferenceKind::MissingInDeployment,
+                (None, _) => DifferenceKind::MissingOnDevice,
+            };
+            let path = path.clone();
+            Some(Difference { path, kind })
         };
-        paths
-            .filter_map(message)
-            .map(|text| format!("[update info]: {text}"))
-            .collect()
+        paths.filter_map(difference).collect()
     }
 }
 

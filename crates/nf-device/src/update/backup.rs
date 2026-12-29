@@ -20,6 +20,8 @@
 //! with an empty line. The bytes of the flash follow. `sha256` covers all bytes
 //! before its line and the flash.
 
+use std::fmt;
+
 use nf_core::digest::Digest;
 use nf_dfu::Layout;
 
@@ -29,6 +31,36 @@ const FORMAT: &str = "nodeflight-backup 1";
 
 /// Limit of the header. A file that is no backup has no empty line to find.
 const MAX_HEADER: usize = 4096;
+
+/// Reason why a file is no backup to restore. `Display` writes the headline of an
+/// error, without its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupError {
+    /// The file has no header of a backup.
+    OtherFile,
+    /// The format has another version.
+    UnknownVersion,
+    /// The header does not follow the format, or does not fit the flash.
+    InvalidHeader,
+    /// The content differs from its digest.
+    Damaged,
+    /// The backup has no program that starts.
+    IncompleteProgram,
+}
+
+impl fmt::Display for BackupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OtherFile => "Expected backup of flash",
+            Self::UnknownVersion => "Unknown version of backup",
+            Self::InvalidHeader => "Invalid header of backup",
+            Self::Damaged => "Damaged backup, differs from its digest",
+            Self::IncompleteProgram => "Incomplete program in backup",
+        })
+    }
+}
+
+impl std::error::Error for BackupError {}
 
 /// Content of a whole flash and the board that it is from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,18 +103,18 @@ impl Backup {
         file
     }
 
-    /// Reads a file. The error is a headline.
-    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+    /// Reads a file.
+    pub fn parse(bytes: &[u8]) -> Result<Self, BackupError> {
         let head = &bytes[..bytes.len().min(MAX_HEADER)];
         let end = head.windows(2).position(|pair| pair == b"\n\n");
         let header = end.and_then(|end| std::str::from_utf8(&bytes[..=end]).ok());
         let header = header.filter(|header| header.starts_with("nodeflight-backup "));
-        let header = header.ok_or("Expected backup of flash")?;
+        let header = header.ok_or(BackupError::OtherFile)?;
         let flash = &bytes[header.len() + 1..];
 
         let mut lines = header.lines();
         if lines.next() != Some(FORMAT) {
-            return Err("Unknown version of backup".to_owned());
+            return Err(BackupError::UnknownVersion);
         }
         let mut lines = lines.peekable();
         let mut value = |keyword: &str| {
@@ -90,7 +122,7 @@ impl Backup {
             lines.next();
             Some(value.to_owned())
         };
-        let invalid = "Invalid header of backup";
+        let invalid = BackupError::InvalidHeader;
         let target = value("target").ok_or(invalid)?;
         let board = value("board");
         let build_id = value("build-id");
@@ -100,12 +132,12 @@ impl Backup {
         let expected = value("sha256").and_then(|text| Digest::parse(&text));
         let expected = expected.ok_or(invalid)?;
         if lines.next().is_some() {
-            return Err(invalid.to_owned());
+            return Err(invalid);
         }
         let covered = header.find("\nsha256 ").ok_or(invalid)? + 1;
         if flash.len() != layout.size() || digest(&header.as_bytes()[..covered], flash) != expected
         {
-            return Err("Damaged backup, differs from its digest".to_owned());
+            return Err(BackupError::Damaged);
         }
         let backup = Self {
             target,
@@ -115,7 +147,7 @@ impl Backup {
             flash: flash.to_vec(),
         };
         if backup.build_id() != build_id {
-            return Err(invalid.to_owned());
+            return Err(invalid);
         }
         Ok(backup)
     }

@@ -28,10 +28,12 @@ use nfcp::state::LoadStatus;
 
 use crate::build::BuildError;
 use crate::compatibility::Incompatible;
+use crate::connect::ConnectError;
 use crate::difference::{OtherConfiguration, Reference};
 use crate::load::StoppedLoad;
 use crate::show;
 use crate::state::{Compared, ComparedDigest, ConfigurationComparison};
+use crate::update::{DeploymentError, Refused};
 
 /// Reason why the work with a device ended early.
 #[derive(Debug)]
@@ -40,10 +42,20 @@ pub enum Failure {
     Device(Error),
     /// The replacement of a file on the device failed.
     Replace(ReplaceError),
+    /// The port cannot be opened.
+    Port(ConnectError),
+    /// The boot loader or the USB port failed.
+    BootLoader(nf_dfu::Error),
     /// A local file cannot be read.
     Read(PathBuf, io::Error),
     /// A directory of a catalog cannot be read.
     Directory(PathBuf),
+    /// The new file exists already.
+    ExistingFile(PathBuf),
+    /// The directory of the new file is missing.
+    MissingDirectory(PathBuf),
+    /// A local file cannot be written.
+    Write(PathBuf, io::Error),
     /// A project file, a netlist or a description has errors.
     Diagnostics(Vec<Diagnostic>),
     /// The files of a build do not belong together.
@@ -70,6 +82,10 @@ pub enum Failure {
     },
     /// The device runs another configuration than the project.
     OtherConfiguration(Box<OtherConfiguration>),
+    /// The output of the firmware build cannot be used.
+    Deployment(Box<DeploymentError>),
+    /// The update does not fit the device, or did not reach its end.
+    Update(Box<Refused>),
 }
 
 impl Failure {
@@ -79,12 +95,25 @@ impl Failure {
         match self {
             Self::Device(error) => vec![error.to_string()],
             Self::Replace(error) => vec![error.to_string()],
+            Self::Port(error) => vec![error.to_string()],
+            Self::BootLoader(error) => vec![error.to_string()],
             Self::Read(path, error) => {
                 let path = path.display();
                 vec![format!("[io error]: Cannot read {path}: {error}")]
             }
             Self::Directory(path) => {
                 vec![format!("[io error]: Cannot read {}", path.display())]
+            }
+            Self::ExistingFile(path) => {
+                vec![format!("[output error]: Existing file {}", path.display())]
+            }
+            Self::MissingDirectory(path) => {
+                let path = path.display();
+                vec![format!("[output error]: Missing directory of {path}")]
+            }
+            Self::Write(path, error) => {
+                let path = path.display();
+                vec![format!("[io error]: Cannot write {path}: {error}")]
             }
             Self::Diagnostics(diagnostics) => diagnostics.iter().map(ToString::to_string).collect(),
             Self::Build(error) => error.messages(),
@@ -108,6 +137,8 @@ impl Failure {
                 )]
             }
             Self::OtherConfiguration(other) => other.messages(),
+            Self::Deployment(error) => error.messages(),
+            Self::Update(reason) => reason.messages(),
         }
     }
 
@@ -167,9 +198,39 @@ impl From<PathError> for Failure {
     }
 }
 
+impl From<ConnectError> for Failure {
+    fn from(error: ConnectError) -> Self {
+        Self::Port(error)
+    }
+}
+
+impl From<nf_dfu::Error> for Failure {
+    fn from(error: nf_dfu::Error) -> Self {
+        Self::BootLoader(error)
+    }
+}
+
+impl From<nf_dfu::UsbError> for Failure {
+    fn from(error: nf_dfu::UsbError) -> Self {
+        Self::BootLoader(error.into())
+    }
+}
+
 impl From<BuildError> for Failure {
     fn from(error: BuildError) -> Self {
         Self::Build(error)
+    }
+}
+
+impl From<DeploymentError> for Failure {
+    fn from(error: DeploymentError) -> Self {
+        Self::Deployment(Box::new(error))
+    }
+}
+
+impl From<Refused> for Failure {
+    fn from(reason: Refused) -> Self {
+        Self::Update(Box::new(reason))
     }
 }
 

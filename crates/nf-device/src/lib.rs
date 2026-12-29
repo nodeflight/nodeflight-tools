@@ -29,11 +29,13 @@ pub mod descriptions;
 pub mod difference;
 pub mod failure;
 pub mod load;
+pub mod local;
 pub mod observer;
 pub mod restart;
 pub mod serial;
 pub mod show;
 pub mod state;
+pub mod update;
 pub mod values;
 
 pub use build::Build;

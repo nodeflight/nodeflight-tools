@@ -24,6 +24,7 @@ use nf_device::ConnectError;
 use nf_device::compatibility::Incompatible;
 use nf_device::difference::Reference;
 use nf_device::failure::is_silent;
+use nf_device::update::Refused;
 use nfcp::Error;
 use nfcp::error::ReplaceError;
 use nfcp::file::PathError;
@@ -36,7 +37,6 @@ pub enum Failure {
     Port(ConnectError),
     /// The work with the device or with the files of a build failed.
     Library(nf_device::Failure),
-    BootLoader(nf_dfu::Error),
     /// The command does not apply to the device or to its input. Whole
     /// messages, one per line.
     Refused(Vec<String>),
@@ -64,7 +64,6 @@ impl Failure {
             Self::Reported(code) => return *code,
             Self::Refused(_) => true,
             Self::Library(failure) => is_finding(failure),
-            Self::BootLoader(error) => !matches!(error, nf_dfu::Error::Usb(_)),
             _ => false,
         };
         if is_finding { 1 } else { 2 }
@@ -78,7 +77,6 @@ impl Failure {
             Self::Library(failure) => return messages(failure),
             Self::Usage(headline) => format!("[usage error]: {headline}"),
             Self::Port(error) => error.to_string(),
-            Self::BootLoader(error) => error.to_string(),
             Self::Target(headline) => format!("[output error]: {headline}"),
             Self::Write(path, error) => {
                 format!("[io error]: Cannot write {}: {error}", path.display())
@@ -96,7 +94,12 @@ fn is_finding(failure: &nf_device::Failure) -> bool {
         Failure::Device(error) | Failure::Replace(ReplaceError { cause: error, .. }) => {
             !is_silent(error) && !matches!(error, Error::Path(_))
         }
-        Failure::Directory(_) => false,
+        Failure::BootLoader(error) => !matches!(error, nf_dfu::Error::Usb(_)),
+        Failure::Port(_)
+        | Failure::Directory(_)
+        | Failure::ExistingFile(_)
+        | Failure::MissingDirectory(_)
+        | Failure::Write(..) => false,
         _ => true,
     }
 }
@@ -128,8 +131,38 @@ pub fn messages(failure: &nf_device::Failure) -> Vec<String> {
                 "[compatibility error]: Device runs configuration {found}, other than {reason}"
             )]
         }
+        Failure::Update(reason) => update_messages(failure, reason),
         failure => failure.messages(),
     }
+}
+
+/// Returns the messages of a refused update, with the option that helps.
+fn update_messages(failure: &nf_device::Failure, reason: &Refused) -> Vec<String> {
+    let option = match reason {
+        Refused::Board { .. } | Refused::MissingBoard | Refused::MissingBoardInDeployment => {
+            ", --other-board accepts it"
+        }
+        Refused::Chip { .. } => ", --other-chip accepts it",
+        Refused::Port(_) => ", --other-port accepts it",
+        Refused::KeptInternal(_) => ", --int replaces it",
+        Refused::MissingDisk { target } => {
+            &format!(", first installation or interrupted --int needs --int --target {target}")
+        }
+        Refused::MissingTarget => ", needs --target",
+        Refused::OtherTarget { found, given } => {
+            return vec![format!(
+                "[compatibility error]: Target {found} in /int of device, \
+                 other than --target {given}"
+            )];
+        }
+        _ => "",
+    };
+    let mut messages = failure.messages();
+    // The last message has the headline, after its details.
+    if let Some(message) = messages.last_mut() {
+        message.push_str(option);
+    }
+    messages
 }
 
 impl From<nf_device::Failure> for Failure {
@@ -147,18 +180,6 @@ impl From<ConnectError> for Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         Self::Library(error.into())
-    }
-}
-
-impl From<nf_dfu::Error> for Failure {
-    fn from(error: nf_dfu::Error) -> Self {
-        Self::BootLoader(error)
-    }
-}
-
-impl From<nf_dfu::UsbError> for Failure {
-    fn from(error: nf_dfu::UsbError) -> Self {
-        Self::BootLoader(error.into())
     }
 }
 

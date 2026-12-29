@@ -14,138 +14,104 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! What a device has after an update that did not end well, and the ways back.
+//! State of a device after an update that did not end well, and the ways back.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use nf_device::update::{Changed, Left, Program, Recovery};
 
 use crate::console::Console;
-
-/// Last known state of the device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    /// No device was found in the boot loader, and none was asked to start it.
-    Absent,
-    /// No firmware has answered over NFCP.
-    Silent,
-    /// The firmware runs.
-    Running,
-    /// The firmware runs, and refused to start the boot loader.
-    Refused,
-    /// The boot loader was requested and is not found.
-    Requested,
-    /// In the boot loader, with a flash that this command did not change.
-    BootLoader(Program),
-    /// In a boot loader that does not answer, with a flash that this command did
-    /// not change.
-    Unanswered(Program),
-    /// Left the boot loader for the old firmware.
-    Restarted,
-    /// In the boot loader, after a change of the program that failed.
-    Changing(Changed),
-    /// In the boot loader, with the new content.
-    Complete,
-    /// Left the boot loader for the new content.
-    Started,
-}
-
-/// Program in a flash that this command did not change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Program {
-    Unread,
-    /// The program is whole, by its start or because it ran before.
-    Present,
-    /// The start is erased, as after an interrupted update.
-    Missing,
-}
-
-/// Program after a change that failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Changed {
-    /// The device did not tell whether the change happened.
-    Unknown,
-    /// The start is erased.
-    Incomplete,
-}
-
-/// Facts for the ways back.
-#[derive(Debug, Default)]
-pub struct Progress {
-    /// Target of the device, once it is known and fits the content.
-    pub target: Option<String>,
-    /// Backup of this command, with a complete program.
-    pub backup: Option<PathBuf>,
-}
 
 const POWER: &str = "device: reset or power cycle starts firmware";
 const BUTTON: &str = "device: after loss of power, first start boot loader with boot button";
 
 /// Prints the state and what to do. `content` has the arguments that name the
 /// content of the command.
-pub fn print(state: State, progress: &Progress, content: &str, console: &mut Console<'_>) {
-    let command = |what: &str, content: &str| {
-        let target = progress.target.as_ref()?;
+pub fn print(left: &Left, content: &str, console: &mut Console<'_>) {
+    let command = |what: &str, content: &str, target: &str| {
         Some(format!(
             "device: {what}: nfdevice update {content} --dfu --target {target}"
         ))
     };
-    let restore = |what: &str| {
-        let backup = progress.backup.as_ref()?;
-        command(what, &format!("--restore {}", quoted(backup)))
+    let repeat = |target: &Option<String>| command("repeat", content, target.as_deref()?);
+    let restore = |what: &str, recovery: &Recovery| {
+        let backup = recovery.backup.as_ref()?;
+        let content = format!("--restore {}", quoted(backup));
+        command(what, &content, &recovery.target)
     };
     let line = |text: &str| Some(text.to_owned());
-    let lines = match state {
-        State::Absent => vec![],
-        State::Silent => vec![line("device: not changed")],
-        State::Running => vec![line("device: not changed, firmware runs")],
-        State::Refused => vec![
+    let lines = match left {
+        Left::Absent => vec![],
+        Left::Silent => vec![line("device: not changed")],
+        Left::Running => vec![line("device: not changed, firmware runs")],
+        Left::Refused { target } => vec![
             line("device: not changed, firmware runs"),
-            command("or start boot loader with boot button, then", content),
+            command(
+                "or start boot loader with boot button, then",
+                content,
+                target,
+            ),
         ],
-        State::Requested => vec![
+        Left::Requested { target } => vec![
             line("device: flash not changed, boot loader requested and not found"),
             line("device: check USB cable, and disconnect receivers from UARTs"),
             line(POWER),
-            command("once boot loader is found", content),
+            command("once boot loader is found", content, target),
         ],
-        State::BootLoader(Program::Missing) => vec![
+        Left::BootLoader {
+            program: Program::Missing,
+            target,
+        } => vec![
             line("device: flash not changed, program incomplete before this command"),
-            command("repeat", content),
+            repeat(target),
             line(BUTTON),
         ],
-        State::BootLoader(Program::Unread | Program::Present) => vec![
+        Left::BootLoader {
+            program: Program::Unread | Program::Present,
+            target,
+        } => vec![
             line("device: flash not changed, boot loader runs"),
             line(POWER),
-            command("repeat", content),
+            repeat(target),
         ],
-        State::Unanswered(Program::Present) => vec![
+        Left::Unanswered {
+            program: Program::Present,
+            target,
+        } => vec![
             line("device: flash not changed, boot loader does not answer"),
             line(POWER),
-            command("repeat", content),
+            repeat(target),
         ],
-        State::Unanswered(Program::Unread | Program::Missing) => vec![
+        Left::Unanswered {
+            program: Program::Unread | Program::Missing,
+            target,
+        } => vec![
             line("device: flash not changed, boot loader does not answer"),
             line("device: keep power on, program possibly incomplete"),
-            command("repeat", content),
+            repeat(target),
             line(BUTTON),
         ],
-        State::Restarted => vec![line("device: flash not changed, old firmware started")],
-        State::Changing(changed) => vec![
+        Left::Restarted => vec![line("device: flash not changed, old firmware started")],
+        Left::Changing { changed, recovery } => vec![
             line(match changed {
                 Changed::Unknown => "device: program possibly incomplete",
                 Changed::Incomplete => "device: program incomplete, only boot loader runs",
             }),
-            command("repeat", content),
-            restore("or restore old firmware"),
+            command("repeat", content, &recovery.target),
+            restore("or restore old firmware", recovery),
             line(BUTTON),
         ],
-        State::Complete => vec![
+        Left::Complete => vec![
             line("device: flash complete, boot loader runs"),
             line(POWER),
         ],
-        State::Started => vec![
+        Left::Started(recovery) => vec![
             line("device: flash complete, firmware started"),
             line("device: check USB cable, reset or power cycle starts firmware again"),
-            restore("or start boot loader with boot button, and restore old firmware"),
+            restore(
+                "or start boot loader with boot button, and restore old firmware",
+                recovery,
+            ),
         ],
     };
     for line in lines.into_iter().flatten() {

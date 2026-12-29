@@ -1,9 +1,10 @@
 # nf-device
 
-Crate for the work with a device: read its state, deploy a build, and compare its
-values with a project. [`nfdevice`](nfdevice.md) prints what the crate returns. The
+Crate for the work with a device: read its state, deploy a build, compare its values
+with a project, and replace its firmware. [`nfdevice`](nfdevice.md) prints what the crate returns. The
 crate is a library for programs with a window as well: it prints nothing, and its
-texts name no option of a command line. The client below it is [`nfcp`](nfcp.md).
+texts name no option of a command line. The clients below it are [`nfcp`](nfcp.md),
+and `nf-dfu` for the boot loader.
 
 ```rust
 use std::convert::Infallible;
@@ -44,12 +45,14 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
 | `deploy` | `deploy`, its events and its outcome |
+| `update` | `update`, the content that it writes, its events and its outcome |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
 | `restart` | Restart, and the wait for the end of a load |
 | `values`, `show` | Syntax, type and range of a value; texts of a load, a log line and a value |
 | `load` | `StoppedLoad`: place, reason, item of the project and log |
+| `local` | `create`: a new file of the host, never in place of another one |
 | `observer` | `Observer` and `Reason`, for work that reports its progress |
 | `failure` | `Failure`, the reasons why work with a device ends early |
 
@@ -98,6 +101,55 @@ after the last one: the device would load old and new files together. After
 | `Known` | Answers of the device: content of every file, temporary files, restart, configuration |
 | `Unreachable` | The device did not answer. The last known step of every file |
 
+## Update
+
+`update` takes a connector, a `Content`, `Options` and an observer, and opens the
+port and the boot loader itself. It does the steps of
+[`nfdevice update`](nfdevice.md#update).
+
+- `Content::deployment` reads and checks the output of a firmware build.
+  `Content::backup` takes the bytes of a backup file.
+- `Options::reach` is the way to the boot loader: `Nfcp` with the port of the
+  firmware, or `BootLoader` for a device that the boot button brought there.
+- `Options::backup` is the place of the backup: a directory, where the file gets a name
+  of its own, or a `NewFile`, which does not exist yet.
+
+### Events of an update
+
+| Event | Meaning |
+| - | - |
+| `ChipNotCompared` | The chip ID of the backup to write, or the one of the device, is not known |
+| `KeptFile`, `KeptModules` | A file of `/int` stays and differs from the deployment; the module descriptions stay and are those of another firmware |
+| `CardErrors`, `CardUnreadable` | Files outside `/int` do not load with the new firmware, or cannot be read. The update goes on |
+| `Device` | Target, board and build ID of the device, which fits the content |
+| `BootLoaderFound`, `BootLoaderReset` | The boot loader is there; it does not answer and gets a USB reset next |
+| `Reading` | The read of the whole flash starts |
+| `BackupWritten` | Path of the backup, and whether its program is whole |
+| `FlashUnchanged`, `Writing` | The flash has the content already; the change of the flash starts next |
+| `FlashVerified` | The flash has the new content |
+| `Answered`, `Confirmed` | The device answers after its start; it runs the new firmware |
+| `StartNotChecked` | The new firmware is not asked, with the reason |
+
+An observer can stop the update at every event. No event comes between `Writing` and
+`FlashVerified`, so a stop leaves the old or the new content. A stop at `FlashVerified`
+leaves the device in the boot loader.
+
+### Outcome of an update
+
+`Ok` is `Running` with the end of the load, or `NotChecked`. `Failed` has the `reason`
+and `left`:
+
+| `left` | Meaning |
+| - | - |
+| `Absent` | No device in the boot loader, and none was asked to start it |
+| `Silent`, `Running`, `Refused` | Not changed: no firmware answered; the firmware runs; it runs and refused the boot loader |
+| `Requested` | Not changed: the boot loader was requested and is not found |
+| `BootLoader`, `Unanswered` | In the boot loader, flash not changed, with what is known about the program |
+| `Restarted` | Not changed: the old firmware was started again |
+| `Changing` | The program is incomplete, or possibly so. `recovery` has target and backup |
+| `Complete` | In the boot loader, with the new content |
+| `Started` | The new content was started, and the firmware did not answer as expected |
+
 ## Values
 
 `difference::compare` needs a device that runs the configuration of the project,
@@ -116,6 +168,8 @@ no project file.
 - One thread owns the client. Every call blocks, and a deployment to a device that
   is out of reach returns after some minutes. `Observer::failed` has the failure
   before the questions for `left`.
+- `update` blocks as well, and must not be killed after `Writing`: the device then has
+  no program that starts, until another update from the boot loader.
 - `deploy` opens a session of its own and ends it. A session does not outlast
   the call.
 - After `Unreachable`, or an `Error::Transport`, the port can be closed.

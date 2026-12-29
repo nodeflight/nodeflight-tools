@@ -21,6 +21,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+pub use nf_device::local::create;
+
 use crate::failure::Failure;
 
 /// Returns whether `path` stands for stdin or stdout.
@@ -36,17 +38,6 @@ pub fn read(path: &Path) -> Result<Vec<u8>, Failure> {
         fs::read(path)
     };
     bytes.map_err(|error| nf_device::Failure::Read(path.to_owned(), error).into())
-}
-
-/// Writes a new file. An existing one is an error and stays as it is.
-pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let result = file.write_all(bytes).and_then(|()| file.sync_all());
-    if result.is_err() {
-        // The first error is the one to report.
-        let _ = fs::remove_file(path);
-    }
-    result
 }
 
 /// Replaces the content of an existing file. Other programs see the old or the

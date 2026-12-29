@@ -67,7 +67,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> NF_SIM_CATALOG=<its c
 | Crate | Purpose | State |
 | - | - | - |
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
-| `nf-device` | Work with a device for `nfdevice` and the GUI: serial ports, state, deployment with typed events, comparison of values with a project | Without the update of the firmware, which is in `nfdevice`; see [nf-device](docs/nf-device.md) |
+| `nf-device` | Work with a device for `nfdevice` and the GUI: serial ports, state, deployment and update of the firmware with typed events, comparison of values with a project | See [nf-device](docs/nf-device.md) |
 | `nf-dfu` | Client of the USB boot loader in the ROM of STM32 chips, with a simulated boot loader for tests | Not run on a chip yet |
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients; files of a new project for `nfutil import` and `new` | Without background tasks; a program connects a file watcher by itself |
 | `nf-record` | Reader and writer of [records](docs/formats/README.md), `.nfrec`, and of their CSV tables | Format version 1 |

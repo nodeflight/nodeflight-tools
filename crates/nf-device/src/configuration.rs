@@ -51,6 +51,7 @@ struct Volume<'v, 's, 'c, T, C> {
 }
 
 /// Failure to read a file of a device, other than a missing one.
+#[derive(Debug)]
 pub struct Unreadable {
     /// The file that cannot be read.
     pub path: DevicePath,
