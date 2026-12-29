@@ -48,6 +48,7 @@ mod raise;
 mod stages;
 mod start;
 mod tabs;
+mod theme;
 mod toasts;
 
 use eframe::egui::{CentralPanel, Key, Label, Ui, ViewportBuilder, ViewportCommand};

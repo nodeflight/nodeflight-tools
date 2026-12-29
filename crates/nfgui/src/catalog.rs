@@ -191,7 +191,6 @@ impl CatalogPanel {
         let present = self.view();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(2.0);
-            ui.spacing_mut().button_padding.x = 0.0;
             let gap = ui.spacing().item_spacing.x;
             let side = ui.spacing().interact_size.y + 2.0;
             let buttons = CatalogView::ALL.len() as f32 * (side + gap);
@@ -201,6 +200,8 @@ impl CatalogPanel {
             let field = ui.add(field.desired_width(width));
             let node = |node: &mut eframe::egui::accesskit::Node| node.set_label(SEARCH);
             ui.ctx().accesskit_node_builder(field.id, node);
+            // The field takes its margin from the padding as well.
+            ui.spacing_mut().button_padding.x = 0.0;
             for view in CatalogView::ALL {
                 let is_present = view == present;
                 let button = Button::selectable(is_present, view.icon());

@@ -57,6 +57,7 @@ use crate::raise::{self, Move, Raise, WindowState};
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
 use crate::tabs::{TabId, Tabs};
+use crate::theme;
 use crate::toasts::Toasts;
 
 /// Editor with one project.
@@ -274,6 +275,7 @@ impl App {
         let mut fonts = FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
         ctx.set_fonts(fonts);
+        theme::install(ctx);
         let frame = ctx.clone();
         let kept = Kept::new(host.state_directory());
         let (inbox, visits) = mpsc::channel();
