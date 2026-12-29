@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use super::{GraphField, Server};
 use crate::answer::LIMIT;
 use crate::arguments::Parameters;
-use crate::host::{EditError, Host, Unavailable};
+use crate::host::{EditError, Host, HostKind, Unavailable};
 
 const GRAPH: &str = "system.nfgraph";
 
@@ -58,6 +58,8 @@ impl Window {
 }
 
 impl Host for Window {
+    const KIND: HostKind = HostKind::Editor;
+
     type Storage = Files;
 
     fn read<T>(&mut self, visit: impl FnOnce(&Workspace<Files>) -> T) -> Result<T, Unavailable> {
@@ -66,7 +68,7 @@ impl Host for Window {
 
     fn edit<T, E>(
         &mut self,
-        edit: impl FnOnce(&mut Workspace<Files>) -> Result<T, E>,
+        edit: impl Fn(&mut Workspace<Files>) -> Result<T, E>,
     ) -> Result<T, EditError<E>> {
         edit(&mut self.workspace()).map_err(EditError::Refused)
     }

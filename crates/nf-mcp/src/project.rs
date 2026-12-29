@@ -92,11 +92,12 @@ impl<H: Host> Project<H> {
 
     fn edit<T>(
         &self,
-        edit: impl FnOnce(&mut Workspace<H::Storage>) -> Result<T, BatchError>,
+        edit: impl Fn(&mut Workspace<H::Storage>) -> Result<T, BatchError>,
     ) -> Result<T, Failure> {
         self.with_host(|host| {
             host.edit(edit).map_err(|error| match error {
-                EditError::Unavailable => Failure::Unavailable,
+                EditError::Unavailable(reason) => Failure::Unavailable(reason),
+                EditError::Held(reason) => Failure::Held(reason),
                 EditError::Refused(error) => Failure::Refused(error),
                 EditError::NotSaved(error) => Failure::NotSaved(error),
             })

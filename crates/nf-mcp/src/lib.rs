@@ -35,5 +35,5 @@ mod project;
 mod schema;
 mod server;
 
-pub use host::{EditError, Host, Unavailable};
+pub use host::{EditError, Held, Host, HostKind, Unavailable};
 pub use server::Server;

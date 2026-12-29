@@ -16,7 +16,7 @@
 //! Owner of a project without user interface.
 
 use nf_app::{Access, Error, Origin, Storage, Workspace};
-use nf_mcp::{EditError, Host, Unavailable};
+use nf_mcp::{EditError, Host, HostKind, Unavailable};
 
 /// Project whose state is the one on the disk. A call takes up the changes of
 /// others first, and an edit is saved before the call ends.
@@ -39,13 +39,15 @@ impl<S: Storage> Headless<S> {
             Ok(_) => Ok(()),
             Err(error) => {
                 eprintln!("{error}");
-                Err(Unavailable)
+                Err(Unavailable::Unreadable)
             }
         }
     }
 }
 
 impl<S: Storage + Clone + Send + 'static> Host for Headless<S> {
+    const KIND: HostKind = HostKind::Headless;
+
     type Storage = S;
 
     fn read<T>(&mut self, visit: impl FnOnce(&Workspace<S>) -> T) -> Result<T, Unavailable> {
@@ -55,10 +57,9 @@ impl<S: Storage + Clone + Send + 'static> Host for Headless<S> {
 
     fn edit<T, E>(
         &mut self,
-        edit: impl FnOnce(&mut Workspace<S>) -> Result<T, E>,
+        edit: impl Fn(&mut Workspace<S>) -> Result<T, E>,
     ) -> Result<T, EditError<E>> {
-        self.reload()
-            .map_err(|Unavailable| EditError::Unavailable)?;
+        self.reload().map_err(EditError::Unavailable)?;
         let mut trial = self.workspace.clone();
         let value = edit(&mut trial).map_err(EditError::Refused)?;
         match trial.save(Origin::Ai) {

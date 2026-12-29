@@ -210,8 +210,11 @@ fn a_project_file_that_is_gone_is_unavailable() {
     let disk = Disk::new();
     let mut host = Headless::open(disk.clone(), NAME, Access::Edit).expect("project opens");
     let file = disk.files().remove(NAME).expect("project file exists");
-    assert_eq!(host.read(|_| ()), Err(Unavailable));
-    assert_eq!(host.edit(rename), Err(EditError::Unavailable));
+    assert_eq!(host.read(|_| ()), Err(Unavailable::Unreadable));
+    assert_eq!(
+        host.edit(rename),
+        Err(EditError::Unavailable(Unavailable::Unreadable))
+    );
     disk.files().insert(NAME.to_owned(), file);
     assert_present(&mut host, &disk);
 }

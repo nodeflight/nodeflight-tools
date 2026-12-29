@@ -26,7 +26,7 @@ use nf_core::model::SourceFile;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
-use crate::host::Unavailable;
+use crate::host::{Held, Unavailable};
 
 /// Largest text of an answer in bytes, some 20000 tokens.
 pub(crate) const LIMIT: usize = 60_000;
@@ -39,7 +39,8 @@ const DIAGNOSTICS: usize = 50;
 pub(crate) enum Failure {
     /// Headline about the arguments.
     Argument(String),
-    Unavailable,
+    Unavailable(Unavailable),
+    Held(Held),
     Project(nf_app::Error),
     Refused(BatchError),
     /// The edit did not reach the storage.
@@ -57,7 +58,24 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Argument(headline) => write!(f, "[argument error]: {headline}"),
-            Self::Unavailable => f.write_str("[project error]: Cannot read project"),
+            Self::Unavailable(Unavailable::Unreadable) => {
+                f.write_str("[project error]: Cannot read project")
+            }
+            Self::Unavailable(Unavailable::Ended) => {
+                f.write_str("[access error]: Cannot access project, access ended")
+            }
+            Self::Held(held) => f.write_str(match held {
+                Held::ChangedFiles => {
+                    "[conflict error]: Cannot edit, files changed on disk, choice of user in editor first"
+                }
+                Held::Question => {
+                    "[conflict error]: Cannot edit, answer of user to question in editor first"
+                }
+                Held::Silent => "[editor error]: Missing answer of window, edit dropped",
+                Held::Restless => {
+                    "[conflict error]: Cannot edit, project changed during each attempt, edit dropped"
+                }
+            }),
             Self::Project(error) => error.fmt(f),
             Self::Refused(error) => error.fmt(f),
             Self::NotSaved(error) => write!(f, "{error}, edit dropped, read the files again"),
@@ -85,8 +103,8 @@ impl From<BatchError> for Failure {
 }
 
 impl From<Unavailable> for Failure {
-    fn from(_: Unavailable) -> Self {
-        Self::Unavailable
+    fn from(reason: Unavailable) -> Self {
+        Self::Unavailable(reason)
     }
 }
 
