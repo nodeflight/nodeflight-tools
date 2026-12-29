@@ -23,8 +23,8 @@ nfdevice --port <port> reset
 nfdevice --port <port> ls <device path>
 nfdevice --port <port> get <device path> [<local>] [--force]
 nfdevice --port <port> put <local> <device path>
-nfdevice --port <port> update <deployment directory> [--int] [--other-board] [--other-port] [--backup <file>]
-nfdevice --port <port> update --restore <backup> [--other-chip] [--other-port] [--backup <file>]
+nfdevice --port <port> update <deployment directory> [--int] [--other-board] [--other-port] [--backup <file> | --no-backup]
+nfdevice --port <port> update --restore <backup> [--other-chip] [--other-port] [--backup <file> | --no-backup]
 nfdevice [--port <port>] update (<deployment directory> | --restore <backup>) --dfu [--target <target>] ...
 ```
 
@@ -437,6 +437,7 @@ unless `--int` replaces all of them with those of the deployment.
 | `--other-board` | Accepts a board with another name than the deployment, or a missing name on either side |
 | `--other-port` | Accepts a port that is not known as the USB port of the device. The USB port still has to be connected to this computer |
 | `--backup <file>` | File for the backup. The default is `nodeflight-<target>-<digits of its digest>.nfbackup` in the current directory |
+| `--no-backup` | Writes no file for the [backup](#backup) |
 | `--restore <backup>` | Writes a [backup](#backup) in place of a deployment, with `/int` |
 | `--other-chip` | Accepts a backup of another chip of the same target |
 | `--dfu` | Uses a board that is in the boot loader already, see [Boot button](#boot-button) |
@@ -460,7 +461,7 @@ unless `--int` replaces all of them with those of the deployment.
    [USB reset](#stuck-boot-loader).
 6. Compares the sectors that the boot loader reports with those of the target, reads
    the whole flash, compares the build ID in it with the one of the device, and
-   writes the backup.
+   writes the backup, unless `--no-backup` is given.
 7. Erases the first sector. When something in the region of `/int` changes, erases
    the first sector of the region next, before the rest of the region. Then erases
    and writes the other sectors that differ, without the first 8 bytes of the
@@ -485,8 +486,15 @@ those of the older firmware. `deploy` does not read them, and accepts only
 ### Backup
 
 Every update, also `--restore`, writes the content of the whole flash to a new file
-before the first change. An existing file is never replaced. When the file cannot be
-written, nothing changes and the old firmware starts again.
+before the first change, unless `--no-backup` is given. An existing file is never
+replaced. When the file cannot be written, nothing changes and the old firmware
+starts again.
+
+`--no-backup` leaves out the file only: the command reads, compares and checks the
+whole flash as with a file. Without the file, there is no way back to the present
+firmware, unless a build of it or an older backup exists. When the program in the
+flash is whole, the command warns about this before the first change. It prints no
+`backup:` line, and after a failure it offers no restore.
 
 A backup has a text header, an empty line, and the bytes of the flash:
 
@@ -532,7 +540,7 @@ nfdevice update <deployment directory> --dfu --int --target <target>
 
 The sectors of the chip have to be those of the target. Chips of different targets
 can have the same sectors, such as the STM32F745xG and the STM32F746xG. The backup
-brings the other firmware back with `--restore`.
+brings the other firmware back with `--restore`; after `--no-backup`, there is none.
 
 After an interrupted `--int` or `--restore`, the disk can be missing too. The update
 needs the same options then.
@@ -551,10 +559,10 @@ for the ways back.
 | `flash not changed, boot loader requested and not found` | Check the USB cable. The boot loader uses the first port with data, also a UART: disconnect a receiver and repeat after a power cycle |
 | `flash not changed, boot loader does not answer` | Keep the power on where the next line asks for it, and repeat the command. See [stuck boot loader](#stuck-boot-loader) |
 | `flash not changed, program incomplete before this command` | An earlier update was interrupted: repeat with `--dfu`, after an interrupted `--int` with `--dfu --int --target <target>` |
-| `program incomplete, only boot loader runs` | Repeat with the printed command, or restore the backup. After a loss of power, the boot button is needed first |
+| `program incomplete, only boot loader runs` | Repeat with the printed command, or restore the backup if the update wrote one. After a loss of power, the boot button is needed first |
 | `program possibly incomplete` | Same. The device was gone before it told whether a change took place |
 | `flash complete, boot loader runs` | A reset or a power cycle starts the new firmware |
-| `flash complete, firmware started` | The firmware did not answer or has another build ID. Check the USB cable and the name of the port, reset the board, or restore the backup after the boot button |
+| `flash complete, firmware started` | The firmware did not answer or has another build ID. Check the USB cable and the name of the port, reset the board, or, if the update wrote a backup, restore it after the boot button |
 
 The start of the program is erased first and written last, so an interrupted update
 leaves no firmware that starts and is incomplete. A killed `nfdevice` prints

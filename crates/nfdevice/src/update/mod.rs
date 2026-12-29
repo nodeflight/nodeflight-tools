@@ -57,8 +57,9 @@ pub fn run<C: Connector>(
     };
     let directory = env::current_dir().unwrap_or_default();
     let backup = match &arguments.backup {
-        None => BackupPlace::Directory(&directory),
         Some(path) => BackupPlace::File(NewFile::new(path)?),
+        None if arguments.no_backup => BackupPlace::None,
+        None => BackupPlace::Directory(&directory),
     };
     let content = content(arguments)?;
     let options = Options { reach, backup };
@@ -100,15 +101,18 @@ fn deployment(arguments: &UpdateArgs) -> &Path {
 
 /// Returns the arguments that an update with the same content has.
 fn repeated(arguments: &UpdateArgs) -> String {
-    if let Some(path) = &arguments.restore {
-        return format!("--restore {}", quoted(path));
-    }
-    let mut text = quoted(deployment(arguments));
+    let mut text = match &arguments.restore {
+        Some(path) => format!("--restore {}", quoted(path)),
+        None => quoted(deployment(arguments)),
+    };
     if arguments.int {
         text.push_str(" --int");
     }
     if arguments.other_board {
         text.push_str(" --other-board");
+    }
+    if arguments.no_backup {
+        text.push_str(" --no-backup");
     }
     text
 }
@@ -203,6 +207,12 @@ impl Printer<'_, '_> {
                         .message("[update info]: Incomplete program in backup, not for --restore");
                 }
             }
+            Event::BackupLeftOut { is_complete } => console.message(if is_complete {
+                "[update warning]: No backup, present firmware cannot be restored from this \
+                 computer"
+            } else {
+                "[update info]: No backup, incomplete program in flash"
+            }),
             Event::FlashUnchanged => console.line("flash: unchanged")?,
             Event::Writing { sectors } => console.line(format!(
                 "flash: writing {sectors} sectors, keep USB cable in"

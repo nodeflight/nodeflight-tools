@@ -112,7 +112,8 @@ port and the boot loader itself. It does the steps of
 - `Options::reach` is the way to the boot loader: `Nfcp` with the port of the
   firmware, or `BootLoader` for a device that the boot button brought there.
 - `Options::backup` is the place of the backup: a directory, where the file gets a name
-  of its own, or a `NewFile`, which does not exist yet.
+  of its own, or a `NewFile`, which does not exist yet. `None` writes no file: the
+  update then has no way back to the present firmware.
 
 ### Events of an update
 
@@ -125,6 +126,7 @@ port and the boot loader itself. It does the steps of
 | `BootLoaderFound`, `BootLoaderReset` | The boot loader is there; it does not answer and gets a USB reset next |
 | `Reading` | The read of the whole flash starts |
 | `BackupWritten` | Path of the backup, and whether its program is whole |
+| `BackupLeftOut` | No file gets the backup, and whether the program in the flash is whole |
 | `FlashUnchanged`, `Writing` | The flash has the content already; the change of the flash starts next |
 | `FlashVerified` | The flash has the new content |
 | `Answered`, `Confirmed` | The device answers after its start; it runs the new firmware |
@@ -146,7 +148,7 @@ and `left`:
 | `Requested` | Not changed: the boot loader was requested and is not found |
 | `BootLoader`, `Unanswered` | In the boot loader, flash not changed, with what is known about the program |
 | `Restarted` | Not changed: the old firmware was started again |
-| `Changing` | The program is incomplete, or possibly so. `recovery` has target and backup |
+| `Changing` | The program is incomplete, or possibly so. `recovery` has the target, and the backup if it restores the old firmware |
 | `Complete` | In the boot loader, with the new content |
 | `Started` | The new content was started, and the firmware did not answer as expected |
 

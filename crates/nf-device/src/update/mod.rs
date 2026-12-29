@@ -97,9 +97,11 @@ pub enum Reach<'a> {
     },
 }
 
-/// Place of the backup that every update makes.
+/// Place of the backup of the flash.
 #[derive(Debug, Clone, Copy)]
 pub enum BackupPlace<'a> {
+    /// No file. The update has no way back to the present firmware.
+    None,
     /// New file in this directory, whose name has the target and the digest.
     Directory(&'a Path),
     /// File with a name of the user.
@@ -461,8 +463,8 @@ impl<C: Connector> Job<'_, C> {
         }
     }
 
-    /// Checks the device, writes the backup, and replaces the content of the
-    /// flash.
+    /// Checks the device, writes the backup if it has a place, and replaces the
+    /// content of the flash.
     fn replace<O: Observer<Event>>(
         &self,
         client: &mut LoaderOf<C>,
@@ -515,14 +517,17 @@ impl<C: Connector> Job<'_, C> {
         };
         let path = self.save(&present)?;
         let is_complete = program == Program::Present;
-        let event = Event::BackupWritten {
-            path: path.clone(),
-            is_complete,
+        let event = match &path {
+            Some(path) => Event::BackupWritten {
+                path: path.clone(),
+                is_complete,
+            },
+            None => Event::BackupLeftOut { is_complete },
         };
         tell(observer, event)?;
         let recovery = Recovery {
             target,
-            backup: is_complete.then_some(path),
+            backup: path.filter(|_| is_complete),
         };
 
         let current = &present.flash;
@@ -622,22 +627,25 @@ impl<C: Connector> Job<'_, C> {
         Ok((target, name))
     }
 
-    /// Writes the backup and returns its path. Never replaces a file.
-    fn save(&self, backup: &Backup) -> Result<PathBuf, Failure> {
-        let file = backup.encode();
-        let path = match self.options.backup {
-            BackupPlace::File(NewFile(path)) => path.to_owned(),
+    /// Writes the backup and returns its path; `None` without a place. Never
+    /// replaces a file.
+    fn save(&self, backup: &Backup) -> Result<Option<PathBuf>, Failure> {
+        let (path, file) = match self.options.backup {
+            BackupPlace::None => return Ok(None),
+            BackupPlace::File(NewFile(path)) => (path.to_owned(), backup.encode()),
             BackupPlace::Directory(directory) => {
-                directory.join(backup::file_name(&backup.target, &file))
+                let file = backup.encode();
+                let name = backup::file_name(&backup.target, &file);
+                (directory.join(name), file)
             }
         };
         match local::create(&path, &file) {
-            Ok(()) => Ok(path),
+            Ok(()) => Ok(Some(path)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 // The default name has a digest of the content.
                 let is_same = std::fs::read(&path).is_ok_and(|found| found == file);
                 if is_same {
-                    return Ok(path);
+                    return Ok(Some(path));
                 }
                 Err(Failure::ExistingFile(path))
             }

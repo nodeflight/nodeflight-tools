@@ -166,6 +166,10 @@ pub struct UpdateArgs {
     /// current directory.
     #[arg(long, value_name = "FILE")]
     pub backup: Option<PathBuf>,
+    /// Writes no file for the backup of the flash. The present firmware cannot
+    /// be restored then.
+    #[arg(long, conflicts_with = "backup")]
+    pub no_backup: bool,
     /// Accepts a port that is not known as the USB port of the device.
     #[arg(long, conflicts_with = "dfu")]
     pub other_port: bool,

@@ -65,6 +65,12 @@ pub enum Event {
         /// restored.
         is_complete: bool,
     },
+    /// No file gets the content of the flash.
+    BackupLeftOut {
+        /// Whether the program in the flash is whole. Without one, there is no
+        /// firmware to restore.
+        is_complete: bool,
+    },
     /// The flash has the new content already.
     FlashUnchanged,
     /// The change of the flash starts next.

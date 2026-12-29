@@ -261,6 +261,47 @@ fn a_failed_write_tells_the_program_and_the_way_back() {
     assert_eq!(failed.left, Left::Changing { changed, recovery });
 }
 
+#[test]
+fn an_update_without_a_backup_writes_no_file_and_has_no_way_back() {
+    let case = Case::new("device_update_no_backup");
+    let dfu = case.board.dfu();
+    dfu.configure(|setup| setup.write_protected = vec![1]);
+    let options = Options {
+        reach: nfcp(),
+        backup: BackupPlace::None,
+    };
+    let mut events = Vec::new();
+    let mut observer = |event| {
+        events.push(event);
+        Ok::<(), Infallible>(())
+    };
+    let result = update(&case.board, &case.content(), options, &mut observer);
+    let failed = *result.unwrap_err();
+    let expected = [
+        "Device",
+        "BootLoaderFound",
+        "Reading",
+        "BackupLeftOut",
+        "Writing",
+    ];
+    assert_eq!(names(&events), expected);
+    assert!(matches!(
+        events[3],
+        Event::BackupLeftOut { is_complete: true }
+    ));
+    let recovery = Recovery {
+        target: TARGET.to_owned(),
+        backup: None,
+    };
+    let changed = Changed::Incomplete;
+    assert_eq!(failed.left, Left::Changing { changed, recovery });
+    // A file without a place of its own goes to the current directory.
+    for file in std::fs::read_dir(".").unwrap() {
+        let path = file.unwrap().path();
+        assert!(path.extension().is_none_or(|e| e != "nfbackup"), "{path:?}");
+    }
+}
+
 /// The texts of the library name no option of a command line.
 #[test]
 fn a_refusal_is_data() {
