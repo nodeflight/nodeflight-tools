@@ -46,8 +46,17 @@ fn a_new_block_of_every_part_is_valid() {
     for (name, files) in support::all() {
         let mut workspace = support::open(&files, name);
         let texts = |w: &Memory| {
-            let paths = w.view(Origin::User).files().into_iter();
-            let read = |path: String| w.view(Origin::User).read(&path).map(<[u8]>::to_vec);
+            let paths = w
+                .view(Origin::User)
+                .expect("access is on")
+                .files()
+                .into_iter();
+            let read = |path: String| {
+                w.view(Origin::User)
+                    .expect("access is on")
+                    .read(&path)
+                    .map(<[u8]>::to_vec)
+            };
             paths.map(|file| read(file.path)).collect::<Vec<_>>()
         };
         let before = texts(&workspace);
@@ -193,7 +202,10 @@ fn the_revisions_are_those_of_the_graph_and_its_instances() {
     );
     assert_eq!(paths("none"), [""; 0]);
     let expected: Revisions = project.revisions("sub/inner.nfgraph");
-    let read = workspace.view(Origin::User).revision("sub/inner.nfgraph");
+    let read = workspace
+        .view(Origin::User)
+        .expect("access is on")
+        .revision("sub/inner.nfgraph");
     assert_eq!(expected.values().next().copied(), read.ok());
 }
 

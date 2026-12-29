@@ -35,8 +35,8 @@ pub fn run(arguments: &QueryArgs) -> Result<Status, Failure> {
         Ok(workspace) => workspace,
         Err(error) => return Ok(workspace::refuse(&error)?),
     };
-    let view = workspace.view(Origin::User);
-    let answer = view.query().and_then(|query| answer(&query, arguments));
+    let view = workspace.view(Origin::User).map_err(Failure::Project)?;
+    let answer = answer(&view.query(), arguments);
     let refused = match answer {
         Ok(json) => {
             writeln!(io::stdout(), "{}", json?)?;

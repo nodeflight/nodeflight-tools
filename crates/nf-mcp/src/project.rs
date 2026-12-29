@@ -39,13 +39,7 @@ impl<H: Host> Project<H> {
         &self,
         ask: impl FnOnce(&View<'_, H::Storage>) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        self.with_host(|host| {
-            host.read(|workspace| {
-                let view = workspace.view(Origin::Ai);
-                view.check_access()?;
-                ask(&view)
-            })?
-        })
+        self.with_host(|host| host.read(|workspace| ask(&workspace.view(Origin::Ai)?))?)
     }
 
     /// Applies a batch to a copy of the project.
@@ -54,8 +48,8 @@ impl<H: Host> Project<H> {
             host.read(|workspace| {
                 let mut copy = workspace.clone();
                 apply(&mut copy, "Preview", batch)?;
-                let [old, new] = [workspace, &copy].map(|w| w.view(Origin::Ai));
-                PreviewAnswer::new(&old, &new)
+                let old = workspace.view(Origin::Ai)?;
+                Ok(PreviewAnswer::new(&old, &copy.view(Origin::Ai)?))
             })?
         })
     }
@@ -64,8 +58,8 @@ impl<H: Host> Project<H> {
     pub(crate) fn apply(&self, edit: &Edit) -> Result<EditAnswer, Failure> {
         self.edit(|workspace| {
             let is_changed = apply(workspace, edit.label.as_str(), &edit.batch)?;
-            let view = workspace.view(Origin::Ai);
-            let query = view.query()?;
+            let view = workspace.view(Origin::Ai)?;
+            let query = view.query();
             let step = is_changed.then(|| query.steps().undo.into_iter().next());
             // A revision stands for content that the client knows. It has not
             // seen the other files that a rename changes.
@@ -79,8 +73,8 @@ impl<H: Host> Project<H> {
     pub(crate) fn undo(&self, step: &StepArguments) -> Result<EditAnswer, Failure> {
         self.edit(|workspace| {
             workspace.undo_step(Origin::Ai, step.step)?;
-            let view = workspace.view(Origin::Ai);
-            let query = view.query()?;
+            let view = workspace.view(Origin::Ai)?;
+            let query = view.query();
             let undone = query.steps().redo.into_iter().next();
             Ok(EditAnswer::new(undone, [].into(), &query))
         })
@@ -89,8 +83,8 @@ impl<H: Host> Project<H> {
     pub(crate) fn redo(&self, step: &StepArguments) -> Result<EditAnswer, Failure> {
         self.edit(|workspace| {
             workspace.redo_step(Origin::Ai, step.step)?;
-            let view = workspace.view(Origin::Ai);
-            let query = view.query()?;
+            let view = workspace.view(Origin::Ai)?;
+            let query = view.query();
             let redone = query.steps().undo.into_iter().next();
             Ok(EditAnswer::new(redone, [].into(), &query))
         })

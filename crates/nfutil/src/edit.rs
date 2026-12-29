@@ -51,7 +51,10 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
         Ok(commands) => commands,
         Err(error) => return Ok(workspace::refuse(&error.to_string())?),
     };
-    let mut old = arguments.dry_run.then(|| contents(&workspace));
+    let mut old = arguments
+        .dry_run
+        .then(|| contents(&workspace))
+        .transpose()?;
     let revisions = arguments.revisions.iter().cloned().collect();
     let basis = Basis::Partial(&revisions);
     let files = match workspace.apply_from(Origin::User, "Edit", &commands, basis) {
@@ -61,7 +64,7 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
 
     let mut text = String::new();
     if let Some(old) = &mut old {
-        let mut new = contents(&workspace);
+        let mut new = contents(&workspace)?;
         for path in &files {
             let path = path.as_str();
             text.push_str(&format!("{path}\n"));
@@ -81,12 +84,12 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
 }
 
 /// Returns the present contents of the files by path.
-fn contents(workspace: &Workspace<Directory>) -> BTreeMap<String, Vec<u8>> {
-    let view = workspace.view(Origin::User);
+fn contents(workspace: &Workspace<Directory>) -> Result<BTreeMap<String, Vec<u8>>, Failure> {
+    let view = workspace.view(Origin::User).map_err(Failure::Project)?;
     let files = view.files().into_iter();
     let contents = files.filter_map(|file| {
         let bytes = view.read(&file.path).ok()?.to_vec();
         Some((file.path, bytes))
     });
-    contents.collect()
+    Ok(contents.collect())
 }

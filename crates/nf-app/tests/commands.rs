@@ -1133,7 +1133,12 @@ fn a_new_graph_is_empty() {
 
     w.undo(Origin::User).expect("step can be undone");
     assert_eq!(text(&w, "bench.nfproj"), before);
-    assert!(w.view(Origin::User).read("pi.nfgraph").is_err());
+    assert!(
+        w.view(Origin::User)
+            .expect("access is on")
+            .read("pi.nfgraph")
+            .is_err()
+    );
     assert_eq!(w.unsaved().count(), 0);
     w.redo(Origin::User).expect("step can be redone");
     assert_eq!(text(&w, "bench.nfproj"), project);

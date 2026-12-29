@@ -103,7 +103,7 @@ fn set_doc(workspace: &mut Workspace<Box<dyn Storage>>, doc: &str) {
 }
 
 fn present(workspace: &Workspace<Box<dyn Storage>>, path: &str) -> String {
-    let view = workspace.view(Origin::User);
+    let view = workspace.view(Origin::User).expect("access is on");
     let bytes = view.read(path).expect("file is an input");
     String::from_utf8(bytes.to_vec()).expect("file is UTF-8")
 }
@@ -354,8 +354,8 @@ fn a_snapshot_draws_what_the_query_draws() {
         let w = support::open(&files, name);
         let snapshot = w.snapshot().expect("project loads");
         let computed = snapshot.analyse().computed;
-        let view = w.view(Origin::User);
-        let query = view.query().expect("the user may read");
+        let view = w.view(Origin::User).expect("access is on");
+        let query = view.query();
         let paths: BTreeSet<&str> = snapshot.graphs().iter().map(|file| file.path).collect();
         assert!(!paths.is_empty());
         for path in paths {

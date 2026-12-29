@@ -816,7 +816,7 @@ fn a_command_goes_with_the_revisions_of_what_it_names() {
     let open = |files: &Files| open_for_ai(files, SERVO, edit);
     let files = projects::servo_wave();
     let revisions = |w: &Memory, paths: &[&str]| -> Revisions {
-        let view = w.view(Origin::Ai);
+        let view = w.view(Origin::Ai).expect("access is on");
         let paths = paths.iter().map(|path| {
             let revision = view.revision(path).expect("file is visible");
             ((*path).to_owned(), revision)

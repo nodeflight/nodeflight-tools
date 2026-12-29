@@ -52,9 +52,8 @@ fn answer(query: &Query<Files>, subject: &[&str]) -> Result<Value, String> {
 }
 
 fn ask(workspace: &Memory, origin: Origin, subject: &[&str]) -> Result<Value, String> {
-    let view = workspace.view(origin);
-    let query = view.query().map_err(|error| error.to_string())?;
-    answer(&query, subject)
+    let view = workspace.view(origin).map_err(|error| error.to_string())?;
+    answer(&view.query(), subject)
 }
 
 fn user(workspace: &Memory, subject: &[&str]) -> Value {
@@ -130,8 +129,8 @@ fn subjects(workspace: &Memory) -> Vec<Vec<String>> {
 }
 
 fn answers(workspace: &Memory, origin: Origin, subjects: &[Vec<String>]) -> Vec<String> {
-    let view = workspace.view(origin);
-    let query = view.query().expect("project is visible");
+    let view = workspace.view(origin).expect("access is on");
+    let query = view.query();
     let answers = subjects.iter().map(|subject| {
         let words: Vec<&str> = subject.iter().map(String::as_str).collect();
         let answer = match answer(&query, &words) {
@@ -643,7 +642,7 @@ fn a_library_and_a_lock_only_allow_reading() {
         "variables.nfvars",
     ];
     assert_eq!(access(&workspace, Origin::User), own);
-    workspace.set_ai_consent(Access::Read);
+    workspace.set_ai_consent(Some(Access::Read));
     assert_eq!(access(&workspace, Origin::Ai), Vec::<String>::new());
 
     // A graph of the library that the project lists itself stays one.
@@ -687,7 +686,7 @@ fn a_project_shows_the_access_of_ai_clients() {
     });
     assert_eq!(user(&workspace, &["project"])["ai"], ai);
     // The consent limits `file` of the answer, and is no part of the project.
-    workspace.set_ai_consent(Access::Read);
+    workspace.set_ai_consent(Some(Access::Read));
     let answer = self::ai(&workspace, &["project"]);
     assert_eq!(answer["file"]["system.nfgraph"], "read");
     let mut expected = ai;
@@ -718,14 +717,14 @@ fn a_project_shows_the_firmware_build_of_the_catalog() {
 fn an_ai_client_needs_access() {
     let off = "[access error]: Cannot access project, access off";
     let mut workspace = open(&levels(), flat::NAME);
-    workspace.set_ai_consent(Access::Edit);
+    workspace.set_ai_consent(Some(Access::Edit));
     assert_eq!(
         ask(&workspace, Origin::Ai, &["project"]),
         Err(off.to_owned())
     );
     let mut workspace = open_for_ai(&levels(), flat::NAME, "ai default=read");
     assert!(ask(&workspace, Origin::Ai, &["project"]).is_ok());
-    workspace.set_ai_consent(Access::Off);
+    workspace.set_ai_consent(None);
     assert_eq!(
         ask(&workspace, Origin::Ai, &["diagnostics"]),
         Err(off.to_owned())

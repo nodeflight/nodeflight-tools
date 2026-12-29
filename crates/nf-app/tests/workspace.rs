@@ -69,7 +69,7 @@ impl Project {
         let text = self.read(flat::NAME);
         fs::write(self.path(flat::NAME), format!("{text}{ai}\n")).expect("file is writable");
         let mut workspace = self.open();
-        workspace.set_ai_consent(Access::Edit);
+        workspace.set_ai_consent(Some(Access::Edit));
         workspace
     }
 
@@ -237,7 +237,7 @@ fn reload_is_a_step() {
     assert_eq!(applied.files.len(), 1);
     assert_eq!(w.unsaved().count(), 0);
     let read = |w: &Disk| {
-        let view = w.view(Origin::User);
+        let view = w.view(Origin::User).expect("access is on");
         let bytes = view.read("sub/inner.nfgraph").expect("file is an input");
         String::from_utf8_lossy(bytes).into_owned()
     };
@@ -394,7 +394,12 @@ fn foreign_files_change_with_a_reload_only() {
         "nodeflight-graph version=1",
         "nodeflight-graph version=1\n",
     );
-    let read = |w: &support::Memory| w.view(Origin::User).read(graph).map(<[u8]>::to_vec);
+    let read = |w: &support::Memory| {
+        w.view(Origin::User)
+            .expect("access is on")
+            .read(graph)
+            .map(<[u8]>::to_vec)
+    };
     support::apply(
         &mut w,
         Origin::User,

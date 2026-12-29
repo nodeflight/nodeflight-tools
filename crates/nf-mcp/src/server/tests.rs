@@ -41,7 +41,7 @@ impl Window {
     fn new(files: &Files) -> Self {
         let workspace = Workspace::open(files.clone(), "bench-lib.nfproj");
         let mut workspace = workspace.expect("project opens");
-        workspace.set_ai_consent(Access::Edit);
+        workspace.set_ai_consent(Some(Access::Edit));
         Self(Arc::new(Mutex::new(workspace)))
     }
 

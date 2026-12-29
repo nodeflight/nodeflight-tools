@@ -99,8 +99,8 @@ fn the_table_has_the_params_of_the_netlist() {
         let rows: BTreeMap<_, _> = rows.collect();
         let query = workspace
             .view(Origin::User)
+            .expect("access is on")
             .query()
-            .expect("project is readable")
             .params();
         let query = serde_json::to_value(query).expect("params have a JSON form");
         let listed = query["param"].as_array().expect("top graph is known");

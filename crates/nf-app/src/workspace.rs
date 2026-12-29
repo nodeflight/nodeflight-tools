@@ -32,7 +32,7 @@ use crate::command::Command;
 use crate::edit::{self, LockError, Locked, Relock, own_files};
 use crate::error::{BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
 use crate::external::{Content, Dependency, Reads, Recorder, StorageChanges, known_names};
-use crate::policy::{Origin, Policy, hidden};
+use crate::policy::{Origin, Policy, hidden, no_access, unknown_access};
 use crate::problem::{Problem, Unplaced};
 use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revision, Revisions, StepId};
@@ -56,7 +56,8 @@ pub struct Workspace<S> {
     pub(crate) storage: S,
     /// Path of the project file.
     pub(crate) project: ProjectPath,
-    consent: Access,
+    /// Access that the user grants to AI clients at most; `None` for none.
+    consent: Option<Access>,
     pub(crate) files: BTreeMap<ProjectPath, OpenFile>,
     pub(crate) state: State,
     version: Version,
@@ -274,7 +275,7 @@ impl<S: Storage> Workspace<S> {
         let mut workspace = Self {
             storage,
             project,
-            consent: Access::Off,
+            consent: None,
             files: BTreeMap::new(),
             state: State::Invalid(Vec::new()),
             version: Version::default(),
@@ -287,13 +288,13 @@ impl<S: Storage> Workspace<S> {
         Ok(workspace)
     }
 
-    /// Sets the access that the user settings grant to AI clients at most.
-    /// The levels of the `ai` node apply within it.
-    pub fn set_ai_consent(&mut self, consent: Access) {
+    /// Sets the access that the user settings grant to AI clients at most, `None`
+    /// for no consent. The levels of the `ai` node apply within it.
+    pub fn set_ai_consent(&mut self, consent: Option<Access>) {
         self.consent = consent;
     }
 
-    pub fn ai_consent(&self) -> Access {
+    pub fn ai_consent(&self) -> Option<Access> {
         self.consent
     }
 
@@ -348,9 +349,9 @@ impl<S: Storage> Workspace<S> {
         })
     }
 
-    /// Returns the project as `origin` may see it.
-    pub fn view(&self, origin: Origin) -> View<'_, S> {
-        View::new(self, self.policy(origin))
+    /// Returns the project as `origin` may see it. Fails without access.
+    pub fn view(&self, origin: Origin) -> Result<View<'_, S>, Error> {
+        Ok(View::new(self, self.policy(origin)?))
     }
 
     /// Returns the diagnostics of the compiler, sorted.
@@ -502,13 +503,12 @@ impl<S: Storage> Workspace<S> {
         basis: Basis<'_>,
     ) -> Result<Applied, BatchError> {
         let origin = author.origin();
-        let policy = self.policy(origin);
-        policy.check_open()?;
+        let policy = self.policy(origin)?;
         let project = match &self.state {
             State::Loaded(project) => project,
             State::Invalid(errors) => return Err(invalid_project(errors, &policy).into()),
         };
-        self.view(origin).check_revisions(basis.revisions())?;
+        self.view(origin)?.check_revisions(basis.revisions())?;
         let present = Overlay::new(&self.storage, &self.files, Some(project));
         let result = edit::apply(project, &policy, &self.storage, &present, commands, basis)?;
         let after = Arc::new(result.project);
@@ -516,7 +516,7 @@ impl<S: Storage> Workspace<S> {
         if let Some(additions) = additions(&old, &new, commands)
             && !author.has_confirmed(&additions)
         {
-            let view = self.view(origin);
+            let view = self.view(origin)?;
             let is_visible = |found: &Addition| view.is_visible_below(&after, &found.graph);
             return Err(if additions.iter().all(is_visible) {
                 BatchError::Unconfirmed(additions)
@@ -611,8 +611,7 @@ impl<S: Storage> Workspace<S> {
     /// not the one that the workspace knows. After an error of the storage,
     /// the files before it are written.
     pub fn save(&mut self, origin: Origin) -> Result<Vec<ProjectPath>, Error> {
-        let policy = self.policy(origin);
-        policy.check_open()?;
+        let policy = self.policy(origin)?;
         let mut paths: Vec<ProjectPath> = self.unsaved().cloned().collect();
         for path in &paths {
             policy.check_edit(path, &self.storage)?;
@@ -786,15 +785,21 @@ impl<S: Storage> Workspace<S> {
         Ok(applied)
     }
 
-    pub(crate) fn policy(&self, origin: Origin) -> Policy {
-        let parsed = match &self.state {
+    /// Returns the rules for `origin`. Fails without access.
+    fn policy(&self, origin: Origin) -> Result<Policy, Error> {
+        if origin == Origin::User {
+            return Ok(Policy::Unrestricted);
+        }
+        let consent = self.consent.ok_or_else(no_access)?;
+        match &self.state {
             State::Loaded(project) => {
-                let project = project.project().content();
-                return Policy::new(origin, Some(project), self.consent, &self.storage);
+                Policy::of_client(project.project().content(), consent, &self.storage)
             }
-            State::Invalid(_) => self.parsed_project(),
-        };
-        Policy::new(origin, parsed.as_ref(), self.consent, &self.storage)
+            State::Invalid(_) => {
+                let project = self.parsed_project().ok_or_else(unknown_access)?;
+                Policy::of_client(&project, consent, &self.storage)
+            }
+        }
     }
 
     fn project_file(&self) -> SourceFile {
@@ -919,8 +924,7 @@ impl<S: Storage> Workspace<S> {
         direction: Direction,
         id: Option<StepId>,
     ) -> Result<Applied, Error> {
-        let policy = self.policy(origin);
-        policy.check_open()?;
+        let policy = self.policy(origin)?;
         let (steps, word) = match direction {
             Direction::Backward => (&self.undo, "undo"),
             Direction::Forward => (&self.redo, "redo"),

@@ -28,7 +28,7 @@ impl<S: Storage> Headless<S> {
     /// Opens the project file `name` with the consent of the user.
     pub fn open(storage: S, name: &str, consent: Access) -> Result<Self, Error> {
         let mut workspace = Workspace::open(storage, name)?;
-        workspace.set_ai_consent(consent);
+        workspace.set_ai_consent(Some(consent));
         let host = Self { workspace };
         print(&host.obstacles());
         Ok(host)
@@ -57,7 +57,7 @@ impl<S: Storage> Headless<S> {
     /// have access. The errors can quote the files, so a client does not get
     /// them.
     fn obstacles(&self) -> Vec<String> {
-        let Err(error) = self.workspace.view(Origin::Ai).check_access() else {
+        let Err(error) = self.workspace.view(Origin::Ai) else {
             return Vec::new();
         };
         let mut lines = vec![error.to_string()];

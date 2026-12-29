@@ -117,7 +117,7 @@ fn assert_present(host: &mut Headless<Disk>, disk: &Disk) {
     let files = disk.files().clone();
     let result = host.read(|workspace| {
         assert_eq!(workspace.unsaved().count(), 0);
-        let view = workspace.view(Origin::User);
+        let view = workspace.view(Origin::User).expect("access is on");
         for file in view.files() {
             assert_eq!(view.read(&file.path), Ok(&files[&file.path][..]));
         }
@@ -140,7 +140,7 @@ fn a_write_that_fails_drops_the_edit() {
         assert_present(&mut host, &disk);
         // The steps are those of the disk.
         host.read(|workspace| {
-            let view = workspace.view(Origin::Ai);
+            let view = workspace.view(Origin::Ai).expect("access is on");
             assert_eq!(view.undo_steps().count(), 0);
         })
         .expect("project is readable");

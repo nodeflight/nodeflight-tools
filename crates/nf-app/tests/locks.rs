@@ -216,7 +216,7 @@ fn an_ai_client_cannot_change_a_lock() {
 
     let files = projects::project("bench-lib");
     let mut workspace = open(&files, NAME);
-    workspace.set_ai_consent(Access::Edit);
+    workspace.set_ai_consent(Some(Access::Edit));
     let added = paths(&[VARIABLES]);
     workspace
         .lock(Relock::Files(&[]), &added)

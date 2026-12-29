@@ -24,7 +24,7 @@ use serde::{Serialize, Serializer};
 
 use super::{Query, shown};
 use crate::command::json;
-use crate::policy::{Origin, Policy};
+use crate::policy::Policy;
 use crate::revision::Revisions;
 use crate::storage::Storage;
 
@@ -291,8 +291,8 @@ impl<S: Storage> Query<'_, '_, S> {
 
     fn ai(&self, project: &model::Project, ai: &model::Ai) -> Ai {
         let storage = &self.view.workspace.storage;
-        let policy = Policy::new(Origin::Ai, Some(project), model::Access::Edit, storage);
-        let files = || {
+        let policy = Policy::of_client(project, model::Access::Edit, storage).ok();
+        let files = |policy: Policy| {
             let access = |(path, is_own)| {
                 let access = self.access(&policy, path, is_own);
                 (path.to_string(), access.map_or(AiAccess::Off, AiAccess::On))
@@ -311,7 +311,7 @@ impl<S: Storage> Query<'_, '_, S> {
             default: ai.default,
             level: levels.collect(),
             lock: locks.collect(),
-            file: policy.check_open().is_ok().then(files),
+            file: policy.map(files),
         }
     }
 

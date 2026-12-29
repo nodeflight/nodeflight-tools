@@ -46,11 +46,6 @@ pub enum Origin {
 /// Rules for one origin, for one state of the project file.
 pub(crate) enum Policy {
     Unrestricted,
-    /// Without an `ai` node, or without consent.
-    Closed,
-    /// The project file has errors, or its `ai` node has a path that the storage
-    /// cannot resolve. There is no access, like with [`Closed`](Self::Closed).
-    Unknown,
     Ai(Rules),
 }
 
@@ -216,51 +211,29 @@ impl View {
 }
 
 impl Policy {
-    /// Reads the rules of a project; `None` for one that cannot be read.
-    pub(crate) fn new(
-        origin: Origin,
-        project: Option<&Project>,
+    /// Reads the rules that a project has for AI clients. Fails when they have no
+    /// access: without an `ai` node, and when one of its paths cannot be resolved.
+    pub(crate) fn of_client(
+        project: &Project,
         consent: Access,
         storage: &dyn Storage,
-    ) -> Self {
-        if origin == Origin::User {
-            return Self::Unrestricted;
-        }
-        if consent == Access::Off {
-            return Self::Closed;
-        }
-        let Some(project) = project else {
-            return Self::Unknown;
-        };
-        let Some(ai) = &project.ai else {
-            return Self::Closed;
-        };
+    ) -> Result<Self, Error> {
+        let ai = project.ai.as_ref().ok_or_else(no_access)?;
         let views = NAMINGS.map(|naming| View::new(ai, naming, storage));
         let views: Option<Vec<View>> = views.into_iter().collect();
-        views.map_or(Self::Unknown, |views| Self::Ai(Rules { consent, views }))
+        let views = views.ok_or_else(unknown_access)?;
+        Ok(Self::Ai(Rules { consent, views }))
     }
 
     /// Returns the access to the file at `path`.
     pub(crate) fn access(&self, path: &str, storage: &dyn Storage) -> Access {
         match self {
             Self::Unrestricted => Access::Edit,
-            Self::Closed | Self::Unknown => Access::Off,
             Self::Ai(rules) => {
                 let levels = rules.views.iter().map(|view| view.access(path, storage));
                 levels.fold(rules.consent, lower)
             }
         }
-    }
-
-    /// Checks that a client may use the project at all.
-    pub(crate) fn check_open(&self) -> Result<(), Error> {
-        let headline = match self {
-            Self::Unrestricted | Self::Ai(_) => return Ok(()),
-            Self::Closed => "Cannot access project, access off",
-            // The errors are for the user, since they can quote the file.
-            Self::Unknown => "Cannot access project, access unknown",
-        };
-        Err(Error::new(ACCESS, headline.to_owned()))
     }
 
     pub(crate) fn is_hidden(&self, path: &str, storage: &dyn Storage) -> bool {
@@ -271,7 +244,6 @@ impl Policy {
     pub(crate) fn may_hide(&self) -> bool {
         match self {
             Self::Unrestricted => false,
-            Self::Closed | Self::Unknown => true,
             Self::Ai(rules) => {
                 let views = rules.views.iter();
                 let mut levels = views.flat_map(|view| {
@@ -292,7 +264,6 @@ impl Policy {
         let error = |headline| Err(Error::new(ACCESS, headline));
         let is_locked = match self {
             Self::Unrestricted => return Ok(()),
-            Self::Closed | Self::Unknown => return Err(hidden()),
             Self::Ai(rules) => rules.views.iter().any(|v| v.is_locked(path, storage)),
         };
         match self.access(path, storage) {
@@ -324,6 +295,17 @@ impl Policy {
         let headline = format!("Cannot create {path}, outside of project directory");
         Err(Error::new(ACCESS, headline))
     }
+}
+
+/// Builds the error of a client without consent, or without an `ai` node.
+pub(crate) fn no_access() -> Error {
+    Error::new(ACCESS, "Cannot access project, access off".to_owned())
+}
+
+/// Builds the error of a client whose access cannot be told. It leaves out the
+/// errors of the project file, which can quote it.
+pub(crate) fn unknown_access() -> Error {
+    Error::new(ACCESS, "Cannot access project, access unknown".to_owned())
 }
 
 /// Builds the error of a command that needs a hidden file. It names neither

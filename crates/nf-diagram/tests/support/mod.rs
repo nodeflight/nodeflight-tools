@@ -88,7 +88,10 @@ pub fn draw(workspace: &Memory) -> Arc<Picture> {
 }
 
 pub fn text(workspace: &Memory) -> String {
-    let bytes = workspace.view(Origin::User).read(PATH);
+    let bytes = workspace
+        .view(Origin::User)
+        .expect("access is on")
+        .read(PATH);
     String::from_utf8(bytes.expect("file exists").to_vec()).expect("file is UTF-8")
 }
 

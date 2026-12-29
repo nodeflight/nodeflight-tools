@@ -147,8 +147,8 @@ fn a_port_has_the_type_of_its_module() {
 #[test]
 fn an_answer_has_type_class_and_warning() {
     let workspace = open(&files(), flat::NAME);
-    let view = workspace.view(Origin::User);
-    let query = view.query().expect("project is readable");
+    let view = workspace.view(Origin::User).expect("access is on");
+    let query = view.query();
     let module = |name| {
         let answer = query.module(name).expect("module exists");
         serde_json::to_value(answer.module).expect("answer has a JSON form")
@@ -196,7 +196,7 @@ fn a_view_has_the_warning_and_no_error() {
         "ai default=read { level \"a.nfvars\" off; }",
     );
     for (workspace, origin) in [(&user, Origin::User), (&ai, Origin::Ai)] {
-        let findings = workspace.view(origin).diagnostics();
+        let findings = workspace.view(origin).expect("access is on").diagnostics();
         assert_eq!(findings.has_hidden_files, origin == Origin::Ai);
         let found = findings.diagnostics;
         assert!(found.iter().all(|d| d.severity == Severity::Warning));
@@ -262,8 +262,8 @@ fn a_part_and_a_graph_have_a_caution() {
 #[test]
 fn a_drawing_has_signs_and_permits() {
     let workspace = open(&files(), flat::NAME);
-    let view = workspace.view(Origin::User);
-    let query = view.query().expect("files are readable");
+    let view = workspace.view(Origin::User).expect("access is on");
+    let query = view.query();
     let count = |graph: Option<&str>, part: &str| {
         let svg = query.drawing(graph).expect("graph is drawn");
         svg.matches(part).count()
@@ -276,8 +276,8 @@ fn a_drawing_has_signs_and_permits() {
     assert!(count(Some("part"), permit) >= 4);
     assert!(count(Some("outer"), permit) >= 3);
     let harmless = open(&support::common::arming::project("", &[]), flat::NAME);
-    let view = harmless.view(Origin::User);
-    let query = view.query().expect("files are readable");
+    let view = harmless.view(Origin::User).expect("access is on");
+    let query = view.query();
     let svg = query.drawing(None).expect("graph is drawn");
     assert!(!svg.contains("ffc107") && !svg.contains("c80a9a"));
 }
@@ -287,8 +287,8 @@ fn a_drawing_has_signs_and_permits() {
 fn a_drawing_for_an_ai_client_has_nothing_of_hidden_graphs() {
     let ai = "ai default=edit { level \"part.nfgraph\" off; }";
     let workspace = open_for_ai(&files(), flat::NAME, ai);
-    let view = workspace.view(Origin::Ai);
-    let query = view.query().expect("files are readable");
+    let view = workspace.view(Origin::Ai).expect("access is on");
+    let query = view.query();
     let svg = query.drawing(Some("top.nfgraph")).expect("graph is drawn");
     assert!(!svg.contains("arming_always"));
     assert!(svg.contains("o: graph outer"));

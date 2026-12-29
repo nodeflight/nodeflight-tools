@@ -135,7 +135,7 @@ pub fn open_for_ai(files: &Files, name: &str, ai: &str) -> Memory {
     let end = lines.find("\nai ").map_or(lines.len(), |at| at + 1);
     *text = format!("{}{ai}\n", &lines[..end]).into_bytes();
     let mut workspace = open(&files, name);
-    workspace.set_ai_consent(Access::Edit);
+    workspace.set_ai_consent(Some(Access::Edit));
     workspace
 }
 
@@ -164,7 +164,7 @@ pub fn apply(workspace: &mut Memory, origin: Origin, json: &str) -> Result<Vec<S
 
 /// Returns the present texts of the files that the user sees.
 pub fn texts(workspace: &Memory) -> BTreeMap<String, String> {
-    let view = workspace.view(Origin::User);
+    let view = workspace.view(Origin::User).expect("access is on");
     let files = view.files().into_iter().map(|file| {
         let bytes = view.read(&file.path).expect("file is visible");
         let text = String::from_utf8_lossy(bytes).into_owned();

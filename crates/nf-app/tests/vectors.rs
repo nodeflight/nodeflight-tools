@@ -45,7 +45,11 @@ fn files() -> Files {
 
 /// Returns the errors of a project.
 fn errors(workspace: &Memory) -> Vec<String> {
-    let found = workspace.view(Origin::User).diagnostics().diagnostics;
+    let found = workspace
+        .view(Origin::User)
+        .expect("access is on")
+        .diagnostics()
+        .diagnostics;
     let found = found.iter().map(ToString::to_string);
     found.filter(|text| text.contains(" error: ")).collect()
 }
@@ -53,8 +57,8 @@ fn errors(workspace: &Memory) -> Vec<String> {
 #[test]
 fn an_answer_has_the_size() {
     let workspace = open(&files(), flat::NAME);
-    let view = workspace.view(Origin::User);
-    let query = view.query().expect("project is readable");
+    let view = workspace.view(Origin::User).expect("access is on");
+    let query = view.query();
     let module = |name| -> Value {
         let answer = query.module(name).expect("module exists");
         serde_json::to_value(answer.module).expect("answer has a JSON form")

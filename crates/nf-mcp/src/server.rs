@@ -79,7 +79,7 @@ impl<H: Host> Server<H> {
     fn get_project(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
         result(arguments.and_then(|NoArguments {}| {
             let answer = |project| Answer::json(&project)?.limited("read_file with line and count");
-            self.project.read(|view| answer(view.query()?.project()))
+            self.project.read(|view| answer(view.query().project()))
         }))
     }
 
@@ -102,7 +102,7 @@ impl<H: Host> Server<H> {
             };
             let read = self
                 .project
-                .read(|view| Ok(view.query()?.graph(graph.as_deref())?));
+                .read(|view| Ok(view.query().graph(graph.as_deref())?));
             read.and_then(answer)
         }))
     }
@@ -115,7 +115,7 @@ impl<H: Host> Server<H> {
         result(arguments.and_then(|BlockArguments { graph, block }| {
             let read = self
                 .project
-                .read(|view| Ok(view.query()?.block(&graph, &block)?));
+                .read(|view| Ok(view.query().block(&graph, &block)?));
             Answer::json(&read?)?.limited("use get_graph with fields")
         }))
     }
@@ -126,7 +126,7 @@ impl<H: Host> Server<H> {
     )]
     fn get_params(&self, Parameters(arguments): Parameters<ParamsArguments>) -> CallToolResult {
         result(arguments.and_then(|ParamsArguments { below }| {
-            let mut answer = self.project.read(|view| Ok(view.query()?.params()))?;
+            let mut answer = self.project.read(|view| Ok(view.query().params()))?;
             if let Some(instance) = below {
                 let is_below = |name: &str| {
                     let rest = name.strip_prefix(&instance);
@@ -147,7 +147,7 @@ impl<H: Host> Server<H> {
     )]
     fn get_peripherals(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
         result(arguments.and_then(|NoArguments {}| {
-            let answer = self.project.read(|view| Ok(view.query()?.peripherals()))?;
+            let answer = self.project.read(|view| Ok(view.query().peripherals()))?;
             Answer::json(&answer)?.limited("read_file with line and count")
         }))
     }
@@ -158,7 +158,7 @@ impl<H: Host> Server<H> {
     )]
     fn get_catalog(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
         result(arguments.and_then(|NoArguments {}| {
-            let answer = self.project.read(|view| Ok(view.query()?.catalog()?))?;
+            let answer = self.project.read(|view| Ok(view.query().catalog()?))?;
             Answer::json(&answer)?.limited("use get_module and get_chip")
         }))
     }
@@ -171,7 +171,7 @@ impl<H: Host> Server<H> {
         result(arguments.and_then(|ModuleArguments { module }| {
             let answer = self
                 .project
-                .read(|view| Ok(view.query()?.module(&module)?))?;
+                .read(|view| Ok(view.query().module(&module)?))?;
             Answer::json(&answer)?.limited("read_file with line and count")
         }))
     }
@@ -183,12 +183,12 @@ impl<H: Host> Server<H> {
     fn get_chip(&self, Parameters(arguments): Parameters<ChipArguments>) -> CallToolResult {
         result(arguments.and_then(|ChipArguments { instance }| {
             let Some(instance) = instance else {
-                let read = |view: &View<'_, H::Storage>| Ok(view.query()?.chip_resources()?);
+                let read = |view: &View<'_, H::Storage>| Ok(view.query().chip_resources()?);
                 return Answer::json(&self.project.read(read)?)?.limited("name an instance");
             };
             let answer = self
                 .project
-                .read(|view| Ok(view.query()?.chip(&instance)?))?;
+                .read(|view| Ok(view.query().chip(&instance)?))?;
             Answer::json(&answer)?.limited("read_file with line and count")
         }))
     }
@@ -204,7 +204,7 @@ impl<H: Host> Server<H> {
         result(
             arguments.and_then(|DiagnosticsArguments { path, severity }| {
                 let answer = self.project.read(|view| {
-                    let mut found: Diagnostics = view.query()?.diagnostics();
+                    let mut found: Diagnostics = view.query().diagnostics();
                     if let Some(path) = &path {
                         found.diagnostic.retain(|finding| finding.path == *path);
                         // A file that does not exist is no file without findings.
@@ -231,7 +231,7 @@ impl<H: Host> Server<H> {
     )]
     fn get_steps(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
         result(arguments.and_then(|NoArguments {}| {
-            let mut answer = self.project.read(|view| Ok(view.query()?.steps()))?;
+            let mut answer = self.project.read(|view| Ok(view.query().steps()))?;
             // The others are out of reach until these are undone.
             answer.undo.truncate(STEPS);
             answer.redo.truncate(STEPS);
@@ -262,7 +262,7 @@ impl<H: Host> Server<H> {
         result(arguments.and_then(|DrawingArguments { graph }| {
             let read = self
                 .project
-                .read(|view| Ok(view.query()?.drawing(graph.as_deref())?));
+                .read(|view| Ok(view.query().drawing(graph.as_deref())?));
             Answer::text(read?).limited("use get_graph")
         }))
     }

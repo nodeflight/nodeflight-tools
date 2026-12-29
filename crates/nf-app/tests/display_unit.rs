@@ -65,7 +65,11 @@ fn workspace() -> Memory {
 }
 
 fn errors(workspace: &Memory) -> Vec<String> {
-    let found = workspace.view(Origin::User).diagnostics().diagnostics;
+    let found = workspace
+        .view(Origin::User)
+        .expect("access is on")
+        .diagnostics()
+        .diagnostics;
     let found = found.iter().map(ToString::to_string);
     found.filter(|text| text.contains(" error: ")).collect()
 }
@@ -153,8 +157,8 @@ fn to_json(value: impl serde::Serialize) -> Value {
 #[test]
 fn an_answer_has_the_unit_beside_the_quantity() {
     let workspace = workspace();
-    let view = workspace.view(Origin::User);
-    let query = view.query().expect("project is readable");
+    let view = workspace.view(Origin::User).expect("access is on");
+    let query = view.query();
     let module = to_json(query.module("turn").expect("module exists").module);
     let item = |value: &Value| {
         let mut value = value.clone();
@@ -200,8 +204,8 @@ fn an_answer_has_the_unit_beside_the_quantity() {
 #[test]
 fn a_drawing_has_the_unit_of_the_declaration() {
     let workspace = workspace();
-    let view = workspace.view(Origin::User);
-    let query = view.query().expect("project is readable");
+    let view = workspace.view(Origin::User).expect("access is on");
+    let query = view.query();
     let svg = query.drawing(None).expect("graph is known");
     // The catalog has the unit of a value without a choice. A value that a param of this
     // graph gives has the unit of that param, and any other the one of the instance.

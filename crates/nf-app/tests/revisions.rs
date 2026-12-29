@@ -23,7 +23,7 @@ use support::{Memory, commands, flat, levels, open, open_for_ai, projects, texts
 
 /// Returns the revisions of every file that an AI client can read.
 fn revisions(workspace: &Memory) -> Revisions {
-    let view = workspace.view(Origin::Ai);
+    let view = workspace.view(Origin::Ai).expect("access is on");
     let files = view.files().into_iter().map(|file| {
         let revision = view.revision(&file.path).expect("file is visible");
         (file.path, revision)
@@ -36,7 +36,7 @@ fn edit(workspace: &mut Memory, revisions: &Revisions, batch: &Value) -> Result<
     let basis = Basis::Complete(revisions);
     let applied = workspace.apply_from(Origin::Ai, "Test", &batch, basis);
     applied.map_err(|error| error.to_string())?;
-    let view = workspace.view(Origin::Ai);
+    let view = workspace.view(Origin::Ai).expect("access is on");
     let step = view.undo_steps().next().expect("edit is a step");
     Ok(step.id())
 }
@@ -56,8 +56,8 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
     let ai = "ai default=edit";
     let (hardware, peripheral) = {
         let servo = open_for_ai(&servo, "servo-wave.nfproj", ai);
-        let view = servo.view(Origin::Ai);
-        let query = view.query().expect("access is on");
+        let view = servo.view(Origin::Ai).expect("access is on");
+        let query = view.query();
         let answer = serde_json::to_value(query.peripherals()).expect("answer is JSON");
         let path = answer["in"].as_str().expect("project has a hardware file");
         (path.to_owned(), answer["peripheral"][0]["name"].clone())
@@ -136,7 +136,10 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
         revisions.remove(path);
         let expected = format!("[edit error]: Missing revision of {path}");
         assert_refused(&mut workspace, &revisions, &batch, &expected);
-        let present = workspace.view(Origin::Ai).revision(path);
+        let present = workspace
+            .view(Origin::Ai)
+            .expect("access is on")
+            .revision(path);
         revisions.insert(path.to_owned(), present.expect("file is visible"));
         edit(&mut workspace, &revisions, &batch).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
@@ -243,7 +246,10 @@ fn a_hidden_file_has_no_revision() {
     let mut workspace = open_for_ai(&levels(), flat::NAME, ai);
     let step = json!([{"op": "move_block", "in": "outer", "name": "i", "at": [1, 1]}]);
     let whole = open(&levels(), flat::NAME);
-    let right = whole.view(Origin::User).revision("sub/inner.nfgraph");
+    let right = whole
+        .view(Origin::User)
+        .expect("access is on")
+        .revision("sub/inner.nfgraph");
     let right = right.expect("user reads all files");
     let wrong = Revision::parse("000000000000").expect("text is a revision");
     for path in ["sub/inner.nfgraph", "sub/none.nfgraph", "/etc/passwd"] {
@@ -255,8 +261,8 @@ fn a_hidden_file_has_no_revision() {
         }
     }
     // The answers have none either.
-    let view = workspace.view(Origin::Ai);
-    let query = view.query().expect("access is on");
+    let view = workspace.view(Origin::Ai).expect("access is on");
+    let query = view.query();
     let graph = query.graph(Some("outer")).expect("graph is visible");
     let paths: Vec<_> = graph.revision.keys().collect();
     assert_eq!(paths, ["outer.nfgraph"]);
@@ -304,8 +310,8 @@ fn an_undo_names_its_step() {
     assert_eq!(undo(&mut w, second), blocked(second));
     let id = w.undo_steps().next().expect("edit is a step").id();
     assert_eq!(undo(&mut w, id), unknown(id));
-    let view = w.view(Origin::Ai);
-    let query = view.query().expect("access is on");
+    let view = w.view(Origin::Ai).expect("access is on");
+    let query = view.query();
     let steps = serde_json::to_value(query.steps()).expect("answer is JSON");
     let item = |id: StepId| json!({"step": id, "label": "Test", "changed": ["outer.nfgraph"]});
     let expected = json!({"undo": [item(second), item(first)], "redo": []});

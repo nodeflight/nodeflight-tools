@@ -1174,7 +1174,7 @@ mod tests {
     use nf_core::netlist::Directory;
 
     use super::{Draft, tree};
-    use crate::policy::{Origin, Policy};
+    use crate::policy::Policy;
 
     /// No command changes the `ai` node, so this calls the function below
     /// them.
@@ -1193,14 +1193,13 @@ mod tests {
         let project = LoadedProject::load(source, &Names(storage.clone())).expect("example loads");
         let content = project.project().content();
         let path = ProjectPath::new("bench.nfproj").expect("path is valid");
-        for (origin, expected) in [
-            (Origin::User, None),
+        for (policy, expected) in [
+            (Policy::Unrestricted, None),
             (
-                Origin::Ai,
+                Policy::of_client(content, Access::Edit, &storage).expect("node has no path"),
                 Some("[access error]: Cannot change ai node of bench.nfproj"),
             ),
         ] {
-            let policy = Policy::new(origin, Some(content), Access::Edit, &storage);
             let mut draft = Draft::new(&project, &policy, &storage, &storage).expect("files fit");
             let result = draft.edit(&path, |document| {
                 let node = tree::child(document.nodes_mut(), "ai").expect("node exists");

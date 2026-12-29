@@ -76,8 +76,8 @@ fn paste(workspace: &mut Memory, path: &str, copy: &GraphCopy) -> Paste {
 /// Returns the effective value of every param of the netlist, as a file has it.
 fn effective(workspace: &Memory) -> BTreeMap<String, String> {
     use nf_app::query::params::Origin::{Default, File};
-    let view = workspace.view(Origin::User);
-    let params = view.query().expect("project is readable").params();
+    let view = workspace.view(Origin::User).expect("access is on");
+    let params = view.query().params();
     let params = params.param.expect("top graph is known").into_iter();
     let values = params.map(|param| {
         let value = param.value.expect("variables files are known");

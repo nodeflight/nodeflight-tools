@@ -43,14 +43,14 @@ fn consent_and_ai_node_are_both_needed() {
     let off = "[access error]: Cannot access project, access off";
     let mut w = support::open(&levels(), flat::NAME);
     assert_refused(&mut w, MOVE, off);
-    w.set_ai_consent(Access::Edit);
+    w.set_ai_consent(Some(Access::Edit));
     assert_refused(&mut w, MOVE, off);
-    assert!(w.view(Origin::Ai).files().is_empty());
+    assert!(w.view(Origin::Ai).is_err());
 
     let mut w = three("ai default=edit");
-    w.set_ai_consent(Access::Off);
+    w.set_ai_consent(None);
     assert_refused(&mut w, MOVE, off);
-    assert!(w.view(Origin::Ai).files().is_empty());
+    assert!(w.view(Origin::Ai).is_err());
     assert_eq!(
         w.undo(Origin::Ai).map_err(|e| e.to_string()),
         Err(off.to_owned())
@@ -63,8 +63,8 @@ fn consent_and_ai_node_are_both_needed() {
         w.save(Origin::Ai).map_err(|e| e.to_string()),
         Err(off.to_owned())
     );
-    w.set_ai_consent(Access::Read);
-    assert_eq!(w.ai_consent(), Access::Read);
+    w.set_ai_consent(Some(Access::Read));
+    assert_eq!(w.ai_consent(), Some(Access::Read));
     assert_refused(
         &mut w,
         MOVE,
@@ -72,11 +72,12 @@ fn consent_and_ai_node_are_both_needed() {
     );
     assert!(
         w.view(Origin::Ai)
+            .expect("access is on")
             .files()
             .iter()
             .all(|file| file.access == Access::Read)
     );
-    w.set_ai_consent(Access::Edit);
+    w.set_ai_consent(Some(Access::Edit));
     apply(&mut w, Origin::Ai, MOVE).expect("level is edit");
     let step = w.undo_steps().next().expect("step exists");
     assert_eq!((step.origin(), step.label()), (Origin::Ai, "Test"));
@@ -334,7 +335,7 @@ fn names_with_leading_dots_are_inside_the_project() {
             let ai = format!("ai default=edit {{ level \"../project\" {level}; }}");
             let mut w = open_for_ai(&files, flat::NAME, &ai);
             assert_refused(&mut w, &json, &expected);
-            let is_visible = w.view(Origin::Ai).read(path).is_ok();
+            let is_visible = w.view(Origin::Ai).expect("access is on").read(path).is_ok();
             assert_eq!(is_visible, level == "read", "{path}");
         }
         // A new file with such a name is inside as well.
@@ -373,7 +374,11 @@ fn an_alias_has_the_lower_level() {
     ] {
         let mut w = open_for_ai(&files, flat::NAME, ai);
         for path in ["sub/inner.nfgraph", "../project/sub/inner.nfgraph"] {
-            let error = w.view(Origin::Ai).read(path).map_err(|e| e.to_string());
+            let error = w
+                .view(Origin::Ai)
+                .expect("access is on")
+                .read(path)
+                .map_err(|e| e.to_string());
             assert_eq!(
                 error,
                 Err(format!("[access error]: Unknown file {path}")),
@@ -450,25 +455,43 @@ fn an_ai_client_undoes_its_own_steps_only() {
     );
     apply(&mut w, Origin::User, user).expect("user may edit");
     apply(&mut w, Origin::Ai, MOVE).expect("level is edit");
-    assert_eq!(w.view(Origin::Ai).undo_steps().count(), 1);
-    assert_eq!(w.view(Origin::User).undo_steps().count(), 2);
+    assert_eq!(
+        w.view(Origin::Ai)
+            .expect("access is on")
+            .undo_steps()
+            .count(),
+        1
+    );
+    assert_eq!(
+        w.view(Origin::User)
+            .expect("access is on")
+            .undo_steps()
+            .count(),
+        2
+    );
     assert_eq!(undo(&mut w), Ok(()));
-    assert_eq!(w.view(Origin::Ai).redo_steps().count(), 1);
+    assert_eq!(
+        w.view(Origin::Ai)
+            .expect("access is on")
+            .redo_steps()
+            .count(),
+        1
+    );
     assert_eq!(
         undo(&mut w),
         Err("[history error]: Cannot undo step of user".to_owned())
     );
     // With a lower consent, its own steps stay as well.
-    w.set_ai_consent(Access::Read);
+    w.set_ai_consent(Some(Access::Read));
     let read = "[access error]: Cannot change outer.nfgraph, level read".to_owned();
     assert_eq!(redo(&mut w), Err(read.clone()));
-    w.set_ai_consent(Access::Edit);
+    w.set_ai_consent(Some(Access::Edit));
     assert_eq!(redo(&mut w), Ok(()));
-    w.set_ai_consent(Access::Read);
+    w.set_ai_consent(Some(Access::Read));
     assert_eq!(undo(&mut w), Err(read));
     w.undo(Origin::User).expect("user may undo");
     w.undo(Origin::User).expect("user may undo");
-    w.set_ai_consent(Access::Edit);
+    w.set_ai_consent(Some(Access::Edit));
     assert_eq!(
         redo(&mut w),
         Err("[history error]: Cannot redo step of user".to_owned())
@@ -493,7 +516,7 @@ fn an_ai_client_saves_only_what_it_may_change() {
 #[test]
 fn hidden_files_look_like_missing_ones() {
     let mut w = three("ai default=edit { level \"sub\" off; level \"b.nfvars\" off; }");
-    let view = w.view(Origin::Ai);
+    let view = w.view(Origin::Ai).expect("access is on");
     assert!(
         view.files()
             .iter()
@@ -597,7 +620,7 @@ fn results_do_not_depend_on_hidden_files() {
         }
         let mut results = Vec::new();
         let observe = |w: &Memory| {
-            let view = w.view(Origin::Ai);
+            let view = w.view(Origin::Ai).expect("access is on");
             format!("{:?} {:?}", view.files(), view.diagnostics())
         };
         let mut w = open_for_ai(&files, flat::NAME, ai);
@@ -631,7 +654,7 @@ fn visible_errors_are_reported() {
     projects::edit(&mut files, "sub/inner.nfgraph", "param=k", "param=secret");
     let found = |ai: &str| {
         let w = open_for_ai(&files, flat::NAME, ai);
-        let findings = w.view(Origin::Ai).diagnostics();
+        let findings = w.view(Origin::Ai).expect("access is on").diagnostics();
         let paths: Vec<_> = findings.diagnostics.into_iter().map(|d| d.path).collect();
         (findings.has_hidden_files, paths)
     };
@@ -675,7 +698,13 @@ fn a_project_with_errors_tells_an_ai_client_nothing_hidden() {
         MOVE,
         "[project error]: Cannot edit project with errors",
     );
-    assert_eq!(w.view(Origin::Ai).diagnostics().diagnostics, []);
+    assert_eq!(
+        w.view(Origin::Ai)
+            .expect("access is on")
+            .diagnostics()
+            .diagnostics,
+        []
+    );
     let error = apply(&mut w, Origin::User, MOVE).expect_err("file has an error");
     assert_eq!(
         error,
@@ -683,6 +712,7 @@ fn a_project_with_errors_tells_an_ai_client_nothing_hidden() {
     );
     let paths: Vec<_> = w
         .view(Origin::Ai)
+        .expect("access is on")
         .files()
         .into_iter()
         .map(|file| file.path)
@@ -701,15 +731,15 @@ fn a_project_with_errors_tells_an_ai_client_nothing_hidden() {
     // Without a readable project file, no level is known.
     projects::edit(&mut files, flat::NAME, "name flat", "name");
     let mut w = Workspace::open(files, flat::NAME).expect("file is readable");
-    w.set_ai_consent(Access::Edit);
-    assert!(w.view(Origin::Ai).files().is_empty());
+    w.set_ai_consent(Some(Access::Edit));
+    assert!(w.view(Origin::Ai).is_err());
     assert_refused(
         &mut w,
         MOVE,
         "[access error]: Cannot access project, access unknown",
     );
     // Without consent, the state of the file stays with the user.
-    w.set_ai_consent(Access::Off);
+    w.set_ai_consent(None);
     assert_refused(
         &mut w,
         MOVE,

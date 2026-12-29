@@ -76,11 +76,6 @@ impl<'w, S: Storage> View<'w, S> {
         Self { workspace, policy }
     }
 
-    /// Checks that the viewer has access to the project at all.
-    pub fn check_access(&self) -> Result<(), Error> {
-        self.policy.check_open()
-    }
-
     pub(crate) fn is_hidden(&self, path: &str) -> bool {
         self.policy.is_hidden(path, &self.workspace.storage)
     }

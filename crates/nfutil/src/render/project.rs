@@ -37,8 +37,8 @@ pub(super) fn draw(path: &Path, reference: Option<&str>) -> Result<Drawing, Fail
         return Ok(Drawing::failed(errors.unwrap_or_default()));
     };
     let mut errors = workspace.diagnostics();
-    let view = workspace.view(Origin::User);
-    let query = view.query().map_err(Failure::Project)?;
+    let view = workspace.view(Origin::User).map_err(Failure::Project)?;
+    let query = view.query();
     let Some(project) = query.project().declaration else {
         return Ok(Drawing::failed(errors));
     };

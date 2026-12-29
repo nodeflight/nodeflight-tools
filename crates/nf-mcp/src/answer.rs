@@ -207,7 +207,7 @@ struct FileChange {
 }
 
 impl PreviewAnswer {
-    pub(crate) fn new<S: Storage>(old: &View<'_, S>, new: &View<'_, S>) -> Result<Self, Failure> {
+    pub(crate) fn new<S: Storage>(old: &View<'_, S>, new: &View<'_, S>) -> Self {
         // No command removes a file.
         let files = new.files().into_iter().filter_map(|file| {
             let read = |view: &View<'_, S>| {
@@ -228,10 +228,10 @@ impl PreviewAnswer {
                 path: file.path,
             })
         });
-        Ok(Self {
+        Self {
             file: files.collect(),
-            report: new.query()?.diagnostics().into(),
-        })
+            report: new.query().diagnostics().into(),
+        }
     }
 }
 
@@ -265,7 +265,7 @@ impl BuildAnswer {
         });
         Ok(Self {
             output,
-            report: view.query()?.diagnostics().into(),
+            report: view.query().diagnostics().into(),
         })
     }
 }

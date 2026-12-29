@@ -33,7 +33,7 @@
 //! use nf_app::{Error, Origin, Storage, Workspace};
 //!
 //! fn sources<S: Storage>(workspace: &Workspace<S>) -> Result<String, Error> {
-//!     let graph = workspace.view(Origin::Ai).query()?.graph(None)?;
+//!     let graph = workspace.view(Origin::Ai)?.query().graph(None)?;
 //!     Ok(serde_json::to_string(&graph).expect("answers have a JSON form"))
 //! }
 //! ```
@@ -63,14 +63,12 @@ pub struct Query<'v, 'w, S> {
 }
 
 impl<'w, S: Storage> View<'w, S> {
-    /// Reads what the viewer may know of the project. Fails for a viewer
-    /// without access.
-    pub fn query(&self) -> Result<Query<'_, 'w, S>, Error> {
-        self.check_access()?;
-        Ok(Query {
+    /// Reads what the viewer may know of the project.
+    pub fn query(&self) -> Query<'_, 'w, S> {
+        Query {
             view: self,
             sources: Sources::read(self),
-        })
+        }
     }
 }
 

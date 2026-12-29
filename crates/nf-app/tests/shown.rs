@@ -120,8 +120,8 @@ fn a_hidden_variables_file_leaves_the_values_unknown() {
     let files = files();
     let draw = |ai: &str, origin: Origin| {
         let workspace = open_for_ai(&files, flat::NAME, ai);
-        let view = workspace.view(origin);
-        let query = view.query().expect("access is on");
+        let view = workspace.view(origin).expect("access is on");
+        let query = view.query();
         query.drawing(Some("outer")).expect("graph is known")
     };
     let hidden = "ai default=edit { level \"b.nfvars\" off; }";
