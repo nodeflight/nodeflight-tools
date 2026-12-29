@@ -21,9 +21,8 @@ use std::sync::Arc;
 
 use egui_flowgraph::egui::{
     self, Align, Area, Button, Context, Id, InputState, Key, Label, LayerId, Layout, Modifiers,
-    Order, PointerButton, Popup, PopupAnchor, PopupCloseBehavior, PopupKind, Pos2, Rect, Response,
-    RichText, Role, ScrollArea, Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo,
-    pos2, vec2,
+    Order, Popup, PopupAnchor, PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role,
+    ScrollArea, Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use egui_flowgraph::geom::{self, Hit, Point, Scene, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
@@ -209,10 +208,7 @@ impl Canvas {
         let shortened = look.shortened.into_inner();
         let (response, transform) = (shown.response, shown.transform);
         self.id = Some(response.id);
-        // The widget misses a press that ends in the same frame, as a tap on a touchpad does.
-        let buttons = [PointerButton::Primary, PointerButton::Secondary];
-        let is_clicked = buttons.iter().any(|button| response.clicked_by(*button));
-        if std::mem::take(&mut self.is_due) || is_clicked && !response.has_focus() {
+        if std::mem::take(&mut self.is_due) {
             response.request_focus();
             ui.ctx().request_repaint();
         }

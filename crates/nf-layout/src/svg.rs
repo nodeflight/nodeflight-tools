@@ -109,9 +109,7 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
     }
 
     fn occupied(&self, block: &BlockOf<'_, GraphDiagram<'a>>) -> Vec<Rect> {
-        let node = self.nodes.get(&block.id);
-        let sign = node.and_then(|node| self.diagram.body(node, block).sign);
-        sign.iter().map(DangerSign::rect).collect()
+        block.text_areas.clone()
     }
 
     fn wire(&self, wire: &WireOf<'_, GraphDiagram<'a>>) -> WireStyle {
@@ -161,7 +159,7 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
             .bounds
             .map_or(content, |bounds| bounds.union(&content));
         let start = Point::new(bounds.min().x, bounds.max().y + ROW);
-        drawing.legend(&self.diagram.legend_of(scene, self.annotations), start);
+        drawing.legend(&self.diagram.legend(scene, self.annotations), start);
         drawing.finish()
     }
 

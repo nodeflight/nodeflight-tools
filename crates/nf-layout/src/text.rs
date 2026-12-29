@@ -16,7 +16,7 @@
 
 //! Places and SVG elements of texts.
 
-use egui_flowgraph_geom::{Point, Rect, TextAlign, TextDirection, TextPlace, escape_xml};
+use egui_flowgraph_geom::{Point, Rect, TextAlign, TextDirection, TextPlace, Vec2, escape_xml};
 
 use crate::stripe::Background;
 
@@ -28,6 +28,9 @@ pub(crate) const SMALL_FONT: f32 = FONT * 0.75;
 pub(crate) const WIDGET_PORT_FONT: f32 = FONT * 0.85;
 /// Distance of the baseline from half the height, relative to the height.
 pub(crate) const BASELINE: f32 = 0.35;
+/// Depth of a descender, as of a `p`, below the baseline, relative to the height. Common
+/// sans-serif fonts have less.
+const DESCENT: f32 = 0.24;
 /// Distance of two lines, relative to the height of the text.
 const LINE: f32 = 1.2;
 
@@ -118,6 +121,17 @@ impl Text {
             width: width(&self.text, self.size),
         };
         place.rect()
+    }
+
+    /// Returns the area with the descenders, which reach below [`rect`](Self::rect).
+    pub(crate) fn inked(&self) -> Rect {
+        let rect = self.rect();
+        let below = self.size * (BASELINE + DESCENT - 0.5);
+        let offset = match self.direction {
+            TextDirection::Level => Vec2::new(0.0, below),
+            TextDirection::Upright => Vec2::new(below, 0.0),
+        };
+        rect.union(&rect.translated(offset))
     }
 
     /// Returns the SVG element that draws the text.

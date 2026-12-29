@@ -41,7 +41,9 @@ mod svg;
 mod text;
 
 pub use annotations::{Annotations, Mark, MarkKind};
-pub use body::{Body, LegendEntry, Outline, PlacedMark, ScheduleLook, ScheduleMark, place_marks};
+pub use body::{
+    Body, LegendEntry, Outline, PlacedMark, ScheduleLook, ScheduleMark, place_marks, text_areas,
+};
 pub use caution::{ArmingWire, Caution, DANGER, DANGER_INK, DangerSign};
 pub use connections::Connections;
 pub use diagram::{GraphDiagram, NodeId, PortId, WireId};

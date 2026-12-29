@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui_flowgraph_geom::{
-    Anchor, BlockOf, Diagram as _, Point, Rect, Scene, Side, TextAlign, Vec2, svg_port_names,
+    Anchor, BlockOf, Point, Rect, Scene, Side, TextAlign, Vec2, svg_port_names,
 };
 use nf_core::catalog::Module;
 use nf_core::model::{Block, BlockKind, Label, Named};
@@ -64,7 +64,7 @@ pub struct Body<'a> {
     pub schedules: ScheduleMark<'a>,
     /// Texts inside the rectangle of the node.
     pub inside: Vec<Text>,
-    /// Texts that have no room inside. Wires can cross them.
+    /// Texts that have no room inside.
     pub beside: Vec<Text>,
     /// Sign of a dangerous block.
     pub sign: Option<DangerSign>,
@@ -244,13 +244,28 @@ pub fn place_marks<'m>(
     groups.collect()
 }
 
+/// Returns the areas of what a drawing has outside a node: one for all texts `beside` it,
+/// if it has any, and then the one of its sign. Wires keep clear of them where a way of
+/// similar cost exists, and do not pass between two lines.
+///
+/// The areas have the size of the export at every zoom and with every font, so that the
+/// routes depend on the graph only.
+pub fn text_areas(beside: &[Text], sign: Option<&DangerSign>) -> Vec<Rect> {
+    let texts = beside.iter().map(Text::inked);
+    let texts = texts.reduce(|all, text| all.union(&text));
+    texts
+        .into_iter()
+        .chain(sign.map(DangerSign::rect))
+        .collect()
+}
+
 impl<'a> GraphDiagram<'a> {
     /// Returns the bodies of the nodes, in the order of the blocks of the
     /// diagram.
     pub fn bodies(&self) -> Vec<Body<'a>> {
-        let blocks = self.blocks().zip(self.nodes());
-        blocks
-            .map(|(block, node)| self.body(node, &block))
+        let nodes = self.nodes().iter();
+        nodes
+            .map(|node| self.body(node, &node.outlined()))
             .collect()
     }
 
@@ -278,11 +293,11 @@ impl<'a> GraphDiagram<'a> {
         let sign = is_dangerous.then(|| DangerSign::place(block.rect, &beside));
         let schedules = match (&outline, styles(self.graph(), node).first()) {
             (Outline::Symbol(figure), Some((style, schedule))) if figure.has_dot() => {
-                let texts = beside.iter().map(Text::rect);
+                let others = text_areas(&beside, sign.as_ref());
                 ScheduleMark::Dot(ScheduleDot {
                     schedule,
                     style: *style,
-                    center: dot::place(figure, block, texts.chain(sign.map(|sign| sign.rect()))),
+                    center: dot::place(figure, block, others.into_iter()),
                 })
             }
             _ => ScheduleMark::Stripe(stripe),
@@ -298,15 +313,8 @@ impl<'a> GraphDiagram<'a> {
     }
 
     /// Lists the schedules of the blocks, then the marks of the wires and the blocks.
-    pub fn legend(&self, annotations: &Annotations) -> Vec<LegendEntry> {
-        self.legend_of(&Scene::new(self), annotations)
-    }
-
-    pub(crate) fn legend_of(
-        &self,
-        scene: &Scene<'_, Self>,
-        annotations: &Annotations,
-    ) -> Vec<LegendEntry> {
+    /// `scene` is one of the diagram.
+    pub fn legend(&self, scene: &Scene<'_, Self>, annotations: &Annotations) -> Vec<LegendEntry> {
         // Whether the blocks of a schedule have a stripe, and whether they have a dot.
         let mut used: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
         for (node, block) in self.nodes().iter().zip(scene.blocks()) {

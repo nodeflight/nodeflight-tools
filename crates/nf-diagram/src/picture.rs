@@ -30,7 +30,7 @@ use nf_core::compile::WireTarget;
 use nf_core::model::{self, Graph, Named, WireReference};
 use nf_layout::{
     Annotations, Body, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId,
-    Outline, PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks,
+    Outline, PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks, text_areas,
 };
 
 use crate::edit::reference;
@@ -254,10 +254,23 @@ impl Block {
         }
     }
 
+    /// Returns the areas outside the item that wires keep clear of. The name of the stage
+    /// and the mark of a fault are not among them: the export has neither, and its wires
+    /// take the same routes.
+    fn text_areas(&self) -> Vec<Rect> {
+        text_areas(&self.beside, self.sign.as_ref())
+    }
+
+    /// Returns how far the widget has moved the texts beside the item, if it has any, and
+    /// then its sign. `areas` are those of the item as the widget shows it.
+    pub(crate) fn offsets_beside(&self, areas: &[Rect]) -> impl Iterator<Item = Vec2> {
+        let own = self.text_areas().into_iter().zip(areas);
+        own.map(|(own, area)| area.min() - own.min())
+    }
+
     /// Returns the areas of the texts and signs beside the item.
     fn surroundings(&self) -> Vec<Rect> {
-        let mut areas: Vec<Rect> = self.beside.iter().map(Text::rect).collect();
-        areas.extend(self.sign.map(|sign| sign.rect()));
+        let mut areas = self.text_areas();
         areas.extend(
             self.stage
                 .as_deref()
@@ -280,6 +293,7 @@ impl Block {
         let (id, name) = (self.id.clone(), self.name.as_str());
         egui_flowgraph::geom::Block::new(id, name, self.rect, self.orientation, ports)
             .with_port_names(self.port_names)
+            .with_text_areas(self.text_areas())
     }
 
     /// Returns the shape of the symbol; `None` for an item without one.
@@ -346,7 +360,9 @@ impl Picture {
     ) -> Self {
         let positions = positions(diagram.graph());
         let stages = stages(project, path);
-        let items = diagram.blocks().zip(diagram.bodies()).zip(positions);
+        // A scene computes the areas of the texts, so all parts share one.
+        let scene = Scene::new(diagram);
+        let items = scene.blocks().iter().zip(diagram.bodies()).zip(positions);
         let blocks = items.map(|((block, body), position)| {
             let stage = match block.id {
                 NodeId::Block(name) => stages.get(name).map(|stage| (*stage).to_owned()),
@@ -354,11 +370,10 @@ impl Picture {
             };
             Block {
                 stage,
-                ..Block::new(block, body, position)
+                ..Block::new(block.clone(), body, position)
             }
         });
         let blocks: Vec<Block> = blocks.collect();
-        let scene = Scene::new(diagram);
         // An output has one quantity, also at an outport or a label, which has no input.
         let mut of_sources: HashMap<WireId, BTreeSet<String>> = HashMap::new();
         for wire in diagram.wires() {
@@ -407,7 +422,7 @@ impl Picture {
             wires_by_id: wires_by_id.map(|(i, w)| (w.id.clone(), i)).collect(),
             blocks,
             wires,
-            legend: diagram.legend(annotations),
+            legend: diagram.legend(&scene, annotations),
         }
     }
 

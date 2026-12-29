@@ -168,8 +168,14 @@ pub(crate) fn paint_body<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Bloc
             dot(canvas, transform, *style, *center + moved, background);
         }
     }
-    for text in block.inside.iter().chain(&block.beside) {
-        let position = text.position + moved;
+    // During a resize, the texts beside the block follow its edge, and not the corner.
+    let mut offsets = block.offsets_beside(&painter.block.text_areas);
+    let of_texts = block.beside.first().and_then(|_| offsets.next());
+    let of_texts = of_texts.unwrap_or(moved);
+    let inside = block.inside.iter().map(|text| (text, moved));
+    let beside = block.beside.iter().map(|text| (text, of_texts));
+    for (text, offset) in inside.chain(beside) {
+        let position = text.position + offset;
         let color = match text.ink.colour(background) {
             Some([red, green, blue]) => Color32::from_rgb(red, green, blue),
             None => painter.text_color(),
@@ -182,7 +188,8 @@ pub(crate) fn paint_body<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Bloc
         }
     }
     if let Some(sign) = &block.sign {
-        let sign = shown_sign(sign, painter.transform.scale(), moved);
+        let offset = offsets.next().unwrap_or(moved);
+        let sign = shown_sign(sign, painter.transform.scale(), offset);
         cover(painter, sign.rect());
         danger(painter.painter, &painter.transform, &sign);
     }

@@ -165,6 +165,26 @@ fn the_parts_of_a_symbol_are_apart() {
     assert_eq!(dots, 4 * 7);
 }
 
+/// A wire between the name and the line below it would strike both.
+#[test]
+fn the_texts_beside_a_block_are_one_area() {
+    let world = World::with_symbols();
+    let nodes = HEAD.to_owned() + &block("b", "mul_f", "a=name_without_room b", "0 0", "");
+    let graph = graph(&nodes);
+    let diagram = diagram(&world, &graph);
+    let beside = body(&diagram).beside;
+    assert_eq!(texts(&beside), ["b", "a = name_without_room"]);
+    let mut blocks = diagram.blocks();
+    let own = blocks.find(|block| block.id == NodeId::Block("b"));
+    let [area] = own.expect("graph has the block").text_areas[..] else {
+        panic!("block has one area");
+    };
+    assert!(beside.iter().all(|text| area.contains_rect(&text.rect())));
+    // The baseline is 0.35 of the height below the middle, and a `p` reaches further.
+    let below = |text: &nf_layout::Text| text.position.y + text.size * (0.35 + 0.2);
+    assert!(beside.iter().all(|text| area.max().y > below(text)));
+}
+
 #[test]
 fn a_block_has_the_size_of_its_symbol() {
     let world = World::with_symbols();

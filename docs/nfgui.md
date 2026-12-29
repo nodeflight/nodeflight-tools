@@ -338,6 +338,11 @@ another port changes nothing. An input has one wire, and a new one replaces it.
 A wire of the type `arming`, a permit for motors, is magenta, wider than the others and
 dashed. A bool is no permit: the module `arming_gate` makes one from switches.
 
+An automatic wire goes around the blocks, and around the names and values beside them where
+a way of similar length and shape exists. It has the same route as in the drawing of
+`nfutil render`, unless the graph is shown as an instance with other values. Names of
+stages and marks of errors do not change a route.
+
 An outport always has a source, so its wire moves to another source and is not taken
 away. Its route is always automatic.
 

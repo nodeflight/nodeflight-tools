@@ -28,6 +28,7 @@ use nf_core::model::{
     Tag, WireReference,
 };
 
+use crate::body::text_areas;
 use crate::caution::Caution;
 use crate::figure::{self, Figure, Labels};
 use crate::flag::Flag;
@@ -313,6 +314,33 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Returns the block of the diagram without the areas of its texts, which its body
+    /// decides on.
+    pub(crate) fn outlined(&self) -> BlockOf<'_, GraphDiagram<'a>> {
+        let ports = self.ports.iter().map(|port| {
+            let offset = port.offset;
+            let port_of = match port.id {
+                PortId::Input(name) => geom::Port::input(port.id, name, offset, ()),
+                PortId::Output(name) => geom::Port::output(port.id, name, offset, ()),
+            };
+            let port_of = port_of.on_side(side(port.side));
+            // The sign is the only text of a port at a symbol.
+            match self.sign(port.id) {
+                Some(sign) => port_of.with_text(sign),
+                None => port_of,
+            }
+        });
+        let orientation = orientation(self.orientation);
+        let block = geom::Block::new(self.id, self.name(), self.rect, orientation, ports);
+        // The only port of the other nodes needs no name beside the one of the node.
+        block.with_port_names(match self.item {
+            Item::Block(..) => PortNames::All,
+            Item::Note(_) | Item::Inport | Item::Label(_) | Item::Tag(_) | Item::Outport => {
+                PortNames::Several
+            }
+        })
+    }
+
     /// Returns the shape of the symbol at the place of `block`, which shows the node.
     pub(crate) fn figure(&self, block: &BlockOf<'_, GraphDiagram<'_>>) -> Option<Figure> {
         self.figure_in(block.rect)
@@ -400,28 +428,9 @@ impl<'a> Diagram for GraphDiagram<'a> {
 
     fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
         self.nodes.iter().map(|node| {
-            let ports = node.ports.iter().map(|port| {
-                let offset = port.offset;
-                let port_of = match port.id {
-                    PortId::Input(name) => geom::Port::input(port.id, name, offset, ()),
-                    PortId::Output(name) => geom::Port::output(port.id, name, offset, ()),
-                };
-                let port_of = port_of.on_side(side(port.side));
-                // The sign is the only text of a port at a symbol.
-                match node.sign(port.id) {
-                    Some(sign) => port_of.with_text(sign),
-                    None => port_of,
-                }
-            });
-            let orientation = orientation(node.orientation);
-            let block = geom::Block::new(node.id, node.name(), node.rect, orientation, ports);
-            // The only port of the other nodes needs no name beside the one of the node.
-            block.with_port_names(match node.item {
-                Item::Block(..) => PortNames::All,
-                Item::Note(_) | Item::Inport | Item::Label(_) | Item::Tag(_) | Item::Outport => {
-                    PortNames::Several
-                }
-            })
+            let block = node.outlined();
+            let body = self.body(node, &block);
+            block.with_text_areas(text_areas(&body.beside, body.sign.as_ref()))
         })
     }
 
