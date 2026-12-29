@@ -758,7 +758,7 @@ fn problems_name_what_the_compiler_finds() {
     let place = Place::new();
     place.edit(TOP, "from=\"lp.out\"", "from=\"lp.none\"");
     let mut editor = place.open();
-    assert!(editor.has_part("1 error,"));
+    assert!(editor.has_part("Does not build: 1 error"));
     assert!(editor.has_part("none"));
     editor.close();
 }

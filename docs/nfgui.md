@@ -83,7 +83,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
 | Panel Log | [Lines](#log-of-the-device) that the connected device logs. The panel is a tab behind the panel Problems at first |
-| Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, the [device](#device), and the numbers of errors and warnings |
+| Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, the [device](#device), and the [state of the check](#problems). A narrow bar has icons without their texts, which are then under the pointer |
 
 A drag of its tab moves a panel. A drop as a tab of the graph area, or of a whole row or
 column of panels has no effect. An entry of the submenu `Panels` opens a panel, or closes an
@@ -681,6 +681,16 @@ the pointer, on the mark or the block, lists the problems, with the file for one
 info gives no mark, and neither does the [warning](#blocks-with-a-warning) of a module, which
 lasts as long as the block. A problem of a peripheral marks the blocks that use it, and one of a
 value the instance in the top graph.
+
+The status bar tells the state of the check at its right end. A click on it opens the panel
+Problems:
+
+| Text | State |
+| - | - |
+| `No problems` | The project builds |
+| `0 errors, 1 warning` | The project builds, with warnings |
+| `Does not build: 2 errors, 1 warning` | The project has errors, or its files do not load. The text is red, is never cut, and stays while the next check runs |
+| `Checking` | The first check runs, or the one after a state without an error |
 
 After an edit, the marks are those of the last check until the next one is done. While the
 files have errors, they are those of the last state that loaded. `nfutil render` draws no

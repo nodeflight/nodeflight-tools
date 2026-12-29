@@ -370,6 +370,55 @@ fn a_mark_tells_the_problems_of_its_block() {
     assert!(!has(&editor));
 }
 
+const ERROR: &str = "Does not build: 1 error";
+
+#[test]
+fn the_status_bar_has_the_errors_at_any_width() {
+    let place = Place::new();
+    place.edit(TOP, "from=\"lp.out\"", "from=\"lp.none\"");
+    let mut editor = place.open();
+    editor.apply(r#"[{"op":"add_note","in":"system.nfgraph","at":[0,900],"text":"Words"}]"#);
+    editor.settle();
+    let part = |editor: &Editor, name| editor.harness.get_by_label_contains(name).rect();
+    for width in [1600.0, 720.0, 420.0, 300.0] {
+        editor.harness.set_size(vec2(width, 440.0));
+        editor.steps(3);
+        let window = editor.harness.ctx.content_rect();
+        let errors = part(&editor, ERROR);
+        assert!(window.contains_rect(errors), "{width}: {errors:?}");
+        for other in ["Unsaved changes", "Not connected"] {
+            let other = part(&editor, other);
+            assert!(other.left() < errors.left(), "{width}: {other:?}");
+        }
+    }
+}
+
+/// The numbers stay while the compiler runs, and do not give way to another text.
+#[test]
+fn the_status_bar_keeps_the_errors_during_a_check() {
+    let place = Place::new();
+    place.edit(TOP, "from=\"lp.out\"", "from=\"lp.none\"");
+    let mut editor = place.open();
+    editor.apply(r#"[{"op":"add_note","in":"system.nfgraph","at":[0,900],"text":"Words"}]"#);
+    while editor.is_checking() {
+        assert!(editor.has_part(ERROR));
+        editor.steps(1);
+    }
+    assert!(editor.has_part(ERROR));
+}
+
+#[test]
+fn a_project_that_does_not_load_does_not_build() {
+    let place = Place::new();
+    let mut editor = place.open();
+    assert!(editor.has_part("No problems") && !editor.has_part("Does not build"));
+    place.edit(TOP, "nodeflight-graph", "nodeflight-nothing");
+    editor.signal();
+    editor.press("Reload");
+    editor.settle();
+    assert!(editor.has_part("Does not build"));
+}
+
 /// The warning of a module stays in the panel. The sign of the block tells it in the graph.
 #[test]
 fn a_dangerous_block_has_a_mark_for_other_problems_only() {

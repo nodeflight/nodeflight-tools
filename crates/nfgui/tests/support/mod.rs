@@ -36,7 +36,7 @@ use eframe::egui::{
     Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ThemePreference, Vec2, vec2,
 };
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use nf_device::connect::{ConnectError, PortInfo};
 use nf_watch::{Change, ManualWatcher, Watch};
 use nfgui::{App, DeviceAccess, DirectoryUse, FileChoice, Host, Line, Start, Wake};
@@ -271,12 +271,18 @@ impl Editor {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             self.steps(3);
-            if !self.has_part("Checking") {
+            if !self.has_part("Checking") && !self.is_checking() {
                 break;
             }
             assert!(Instant::now() < end, "the compiler has no result");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Returns whether the numbers of errors in the status bar are those of an earlier state.
+    pub fn is_checking(&self) -> bool {
+        let is_busy = By::new().predicate(|node| node.is_busy());
+        self.harness.query_all(is_busy).next().is_some()
     }
 
     pub fn steps(&mut self, count: usize) {
