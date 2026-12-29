@@ -54,6 +54,7 @@ use crate::kept::{Kept, LeftTexts, ProjectKey};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
+use crate::shortcuts::ShortcutWindow;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
 use crate::tabs::{TabId, Tabs};
@@ -96,6 +97,7 @@ pub struct App {
     /// The window has come up on request, and the user does not know why yet.
     has_arrived: bool,
     dialog: Option<Dialog>,
+    shortcuts: ShortcutWindow,
     had_focus: bool,
     /// The user has decided about unsaved changes, and the window closes.
     is_closing: bool,
@@ -304,6 +306,7 @@ impl App {
             raise: Raise::Rest,
             has_arrived: false,
             dialog: None,
+            shortcuts: ShortcutWindow::default(),
             had_focus: true,
             is_closing: false,
             title: String::new(),
@@ -375,6 +378,20 @@ impl App {
             }
             ViewCommand::ClosePanel(kind) => {
                 self.dock.close(kind);
+                true
+            }
+            ViewCommand::SelectAll { tab, graph } => {
+                let tab = self.tabs.showing(tab, &graph);
+                let shown = self.document.as_mut().and_then(|own| own.graph(&graph));
+                if let Some((tab, shown)) = tab.zip(shown) {
+                    tab.canvas().select_all(&shown.picture);
+                    true
+                } else {
+                    false
+                }
+            }
+            ViewCommand::ShowShortcuts => {
+                self.shortcuts.open();
                 true
             }
             ViewCommand::ShowCatalog(view) => {
@@ -1613,6 +1630,8 @@ impl eframe::App for App {
         CentralPanel::default()
             .frame(background)
             .show(ui, |ui| self.dock.show(ui, &mut panels));
+        let has_dialog = self.has_dialog();
+        self.shortcuts.show(&ctx, has_dialog);
         self.show_dialog(&ctx, now);
 
         for refusal in self.inspector.finish() {

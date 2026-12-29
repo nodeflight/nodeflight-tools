@@ -109,7 +109,11 @@ fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut V
     for action in Action::ALL.into_iter().filter(|a| !is_arrangement(a)) {
         if matches!(
             action,
-            Action::Undo | Action::Act(Act::Cut) | Action::Up | Action::Panel(PanelKind::Project)
+            Action::Undo
+                | Action::Act(Act::Cut)
+                | Action::Up
+                | Action::Panel(PanelKind::Project)
+                | Action::Shortcuts
         ) {
             ui.separator();
         }
@@ -129,7 +133,6 @@ fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut V
             });
         }
     }
-    ui.separator();
     ui.menu_button(format!("{}  Theme", icon::CIRCLE_HALF), theme);
 }
 
@@ -200,7 +203,7 @@ pub fn shortcuts(ctx: &Context, situation: &Situation, requests: &mut Vec<Reques
     };
     // The graph takes its own keys while the pointer is over it.
     let actions = Action::ALL.into_iter().rev();
-    let actions = actions.filter(|action| !matches!(action, Action::Act(_)));
+    let actions = actions.filter(|action| !action.is_of_graph());
     for action in actions.filter(|action| !is_typing || !is_of_text(action)) {
         for shortcut in action.shortcuts() {
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {

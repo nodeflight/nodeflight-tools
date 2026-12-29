@@ -71,6 +71,13 @@ pub enum ViewCommand {
     ClosePanel(PanelKind),
     /// Shows the catalog in this way, also in later runs.
     ShowCatalog(CatalogView),
+    /// Selects every item of the graph at a project path, in a tab that shows it.
+    SelectAll {
+        tab: TabId,
+        graph: String,
+    },
+    /// Opens the window with the keys and the gestures.
+    ShowShortcuts,
 }
 
 /// What a widget of the window asks for. The window carries it out after the frame
@@ -154,10 +161,13 @@ pub enum Action {
     /// The keys belong to the graph under the pointer, and to a text field with the
     /// focus.
     Act(Act),
+    /// The key belongs to the graph under the pointer.
+    SelectAll,
     NewGraph,
     Up,
     Fit,
     Panel(PanelKind),
+    Shortcuts,
 }
 
 /// What the user may do with the project.
@@ -200,7 +210,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Open,
         Self::Save,
         Self::Build,
@@ -211,6 +221,7 @@ impl Action {
         Self::Act(Act::Copy),
         Self::Act(Act::Paste),
         Self::Act(Act::Duplicate),
+        Self::SelectAll,
         Self::Act(Act::Align(Alignment::Left)),
         Self::Act(Act::Align(Alignment::CenterX)),
         Self::Act(Act::Align(Alignment::Right)),
@@ -231,7 +242,13 @@ impl Action {
         Self::Panel(PanelKind::Problems),
         Self::Panel(PanelKind::Variables),
         Self::Panel(PanelKind::Changes),
+        Self::Shortcuts,
     ];
+
+    /// Returns whether the graph under the pointer takes the keys of the action.
+    pub fn is_of_graph(self) -> bool {
+        matches!(self, Self::Act(_) | Self::SelectAll)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -242,6 +259,7 @@ impl Action {
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Act(act) => act.label(),
+            Self::SelectAll => "Select all",
             Self::NewGraph => "New graph",
             Self::Up => "Graph above",
             Self::Fit => "Fit graph",
@@ -253,6 +271,7 @@ impl Action {
             Self::Panel(PanelKind::Problems) => "Panel Problems",
             Self::Panel(PanelKind::Variables) => "Panel Variables",
             Self::Panel(PanelKind::Changes) => "Panel Changes",
+            Self::Shortcuts => "Keyboard shortcuts",
         }
     }
 
@@ -277,6 +296,7 @@ impl Action {
             Self::Act(Act::Distribute(Axis::X)) => icon::COLUMNS,
             Self::Act(Act::Distribute(Axis::Y)) => icon::ROWS,
             Self::Act(Act::Subsystem) => icon::GRAPH,
+            Self::SelectAll => icon::SELECTION_ALL,
             Self::NewGraph => icon::FILE_PLUS,
             Self::Up => icon::ARROW_UP,
             Self::Fit => icon::CORNERS_OUT,
@@ -287,6 +307,7 @@ impl Action {
             Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
             Self::Panel(PanelKind::Variables) => icon::TABLE,
+            Self::Shortcuts => icon::KEYBOARD,
         }
     }
 
@@ -309,6 +330,8 @@ impl Action {
                 };
                 vec![command(key)]
             }
+            Self::SelectAll => vec![command(Key::A)],
+            Self::Shortcuts => vec![KeyboardShortcut::new(Modifiers::NONE, Key::F1)],
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
@@ -325,7 +348,7 @@ impl Action {
     pub fn request(self, situation: &Situation) -> Result<Request, &'static str> {
         const NO_PROJECT: &str = "No open project";
         let is_closed = situation.project == ProjectState::Closed;
-        if is_closed && !matches!(self, Self::Open | Self::Panel(_)) {
+        if is_closed && !matches!(self, Self::Open | Self::Panel(_) | Self::Shortcuts) {
             return Err(NO_PROJECT);
         }
         Ok(match self {
@@ -368,6 +391,14 @@ impl Action {
                     act,
                 }
             }
+            Self::SelectAll => match situation.tab.zip(situation.graph.as_ref()) {
+                Some(((tab, _), graph)) => Request::View(ViewCommand::SelectAll {
+                    tab,
+                    graph: graph.path.clone(),
+                }),
+                None => return Err("No open graph"),
+            },
+            Self::Shortcuts => Request::View(ViewCommand::ShowShortcuts),
             Self::NewGraph if situation.project != ProjectState::Editable => {
                 return Err("Read-only project");
             }
@@ -425,6 +456,7 @@ mod tests {
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
         let expected = [Action::Open].into_iter().chain(panels);
+        let expected = expected.chain([Action::Shortcuts]);
         assert_eq!(possible, expected.collect::<Vec<_>>());
     }
 

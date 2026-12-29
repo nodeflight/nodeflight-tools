@@ -158,6 +158,7 @@ one, the panel shows the list.
 | Rename a block, a port or a label, edit a note | `F2`, or a double click on a port, a label or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
 | Resize a block | Drag of a corner of the selected block. Not for a block with a symbol |
 | Turn the selected blocks | `R` rotates, `F` flips |
+| Select all blocks, ports, notes, labels and tags of the graph | `Ctrl+A` |
 | Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` |
 | Duplicate the selection | `Ctrl+D` |
 | Create a subsystem | Context menu, or the menu of the window |
@@ -180,6 +181,10 @@ one, the panel shows the list.
 | Connect an input to a label | Context menu of the input, or drag from a tag of the label |
 | Add a note | Context menu of an empty place, or the panel Inspector |
 | Context menu | Right click on a block, a wire, a port or an empty place |
+| List the shortcuts | `F1`, or `Keyboard shortcuts` in the menu of the window |
+
+The window with the shortcuts can stay open during the work. `Escape` closes it, unless a
+text field has the focus.
 
 macOS has the command key in place of `Ctrl`. The keys for the graph work while the
 pointer is over it and no text field has the focus.

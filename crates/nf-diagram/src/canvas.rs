@@ -19,9 +19,9 @@
 use std::sync::Arc;
 
 use egui_flowgraph::egui::{
-    self, Align, Area, Button, Context, Id, Key, Label, LayerId, Layout, Order, Popup, PopupAnchor,
-    PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, ScrollArea, Stroke,
-    StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
+    self, Align, Area, Button, Context, Id, Key, Label, LayerId, Layout, Modifiers, Order, Popup,
+    PopupAnchor, PopupCloseBehavior, PopupKind, Pos2, Rect, Response, RichText, Role, ScrollArea,
+    Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use egui_flowgraph::geom::{self, Hit, Point, Scene, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
@@ -211,6 +211,11 @@ impl Canvas {
                 self.open_rename(picture, mode, item.clone(), at, &mut events);
             }
         }
+        if is_free && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
+            self.select_all(picture);
+            // The other parts of the window show the selection.
+            ui.ctx().request_repaint();
+        }
         if let Some(point) = pointer
             && !self.is_pressed
             && matches!(self.overlay, Overlay::None)
@@ -231,6 +236,13 @@ impl Canvas {
         self.awaited = Vec::new();
         self.state.selection = Selection::new([item.clone()], []);
         self.sought = Some(Sought::Item(item));
+    }
+
+    /// Selects every item of the graph. The wires follow their items.
+    pub fn select_all(&mut self, picture: &Picture) {
+        self.awaited = Vec::new();
+        let items = picture.blocks.iter().map(|item| item.id.clone());
+        self.state.selection = Selection::new(items, []);
     }
 
     /// Selects a wire, and brings it into view with the next frame.

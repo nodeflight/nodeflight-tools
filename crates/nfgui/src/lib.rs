@@ -45,6 +45,7 @@ mod pins;
 mod press;
 mod problems;
 mod raise;
+mod shortcuts;
 mod stages;
 mod start;
 mod tabs;
