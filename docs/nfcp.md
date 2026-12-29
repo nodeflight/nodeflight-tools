@@ -115,7 +115,7 @@ restarted all the same, and only the boot loader shows it. A refusal is
 `Transport` has three methods: `read` with a timeout, `write`, and `reopen`. A
 read returns the bytes that are available, or 0 at the timeout. Any I/O error
 means that the port is gone; the client returns `Error::Transport`. `reopen` makes
-one attempt; the client repeats it. [nfdevice](nfdevice.md) has the
+one attempt; the client repeats it. [nf-device](nf-device.md) has the
 implementation for serial ports.
 
 ## Simulator

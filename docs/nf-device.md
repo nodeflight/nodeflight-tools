@@ -1,0 +1,128 @@
+# nf-device
+
+Crate for the work with a device: read its state, deploy a build, and compare its
+values with a project. [`nfdevice`](nfdevice.md) prints what the crate returns. The
+crate is a library for programs with a window as well: it prints nothing, and its
+texts name no option of a command line. The client below it is [`nfcp`](nfcp.md).
+
+```rust
+use std::convert::Infallible;
+use std::path::Path;
+
+use nf_device::deploy::{Event, Options, deploy};
+use nf_device::observer::Reason;
+use nf_device::serial::SerialPorts;
+use nf_device::{Build, Port};
+
+fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut client = Port::new(port, &SerialPorts).client()?;
+    let Ok(build) = Build::read(build) else {
+        return Err("no build".into());
+    };
+    let mut observer = |event: Event| {
+        println!("{event:?}");
+        Ok::<(), Infallible>(())
+    };
+    match deploy(&mut client, &build, Options::default(), &mut observer) {
+        Ok(deployed) => println!("{deployed:?}"),
+        Err(failed) => {
+            if let Reason::Failed(failure) = &failed.reason {
+                println!("{}", failure.messages().join("\n"));
+            }
+            println!("{:?}", failed.left);
+        }
+    }
+    Ok(())
+}
+```
+
+## Modules
+
+| Module | Contents |
+| - | - |
+| `connect`, `serial` | `Connector`, the trait that opens ports, and `SerialPorts` for those of the host; `Port`; `close` for a session |
+| `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
+| `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
+| `deploy` | `deploy`, its events and its outcome |
+| `difference` | `compare`: the values of a device and of a project with the same configuration |
+| `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
+| `configuration` | Files of a device as the loader of `nf-core` reads them |
+| `restart` | Restart, and the wait for the end of a load |
+| `values`, `show` | Syntax, type and range of a value; texts of a load, a log line and a value |
+| `load` | `StoppedLoad`: place, reason, item of the project and log |
+| `observer` | `Observer` and `Reason`, for work that reports its progress |
+| `failure` | `Failure`, the reasons why work with a device ends early |
+
+`Failure::messages` returns the text of a failure, one line per item, in the format
+`[error code]: Headline`. A detail of the line before, such as `origin: `, has no
+code.
+
+## Deployment
+
+`deploy` takes an open client, a `Build`, `Options` and an observer. It opens a
+session, and does the steps of [`nfdevice deploy`](nfdevice.md#deploy).
+
+### Events
+
+| Event | Meaning |
+| - | - |
+| `DeviceLoad` | End of the load of the configuration that the device had |
+| `Firmware` | The build fits the firmware: the same one, or another one with compatible modules |
+| `Compared` | Number of files to write |
+| `UnusedFile`, `TemporaryRemoved` | Other file in the directory of the build; leftover of an earlier deployment |
+| `AlreadyRunning` | The device runs the build. The deployment ends here |
+| `Uploading` | A file goes to the device under its temporary name |
+| `Renaming` | Every upload is complete, and the files get their names |
+| `RenameUnconfirmed`, `RestartedMeanwhile` | The device did not confirm a rename; it restarted by itself |
+| `Stored` | Every file is on the device; which of them were written |
+| `WritesDropped` | Number of writes of parameters that the restart drops |
+| `Restarting` | The restart is requested next |
+| `Verified` | The device runs the build |
+
+An observer stops the deployment by an error. A stop within the renames takes effect
+after the last one: the device would load old and new files together. After
+`Renaming`, a stop leaves the new files on the device.
+
+### Outcome
+
+`Ok` is `AlreadyRunning` or `Restarted`. `Failed` has two parts:
+
+- `reason`: a `Failure`, or the error of the observer. `Failure::StoppedLoad` has
+  the line of the netlist and the item of the project that it comes from.
+  `Failure::OtherDigests` has the expected and the found digests.
+- `left`: what the device has now.
+
+| `left` | Meaning |
+| - | - |
+| `Unchanged` | No file written, no restart requested |
+| `Known` | Answers of the device: content of every file, temporary files, restart, configuration |
+| `Unreachable` | The device did not answer. The last known step of every file |
+
+## Values
+
+`difference::compare` needs a device that runs the configuration of the project,
+apart from the values of its parameters. For another one,
+`Failure::OtherConfiguration` has the first differing line of both sides.
+`Failure::UnknownConfiguration` means that the files at hand are not what the
+device runs; the deployed build helps.
+
+Each value that differs from the project has `SinceStart`: `Changed` was set on the
+running device, `Unchanged` is the value from its start, so the project moved on.
+`firmware` has the changed parameters that belong to the firmware. The crate writes
+no project file.
+
+## Rules for a caller
+
+- One thread owns the client. Every call blocks, and a deployment to a device that
+  is out of reach returns after some minutes. `Observer::failed` has the failure
+  before the questions for `left`.
+- `deploy` opens a session of its own and ends it. A session does not outlast
+  the call.
+- After `Unreachable`, or an `Error::Transport`, the port can be closed.
+  `Client::reconnect` opens it again; `deploy` does not.
+- A device ends a session without requests after 5 s. A caller that waits uses
+  `Session::wait_log`.
+- `deploy` drops the log lines from before the restart. A caller that shows them
+  takes them first, with `Client::take_logs`.
+- With a name in `Difference::missing`, the comparison is not complete: a caller takes
+  no value.
