@@ -22,18 +22,48 @@ use super::projects::{Files, project};
 
 /// Name of the project file.
 pub const NAME: &str = "bench-lib.nfproj";
-const ROWS: usize = 10;
-const COLUMNS: usize = 12;
 
-/// Returns a project whose top graph has 150 blocks and 258 wires, 60 of them
-/// with bends.
+/// Size of the top graph, which is a grid of sums between generators and filters.
+#[derive(Debug, Clone, Copy)]
+pub struct GridSize {
+    rows: usize,
+    columns: usize,
+    filters: usize,
+}
+
+impl GridSize {
+    /// 150 blocks and 258 wires, 60 of them with bends.
+    pub const BLOCKS_150: Self = Self {
+        rows: 10,
+        columns: 12,
+        filters: 18,
+    };
+    /// 1000 blocks and 1918 wires, 470 of them with bends.
+    pub const BLOCKS_1000: Self = Self {
+        rows: 20,
+        columns: 47,
+        filters: 38,
+    };
+}
+
+/// Returns a project whose top graph has 150 blocks.
 pub fn files() -> Files {
+    files_of(GridSize::BLOCKS_150)
+}
+
+/// Returns a project with a top graph of a size.
+pub fn files_of(size: GridSize) -> Files {
     let mut files = project("bench-lib");
-    files.insert("system.nfgraph".to_owned(), graph().into_bytes());
+    files.insert("system.nfgraph".to_owned(), graph(size).into_bytes());
     files
 }
 
-fn graph() -> String {
+fn graph(size: GridSize) -> String {
+    let GridSize {
+        rows,
+        columns,
+        filters,
+    } = size;
     let mut graph = "nodeflight-graph version=1\n\nschedule fast priority=4\n".to_owned();
     graph += "schedule slow priority=2\n\n";
     graph += "block fast_src module=sch_timer {\n    at 0 -100\n    \
@@ -54,17 +84,17 @@ fn graph() -> String {
         }
         graph += "}\n";
     };
-    for row in 0..ROWS {
+    for row in 0..rows {
         block(&format!("gen{row}"), "graph=\"wave/sine_gen\"", 0, row, &[]);
     }
     let output = |column: usize, row: usize| match column {
         0 => format!("gen{row}.out"),
         _ => format!("sum{column}_{row}.out"),
     };
-    for column in 1..=COLUMNS {
-        for row in 0..ROWS {
-            let from = output(column - 1, (row + 1) % ROWS);
-            let via = if row < ROWS / 2 {
+    for column in 1..=columns {
+        for row in 0..rows {
+            let from = output(column - 1, (row + 1) % rows);
+            let via = if row < rows / 2 {
                 let (x, y) = (column * 160 - 30, row * 100);
                 format!(
                     " {{\n        via {x} {}\n        via {x} {}\n    }}",
@@ -87,9 +117,9 @@ fn graph() -> String {
             );
         }
     }
-    for index in 0..18 {
-        let from = output(COLUMNS, index % ROWS);
-        let (column, row) = (COLUMNS + 1 + index / ROWS, index % ROWS);
+    for index in 0..filters {
+        let from = output(columns, index % rows);
+        let (column, row) = (columns + 1 + index / rows, index % rows);
         let input = format!("input in from=\"{from}\"");
         block(
             &format!("lp{index}"),

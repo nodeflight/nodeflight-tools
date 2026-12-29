@@ -24,12 +24,16 @@ mod support;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Key, Modifiers, vec2};
-use support::common::{large, projects::complete};
+use support::common::large::{self, GridSize};
+use support::common::projects::complete;
 use support::{Editor, Place, TOP};
 
 const FRAMES: usize = 300;
 /// Longest time of a frame without a change.
 const BUDGET: Duration = Duration::from_millis(4);
+/// Longest time of a frame without a change of a graph with 1000 blocks: a display with
+/// 60 Hz shows every one.
+const LARGE_BUDGET: Duration = Duration::from_millis(16);
 
 /// Draws a frame up to the triangles for the graphics card.
 fn frame(editor: &mut Editor) -> Duration {
@@ -43,6 +47,24 @@ fn frame(editor: &mut Editor) -> Duration {
         .tessellate(shapes, output.pixels_per_point);
     let time = start.elapsed();
     assert!(!triangles.is_empty());
+    time
+}
+
+/// Draws a frame as [`frame`] does, but without the tree for screen readers, which the
+/// program builds only while one is active. The harness has no frame of this kind.
+fn bare_frame(editor: &mut Editor, event: Option<eframe::egui::Event>) -> Duration {
+    let ctx = editor.harness.ctx.clone();
+    let mut input = editor.harness.input_mut().take();
+    input.events.extend(event);
+    let mut window = eframe::Frame::_new_kittest();
+    ctx.disable_accesskit();
+    let start = Instant::now();
+    let app = editor.harness.state_mut();
+    let output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut window));
+    let triangles = ctx.tessellate(output.shapes, output.pixels_per_point);
+    let time = start.elapsed();
+    assert!(!triangles.is_empty());
+    ctx.enable_accesskit();
     time
 }
 
@@ -131,6 +153,106 @@ fn frames_with_150_blocks() {
     }
     drag_of_a_wire(&mut editor);
     edits(&mut editor);
+}
+
+#[test]
+#[ignore = "measures time"]
+fn frames_with_1000_blocks() {
+    let place = Place::with(&large::files_of(GridSize::BLOCKS_1000));
+    let start = Instant::now();
+    let mut editor = place.open();
+    println!("open and first check: {:?}", start.elapsed());
+    let blocks = place.read(TOP).matches("\nblock ").count();
+    assert_eq!(blocks, 1000);
+    let measure = |name: &str, editor: &mut Editor| {
+        let times = (0..FRAMES).map(|_| frame(editor)).collect();
+        report(name, times)
+    };
+    let whole = measure("frame with the whole graph", &mut editor);
+
+    // The names appear at a larger zoom, and most blocks are outside of the window.
+    let center = editor.center("sum20_10");
+    editor.pointer(center);
+    for _ in 0..12 {
+        editor.harness.event(eframe::egui::Event::Zoom(1.2));
+        editor.steps(1);
+    }
+    let part = measure("frame with a part of the graph", &mut editor);
+
+    let mut panned = Vec::new();
+    for round in 0..200 {
+        let delta = if round % 100 < 50 { 6.0 } else { -6.0 };
+        editor.harness.event(eframe::egui::Event::MouseWheel {
+            unit: eframe::egui::MouseWheelUnit::Point,
+            source: eframe::egui::MouseWheelSource::Unknown,
+            delta: vec2(delta, delta),
+            phase: eframe::egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        panned.push(frame(&mut editor));
+    }
+    let panned = report("frame of a move of the view", panned);
+
+    let times = (0..FRAMES).map(|_| bare_frame(&mut editor, None)).collect();
+    let bare_part = report("bare frame with a part of the graph", times);
+    let mut panned_bare = Vec::new();
+    for round in 0..200 {
+        let delta = if round % 100 < 50 { 6.0 } else { -6.0 };
+        let event = eframe::egui::Event::MouseWheel {
+            unit: eframe::egui::MouseWheelUnit::Point,
+            source: eframe::egui::MouseWheelSource::Unknown,
+            delta: vec2(delta, delta),
+            phase: eframe::egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        panned_bare.push(bare_frame(&mut editor, Some(event)));
+    }
+    let bare_panned = report("bare frame of a move of the view", panned_bare);
+
+    // A block in the middle of the graph, with wires on both sides.
+    let block = "sum20_10";
+    editor.select(block);
+    let selected = measure("frame with a selected block", &mut editor);
+    let start = editor.grab(block, vec2(20.0, 0.0));
+    let mut dragged = Vec::new();
+    for round in 0..10 {
+        for step in 0..10 {
+            let offset = vec2(step as f32 * 3.0, round as f32 * 2.0);
+            let event = eframe::egui::Event::PointerMoved(start + offset);
+            editor.harness.event(event);
+            dragged.push(frame(&mut editor));
+        }
+    }
+    let dragged = report("frame of a drag", dragged);
+    editor.release(start + vec2(40.0, 20.0));
+    editor.settle();
+    assert!(editor.is_enabled("Undo"));
+    let mut undone = Vec::new();
+    for round in 0..10 {
+        editor.press_later(if round % 2 == 0 { "Undo" } else { "Redo" });
+        undone.push(frame(&mut editor) + frame(&mut editor));
+        editor.settle();
+    }
+    report("two frames of an undo of a move", undone);
+    let mut rotated = Vec::new();
+    for _ in 0..5 {
+        editor.click_at(editor.center(block));
+        editor.harness.key_press(Key::R);
+        rotated.push(frame(&mut editor) + frame(&mut editor));
+        editor.settle();
+    }
+    report("Rotate", rotated);
+    for time in [
+        whole,
+        part,
+        panned,
+        bare_part,
+        bare_panned,
+        selected,
+        dragged,
+    ] {
+        assert!(time < LARGE_BUDGET, "{time:?}");
+    }
 }
 
 #[test]
