@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use nf_device::connect::PortInfo;
+use nf_device::connect::{PortInfo, PortKind};
 use nf_dfu::simulator::{self as dfu, Command, Presence, SimulatedDevice};
 use nf_dfu::{Bus, Port as UsbPort, UsbError};
 use nf_sim::Image;
@@ -33,6 +33,7 @@ use nfcp::identity::BuildId;
 use nfcp::simulator::{Port, Setup, SimulatedClock, SimulatedTransport, Simulator, Volume};
 use nfdevice::{ConnectError, Connector};
 
+use super::host::usb;
 use super::{Output, bench, scratch};
 
 /// Sectors of the simulated chip. The disk `/int` is the last one.
@@ -263,6 +264,12 @@ pub struct Conditions {
     pub serial: RefCell<Option<String>>,
     /// Name of the port after the next start of the firmware.
     pub next_port: RefCell<Option<String>>,
+    /// Name of the port since the request for the boot loader.
+    pub port_at_request: RefCell<Option<String>>,
+    /// Link that leads to the port of the board, whatever its name is.
+    pub link: RefCell<Option<String>>,
+    /// Ports of other devices since the request for the boot loader.
+    pub strangers: RefCell<Vec<PortInfo>>,
     /// The firmware does not start after the boot loader.
     pub hangs: Cell<bool>,
 }
@@ -318,6 +325,9 @@ impl Board {
                 open_errors: RefCell::default(),
                 serial: RefCell::new(Some(SERIAL.to_owned())),
                 next_port: RefCell::default(),
+                port_at_request: RefCell::default(),
+                link: RefCell::default(),
+                strangers: RefCell::default(),
                 hangs: Cell::new(false),
             },
         }));
@@ -371,6 +381,19 @@ impl Board {
         self.run_whole(&[&program, arguments].concat())
     }
 
+    /// Runs the update with a link in place of the port.
+    pub fn run_at(&self, port: &str, arguments: &[&str]) -> Output {
+        self.run_whole(&[&["nfdevice", "--port", port, "update"], arguments].concat())
+    }
+
+    /// Returns the ports of other devices.
+    fn strangers(&self) -> Vec<PortInfo> {
+        match self.boot_loader_requests() {
+            0 => Vec::new(),
+            _ => self.0.conditions.strangers.borrow().clone(),
+        }
+    }
+
     pub fn deploy(&self, build: &str) -> Output {
         self.run_whole(&["nfdevice", "--port", "usb0", "deploy", build])
     }
@@ -412,6 +435,11 @@ impl Board {
     fn follow(&self) {
         let parts = &self.0;
         let now = parts.nfcp.clock().now();
+        if self.boot_loader_requests() > 0
+            && let Some(port) = parts.conditions.port_at_request.take()
+        {
+            parts.port.replace(port);
+        }
         if let Some(since) = parts.nfcp.boot_loader_since()
             && !parts.is_loader.get()
             && now >= since + START_TIME
@@ -469,6 +497,9 @@ impl Connector for Board {
 
     fn open(&self, port: &Path) -> Result<SimulatedTransport, ConnectError> {
         self.follow();
+        let port = self.resolve(port);
+        let is_other = self.strangers().iter().any(|other| other.path == port);
+        assert!(!is_other, "port of another device is never opened");
         if port != Path::new(self.0.port.borrow().as_str()) {
             return Err(ConnectError::new(format!(
                 "Missing port {}",
@@ -487,7 +518,28 @@ impl Connector for Board {
     }
 
     fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
-        Ok(Vec::new())
+        self.follow();
+        let mut ports = self.strangers();
+        // The boot loader has no port.
+        if !self.0.is_loader.get() {
+            let path = self.0.port.borrow().clone();
+            ports.push(match &*self.0.conditions.serial.borrow() {
+                Some(serial) => usb(&path, serial, None),
+                None => PortInfo {
+                    path: path.into(),
+                    kind: PortKind::Other,
+                },
+            });
+        }
+        Ok(ports)
+    }
+
+    fn resolve(&self, path: &Path) -> PathBuf {
+        let link = self.0.conditions.link.borrow();
+        if link.as_deref().is_some_and(|link| Path::new(link) == path) {
+            return self.0.port.borrow().as_str().into();
+        }
+        path.to_owned()
     }
 
     fn usb_serial(&self, _: &Path) -> Option<String> {

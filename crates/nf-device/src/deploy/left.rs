@@ -23,6 +23,7 @@ use nfcp::client::{Comparison, UptimeSample};
 use nfcp::error::Failure as Refusal;
 use nfcp::file::DevicePath;
 use nfcp::identity::{Configuration, Digest, Identity, LoadEnd};
+use nfcp::state::ChipId;
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use crate::build::{Build, BuildFile};
@@ -53,6 +54,8 @@ pub enum Step {
 /// Progress of a deployment that has compared every file.
 #[derive(Debug)]
 pub(super) struct Progress {
+    /// Chip that the files go to; `None` for a device without an ID.
+    pub chip: Option<ChipId>,
     /// Uptime before the first change.
     pub start: UptimeSample,
     /// In the order of [`Build::files`].
@@ -199,7 +202,7 @@ pub(super) fn examine<T: Transport, C: Clock>(
         answers = client
             .reconnect(TIMEOUT)
             .and_then(|mut session| ask(&mut session, build, &progress));
-        if answers.is_ok() {
+        if matches!(answers, Ok(_) | Err(Error::OtherChip { .. })) {
             break;
         }
     }
@@ -226,6 +229,7 @@ fn ask<T: Transport, C: Clock>(
     build: &Build,
     progress: &Progress,
 ) -> Result<Known, Error> {
+    session.check_chip(progress.chip.as_ref())?;
     match session.wait_loaded(TIMEOUT) {
         // The files can be read while the configuration loads.
         Ok(_) | Err(Error::LoadTimeout) => {}

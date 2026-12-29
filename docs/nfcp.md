@@ -98,6 +98,10 @@ session, and waits for the end of the load. It compares the uptime of the device
 before and after, so a lost reply neither hides a restart nor claims one.
 `Client::reconnect` opens transport and session again after a removed port.
 
+The transport can lead to another device afterwards. `restart` compares the chip ID
+and returns `Error::OtherChip` for another one. After `reconnect`, the caller compares
+with `Session::check_chip`. A device without a chip ID is not compared.
+
 `FILE RENAME`, `STAT` and `CHECKSUM` need no session, so a restart can pass
 unnoticed between them. Two samples of `Session::sample_uptime` show it, also
 across the sessions of a client: `first.is_before_restart(&second)`.
@@ -115,7 +119,8 @@ restarted all the same, and only the boot loader shows it. A refusal is
 `Transport` has three methods: `read` with a timeout, `write`, and `reopen`. A
 read returns the bytes that are available, or 0 at the timeout. Any I/O error
 means that the port is gone; the client returns `Error::Transport`. `reopen` makes
-one attempt; the client repeats it. [nf-device](nf-device.md) has the
+one attempt; the client repeats it. A transport can look for a device that has moved
+to another port. [nf-device](nf-device.md) has the
 implementation for serial ports.
 
 ## Simulator

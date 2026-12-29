@@ -23,7 +23,7 @@ use std::convert::Infallible;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{Device, FINAL, Project, Wire};
+use common::{Device, FINAL, Project};
 use nf_device::build::OriginItem;
 use nf_device::compatibility::Firmware;
 use nf_device::deploy::{
@@ -32,6 +32,7 @@ use nf_device::deploy::{
 };
 use nf_device::load::Stop;
 use nf_device::observer::{Observer, Reason};
+use nf_device::port::Tracked;
 use nf_device::serial::Serial;
 use nf_device::{Build, Failure, Port};
 use nfcp::identity::LoadEnd;
@@ -40,9 +41,9 @@ use nfcp::simulator::{Fault, SimulatedClock, Trigger};
 use nfcp::state::LoadStatus;
 use nfcp::{Client, Error, SystemClock};
 
-type Simulated = Client<Wire, SimulatedClock>;
+type Simulated<'a> = Client<Tracked<'a, Device>, SimulatedClock>;
 
-fn client(device: &Device) -> Simulated {
+fn client(device: &Device) -> Simulated<'_> {
     let port = Port::new(Path::new("sim"), device);
     port.client().expect("port opens")
 }
@@ -53,7 +54,7 @@ fn build(project: &Project) -> Build {
 
 /// Deploys and returns the events with the outcome.
 fn events(
-    client: &mut Simulated,
+    client: &mut Simulated<'_>,
     build: &Build,
 ) -> (Vec<Event>, Result<Deployed, Box<Failed<Infallible>>>) {
     let mut events = Vec::new();
@@ -68,7 +69,7 @@ fn events(
 /// Deploys with an observer that stops at the first event that `is_last`
 /// accepts.
 fn stop_at(
-    client: &mut Simulated,
+    client: &mut Simulated<'_>,
     build: &Build,
     is_last: impl Fn(&Event) -> bool,
 ) -> Box<Failed<Event>> {

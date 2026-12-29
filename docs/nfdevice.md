@@ -11,6 +11,12 @@ the same after a restart of the device, while the number of `/dev/ttyACM0` can
 change. The program uses the port alone: a second program cannot open it
 meanwhile.
 
+`reset`, `deploy`, `log` and `update` find a USB device that restarts and comes back at
+another path, by its USB serial number and the number of its interface. They open no
+port of another USB device. A port without a serial number is expected at the same path.
+Another chip in place of the device is an error, `[device error]: Expected chip ID ...`,
+and gets no file.
+
 ```sh
 nfdevice --port <port> info [<build>]
 nfdevice --port <port> deploy <build directory> [--catalog <catalog directory>]
@@ -195,8 +201,8 @@ device: deploy can be repeated
 | `unknown` | The device did not answer after the rename was sent |
 
 `device: out of reach` heads the last known state of a device that does not come
-back within 30 s, three times. `device: no file written` replaces the list when
-the failure came before the first upload.
+back within 30 s, three times, or whose place another chip has. `device: no file
+written` replaces the list when the failure came before the first upload.
 
 Repeating the command completes the deployment from every one of these states.
 
@@ -356,7 +362,7 @@ value.
 ## log
 
 Prints the log until it is interrupted, or for the seconds of `--for`. The command
-sends nothing but the refresh of the session.
+sends the request for the chip ID, and then nothing but the refresh of the session.
 
 A device sends its log within a session only. These lines are missing:
 

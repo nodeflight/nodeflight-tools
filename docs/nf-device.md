@@ -42,6 +42,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | Module | Contents |
 | - | - |
 | `connect`, `serial` | `Connector`, the trait that lists and opens ports, and `SerialPorts` for those of the host; `PortInfo` with the names of a USB device; `Port`; `close` for a session |
+| `port` | `PortIdentity`: what a port is known by over restarts, and the paths that lead to its device; `Tracked`: the transport of `Port::client`, which looks for the device when it opens again |
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
 | `deploy` | `deploy`, its events and its outcome |
@@ -59,6 +60,24 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 `Failure::messages` returns the text of a failure, one line per item, in the format
 `[error code]: Headline`. A detail of the line before, such as `origin: `, has no
 code.
+
+## Ports of a restarted device
+
+A USB device can get another path when it restarts, and another device its old one.
+The client of `Port::client` finds the device again in `Session::restart` and
+`Client::reconnect`:
+
+- A USB port with a serial number is known by this number and the number of its
+  interface. The last path goes first while it leads to the device, also when it is a
+  link. No port of another USB device is opened.
+- Without the number of the interface, the ports of the device are tried in turn. A port
+  without a packet of NFCP gives way to the next one.
+- A port without a serial number stays at its path. The path is not opened while a USB
+  device with a serial number has it.
+
+`Session::restart` compares the chip ID before and after the restart, and fails with
+`Error::OtherChip` for another one. After `Client::reconnect`, the caller compares
+with `Session::check_chip` before it writes.
 
 ## Deployment
 
@@ -99,7 +118,7 @@ after the last one: the device would load old and new files together. After
 | - | - |
 | `Unchanged` | No file written, no restart requested |
 | `Known` | Answers of the device: content of every file, temporary files, restart, configuration |
-| `Unreachable` | The device did not answer. The last known step of every file |
+| `Unreachable` | The device did not answer, or another chip answers in its place. The last known step of every file |
 
 ## Update
 

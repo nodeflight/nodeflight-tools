@@ -20,6 +20,7 @@ use std::{fmt, io};
 
 use crate::file::{DevicePath, PathError};
 use crate::mgmt::{BootLoaderRefusal, RejectionKind, ResetRefusal};
+use crate::state::ChipId;
 
 /// Status code of a response other than `OK` (section 6 of the
 /// specification).
@@ -170,6 +171,11 @@ pub enum Error {
     BootLoader(BootLoaderRefusal),
     /// The device did not return from a restart in time.
     RestartTimeout,
+    /// Another chip answers after a reconnection.
+    OtherChip {
+        expected: ChipId,
+        found: Option<ChipId>,
+    },
     /// The configuration was still loading at the timeout.
     LoadTimeout,
     /// The response does not follow the specification.
@@ -234,6 +240,13 @@ impl fmt::Display for Error {
             Self::Reset(refusal) => write!(f, "[reset error]: {refusal}"),
             Self::BootLoader(refusal) => write!(f, "[boot loader error]: {refusal}"),
             Self::RestartTimeout => f.write_str("[timeout error]: Device not back after restart"),
+            Self::OtherChip { expected, found } => {
+                write!(f, "[device error]: Expected chip ID {expected}, found ")?;
+                match found {
+                    Some(found) => found.fmt(f),
+                    None => f.write_str("none"),
+                }
+            }
             Self::LoadTimeout => f.write_str("[timeout error]: Configuration still loading"),
             // The text of the source has the code.
             Self::Decode { error, .. } => error.fmt(f),

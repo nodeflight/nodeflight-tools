@@ -34,7 +34,8 @@ pub trait Transport {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
 
     /// Closes the stream and opens it again, in one attempt. A port that does
-    /// not exist yet is an error; the client tries again until its own timeout.
+    /// not exist yet is an error; the client tries again until its own timeout. An
+    /// implementation can look for a device that has moved to another port.
     fn reopen(&mut self) -> io::Result<()>;
 }
 

@@ -176,12 +176,14 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
         return Err(Error::LoadTimeout.into());
     }
     tell(observer, Event::DeviceLoad(load))?;
+    let chip = session.chip_id()?;
     let identity = session.identity()?;
     let firmware = compatibility::check(session, &identity, build, options.catalog)?;
     tell(observer, Event::Firmware(firmware))?;
 
     let (has_directory, steps) = compare(session, build)?;
     let progress = progress.insert(Progress {
+        chip,
         start,
         steps,
         restart_sent: false,

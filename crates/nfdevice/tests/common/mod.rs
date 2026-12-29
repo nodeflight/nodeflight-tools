@@ -22,6 +22,7 @@
 pub mod board;
 #[path = "../../../nf-core/tests/common/mod.rs"]
 pub mod core;
+pub mod host;
 
 use std::ffi::OsString;
 use std::fs;
@@ -358,10 +359,15 @@ impl Device {
     }
 
     pub fn run(&self, arguments: &[&str]) -> Output {
-        let program = ["nfdevice", "--port", "sim"];
+        Self::run_with(self, "sim", arguments)
+    }
+
+    /// Runs a command with the ports of another connector.
+    pub fn run_with<C: Connector>(connector: &C, port: &str, arguments: &[&str]) -> Output {
+        let program = ["nfdevice", "--port", port];
         let arguments = program.iter().chain(arguments).map(OsString::from);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = nfdevice::run(arguments, self, &mut out, &mut err);
+        let code = nfdevice::run(arguments, connector, &mut out, &mut err);
         Output {
             code,
             out: String::from_utf8(out).unwrap(),

@@ -23,7 +23,7 @@ use crate::clock::Clock;
 use crate::error::Error;
 use crate::frame::Decoder;
 use crate::mgmt::{BootLoader, Reset, ResetRefusal};
-use crate::state::LoadStatus;
+use crate::state::{ChipId, LoadStatus};
 use crate::transport::Transport;
 
 /// Time between two attempts to reach a restarting device.
@@ -136,11 +136,14 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
     /// Restarts the device, opens the transport and a new session, and waits
     /// until the configuration is loaded. Returns the end of the load.
     ///
+    /// Fails with [`Error::OtherChip`] when another chip answers in place of the device.
+    ///
     /// `timeout` covers all of it; the last attempt can exceed it by a few
     /// seconds. After an error other than [`Error::Reset`], the session may be
     /// gone; [`Client::reconnect`] opens a new one.
     pub fn restart(&mut self, timeout: Duration) -> Result<LoadStatus, Error> {
         let deadline = self.client.clock.now().saturating_add(timeout);
+        let chip = self.chip_id()?;
         let before = self.sample_uptime()?;
         self.keep_alive()?;
         match self.client.request(&Reset) {
@@ -165,7 +168,7 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
         }
         self.client.drain(deadline);
         loop {
-            match self.after_restart(&before, deadline) {
+            match self.after_restart(chip.as_ref(), &before, deadline) {
                 Ok(Some(status)) => return Ok(status),
                 Ok(None) => {}
                 Err(error) if is_transient(&error) => {}
@@ -182,16 +185,34 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
     /// device has not restarted yet.
     fn after_restart(
         &mut self,
+        chip: Option<&ChipId>,
         before: &UptimeSample,
         deadline: Duration,
     ) -> Result<Option<LoadStatus>, Error> {
         (self.id, self.information, self.refreshed) = self.client.try_reconnect()?;
+        self.check_chip(chip)?;
         let now = self.sample_uptime()?;
         if !before.is_before_restart(&now) {
             return Ok(None);
         }
         let rest = deadline.saturating_sub(self.client.clock.now());
         self.wait_loaded(rest).map(Some)
+    }
+
+    /// Checks that the device is the one with the chip ID `expected`. A transport can lead to
+    /// another device after [`Client::reconnect`]. A device without an ID, `None`, passes.
+    pub fn check_chip(&mut self, expected: Option<&ChipId>) -> Result<(), Error> {
+        let Some(expected) = expected else {
+            return Ok(());
+        };
+        let found = self.chip_id()?;
+        if found.as_ref() == Some(expected) {
+            return Ok(());
+        }
+        Err(Error::OtherChip {
+            expected: expected.clone(),
+            found,
+        })
     }
 
     /// Requests the uptime. Two samples show whether the device restarted

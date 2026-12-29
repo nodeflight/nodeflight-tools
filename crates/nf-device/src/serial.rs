@@ -70,8 +70,8 @@ impl Connector for SerialPorts {
     }
 
     fn usb_serial(&self, port: &Path) -> Option<String> {
-        // The path can be a link, such as those of /dev/serial/by-id.
-        let same = |path: &Path| path == port || is_same_file(path, port);
+        let target = self.resolve(port);
+        let same = |path: &Path| self.resolve(path) == target;
         let mut ports = usb_ports().into_iter();
         ports.find(|(path, _)| same(path)).map(|(_, serial)| serial)
     }
@@ -112,10 +112,6 @@ fn usb_ports() -> Vec<(PathBuf, String)> {
         Some((port.path, serial))
     });
     ports.collect()
-}
-
-fn is_same_file(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn open(path: &str) -> serialport::Result<Box<dyn SerialPort>> {

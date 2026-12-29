@@ -43,6 +43,8 @@ pub fn run<C: Connector>(
         .map_or(Duration::MAX, |d| start.saturating_add(d));
     let mut client = port.client()?;
     let mut session = client.open()?;
+    // An error here comes again in the loop, or leaves the chip unknown.
+    let chip = session.chip_id().ok().flatten();
     loop {
         match session.wait_log(end.saturating_sub(clock.now())) {
             Ok(Some(message)) => console.line(show::log(&message))?,
@@ -53,6 +55,7 @@ pub fn run<C: Connector>(
             Err(error @ (Error::Transport(_) | Error::LinkLost)) => {
                 console.message(&error);
                 session = client.reconnect(RECONNECT_TIMEOUT)?;
+                session.check_chip(chip.as_ref())?;
                 console.message("[session warning]: Session opened anew, log lines missed");
             }
             Err(error) => return Err(error.into()),

@@ -35,7 +35,7 @@ pub fn port<'a, C: Connector>(
 /// Opens the port and a session, runs `command`, and ends the session.
 pub fn session<C: Connector, R>(
     port: &Port<'_, C>,
-    command: impl FnOnce(&mut SessionOf<'_, C>) -> Result<R, Failure>,
+    command: impl FnOnce(&mut SessionOf<'_, '_, C>) -> Result<R, Failure>,
 ) -> Result<R, Failure> {
     let mut client = port.client()?;
     let mut session = client.open()?;

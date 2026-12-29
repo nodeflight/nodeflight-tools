@@ -31,6 +31,7 @@ pub mod failure;
 pub mod load;
 pub mod local;
 pub mod observer;
+pub mod port;
 pub mod restart;
 pub mod serial;
 pub mod show;

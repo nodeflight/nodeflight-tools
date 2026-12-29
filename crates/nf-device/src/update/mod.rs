@@ -45,6 +45,7 @@ pub use refused::{DeploymentError, Inconsistency, Part, Refused, Source};
 use crate::connect::{self, Connector, Port};
 use crate::failure::Failure;
 use crate::observer::{Observer, Reason};
+use crate::port::PortIdentity;
 use crate::{local, restart};
 use backup::Backup;
 use content::Kind;
@@ -155,6 +156,8 @@ impl Origin<'_> {
 
 /// What the firmware told about the device before the boot loader started.
 struct Firmware {
+    /// Port at which it answered.
+    port: PortIdentity,
     target: String,
     board: Option<String>,
     chip: Option<ChipId>,
@@ -210,7 +213,7 @@ impl<C: Connector> Job<'_, C> {
             Reach::Nfcp { port, any_port } => {
                 let port = Port::new(port, self.connector);
                 let origin = self.request(&port, any_port, left, observer)?;
-                let found = self.wait(&port, any_port, &origin, left)?;
+                let found = self.wait(any_port, &origin, left)?;
                 (found, Origin::Firmware(origin))
             }
             Reach::BootLoader { target, .. } => {
@@ -302,6 +305,7 @@ impl<C: Connector> Job<'_, C> {
         self.content.check_target(target)?;
         let internal = Internal::from_device(session)?;
         let firmware = Firmware {
+            port: port.identity(),
             target: target.to_owned(),
             board: internal.board().map(|board| board.name),
             chip: session.chip_id()?,
@@ -356,7 +360,6 @@ impl<C: Connector> Job<'_, C> {
     /// Waits for the boot loader after the request.
     fn wait(
         &self,
-        port: &Port<'_, C>,
         any_port: bool,
         firmware: &Firmware,
         left: &mut Left,
@@ -378,15 +381,27 @@ impl<C: Connector> Job<'_, C> {
         }
         // The request can have been lost. A UART is not asked: the boot loader
         // would take it for the port to use.
-        if !any_port
-            && let Ok(mut client) = port.client()
-            && let Ok(session) = client.open()
-        {
+        if !any_port && self.is_running(firmware) {
             *left = Left::Running;
-            let _ = session.close();
             return Err(Refused::RequestWithoutEffect.into());
         }
         Err(Refused::MissingBootLoader.into())
+    }
+
+    /// Reports whether the firmware answers at a port that its device can be at.
+    fn is_running(&self, firmware: &Firmware) -> bool {
+        let paths = firmware.port.paths(self.connector).unwrap_or_default();
+        paths.iter().any(|path| {
+            let Ok(mut client) = Port::new(path, self.connector).client() else {
+                return false;
+            };
+            let Ok(mut session) = client.open() else {
+                return false;
+            };
+            let is_own = session.check_chip(firmware.chip.as_ref()).is_ok();
+            let _ = session.close();
+            is_own
+        })
     }
 
     /// Opens the boot loader that was found and brings it into its idle state.
@@ -673,10 +688,17 @@ impl<C: Connector> Job<'_, C> {
         let clock = self.connector.clock();
         let deadline = clock.now() + RETURN_TIME;
         while clock.now() < deadline {
-            // Another firmware can give its port another name.
-            let mut paths = vec![port.to_owned()];
+            let mut paths = match firmware {
+                Some(firmware) => firmware.port.paths(self.connector).unwrap_or_default(),
+                // Nothing but the path is known of a device that was in the boot loader.
+                None => vec![port.to_owned()],
+            };
+            // Another firmware can use another interface.
             if let Some(serial) = chip.and_then(usb_serial) {
-                paths.extend(self.connector.ports_of(&serial));
+                let resolve = |path: &PathBuf| self.connector.resolve(path);
+                let known: Vec<PathBuf> = paths.iter().map(resolve).collect();
+                let ports = self.connector.ports_of(&serial).into_iter();
+                paths.extend(ports.filter(|port| !known.contains(&resolve(port))));
             }
             for port in paths {
                 if let Some(Returned { load, build_id }) = self.ask(&port, chip) {

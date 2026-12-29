@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use crate::failure::is_silent;
+use crate::port::{PortIdentity, Tracked};
 
 /// Opens the ports of devices.
 pub trait Connector {
@@ -47,6 +48,12 @@ pub trait Connector {
 
     /// Returns the ports of the USB devices with a serial number.
     fn ports_of(&self, serial: &str) -> Vec<PathBuf>;
+
+    /// Returns the path without links, such as those of `/dev/serial/by-id`; the path itself
+    /// when nothing is there.
+    fn resolve(&self, path: &Path) -> PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_owned())
+    }
 }
 
 /// Port of the host, as the operating system describes it.
@@ -122,6 +129,11 @@ impl ConnectError {
     pub fn new(headline: impl Into<String>) -> Self {
         Self(headline.into())
     }
+
+    /// Returns the text without the error code.
+    pub(crate) fn headline(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Display for ConnectError {
@@ -132,11 +144,11 @@ impl fmt::Display for ConnectError {
 
 impl std::error::Error for ConnectError {}
 
-/// Client of the transport and the clock of a connector.
-pub type ClientOf<C> = Client<<C as Connector>::Transport, <C as Connector>::Clock>;
+/// Client of a [`Port`].
+pub type ClientOf<'a, C> = Client<Tracked<'a, C>, <C as Connector>::Clock>;
 
-/// Session of the transport and the clock of a connector.
-pub type SessionOf<'a, C> = Session<'a, <C as Connector>::Transport, <C as Connector>::Clock>;
+/// Session of a [`ClientOf`].
+pub type SessionOf<'s, 'a, C> = Session<'s, Tracked<'a, C>, <C as Connector>::Clock>;
 
 /// Port of a device, not yet open. A caller checks its local files before it
 /// opens the port.
@@ -156,9 +168,15 @@ impl<'a, C: Connector> Port<'a, C> {
         self.path
     }
 
-    /// Opens the port. Sends nothing.
-    pub fn client(&self) -> Result<ClientOf<C>, ConnectError> {
-        let transport = self.connector.open(self.path)?;
+    /// Returns what the port is known by when its device comes back at another path.
+    pub fn identity(&self) -> PortIdentity {
+        PortIdentity::at(self.path, self.connector)
+    }
+
+    /// Opens the port. Sends nothing. The client finds the device again after a restart, see
+    /// [`Tracked`].
+    pub fn client(&self) -> Result<ClientOf<'a, C>, ConnectError> {
+        let transport = Tracked::open(self.path, self.connector)?;
         Ok(Client::new(transport, self.connector.clock()))
     }
 
