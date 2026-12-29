@@ -1627,11 +1627,13 @@ impl App {
     }
 
     /// Refuses the actions on the present state that the user chose for the state before an
-    /// edit of an AI client. An undo would take back the step of the client otherwise. The
-    /// other requests name the state that they are for.
+    /// edit of an AI client. An undo would take back the step of the client otherwise, and a
+    /// save would write it before the user has seen it. The other requests name the state that
+    /// they are for, or ask before they write.
     fn refuse_overtaken(&mut self, requests: &mut Vec<Request>) {
         requests.retain(|request| {
             let label = match request {
+                Request::Save => Action::Save.label(),
                 Request::Undo(_) => Action::Undo.label(),
                 Request::Redo(_) => Action::Redo.label(),
                 Request::Act { act, .. } => act.label(),

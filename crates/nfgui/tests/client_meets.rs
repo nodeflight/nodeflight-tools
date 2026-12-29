@@ -196,6 +196,29 @@ fn hold(editor: &mut Editor, name: &str) {
     editor.button(position, true, Modifiers::NONE);
 }
 
+/// Presses the button of the pointer on an entry of the menu of the window.
+fn hold_entry(editor: &mut Editor, name: &str) {
+    editor.click("Menu");
+    let entries = editor.harness.query_all_by_label(name);
+    let entry = entries.last().expect("menu has the entry");
+    let position = entry.rect().center();
+    editor.pointer(position);
+    editor.button(position, true, Modifiers::NONE);
+}
+
+/// Presses a key with Ctrl in a single frame.
+fn strike(editor: &mut Editor, key: Key) {
+    let key = Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    editor.harness.input_mut().events.push(key);
+    editor.steps(1);
+}
+
 /// Releases the button of the pointer where it is.
 fn let_go(editor: &mut Editor) {
     let position = editor.harness.ctx.input(|input| input.pointer.latest_pos());
@@ -594,26 +617,11 @@ fn an_undo_does_not_reach_the_step_of_the_client() {
                     &|editor| let_go(editor)
                 }
                 "menu" => {
-                    editor.click("Menu");
-                    let entries = editor.harness.query_all_by_label("Undo");
-                    let entry = entries.last().expect("menu has the entry");
-                    let position = entry.rect().center();
-                    editor.pointer(position);
-                    editor.button(position, true, Modifiers::NONE);
+                    hold_entry(&mut editor, "Undo");
                     &|editor| let_go(editor)
                 }
                 // A key takes the last step that the window has shown.
-                _ if is_late => &|editor| {
-                    let key = Event::Key {
-                        key: Key::Z,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: Modifiers::COMMAND,
-                    };
-                    editor.harness.input_mut().events.push(key);
-                    editor.steps(1);
-                },
+                _ if is_late => &|editor| strike(editor, Key::Z),
                 _ => continue,
             };
             if is_late {
@@ -631,6 +639,59 @@ fn an_undo_does_not_reach_the_step_of_the_client() {
             assert!(!last(&mut editor) && editor.is_enabled("Undo"));
         }
     }
+}
+
+/// The user has not seen the edit that the save would write.
+#[test]
+fn a_save_does_not_write_the_step_of_the_client() {
+    let place = place();
+    let texts = || FILES.map(|path| place.read(path));
+    let before = texts();
+    let mut editor = place.start(Some(&place.path(PROJECT)));
+    let client = ai::admit(&mut editor, "Edit");
+    editor.drag("servo_1", vec2(40.0, 40.0));
+    for is_late in [false, true] {
+        for way in ["bar", "menu", "key"] {
+            println!("{way}, late {is_late}");
+            let arguments = ai::during(&mut editor, || ai::batch(&client, &FILES, EDIT));
+            let end: &dyn Fn(&mut Editor) = match way {
+                "bar" => {
+                    hold(&mut editor, "Save");
+                    &|editor| let_go(editor)
+                }
+                "menu" => {
+                    hold_entry(&mut editor, "Save");
+                    &|editor| let_go(editor)
+                }
+                // A key is for the state that the window has shown.
+                _ if is_late => &|editor| strike(editor, Key::S),
+                _ => continue,
+            };
+            if is_late {
+                ai::edit_with(&mut editor, &client, &arguments, end);
+            } else {
+                ai::during(&mut editor, || client.json("apply_commands", &arguments));
+                editor.steps(2);
+                end(&mut editor);
+            }
+            editor.settle();
+            assert!(
+                editor.has("[conflict error]: Changed project, not applied: Save"),
+                "{way}, late {is_late}"
+            );
+            assert_eq!(texts(), before, "{way}, late {is_late}");
+            editor.key(Modifiers::NONE, Key::Escape);
+            assert!(ai::is_named(&mut editor, "Undo"));
+            editor.undo();
+            editor.settle();
+            click_last(&mut editor, "Dismiss");
+        }
+    }
+    // The next save is for the state that the user sees.
+    editor.save();
+    editor.settle();
+    assert!(!editor.has_part("Unsaved changes"));
+    assert_ne!(texts(), before);
 }
 
 /// The text of the clipboard arrives some frames after the choice in the menu.

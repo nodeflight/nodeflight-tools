@@ -834,6 +834,10 @@ The configuration stays valid for later runs of the editor and for other project
 - An action that the user has begun, such as a drag, an open dialog or a text in a field, belongs
   to the state in which it began. After an edit of the client in between, it changes nothing,
   and the reason is at the place of the action.
+- `Save`, `Undo` and `Redo` are refused when an edit of the client comes between the press of
+  the button and its release, or together with the key, with
+  `[conflict error]: Changed project, not applied: <action>`. The next press is for the state
+  with the edit.
 - A block with a [warning](#blocks-with-a-warning) is refused. Only the user can confirm it.
 
 An edit waits up to 5 s for the window. These errors of an edit are about the editor:
