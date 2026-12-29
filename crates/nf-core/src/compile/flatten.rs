@@ -262,6 +262,12 @@ impl<'a, 'p> Flat<'a, 'p> {
         }
     }
 
+    /// Returns the name of the instance whose graph has the node of a wire;
+    /// `None` for the top graph.
+    pub(super) fn holder(&self, wire: &Wire<'p>) -> Option<&HierarchicalName> {
+        self.tree.instances[wire.instance.0].name()
+    }
+
     /// Returns the input of the top graph through which a wire reaches an
     /// input of a block.
     pub(super) fn top_input<A>(

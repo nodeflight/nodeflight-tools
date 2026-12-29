@@ -205,7 +205,11 @@ fn each_input_is_checked_under_its_name() {
         ),
         (
             "input a from=\"time.t\"; input b param=level;",
-            "9:75: error: [quantity error]: Expected x for b, found 1 of level",
+            "9:75: error: [quantity error]: Expected time for b, given by x.a, found 1 of level",
+        ),
+        (
+            "input in_1 from=\"time.t\"; input in_2 param=level;",
+            "9:81: error: [quantity error]: Expected time for in_2, given by x.in_1, found 1 of level",
         ),
         (
             "input a from=\"time.t\"; show b;",

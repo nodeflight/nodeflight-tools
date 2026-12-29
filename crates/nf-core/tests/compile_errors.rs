@@ -760,7 +760,7 @@ fn quantities_agree() {
             (GRAPH, "quantity=\"1\"", "quantity=\"time\""),
         ],
         &[
-            "top.nfgraph:7:54: error: [quantity error]: Expected time for t, found x*y of scaled.out",
+            "top.nfgraph:7:54: error: [quantity error]: Expected time for t, found time*time of scaled.out",
         ],
     )]);
 }

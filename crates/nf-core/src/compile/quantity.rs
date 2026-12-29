@@ -471,19 +471,77 @@ fn free_headline<'p>(
         let own = solve(&without_output, wire.reader);
         own.variables().next().is_none()
     });
-    let giver = giver.and_then(|giver| {
-        let block = flat.reader(giver)?.to_string();
-        let holder = flat.reader(wire)?.to_string();
-        // The graph of an instance knows its blocks by their own names.
-        let holder = holder.rfind('/').map_or("", |end| &holder[..=end]);
-        let block = block.strip_prefix(holder).unwrap_or(&block);
-        Some(format!(", given by {block}.{}", giver.node.name()))
-    });
+    let giver = giver.and_then(|giver| giver_clause(flat, wire, giver));
     let expected = solve(&without_output, wire.reader).shown();
     let found = solve(&assign(flat, units, before.iter()), wire.source).shown();
     let (name, from) = (wire.node.name(), wire.node.source(wire.graph.content()));
     let giver = giver.unwrap_or_default();
     format!("Expected {expected} for {name}, found {found} of {from}{giver}")
+}
+
+/// Writes the clause of the error at `wire` that names the input of the wire
+/// `giver`; `None` when that wire does not enter a block.
+fn giver_clause<'p>(flat: &Flat<'_, 'p>, wire: &Wire<'p>, giver: &Wire<'p>) -> Option<String> {
+    let block = flat.reader(giver)?.to_string();
+    // The graph of an instance knows its blocks by their own names.
+    let own = flat.holder(wire).and_then(|holder| {
+        let rest = block.strip_prefix(holder.to_string().as_str())?;
+        rest.strip_prefix('/')
+    });
+    let block = own.unwrap_or(&block);
+    Some(format!(", given by {block}.{}", giver.node.name()))
+}
+
+/// Factors of a solved quantity that an error shows. Each square in a chain of
+/// blocks doubles the exponents, so the text has no other limit.
+const MAX_SHOWN_FACTORS: u32 = 64;
+
+/// Returns the first of the wires that completes a product, and the quantity
+/// that the product then has. `None` when a variable stays open or the quantity
+/// is too long for an error.
+fn completed<'w, 'p>(
+    flat: &Flat<'_, 'p>,
+    units: &Units,
+    before: &'w [Wire<'p>],
+    product: &Product,
+) -> Option<(&'w Wire<'p>, Quantity)> {
+    let mut assignment = Assignment::default();
+    let (wire, quantity) = before.iter().find_map(|wire| {
+        if let Some(Ok(equation)) = equation(flat, units, wire, Params::Declared) {
+            assignment.try_unify(equation);
+        }
+        let solved = assignment.solve(product.clone()).ok()?;
+        Some((wire, solved.quantity()?))
+    })?;
+    let factors = quantity.powers().map(|(_, power)| power.unsigned_abs());
+    let count = factors.fold(0, u32::saturating_add);
+    (count <= MAX_SHOWN_FACTORS).then_some((wire, quantity))
+}
+
+/// Writes the quantity of an end of `wire` for its error, and the clause about
+/// the input that gave it. A declaration with variables tells nothing about the
+/// quantity that the wires before gave them.
+fn shown_end<'p>(
+    flat: &Flat<'_, 'p>,
+    units: &Units,
+    before: &[Wire<'p>],
+    wire: &Wire<'p>,
+    end: End<'p>,
+) -> (String, String) {
+    let product = product(flat, units, end, Params::Declared).unwrap_or_default();
+    let Some(declared) = declared(flat, end) else {
+        // The wires before give the quantity of an inport that declares none.
+        let solved = assign(flat, units, before.iter()).solve(product);
+        return (solved.unwrap_or_default().shown(), String::new());
+    };
+    let variables = declared.variables().count();
+    let completed = (variables > 0).then(|| completed(flat, units, before, &product));
+    let Some((giver, quantity)) = completed.flatten() else {
+        return (declared.to_string(), String::new());
+    };
+    // Several wires together give a quantity with several variables.
+    let clause = (variables == 1).then(|| giver_clause(flat, wire, giver));
+    (quantity.to_string(), clause.flatten().unwrap_or_default())
 }
 
 /// Checks the quantities of all wires and bindings. Returns the error of the
@@ -497,24 +555,19 @@ pub(super) fn check(flat: &Flat<'_, '_>, units: &Units) -> Option<Diagnostic> {
     })?;
     let wire = &flat.wires[index];
 
-    // The failed wire may have left a part of its equation. The wires before
-    // it give the quantity of an inport that declares none.
     let before = &flat.wires[..index];
-    let assignment = assign(flat, units, before.iter());
-    let shown = |end| match declared(flat, end) {
-        Some(quantity) => quantity.to_string(),
-        None => {
-            let product = product(flat, units, end, Params::Declared);
-            let solved = product.and_then(|product| assignment.solve(product).ok());
-            solved.unwrap_or_default().shown()
-        }
-    };
     let headline = match free_output(flat, wire) {
         Some(output) => free_headline(flat, units, before, wire, output),
         None => {
             let (name, from) = (wire.node.name(), wire.node.source(wire.graph.content()));
-            let (expected, found) = (shown(wire.reader), shown(wire.source));
-            format!("Expected {expected} for {name}, found {found} of {from}")
+            // Without the assignment of the failed wire, which may have left a
+            // part of its equation.
+            let shown = |end| shown_end(flat, units, before, wire, end);
+            let (expected, expected_giver) = shown(wire.reader);
+            let (found, found_giver) = shown(wire.source);
+            format!(
+                "Expected {expected} for {name}{expected_giver}, found {found} of {from}{found_giver}"
+            )
         }
     };
     Some(

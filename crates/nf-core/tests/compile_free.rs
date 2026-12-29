@@ -233,7 +233,7 @@ fn outputs_of_one_block_share_the_variable() {
 }
 
 #[test]
-fn a_bound_variable_is_written_as_declared() {
+fn a_bound_variable_has_the_quantity_of_the_wires_before() {
     check(
         &[
             ("a", "sum", &[("a", "f.out")]),
@@ -241,7 +241,7 @@ fn a_bound_variable_is_written_as_declared() {
             ("c", "turn", &[("angle", "a.out")]),
             ("f", "feed", &[]),
         ],
-        &["Expected angle for angle, found x of a.out"],
+        &["Expected angle for angle, found time of a.out, given by b.time"],
     );
 }
 

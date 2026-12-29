@@ -93,7 +93,7 @@ fn variables_pass_through_chains() {
     let wrong = [chain, &[("e", "sum", &[("a", "c.out"), ("b", "amount")])]].concat();
     assert_eq!(
         errors(&wrong),
-        ["[quantity error]: Expected x for b, found 1 of amount"]
+        ["[quantity error]: Expected time for b, given by e.a, found 1 of amount"]
     );
 }
 
@@ -116,7 +116,7 @@ fn loops_agree_with_themselves() {
     assert_eq!(gain("amount"), [""; 0]);
     assert_eq!(
         gain("period"),
-        ["[quantity error]: Expected y for k, found time of period"]
+        ["[quantity error]: Expected 1 for k, given by b.in, found time of period"]
     );
 }
 
@@ -132,7 +132,7 @@ fn the_first_wire_without_an_assignment_is_the_error() {
                 &[("c", "amount"), ("b", "t.t"), ("a", "amount")]
             ),
         ]),
-        ["[quantity error]: Expected x for b, found time of t.t"]
+        ["[quantity error]: Expected 1 for b, given by a.a, found time of t.t"]
     );
 }
 
@@ -147,11 +147,90 @@ fn variables_of_params_are_shared() {
     assert_eq!(use_of("amount", "amount"), [""; 0]);
     assert_eq!(
         use_of("period", "amount"),
-        ["[quantity error]: Expected x for b, found 1 of amount"]
+        ["[quantity error]: Expected time*time for b, given by b.a, found 1 of amount"]
     );
     // No quantity has the square `time`.
     assert_eq!(
         use_of("any", "period"),
         ["[quantity error]: Expected x for b, found time of period"]
+    );
+}
+
+#[test]
+fn a_giver_can_be_in_another_block() {
+    assert_eq!(
+        errors(&[
+            ("a", "sum", &[("a", "c.out")]),
+            ("b", "sum", &[("a", "a.out"), ("b", "amount")]),
+            ("c", "sum", &[("a", "period")]),
+        ]),
+        ["[quantity error]: Expected 1 for a, given by b.b, found time of period"]
+    );
+}
+
+#[test]
+fn both_ends_have_a_giver() {
+    assert_eq!(
+        errors(&[
+            ("a", "sum", &[("a", "amount")]),
+            ("b", "sum", &[("a", "period")]),
+            ("c", "sum", &[("a", "a.out"), ("b", "b.out")]),
+        ]),
+        ["[quantity error]: Expected 1 for b, given by c.a, found time of b.out, given by b.a"]
+    );
+}
+
+#[test]
+fn two_variables_have_no_giver() {
+    let product: &[Block<'_>] = &[
+        ("a", "gain", &[("in", "period"), ("k", "period")]),
+        ("w", "wait", &[("t", "a.out")]),
+    ];
+    assert_eq!(
+        errors(product),
+        ["[quantity error]: Expected time for t, found time*time of a.out"]
+    );
+}
+
+/// The project has no quantity `x*x` that is a time, whatever `x` is.
+#[test]
+fn an_open_variable_is_written_as_declared() {
+    assert_eq!(
+        errors(&[
+            ("a", "sum", &[("a", "any")]),
+            ("b", "sum", &[("a", "square"), ("b", "period")]),
+        ]),
+        ["[quantity error]: Expected x for b, found time of period"]
+    );
+}
+
+/// Each block squares the quantity before it.
+#[test]
+fn a_long_quantity_is_written_as_declared() {
+    let error = |count: usize| {
+        let names: Vec<_> = (0..count).map(|n| format!("g{n:02}")).collect();
+        let outputs: Vec<_> = names.iter().map(|name| format!("{name}.out")).collect();
+        let sources = std::iter::once("period").chain(outputs.iter().map(String::as_str));
+        let inputs: Vec<_> = sources.map(|from| [("in", from), ("k", from)]).collect();
+        let blocks = names.iter().zip(&inputs);
+        let mut blocks: Vec<Block<'_>> = blocks
+            .map(|(name, inputs)| (name.as_str(), "gain", inputs.as_slice()))
+            .collect();
+        let wait = [("t", inputs[count][0].1)];
+        blocks.push(("w", "wait", &wait));
+        errors(&blocks)
+    };
+    assert_eq!(
+        error(2),
+        ["[quantity error]: Expected time for t, found time*time*time*time of g01.out"]
+    );
+    assert_eq!(
+        error(30),
+        ["[quantity error]: Expected time for t, found x*y of g29.out"]
+    );
+    // An exponent exceeds its type.
+    assert_eq!(
+        error(70),
+        ["[quantity error]: Expected x for in, found x*y of g62.out"]
     );
 }

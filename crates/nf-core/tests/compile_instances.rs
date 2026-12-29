@@ -820,15 +820,29 @@ block g module=gain { at 0 0; arg s=fast; input in from=\"t.t\"; input k param=s
     assert_eq!(report(&files), (true, Vec::new()));
     check(
         &format!("{two}block w module=wait {{ at 0 0; arg s=fast; input t from=\"a.o\"; }}\n"),
-        &["top.nfgraph:12:51: error: [quantity error]: Expected time for t, found x of a.o"],
+        &[
+            "top.nfgraph:12:51: error: [quantity error]: Expected time for t, found 1 of a.o, given by a.a",
+        ],
     );
     check(
         "block a graph=declared { at 0 0; arg s=fast; input a from=\"t.t\"; input b from=\"t.t\"; }\n",
-        &["top.nfgraph:9:74: error: [quantity error]: Expected x*time for b, found time of t.t"],
+        &[
+            "top.nfgraph:9:74: error: [quantity error]: Expected time*time for b, given by a.a, found time of t.t",
+        ],
     );
     check(
         "block a graph=bound { at 0 0; arg s=fast; param p from=one; param q from=sec; }\n",
-        &["top.nfgraph:9:69: error: [quantity error]: Expected y for q, found time of sec"],
+        &["top.nfgraph:9:69: error: [quantity error]: Expected 1 for q, found time of sec"],
+    );
+    // A binding has the giver too when that is an input.
+    check(
+        "param any type=float quantity=\"z\" default=1
+block a module=sum { at 0 0; arg s=fast; input a param=any; input b from=\"t.t\"; }
+block b graph=bound { at 0 0; arg s=fast; param p from=one; param q from=any; }
+",
+        &[
+            "top.nfgraph:11:69: error: [quantity error]: Expected 1 for q, found time of any, given by a.b",
+        ],
     );
     // The fault of the graph itself is found in its file, once, also when no
     // instance uses it.
@@ -838,6 +852,40 @@ block g module=gain { at 0 0; arg s=fast; input in from=\"t.t\"; input k param=s
     for top in [twice, ""] {
         assert_eq!(errors(&project(top, &[("faulty", faulty)])), expected);
     }
+}
+
+/// The graph of an instance names its own blocks, and the graph around it names
+/// them through the instance.
+#[test]
+fn a_quantity_names_its_giver_in_each_graph() {
+    let base = "param one type=float quantity=\"1\" default=1
+block t module=elapsed { at 0 0; arg s=fast; }
+";
+    let inner = "schedule s
+param p type=float quantity=\"1\" default=1
+outport o from=\"g.out\" { at 0 0; }
+block g module=sum { at 0 0; arg s=s; input a param=p; }
+";
+    let of = |inner: &str, top: &str| {
+        let top = format!("{base}block i graph=inner {{ at 0 0; arg s=fast; }}\n{top}");
+        errors(&project(&top, &[("inner", inner)]))
+    };
+    assert_eq!(
+        of(
+            inner,
+            "block w module=wait { at 0 0; arg s=fast; input t from=\"i.o\"; }\n"
+        ),
+        [
+            "top.nfgraph:9:51: error: [quantity error]: Expected time for t, found 1 of i.o, given by i/g.a"
+        ]
+    );
+    let wait = "block w module=wait { at 0 0; arg s=s; input t from=\"g.out\"; }\n";
+    assert_eq!(
+        of(&format!("{inner}{wait}"), ""),
+        [
+            "inner.nfgraph:6:48: error: [quantity error]: Expected time for t, found 1 of g.out, given by g.a"
+        ]
+    );
 }
 
 #[test]
@@ -920,7 +968,7 @@ inport t { at 0 0; }
 block w module=wait { at 0 0; arg s=s; input t from=\"t\"; }
 block v module=sum { at 0 0; arg s=s; input a from=\"t\"; }
 ";
-    // `x` of the sum is 1 by its first input, so the second one is wrong.
+    // `c` reads a time from `d`, so the input of `d` is wrong.
     let blocks = [
         "block a module=sum { at 0 0; arg s=fast; input a from=\"b.same\"; }\n",
         "block b graph=pass { at 0 0; input in param=one; }\n",
@@ -940,7 +988,7 @@ block v module=sum { at 0 0; arg s=s; input a from=\"t\"; }
     reversed.reverse();
     let expected = [
         "[graph error]: Recursive wire f.same",
-        "[quantity error]: Expected x for a, found 1 of one",
+        "[quantity error]: Expected time for a, given by c.t, found 1 of one",
     ];
     for blocks in [blocks, reversed] {
         let mut found = messages(&blocks);
