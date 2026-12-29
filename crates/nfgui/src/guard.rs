@@ -119,9 +119,9 @@ impl Guards {
     }
 
     /// Returns why a click on a panel can be meant for something else than what is there.
-    /// The panels show the selection as well.
+    /// The panels show the selection as well, and an edit moves their rows.
     pub fn against_click(&self) -> Option<Scope> {
-        let scopes = [Scope::Panels, Scope::Selection].into_iter();
+        let scopes = [Scope::Panels, Scope::Selection, Scope::Project].into_iter();
         { scopes }.find(|scope| self.is_on(*scope))
     }
 

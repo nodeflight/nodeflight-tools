@@ -22,6 +22,7 @@ mod support;
 mod ai;
 
 use eframe::egui::{Event, Key, Modifiers, ViewportId, vec2};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use support::{Editor, Place, TOP};
 
@@ -433,4 +434,44 @@ fn a_selection_while_the_wires_fade() {
     editor.key(Modifiers::NONE, Key::Delete);
     editor.settle();
     assert!(!editor.has("gen") && editor.has("servo_1") && editor.has("servo_2"));
+}
+
+/// A param before the others moves their buttons to other rows.
+#[test]
+fn a_click_on_a_row_that_an_edit_moves() {
+    let (_place, mut editor, client) = open();
+    editor.reveal(REMOVE);
+    let button = editor.center(REMOVE);
+    let add = |name: &str| {
+        format!(
+            r#"[{{"op": "add_param", "in": "{TOP}", "name": "{name}", "type": "float",
+                "quantity": "1", "default": 1.0, "index": 0}}]"#
+        )
+    };
+    let arguments = ai::batch(&client, &[TOP], &add("first"));
+    editor.pointer(button);
+    ai::edit_with(&mut editor, &client, &arguments, |editor| editor.steps(1));
+    assert_ne!(editor.center(REMOVE), button);
+    editor.wait(0.1);
+    let before = text(&client);
+    editor.click_at(button);
+    let error = format!("{PROJECT_CHANGED}Click");
+    assert!(is_refused(&editor, &error));
+    assert_eq!(text(&client), before);
+    dismiss(&mut editor);
+
+    // A button with the keyboard does not hand it to the one that takes its place.
+    let focus = editor.harness.get_by_label(REMOVE);
+    focus.focus();
+    editor.steps(2);
+    let focused = |editor: &Editor| editor.harness.ctx.memory(|memory| memory.focused());
+    assert!(focused(&editor).is_some());
+    let arguments = ai::batch(&client, &[TOP], &add("second"));
+    ai::edit_with(&mut editor, &client, &arguments, |editor| editor.steps(1));
+    assert!(focused(&editor).is_none());
+
+    ai::notice(&mut editor);
+    let button = editor.center(REMOVE);
+    editor.click_at(button);
+    assert!(!is_refused(&editor, &error) && !editor.has(REMOVE));
 }

@@ -962,6 +962,7 @@ depend on it:
 | Change by a client | Refused | Message |
 | - | - | - |
 | Edit, undo or redo | `Save`, `Undo`, `Redo` and the actions of the menu on the selection, such as `Duplicate` and `Align left` | `[conflict error]: Changed project, not applied: <action>` |
+| The same | Clicks and drags on the panels, whose rows can be at other places | `[conflict error]: Changed project, not applied: Click` |
 | Another selection or active graph, also when an edit removes a selected item | Every edit in the graph with a key, the menu or the pointer, `Rename`, `Create subsystem`, `Add label`, `Select all` and `Graph above`. Copies are possible | `[conflict error]: Changed selection, not applied: <action>` |
 | The same | Clicks and drags on the panels, which show the selection | `[conflict error]: Changed selection, not applied: Click` |
 | A panel that opens, closes or comes to the front, or a param that the inspector goes to | Clicks and drags on the panels, whose places are others | `[conflict error]: Changed panels, not applied: Click` |
@@ -970,8 +971,7 @@ depend on it:
 - A button of the pointer that is down and an open menu of the window extend the time until they
   end.
 - For a hidden window, the time begins when the user sees it again.
-- A button that has the keyboard after the key Tab loses it when the selection or the panels
-  change.
+- A button that has the keyboard after the key Tab loses it with each of these changes.
 
 ### Limits of the server
 

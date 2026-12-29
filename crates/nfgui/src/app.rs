@@ -1759,6 +1759,7 @@ impl App {
         if self.aim().as_ref() != before {
             self.guards.change(Scope::Selection);
         }
+        self.release_button(ctx);
         if is_hidden(ctx)
             && let Some(document) = &mut self.document
         {
@@ -1766,6 +1767,19 @@ impl App {
             if let Err(error) = document.write_backup(&self.kept, f64::INFINITY) {
                 self.toasts.error(error);
             }
+        }
+    }
+
+    /// Takes the focus from a button of the panels after a change that a click there would
+    /// miss. The key for the button would press the one that takes its place.
+    fn release_button(&self, ctx: &Context) {
+        if self.guards.against_click().is_some()
+            && !self.has_dialog()
+            && !ctx.text_edit_focused()
+            && !Popup::is_any_open(ctx)
+            && let Some(focus) = ctx.memory(|memory| memory.focused())
+        {
+            ctx.memory_mut(|memory| memory.surrender_focus(focus));
         }
     }
 
@@ -1793,12 +1807,7 @@ impl App {
         }
         // A hidden window has no frame that would do it.
         self.keep_panels();
-        if self.guards.against_click().is_some()
-            && let Some(focus) = ctx.memory(|memory| memory.focused())
-        {
-            // The key for a button with the focus would press the one that takes its place.
-            ctx.memory_mut(|memory| memory.surrender_focus(focus));
-        }
+        self.release_button(ctx);
         // The window can have a frame for the call only.
         ctx.request_repaint();
         match result {
