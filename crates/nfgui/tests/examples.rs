@@ -231,6 +231,7 @@ fn wires(editor: &mut Editor, place: &Place, path: &str, graph: &Graph) {
         for content in &block.inputs {
             let input: &str = &content.name.value;
             match &content.source {
+                Source::Open => panic!("input {input} of {name} has no source"),
                 Source::Param(param) => {
                     editor.select(name);
                     editor.pick(&format!("Input {input}"), &format!("param {}", param.value));
@@ -383,7 +384,8 @@ fn lowpass1_is_built() {
     editor.click_at(empty);
     for port in &graph.outports {
         let name: &str = &port.name.value;
-        editor.pick("Add outport", &port.from.value.to_string());
+        let from = port.from.as_ref().expect("outport has a source");
+        editor.pick("Add outport", &from.value.to_string());
         rename(&mut editor, "outport", "out", name);
         describe(&mut editor, "outport", name, port.doc.as_ref());
     }

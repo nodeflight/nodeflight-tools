@@ -137,6 +137,8 @@ enum DefaultValue {
 pub(crate) enum Constraint {
     /// The node has exactly one of the properties.
     OneOf(&'static [&'static str]),
+    /// The node has one of the properties or none.
+    AtMostOneOf(&'static [&'static str]),
     /// The node has one of the properties or several.
     AnyOf(&'static [&'static str]),
     /// The node has one of the properties, a child of the name, or several of

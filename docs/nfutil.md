@@ -260,11 +260,11 @@ documentation and layout.
 | Documentation | `doc: changed`, `block gen doc: added`, `label armed doc: changed` |
 | Schedule | `schedule fast priority: 4 -> 5` |
 | Param | `param gain default: 10.0 -> 12.5`; also `type`, `quantity`, `unit`, `range` |
-| Inport, outport | `inport in quantity: x -> length`, `outport out: int.out -> lim.out` |
+| Inport, outport | `inport in quantity: x -> length`, `outport out: int.out -> lim.out`, `outport out from: removed int.out` |
 | Block | `block gen module: add_f -> sub_f`, `block gen: add_f -> graph wave/sine_gen` |
 | Argument of a block | `block filt arg every: 10 -> 20` |
 | Param of an instance | `block lp param gain: added @lp_gain` |
-| Input of a block | `lp_err.pos: gen.out -> ref.out`, `lp_rate.b: @lp_gain -> lim.out` |
+| Input of a block | `lp_err.pos: gen.out -> ref.out`, `lp_rate.b: @lp_gain -> lim.out`, `lp_err.pos: gen.out -> no source` |
 | Variable | `value lp/gain: 10.0 -> 12.5` |
 | Peripheral | `peripheral uart instance: uart3 -> uart4`, `peripheral uart slot pin_tx: pin_d08 -> pin_c10` |
 | Library file | `version: 0.1.0 -> 0.2.0`, `library math version: 1.0 -> 1.1`, `graph pi path: pi.nfgraph -> sub/pi.nfgraph` |

@@ -121,26 +121,18 @@ impl Kind {
             Self::Index => json!({"type": "integer", "minimum": 0}),
             Self::Priority => json!({"type": "integer", "minimum": 0, "maximum": 255}),
             Self::Arguments => map(Self::Argument.schema()),
-            Self::Inputs => map(json!({"oneOf": [
-                {
-                    "type": "object",
-                    "properties": {
-                        "from": {"type": "string", "description": SOURCE},
-                        "side": Self::Side.schema(),
-                        "via": Self::Points.schema(),
-                    },
-                    "required": ["from"],
-                    "additionalProperties": false,
+            Self::Inputs => map(json!({
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string", "description": SOURCE},
+                    "param": {"type": "string", "description": "Param of the graph"},
+                    "side": Self::Side.schema(),
+                    "via": Self::Points.schema(),
                 },
-                {
-                    "type": "object",
-                    "properties": {
-                        "param": {"type": "string", "description": "Param of the graph"},
-                    },
-                    "required": ["param"],
-                    "additionalProperties": false,
-                },
-            ]})),
+                "not": {"required": ["from", "param"]},
+                "dependentRequired": {"side": ["from"], "via": ["from"]},
+                "additionalProperties": false,
+            })),
             Self::Outputs => map(object("side", Self::Side.schema())),
             Self::Tags => map(json!({
                 "type": "object",
@@ -315,11 +307,7 @@ const fn command(op: &'static str, about: &'static str, fields: &'static [Field]
     }
 }
 
-const GRAPH: Field = required(
-    "in",
-    Kind::Text,
-    "Graph: path of its file, or its name in the project",
-);
+const GRAPH: Field = required("in", Kind::Text, "Graph: path of its file, or its name");
 const VALUES: Field = optional(
     "in",
     Kind::Text,
@@ -418,8 +406,13 @@ const COMMANDS: &[Command] = &[
         &[GRAPH, BLOCK, INPUT, required("param", Kind::Name, "")],
     ),
     command(
+        "open_input",
+        "Leaves an input, or adds one, without a source: an error of the graph.",
+        &[GRAPH, BLOCK, INPUT],
+    ),
+    command(
         "disconnect",
-        "Removes the wire or the param of an input.",
+        "Removes an input with its wire or param.",
         &[GRAPH, BLOCK, INPUT],
     ),
     command(

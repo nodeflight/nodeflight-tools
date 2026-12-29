@@ -137,7 +137,7 @@ fn source(workspace: &Memory, path: &str, block: &str, input: &str) -> String {
     match block.inputs.get(input).map(|input| &input.source) {
         Some(Source::Wire { from, .. }) => from.value.to_string(),
         Some(Source::Param(param)) => format!("param {}", param.value),
-        None => "open".to_owned(),
+        Some(Source::Open) | None => "open".to_owned(),
     }
 }
 
@@ -604,6 +604,7 @@ fn every_item_with_labels_comes_back_in_place() {
                         let inputs = b.inputs.iter().map(|input| match &input.source {
                             Source::Wire { from, .. } => format!("{}={}", input.name(), from.value),
                             Source::Param(param) => format!("{}:{}", input.name(), param.value),
+                            Source::Open => input.name().to_owned(),
                         });
                         let mut inputs: Vec<String> = inputs.collect();
                         inputs.sort();

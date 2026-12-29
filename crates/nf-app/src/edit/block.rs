@@ -129,7 +129,20 @@ fn set_source(node: &mut Node, input: &NewInput) -> Outcome {
             tree::set_via(node, &[])?;
             tree::set_property(node, INPUT, "param", tree::bare(param))
         }
+        NewInput::Open => {
+            node.remove_prop("param");
+            open(node)
+        }
     }
+}
+
+/// Takes the wire from an `input` or `outport` node, with what belongs to it alone.
+pub fn open(reader: &mut Node) -> Outcome {
+    reader.remove_prop("from");
+    reader.remove_prop("side");
+    tree::set_via(reader, &[])?;
+    reader.remove_empty_block();
+    Ok(())
 }
 
 fn set_input(block: &mut Node, names: Option<&[&str]>, name: &Name, input: &NewInput) -> Outcome {
@@ -331,8 +344,8 @@ impl Draft<'_> {
         for binding in bindings.values() {
             self.expect(path.clone(), Pending::Param(binding.from.clone()));
         }
-        for input in new.inputs.values() {
-            self.expect(path.clone(), pending(input));
+        for reference in new.inputs.values().filter_map(pending) {
+            self.expect(path.clone(), reference);
         }
         self.edit(&path, |document| {
             tree::insert(document.nodes_mut(), tree::GRAPH, node, Slot::Sorted)
@@ -362,9 +375,10 @@ impl Draft<'_> {
             WireReference::Output { block, .. } => block == name,
             WireReference::Inport(_) => false,
         };
-        let mut outports = content.outports.iter();
-        if let Some(port) = outports.find(|port| is_read(content.direct(&port.from.value))) {
-            let label = content.label_of(&port.from.value);
+        let outports = content.outports.iter();
+        let mut wired = outports.filter_map(|port| Some((port, &port.from.as_ref()?.value)));
+        if let Some((port, from)) = wired.find(|(_, from)| is_read(content.direct(from))) {
+            let label = content.label_of(from);
             let label = label.map(|label| format!(" through label {}", label.name.value));
             let label = label.unwrap_or_default();
             let port = &port.name.value;
@@ -457,6 +471,11 @@ impl Draft<'_> {
         self.set_input(&path, block, input, &NewInput::Param(param.clone()))
     }
 
+    pub(super) fn open_input(&mut self, graph: &str, block: &Name, input: &Name) -> Outcome {
+        let path = self.graph_path(graph)?;
+        self.set_input(&path, block, input, &NewInput::Open)
+    }
+
     fn set_input(
         &mut self,
         path: &ProjectPath,
@@ -469,7 +488,9 @@ impl Draft<'_> {
             expect_input(name, interface)?;
         }
         let names = owned(interface.map(|interface| interface.inputs));
-        self.expect(path.clone(), pending(input));
+        if let Some(reference) = pending(input) {
+            self.expect(path.clone(), reference);
+        }
         self.edit_block_at(path, block, |node| {
             set_input(node, borrowed(&names).as_deref(), name, input)
         })
@@ -499,7 +520,7 @@ impl Draft<'_> {
         let path = self.graph_path(graph)?;
         let inputs = &self.block(self.graph(&path)?, block)?.inputs;
         match inputs.get(input).map(|input| &input.source) {
-            None => return Err(unconnected(block, input)),
+            None | Some(nf_core::model::Source::Open) => return Err(unconnected(block, input)),
             Some(nf_core::model::Source::Param(_)) => {
                 let headline = format!("Unexpected {what} on input {input}, reads param");
                 return Err(Error::edit(headline));
@@ -673,10 +694,11 @@ fn borrowed(names: &Option<Vec<String>>) -> Option<Vec<&str>> {
     Some(names.map(String::as_str).collect())
 }
 
-fn pending(input: &NewInput) -> Pending {
+fn pending(input: &NewInput) -> Option<Pending> {
     match input {
-        NewInput::Wire { from, .. } => Pending::Source(from.clone()),
-        NewInput::Param(param) => Pending::Param(param.clone()),
+        NewInput::Wire { from, .. } => Some(Pending::Source(from.clone())),
+        NewInput::Param(param) => Some(Pending::Param(param.clone())),
+        NewInput::Open => None,
     }
 }
 

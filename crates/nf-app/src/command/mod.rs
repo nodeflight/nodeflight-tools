@@ -145,7 +145,17 @@ pub enum Command {
         #[serde(with = "json::one")]
         param: Name,
     },
-    /// Removes the wire or the param of an input.
+    /// Leaves an input in its place without a source, which is an error of the graph. An
+    /// input that the block does not have yet is added.
+    OpenInput {
+        #[serde(rename = "in")]
+        graph: String,
+        #[serde(with = "json::one")]
+        block: Name,
+        #[serde(with = "json::one")]
+        input: Name,
+    },
+    /// Removes an input with its wire or param.
     Disconnect {
         #[serde(rename = "in")]
         graph: String,
@@ -1019,6 +1029,8 @@ pub enum NewInput {
         via: Vec<Point>,
     },
     Param(Name),
+    /// Leaves the input without a source, which is an error of the graph.
+    Open,
 }
 
 /// JSON form of [`NewInput`].
@@ -1048,7 +1060,10 @@ impl TryFrom<InputFields> for NewInput {
             (None, Some(_)) if fields.side.is_some() => Err("Unexpected side beside param"),
             (None, Some(_)) if !fields.via.is_empty() => Err("Unexpected via beside param"),
             (None, Some(param)) => Ok(Self::Param(param)),
-            _ => Err("Expected one of from, param"),
+            (None, None) if fields.side.is_some() => Err("Unexpected side without from"),
+            (None, None) if !fields.via.is_empty() => Err("Unexpected via without from"),
+            (None, None) => Ok(Self::Open),
+            (Some(_), Some(_)) => Err("Expected at most one of from, param"),
         }
     }
 }
@@ -1066,6 +1081,7 @@ impl From<NewInput> for InputFields {
                 param: Some(param),
                 ..Self::default()
             },
+            NewInput::Open => Self::default(),
         }
     }
 }
@@ -1088,6 +1104,11 @@ impl NewInput {
                 block,
                 input,
                 param,
+            },
+            Self::Open => Command::OpenInput {
+                graph,
+                block,
+                input,
             },
         }
     }

@@ -150,9 +150,9 @@ fn nodes<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -
     let blocks = graph.blocks.iter().map(|block| {
         let interface = interface(block);
         let inputs = block.inputs.iter();
-        let reads = inputs.filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => Some((graph.direct(&from.value), input.name())),
-            Source::Param(_) => None,
+        let reads = inputs.filter_map(|input| {
+            let from = input.source.wire()?;
+            Some((graph.direct(&from.value), input.name()))
         });
         Node {
             id: Id::Block(block.name()),
@@ -165,7 +165,11 @@ fn nodes<'a>(graph: &'a Graph, interface: impl Fn(&'a Block) -> Interface<'a>) -
     let outports = graph.outports.iter().map(|port| Node {
         id: Id::Outport(port.name()),
         shape: Shape::of_outport(port).at_origin(),
-        reads: vec![(graph.direct(&port.from.value), port.name())],
+        reads: port
+            .from
+            .iter()
+            .map(|from| (graph.direct(&from.value), port.name()))
+            .collect(),
         drives: Vec::new(),
         run_by: Vec::new(),
     });

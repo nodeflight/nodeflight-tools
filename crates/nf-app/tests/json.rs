@@ -57,7 +57,7 @@ fn documented_examples_cover_every_command() {
         assert_eq!(written, json);
     }
     assert_eq!(found, ops());
-    assert_eq!(found.len(), 60);
+    assert_eq!(found.len(), 61);
 }
 
 #[test]
@@ -118,8 +118,16 @@ fn errors_name_the_field() {
             "Duplicate key p",
         ),
         (
-            r#"[{"op": "add_block", "in": "a", "name": "b", "module": "m", "at": [0, 0], "input": {"p": {}}}]"#,
-            "Expected one of from, param",
+            r#"[{"op": "add_block", "in": "a", "name": "b", "module": "m", "at": [0, 0], "input": {"p": {"from": "a", "param": "b"}}}]"#,
+            "Expected at most one of from, param",
+        ),
+        (
+            r#"[{"op": "add_block", "in": "a", "name": "b", "module": "m", "at": [0, 0], "input": {"p": {"side": "top"}}}]"#,
+            "Unexpected side without from",
+        ),
+        (
+            r#"[{"op": "add_block", "in": "a", "name": "b", "module": "m", "at": [0, 0], "input": {"p": {"via": [[1, 2]]}}}]"#,
+            "Unexpected via without from",
         ),
         (
             r#"[{"op": "add_block", "in": "a", "name": "b", "module": "m", "at": [0, 0], "input": {"p": {"param": "a", "side": "top"}}}]"#,

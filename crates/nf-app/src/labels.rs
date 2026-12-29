@@ -19,26 +19,24 @@
 use std::collections::BTreeSet;
 
 use nf_core::compile::WireTarget;
-use nf_core::model::{Graph, Label, Name, Named, Source, WireReference};
+use nf_core::model::{Graph, Label, Name, Named, WireReference};
 
 /// Returns the inputs and the outports that a wire feeds, with the reference in the
 /// file: the inputs in the order of the blocks, then the outports.
 pub(crate) fn readers(graph: &Graph) -> impl Iterator<Item = (WireTarget, &WireReference)> {
     let inputs = graph.blocks.iter().flat_map(|block| {
-        block.inputs.iter().filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => {
-                let target = WireTarget::Input {
-                    block: block.name.value.clone(),
-                    input: input.name.value.clone(),
-                };
-                Some((target, &from.value))
-            }
-            Source::Param(_) => None,
+        block.inputs.iter().filter_map(|input| {
+            let from = &input.source.wire()?.value;
+            let target = WireTarget::Input {
+                block: block.name.value.clone(),
+                input: input.name.value.clone(),
+            };
+            Some((target, from))
         })
     });
-    let outports = graph.outports.iter().map(|port| {
+    let outports = graph.outports.iter().filter_map(|port| {
         let target = WireTarget::Outport(port.name.value.clone());
-        (target, &port.from.value)
+        Some((target, &port.from.as_ref()?.value))
     });
     inputs.chain(outports)
 }

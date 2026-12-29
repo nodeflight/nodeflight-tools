@@ -119,7 +119,7 @@ pub fn reads_param(graph: &Graph, name: &str) -> bool {
         is_bound
             || inputs.any(|input| match &input.source {
                 Feed::Param(param) => *param.value == *name,
-                Feed::Wire { .. } => false,
+                Feed::Wire { .. } | Feed::Open => false,
             })
     })
 }

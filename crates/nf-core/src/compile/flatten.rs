@@ -158,6 +158,11 @@ impl WireNode<'_> {
                 source: Source::Param(param),
                 ..
             }) => param.value.to_string(),
+            // No wire has such a node.
+            Self::Input(Input {
+                source: Source::Open,
+                ..
+            }) => String::new(),
             Self::Binding(binding) => binding.from.value.to_string(),
         }
     }
@@ -173,6 +178,7 @@ impl WireNode<'_> {
                 source: Source::Param(param),
                 ..
             }) => param.span,
+            Self::Input(input) => input.node.span,
             Self::Binding(binding) => binding.from.span,
         }
     }
@@ -313,7 +319,7 @@ impl<'a, 'p> Flat<'a, 'p> {
         });
         instances.flat_map(move |(id, name, content)| {
             content.outports.iter().filter_map(move |port| {
-                let end = self.source_end(id, &port.from.value, |_, _| {})?;
+                let end = self.source_end(id, &port.from.as_ref()?.value, |_, _| {})?;
                 Some((name, &port.name.value, end))
             })
         })
@@ -447,6 +453,7 @@ impl<'a, 'p> Tree<'a, 'p> {
                     break id.map(Link::Param);
                 }
                 Source::Wire { from, .. } => &from.value,
+                Source::Open => break None,
             };
             // Down through the outports of instances.
             let inport = loop {
@@ -508,7 +515,7 @@ impl<'a, 'p> Tree<'a, 'p> {
             }
             (Child::Instance(child), _) => {
                 let graph = self.unit(child).source.content();
-                let from = &graph.outports.get(output)?.from.value;
+                let from = &graph.outports.get(output)?.from.as_ref()?.value;
                 Some(Driver::Outport(child, graph.direct(from)))
             }
             _ => None,
@@ -541,6 +548,7 @@ impl<'a, 'p> Tree<'a, 'p> {
         match source {
             Source::Param(name) => self.param(instance, &name.value),
             Source::Wire { from, .. } => self.wire_end(instance, &from.value, |_, _| {}),
+            Source::Open => None,
         }
     }
 

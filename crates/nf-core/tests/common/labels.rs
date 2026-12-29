@@ -74,7 +74,7 @@ pub fn labelled(graph: &Graph, tags: Tags) -> Graph {
     }
     let mut outports = graph.outports.as_slice().to_vec();
     for port in &mut outports {
-        port.from = by_label(&port.from.value);
+        port.from = port.from.as_ref().map(|from| by_label(&from.value));
     }
     let labels = found.into_iter().enumerate();
     let labels = labels.map(|(index, (from, count))| Label {

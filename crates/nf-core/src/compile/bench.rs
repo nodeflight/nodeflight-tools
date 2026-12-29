@@ -980,7 +980,7 @@ impl<'a, 's> Builder<'a, 's> {
         match (output.origin, signal.parts()) {
             (OutputOrigin::Outport, _) => {
                 let port = graph.outports.get(signal)?;
-                let wire = match graph.direct(&port.from.value) {
+                let wire = match graph.direct(&port.from.as_ref()?.value) {
                     WireReference::Inport(inport) => of_inport(inport)?,
                     wire => wire.clone(),
                 };

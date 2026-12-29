@@ -46,10 +46,9 @@ impl From<Graph> for GraphVersion {
             }
         };
         for port in &graph.outports {
-            add(
-                &port.from.value,
-                WireTarget::Outport(port.name.value.clone()),
-            );
+            if let Some(from) = &port.from {
+                add(&from.value, WireTarget::Outport(port.name.value.clone()));
+            }
         }
         for block in &graph.blocks {
             for input in &block.inputs {
@@ -110,12 +109,14 @@ fn readers<'a>(
 ) -> Vec<Reader<'a>> {
     let mut readers = Vec::new();
     for (_, versions) in by_name(&old.direct.outports, &new.direct.outports) {
-        if let Edit::Changed { old: a, new: b } = versions {
+        if let Edit::Changed { old: a, new: b } = versions
+            && let (Some(first), Some(second)) = (&a.from, &b.from)
+        {
             // Both versions have the name.
             let target = WireTarget::Outport(b.name.value.clone());
             readers.push(Reader {
-                old: old.drawn(&target, &a.from.value),
-                new: new.drawn(&target, &b.from.value),
+                old: old.drawn(&target, &first.value),
+                new: new.drawn(&target, &second.value),
                 reads_label: old.reads_label(&target) || new.reads_label(&target),
                 target,
             });

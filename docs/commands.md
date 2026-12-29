@@ -136,8 +136,8 @@ next one.
   reports `[graph error]: Recursive graph <reference>`.
 - `add_block` has exactly one of `module` and `graph`. `param` is valid with
   `graph` only.
-- An `input` has exactly one of `from` and `param`. `side` and `via` are valid
-  with `from` only.
+- An `input` has at most one of `from` and `param`. `side` and `via` are valid
+  with `from` only. `{}` is an input [without a source](formats/nfgraph.md#wires).
 - `add_block` puts the inputs of a [list](formats/descriptions.md#lists-of-inputs) in the
   order of their names. `connect` and `bind_input` add an input after the present ones.
 - `show` lists names in any order, each once. The file has them in the order of the
@@ -152,7 +152,8 @@ next one.
 | - | - |
 | `connect` | Wires an input. A present wire or param is replaced. The side stays unless `side` is given, and is `left` for an input without a wire, whatever the symbol of the module says; the bends are those of `via` |
 | `bind_input` | Lets an input read a param of the graph, in place of a wire |
-| `disconnect` | Removes the wire or the param of an input |
+| `open_input` | Leaves an input in its place [without a source](formats/nfgraph.md#wires), which is an error of the graph. An input that the block does not have yet is added |
+| `disconnect` | Removes an input with its wire or param. A needed input is then missing, any other one is left out |
 | `set_via` | Sets the bends of a wire, from the source on; `[]` for an automatic route |
 | `set_input_side` | Sets the side of the port of a wired input: `left`, `right`, `top` or `bottom` |
 | `set_output_side` | Sets the side of the port of an output |
@@ -163,6 +164,10 @@ next one.
 
 ```json
 {"op": "bind_input", "in": "system.nfgraph", "block": "gen", "input": "b", "param": "gen_offset"}
+```
+
+```json
+{"op": "open_input", "in": "system.nfgraph", "block": "filt", "input": "in"}
 ```
 
 ```json

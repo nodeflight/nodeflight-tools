@@ -695,6 +695,7 @@ impl Pasting<'_> {
                     })
                 }
                 Source::Param(param) => self.param(&param.value).map(NewInput::Param),
+                Source::Open => Some(NewInput::Open),
             };
             match source {
                 Some(source) => {

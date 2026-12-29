@@ -220,7 +220,7 @@ impl Target {
             }
             Self::Outport(name) => {
                 edit(&mut graph.outports, name, |port| {
-                    port.from = WireReference::Inport(self::name("edited")).into();
+                    port.from = Some(WireReference::Inport(self::name("edited")).into());
                 });
                 format!("outport {name}: ")
             }
@@ -364,7 +364,8 @@ fn renames_of_any_blocks_are_found() {
             }
             edited.blocks = Items::new(blocks).expect("names are unique");
             let mut outports = edited.outports.as_slice().to_vec();
-            outports.iter_mut().for_each(|port| renamed(&mut port.from));
+            let wires = outports.iter_mut().filter_map(|port| port.from.as_mut());
+            wires.for_each(renamed);
             edited.outports = Items::new(outports).expect("names are unique");
             shuffle_all(&mut edited, &mut random);
 

@@ -356,7 +356,7 @@ fn outports_of<'a>(
         let input = graph.blocks.get(block)?.inputs.get(input)?;
         match &input.source {
             Source::Wire { from, .. } => Some((graph, &from.value)),
-            Source::Param(_) => None,
+            Source::Param(_) | Source::Open => None,
         }
     });
     let (mut path, mut next) = (path, source);
@@ -376,7 +376,8 @@ fn outports_of<'a>(
             break;
         }
         found.push((target, &outport.name.value));
-        (path, next) = (target, Some((graph, &outport.from.value)));
+        let from = outport.from.as_ref();
+        (path, next) = (target, from.map(|from| (graph, &from.value)));
     }
     found
 }
@@ -459,7 +460,7 @@ impl<'a> Index<'a> {
             let site = site(GraphItem::Outport(port.name.value.clone()));
             index.add(port.node.span, &site);
             index.add(port.name.span, &site);
-            index.add(port.from.span, &site);
+            index.add(port.from.as_ref().and_then(|from| from.span), &site);
         }
         for label in &graph.labels {
             let name = &label.name.value;
@@ -493,6 +494,7 @@ impl<'a> Index<'a> {
                 let source = match &input.source {
                     Source::Wire { from, .. } => from.span,
                     Source::Param(param) => param.span,
+                    Source::Open => None,
                 };
                 index.add(source, &site);
             }

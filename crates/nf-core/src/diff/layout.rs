@@ -180,11 +180,11 @@ fn block<'a>(name: &'a str, old: &'a Block, new: &'a Block, changes: &mut Vec<La
 }
 
 /// Returns side and bends of the wire to an input; `None` when a param feeds
-/// it.
+/// it, or nothing.
 fn wire(input: &Input) -> Option<(Side, &[Point])> {
     match &input.source {
         Source::Wire { side, via, .. } => Some((*side, via)),
-        Source::Param(_) => None,
+        Source::Param(_) | Source::Open => None,
     }
 }
 

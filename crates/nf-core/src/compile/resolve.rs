@@ -526,16 +526,22 @@ impl<'p> Resolver<'_, 'p> {
     /// Resolves the outports.
     fn outports(&self, diagnostics: &mut Vec<Diagnostic>) -> Vec<Outlet> {
         let ports = self.source.content().outports.iter();
-        let ports = ports.map(|port| match self.start(&port.from.value) {
-            Ok(Start {
-                inport: Some(inport),
-                ..
-            }) => Outlet::Inport(inport),
-            Ok(Start { link_type, .. }) => link_type.map_or(Outlet::Unknown, Outlet::Typed),
-            Err(UnknownOutput) => {
-                let headline = format!("Unknown source {}", port.from.value);
-                diagnostics.push(self.error(port.from.span, REFERENCE, headline));
-                Outlet::Unknown
+        let ports = ports.map(|port| {
+            // The rules of the graph file report an outport without a source.
+            let Some(from) = &port.from else {
+                return Outlet::Unknown;
+            };
+            match self.start(&from.value) {
+                Ok(Start {
+                    inport: Some(inport),
+                    ..
+                }) => Outlet::Inport(inport),
+                Ok(Start { link_type, .. }) => link_type.map_or(Outlet::Unknown, Outlet::Typed),
+                Err(UnknownOutput) => {
+                    let headline = format!("Unknown source {}", from.value);
+                    diagnostics.push(self.error(from.span, REFERENCE, headline));
+                    Outlet::Unknown
+                }
             }
         });
         ports.collect()
@@ -573,10 +579,7 @@ impl<'p> Resolver<'_, 'p> {
     /// Reports the wires that only pass through instances and lead back to
     /// themselves, one error per loop: no module drives them.
     fn loops(&self, diagnostics: &mut Vec<Diagnostic>) {
-        let next = |input| match &self.fed_by(input)?.source {
-            Source::Wire { from, .. } => self.passed(&from.value),
-            Source::Param(_) => None,
-        };
+        let next = |input| self.passed(&self.fed_by(input)?.source.wire()?.value);
         let mut done = BTreeSet::new();
         for (block, target) in self.targets.iter().enumerate() {
             let Target::Graph { content, .. } = target else {
@@ -715,6 +718,8 @@ impl<'p> Resolver<'_, 'p> {
                 (from.span, source)
             }
             Source::Param(param) => (param.span, &param.value),
+            // The rules of the graph file report it.
+            Source::Open => return Ok(()),
         };
         let found = match &input.source {
             Source::Wire { from, .. } => {
@@ -736,6 +741,7 @@ impl<'p> Resolver<'_, 'p> {
                 // The rules of the graph file report an unknown name.
                 Some(param.ok_or(None)?.kind.value_type().into())
             }
+            Source::Open => None,
         };
         match (expected, found) {
             (Some(expected), Some(found)) if expected != found => {

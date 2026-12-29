@@ -513,7 +513,7 @@ impl Draft<'_> {
                     Feed::Param(param) if is_inside => {
                         params.insert(&param.value);
                     }
-                    Feed::Param(_) => {}
+                    Feed::Param(_) | Feed::Open => {}
                 }
             }
             if !is_inside {
@@ -524,9 +524,9 @@ impl Draft<'_> {
             }
             schedules.extend(self.schedules_of(block));
         }
-        for port in &graph.outports {
-            if is_moved(&port.from.value) {
-                add(&mut outputs, &port.from.value);
+        for from in graph.outports.iter().filter_map(|port| port.from.as_ref()) {
+            if is_moved(&from.value) {
+                add(&mut outputs, &from.value);
             }
         }
         sources.retain(|from| !inports.iter().any(|e| e.source.as_ref() == Some(from)));

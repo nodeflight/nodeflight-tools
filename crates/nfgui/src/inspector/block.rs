@@ -350,14 +350,17 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
             format!("wire {}", from.unwrap_or_default())
         }
         Some(Source::Param(param)) => format!("param {}", param.value),
-        None => NONE.to_owned(),
+        Some(Source::Open) | None => NONE.to_owned(),
     };
     let hints = Hints {
         caption: port.name,
         unit: "",
         doc: port.doc,
         details: port.details.clone(),
-        is_missing: source.is_none() && port.is_required,
+        is_missing: match source {
+            Some(source) => *source == Source::Open,
+            None => port.is_required,
+        },
         mark: match port.can_show {
             true => Mark::of(form.picture, block, port.name),
             false => None,

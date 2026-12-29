@@ -459,13 +459,8 @@ fn graphs_have_structural_errors() {
             ),
             (
                 "b param=f",
-                "b",
-                &["13:5: [schema error]: Expected one of from, param"],
-            ),
-            (
-                "b param=f",
                 "b param=f from=i",
-                &["13:5: [schema error]: Expected one of from, param"],
+                &["13:5: [schema error]: Expected at most one of from, param"],
             ),
             (
                 "a from=\"i\"",
@@ -486,7 +481,12 @@ fn graphs_have_structural_errors() {
             (
                 "b param=f",
                 "b side=top",
-                &["13:5: [schema error]: Expected one of from, param"],
+                &["13:13: [schema error]: Unexpected side on input b"],
+            ),
+            (
+                "a from=\"i\"",
+                "a",
+                &["11:9: [schema error]: Unexpected via on input a"],
             ),
             (
                 "b param=f",

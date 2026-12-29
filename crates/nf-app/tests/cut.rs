@@ -103,7 +103,7 @@ fn source(workspace: &Memory, block: &str, input: &str) -> String {
     match block.inputs.get(input).map(|input| &input.source) {
         Some(Source::Wire { from, side, via }) => format!("{} {side} {}", from.value, via.len()),
         Some(Source::Param(param)) => format!("param {}", param.value),
-        None => "open".to_owned(),
+        Some(Source::Open) | None => "open".to_owned(),
     }
 }
 

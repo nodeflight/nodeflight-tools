@@ -103,7 +103,7 @@ impl<'a> Interface<'a> {
         let port = |name: &'a str| match block.inputs.get(name).map(|input| &input.source) {
             Some(Source::Wire { side, .. }) => Some((name, *side)),
             Some(Source::Param(_)) => None,
-            None => Some((name, self.open_side(name))),
+            Some(Source::Open) | None => Some((name, self.open_side(name))),
         };
         match self {
             Self::Module(module, _) => {

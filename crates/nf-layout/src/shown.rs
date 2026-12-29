@@ -138,7 +138,7 @@ pub(crate) fn lines<'a>(
     };
     let inputs = block.inputs.iter().filter_map(|input| match &input.source {
         Source::Param(param) => Some((input.name(), param.value.as_str())),
-        Source::Wire { .. } => None,
+        Source::Wire { .. } | Source::Open => None,
     });
     let bindings = match &block.kind {
         BlockKind::Module(_) => None,

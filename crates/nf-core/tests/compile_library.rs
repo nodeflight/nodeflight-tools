@@ -331,22 +331,11 @@ fn a_schedule_counts_its_blocks_over_all_stages() {
 /// sides.
 fn with_sides(graph: &Graph, random: &mut Random) -> Graph {
     let mut read = BTreeSet::new();
-    let mut wire = |from: &WireReference| {
-        if let WireReference::Output { block, output } = from {
+    for from in graph.read_references() {
+        if let WireReference::Output { block, output } = &from.value {
             read.insert((block.clone(), output.clone()));
         }
-    };
-    for block in &graph.blocks {
-        for input in &block.inputs {
-            if let Source::Wire { from, .. } = &input.source {
-                wire(&from.value);
-            }
-        }
     }
-    graph
-        .outports
-        .iter()
-        .for_each(|port| wire(&port.from.value));
 
     let mut blocks = graph.blocks.as_slice().to_vec();
     for block in &mut blocks {

@@ -148,10 +148,11 @@ fn samples(kind: Kind) -> (Vec<Value>, Vec<Value>) {
             vec![
                 json!({"a": {"from": "b.c", "side": "top", "via": [[1, 2]]}}),
                 json!({"a": {"param": "b"}}),
+                json!({"a": {}}),
             ],
             vec![
                 json!({"a": "b.c"}),
-                json!({"a": {}}),
+                json!({"a": {"side": "top"}}),
                 json!({"a": {"from": "b", "param": "b"}}),
                 json!({"a": {"param": "b", "side": "top"}}),
                 json!({"a": {"from": "b", "x": 1}}),

@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::graph::definition;
 use super::label::{self, GraphVersion};
 use super::{Edit, by_name};
-use crate::model::{Block, Graph, Label, Named, Source, WireReference};
+use crate::model::{Block, Graph, Label, Named, Outport, Source, WireReference};
 
 /// Blocks and labels of the old version with their new names.
 #[derive(Debug, Default)]
@@ -59,6 +59,7 @@ impl<'a> Renames<'a> {
                 self.is_same_wire(&old.value, &new.value)
             }
             (Source::Param(old), Source::Param(new)) => old == new,
+            (Source::Open, Source::Open) => true,
             _ => false,
         }
     }
@@ -179,7 +180,7 @@ fn has_same_input_names(a: &Block, b: &Block) -> bool {
 }
 
 /// Inputs and outports that both versions have, with the output that each
-/// version reads; `None` for a param or an inport.
+/// version reads; `None` for a param, an inport or no source.
 struct Readers<'a> {
     outputs: Vec<[Option<(&'a str, &'a str)>; 2]>,
 }
@@ -189,7 +190,8 @@ impl<'a> Readers<'a> {
         let mut outputs = Vec::new();
         for (_, versions) in by_name(&old.outports, &new.outports) {
             if let Edit::Changed { old, new } = versions {
-                outputs.push([output(&old.from.value), output(&new.from.value)]);
+                let read = |port: &'a Outport| output(&port.from.as_ref()?.value);
+                outputs.push([read(old), read(new)]);
             }
         }
         for (_, versions) in by_name(&old.blocks, &new.blocks) {
@@ -217,10 +219,7 @@ impl<'a> Readers<'a> {
 }
 
 fn read(source: &Source) -> Option<(&str, &str)> {
-    match source {
-        Source::Wire { from, .. } => output(&from.value),
-        Source::Param(_) => None,
-    }
+    output(&source.wire()?.value)
 }
 
 fn output(wire: &WireReference) -> Option<(&str, &str)> {

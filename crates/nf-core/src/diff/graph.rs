@@ -117,7 +117,8 @@ pub enum InportChange<'a> {
 pub enum OutportChange<'a> {
     Added(&'a Outport),
     Removed(&'a Outport),
-    Source(Pair<&'a WireReference>),
+    /// An outport without a source has no reference.
+    Source(Edit<&'a WireReference>),
     Doc(ContentEdit),
 }
 
@@ -381,10 +382,13 @@ fn outports<'a>(
             Edit::Removed(old) => add(OutportChange::Removed(old)),
             Edit::Changed { old, new } => {
                 let doc = ContentEdit::of(old.doc.as_ref(), new.doc.as_ref());
-                let (old, new) = (&old.from.value, &new.from.value);
-                if !renames.is_same_wire(old, new) {
-                    add(OutportChange::Source(Pair { old, new }));
-                }
+                let source = |port: &'a Outport| port.from.as_ref().map(|from| &from.value);
+                let is_same = |a: &&'a _, b: &&'a _| renames.is_same_wire(a, b);
+                let source = Edit::between(source(old), source(new), is_same);
+                source
+                    .map(OutportChange::Source)
+                    .into_iter()
+                    .for_each(&mut add);
                 doc.map(OutportChange::Doc).into_iter().for_each(add);
             }
         }

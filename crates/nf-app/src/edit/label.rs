@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use nf_core::compile::WireTarget;
 use nf_core::model::{
-    Block, Graph, Label, Name, Orientation, Point, ProjectPath, Side, WireReference,
+    At, Block, Graph, Label, Name, Orientation, Point, ProjectPath, Side, WireReference,
 };
 use nf_kdl::{Document, Node};
 use nf_layout::{Port, Shape};
@@ -129,7 +129,9 @@ fn expect_no_outport(
     is_read: impl Fn(&WireReference) -> bool,
     action: &str,
 ) -> Outcome {
-    match graph.outports.iter().find(|port| is_read(&port.from.value)) {
+    let is_reader = |from: &At<WireReference>| is_read(&from.value);
+    let mut outports = graph.outports.iter();
+    match outports.find(|port| port.from.as_ref().is_some_and(is_reader)) {
         Some(port) => {
             let port = &port.name.value;
             let headline = format!("Cannot {action}, read by outport {port}");

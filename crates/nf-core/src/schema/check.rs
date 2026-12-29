@@ -252,6 +252,14 @@ fn check_constraint(reader: &mut Reader<'_>, node: &Node, constraint: &Constrain
             }
             holds
         }
+        Constraint::AtMostOneOf(keys) => {
+            let holds = keys.iter().filter(|key| has(key)).count() <= 1;
+            if !holds {
+                let headline = format!("Expected at most one of {}", keys.join(", "));
+                reader.node_error(node, SCHEMA, headline);
+            }
+            holds
+        }
         Constraint::AnyOf(keys) => {
             let holds = keys.iter().any(|key| has(key));
             if !holds {

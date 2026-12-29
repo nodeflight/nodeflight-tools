@@ -488,6 +488,38 @@ fn another_source_of_a_label_changes_its_readers() {
 }
 
 #[test]
+fn a_reader_without_a_source_is_reported() {
+    let port = |from: &str| format!("outport o {from} {{ at 0 0; }}\n");
+    let block =
+        |c: &str| format!("block x module=all {{ at 0 0; input a from=i; input c {c}; }}\n");
+    let inport = "inport i { at 0 0; }\n";
+    let connected = format!("{inport}{}{}", port("from=i"), block("from=i side=top"));
+    let open = format!("{inport}{}{}", port(""), block(""));
+    assert_graph(
+        &connected,
+        &open,
+        &["outport o from: removed i", "x.c: i -> no source"],
+    );
+    assert_graph(
+        &open,
+        &connected,
+        &["outport o from: added i", "x.c: no source -> i"],
+    );
+    assert_graph(&open, &open, &[]);
+    assert_graph(
+        inport,
+        &open,
+        &[
+            "interface outport o: added",
+            "block x: added all(a=i, c=no source)",
+        ],
+    );
+    // A renamed block with an open input is the same block.
+    let other = open.replace("block x", "block y");
+    assert_graph(&open, &other, &["block x: renamed to y"]);
+}
+
+#[test]
 fn a_reader_of_another_label_is_reported() {
     let labels =
         |second: &str| label("l", "from=\"a.out\"", "", &["t"]) + &label("m", second, "", &["t"]);

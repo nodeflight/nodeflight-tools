@@ -46,7 +46,7 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `param` | `min` | `type` | no | Lower limit, inclusive; none for `bool` |
 | `param` | `max` | `type` | no | Upper limit, inclusive; none for `bool` |
 | `inport` | `quantity` | quantity | no | Quantity of a `float` or `int` input |
-| `outport` | `from` | wire reference | yes | Block output, inport or tag of a label that drives the outport |
+| `outport` | `from` | wire reference | no | Block output, inport or tag of a label that drives the outport |
 | `label` | `from` | wire reference | no | Block output or inport that drives the label |
 | `at` of `label`, `tag` | `orient` | keyword `right`, `left`, `up` or `down` | default `right` | Direction of the signal flow |
 | `block` | `module` | name | one of the two | Module type of the catalog |
@@ -54,8 +54,8 @@ one format. Types, paths and the canonical form: [Common rules](common.md).
 | `at` of `block` | `orient` | keyword `right`, `left`, `up` or `down` | default `right` | Direction of the signal flow through the block |
 | `arg` | `<argument>` | see [Arguments](#arguments) | see [Arguments](#arguments) | Value of the argument of that name |
 | `param` of `block` | `from` | name | yes | Param of this graph |
-| `input` | `from` | wire reference | one of the two | Wire from a block output, an inport or a tag of a label |
-| `input` | `param` | name | one of the two | Value of a param of this graph |
+| `input` | `from` | wire reference | at most one of the two | Wire from a block output, an inport or a tag of a label |
+| `input` | `param` | name | at most one of the two | Value of a param of this graph |
 | `input` | `side` | keyword `left`, `right`, `top` or `bottom` | default `left` | Side of the port; only with `from` |
 | `output` | `side` | keyword `left`, `right`, `top` or `bottom` | default `right` | Side of the port |
 
@@ -134,6 +134,11 @@ the hardware patch may hold primitives and params.
   graph.
 - A link argument without `input` node is left out: valid with
   `optional=#true` only. Every inport of an instance has an `input` node.
+- An `input` node without `from` and `param` and an `outport` without `from` have no
+  source, for example because the block that they read is removed. The file is valid to
+  read and to write, and each of them is one error of a build. An optional input and an
+  input of a list are no exception: only without the `input` node are they left out.
+- A reader of an outport without a source gives no error of its own, in any graph.
 - For a [list](descriptions.md#lists-of-inputs), every `input` whose name is no other
   argument of the module is one input of the list. The order of the nodes is that of the
   words in the netlist and of the ports in the diagram. Tools add an input after the
@@ -203,7 +208,8 @@ block motor_1 module=motor {
   label. An error of the label itself is at the label, once.
 - `from` of a label is a block output or an inport, not a tag: a label feeds no label.
 - `via` nodes are valid only with `from`.
-- A label may have no `from` as long as nothing reads it.
+- A label may have no `from` as long as nothing reads it. Its readers give no error of
+  their own.
 - A label that nothing reads is no reader of its source. An inport that only feeds
   such a label counts as unread.
 - A label belongs to one graph file. Its name and those of its tags have no meaning in
@@ -406,7 +412,7 @@ nothing. A block that no such block reaches is furthest.
 | Error | Severity | Condition |
 | - | - | - |
 | `[schema error]: Expected one of module, graph` | E | `block` has none or both |
-| `[schema error]: Expected one of from, param` | E | `input` has none or both |
+| `[schema error]: Expected at most one of from, param` | E | `input` has both |
 | `[schema error]: Unexpected side on input <input>` | E | `side` without `from`, also with the default value |
 | `[schema error]: Unexpected via on input <input>` | E | `via` without `from` |
 | `[schema error]: Unexpected via on label <label>` | E | As above, for a `label` node |
@@ -424,6 +430,8 @@ nothing. A block that no such block reaches is furthest.
 | `[graph error]: Expected at most 10000 blocks, found <n>` | E | Blocks and instances of a graph with those of its instances; at the format node |
 | `[graph error]: Missing source of schedule <schedule>` | E | No block of the top graph is its source |
 | `[graph error]: Duplicate source of schedule <schedule>, also <block>` | E | At the `arg` of the later block |
+| `[graph error]: Missing source of outport <outport>` | E | The `outport` has no `from`; at its name. Once per graph file |
+| `[graph error]: Missing source of input <input> of <block>` | E | The `input` node has neither `from` nor `param`; as above |
 | `[graph error]: Missing source of label <label>` | E | The label has no `from`, and an input or an outport reads it; at the name of the label |
 | `[graph error]: Invalid source <reference> of label <label>, names label` | E | `from` of a label names a label; at `from` |
 | `[reference error]: Unknown module <module>` | E | Not in the catalog |

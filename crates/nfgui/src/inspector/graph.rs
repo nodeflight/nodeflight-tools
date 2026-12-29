@@ -254,7 +254,7 @@ fn summary(picture: &Picture, kind: Section, name: &str) -> String {
             Some(quantity.value.to_string())
         }
         Section::Outport => {
-            let from = &graph.outports.get(name)?.from.value;
+            let from = &graph.outports.get(name)?.from.as_ref()?.value;
             Some(format!("from {}", entry::source_text(graph, from)))
         }
     };

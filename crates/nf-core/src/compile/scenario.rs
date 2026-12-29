@@ -33,7 +33,7 @@ use crate::diagnostic::{self, Diagnostic};
 use crate::model::{
     ArgumentValue, At, Block, BlockKind, BoolLimit, BoolWaveform, Check, File, FloatLimit,
     FloatWaveform, Graph, Limit, LoadedScenario, Named, RecordedChannel, Scenario,
-    ScenarioSchedule, SchedulePause, ScheduleRole, SignalParts, SignalReference, Source, Stimulus,
+    ScenarioSchedule, SchedulePause, ScheduleRole, SignalParts, SignalReference, Stimulus,
     VariableValue, Waveform, WireReference,
 };
 use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
@@ -484,12 +484,12 @@ impl<'s> Resolver<'_, 's> {
     /// read. That of a label is there once, with its place at the label.
     fn wires(&self, graph: GraphId) -> Vec<&'s At<WireReference>> {
         let inputs = self.blocks(graph).flat_map(|block| &block.inputs);
-        let wires = inputs.filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => Some(from),
-            Source::Param(_) => None,
-        });
+        let wires = inputs.filter_map(|input| input.source.wire());
         let content = self.graph(graph);
-        let outports = content.outports.iter().map(|port| &port.from);
+        let outports = content
+            .outports
+            .iter()
+            .filter_map(|port| port.from.as_ref());
         let mut labels = BTreeSet::new();
         let mut sources = Vec::new();
         for from in wires.chain(outports) {
@@ -529,7 +529,11 @@ impl<'s> Resolver<'_, 's> {
             let Some(port) = content.outports.get(output) else {
                 return Found::Missing;
             };
-            match content.direct(&port.from.value) {
+            // The rules of the graph file report an outport without a source.
+            let Some(from) = &port.from else {
+                return Found::Untyped;
+            };
+            match content.direct(&from.value) {
                 // An outport follows a block, which the compiler checks.
                 WireReference::Inport(_) => return Found::Untyped,
                 WireReference::Output {
@@ -595,16 +599,10 @@ impl<'s> Resolver<'_, 's> {
     ) -> impl Iterator<Item = (&'s Block, &'s WireReference, &'s str)> + use<'_, 's> {
         let content = self.graph(graph);
         self.blocks(graph).flat_map(move |block| {
-            block
-                .inputs
-                .iter()
-                .filter_map(move |input| match &input.source {
-                    Source::Wire { from, .. } => {
-                        let source = content.direct(&from.value);
-                        Some((block, source, input.name.value.as_str()))
-                    }
-                    Source::Param(_) => None,
-                })
+            block.inputs.iter().filter_map(move |input| {
+                let source = content.direct(&input.source.wire()?.value);
+                Some((block, source, input.name.value.as_str()))
+            })
         })
     }
 
@@ -826,9 +824,11 @@ impl<'s> Resolver<'_, 's> {
                 let Some(port) = graph.outports.get(name) else {
                     return input();
                 };
-                let kind = match graph.direct(&port.from.value) {
-                    WireReference::Inport(inport) => self.input_type(inport, signals),
-                    WireReference::Output { block, output } => {
+                let from = port.from.as_ref().map(|from| graph.direct(&from.value));
+                let kind = match from {
+                    None => Found::Untyped,
+                    Some(WireReference::Inport(inport)) => self.input_type(inport, signals),
+                    Some(WireReference::Output { block, output }) => {
                         self.output_type(self.test, block, output)
                     }
                 };

@@ -29,8 +29,8 @@ use super::{
 };
 use crate::compile::WireTarget;
 use crate::model::{
-    Block, BlockKind, Inport, LibraryEntry, Name, Param, Peripheral, Point, ScheduleRole, Size,
-    Source, Stage, Tool, WireReference,
+    Block, BlockKind, Inport, LibraryEntry, Name, Outport, Param, Peripheral, Point, ScheduleRole,
+    Size, Source, Stage, Tool, WireReference,
 };
 use crate::netlist::Statement;
 use crate::schema::field::Keyword;
@@ -157,10 +157,22 @@ impl Display for GraphChange<'_> {
             }
             Self::Outport { name, change } => {
                 write!(f, "outport {name}")?;
+                let source = |port: &Outport| {
+                    let from = port.from.as_ref();
+                    from.map_or_else(String::new, |from| from.value.to_string())
+                };
                 match change {
-                    OutportChange::Added(port) => write!(f, ": added {}", port.from.value),
-                    OutportChange::Removed(port) => write!(f, ": removed {}", port.from.value),
-                    OutportChange::Source(change) => write!(f, ": {change}"),
+                    OutportChange::Added(port) => {
+                        f.write_str(": ")?;
+                        write_edit(f, ContentEdit::Added, &source(port))
+                    }
+                    OutportChange::Removed(port) => {
+                        f.write_str(": ")?;
+                        write_edit(f, ContentEdit::Removed, &source(port))
+                    }
+                    OutportChange::Source(edit @ Edit::Changed { .. }) => write!(f, ": {edit}"),
+                    // Without `from`, the line would be that of the outport itself.
+                    OutportChange::Source(edit) => write!(f, " from: {edit}"),
                     OutportChange::Doc(edit) => write!(f, " doc: {edit}"),
                 }
             }
@@ -229,11 +241,13 @@ fn declaration(param: &Param) -> String {
 }
 
 impl Display for Source {
-    /// Writes a param as `@<name>`, as in a netlist.
+    /// Writes a param as `@<name>`, as in a netlist, and an open input as `no source`,
+    /// which is no name.
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         match self {
             Self::Wire { from, .. } => from.value.fmt(f),
             Self::Param(param) => write!(f, "@{}", param.value),
+            Self::Open => f.write_str("no source"),
         }
     }
 }

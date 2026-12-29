@@ -355,7 +355,7 @@ fn of_port(picture: &Picture, port: &WireId) -> Vec<Line> {
                 .get(input)
                 .and_then(|input| match &input.source {
                     nf_core::model::Source::Wire { side, .. } => Some(*side),
-                    nf_core::model::Source::Param(_) => None,
+                    nf_core::model::Source::Param(_) | nf_core::model::Source::Open => None,
                 }),
             PortId::Output(output) => Some(block.output_side(output)),
         };

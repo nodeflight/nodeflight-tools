@@ -126,8 +126,9 @@ pub struct Inport {
 pub struct Outport {
     pub node: Place,
     pub name: At<Name>,
-    /// Block output that drives the outport.
-    pub from: At<WireReference>,
+    /// Block output, inport or tag that drives the outport. `None` while the diagram
+    /// is edited.
+    pub from: Option<At<WireReference>>,
     pub position: Point,
     pub doc: Option<String>,
 }
@@ -242,6 +243,9 @@ pub enum Source {
     },
     /// Param of the graph.
     Param(At<Name>),
+    /// None while the diagram is edited. The input keeps its place, that in a list
+    /// for example.
+    Open,
 }
 
 /// Output of a block on another side than [`Side::OUTPUT`].
@@ -315,6 +319,24 @@ impl MovedOutput {
     /// Returns the side while the block faces right.
     pub fn side(&self) -> Side {
         self.side
+    }
+}
+
+impl Source {
+    /// Returns the reference of a wire; `None` for a param and without a source.
+    pub fn wire(&self) -> Option<&At<WireReference>> {
+        match self {
+            Self::Wire { from, .. } => Some(from),
+            Self::Param(_) | Self::Open => None,
+        }
+    }
+
+    /// Returns the reference of a wire to change it, as [`wire`](Self::wire) does.
+    pub fn wire_mut(&mut self) -> Option<&mut At<WireReference>> {
+        match self {
+            Self::Wire { from, .. } => Some(from),
+            Self::Param(_) | Self::Open => None,
+        }
     }
 }
 
@@ -552,11 +574,8 @@ impl Graph {
     /// Returns the references of the inputs and the outports, as the file has them.
     pub fn read_references(&self) -> impl Iterator<Item = &At<WireReference>> {
         let inputs = self.blocks.iter().flat_map(|block| &block.inputs);
-        let inputs = inputs.filter_map(|input| match &input.source {
-            Source::Wire { from, .. } => Some(from),
-            Source::Param(_) => None,
-        });
-        inputs.chain(self.outports.iter().map(|port| &port.from))
+        let inputs = inputs.filter_map(|input| input.source.wire());
+        inputs.chain(self.outports.iter().filter_map(|port| port.from.as_ref()))
     }
 
     /// Returns the references of the labels.
@@ -576,11 +595,9 @@ impl Graph {
             .blocks
             .iter_mut()
             .flat_map(|block| block.inputs.iter_mut());
-        let inputs = inputs.filter_map(|input| match &mut input.source {
-            Source::Wire { from, .. } => Some(from),
-            Source::Param(_) => None,
-        });
-        for from in inputs.chain(self.outports.iter_mut().map(|port| &mut port.from)) {
+        let inputs = inputs.filter_map(|input| input.source.wire_mut());
+        let outports = self.outports.iter_mut();
+        for from in inputs.chain(outports.filter_map(|port| port.from.as_mut())) {
             if labelled.label_of(&from.value).is_some() {
                 from.value = labelled.direct(&from.value).clone();
             }
@@ -624,7 +641,7 @@ impl Model for Graph {
             Some(Outport {
                 node: node.place(),
                 name: node.argument(0)?,
-                from: node.property("from")?,
+                from: node.property("from"),
                 position: Point::of(node)?,
                 doc: node.doc(),
             })
@@ -674,7 +691,7 @@ impl Model for Graph {
         nodes.extend(self.outports.iter().map(|port| {
             Node::build("outport")
                 .argument(&port.name.value)
-                .with("from", &port.from.value)
+                .with_optional("from", port.from.as_ref().map(|from| &from.value))
                 .containing([port.position.write("at")])
                 .with_doc(&port.doc)
         }));
@@ -873,7 +890,7 @@ impl Input {
                 side: node.property("side").map_or(Side::INPUT, |side| side.value),
                 via: node.read_all("via", Point::read)?,
             },
-            None => Source::Param(node.property("param")?),
+            None => node.property("param").map_or(Source::Open, Source::Param),
         };
         Some(Self {
             node: node.place(),
@@ -890,6 +907,7 @@ impl Input {
                 .with("side", side)
                 .containing(via.iter().map(|point| point.write("via"))),
             Source::Param(param) => node.with("param", &param.value),
+            Source::Open => node,
         }
     }
 }

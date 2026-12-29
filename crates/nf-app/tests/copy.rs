@@ -72,6 +72,7 @@ fn wire(source: Option<&NewInput>) -> String {
     match source {
         Some(NewInput::Wire { from, via, .. }) => format!("{from} {}", via.len()),
         Some(NewInput::Param(param)) => format!("param {param}"),
+        Some(NewInput::Open) => "no source".to_owned(),
         None => "open".to_owned(),
     }
 }
@@ -204,6 +205,7 @@ fn check_pasted(copy: &GraphCopy, paste: &Paste, graph: &Graph) {
                     (from.value.to_string(), Some(*side), via.clone())
                 }
                 nf_core::model::Source::Param(param) => (param.value.to_string(), None, vec![]),
+                nf_core::model::Source::Open => (String::new(), None, vec![]),
             });
             inputs.collect::<Vec<_>>()
         };

@@ -154,8 +154,9 @@ pub struct Inport {
 pub struct Outport {
     #[serde(with = "json::one")]
     pub name: Name,
-    #[serde(with = "json::one")]
-    pub from: WireReference,
+    /// `None` for an outport without a source.
+    #[serde(skip_serializing_if = "Option::is_none", with = "json::optional")]
+    pub from: Option<WireReference>,
     #[serde(with = "json::one")]
     pub at: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -628,7 +629,7 @@ impl GraphHead {
         });
         let outports = graph.outports.iter().map(|port| Outport {
             name: port.name.value.clone(),
-            from: port.from.value.clone(),
+            from: port.from.as_ref().map(|from| from.value.clone()),
             at: port.position,
             doc: port.doc.clone(),
         });
@@ -749,6 +750,7 @@ impl Block {
                     via: via.clone(),
                 },
                 Source::Param(param) => NewInput::Param(param.value.clone()),
+                Source::Open => NewInput::Open,
             };
             (input.name.value.clone(), source)
         });

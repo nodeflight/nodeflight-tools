@@ -37,7 +37,7 @@ use super::resolve::MemberKind;
 use super::stages::{StageId, Stages};
 use super::vectors;
 use crate::catalog::{ArgumentKind, LinkType, Units};
-use crate::model::{Graph, LoadedProject, Name, Source, Tag, WireReference};
+use crate::model::{Graph, LoadedProject, Name, Tag, WireReference};
 
 /// End of a wire in a graph that reads a value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -364,7 +364,7 @@ fn label_readers(graph: &Graph) -> BTreeMap<Name, Vec<WireTarget>> {
     };
     for block in &graph.blocks {
         for input in &block.inputs {
-            if let Source::Wire { from, .. } = &input.source {
+            if let Some(from) = input.source.wire() {
                 add(&from.value, &|| WireTarget::Input {
                     block: block.name.value.clone(),
                     input: input.name.value.clone(),
@@ -373,9 +373,11 @@ fn label_readers(graph: &Graph) -> BTreeMap<Name, Vec<WireTarget>> {
         }
     }
     for port in &graph.outports {
-        add(&port.from.value, &|| {
-            WireTarget::Outport(port.name.value.clone())
-        });
+        if let Some(from) = &port.from {
+            add(&from.value, &|| {
+                WireTarget::Outport(port.name.value.clone())
+            });
+        }
     }
     found
 }
@@ -474,7 +476,7 @@ impl Netlist {
                 let block = block.clone();
                 add(wire.instance, WireTarget::Input { block, input });
             }
-            if let Source::Wire { from, .. } = &input.source {
+            if let Some(from) = input.source.wire() {
                 flat.source_end(wire.instance, &from.value, |instance, outport| {
                     add(instance, WireTarget::Outport(outport.clone()));
                 });

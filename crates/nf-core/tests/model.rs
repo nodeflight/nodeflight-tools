@@ -373,7 +373,7 @@ fn sides_are_written_when_they_are_not_the_default() {
     let block = model.blocks.get("b").expect("block exists");
     let sides = block.inputs.iter().map(|input| match &input.source {
         Source::Wire { side, .. } => Some(*side),
-        Source::Param(_) => None,
+        Source::Param(_) | Source::Open => None,
     });
     let expected = [
         Some(Side::Left),

@@ -122,10 +122,7 @@ pub(super) fn output_of(block: Name) -> WireReference {
 pub(super) fn wires(graph: &mut Graph) -> impl Iterator<Item = &mut WireReference> {
     let blocks = graph.blocks.iter_mut();
     let inputs = blocks.flat_map(|block| block.inputs.iter_mut());
-    inputs.filter_map(|input| match &mut input.source {
-        Source::Wire { from, .. } => Some(&mut from.value),
-        Source::Param(_) => None,
-    })
+    inputs.filter_map(|input| Some(&mut input.source.wire_mut()?.value))
 }
 
 /// Returns a block of a module of the simulation with the place of an item.
@@ -213,7 +210,8 @@ pub(super) fn graph_mut<'p>(
 
 /// Returns the outport of a graph that a wire drives. Adds one if there is none.
 pub(super) fn outport(graph: &mut Graph, wire: &WireReference) -> Name {
-    if let Some(port) = graph.outports.iter().find(|port| port.from.value == *wire) {
+    let is_driven = |port: &&Outport| port.from.as_ref().is_some_and(|from| from.value == *wire);
+    if let Some(port) = graph.outports.iter().find(is_driven) {
         return port.name.value.clone();
     }
     let span = match wire {
@@ -231,10 +229,10 @@ pub(super) fn outport(graph: &mut Graph, wire: &WireReference) -> Name {
             value: name.clone(),
             span,
         },
-        from: At {
+        from: Some(At {
             value: wire.clone(),
             span,
-        },
+        }),
         position: Point { x: 0, y: 0 },
         doc: None,
     });

@@ -175,7 +175,7 @@ pub(crate) static GRAPH: Schema = Schema {
             .repeated()
             .unique()
             .group(2)
-            .properties(&[required("from", Type::WireReference)])
+            .properties(&[optional("from", Type::WireReference)])
             .children(&[AT, DOC]),
         node("label", &[Type::Name])
             .sorted()
@@ -229,7 +229,7 @@ pub(crate) static GRAPH: Schema = Schema {
                         PropertyRule::default("side", Type::Side, "left"),
                     ])
                     .constraints(&[
-                        Constraint::OneOf(&["from", "param"]),
+                        Constraint::AtMostOneOf(&["from", "param"]),
                         Constraint::PropertyNeeds("side", "from"),
                         Constraint::ChildNeeds {
                             child: "via",

@@ -570,7 +570,8 @@ impl Picture {
     /// lose its source.
     pub(crate) fn dependent_outport(&self, items: &[ItemId]) -> Option<&str> {
         let graph = self.graph()?;
-        let mut outports = graph.outports.iter();
+        let outports = graph.outports.iter();
+        let mut wired = outports.filter_map(|port| Some((port, &port.from.as_ref()?.value)));
         let is_removed = |from: &WireReference| {
             items.iter().any(|item| match (item, from) {
                 (ItemId::Inport(own), WireReference::Inport(name)) => **own == **name,
@@ -584,12 +585,11 @@ impl Picture {
                 _ => false,
             })
         };
-        let found = outports.find(|port| {
-            let from = &port.from.value;
+        let found = wired.find(|(port, from)| {
             let is_reader = is_removed(from) || is_removed(graph.direct(from));
             is_reader && !items.contains(&ItemId::Outport(port.name().into()))
         });
-        found.map(|port| port.name())
+        found.map(|(port, _)| port.name())
     }
 
     /// Returns whether the graph has an item.

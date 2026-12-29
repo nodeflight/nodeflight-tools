@@ -122,6 +122,8 @@ Without a readable project file, the answer has only `file` and `revision`.
 - `block` has the fields of [`add_block`](commands.md#blocks): `orient`, `size`,
   `doc`, `show` and `output` only where the file has them. `show` has the names whose
   values the block [shows](formats/nfgraph.md#shown-values), in the order of the file.
+- An outport without a [source](formats/nfgraph.md#wires) has no `from`, and an input
+  without one is `{}`.
 - `label` has the [labels](formats/nfgraph.md#labels) with the fields of
   [`add_label`](commands.md#labels), and `reader` the readers of their tags by label and
   tag, `{"filtered": {"t1": ["lp_err.neg", "out"]}}`: inputs as `<block>.<input>`, and

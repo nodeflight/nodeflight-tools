@@ -184,7 +184,8 @@ impl Generator<'_> {
             }
         }
         for port in &graph.outports {
-            readers.push((port.name.value.to_string(), port.from.value.to_string()));
+            let from = port.from.as_ref().map(|from| from.value.to_string());
+            readers.extend(from.map(|from| (port.name.value.to_string(), from)));
         }
         let schedules = names(&graph.schedules);
         let (inports, outports) = (names(&graph.inports), names(&graph.outports));

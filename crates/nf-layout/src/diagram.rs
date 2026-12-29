@@ -438,10 +438,10 @@ impl<'a> Diagram for GraphDiagram<'a> {
         let blocks = self.graph.blocks.iter();
         let inputs = blocks.flat_map(|block| block.inputs.iter().map(move |input| (block, input)));
         let inputs = inputs.filter_map(|(block, input)| wire_of_input(self.graph, block, input));
-        let outports = self.graph.outports.iter().map(|port| {
+        let outports = self.graph.outports.iter().filter_map(|port| {
             let target = Endpoint::new(NodeId::Outport(port.name()), PortId::Input(port.name()));
-            let source = start(self.graph, &port.from.value);
-            geom::Wire::new(target, source, target, Route::Automatic)
+            let source = start(self.graph, &port.from.as_ref()?.value);
+            Some(geom::Wire::new(target, source, target, Route::Automatic))
         });
         let labels = self.graph.labels.iter().filter_map(|label| {
             let name = label.name();

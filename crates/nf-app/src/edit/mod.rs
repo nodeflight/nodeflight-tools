@@ -487,6 +487,11 @@ impl<'w> Draft<'w> {
                 input,
                 param,
             } => self.bind_input(graph, block, input, param),
+            C::OpenInput {
+                graph,
+                block,
+                input,
+            } => self.open_input(graph, block, input),
             C::Disconnect {
                 graph,
                 block,

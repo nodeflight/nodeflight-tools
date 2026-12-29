@@ -118,6 +118,7 @@ pub fn takes_child(
             property,
         } => *name != child || has(property),
         Constraint::OneOf(_)
+        | Constraint::AtMostOneOf(_)
         | Constraint::AnyOf(_)
         | Constraint::AnyOfOrChild(..)
         | Constraint::OneChild(_)
@@ -178,7 +179,7 @@ pub fn properties(
 fn is_excluded(rule: &NodeRule, key: &str, value: &impl Fn(&str) -> Option<String>) -> bool {
     let has_other = |key: &str| {
         rule.constraints.iter().any(|constraint| match constraint {
-            Constraint::OneOf(keys) => {
+            Constraint::OneOf(keys) | Constraint::AtMostOneOf(keys) => {
                 keys.contains(&key) && keys.iter().any(|k| *k != key && value(k).is_some())
             }
             _ => false,

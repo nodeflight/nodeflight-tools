@@ -234,14 +234,15 @@ pub(super) fn graph(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
         }
     }
     labels(file, errors);
+    open(file, errors);
     let mut unknown = |span, kind: &str, name: &dyn std::fmt::Display| {
         errors.push(file.error(span, REFERENCE, format!("Unknown {kind} {name}")));
     };
     // The label of a tag has the errors of its source.
     let is_known = |from: &WireReference| graph.label_of(from).is_some() || has_source(graph, from);
     for port in &graph.outports {
-        if !is_known(&port.from.value) {
-            unknown(port.from.span, "source", &port.from.value);
+        if let Some(from) = port.from.as_ref().filter(|from| !is_known(&from.value)) {
+            unknown(from.span, "source", &from.value);
         }
     }
     for block in &graph.blocks {
@@ -280,6 +281,25 @@ fn has_source(graph: &Graph, from: &WireReference) -> bool {
     match from {
         WireReference::Inport(inport) => graph.inports.get(inport).is_some(),
         WireReference::Output { block, .. } => graph.blocks.get(block).is_some(),
+    }
+}
+
+/// Reports the outports and the inputs without a source. What reads such an outport in
+/// another graph has no error of its own.
+fn open(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
+    let graph = file.content();
+    let mut missing = |span, headline| errors.push(file.error(span, GRAPH, headline));
+    for port in graph.outports.iter().filter(|port| port.from.is_none()) {
+        let headline = format!("Missing source of outport {}", port.name.value);
+        missing(port.name.span, headline);
+    }
+    for block in &graph.blocks {
+        let inputs = block.inputs.iter();
+        for input in inputs.filter(|input| input.source == Source::Open) {
+            let (input, block) = (&input.name, &block.name.value);
+            let headline = format!("Missing source of input {} of {block}", input.value);
+            missing(input.span, headline);
+        }
     }
 }
 

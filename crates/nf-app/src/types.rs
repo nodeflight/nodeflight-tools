@@ -102,7 +102,7 @@ impl<'c> Search<'c> {
                 Some(output.signal.link_type())
             }
             Content::Graph(path, graph) => {
-                let source = &graph.outports.get(output)?.from.value;
+                let source = &graph.outports.get(output)?.from.as_ref()?.value;
                 self.of_reference(path, graph, source)
             }
         }
@@ -125,11 +125,10 @@ impl<'c> Search<'c> {
     }
 
     fn of_inport(&mut self, path: &str, graph: &Graph, inport: &str) -> Option<LinkType> {
-        let is_read = |source: &Source| match source {
-            Source::Wire { from, .. } => {
+        let is_read = |source: &Source| {
+            source.wire().is_some_and(|from| {
                 matches!(graph.direct(&from.value), WireReference::Inport(name) if name.as_str() == inport)
-            }
-            Source::Param(_) => false,
+            })
         };
         graph.blocks.iter().find_map(|block| {
             let input = block.inputs.iter().find(|own| is_read(&own.source))?;
