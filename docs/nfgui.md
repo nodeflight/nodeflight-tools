@@ -200,6 +200,9 @@ and has its size. An input that reads a param, or stops to, can change the symbo
 first wire to an input keeps the port on the side where the symbol has it. The name of
 a port that shows a sign or nothing appears under the pointer.
 
+A port name that is longer than its block is smaller. One that is still too long ends with
+an ellipsis, and the whole name appears under the pointer on the port.
+
 Blocks move on a grid of 10 and align with their neighbours. Bends that a move
 makes obsolete go in the same step. An edit of a graph that has changed since the
 window showed it fails and changes nothing, and a drag ends when the graph below

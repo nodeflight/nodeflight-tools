@@ -16,6 +16,7 @@
 
 //! Area of one graph.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use egui_flowgraph::egui::{
@@ -177,12 +178,14 @@ impl Canvas {
             picture,
             stage: self.stage.as_deref(),
             labels: labels.cloned().collect(),
+            shortened: RefCell::default(),
         };
         let shown = Flowgraph::new(&**picture, &mut self.state)
             .appearance(&look)
             .grid(Some(GRID))
             .id_salt("graph")
             .show(ui);
+        let shortened = look.shortened.into_inner();
         let (response, transform) = (shown.response, shown.transform);
         let was_pressed = self.is_pressed;
         self.is_pressed = response.is_pointer_button_down_on();
@@ -223,7 +226,8 @@ impl Canvas {
             && matches!(self.overlay, Overlay::None)
         {
             let scale = transform.scale();
-            describe(response, picture, shown.hovered.as_ref(), point, scale);
+            let hovered = shown.hovered.as_ref();
+            describe(response, picture, &shortened, hovered, point, scale);
         }
         events
     }
@@ -908,6 +912,7 @@ fn show_rename(ui: &Ui, canvas: &Response, rename: &mut Rename, rect: Rect) -> F
 fn describe(
     response: Response,
     picture: &Picture,
+    shortened: &[(ItemId, PortId)],
     hovered: Option<&Hit<ItemId, PortId, WireId>>,
     point: Point,
     scale: f32,
@@ -944,7 +949,8 @@ fn describe(
     }
     if let Some(Hit::Port(port)) = hovered {
         let block = picture.block(&port.block);
-        if let Some(name) = block.and_then(|block| block.hidden_name(&port.port)) {
+        let is_shortened = { shortened.iter() }.any(|(b, p)| (b, p) == (&port.block, &port.port));
+        if let Some(name) = block.and_then(|block| block.hidden_name(&port.port, is_shortened)) {
             response.on_hover_text_at_pointer(name);
         }
         return;

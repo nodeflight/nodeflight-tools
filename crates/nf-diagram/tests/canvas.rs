@@ -31,7 +31,7 @@ use nf_diagram::{
     ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, Point, PortId, WireId,
 };
 use nf_layout::{ArmingWire, Background, Ink};
-use support::{Memory, draw, open, open_with_arming, open_with_symbols, text};
+use support::{Memory, draw, open, open_with_arming, open_with_inport, open_with_symbols, text};
 
 const TEXT: &str = r#"schedule a priority=1
 schedule b priority=2
@@ -930,6 +930,28 @@ fn a_port_of_a_symbol_shows_its_sign_and_keeps_its_name() {
         1,
         "{after:?}"
     );
+}
+
+#[test]
+fn a_port_name_without_room_is_whole_under_the_pointer() {
+    const NAME: &str = "angular_rate_of_the_front_left_wheel_from_its_encoder";
+    let count = |test: &Test, name: &str| {
+        let texts = painted(test).into_iter();
+        texts.filter(|text| text == name).count()
+    };
+    for (name, is_whole) in [("rate", true), (NAME, false)] {
+        let mut test = Test::of(open_with_inport(TEXT, name), Mode::Edit);
+        // The blocks `i` and `j` have the port.
+        assert_eq!(count(&test, name), if is_whole { 2 } else { 0 });
+        let ellipses = painted(&test).into_iter();
+        let ellipses = ellipses.filter(|text| text.ends_with('\u{2026}')).count();
+        assert_eq!(ellipses, if is_whole { 0 } else { 2 });
+        let before = count(&test, name);
+        test.pointer(test.center(&format!("i: {name}")));
+        test.0.run_steps(60);
+        let shown = count(&test, name) - before;
+        assert_eq!(shown, usize::from(!is_whole), "{name}");
+    }
 }
 
 #[test]

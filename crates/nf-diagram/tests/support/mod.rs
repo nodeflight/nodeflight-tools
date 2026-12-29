@@ -64,6 +64,15 @@ pub fn open_with_arming(nodes: &str) -> Memory {
     open_files(files)
 }
 
+/// Opens the same project with an inport of the name `name` in the graph `two`.
+pub fn open_with_inport(nodes: &str, name: &str) -> Memory {
+    let mut files = files(nodes);
+    let inport = format!("inport {name} quantity=\"x\" {{\n    at 0 0\n}}\n");
+    let two = files.get_mut("two.nfgraph").expect("project has the graph");
+    two.extend(inport.into_bytes());
+    open_files(files)
+}
+
 fn files(nodes: &str) -> Files {
     let project = Nested {
         lists: "graph g \"g.nfgraph\"\ngraph two \"two.nfgraph\"",

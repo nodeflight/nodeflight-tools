@@ -308,10 +308,11 @@ impl Block {
         Some(figure.stub(own)?.map(|point| point + moved))
     }
 
-    /// Returns the name of a port that shows a sign or nothing in its place.
-    pub(crate) fn hidden_name(&self, port: &PortId) -> Option<&str> {
+    /// Returns the name of a port that shows a sign or nothing in its place, or a part of
+    /// the name if `is_shortened`.
+    pub(crate) fn hidden_name(&self, port: &PortId, is_shortened: bool) -> Option<&str> {
         let port = self.ports.iter().find(|own| own.id == *port)?;
-        port.text.is_some().then_some(&port.name)
+        (is_shortened || port.text.is_some()).then_some(&port.name)
     }
 }
 

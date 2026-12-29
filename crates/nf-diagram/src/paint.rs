@@ -16,6 +16,7 @@
 
 //! Painting of the items of a graph, as the SVG drawings of `nf-layout` do.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
@@ -33,7 +34,7 @@ use nf_layout::{
     LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks,
 };
 
-use crate::picture::{Block, Picture, Schedules};
+use crate::picture::{Block, ItemId, Picture, PortId, Schedules};
 
 /// Lengths of the dashes and gaps of the outline of an unknown block.
 const DASH: [f32; 2] = [4.0, 3.0];
@@ -80,6 +81,9 @@ pub(crate) struct Look<'a> {
     pub(crate) stage: Option<&'a str>,
     /// Labels whose flags all have a frame, because one of them is selected.
     pub(crate) labels: BTreeSet<Arc<str>>,
+    /// Ports whose names the painted blocks have no room for. Their names are drawn with an
+    /// ellipsis.
+    pub(crate) shortened: RefCell<Vec<(ItemId, PortId)>>,
 }
 
 impl Appearance<Picture> for Look<'_> {
@@ -87,6 +91,10 @@ impl Appearance<Picture> for Look<'_> {
         let Some(block) = self.picture.block(&painter.block.id) else {
             return painter.paint_default();
         };
+        let names = painter.port_names.iter();
+        let names = names.filter(|name| name.text != name.port.drawn_text());
+        let ports = names.map(|name| (block.id.clone(), name.port.id.clone()));
+        self.shortened.borrow_mut().extend(ports);
         if let Some(stage) = &block.stage {
             membership(painter, stage, self.stage == Some(stage));
         }
