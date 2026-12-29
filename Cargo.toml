@@ -64,6 +64,7 @@ nf-record = { path = "crates/nf-record" }
 nf-sim = { path = "crates/nf-sim" }
 nf-watch = { path = "crates/nf-watch" }
 nfcp = { path = "crates/nfcp" }
+nfdevice = { path = "crates/nfdevice" }
 notify = "9.0.1"
 nusb = "0.2.10"
 rfd = "0.18.0"

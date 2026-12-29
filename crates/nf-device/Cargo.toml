@@ -14,3 +14,12 @@ nf-core.workspace = true
 nf-dfu.workspace = true
 nfcp.workspace = true
 serialport.workspace = true
+
+[dev-dependencies]
+fastrand.workspace = true
+nf-dfu = { workspace = true, features = ["simulator"] }
+nf-kdl.workspace = true
+nf-sim.workspace = true
+nfcp = { workspace = true, features = ["simulator"] }
+# The tests share the simulated devices of nfdevice, which run its commands too.
+nfdevice.workspace = true

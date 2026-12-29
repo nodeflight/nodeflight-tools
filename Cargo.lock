@@ -2584,9 +2584,13 @@ dependencies = [
 name = "nf-device"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "nf-core",
  "nf-dfu",
+ "nf-kdl",
+ "nf-sim",
  "nfcp",
+ "nfdevice",
  "serialport",
 ]
 
