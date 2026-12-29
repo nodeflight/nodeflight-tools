@@ -595,21 +595,17 @@ impl fmt::Display for ArgumentValue {
     }
 }
 
-/// Access of AI clients to a file.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Access of AI clients to a file. A greater value allows more, so the lower of
+/// two is their minimum.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
-    Off,
     #[default]
     Read,
     Edit,
 }
 
 impl Keyword for Access {
-    const TABLE: &'static [(&'static str, Self)] = &[
-        ("off", Self::Off),
-        ("read", Self::Read),
-        ("edit", Self::Edit),
-    ];
+    const TABLE: &'static [(&'static str, Self)] = &[("read", Self::Read), ("edit", Self::Edit)];
 }
 
 /// Direction of the signal flow through a block.

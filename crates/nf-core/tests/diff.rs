@@ -831,7 +831,7 @@ fn projects() {
          library l path=\"lib/l\" version=\"0.1\"; library m path=m version=\"0.1\"\n\
          graph g \"g.nfgraph\"\n\
          output dir=\"/ext/nf\" {{ stage s; stage t {{ include a b; }}; stage u {{ include c; }}; }}\n\
-         ai default=read {{ level d edit; level e off; lock f sha256=\"{one}\"; }}"
+         ai default=edit {{ level d edit; level e read; lock f sha256=\"{one}\"; }}"
     ));
     let new = project(&format!(
         "name b; doc x; catalog d; top \"u.nfgraph\"\n\
@@ -839,7 +839,7 @@ fn projects() {
          library l path=\"lib/k\" version=\"0.2\"; library n path=n version=\"0.1\"\n\
          graph g \"h.nfgraph\"\n\
          output dir=\"/ext\" {{ stage s; stage v {{ include c d; }}; stage t {{ include b e; }}; }}\n\
-         ai default=off {{ level d read; lock f sha256=\"{two}\"; }}"
+         ai default=read {{ level d read; lock f sha256=\"{two}\"; }}"
     ));
     assert_eq!(
         text(&diff::project(Some(&old), Some(&new))),
@@ -861,9 +861,9 @@ fn projects() {
             "stage t block e: added",
             "stage u: removed c",
             "stage v: added c, d",
-            "ai default: read -> off",
+            "ai default: edit -> read",
             "ai level d: edit -> read",
-            "ai level e: removed off",
+            "ai level e: removed read",
             "ai lock f: changed",
         ]
     );

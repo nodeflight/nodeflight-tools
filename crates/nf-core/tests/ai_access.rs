@@ -108,7 +108,7 @@ fn each_lock_has_its_own_error() {
     let locks = ["top.nfgraph", "a.nfvars", "b.nfvars"].map(|path| lock(&old, path));
     expect(
         &files,
-        "off",
+        "read",
         &locks.join("\n  "),
         &[
             "10:6: error: [ai error]: Changed file top.nfgraph, differs from lock",
@@ -133,7 +133,7 @@ fn paths_name_input_files() {
         "..",
         "../..",
     ] {
-        expect(&files, "off", &format!("level \"{path}\" read"), &[]);
+        expect(&files, "read", &format!("level \"{path}\" read"), &[]);
     }
     for path in [
         "c.nfvars",
@@ -152,15 +152,15 @@ fn paths_name_input_files() {
     ] {
         let error = format!("[ai error]: Unknown path {path}");
         let level = format!("level \"{path}\" read");
-        expect(&files, "off", &level, &[&format!("10:7: error: {error}")]);
+        expect(&files, "read", &level, &[&format!("10:7: error: {error}")]);
         let lock = format!("lock \"{path}\" sha256=\"{}\"", Digest::of(""));
-        expect(&files, "off", &lock, &[&format!("10:6: error: {error}")]);
+        expect(&files, "read", &lock, &[&format!("10:6: error: {error}")]);
     }
     // A directory has no digest.
     for path in ["catalog", ".."] {
         let lock = format!("lock \"{path}\" sha256=\"{}\"", Digest::of(""));
         let error = format!("10:6: error: [ai error]: Unknown path {path}");
-        expect(&files, "off", &lock, &[&error]);
+        expect(&files, "read", &lock, &[&error]);
     }
 }
 
@@ -172,8 +172,8 @@ fn a_locked_file_has_no_level_edit() {
         ("edit", "", "a.nfvars", 10),
         ("read", "level \"a.nfvars\" edit\n", "a.nfvars", 11),
         ("read", "level \"catalog\" edit\n", module, 11),
-        ("off", "level \"..\" edit\n", "a.nfvars", 11),
-        ("off", "level \"../..\" edit\n", module, 11),
+        ("read", "level \"..\" edit\n", "a.nfvars", 11),
+        ("read", "level \"../..\" edit\n", module, 11),
     ] {
         let nodes = format!("{level}{}", lock(&files, path));
         let error = format!("{line}:6: error: [ai error]: Invalid lock of {path}, level edit");
@@ -182,8 +182,8 @@ fn a_locked_file_has_no_level_edit() {
     for (default, levels) in [
         ("edit", "level \"catalog\" read\n"),
         (
-            "off",
-            "level \"catalog\" edit\nlevel \"catalog/modules\" off\n",
+            "read",
+            "level \"catalog\" edit\nlevel \"catalog/modules\" read\n",
         ),
         ("read", "level \"..\" edit\nlevel \"catalog\" read\n"),
     ] {
@@ -238,28 +238,28 @@ fn the_innermost_level_gives_the_access() {
         Project::parse(&source).expect("project is valid")
     };
     let path = |path: &str| ProjectPath::new(path).expect("path is valid");
-    let levels = "ai default=off {
-        level \"../..\" edit; level \"..\" read; level \"../shared\" off
-        level \"../shared/a\" edit; level lib edit; level \"lib/a\" off
+    let levels = "ai default=read {
+        level \"../..\" edit; level \"..\" read; level \"../shared\" edit
+        level \"../shared/a\" read; level lib edit; level \"lib/a\" read
     }";
     let levels = project(levels);
     for (file, expected) in [
         // `../..` is longer than `..` and `lib`, and contains both.
         ("t.nfgraph", Access::Read),
         ("lib/b", Access::Edit),
-        ("lib/a", Access::Off),
-        ("lib/a/b", Access::Off),
+        ("lib/a", Access::Read),
+        ("lib/a/b", Access::Read),
         ("lib/ab", Access::Edit),
         ("library", Access::Read),
         ("../x", Access::Read),
         ("../sharedx", Access::Read),
-        ("../shared/x", Access::Off),
-        ("../shared/a/x", Access::Edit),
+        ("../shared/x", Access::Edit),
+        ("../shared/a/x", Access::Read),
         ("../lib/a", Access::Read),
         ("shared/a/x", Access::Read),
         ("../../x", Access::Edit),
         ("../../shared/x", Access::Edit),
-        ("../../../x", Access::Off),
+        ("../../../x", Access::Read),
     ] {
         assert_eq!(levels.access(&path(file)), expected, "{file}");
     }

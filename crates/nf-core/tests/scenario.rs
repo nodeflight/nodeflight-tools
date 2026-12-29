@@ -1232,7 +1232,7 @@ fn files_of_a_scenario_are_loaded() {
             (
                 "../loop-sim.nfproj",
                 "output dir=\"/ext/nf\"",
-                "output dir=\"/ext/nf\"\nai default=off { level no read; }",
+                "output dir=\"/ext/nf\"\nai default=read { level no read; }",
                 &[],
             ),
         ],

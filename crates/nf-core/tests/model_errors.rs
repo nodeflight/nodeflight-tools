@@ -193,12 +193,22 @@ fn every_format_has_the_common_errors() {
             (
                 "edit",
                 "write",
-                &["16:17: [schema error]: Invalid keyword write, expected off, read, edit"],
+                &["16:17: [schema error]: Invalid keyword write, expected read, edit"],
             ),
             (
                 "default=read",
                 "default=1",
-                &["15:4: [schema error]: Invalid keyword 1, expected off, read, edit"],
+                &["15:4: [schema error]: Invalid keyword 1, expected read, edit"],
+            ),
+            (
+                "default=read",
+                "default=off",
+                &["15:4: [schema error]: Invalid keyword off, expected read, edit"],
+            ),
+            (
+                "edit",
+                "off",
+                &["16:17: [schema error]: Invalid keyword off, expected read, edit"],
             ),
             (
                 "stage two",
@@ -207,7 +217,7 @@ fn every_format_has_the_common_errors() {
             ),
             (
                 "level \"lib\" edit",
-                "level lib off\n    level \"lib\" edit",
+                "level lib read\n    level \"lib\" edit",
                 &["17:5: [name error]: Duplicate level lib"],
             ),
             (

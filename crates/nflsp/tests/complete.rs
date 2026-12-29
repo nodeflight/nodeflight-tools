@@ -277,13 +277,7 @@ fn project_files_suggest_names_of_the_project() {
         &more("library x |"),
         &["path", "version"],
     );
-    assert_labels(
-        &memory,
-        path,
-        end,
-        &more("ai default=|"),
-        &["off", "read", "edit"],
-    );
+    assert_labels(&memory, path, end, &more("ai default=|"), &["read", "edit"]);
     let files = [
         "a.nfvars",
         "b.nfvars",

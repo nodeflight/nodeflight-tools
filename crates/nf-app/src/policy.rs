@@ -143,18 +143,6 @@ fn is_outside(path: &str) -> bool {
     path.split('/').next() == Some("..")
 }
 
-fn rank(access: Access) -> u8 {
-    match access {
-        Access::Off => 0,
-        Access::Read => 1,
-        Access::Edit => 2,
-    }
-}
-
-fn lower(a: Access, b: Access) -> Access {
-    if rank(a) <= rank(b) { a } else { b }
-}
-
 impl View {
     /// Names the paths of the `ai` node; `None` when one has no name, since it
     /// could cover any file.
@@ -164,11 +152,11 @@ impl View {
         for level in &ai.levels {
             let access = level.access;
             match naming.place(&level.path.value, storage)? {
-                Place::Root => root = Some(root.map_or(access, |root| lower(root, access))),
+                Place::Root => root = Some(root.map_or(access, |root: Access| root.min(access))),
                 Place::Path(path) => {
                     // Two levels can name one place.
                     match levels.iter_mut().find(|level| level.path.value == path) {
-                        Some(level) => level.access = lower(level.access, access),
+                        Some(level) => level.access = level.access.min(access),
                         None => levels.push(Level {
                             path: path.into(),
                             access,
@@ -210,7 +198,7 @@ impl View {
         };
         let access = self.ai.access(&path);
         match self.root {
-            Some(root) if !is_outside(&path) => lower(access, root),
+            Some(root) if !is_outside(&path) => access.min(root),
             _ => access,
         }
     }
@@ -246,7 +234,7 @@ impl Policy {
             Self::Unknown => Access::Read,
             Self::Ai(rules) => {
                 let levels = rules.views.iter().map(|view| view.access(path, storage));
-                levels.fold(rules.consent, lower)
+                levels.fold(rules.consent, Access::min)
             }
         }
     }

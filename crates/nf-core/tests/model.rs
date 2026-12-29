@@ -129,7 +129,7 @@ param b type=bool default=#true",
 fn a_disturbed_project_becomes_canonical() {
     let disturbed = "\r\n\r\nai default=\"read\" {\r
   lock \"b.nfgraph\" sha256=\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"
-  level \"z\" edit; level \"a\" \"off\" }
+  level \"z\" edit; level \"a\" \"read\" }
 // output
 output dir=\"/ext/nf\" { // open
 
@@ -178,7 +178,7 @@ output dir=\"/ext/nf\" { // open
 } // close
 
 ai default=read {
-    level \"a\" off
+    level \"a\" read
     level \"z\" edit
     lock \"b.nfgraph\" sha256=\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"
 }
@@ -482,15 +482,15 @@ fn the_longest_level_gives_the_access() {
     let project = Project::parse(&file(
         "p.nfproj",
         "nodeflight-project version=1;name p;catalog c;top \"t.nfgraph\";output dir=\"/ext\"
-ai default=off { level lib read; level \"lib/a\" edit; level \"lib/a/x\" off }",
+ai default=edit { level lib read; level \"lib/a\" edit; level \"lib/a/x\" read }",
     ))
     .expect("project is valid");
     let ai = project.ai.expect("project has ai");
     for (path, expected) in [
         ("lib/a/y", Access::Edit),
-        ("lib/a/x", Access::Off),
+        ("lib/a/x", Access::Read),
         ("lib/ab", Access::Read),
-        ("library", Access::Off),
+        ("library", Access::Edit),
     ] {
         let path = nf_core::model::ProjectPath::new(path).expect("path is valid");
         assert_eq!(ai.access(&path), expected, "{path}");

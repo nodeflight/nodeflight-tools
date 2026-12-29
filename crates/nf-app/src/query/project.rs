@@ -112,7 +112,6 @@ pub struct LockEntry {
 /// Writes a level as the word of the file.
 fn level<S: Serializer>(access: &model::Access, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(match access {
-        model::Access::Off => "off",
         model::Access::Read => "read",
         model::Access::Edit => "edit",
     })
