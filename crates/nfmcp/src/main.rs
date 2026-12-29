@@ -25,12 +25,13 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use nf_app::Access;
 use nf_core::format::{self, FileKind, Format};
 use nf_core::netlist::Directory;
 use nf_mcp::Server;
 use rmcp::{ServiceExt, transport};
 
-use arguments::{Command, Consent, USAGE};
+use arguments::{Command, USAGE};
 use host::Headless;
 
 /// Reason why the server does not start or ends early.
@@ -69,7 +70,7 @@ fn print(text: &str) -> Result<(), Failure> {
 }
 
 /// Serves the project until the end of stdin.
-fn serve(path: &Path, consent: Consent) -> Result<(), Failure> {
+fn serve(path: &Path, consent: Access) -> Result<(), Failure> {
     let host = open(path, consent).map_err(Failure::Project)?;
     // One thread: the calls take turns at the project anyway.
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -94,7 +95,7 @@ fn serve(path: &Path, consent: Consent) -> Result<(), Failure> {
 }
 
 /// Opens the project, or returns the text of the error.
-fn open(path: &Path, consent: Consent) -> Result<Headless<Directory>, String> {
+fn open(path: &Path, consent: Access) -> Result<Headless<Directory>, String> {
     let shown = path.display().to_string();
     match FileKind::of_path(&shown) {
         Some(FileKind::Kdl(Format::Project)) => {}
@@ -104,6 +105,6 @@ fn open(path: &Path, consent: Consent) -> Result<Headless<Directory>, String> {
     let directory = Directory(path.parent().unwrap_or(Path::new("")).to_owned());
     // A path with a suffix has a name.
     let name = path.file_name().unwrap_or_default().display().to_string();
-    let host = Headless::open(directory, &name, consent.into());
+    let host = Headless::open(directory, &name, consent);
     host.map_err(|error| error.to_string())
 }

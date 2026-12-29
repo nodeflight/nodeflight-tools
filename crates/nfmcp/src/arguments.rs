@@ -29,8 +29,9 @@ Arguments:
   <project.nfproj>   Project file
 
 Options:
-  --access <level>   What AI clients can do at most: `read` files, or `edit`
-                     them. The `ai` node of the project file limits it per file
+  --access <level>   What AI clients can do at most: `read` the project, or
+                     also `edit` it. The `ai` node of the project file limits
+                     the edits per file
   -h, --help         Prints this help
   -V, --version      Prints the version";
 
@@ -42,23 +43,11 @@ const ACCESS: &str = "--access <read|edit>";
 pub enum Command {
     Help,
     Version,
-    Serve { project: PathBuf, consent: Consent },
-}
-
-/// Consent of the user. There is no server without one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Consent {
-    Read,
-    Edit,
-}
-
-impl From<Consent> for Access {
-    fn from(consent: Consent) -> Self {
-        match consent {
-            Consent::Read => Self::Read,
-            Consent::Edit => Self::Edit,
-        }
-    }
+    /// There is no server without the consent of the user.
+    Serve {
+        project: PathBuf,
+        consent: Access,
+    },
 }
 
 /// Parses the arguments after the name of the program. The error is the
@@ -103,10 +92,10 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, S
     }
 }
 
-fn parse_consent(level: &OsString) -> Result<Consent, String> {
+fn parse_consent(level: &OsString) -> Result<Access, String> {
     match level.to_str() {
-        Some("read") => Ok(Consent::Read),
-        Some("edit") => Ok(Consent::Edit),
+        Some("read") => Ok(Access::Read),
+        Some("edit") => Ok(Access::Edit),
         Some("") => Err(format!("Missing value of `{ACCESS}`")),
         _ => Err(format!(
             "Invalid access `{}`, expected read or edit",
@@ -125,7 +114,7 @@ fn shown(argument: &OsString) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Consent, parse};
+    use super::{Access, Command, parse};
 
     fn parsed(arguments: &[&str]) -> Result<Command, String> {
         parse(arguments.iter().map(Into::into))
@@ -139,10 +128,10 @@ mod tests {
                 consent,
             })
         };
-        let edit = serve("a.nfproj", Consent::Edit);
+        let edit = serve("a.nfproj", Access::Edit);
         assert_eq!(parsed(&["--access", "edit", "a.nfproj"]), edit);
         assert_eq!(parsed(&["a.nfproj", "--access=edit"]), edit);
-        let read = serve("-a", Consent::Read);
+        let read = serve("-a", Access::Read);
         assert_eq!(parsed(&["--access", "read", "--", "-a"]), read);
         assert_eq!(parsed(&["a", "-h"]), Ok(Command::Help));
         assert_eq!(parsed(&["--version"]), Ok(Command::Version));
