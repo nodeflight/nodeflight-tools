@@ -24,8 +24,10 @@ pub mod common;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
@@ -72,6 +74,7 @@ struct TestHost {
     watcher: ManualWatcher,
     /// Answer of a dialog of the system.
     choice: Rc<RefCell<Option<PathBuf>>>,
+    is_choosing: Rc<Cell<bool>>,
     directory_use: Rc<Cell<Option<DirectoryUse>>>,
 }
 
@@ -82,7 +85,14 @@ impl Host for TestHost {
 
     fn choose_project(&self, _directory: Option<&Path>) -> FileChoice {
         let choice = self.choice.borrow_mut().take();
-        Box::pin(async { choice })
+        let is_choosing = self.is_choosing.clone();
+        Box::pin(poll_fn(move |_| {
+            if is_choosing.get() {
+                Poll::Pending
+            } else {
+                Poll::Ready(choice.clone())
+            }
+        }))
     }
 
     fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice {
@@ -160,11 +170,13 @@ impl Place {
     pub fn start_at(state: &Path, start: Option<Start>) -> Editor {
         let watcher = ManualWatcher::default();
         let choice = Rc::new(RefCell::new(None));
+        let is_choosing = Rc::new(Cell::new(false));
         let directory_use = Rc::new(Cell::new(None));
         let host = TestHost {
             state: state.to_owned(),
             watcher: watcher.clone(),
             choice: choice.clone(),
+            is_choosing: is_choosing.clone(),
             directory_use: directory_use.clone(),
         };
         let harness = Harness::builder()
@@ -176,6 +188,7 @@ impl Place {
             harness,
             watcher,
             choice,
+            is_choosing,
             directory_use,
         };
         editor.settle();
@@ -194,6 +207,8 @@ pub struct Editor {
     pub harness: Harness<'static, App>,
     pub watcher: ManualWatcher,
     pub choice: Rc<RefCell<Option<PathBuf>>>,
+    /// A dialog of the system stays open while this is on.
+    pub is_choosing: Rc<Cell<bool>>,
     /// What the last dialog of the system for a directory was for.
     pub directory_use: Rc<Cell<Option<DirectoryUse>>>,
 }

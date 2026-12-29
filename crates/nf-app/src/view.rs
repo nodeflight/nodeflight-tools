@@ -65,6 +65,11 @@ impl<'w, S: Storage> View<'w, S> {
         }
     }
 
+    /// Returns whether the present texts load as a project.
+    pub fn is_loaded(&self) -> bool {
+        matches!(self.workspace.state, State::Loaded(_))
+    }
+
     /// Returns the input files of the project, sorted. A project that does not load has
     /// its own files only.
     pub fn files(&self) -> Vec<InputFile> {
@@ -94,7 +99,7 @@ impl<'w, S: Storage> View<'w, S> {
     }
 
     /// Checks that files have the content that a client has read.
-    pub(crate) fn check_revisions(&self, revisions: &Revisions) -> Result<(), Error> {
+    pub fn check_revisions(&self, revisions: &Revisions) -> Result<(), Error> {
         for (path, revision) in revisions {
             if self.revision(path)? != *revision {
                 let headline = format!("Changed file {path}, read it again");

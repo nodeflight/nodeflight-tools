@@ -19,7 +19,8 @@
 //! client. It depends neither on the transport nor on who owns the open project:
 //! a [`Host`] gives access to the [`Workspace`](nf_app::Workspace), and decides
 //! when changes come from the disk and go there. `nfmcp` is a host without user
-//! interface, on stdin and stdout.
+//! interface, on stdin and stdout. An [`Editor`] is a host with a window, and its server has
+//! tools for what the window shows as well.
 //!
 //! With the feature `http`, the module [`http`] serves the project of a program to the
 //! clients on the same computer.
@@ -33,6 +34,7 @@
 
 mod answer;
 mod arguments;
+mod editor;
 mod host;
 #[cfg(feature = "http")]
 pub mod http;
@@ -40,5 +42,8 @@ mod project;
 mod schema;
 mod server;
 
-pub use host::{EditError, Held, Host, HostKind, Unavailable};
+pub use editor::{
+    ActiveGraph, Busy, Editor, Item, OpenGraph, OpenInstance, Panel, Sight, Target, ViewError,
+};
+pub use host::{EditError, Held, Host, Unavailable};
 pub use server::Server;

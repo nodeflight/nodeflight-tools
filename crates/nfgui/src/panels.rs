@@ -190,6 +190,16 @@ pub fn request(
             let command = ViewCommand::OpenPanel(PanelKind::Catalog);
             Some(Request::View(command))
         }
+        CanvasEvent::Rename { item, at } => Some(Request::Rename {
+            tab: tab.id(),
+            graph,
+            item,
+            at,
+        }),
+        CanvasEvent::SelectAll => {
+            let tab = tab.id();
+            Some(Request::View(ViewCommand::SelectAll { tab, graph }))
+        }
     }
 }
 

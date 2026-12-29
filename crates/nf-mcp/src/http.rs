@@ -119,16 +119,16 @@ impl HttpServer {
     /// `token` gives the present token for each request; without one, no client gets in.
     /// `started` gets the address, or the reason why there is no server.
     pub fn start<H: Host>(
-        host: H,
+        server: Server<H>,
         port: u16,
         token: impl Fn() -> Option<Token> + Send + Sync + 'static,
         started: impl FnOnce(Result<SocketAddr, StartError>) + Send + 'static,
     ) -> Result<Self, StartError> {
         let end = CancellationToken::new();
-        let server = Self(end.clone());
+        let running = Self(end.clone());
         let thread = thread::Builder::new().name("clients".to_owned());
-        thread.spawn(move || run(host, port, token, started, end))?;
-        Ok(server)
+        thread.spawn(move || run(server, port, token, started, end))?;
+        Ok(running)
     }
 }
 
@@ -140,7 +140,7 @@ impl Drop for HttpServer {
 
 /// Serves until `end`.
 fn run<H: Host>(
-    host: H,
+    server: Server<H>,
     port: u16,
     token: impl Fn() -> Option<Token> + Send + Sync + 'static,
     started: impl FnOnce(Result<SocketAddr, StartError>),
@@ -166,7 +166,7 @@ fn run<H: Host>(
             Ok(address) => address,
             Err(error) => return started(Err(error.into())),
         };
-        let site = Site::new(Server::new(host), address.port(), token, &end);
+        let site = Site::new(server, address.port(), token, &end);
         let router = Router::new()
             .fallback(answer::<H>)
             .with_state(Arc::new(site));

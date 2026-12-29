@@ -18,35 +18,44 @@
 #[path = "../../../nf-core/tests/common/mod.rs"]
 mod common;
 
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use common::projects::{self, Files};
 use nf_app::command::from_json;
-use nf_app::{Access, Origin, Workspace};
+use nf_app::{Access, Origin, Revision, Workspace};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
 use super::{GraphField, Server};
 use crate::answer::LIMIT;
 use crate::arguments::Parameters;
-use crate::host::{EditError, Host, HostKind, Unavailable};
+use crate::editor::{ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Sight, Target, ViewError};
+use crate::host::{EditError, Host, Unavailable};
 
 const GRAPH: &str = "system.nfgraph";
 
 /// Host like a window: the user sees each edit and saves it.
 #[derive(Clone)]
-struct Window(Arc<Mutex<Workspace<Files>>>);
+struct Window(Arc<Mutex<Workspace<Files>>>, Arc<Mutex<Sight>>);
 
 impl Window {
     fn new(files: &Files) -> Self {
         let workspace = Workspace::open(files.clone(), "bench-lib.nfproj");
         let mut workspace = workspace.expect("project opens");
         workspace.set_ai_consent(Some(Access::Edit));
-        Self(Arc::new(Mutex::new(workspace)))
+        Self(Arc::new(Mutex::new(workspace)), Arc::default())
     }
 
     fn workspace(&self) -> MutexGuard<'_, Workspace<Files>> {
         self.0.lock().expect("no test panics with the lock")
+    }
+
+    /// Returns the present revision of the top graph.
+    fn revision(&self) -> Revision {
+        let workspace = self.workspace();
+        let view = workspace.view(Origin::Ai).expect("client has access");
+        view.revision(GRAPH).expect("file is there")
     }
 
     /// Edits the project as the user.
@@ -58,8 +67,6 @@ impl Window {
 }
 
 impl Host for Window {
-    const KIND: HostKind = HostKind::Editor;
-
     type Storage = Files;
 
     fn read<T>(&mut self, visit: impl FnOnce(&Workspace<Files>) -> T) -> Result<T, Unavailable> {
@@ -71,6 +78,44 @@ impl Host for Window {
         edit: impl Fn(&mut Workspace<Files>) -> Result<T, E>,
     ) -> Result<T, EditError<E>> {
         edit(&mut self.workspace()).map_err(EditError::Refused)
+    }
+}
+
+/// Shows one graph at a time. The panel Pins stands for one that a dialog covers.
+impl Editor for Window {
+    fn sight<T>(
+        &mut self,
+        visit: impl FnOnce(&Workspace<Files>, &Sight) -> T,
+    ) -> Result<T, Unavailable> {
+        let sight = self.1.lock().expect("no test panics with the lock");
+        Ok(visit(&self.workspace(), &sight))
+    }
+
+    fn show<E>(
+        &mut self,
+        find: impl Fn(&Workspace<Files>) -> Result<Target, E>,
+    ) -> Result<(), ViewError<E>> {
+        let target = find(&self.workspace()).map_err(ViewError::Refused)?;
+        let mut sight = self.1.lock().expect("no test panics with the lock");
+        sight.open = vec![OpenGraph {
+            path: target.graph,
+            instance: None,
+        }];
+        sight.active = Some(ActiveGraph {
+            open: 0,
+            selection: target.items,
+        });
+        Ok(())
+    }
+
+    fn set_panel(&mut self, panel: Panel, is_open: bool) -> Result<(), ViewError<Infallible>> {
+        if panel == Panel::Pins {
+            return Err(ViewError::Busy(Busy::Dialog));
+        }
+        let mut sight = self.1.lock().expect("no test panics with the lock");
+        sight.panel.retain(|own| *own != panel);
+        sight.panel.extend(is_open.then_some(panel));
+        Ok(())
     }
 }
 
@@ -86,7 +131,7 @@ fn files() -> Files {
 }
 
 /// Returns the text of an answer, or of an error.
-fn text(result: CallToolResult) -> Result<String, String> {
+fn text_of(result: CallToolResult) -> Result<String, String> {
     let blocks = result.content.iter().filter_map(|block| block.as_text());
     let text = blocks.map(|block| block.text.clone()).collect();
     if result.is_error == Some(true) {
@@ -97,14 +142,14 @@ fn text(result: CallToolResult) -> Result<String, String> {
 }
 
 fn json(result: CallToolResult) -> Value {
-    let text = text(result).expect("call has an answer");
+    let text = text_of(result).expect("call has an answer");
     serde_json::from_str(&text).expect("answer is JSON")
 }
 
 #[test]
 fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
     let window = Window::new(&files());
-    let server = Server::new(window.clone());
+    let server = Server::of_editor(window.clone());
     let graph = json(server.get_graph(Parameters::new(json!({}))));
     let edit = json!({
         "label": "Move low-pass",
@@ -124,9 +169,9 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
     next["revision"] = answer["revision"].clone();
     let error = "[conflict error]: Changed file system.nfgraph, read it again".to_owned();
     let result = server.apply_commands(Parameters::new(next));
-    assert_eq!(text(result), Err(error));
+    assert_eq!(text_of(result), Err(error));
     let step = answer["step"].as_str().expect("edit is a step");
-    let undo = || text(server.undo(Parameters::new(json!({"step": step}))));
+    let undo = || text_of(server.undo(Parameters::new(json!({"step": step}))));
     let error = format!("[history error]: Cannot undo step {step}, other step first");
     assert_eq!(undo(), Err(error));
     window
@@ -141,7 +186,7 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
 #[test]
 fn a_block_of_a_module_with_a_warning_is_refused() {
     let window = Window::new(&files());
-    let server = Server::new(window.clone());
+    let server = Server::of_editor(window.clone());
     let graph = json(server.get_graph(Parameters::new(json!({}))));
     let add = json!({
         "label": "Add",
@@ -150,14 +195,14 @@ fn a_block_of_a_module_with_a_warning_is_refused() {
     });
     let error = "[confirmation error]: Unconfirmed arming_always in block n of system.nfgraph, confirm in editor";
     let result = server.apply_commands(Parameters::new(add));
-    assert_eq!(text(result), Err(error.to_owned()));
+    assert_eq!(text_of(result), Err(error.to_owned()));
     assert_eq!(window.workspace().undo_steps().count(), 0);
 }
 
 /// A label of a permit follows the rules of its wires, which need no confirmation.
 #[test]
 fn a_label_of_a_permit_needs_no_confirmation() {
-    let server = Server::new(Window::new(&files()));
+    let server = Server::of_editor(Window::new(&files()));
     let graph = json(server.get_graph(Parameters::new(json!({}))));
     let block = |name: &str, module: &str| json!({"op": "add_block", "in": GRAPH, "name": name, "module": module, "at": [0, 900], "arg": {"schedule": "fast"}});
     let tag = json!({"front": {"at": [200, 900]}});
@@ -184,7 +229,7 @@ fn a_label_of_a_permit_needs_no_confirmation() {
 fn the_texts_name_labels() {
     use rmcp::ServerHandler;
 
-    let server = Server::new(Window::new(&files()));
+    let server = Server::of_editor(Window::new(&files()));
     let instructions = server.get_info().instructions.expect("server has some");
     assert!(instructions.contains("`<label>.<tag>`"), "{instructions}");
     for tool in ["get_graph", "get_block"] {
@@ -199,19 +244,19 @@ fn the_texts_name_labels() {
 #[test]
 fn a_step_of_the_user_is_unknown() {
     let window = Window::new(&files());
-    let server = Server::new(window.clone());
+    let server = Server::of_editor(window.clone());
     window.edit(r#"[{"op": "move_block", "in": "system.nfgraph", "name": "lp", "at": [2, 2]}]"#);
     let step = window.workspace().undo_steps().next().map(|step| step.id());
     let step = step.expect("edit is a step");
     let arguments = json!({"step": step});
     let error = format!("[history error]: Unknown step {step} to undo");
     let result = server.undo(Parameters::new(arguments.clone()));
-    assert_eq!(text(result), Err(error));
+    assert_eq!(text_of(result), Err(error));
     let undone = window.workspace().undo(Origin::User);
     undone.expect("step can be undone");
     let error = format!("[history error]: Unknown step {step} to redo");
     let result = server.redo(Parameters::new(arguments));
-    assert_eq!(text(result), Err(error));
+    assert_eq!(text_of(result), Err(error));
     let steps = json(server.get_steps(Parameters::new(json!({}))));
     assert_eq!(steps, json!({"undo": [], "redo": []}));
 }
@@ -219,7 +264,7 @@ fn a_step_of_the_user_is_unknown() {
 #[test]
 fn a_preview_leaves_the_project_as_it_is() {
     let window = Window::new(&files());
-    let server = Server::new(window.clone());
+    let server = Server::of_editor(window.clone());
     let graph = json(server.get_graph(Parameters::new(json!({}))));
     let preview = json!({
         "commands": [
@@ -252,7 +297,7 @@ fn fields_choose_parts_of_a_graph() {
         "input pos from=\"in\"",
         "input pos from=\"l.t\"",
     );
-    let server = Server::new(Window::new(&files));
+    let server = Server::of_editor(Window::new(&files));
     let ask = |fields: Value| {
         let arguments = json!({"graph": "wave/lowpass1", "fields": fields});
         json(server.get_graph(Parameters::new(arguments)))
@@ -283,8 +328,8 @@ fn a_large_answer_is_an_error_with_a_hint() {
     graph.extend(line.repeat(lines).as_bytes());
     let blocks = |index: usize| format!("block b{index} module=missing {{ at 0 {index}; }}\n");
     graph.extend((0..200).map(blocks).collect::<String>().as_bytes());
-    let server = Server::new(Window::new(&files));
-    let read = |arguments: Value| text(server.read_file(Parameters::new(arguments)));
+    let server = Server::of_editor(Window::new(&files));
+    let read = |arguments: Value| text_of(server.read_file(Parameters::new(arguments)));
     let error = read(json!({"path": GRAPH})).expect_err("file is large");
     assert!(error.starts_with("[size error]: Answer of "), "{error}");
     assert!(
@@ -311,8 +356,84 @@ fn a_large_answer_is_an_error_with_a_hint() {
 /// A schema of the whole batch is an answer too.
 #[test]
 fn the_schema_of_all_commands_is_within_the_limit() {
-    let server = Server::new(Window::new(&files()));
-    let whole = text(server.get_command_schema(Parameters::new(json!({}))));
+    let server = Server::of_editor(Window::new(&files()));
+    let whole = text_of(server.get_command_schema(Parameters::new(json!({}))));
     let size = whole.expect("schema is an answer").len();
     assert!(size < LIMIT / 2, "{size} bytes");
+}
+
+const VIEW_TOOLS: [&str; 3] = ["get_view", "set_panel", "show"];
+
+#[test]
+fn only_an_editor_has_tools_for_the_window() {
+    use rmcp::ServerHandler;
+
+    let window = Window::new(&files());
+    let (editor, headless) = (
+        Server::of_editor(window.clone()),
+        Server::headless(window.clone()),
+    );
+    let names = |server: &Server<Window>| {
+        let tools = server.tools.list_all().into_iter();
+        let mut names: Vec<_> = tools.map(|tool| tool.name.to_string()).collect();
+        names.sort_unstable();
+        names
+    };
+    let mut others = names(&editor);
+    others.retain(|name| !VIEW_TOOLS.contains(&name.as_str()));
+    assert_eq!(others.len() + VIEW_TOOLS.len(), names(&editor).len());
+    assert_eq!(names(&headless), others);
+    let text = |server: &Server<Window>| server.get_info().instructions.expect("server has some");
+    for tool in ["get_view", "set_panel", "show points"] {
+        assert!(text(&editor).contains(tool) && !text(&headless).contains(tool));
+    }
+    // None of them needs the right to edit, and none changes the project.
+    window.workspace().set_ai_consent(Some(Access::Read));
+    let revision = window.revision();
+    let shown = json(editor.show(Parameters::new(
+        json!({"graph": GRAPH, "items": [{"block": "lp"}], "revision": {GRAPH: revision}}),
+    )));
+    assert_eq!(
+        shown,
+        json!({
+            "open": [{"in": GRAPH}],
+            "active": {"open": 0, "selection": [{"block": "lp"}]},
+            "panel": [],
+            "revision": {GRAPH: revision},
+        })
+    );
+    let opened = editor.set_panel(Parameters::new(json!({"panel": "stages", "open": true})));
+    assert_eq!(json(opened)["panel"], json!(["stages"]));
+    let refused = editor.set_panel(Parameters::new(json!({"panel": "pins", "open": true})));
+    let error = "[view error]: Cannot change view, dialog open in editor".to_owned();
+    assert_eq!(text_of(refused), Err(error));
+    assert_eq!(window.workspace().unsaved().count(), 0);
+    assert_eq!(window.workspace().undo_steps().count(), 0);
+}
+
+/// A name means the item that the client has read, or nothing.
+#[test]
+fn items_belong_to_the_revision_that_a_client_has_read() {
+    let window = Window::new(&files());
+    let server = Server::of_editor(window.clone());
+    let show = |revision: Value| {
+        let arguments = json!({"graph": GRAPH, "items": [{"note": 0}], "revision": revision});
+        text_of(server.show(Parameters::new(arguments)))
+    };
+    let old = window.revision();
+    assert!(show(json!({GRAPH: old})).is_ok());
+    let error = format!("[argument error]: Missing revision of {GRAPH}");
+    assert_eq!(show(json!({})), Err(error));
+    window.edit(r#"[{"op": "move_block", "in": "system.nfgraph", "name": "lp", "at": [2, 2]}]"#);
+    let error = format!("[conflict error]: Changed file {GRAPH}, read it again");
+    assert_eq!(show(json!({GRAPH: old})), Err(error));
+    assert!(show(json!({GRAPH: window.revision()})).is_ok());
+
+    let show = |arguments: Value| text_of(server.show(Parameters::new(arguments)));
+    let items = vec![Item::Note(0); 201];
+    let many = json!({"graph": GRAPH, "items": items, "revision": {}});
+    let error = "[argument error]: Invalid number of items, limit 200".to_owned();
+    assert_eq!(show(many), Err(error));
+    let unknown = show(json!({"graph": "none", "revision": {}}));
+    assert_eq!(unknown, Err("[query error]: Unknown graph none".to_owned()));
 }

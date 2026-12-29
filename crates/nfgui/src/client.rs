@@ -26,10 +26,13 @@
 //!   the window as a [`Proposal`]. The window takes the copy in place of its state when that is
 //!   still the one that the copy was made from. Otherwise the call starts again with the new
 //!   state.
+//! - The desk also has what the window shows. A call that changes this goes to the window with
+//!   the version of the state that its names are from.
 //!
 //! The lock of the desk is held for the exchange of a pointer only, so the window never waits
 //! for a call.
 
+use std::convert::Infallible;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,12 +43,15 @@ use std::time::{Duration, Instant};
 pub use nf_app::Access as Level;
 use nf_app::Workspace;
 use nf_core::netlist::Directory;
+use nf_mcp::Server;
 use nf_mcp::http::{HttpServer, StartError};
-use nf_mcp::{EditError, Held, HostKind, Unavailable};
+use nf_mcp::{Busy, EditError, Editor, Held, Panel, Sight, Target, Unavailable, ViewError};
 use serde_json::json;
 
+use crate::command::ViewCommand;
 use crate::host::Wake;
 use crate::kept::{KeepError, Kept};
+use crate::sight;
 
 /// Time for the window to answer a call that edits.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -122,7 +128,8 @@ impl fmt::Display for ClientError {
 
 impl ClientAccess {
     /// Starts a server for `project`, which has the consent of the user for `level`. `wake`
-    /// runs when there is something for the window to do.
+    /// runs when there is something for the window to do. What the window shows follows with
+    /// [`Link::show`].
     pub fn start(
         project: &Arc<Project>,
         level: Level,
@@ -138,12 +145,13 @@ impl ClientAccess {
         }
         let desk = Arc::new(Desk(Mutex::new(Some(Sheet {
             project: project.clone(),
+            sight: Sight::default(),
             last_call: None,
         }))));
-        let (edits, proposals) = channel();
+        let (calls, waiting) = channel();
         let host = Served {
             desk: desk.clone(),
-            edits,
+            calls,
             wake: wake.clone(),
         };
         let (sender, started) = channel();
@@ -153,11 +161,11 @@ impl ClientAccess {
             let _ = sender.send(result);
             wake();
         };
-        match HttpServer::start(host, port, move || kept.token(), tell) {
+        match HttpServer::start(Server::of_editor(host), port, move || kept.token(), tell) {
             Ok(server) => Self::Starting {
                 link: Link {
                     desk,
-                    proposals,
+                    waiting,
                     _server: server,
                 },
                 started,
@@ -199,7 +207,7 @@ impl ClientAccess {
 /// project, and none changes it.
 pub struct Link {
     desk: Arc<Desk>,
-    proposals: Receiver<Proposal>,
+    waiting: Receiver<Call>,
     /// Ends the sessions, a moment later.
     _server: HttpServer,
 }
@@ -213,20 +221,26 @@ impl Drop for Link {
 }
 
 impl Link {
-    /// Shows the present state of the project to the calls that come from now on.
-    pub fn show(&self, project: &Arc<Project>) {
+    /// Shows the present state of the project and of the window to the calls that come from
+    /// now on.
+    pub fn show(&self, project: &Arc<Project>, sight: Sight) {
         let last = match &mut *self.desk.sheet() {
-            Some(sheet) if !Arc::ptr_eq(&sheet.project, project) => {
-                Some(std::mem::replace(&mut sheet.project, project.clone()))
+            Some(sheet) => {
+                sheet.sight = sight;
+                let is_new = !Arc::ptr_eq(&sheet.project, project);
+                is_new.then(|| std::mem::replace(&mut sheet.project, project.clone()))
             }
-            _ => None,
+            None => None,
         };
         drop(last);
     }
 
-    /// Returns the next edit of a client that still waits for its answer.
-    pub fn proposal(&self) -> Option<Proposal> {
-        self.proposals.try_iter().find(Proposal::claim)
+    /// Returns the next call that still waits for its answer.
+    pub fn call(&self) -> Option<Call> {
+        self.waiting.try_iter().find(|call| match call {
+            Call::Edit(proposal) => proposal.claim(),
+            Call::View(request) => request.claim(),
+        })
     }
 
     /// Returns the time since the last call; `None` before the first one.
@@ -236,50 +250,92 @@ impl Link {
     }
 }
 
-/// Edit of a client that waits for the window.
+/// Call that waits for the window.
+pub enum Call {
+    Edit(Waiting<Proposal, EditAnswer>),
+    View(Waiting<ViewCommand, ViewAnswer>),
+}
+
+/// Request of a call to the window, with the way back.
+pub struct Waiting<T, A> {
+    request: T,
+    /// Either the window has the request, or the call has given up.
+    is_claimed: Arc<AtomicBool>,
+    answer: Sender<A>,
+}
+
+/// Edit of a client.
 pub struct Proposal {
     /// State that the edit was made from.
     base: Arc<Project>,
     /// State with the edit.
     edited: Arc<Project>,
-    /// Either the window has the edit, or the call has given up.
-    is_claimed: Arc<AtomicBool>,
-    answer: Sender<Answer>,
 }
 
 /// What the window does with a proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answer {
+pub enum EditAnswer {
     Taken,
     /// The project has another state by now.
     Outdated,
     Held(Held),
 }
 
-impl Proposal {
-    /// Takes the proposal unless the call has given up.
+/// What the window does with a command for the view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewAnswer {
+    Done,
+    /// The project has another state by now.
+    Outdated,
+    Busy(Busy),
+    /// Error of the window.
+    Failed(String),
+}
+
+/// Answer that the call has not got yet. It comes after the window has shown its new state,
+/// so that the next call finds that.
+#[must_use]
+pub struct Reply<A> {
+    answer: A,
+    sender: Sender<A>,
+}
+
+impl<T, A> Waiting<T, A> {
+    /// Takes the request unless the call has given up.
     fn claim(&self) -> bool {
         !self.is_claimed.swap(true, Ordering::AcqRel)
     }
 
-    /// Puts the edited state in place of `project`. Returns whether that was possible.
-    pub fn apply(self, project: &mut Arc<Project>, link: &Link) -> bool {
-        // The base keeps its place in the memory, so no other state can have it.
-        let is_current = Arc::ptr_eq(&self.base, project);
-        let answer = if is_current {
-            *project = self.edited;
-            // Before the answer, so that the next call finds the edit.
-            link.show(project);
-            Answer::Taken
-        } else {
-            Answer::Outdated
-        };
-        let _ = self.answer.send(answer);
-        is_current
+    /// Lets `decide` carry out the request.
+    pub fn answer(self, decide: impl FnOnce(T) -> A) -> Reply<A> {
+        Reply {
+            answer: decide(self.request),
+            sender: self.answer,
+        }
+    }
+}
+
+impl<A> Reply<A> {
+    pub fn answer(&self) -> &A {
+        &self.answer
     }
 
-    pub fn refuse(self, reason: Held) {
-        let _ = self.answer.send(Answer::Held(reason));
+    pub fn send(self) {
+        // The access can have ended.
+        let _ = self.sender.send(self.answer);
+    }
+}
+
+impl Proposal {
+    /// Puts the edited state in place of `project`, if that is the one of the edit.
+    pub fn apply(self, project: &mut Arc<Project>) -> EditAnswer {
+        // The base keeps its place in the memory, so no other state can have it.
+        if Arc::ptr_eq(&self.base, project) {
+            *project = self.edited;
+            EditAnswer::Taken
+        } else {
+            EditAnswer::Outdated
+        }
     }
 }
 
@@ -288,6 +344,8 @@ struct Desk(Mutex<Option<Sheet>>);
 
 struct Sheet {
     project: Arc<Project>,
+    /// What the window shows of the project.
+    sight: Sight,
     last_call: Option<Instant>,
 }
 
@@ -301,7 +359,7 @@ impl Desk {
 /// Side of the server.
 struct Served {
     desk: Arc<Desk>,
-    edits: Sender<Proposal>,
+    calls: Sender<Call>,
     wake: Wake,
 }
 
@@ -326,39 +384,56 @@ impl Served {
         project.ok_or(Unavailable::Ended)
     }
 
-    /// Lets the window decide about an edit until `end`.
-    fn propose(
+    /// Lets the window answer a request until `end`; `None` when it does not.
+    fn ask<T, A>(
         &self,
-        base: Arc<Project>,
-        edited: Project,
+        request: T,
+        call: impl FnOnce(Waiting<T, A>) -> Call,
         end: Instant,
-    ) -> Result<Answer, Unavailable> {
+    ) -> Result<Option<A>, Unavailable> {
         let (answer, answers) = channel();
         let is_claimed = Arc::new(AtomicBool::new(false));
-        let proposal = Proposal {
-            base,
-            edited: Arc::new(edited),
+        let call = call(Waiting {
+            request,
             is_claimed: is_claimed.clone(),
             answer,
-        };
-        let ended = |_| Unavailable::Ended;
-        self.edits.send(proposal).map_err(|_| Unavailable::Ended)?;
+        });
+        self.calls.send(call).map_err(|_| Unavailable::Ended)?;
         (self.wake)();
         match answers.recv_timeout(end.saturating_duration_since(Instant::now())) {
-            Ok(answer) => Ok(answer),
+            Ok(answer) => Ok(Some(answer)),
             Err(RecvTimeoutError::Disconnected) => Err(Unavailable::Ended),
             Err(RecvTimeoutError::Timeout) if is_claimed.swap(true, Ordering::AcqRel) => {
                 // The window has it in its hands.
-                answers.recv().map_err(ended)
+                answers.recv().map(Some).map_err(|_| Unavailable::Ended)
             }
-            Err(RecvTimeoutError::Timeout) => Ok(Answer::Held(Held::Silent)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
         }
+    }
+
+    /// Lets the window carry out a command that `make` builds for the present project.
+    fn command<E>(
+        &self,
+        make: impl Fn(&Project) -> Result<ViewCommand, ViewError<E>>,
+    ) -> Result<(), ViewError<E>> {
+        self.enter().map_err(ViewError::Unavailable)?;
+        let end = Instant::now() + PATIENCE;
+        for _ in 0..ATTEMPTS {
+            let project = self.project().map_err(ViewError::Unavailable)?;
+            let answer = self.ask(make(&project)?, Call::View, end);
+            match answer.map_err(ViewError::Unavailable)? {
+                Some(ViewAnswer::Done) => return Ok(()),
+                Some(ViewAnswer::Outdated) => {}
+                Some(ViewAnswer::Busy(busy)) => return Err(ViewError::Busy(busy)),
+                Some(ViewAnswer::Failed(error)) => return Err(ViewError::Unknown(error)),
+                None => return Err(ViewError::Silent),
+            }
+        }
+        Err(ViewError::Restless)
     }
 }
 
 impl nf_mcp::Host for Served {
-    const KIND: HostKind = HostKind::Editor;
-
     type Storage = Directory;
 
     fn read<T>(&mut self, visit: impl FnOnce(&Project) -> T) -> Result<T, Unavailable> {
@@ -382,14 +457,53 @@ impl nf_mcp::Host for Served {
             if edited.version() == base.version() {
                 return Ok(value);
             }
-            let answer = self.propose(base, edited, end);
+            let edited = Arc::new(edited);
+            let answer = self.ask(Proposal { base, edited }, Call::Edit, end);
             match answer.map_err(EditError::Unavailable)? {
-                Answer::Taken => return Ok(value),
-                Answer::Outdated => {}
-                Answer::Held(reason) => return Err(EditError::Held(reason)),
+                Some(EditAnswer::Taken) => return Ok(value),
+                Some(EditAnswer::Outdated) => {}
+                Some(EditAnswer::Held(reason)) => return Err(EditError::Held(reason)),
+                None => return Err(EditError::Held(Held::Silent)),
             }
         }
         Err(EditError::Held(Held::Restless))
+    }
+}
+
+impl Editor for Served {
+    fn sight<T>(&mut self, visit: impl FnOnce(&Project, &Sight) -> T) -> Result<T, Unavailable> {
+        self.enter()?;
+        let sheet = self.desk.sheet();
+        let present = sheet
+            .as_ref()
+            .map(|sheet| (sheet.project.clone(), sheet.sight.clone()));
+        // The lock is free while the call works.
+        drop(sheet);
+        let (project, sight) = present.ok_or(Unavailable::Ended)?;
+        let value = visit(&project, &sight);
+        // The access can have ended in the meantime.
+        self.project()?;
+        Ok(value)
+    }
+
+    fn show<E>(
+        &mut self,
+        find: impl Fn(&Project) -> Result<Target, E>,
+    ) -> Result<(), ViewError<E>> {
+        self.command(|project| {
+            let target = find(project).map_err(ViewError::Refused)?;
+            sight::command(project, target).map_err(ViewError::Unknown)
+        })
+    }
+
+    fn set_panel(&mut self, panel: Panel, is_open: bool) -> Result<(), ViewError<Infallible>> {
+        self.command(|_| {
+            Ok(if is_open {
+                ViewCommand::OpenPanel(panel.into())
+            } else {
+                ViewCommand::ClosePanel(panel.into())
+            })
+        })
     }
 }
 

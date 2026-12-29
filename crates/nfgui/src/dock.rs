@@ -17,7 +17,9 @@
 //! Arrangement of the panels around the graphs. The only module that knows
 //! `egui_tiles`.
 
-use eframe::egui::{Id, Margin, Painter, Rect, StrokeKind, Ui, UiBuilder, Visuals, WidgetText};
+use eframe::egui::{
+    Id, Margin, Painter, Rect, Sense, StrokeKind, Ui, UiBuilder, Visuals, WidgetText,
+};
 use egui_tiles::{
     Container, Linear, LinearDir, SimplificationOptions, Tabs, Tile, TileId, Tiles, Tree,
     UiResponse,
@@ -104,7 +106,7 @@ enum Pane {
 ///
 /// The user drags panels by their tabs. The graphs have no tab, and no panel can
 /// go into their area as a second tab.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Dock {
     tree: Tree<Pane>,
 }
@@ -140,6 +142,26 @@ impl Dock {
             self.tree = before;
             ui.request_repaint();
         }
+    }
+
+    /// Takes the clicks and the drags on the panels in place of their widgets, after
+    /// [`Dock::show`] in the same `ui`. Returns whether the user has just pressed a button
+    /// there.
+    pub fn shield(&self, ui: &Ui) -> bool {
+        let tiles = &self.tree.tiles;
+        let graphs = graphs_group(tiles);
+        let groups = tiles.tile_ids().filter(|tile| {
+            let container = tiles.get_container(*tile);
+            matches!(container, Some(Container::Tabs(_))) && Some(*tile) != graphs
+        });
+        let mut is_pressed = false;
+        for (tile, rect) in groups.filter_map(|tile| Some((tile, tiles.rect(tile)?))) {
+            // Not a place for the focus of the keyboard.
+            let sense = Sense::CLICK | Sense::DRAG;
+            let shield = ui.interact(rect, ui.scope_id().with(("shield", tile)), sense);
+            is_pressed |= shield.is_pointer_button_down_on();
+        }
+        is_pressed && ui.input(|input| input.pointer.any_pressed())
     }
 
     pub fn is_open(&self, kind: PanelKind) -> bool {

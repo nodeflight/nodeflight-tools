@@ -16,7 +16,7 @@
 //! Owner of a project without user interface.
 
 use nf_app::{Access, Error, Origin, Storage, Workspace};
-use nf_mcp::{EditError, Host, HostKind, Unavailable};
+use nf_mcp::{EditError, Host, Unavailable};
 
 /// Project whose state is the one on the disk. A call takes up the changes of
 /// others first, and an edit is saved before the call ends.
@@ -46,8 +46,6 @@ impl<S: Storage> Headless<S> {
 }
 
 impl<S: Storage + Clone + Send + 'static> Host for Headless<S> {
-    const KIND: HostKind = HostKind::Headless;
-
     type Storage = S;
 
     fn read<T>(&mut self, visit: impl FnOnce(&Workspace<S>) -> T) -> Result<T, Unavailable> {

@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //! Answers and errors of the tools.
 
+use std::convert::Infallible;
 use std::fmt;
 
 use nf_app::query::{Diagnostics, Finding, Query, StepAnswer};
@@ -26,6 +27,7 @@ use nf_core::model::SourceFile;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
+use crate::editor::{Busy, Sight, ViewError};
 use crate::host::{Held, Unavailable};
 
 /// Largest text of an answer in bytes, some 20000 tokens.
@@ -45,6 +47,8 @@ pub(crate) enum Failure {
     Refused(BatchError),
     /// The edit did not reach the storage.
     NotSaved(nf_app::Error),
+    /// The window of the editor is as before.
+    View(ViewFailure),
     /// The answer has no JSON form.
     Internal,
     /// The answer is beyond the limit.
@@ -52,6 +56,37 @@ pub(crate) enum Failure {
         size: usize,
         hint: &'static str,
     },
+}
+
+/// Reason why a window does not show what a client asks for.
+#[derive(Debug)]
+pub(crate) enum ViewFailure {
+    Busy(Busy),
+    Silent,
+    Restless,
+    /// The names are those of texts that the window does not show.
+    Invalid,
+    /// Error of the window.
+    Unknown(String),
+}
+
+impl fmt::Display for ViewFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Busy(Busy::Dialog) => "[view error]: Cannot change view, dialog open in editor",
+            Self::Busy(Busy::Text) => "[view error]: Cannot change view, text entry of user open",
+            Self::Busy(Busy::Menu) => "[view error]: Cannot change view, menu open in editor",
+            Self::Busy(Busy::Action) => {
+                "[view error]: Cannot change view, action of user in progress"
+            }
+            Self::Silent => "[editor error]: Missing answer of window, view unchanged",
+            Self::Restless => {
+                "[conflict error]: Cannot change view, project changed during each attempt"
+            }
+            Self::Invalid => "[view error]: Cannot show items, project has errors",
+            Self::Unknown(error) => error,
+        })
+    }
 }
 
 impl fmt::Display for Failure {
@@ -79,6 +114,7 @@ impl fmt::Display for Failure {
             Self::Project(error) => error.fmt(f),
             Self::Refused(error) => error.fmt(f),
             Self::NotSaved(error) => write!(f, "{error}, edit dropped, read the files again"),
+            Self::View(failure) => failure.fmt(f),
             Self::Internal => f.write_str("[internal error]: Cannot write answer"),
             Self::Large { size, hint } => {
                 write!(
@@ -105,6 +141,25 @@ impl From<BatchError> for Failure {
 impl From<Unavailable> for Failure {
     fn from(reason: Unavailable) -> Self {
         Self::Unavailable(reason)
+    }
+}
+
+impl From<Infallible> for Failure {
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
+}
+
+impl<E: Into<Self>> From<ViewError<E>> for Failure {
+    fn from(error: ViewError<E>) -> Self {
+        Self::View(match error {
+            ViewError::Unavailable(reason) => return Self::Unavailable(reason),
+            ViewError::Refused(error) => return error.into(),
+            ViewError::Busy(busy) => ViewFailure::Busy(busy),
+            ViewError::Silent => ViewFailure::Silent,
+            ViewError::Restless => ViewFailure::Restless,
+            ViewError::Unknown(error) => ViewFailure::Unknown(error),
+        })
     }
 }
 
@@ -202,6 +257,27 @@ impl EditAnswer {
             revision,
             report: query.diagnostics().into(),
         }
+    }
+}
+
+/// What the window shows, with the revisions for its names.
+#[derive(Serialize)]
+pub(crate) struct ViewAnswer {
+    #[serde(flatten)]
+    sight: Sight,
+    /// `None` while the project does not load, since the window shows an earlier state then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<Revisions>,
+}
+
+impl ViewAnswer {
+    pub(crate) fn new<S: Storage>(view: &View<'_, S>, sight: Sight) -> Self {
+        let revision = view.is_loaded().then(|| {
+            let paths = sight.open.iter().map(|graph| &graph.path);
+            let known = paths.filter_map(|path| Some((path.clone(), view.revision(path).ok()?)));
+            known.collect()
+        });
+        Self { sight, revision }
     }
 }
 

@@ -144,6 +144,14 @@ pub enum Request {
         tab: TabId,
         labelling: Labelling,
     },
+    /// Opens the field for the name of an item of the graph in a tab. A refusal appears at
+    /// the place `at`.
+    Rename {
+        tab: TabId,
+        graph: String,
+        item: ItemId,
+        at: Point,
+    },
     /// Asks for the name of a new graph of the project.
     NewGraph,
     /// Action on a stage of the project that the user saw.

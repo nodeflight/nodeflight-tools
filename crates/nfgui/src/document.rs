@@ -32,13 +32,13 @@ use nf_core::format::FileKind;
 use nf_core::model::Graph;
 use nf_core::netlist::Directory;
 use nf_diagram::{Edit, Mode, Picture};
-use nf_mcp::Held;
+use nf_mcp::{Held, Sight};
 use nf_watch::{Status, Target, Watch};
 
 use crate::analyst::Analyst;
 use crate::changes::{Changes, Comparison};
 use crate::claim::Lease;
-use crate::client::{self, ClientAccess, Level, Project};
+use crate::client::{self, ClientAccess, EditAnswer, Level, Project, Proposal};
 use crate::host::{Host, Wake};
 use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
 
@@ -529,7 +529,6 @@ impl Document {
         if level != self.client_level() {
             self.workspace_mut().set_ai_consent(level);
         }
-        self.show_to_client();
     }
 
     /// Lets AI clients in with a level. A server that runs goes on with it; a new one
@@ -559,10 +558,10 @@ impl Document {
         }
     }
 
-    /// Lets clients see the present state. A state that they have already costs nothing.
-    pub fn show_to_client(&self) {
+    /// Lets clients see the present state, and what the window shows of it.
+    pub fn show_to_client(&self, sight: Sight) {
         if let Some(link) = self.client.link() {
-            link.show(&self.workspace);
+            link.show(&self.workspace, sight);
         }
     }
 
@@ -581,23 +580,20 @@ impl Document {
         }
     }
 
-    /// Takes the edits of AI clients that wait. Returns whether the project has changed.
-    /// `is_asked` tells that a question about the present changes is open.
-    pub fn take_client_edits(&mut self, is_asked: bool, now: f64) -> bool {
-        let mut is_changed = false;
-        while let Some(link) = self.client.link()
-            && let Some(proposal) = link.proposal()
-        {
-            if self.question().is_some() {
-                proposal.refuse(Held::ChangedFiles);
-            } else if is_asked {
-                proposal.refuse(Held::Question);
-            } else if proposal.apply(&mut self.workspace, link) {
-                self.changed(now);
-                is_changed = true;
-            }
+    /// Takes an edit of an AI client. `is_asked` tells that a question about the present
+    /// changes is open.
+    pub fn take_client_edit(&mut self, edit: Proposal, is_asked: bool, now: f64) -> EditAnswer {
+        if self.question().is_some() {
+            return EditAnswer::Held(Held::ChangedFiles);
         }
-        is_changed
+        if is_asked {
+            return EditAnswer::Held(Held::Question);
+        }
+        let answer = edit.apply(&mut self.workspace);
+        if answer == EditAnswer::Taken {
+            self.changed(now);
+        }
+        answer
     }
 
     /// Takes the results of the watch and of the compiler.

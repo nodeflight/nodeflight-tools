@@ -26,27 +26,16 @@ mod support;
 mod ai;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, Pos2, vec2};
-use egui_kittest::kittest::{NodeT, Queryable};
-use support::common::{arming, flat, projects};
+use eframe::egui::{Key, Modifiers, vec2};
+use egui_kittest::kittest::Queryable;
+use support::common::{arming, flat};
 use support::{Editor, Place, TOP};
 
 use ai::client::Client;
+use ai::items::{PROJECT, click_last, enter, flag, free, hold, hold_entry, let_go, place, strike};
 
-const PROJECT: &str = "servo-wave.nfproj";
 const HARDWARE: &str = "servo-wave.nfhw";
 const VALUES: &str = "variables.nfvars";
-
-/// Items before those that the user works on, so that an edit moves all of them.
-const FIRST: &str = "param aa type=int quantity=\"1\" default=1
-param level type=float quantity=\"1\" default=2.0
-param limit type=float quantity=\"1\" default=3.0
-label aa { at 40 420; }
-label speed from=\"gen.out\" { at 200 500; tag t1 { at 300 240; }; }
-note \"First\" { at 40 500; }
-note \"Words\" { at 340 420; }
-note \"Third\" { at 200 420; }
-";
 
 /// Edit of each file, which takes the first item of each list away.
 const EDIT: &str = r#"[
@@ -84,27 +73,6 @@ struct Case<'a> {
     told: Told,
     begin: &'a dyn Fn(&mut Editor),
     end: &'a dyn Fn(&mut Editor),
-}
-
-/// Returns a project with more than one item of each kind.
-fn place() -> Place {
-    let mut files = projects::servo_wave();
-    let schedule = "schedule pid priority=3\n";
-    let more = format!("{schedule}\n{FIRST}");
-    projects::edit(&mut files, TOP, schedule, &more);
-    projects::edit(
-        &mut files,
-        TOP,
-        "input value from=\"gen.out\"",
-        "input value from=\"speed.t1\"",
-    );
-    let peripheral = "peripheral motion_cs";
-    let more =
-        format!("peripheral aa instance=tim4_ch1\nperipheral ab instance=tim4_ch2\n{peripheral}");
-    projects::edit(&mut files, HARDWARE, peripheral, &more);
-    let place = Place::with(&files);
-    ai::allow(&place, PROJECT);
-    place
 }
 
 /// Lets the client edit between the two parts of each action, and then together with the
@@ -152,6 +120,7 @@ fn meet(
     } else {
         Told::Nothing
     };
+    ai::notice(editor);
     // Back to the state before.
     for _ in 0..2 {
         editor.key(Modifiers::NONE, Key::Escape);
@@ -182,78 +151,6 @@ fn meet(
     } else {
         Err(format!("{steps} steps, {told:?}"))
     }
-}
-
-fn enter(editor: &mut Editor) {
-    editor.key(Modifiers::NONE, Key::Enter);
-}
-
-/// Presses the button of the pointer on a widget.
-fn hold(editor: &mut Editor, name: &str) {
-    editor.reveal(name);
-    let position = editor.center(name);
-    editor.pointer(position);
-    editor.button(position, true, Modifiers::NONE);
-}
-
-/// Presses the button of the pointer on an entry of the menu of the window.
-fn hold_entry(editor: &mut Editor, name: &str) {
-    editor.click("Menu");
-    let entries = editor.harness.query_all_by_label(name);
-    // The button bar has a button with the same name, which the menu can cover.
-    let places = entries.map(|entry| entry.rect());
-    let entry = places.max_by(|a, b| a.width().total_cmp(&b.width()));
-    let position = entry.expect("menu has the entry").center();
-    editor.pointer(position);
-    editor.button(position, true, Modifiers::NONE);
-}
-
-/// Presses a key with Ctrl in a single frame.
-fn strike(editor: &mut Editor, key: Key) {
-    let key = Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::COMMAND,
-    };
-    editor.harness.input_mut().events.push(key);
-    editor.steps(1);
-}
-
-/// Releases the button of the pointer where it is.
-fn let_go(editor: &mut Editor) {
-    let position = editor.harness.ctx.input(|input| input.pointer.latest_pos());
-    let position = position.expect("pointer is in the window");
-    editor.button(position, false, Modifiers::NONE);
-}
-
-fn flag(editor: &Editor, name: &str) -> Pos2 {
-    let found = editor.harness.query_all_by_label(name);
-    let places = found.map(|node| node.rect().center());
-    // The tag is above it.
-    let label = places.max_by(|a, b| a.y.total_cmp(&b.y));
-    label.expect("label is in the graph")
-}
-
-fn free(editor: &Editor) -> Pos2 {
-    editor.center("servo_1") + vec2(0.0, 70.0)
-}
-
-/// Clicks a button of an open menu or dialog, which is above the panels.
-fn click_last(editor: &mut Editor, name: &str) {
-    let buttons = editor
-        .harness
-        .query_all_by_role_and_label(Role::Button, name);
-    let Some(button) = buttons.last() else {
-        let buttons = editor.harness.query_all_by_role(Role::Button);
-        let names: Vec<_> = buttons
-            .filter_map(|button| button.accesskit_node().label())
-            .collect();
-        panic!("no button {name} among {names:?}");
-    };
-    button.click();
-    editor.steps(3);
 }
 
 /// Clicks a button that an edit can have taken away or switched off.

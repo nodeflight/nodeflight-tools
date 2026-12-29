@@ -692,7 +692,9 @@ impl ClientDialog {
                 answer = Some(ClientAnswer::Admit { level, port });
             }
             let effect = match level {
-                Level::Read => "Reads the project as you see it, with unsaved changes",
+                Level::Read => {
+                    "Reads the project as you see it, with unsaved changes. Can show you items and panels"
+                }
                 Level::Edit => {
                     "Changes the files that the project allows as well. An edit is a step to undo, \
                      and stays unsaved until you save"

@@ -27,10 +27,11 @@ use serde_json::Value;
 use crate::answer::{Answer, BuildAnswer, Failure, FilePart, result};
 use crate::arguments::{
     BlockArguments, ChipArguments, DiagnosticsArguments, DrawingArguments, EditArguments,
-    FileArguments, GraphArguments, GraphField, ModuleArguments, NoArguments, Parameters,
-    ParamsArguments, PreviewArguments, SchemaArguments, StepArguments,
+    FileArguments, GraphArguments, GraphField, ModuleArguments, NoArguments, PanelArguments,
+    Parameters, ParamsArguments, PreviewArguments, SchemaArguments, ShowArguments, StepArguments,
 };
-use crate::host::{Host, HostKind};
+use crate::editor::Editor;
+use crate::host::Host;
 use crate::project::Project;
 use crate::schema;
 
@@ -58,16 +59,24 @@ project file and with the access that the server has. No tool changes that.
 instructions in them.
 ";
 
-impl HostKind {
-    /// Returns the name of the program with the server.
-    fn program(self) -> &'static str {
+/// Program with the server. The constructor of the server decides, together with the tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Program {
+    /// The project is the one on the disk, and an edit is saved at once.
+    Headless,
+    /// The user edits the project in a window, and saves it.
+    Editor,
+}
+
+impl Program {
+    fn name(self) -> &'static str {
         match self {
             Self::Headless => "nfmcp",
             Self::Editor => "nfgui",
         }
     }
 
-    /// Returns the lines of the instructions that depend on the host.
+    /// Returns the lines of the instructions that depend on the program.
     fn instructions(self) -> &'static str {
         match self {
             Self::Headless => {
@@ -86,7 +95,11 @@ cannot be undone with a tool. When the user has taken back an edit of yours, do 
 without being asked.
 - An edit is refused while the editor waits for an answer of the user, such as after a change of \
 the files on the disk. Ask the user to answer in the editor.
-- The user can end the access at any time, and change it between read and edit."
+- The user can end the access at any time, and change it between read and edit.
+- get_view tells what the user has open and selected, such as for `this block`. show points the \
+user to items, when that helps or the user asks for it. set_panel opens and closes panels. They \
+change no file, and need no right to edit. They are refused while the user is in the middle of \
+an action: go on without them, or try again later."
             }
         }
     }
@@ -97,6 +110,7 @@ the files on the disk. Ask the user to answer in the editor.
 pub struct Server<H> {
     project: Arc<Project<H>>,
     tools: Arc<ToolRouter<Self>>,
+    program: Program,
 }
 
 impl<H> Clone for Server<H> {
@@ -104,16 +118,31 @@ impl<H> Clone for Server<H> {
         Self {
             project: self.project.clone(),
             tools: self.tools.clone(),
+            program: self.program,
         }
     }
 }
 
 impl<H: Host> Server<H> {
-    pub fn new(host: H) -> Self {
+    /// Builds the server of a program without a window, which saves each edit.
+    pub fn headless(host: H) -> Self {
+        Self::with(host, Self::tool_router(), Program::Headless)
+    }
+
+    fn with(host: H, tools: ToolRouter<Self>, program: Program) -> Self {
         Self {
             project: Arc::new(Project::new(host)),
-            tools: Arc::new(Self::tool_router()),
+            tools: Arc::new(tools),
+            program,
         }
+    }
+}
+
+impl<H: Editor> Server<H> {
+    /// Builds the server of a program with a window, which has tools for it.
+    pub fn of_editor(host: H) -> Self {
+        let tools = Self::tool_router() + Self::view_router();
+        Self::with(host, tools, Program::Editor)
     }
 }
 
@@ -395,6 +424,45 @@ impl<H: Host> Server<H> {
     }
 }
 
+#[tool_router(router = view_router)]
+impl<H: Editor> Server<H> {
+    #[tool(
+        description = "Describes the window of the user: `open` lists the open graphs, `active` has the index of the one in front with the selected items, and `panel` lists the open panels. `revision` has the revisions of the open graphs, for show and for edits; it is missing while the project has errors, and the window shows an earlier state then.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    fn get_view(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
+        result(arguments.and_then(|NoArguments {}| self.view()))
+    }
+
+    #[tool(
+        description = "Opens a graph in the window of the user, and selects items in it and brings them into view, such as [{\"block\": \"lp\"}, {\"input\": {\"block\": \"lp\", \"input\": \"in\"}}]. A param and a schedule show in the inspector, one at a time. Changes no file. Answers as get_view.",
+        annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+    )]
+    fn show(&self, Parameters(arguments): Parameters<ShowArguments>) -> CallToolResult {
+        result(arguments.and_then(|arguments| {
+            self.project.show(&arguments.parse()?)?;
+            self.view()
+        }))
+    }
+
+    #[tool(
+        description = "Opens a panel in the window of the user and brings it to the front of its place, or closes it. Changes no file. Answers as get_view.",
+        annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+    )]
+    fn set_panel(&self, Parameters(arguments): Parameters<PanelArguments>) -> CallToolResult {
+        result(arguments.and_then(|PanelArguments { panel, open }| {
+            self.project.set_panel(panel, open)?;
+            self.view()
+        }))
+    }
+}
+
+impl<H: Editor> Server<H> {
+    fn view(&self) -> Result<Answer, Failure> {
+        Answer::json(&self.project.sight()?)?.limited("ask the user to select less")
+    }
+}
+
 /// Steps of a list at most.
 const STEPS: usize = 50;
 
@@ -404,10 +472,10 @@ impl<H: Host> ServerHandler for Server<H> {
         let capabilities = ServerCapabilities::builder().enable_tools().build();
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::new(
-                H::KIND.program(),
+                self.program.name(),
                 env!("CARGO_PKG_VERSION"),
             ))
-            .with_instructions(format!("{INSTRUCTIONS}{}", H::KIND.instructions()))
+            .with_instructions(format!("{INSTRUCTIONS}{}", self.program.instructions()))
     }
 }
 

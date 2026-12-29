@@ -22,9 +22,6 @@ use nf_app::{Storage, Workspace};
 /// The [`Server`](crate::Server) calls one method at a time. Neither method may
 /// call back into the server.
 pub trait Host: Send + 'static {
-    /// What the texts of the server tell the client about the project.
-    const KIND: HostKind;
-
     /// Clones of it lead to the same files. A dry run works on one and writes
     /// nothing.
     type Storage: Storage + Clone;
@@ -44,15 +41,6 @@ pub trait Host: Send + 'static {
         &mut self,
         edit: impl Fn(&mut Workspace<Self::Storage>) -> Result<T, E>,
     ) -> Result<T, EditError<E>>;
-}
-
-/// Surroundings of the project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostKind {
-    /// The project is the one on the disk, and an edit is saved at once.
-    Headless,
-    /// The user edits the project in a window, and saves it.
-    Editor,
 }
 
 /// Reason why a client does not reach the project.

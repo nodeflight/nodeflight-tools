@@ -116,6 +116,7 @@ fn an_edit_of_a_client_is_a_marked_step_that_stays_unsaved() {
     assert_eq!(place.read(TOP), before);
     assert!(ai::is_named(&mut editor, "Undo"));
 
+    ai::notice(&mut editor);
     // The user can take it back and apply it again.
     editor.undo();
     editor.settle();
@@ -143,6 +144,7 @@ fn a_client_undoes_its_own_steps_only() {
     let error = ai::error(undo(&mut editor));
     assert!(error.starts_with("[history error]"), "{error}");
     assert!(editor.has_part("Unsaved changes"));
+    ai::notice(&mut editor);
     // The step is the last one again.
     editor.undo();
     undo(&mut editor)
@@ -388,6 +390,7 @@ fn meet(user: &str) -> (Place, Editor, Result<String, String>) {
         call.join().expect("call has a result")
     });
     editor.settle();
+    ai::notice(&mut editor);
     (place, editor, answer.expect("server answers"))
 }
 

@@ -396,6 +396,16 @@ impl Inspector {
         matches!(self.field, Field::Typing { .. })
     }
 
+    /// Returns whether a field has a text that the project does not have, also one that was
+    /// refused.
+    pub fn has_text(&self) -> bool {
+        match &self.field {
+            Field::Typing { .. } => true,
+            Field::Refused { refusal, .. } => refusal.text.is_some(),
+            Field::None => false,
+        }
+    }
+
     /// Returns whether changes wait.
     pub fn has_outgoing(&self) -> bool {
         !self.outgoing.is_empty()

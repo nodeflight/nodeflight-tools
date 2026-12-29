@@ -23,6 +23,9 @@
 #[path = "../../../nf-mcp/tests/client/mod.rs"]
 pub mod client;
 
+#[path = "items.rs"]
+pub mod items;
+
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -190,6 +193,11 @@ pub fn edit(editor: &mut Editor, client: &Client, paths: &[&str], commands: &str
     answer
 }
 
+/// Lets the time pass in which the actions of the user are refused after a change of a client.
+pub fn notice(editor: &mut Editor) {
+    editor.wait(0.6);
+}
+
 /// Returns whether the tooltip of a button names the step of [`batch`].
 pub fn is_named(editor: &mut Editor, button: &str) -> bool {
     let position = editor.center(button);
@@ -220,8 +228,27 @@ pub fn wakes(editor: &Editor) -> Receiver<()> {
     wakes
 }
 
-/// Lets an edit arrive in the first frame of `action`. A window that has a
-/// frame due already tells of no other wake, and the edit waits for it long enough.
+/// Lets a call arrive in the first frame of `action`. A window that has a
+/// frame due already tells of no other wake, and the call waits for it long enough.
+#[track_caller]
+pub fn call_with(
+    editor: &mut Editor,
+    client: &Client,
+    tool: &str,
+    arguments: &Value,
+    action: impl FnOnce(&mut Editor),
+) -> io::Result<Result<String, String>> {
+    editor.steps(5);
+    let wakes = wakes(editor);
+    thread::scope(|scope| {
+        let call = scope.spawn(|| client.call(tool, arguments));
+        let _ = wakes.recv_timeout(Duration::from_secs(2));
+        action(editor);
+        call.join().expect("call has a result")
+    })
+}
+
+/// Lets an edit arrive in the first frame of `action`.
 #[track_caller]
 pub fn edit_with(
     editor: &mut Editor,
@@ -229,12 +256,6 @@ pub fn edit_with(
     arguments: &Value,
     action: impl FnOnce(&mut Editor),
 ) {
-    editor.steps(5);
-    let wakes = wakes(editor);
-    thread::scope(|scope| {
-        let call = scope.spawn(|| client.json("apply_commands", arguments));
-        let _ = wakes.recv_timeout(Duration::from_secs(2));
-        action(editor);
-        call.join().expect("edit is taken")
-    });
+    let answer = call_with(editor, client, "apply_commands", arguments, action);
+    answer.expect("server answers").expect("edit is taken");
 }

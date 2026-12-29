@@ -22,8 +22,9 @@ use std::sync::{Mutex, PoisonError};
 
 use nf_app::{Basis, BatchError, Origin, View, Workspace};
 
-use crate::answer::{EditAnswer, Failure, PreviewAnswer};
-use crate::arguments::{Batch, Edit, StepArguments};
+use crate::answer::{EditAnswer, Failure, PreviewAnswer, ViewAnswer, ViewFailure};
+use crate::arguments::{Batch, Edit, Pointer, StepArguments};
+use crate::editor::{Editor, Panel, Target};
 use crate::host::{EditError, Host};
 
 /// Project with the operations of an AI client.
@@ -108,6 +109,44 @@ impl<H: Host> Project<H> {
         // A host is consistent after a panic: an edit that did not end is
         // dropped.
         call(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl<H: Editor> Project<H> {
+    pub(crate) fn sight(&self) -> Result<ViewAnswer, Failure> {
+        self.with_host(|host| {
+            host.sight(|workspace, sight| {
+                let view = workspace.view(Origin::Ai)?;
+                Ok(ViewAnswer::new(&view, sight.clone()))
+            })?
+        })
+    }
+
+    /// Points the user to items of a graph.
+    pub(crate) fn show(&self, pointer: &Pointer) -> Result<(), Failure> {
+        self.with_host(|host| {
+            host.show(|workspace| {
+                let view = workspace.view(Origin::Ai)?;
+                if !view.is_loaded() {
+                    return Err(Failure::View(ViewFailure::Invalid));
+                }
+                let graph = view.query().graph(Some(&pointer.graph))?.head.path;
+                if !pointer.revision.contains_key(&graph) {
+                    let headline = format!("Missing revision of {graph}");
+                    return Err(Failure::Argument(headline));
+                }
+                view.check_revisions(&pointer.revision)?;
+                Ok(Target {
+                    graph,
+                    items: pointer.items.clone(),
+                })
+            })
+            .map_err(Failure::from)
+        })
+    }
+
+    pub(crate) fn set_panel(&self, panel: Panel, is_open: bool) -> Result<(), Failure> {
+        self.with_host(|host| Ok(host.set_panel(panel, is_open)?))
     }
 }
 

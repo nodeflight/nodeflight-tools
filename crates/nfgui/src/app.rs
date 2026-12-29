@@ -24,7 +24,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    CentralPanel, Context, FontDefinitions, Frame, Panel, Popup, Ui, UserAttentionType,
+    CentralPanel, Context, Event, FontDefinitions, Frame, Panel, Popup, Ui, UserAttentionType,
     ViewportCommand,
 };
 use nf_app::command::Command;
@@ -35,14 +35,15 @@ use nf_core::Shown;
 use nf_core::diagnostic::Severity;
 use nf_core::output::BuildDirectory;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
+use nf_mcp::Busy;
 
 use crate::bars;
 use crate::build::{self, Build, BuildAnswer, BuildError, BuildQuestion, Subject};
 use crate::catalog::CatalogPanel;
 use crate::channel::{Answer, Visit};
 use crate::claim::{self, Attempt, Elsewhere, Lease};
-use crate::client;
-use crate::command::{Action, ActiveGraph, ProjectState, Request, Situation, ViewCommand};
+use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
+use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
@@ -50,6 +51,7 @@ use crate::dialogs::{
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
+use crate::guard::{self, Guards, Scope};
 use crate::host::{DirectoryUse, FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
 use crate::jump::{self, Parts};
@@ -59,9 +61,10 @@ use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
 use crate::shortcuts::ShortcutWindow;
+use crate::sight;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
-use crate::tabs::{TabId, Tabs};
+use crate::tabs::{Tab, TabId, Tabs};
 use crate::theme;
 use crate::toasts::Toasts;
 
@@ -79,9 +82,8 @@ pub struct App {
     /// Reads of a later stage before a change of the stages, whose result of the
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
-    /// An AI client has edited the project since the user pressed a button or opened a menu,
-    /// or in this frame.
-    is_overtaken: bool,
+    /// Changes by AI clients that the user can have missed.
+    guards: Guards,
     document: Option<Document>,
     /// What a start of the program asks to see of the document. It waits for the answers
     /// of open questions.
@@ -109,6 +111,15 @@ pub struct App {
     /// The user has decided about unsaved changes, and the window closes.
     is_closing: bool,
     title: String,
+}
+
+/// What the keys for the graph act on.
+#[derive(Debug, PartialEq)]
+struct Aim {
+    tab: TabId,
+    graph: String,
+    instances: Vec<String>,
+    selection: Vec<nf_mcp::Item>,
 }
 
 /// Dialog of the system.
@@ -308,7 +319,7 @@ impl App {
             pins: PinPanel::default(),
             variables: VariablePanel::default(),
             late_reads: None,
-            is_overtaken: false,
+            guards: Guards::default(),
             document: None,
             sought: None,
             tabs: Tabs::default(),
@@ -1011,6 +1022,21 @@ impl App {
                     subject: Unnamed::Label { tab, labelling },
                 });
             }
+            Request::Rename {
+                tab,
+                graph,
+                item,
+                at,
+            } => {
+                let tab = self.tabs.showing(tab, &graph);
+                let shown = self.document.as_mut().and_then(|own| own.graph(&graph));
+                if let Some((tab, ShownGraph { picture, access })) = tab.zip(shown)
+                    && let Some(event) = tab.canvas().rename(&picture, access.mode(), item, at)
+                    && let Some(request) = panels::request(tab, &picture, access, event)
+                {
+                    self.perform(ctx, request, now);
+                }
+            }
             Request::Stage { project, act } => self.act_on_stage(ctx, project, act, now),
             Request::Hardware(edit) => {
                 self.send(ctx, edit, Sequel::Panel, now);
@@ -1655,8 +1681,8 @@ impl App {
         self.dialog = Some(Dialog::Client(dialog));
     }
 
-    /// Lets the edits of AI clients into the project.
-    fn take_client_edits(&mut self, ctx: &Context) {
+    /// Carries out what AI clients ask of the window.
+    fn answer_clients(&mut self, ctx: &Context) {
         let Some(document) = &mut self.document else {
             return;
         };
@@ -1666,19 +1692,59 @@ impl App {
         }
         // A question about files on the disk comes before another edit.
         document.poll();
-        let is_asked = matches!(
-            self.dialog,
-            Some(Dialog::Unsaved(_) | Dialog::SaveToBuild(_))
-        );
-        let (now, is_hidden) = ctx.input(|input| {
-            let is_hidden = input.viewport().visible() == Some(false);
-            (input.time, is_hidden)
-        });
-        if !document.take_client_edits(is_asked, now) {
-            return;
+        while let Some(document) = &self.document
+            && let Some(call) = document.client().link().and_then(Link::call)
+        {
+            match call {
+                Call::Edit(edit) => {
+                    let before = self.aim();
+                    let Some(document) = &mut self.document else {
+                        return;
+                    };
+                    let is_asked = matches!(
+                        self.dialog,
+                        Some(Dialog::Unsaved(_) | Dialog::SaveToBuild(_))
+                    );
+                    let now = ctx.input(|input| input.time);
+                    let reply = edit.answer(|edit| document.take_client_edit(edit, is_asked, now));
+                    if *reply.answer() == EditAnswer::Taken {
+                        self.follow_client_edit(ctx, before.as_ref());
+                    }
+                    self.show_to_client();
+                    reply.send();
+                }
+                Call::View(command) => {
+                    let reply = command.answer(|command| self.view_for_client(ctx, command));
+                    self.show_to_client();
+                    reply.send();
+                }
+            }
         }
-        self.is_overtaken = true;
-        if is_hidden {
+    }
+
+    /// Returns what the keys for the graph act on.
+    fn aim(&mut self) -> Option<Aim> {
+        let selection = sight::selection(self.document.as_mut()?, &mut self.tabs);
+        let tab = self.tabs.active()?;
+        Some(Aim {
+            tab: tab.id(),
+            graph: tab.graph().to_owned(),
+            instances: tab.instances().map(str::to_owned).collect(),
+            selection,
+        })
+    }
+
+    /// Follows an edit of an AI client. The active graph or a selected item can be gone
+    /// with it.
+    fn follow_client_edit(&mut self, ctx: &Context, before: Option<&Aim>) {
+        self.guards.change(Scope::Project);
+        self.follow();
+        if self.aim().as_ref() != before {
+            self.guards.change(Scope::Selection);
+        }
+        if is_hidden(ctx)
+            && let Some(document) = &mut self.document
+        {
             // The time of a hidden window stands still, so the delay would not end.
             if let Err(error) = document.write_backup(&self.kept, f64::INFINITY) {
                 self.toasts.error(error);
@@ -1686,22 +1752,106 @@ impl App {
         }
     }
 
-    /// Refuses the actions on the present state that the user chose for the state before an
-    /// edit of an AI client. An undo would take back the step of the client otherwise, and a
-    /// save would write it before the user has seen it. The other requests name the state that
-    /// they are for, or ask before they write.
+    /// Changes the view for an AI client, unless the user is in the middle of something.
+    fn view_for_client(&mut self, ctx: &Context, command: ViewCommand) -> ViewAnswer {
+        if let Some(busy) = self.busy(ctx) {
+            return ViewAnswer::Busy(busy);
+        }
+        let present = self.version();
+        if matches!(command, ViewCommand::ShowItems { version, .. } if Some(version) != present) {
+            return ViewAnswer::Outdated;
+        }
+        // The tabs of a graph that is gone would close after the command.
+        self.follow();
+        let (before, arrangement) = (self.aim(), self.dock.clone());
+        // The inspector goes to the row of a param, also without another selection.
+        let is_shown = matches!(command, ViewCommand::ShowItems { .. });
+        let result = self.view(command);
+        let is_other = self.aim() != before;
+        if is_other {
+            self.guards.change(Scope::Selection);
+        }
+        if self.dock != arrangement || (is_shown && !is_other && result.is_ok()) {
+            self.guards.change(Scope::Panels);
+        }
+        if self.guards.against_click().is_some()
+            && let Some(focus) = ctx.memory(|memory| memory.focused())
+        {
+            // The key for a button with the focus would press the one that takes its place.
+            ctx.memory_mut(|memory| memory.surrender_focus(focus));
+        }
+        // The window can have a frame for the call only.
+        ctx.request_repaint();
+        match result {
+            Ok(()) => ViewAnswer::Done,
+            Err(error) => ViewAnswer::Failed(error),
+        }
+    }
+
+    /// Returns what the user is in the middle of, also with an input of this frame, which
+    /// belongs to what the window showed before it.
+    fn busy(&mut self, ctx: &Context) -> Option<Busy> {
+        if self.has_dialog() || self.choice.is_some() {
+            return Some(Busy::Dialog);
+        }
+        if ctx.text_edit_focused() || self.inspector.has_text() {
+            return Some(Busy::Text);
+        }
+        if Popup::is_any_open(ctx) {
+            return Some(Busy::Menu);
+        }
+        let is_acting = ctx.input(|input| {
+            let is_held = input.pointer.any_down() || !input.keys_down.is_empty();
+            // Moves and scrolls choose nothing.
+            is_held
+                || input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        Event::Copy
+                            | Event::Cut
+                            | Event::Paste(_)
+                            | Event::Text(_)
+                            | Event::Ime(_)
+                            | Event::Key { .. }
+                            | Event::PointerButton { .. }
+                            | Event::Touch { .. }
+                            | Event::AccessKitActionRequest(_)
+                    )
+                })
+        });
+        let canvas = self.tabs.active_mut().map(Tab::canvas);
+        let is_in_use = canvas.is_some_and(|canvas| canvas.is_in_use());
+        (is_acting || is_in_use).then_some(Busy::Action)
+    }
+
+    /// Lets AI clients see the present state of the project and the window.
+    fn show_to_client(&mut self) {
+        self.follow();
+        if let Some(document) = &mut self.document
+            && document.client().link().is_some()
+        {
+            let sight = sight::of(document, &mut self.tabs, &self.dock);
+            document.show_to_client(sight);
+        }
+    }
+
+    /// Refuses the actions on the present state that the user can have chosen for the state
+    /// before a change of an AI client. An undo would take back the step of the client
+    /// otherwise, a save would write it before the user has seen it, and a key for the graph
+    /// would act on another item.
     fn refuse_overtaken(&mut self, requests: &mut Vec<Request>) {
         requests.retain(|request| {
-            let label = match request {
-                Request::Save => Action::Save.label(),
-                Request::Undo(_) => Action::Undo.label(),
-                Request::Redo(_) => Action::Redo.label(),
-                Request::Act { act, .. } => act.label(),
-                _ => return true,
+            let Some((scope, action)) = self.guards.against(request) else {
+                return true;
             };
-            self.toasts.error(format!(
-                "[conflict error]: Changed project, not applied: {label}"
-            ));
+            self.toasts.error(guard::refusal(scope, action));
+            if let Request::Edit { tab, graph, .. }
+            | Request::Cut { tab, graph, .. }
+            | Request::Paste { tab, graph, .. } = request
+                && let Some(canvas) = self.tabs.canvas_of(*tab, graph)
+            {
+                canvas.withdrawn();
+            }
             false
         });
     }
@@ -1747,16 +1897,24 @@ impl App {
     }
 }
 
+/// Returns whether the user sees no frame of the window.
+fn is_hidden(ctx: &Context) -> bool {
+    ctx.input(|input| input.viewport().visible() == Some(false))
+}
+
 impl eframe::App for App {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.answer_visits(ctx);
-        self.take_client_edits(ctx);
+        self.answer_clients(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|input| input.time);
+        if !is_hidden(&ctx) {
+            self.guards.begin(now);
+        }
         self.poll(&ctx, now);
         self.check_close(&ctx, now);
         self.follow();
@@ -1791,9 +1949,14 @@ impl eframe::App for App {
             answer: &mut answer,
         };
         let background = Frame::new().fill(ui.visuals().panel_fill);
-        CentralPanel::default()
-            .frame(background)
-            .show(ui, |ui| self.dock.show(ui, &mut panels));
+        CentralPanel::default().frame(background).show(ui, |ui| {
+            self.dock.show(ui, &mut panels);
+            if let Some(scope) = self.guards.against_click()
+                && self.dock.shield(ui)
+            {
+                self.toasts.error(guard::refusal(scope, "Click"));
+            }
+        });
         let has_dialog = self.has_dialog();
         self.shortcuts.show(&ctx, has_dialog);
         self.show_dialog(&ctx, now);
@@ -1801,11 +1964,13 @@ impl eframe::App for App {
         for refusal in self.inspector.finish() {
             self.toasts.error(refusal);
         }
-        if self.is_overtaken {
-            self.refuse_overtaken(&mut requests);
-            // A click ends in the frame of the release, and a menu closes with it.
-            self.is_overtaken =
-                ctx.input(|input| input.pointer.any_down()) || Popup::is_any_open(&ctx);
+        self.refuse_overtaken(&mut requests);
+        // A click ends in the frame of the release, and a menu closes with it.
+        let is_held = ctx.input(|input| input.pointer.any_down()) || Popup::is_any_open(&ctx);
+        self.guards.end(is_held);
+        if let Some(rest) = self.guards.rest(now) {
+            // The next click has to find the panels without the shield.
+            ctx.request_repaint_after(Duration::from_secs_f64(rest));
         }
         let has_requests = !requests.is_empty() || answer.is_some();
         // The text of a field comes before what the user did next.
@@ -1859,10 +2024,7 @@ impl eframe::App for App {
         if has_requests || has_changes {
             ctx.request_repaint();
         }
-        self.follow();
-        if let Some(document) = &self.document {
-            document.show_to_client();
-        }
+        self.show_to_client();
         self.write_backup(&ctx, now);
         self.toasts.show(&ctx, now);
         let title = bars::title(self.document.as_ref(), crate::TITLE);

@@ -437,6 +437,7 @@ fn frames_with_a_client() {
                     ("get_graph", json!({"fields": ["block"]})),
                     ("get_diagnostics", json!({"severity": "error"})),
                     ("check_build", json!({})),
+                    ("get_view", json!({})),
                 ] {
                     let answer = client.call(tool, &arguments).expect("server answers");
                     answer.expect("call has an answer");

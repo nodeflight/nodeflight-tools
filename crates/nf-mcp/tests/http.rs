@@ -21,6 +21,7 @@ mod common;
 
 mod client;
 
+use std::convert::Infallible;
 use std::io::{self, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, mpsc};
@@ -30,15 +31,13 @@ use client::{Client, Reply, send};
 use common::projects::{self, Files};
 use nf_app::{Access, Workspace};
 use nf_mcp::http::{HttpServer, MAX_BODY, MAX_SESSIONS, StartError, Token};
-use nf_mcp::{EditError, Host, HostKind, Unavailable};
+use nf_mcp::{EditError, Editor, Host, Panel, Server, Sight, Target, Unavailable, ViewError};
 use serde_json::json;
 
 /// Project in the memory of the program.
 struct Memory(Workspace<Files>);
 
 impl Host for Memory {
-    const KIND: HostKind = HostKind::Editor;
-
     type Storage = Files;
 
     fn read<T>(&mut self, visit: impl FnOnce(&Workspace<Files>) -> T) -> Result<T, Unavailable> {
@@ -50,6 +49,27 @@ impl Host for Memory {
         edit: impl Fn(&mut Workspace<Files>) -> Result<T, E>,
     ) -> Result<T, EditError<E>> {
         edit(&mut self.0).map_err(EditError::Refused)
+    }
+}
+
+/// Window without content.
+impl Editor for Memory {
+    fn sight<T>(
+        &mut self,
+        visit: impl FnOnce(&Workspace<Files>, &Sight) -> T,
+    ) -> Result<T, Unavailable> {
+        Ok(visit(&self.0, &Sight::default()))
+    }
+
+    fn show<E>(
+        &mut self,
+        _find: impl Fn(&Workspace<Files>) -> Result<Target, E>,
+    ) -> Result<(), ViewError<E>> {
+        Err(ViewError::Silent)
+    }
+
+    fn set_panel(&mut self, _panel: Panel, _is_open: bool) -> Result<(), ViewError<Infallible>> {
+        Err(ViewError::Silent)
     }
 }
 
@@ -81,7 +101,12 @@ fn start_at(port: u16) -> Result<Running, StartError> {
     let given = move || Token::parse(given.lock().expect("no test panics here").as_ref()?);
     let (sender, started) = mpsc::channel();
     let started_at = move |result| sender.send(result).expect("test waits");
-    let server = HttpServer::start(Memory(workspace), port, given, started_at)?;
+    let server = HttpServer::start(
+        Server::of_editor(Memory(workspace)),
+        port,
+        given,
+        started_at,
+    )?;
     let address = started.recv().expect("server tells its start")?;
     Ok(Running {
         server,
@@ -135,6 +160,8 @@ fn a_session_reads_and_edits() {
     assert_eq!(edit["changed"], json!(["system.nfgraph"]));
     let steps = client.json("get_steps", &json!({}));
     assert_eq!(steps["undo"][0]["label"], "Move low-pass");
+    let view = client.json("get_view", &json!({}));
+    assert_eq!(view, json!({"open": [], "panel": [], "revision": {}}));
     // The next session finds the same project.
     let mut other = Client::new(running.address, &secret('a'));
     other.open().expect("server answers");

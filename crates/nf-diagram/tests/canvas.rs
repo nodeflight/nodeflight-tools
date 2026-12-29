@@ -83,6 +83,14 @@ struct Window {
 impl Window {
     fn take(&mut self, events: Vec<CanvasEvent>) {
         for event in &events {
+            if let CanvasEvent::Rename { item, at } = event {
+                let item = item.clone();
+                let refused = self.canvas.rename(&self.picture, self.mode, item, *at);
+                self.events.extend(refused);
+            }
+            if *event == CanvasEvent::SelectAll {
+                self.canvas.select_all(&self.picture);
+            }
             // The program asks for the name.
             if let CanvasEvent::Label(labelling) = event {
                 let edit = labelling.edit("made").expect("name is valid");
@@ -95,7 +103,8 @@ impl Window {
                 self.apply(edit, *at);
             }
         }
-        self.events.extend(events);
+        let is_other = |event: &CanvasEvent| !matches!(event, CanvasEvent::Rename { .. });
+        self.events.extend(events.into_iter().filter(is_other));
     }
 
     fn apply(&mut self, edit: &Edit, at: Point) {

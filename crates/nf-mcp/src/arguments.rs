@@ -30,6 +30,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::answer::Failure;
+use crate::editor::{Item, Panel};
 use crate::schema;
 
 /// Arguments of a call, or the reason why they do not fit.
@@ -313,6 +314,54 @@ pub(crate) struct StepArguments {
     /// Identifier of the step, from the answer of the edit or from get_steps.
     #[schemars(with = "String")]
     pub(crate) step: StepId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShowArguments {
+    /// Graph, as in get_graph.
+    graph: String,
+    /// Items of the graph. Default: none, and nothing is selected then.
+    #[serde(default)]
+    #[schemars(length(max = 200))]
+    items: Vec<Item>,
+    /// Revisions of the files that the names come from, by path, from the field
+    /// `revision` of the answers. The one of the graph is required.
+    #[schemars(with = "BTreeMap<String, String>")]
+    revision: Revisions,
+}
+
+/// Items of a graph with the revisions of the files that they were read from.
+pub(crate) struct Pointer {
+    /// Name or path of the graph.
+    pub(crate) graph: String,
+    pub(crate) items: Vec<Item>,
+    pub(crate) revision: Revisions,
+}
+
+impl ShowArguments {
+    /// The window finds each item by itself between two frames.
+    const ITEMS: usize = 200;
+
+    pub(crate) fn parse(self) -> Result<Pointer, Failure> {
+        if self.items.len() > Self::ITEMS {
+            let headline = format!("Invalid number of items, limit {}", Self::ITEMS);
+            return Err(Failure::Argument(headline));
+        }
+        Ok(Pointer {
+            graph: self.graph,
+            items: self.items,
+            revision: self.revision,
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PanelArguments {
+    pub(crate) panel: Panel,
+    /// Whether the panel is open afterwards.
+    pub(crate) open: bool,
 }
 
 fn outline(_: &mut SchemaGenerator) -> Schema {

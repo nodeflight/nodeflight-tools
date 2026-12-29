@@ -149,6 +149,12 @@ pub enum CanvasEvent {
     Open(String),
     /// The user asked for the list of modules and graphs.
     OpenCatalog,
+    /// The user pressed the key for the name of the selected item. [`Canvas::rename`] opens
+    /// the field.
+    Rename { item: ItemId, at: Point },
+    /// The user pressed the key for the selection of every item, which
+    /// [`Canvas::select_all`] carries out.
+    SelectAll,
 }
 
 /// Items and wires with a place in the graph.
@@ -212,13 +218,12 @@ impl Canvas {
         if is_free && ui.input(|input| input.key_pressed(Key::F2)) {
             let selected: Vec<ItemId> = self.selected().into_iter().cloned().collect();
             if let [item] = selected.as_slice() {
-                self.open_rename(picture, mode, item.clone(), at, &mut events);
+                let item = item.clone();
+                events.push(CanvasEvent::Rename { item, at });
             }
         }
         if is_free && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
-            self.select_all(picture);
-            // The other parts of the window show the selection.
-            ui.ctx().request_repaint();
+            events.push(CanvasEvent::SelectAll);
         }
         if let Some(point) = pointer
             && !self.is_pressed
@@ -262,9 +267,30 @@ impl Canvas {
         self.state.selection = Selection::new(items, []);
     }
 
+    /// Opens the field for the name of an item at its place. `at` is the place for a refusal.
+    pub fn rename(
+        &mut self,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        item: ItemId,
+        at: Point,
+    ) -> Option<CanvasEvent> {
+        self.follow(picture);
+        let mut events = Vec::new();
+        self.open_rename(picture, mode, item, at, &mut events);
+        events.pop()
+    }
+
     /// Selects nothing.
     pub fn deselect(&mut self) {
         self.select_these(Vec::new(), Vec::new());
+    }
+
+    /// Returns whether the user is in the middle of an action on the graph: a button is
+    /// down, a menu or a field is open, or a paste waits for the clipboard.
+    pub fn is_in_use(&self) -> bool {
+        let is_open = matches!(self.overlay, Overlay::Menu { .. } | Overlay::Rename(_));
+        self.is_pressed || is_open || self.paste.is_some()
     }
 
     /// Moves the view to what a widget of the size `size` does not show as a whole. Several

@@ -79,7 +79,7 @@ fn serve(path: &Path, consent: Access) -> Result<(), Failure> {
     let runtime = runtime
         .map_err(|error| Failure::Run(format!("[io error]: Cannot start threads, {error}")))?;
     let session = async {
-        let server = Server::new(host).serve(transport::stdio()).await;
+        let server = Server::headless(host).serve(transport::stdio()).await;
         let server = server.map_err(|error| error.to_string())?;
         server.waiting().await.map_err(|error| error.to_string())
     };
