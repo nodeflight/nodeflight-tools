@@ -97,6 +97,18 @@ fn another_instance_says_which_pin_is_gone() {
 }
 
 #[test]
+fn the_message_about_an_empty_slot_goes_with_an_undo() {
+    let place = place(|_| {});
+    let mut editor = open(&place);
+    editor.select("servo_1");
+    choose(&mut editor, "Instance of pwm_out", "tim3_ch4");
+    assert!(editor.has_part("pin_a00 not accepted"));
+    editor.undo();
+    editor.settle();
+    assert!(!editor.has_part("pin_a00 not accepted"));
+}
+
+#[test]
 fn a_block_without_a_tag_gets_a_peripheral_in_one_step() {
     let place = place(|_| {});
     let mut editor = open(&place);

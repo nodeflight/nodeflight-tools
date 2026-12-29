@@ -415,7 +415,8 @@ text. A later change of the graph does not change the copy.
   the stage. A copy goes to the first stage.
 - Tuned values follow the blocks. A message names each value that the copy or the new
   items do not have, and each param of the graph with another value than in the copy.
-  It stays until it is dismissed.
+  It stays until it is dismissed. The message of a paste also goes away with an undo of
+  the paste.
 - A paste is refused as a whole when the project does not have a module or a graph of
   it. The message names what is missing. It is also refused when the graph cannot have one
   of the blocks, such as a [hardware block](#parts-for-the-top-graph) below the top graph.
@@ -472,7 +473,8 @@ holds it, which is a text there.
 
 A stage other than the first goes with its last block. The question for a new stage and the
 field in the inspector name such a stage before the change. After the change, a message
-names it, also when the last block is deleted in the graph. It stays until it is dismissed.
+names it, also when the last block is deleted in the graph. It stays until it is dismissed
+or the change is undone.
 The first stage stays without blocks, and no other stage can come before it then.
 
 The question about a stage with blocks names them and has these choices:
@@ -495,7 +497,8 @@ edit, for the [choice](#files) that follows.
 
 A read of an output or a schedule of a later stage is an error of the compiler, not of the
 action. When a change of the stages causes one, a message tells the number, and the panel
-Problems opens with the errors.
+Problems opens with the errors. The message stays until it is dismissed or the order is right
+again, and its number follows the reads that are left.
 
 After a click on an arrow, the arrows are dimmed until the pointer leaves the place of the
 click, since another stage is there now. A key moves the stage on: the focus stays on its
@@ -528,8 +531,8 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
   has the name of the argument in it: `motion_cs`.
 - A new instance keeps the pins that it accepts. Of the other slots, one that needs a
   resource gets it when there is only one, such as the pin of a `gpio` instance. The rest
-  are empty, and a message names what they had. It stays until it is dismissed when a slot is
-  empty now.
+  are empty, and a message names what they had. When a slot is empty now, the
+  message stays until it is dismissed or the change is undone.
 - A peripheral of the board has no node in the hardware file. A change of its instance or its
   slots adds one with the same tag, which replaces the one of the board.
 - An instance has one user. One that another peripheral in use has is an error at the later
@@ -693,7 +696,8 @@ the top graph, and those of the first 8 instances otherwise.
 A param of an instance has an `own value` or follows a param of the graph. When it stops
 following, it keeps the value that it had: the same step writes this value to the
 variables file, for each instance of the graph. A message names each value that cannot be
-kept, with the [reason](copies.md#values-1), and stays until it is dismissed.
+kept, with the [reason](copies.md#values-1), and stays until it is dismissed or the change
+is undone.
 
 A param cannot take the name of a value that exists without a param. `Add param of
 value` adds the param for such a value.

@@ -210,6 +210,54 @@ fn a_wrong_order_leads_to_the_problems() {
     assert!(!editor.has_part("Invalid order of stages"));
 }
 
+const TWO_READS: &str =
+    "[stage error]: Invalid order of stages, 2 reads of a later stage, see Problems";
+const ONE_READ: &str =
+    "[stage error]: Invalid order of stages, 1 read of a later stage, see Problems";
+
+#[test]
+fn the_message_about_a_wrong_order_goes_with_an_undo() {
+    let (_place, mut editor) = servo();
+    press(&mut editor, "Move stage wave up");
+    assert!(editor.has(TWO_READS));
+    editor.undo();
+    editor.settle();
+    assert!(!editor.has_part("Invalid order of stages"));
+}
+
+#[test]
+fn the_message_about_a_wrong_order_follows_the_reads() {
+    let (_place, mut editor) = servo();
+    press(&mut editor, "Move stage wave up");
+    // A block before the others moves their lines in the file, and mends nothing.
+    editor.apply(&format!(
+        r#"[{{"op": "add_block", "in": "{TOP}", "name": "a", "module": "sch_decim", "at": [0, 700]}}]"#
+    ));
+    editor.settle();
+    assert!(editor.has(TWO_READS));
+    editor.select("servo_1");
+    editor.pick("Stage", "sensors");
+    assert!(editor.has(ONE_READ) && !editor.has(TWO_READS));
+    // The last read goes without an undo.
+    editor.select("gen");
+    editor.pick("Stage", "sensors");
+    assert!(!editor.has_part("Invalid order of stages"));
+}
+
+/// The state of a project says nothing about the next one.
+#[test]
+fn the_message_about_a_wrong_order_goes_with_its_project() {
+    let (_place, mut editor) = servo();
+    press(&mut editor, "Move stage wave up");
+    assert!(editor.has(TWO_READS));
+    let other = Place::new();
+    *editor.choice.borrow_mut() = Some(other.path(support::PROJECT));
+    editor.key(Modifiers::COMMAND, Key::O);
+    editor.press("Discard");
+    editor.settle();
+    assert!(editor.has("sine") && !editor.has_part("Invalid order of stages"));
+}
+
 #[test]
 fn the_stage_of_blocks_is_chosen_in_the_inspector() {
     let (_place, mut editor) = servo();
@@ -261,6 +309,10 @@ fn a_stage_that_goes_with_a_deleted_block_is_named() {
     editor.settle();
     assert_stages(&editor, &[("sensors", SENSORS)]);
     assert!(editor.has("Stage wave removed with its last block"));
+    editor.undo();
+    editor.settle();
+    assert_stages(&editor, &[("sensors", SENSORS), ("wave", WAVE)]);
+    assert!(!editor.has("Stage wave removed with its last block"));
 }
 
 #[test]

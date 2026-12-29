@@ -33,6 +33,7 @@ use nf_diagram::{Edit, ItemId, free_name};
 use crate::bars::{counted, keyed};
 use crate::command::Request;
 use crate::focus::revealing;
+use crate::jump::description;
 use crate::press::Press;
 
 /// Most stages that a netlist can have.
@@ -174,11 +175,16 @@ pub fn changes_order(commands: &[Command]) -> bool {
     })
 }
 
-/// Returns the findings about reads of a later stage.
+/// Returns the findings about reads of a later stage, each with its item in place of the
+/// line in the file, which other edits move.
 pub fn late_reads(found: &[Problem]) -> Vec<String> {
-    let found = found.iter().map(|problem| &problem.diagnostic);
-    let late = found.filter(|found| found.detail == Detail::LaterStage);
-    late.map(ToString::to_string).collect()
+    let found = found.iter();
+    let late = found.filter(|problem| problem.diagnostic.detail == Detail::LaterStage);
+    let late = late.map(|problem| match &problem.site {
+        Ok(site) => format!("{}: {}", description(site), problem.diagnostic.headline),
+        Err(_) => problem.diagnostic.to_string(),
+    });
+    late.collect()
 }
 
 /// Stage that a project gets as soon as it has a name.

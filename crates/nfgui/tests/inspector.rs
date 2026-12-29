@@ -367,6 +367,9 @@ fn a_value_that_is_lost_with_a_binding_is_named() {
     editor.wait(30.0);
     let message = "Unbind part/gain\nValues not set: part/gain 2.0 (no variables file)";
     assert!(editor.has(message));
+    editor.undo();
+    editor.settle();
+    assert!(!editor.has(message));
 }
 
 #[test]

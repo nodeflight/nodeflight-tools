@@ -306,6 +306,11 @@ impl Document {
         self.workspace.undo_steps().next().map(described)
     }
 
+    /// Returns the steps that can be undone, the last one first.
+    pub fn undo_steps(&self) -> impl Iterator<Item = StepId> {
+        self.workspace.undo_steps().map(Step::id)
+    }
+
     /// Returns the step that a redo applies again, with its label.
     pub fn redo_step(&self) -> Option<(StepId, String)> {
         self.workspace.redo_steps().next().map(described)
@@ -430,7 +435,8 @@ impl Document {
 
     /// Applies an edit that the user made in a picture. Fails when one of its files
     /// has another revision by now. The user made one change, so the error does not
-    /// name one of its commands.
+    /// name one of its commands. Returns the step that the edit adds; `None` when it changes
+    /// no file.
     ///
     /// Without `confirmation`, an edit that adds blocks of modules with a warning is
     /// refused with the list that a confirmation has to have.
@@ -439,16 +445,17 @@ impl Document {
         edit: &Edit,
         confirmation: Option<&Confirmation>,
         now: f64,
-    ) -> Result<(), BatchError> {
+    ) -> Result<Option<StepId>, BatchError> {
         let basis = Basis::Complete(&edit.revisions);
         let (label, commands) = (&edit.label, &edit.commands);
         let workspace = self.workspace_mut();
-        match confirmation {
+        let applied = match confirmation {
             None => workspace.apply_from(Origin::User, label, commands, basis),
             Some(given) => workspace.apply_confirmed(Origin::User, label, commands, basis, given),
         }?;
         self.changed(now);
-        Ok(())
+        let step = self.undo_steps().next();
+        Ok(step.filter(|_| !applied.files.is_empty()))
     }
 
     /// Finds the wires and the stages of a cut that come back with a paste.

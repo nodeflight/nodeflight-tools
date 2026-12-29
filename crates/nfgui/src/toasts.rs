@@ -16,11 +16,12 @@
 
 //! Messages about results, which go away.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
-use nf_app::{LeftWire, LostStage, SlotChange, UnsetValue};
+use nf_app::{LeftWire, LostStage, SlotChange, StepId, UnsetValue};
 use nf_core::digest::Digest;
 use nf_core::model::HierarchicalName;
 use nf_diagram::{Copied, Edit, Pasted};
@@ -39,22 +40,52 @@ pub const DISMISS: &str = "Dismiss";
 const COPY: &str = "Copy digest";
 
 #[derive(Debug, Clone, PartialEq)]
-struct Toast {
-    text: String,
-    end: End,
+enum Toast {
+    Text {
+        text: String,
+        end: End,
+    },
+    /// Reads of a later stage that changes of the stages have caused, at least one. The
+    /// message stays until the user has read it, or until none of them is left.
+    LateReads(Vec<String>),
 }
 
-/// Moment at which a message goes away.
+impl Toast {
+    fn text(&self) -> Cow<'_, str> {
+        match self {
+            Self::Text { text, .. } => text.into(),
+            Self::LateReads(reads) => {
+                let count = counted(reads.len(), "read");
+                format!(
+                    "[stage error]: Invalid order of stages, {count} of a later stage, see Problems"
+                )
+                .into()
+            }
+        }
+    }
+}
+
+/// Moment at which a text goes away.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum End {
     /// Time of the window.
     At(f64),
-    /// An error, or a value that is lost, stays until the user has read it.
+    /// An error, or a loss without a step, stays until the user has read it.
     Dismissed,
+    /// A loss by a step stays until the user has read it, or until the step is undone.
+    Step(StepId),
     /// A result that the window shows nowhere else stays until the user has read it.
     Read,
     /// A result with a digest stays, so that the user can copy it.
     Digest(Digest),
+}
+
+impl End {
+    /// Returns the end of a message about a loss by an edit, which adds no step when it
+    /// changes no file.
+    fn of_loss(step: Option<StepId>) -> Self {
+        step.map_or(Self::Dismissed, Self::Step)
+    }
 }
 
 /// Messages of the window, the oldest first.
@@ -75,7 +106,15 @@ impl Toasts {
     /// Shows a result with a digest, which has a line of its own, in place of an earlier
     /// one.
     pub fn digest(&mut self, text: &str, digest: Digest) {
-        self.0.retain(|toast| !matches!(toast.end, End::Digest(_)));
+        self.0.retain(|toast| {
+            !matches!(
+                toast,
+                Toast::Text {
+                    end: End::Digest(_),
+                    ..
+                }
+            )
+        });
         self.push(
             format!("{text}\nConfig digest {digest}"),
             End::Digest(digest),
@@ -87,9 +126,52 @@ impl Toasts {
         self.push(error.to_string(), End::Dismissed);
     }
 
-    /// Tells about something that is gone, which the user has not asked for.
-    pub fn loss(&mut self, text: String) {
-        self.push(text, End::Dismissed);
+    /// Tells about something that is gone with an edit, which the user has not asked for.
+    pub fn loss(&mut self, text: String, step: Option<StepId>) {
+        self.push(text, End::of_loss(step));
+    }
+
+    /// Tells about reads of a later stage. The message takes over what is left of an
+    /// earlier one.
+    pub fn late_reads(&mut self, mut reads: Vec<String>) {
+        self.0.retain_mut(|toast| match toast {
+            Toast::LateReads(earlier) => {
+                earlier.retain(|read| !reads.contains(read));
+                reads.append(earlier);
+                false
+            }
+            Toast::Text { .. } => true,
+        });
+        self.add(Toast::LateReads(reads));
+    }
+
+    /// Takes the messages away whose cause is gone. `is_undoable` tells whether a step is
+    /// among those that can be undone. `late_reads` returns the present reads of a later
+    /// stage; `None` while they are not known.
+    pub fn update(
+        &mut self,
+        is_undoable: impl Fn(StepId) -> bool,
+        late_reads: impl Fn() -> Option<Vec<String>>,
+    ) {
+        self.0.retain_mut(|toast| match toast {
+            Toast::Text {
+                end: End::Step(step),
+                ..
+            } => is_undoable(*step),
+            Toast::Text { .. } => true,
+            Toast::LateReads(reads) => {
+                if let Some(mut present) = late_reads() {
+                    present.retain(|read| reads.contains(read));
+                    *reads = present;
+                }
+                !reads.is_empty()
+            }
+        });
+    }
+
+    /// Takes the messages away that are about the state of the project, which closes.
+    pub fn end_project(&mut self) {
+        self.update(|_| false, || Some(Vec::new()));
     }
 
     /// Tells what is on the clipboard. The message stays when it names values that are
@@ -116,6 +198,7 @@ impl Toasts {
         &mut self,
         pasted: &Pasted,
         edit: &Edit,
+        step: Option<StepId>,
         left: &[LeftWire],
         lost: &[LostStage],
         now: f64,
@@ -125,7 +208,7 @@ impl Toasts {
         let end = match (changes.is_empty(), values.is_empty()) {
             (true, true) => return,
             (false, true) => End::At(now + LIFETIME),
-            (_, false) => End::Dismissed,
+            (_, false) => End::of_loss(step),
         };
         let first = format!("Added {}", counted(pasted.count, "item"));
         let lines = [first].into_iter().chain(changes).chain(values);
@@ -134,7 +217,7 @@ impl Toasts {
 
     /// Names what params and slots lose with an edit, if anything. The message goes away
     /// when each slot has another resource.
-    pub fn edited(&mut self, edit: &Edit, now: f64) {
+    pub fn edited(&mut self, edit: &Edit, step: Option<StepId>, now: f64) {
         let lines = unset(&edit.unset).into_iter();
         let lines: Vec<String> = lines.chain(edit.slots.iter().map(slot)).collect();
         if lines.is_empty() {
@@ -142,7 +225,7 @@ impl Toasts {
         }
         let is_lost = !edit.unset.is_empty() || edit.slots.iter().any(|slot| slot.to.is_none());
         let end = if is_lost {
-            End::Dismissed
+            End::of_loss(step)
         } else {
             End::At(now + LIFETIME)
         };
@@ -150,8 +233,12 @@ impl Toasts {
     }
 
     fn push(&mut self, text: String, end: End) {
-        self.0.retain(|toast| toast.text != text);
-        self.0.push(Toast { text, end });
+        self.0.retain(|toast| toast.text() != text);
+        self.add(Toast::Text { text, end });
+    }
+
+    fn add(&mut self, toast: Toast) {
+        self.0.push(toast);
         let excess = self.0.len().saturating_sub(MAX);
         self.0.drain(..excess);
     }
@@ -159,9 +246,11 @@ impl Toasts {
     /// Takes the expired messages away. Returns the seconds until the next one
     /// expires.
     fn expire(&mut self, now: f64) -> Option<f64> {
-        let left = |toast: &Toast| match toast.end {
-            End::At(time) => Some(time - now),
-            End::Dismissed | End::Read | End::Digest(_) => None,
+        let left = |toast: &Toast| match toast {
+            Toast::Text {
+                end: End::At(time), ..
+            } => Some(time - now),
+            Toast::Text { .. } | Toast::LateReads(_) => None,
         };
         self.0
             .retain(|toast| left(toast).is_none_or(|left| left > 0.0));
@@ -296,15 +385,27 @@ fn show(ui: &mut Ui, toast: &Toast) -> bool {
     let frame = Frame::popup(ui.style()).show(ui, |ui| {
         ui.set_max_width(WIDTH);
         ui.horizontal(|ui| {
-            match toast.end {
-                End::At(_) | End::Read | End::Digest(_) => ui.label(icon::CHECK),
-                End::Dismissed => ui.label(RichText::new(icon::WARNING_CIRCLE).color(colour)),
+            match toast {
+                Toast::Text {
+                    end: End::At(_) | End::Read | End::Digest(_),
+                    ..
+                } => ui.label(icon::CHECK),
+                Toast::Text {
+                    end: End::Dismissed | End::Step(_),
+                    ..
+                }
+                | Toast::LateReads(_) => {
+                    ui.label(RichText::new(icon::WARNING_CIRCLE).color(colour))
+                }
             };
             let button = ui.small_button(icon::X).on_hover_text(DISMISS);
             crate::bars::name(&button, DISMISS);
             ui.vertical(|ui| {
-                ui.add(eframe::egui::Label::new(&toast.text).wrap());
-                if let End::Digest(digest) = toast.end
+                ui.add(eframe::egui::Label::new(toast.text()).wrap());
+                if let Toast::Text {
+                    end: End::Digest(digest),
+                    ..
+                } = toast
                     && ui.button(COPY).clicked()
                 {
                     ui.ctx().copy_text(digest.to_string());
@@ -320,8 +421,8 @@ fn show(ui: &mut Ui, toast: &Toast) -> bool {
 mod tests {
     use super::*;
 
-    fn texts(toasts: &Toasts) -> Vec<&str> {
-        toasts.0.iter().map(|toast| toast.text.as_str()).collect()
+    fn texts(toasts: &Toasts) -> Vec<Cow<'_, str>> {
+        toasts.0.iter().map(Toast::text).collect()
     }
 
     #[test]
@@ -345,5 +446,57 @@ mod tests {
             toasts.error(text);
         }
         assert_eq!(texts(&toasts), ["a", "c", "d", "e"]);
+    }
+
+    fn step(id: &str) -> StepId {
+        StepId::parse(id).expect("identifier is valid")
+    }
+
+    fn reads(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_loss_goes_with_its_step() {
+        let (first, second) = (step("000000000001"), step("000000000002"));
+        let mut toasts = Toasts::default();
+        toasts.loss("a".to_owned(), Some(first));
+        toasts.loss("b".to_owned(), Some(second));
+        toasts.loss("c".to_owned(), None);
+        toasts.error("d");
+        let unused = || panic!("no message is about reads");
+        toasts.update(|step| [first, second].contains(&step), unused);
+        assert_eq!(texts(&toasts), ["a", "b", "c", "d"]);
+        toasts.update(|step| step == first, unused);
+        assert_eq!(texts(&toasts), ["a", "c", "d"]);
+        // A redo gives the step back, not the message.
+        toasts.update(|_| true, unused);
+        assert_eq!(texts(&toasts), ["a", "c", "d"]);
+        toasts.end_project();
+        assert_eq!(texts(&toasts), ["c", "d"]);
+    }
+
+    #[test]
+    fn late_reads_leave_their_message() {
+        let text = |count| {
+            format!(
+                "[stage error]: Invalid order of stages, {count} of a later stage, see Problems"
+            )
+        };
+        let mut toasts = Toasts::default();
+        toasts.late_reads(reads(&["a", "b"]));
+        toasts.update(|_| true, || None);
+        assert_eq!(texts(&toasts), [text("2 reads")]);
+        // A read of another cause does not join.
+        toasts.update(|_| true, || Some(reads(&["b", "c"])));
+        assert_eq!(texts(&toasts), [text("1 read")]);
+        toasts.late_reads(reads(&["d", "e"]));
+        assert_eq!(texts(&toasts), [text("3 reads")]);
+        toasts.update(|_| true, || Some(Vec::new()));
+        assert!(toasts.0.is_empty());
+
+        toasts.late_reads(reads(&["a"]));
+        toasts.end_project();
+        assert!(toasts.0.is_empty());
     }
 }

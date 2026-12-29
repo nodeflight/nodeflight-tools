@@ -121,6 +121,42 @@ fn a_value_that_is_not_set_is_named_until_the_user_has_read_it() {
     assert!(editor.has_part("Values not set: lp_2/gain 900.0 (outside limits)"));
 }
 
+/// The loss belongs to the step of the paste, also with other steps after it.
+#[test]
+fn a_value_that_is_not_set_is_named_until_its_paste_is_undone() {
+    let place = tuned();
+    let mut editor = place.open();
+    editor.select("lp");
+    let text = editor.copy().expect("block is copied");
+    let text = text.replace("25.0 type", "900.0 type");
+    let message = "Values not set: lp_2/gain 900.0 (outside limits)";
+    let free = empty(&editor);
+    editor.pointer(free);
+    editor.paste(&text);
+    assert!(editor.has_part(message));
+    editor.undo();
+    editor.settle();
+    assert!(!editor.has("lp_2") && !editor.has_part(message));
+    // The step comes back, not the message.
+    editor.redo();
+    editor.settle();
+    assert!(editor.has("lp_2") && !editor.has_part(message));
+    editor.undo();
+    editor.settle();
+
+    editor.pointer(free);
+    editor.paste(&text);
+    editor.apply(OTHER_VALUE);
+    editor.settle();
+    assert!(editor.has_part(message));
+    editor.undo();
+    editor.settle();
+    assert!(editor.has("lp_2") && editor.has_part(message));
+    editor.undo();
+    editor.settle();
+    assert!(!editor.has("lp_2") && !editor.has_part(message));
+}
+
 #[test]
 fn a_cut_names_the_values_that_differ_between_the_instances() {
     let place = tuned();

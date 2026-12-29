@@ -30,7 +30,7 @@ use eframe::egui::{
 };
 use nf_app::command::Command;
 use nf_app::{
-    BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, Version,
+    BatchError, Confirmation, LeftWire, LostStage, Recovery, Revisions, Snapshot, StepId, Version,
 };
 use nf_core::Shown;
 use nf_core::diagnostic::Severity;
@@ -242,6 +242,14 @@ struct Place {
     tab: TabId,
     graph: String,
     at: Point,
+}
+
+/// Edit that has applied.
+struct Committed {
+    /// State before it.
+    before: Version,
+    /// `None` when the edit changes no file.
+    step: Option<StepId>,
 }
 
 /// State of an edit after it was sent to the project.
@@ -594,6 +602,7 @@ impl App {
 
     /// Drops the open project and its recovery file.
     fn end_document(&mut self) {
+        self.toasts.end_project();
         if let Some(document) = self.document.take()
             && let Err(error) = document.discard(&self.kept)
         {
@@ -767,6 +776,15 @@ impl App {
         }
         if let Some(document) = &mut self.document {
             document.poll();
+            let document = &*document;
+            self.toasts.update(
+                |step| document.undo_steps().any(|undoable| undoable == step),
+                || {
+                    let problems = document.problems();
+                    let is_known = problems.is_current && document.is_editable();
+                    is_known.then(|| stages::late_reads(problems.list))
+                },
+            );
         }
         self.report_late_reads();
         let has_focus = ctx.input(|input| input.focused);
@@ -897,10 +915,7 @@ impl App {
         found.retain(|read| !known.contains(read));
         if !found.is_empty() {
             self.dock.open(PanelKind::Problems);
-            let count = bars::counted(found.len(), "read");
-            self.toasts.error(format!(
-                "[stage error]: Invalid order of stages, {count} of a later stage, see Problems"
-            ));
+            self.toasts.late_reads(found);
         }
     }
 
@@ -1149,8 +1164,8 @@ impl App {
             return Sent::Open;
         };
         match result {
-            Ok(before) => {
-                self.conclude(ctx, &edit, sequel, before, now);
+            Ok(committed) => {
+                self.conclude(ctx, &edit, sequel, committed, now);
                 return Sent::Applied;
             }
             // One question at a time.
@@ -1167,13 +1182,21 @@ impl App {
         Sent::Open
     }
 
-    /// Lets the window follow an edit that has applied to the state `before`.
-    fn conclude(&mut self, ctx: &Context, edit: &Edit, sequel: Sequel, before: Version, now: f64) {
+    /// Lets the window follow an edit that has applied.
+    fn conclude(
+        &mut self,
+        ctx: &Context,
+        edit: &Edit,
+        sequel: Sequel,
+        committed: Committed,
+        now: f64,
+    ) {
+        let Committed { before, step } = committed;
         match sequel {
             Sequel::Panel | Sequel::Removal(_) => {}
             Sequel::Drawn(place) => {
                 self.show_result(place.tab, &place.graph, edit);
-                self.toasts.edited(edit, now);
+                self.toasts.edited(edit, step, now);
             }
             Sequel::Cut { place, copied } => {
                 self.show_result(place.tab, &place.graph, edit);
@@ -1186,7 +1209,7 @@ impl App {
                 lost,
             } => {
                 self.show_result(place.tab, &place.graph, edit);
-                self.toasts.pasted(&pasted, edit, &left, &lost, now);
+                self.toasts.pasted(&pasted, edit, step, &left, &lost, now);
             }
             Sequel::Field(entry) => {
                 let area = &entry.key.area;
@@ -1208,7 +1231,7 @@ impl App {
                         self.pins.applied(before, shown);
                     }
                 }
-                self.toasts.edited(edit, now);
+                self.toasts.edited(edit, step, now);
             }
             Sequel::Named { subject, name } => match subject {
                 Unnamed::Stage(_) | Unnamed::Renamed(_) => {}
@@ -1272,29 +1295,31 @@ impl App {
     }
 
     /// Applies an edit, and tells what it does to the stages beside its purpose. Returns
-    /// the version before it; `None` without a project.
+    /// `None` without a project.
     fn commit(
         &mut self,
         edit: &Edit,
         confirmation: Option<&Confirmation>,
         now: f64,
-    ) -> Option<Result<Version, BatchError>> {
+    ) -> Option<Result<Committed, BatchError>> {
         let document = self.document.as_mut()?;
         let before = document.shown()?.clone();
         let known = stages::late_reads(document.problems().list);
-        if let Err(error) = document.edit(edit, confirmation, now) {
-            return Some(Err(error));
-        }
+        let step = match document.edit(edit, confirmation, now) {
+            Ok(step) => step,
+            Err(error) => return Some(Err(error)),
+        };
         if let Some(after) = document.shown() {
             for stage in stages::gone(&before, after, &edit.commands) {
-                self.toasts
-                    .loss(format!("Stage {stage} removed with its last block"));
+                let text = format!("Stage {stage} removed with its last block");
+                self.toasts.loss(text, step);
             }
         }
         if stages::changes_order(&edit.commands) {
             self.late_reads.get_or_insert(known);
         }
-        Some(Ok(before.version()))
+        let before = before.version();
+        Some(Ok(Committed { before, step }))
     }
 
     /// Carries out an action of the panel Stages in the project that the user saw, or
