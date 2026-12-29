@@ -32,7 +32,6 @@ mod log;
 mod pull;
 mod reset;
 mod show;
-mod state;
 mod update;
 mod vars;
 

@@ -102,7 +102,7 @@ fn is_finding(failure: &nf_device::Failure) -> bool {
 
 /// Returns the messages of a failure, with the options that help where the
 /// library names none.
-fn messages(failure: &nf_device::Failure) -> Vec<String> {
+pub fn messages(failure: &nf_device::Failure) -> Vec<String> {
     use nf_device::Failure;
     match failure {
         Failure::Incompatible(Incompatible::UnknownModules(cause)) => vec![format!(

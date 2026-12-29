@@ -265,12 +265,6 @@ impl Build {
         self.others.iter().chain([&self.main])
     }
 
-    /// Reports whether the device loads a file of the build, as opposed to the
-    /// manifest.
-    pub fn is_netlist(&self, file: &BuildFile) -> bool {
-        file.path != self.manifest_file.path
-    }
-
     /// Returns the start file of the netlist.
     pub(crate) fn main(&self) -> &BuildFile {
         &self.main
