@@ -59,7 +59,8 @@ fn lines(items: &[String]) -> String {
 /// Shows the menu and the buttons.
 pub fn top(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
     ui.horizontal_centered(|ui| {
-        let menu = ui.add(Button::new(RichText::new(icon::LIST).size(ICON)).frame(false));
+        let menu =
+            ui.add(Button::new(RichText::new(icon::LIST).size(ICON)).frame_when_inactive(false));
         name(&menu, MENU);
         let list = egui::Popup::default_response_id(&menu);
         let was_open = egui::Popup::is_id_open(ui.ctx(), list);

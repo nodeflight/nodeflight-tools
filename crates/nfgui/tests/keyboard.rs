@@ -24,7 +24,7 @@ mod ai;
 use std::fs;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Shape, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::json;
 use support::common::arming;
@@ -61,6 +61,19 @@ fn is_on_graph(editor: &Editor) -> bool {
 
 fn press(editor: &mut Editor, key: Key) {
     editor.key(NONE, key);
+}
+
+/// Returns whether a button has a frame around it.
+fn has_frame(editor: &Editor, name: &str) -> bool {
+    let button = editor.harness.get_by_role_and_label(Role::Button, name);
+    let rect = button.rect().expand(2.0);
+    let mut shapes = editor.harness.output().shapes.iter();
+    shapes.any(|clipped| match &clipped.shape {
+        Shape::Rect(own) => {
+            !own.stroke.is_empty() && own.rect.is_positive() && rect.contains_rect(own.rect)
+        }
+        _ => false,
+    })
 }
 
 /// Presses the key Tab until a widget has the focus.
@@ -108,6 +121,19 @@ fn tab_to_item(editor: &mut Editor, name: &str) {
         }
     }
     panic!("no way to {name}");
+}
+
+/// The first button opens the menu.
+#[test]
+fn every_kind_of_button_in_the_bar_shows_the_focus() {
+    let place = Place::new();
+    let mut editor = place.open();
+    for name in ["Menu", "Open project"] {
+        assert!(!has_frame(&editor, name), "{name}");
+        tab_to(&mut editor, name);
+        editor.settle();
+        assert!(has_frame(&editor, name), "{name}");
+    }
 }
 
 #[test]
