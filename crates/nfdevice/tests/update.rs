@@ -22,7 +22,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::Project;
-use common::board::{BOARD, Board, Build, CHIP, FLASH, LAYOUT, ORIGIN, SPLIT, TARGET, directories};
+use common::board::{
+    BOARD, Board, Build, CHIP, F446, FLASH, LAYOUT, ORIGIN, SPLIT, TARGET, directories,
+};
 use nf_dfu::UsbError;
 use nf_dfu::simulator::{Command, Presence};
 use nfcp::simulator::{Fault, Trigger};
@@ -102,6 +104,9 @@ const OPEN: u8 = 2;
 const IO_ERROR: u8 = 11;
 
 const RESTARTED: &str = "device: flash not changed, old firmware started\n";
+
+/// Message for a deployment to any board in the boot loader.
+const ANY_BOARD: &str = "[update info]: Chip ID not compared, any board with --dfu\n";
 
 #[test]
 fn the_program_is_replaced_and_int_stays() {
@@ -749,7 +754,8 @@ fn a_read_protected_chip() {
         .dfu()
         .configure(|setup| setup.read_protected = true);
     let output = case.update(&[]).expect(1);
-    let expected = format!("[boot loader error]: Read protection active\n{RESTARTED}");
+    let expected =
+        format!("[boot loader error]: Cannot read chip ID: Read protection active\n{RESTARTED}");
     assert!(output.err.ends_with(&expected), "{}", output.err);
     case.assert_unchanged();
 }
@@ -918,7 +924,7 @@ fn the_first_installation_needs_int_and_target() {
     assert!(!case.backup.exists());
 
     let output = case.update_dfu(&["--int", "--target", TARGET]).expect(0);
-    assert_eq!(output.err, "");
+    assert_eq!(output.err, ANY_BOARD);
     assert!(case.board.flash() == case.new.flash());
 
     // The backup brings the other firmware back.
@@ -1007,6 +1013,8 @@ fn a_backup_of_another_chip_or_target() {
     let case = updated("restore_chip");
     let own = case.board.nfcp();
     own.configure(|setup| setup.chip_id[0] = 0xff);
+    let dfu = case.board.dfu();
+    dfu.configure(|setup| setup.outside[0].1[0] = 0xff);
     let output = case.restore(&["--other-port"]).expect(1);
     let message = format!(
         "[compatibility error]: Chip ID ff020304050607080a0b0c0d of device, backup of {CHIP}, \
@@ -1142,4 +1150,81 @@ fn arguments() {
         "Unexpected argument `[DEPLOYMENT_DIR]` with `--other-chip`",
     );
     usage(&["d", "--dfu", "--dfu"], "Duplicate argument `--dfu`");
+}
+
+#[test]
+fn a_target_without_a_confirmed_address_is_told() {
+    let new = |name: &str| {
+        Case::with(name, |old, new| {
+            old.retarget(F446);
+            new.retarget(F446);
+        })
+    };
+    let info = "[update info]: Chip ID not compared, unknown in boot loader\n";
+    let case = new("chip_unknown");
+    assert_eq!(case.update(&["--int"]).expect(0).err, info);
+    // A backup over NFCP has the ID, and the message comes once.
+    assert_eq!(case.restore(&[]).expect(0).err, info);
+    case.board.press_button();
+    assert_eq!(case.restore(&["--dfu"]).expect(0).err, info);
+
+    let case = new("chip_unknown_dfu");
+    case.board.press_button();
+    assert_eq!(case.update_dfu(&["--int"]).expect(0).err, info);
+    let backup = fs::read(&case.backup).unwrap();
+    let header = String::from_utf8_lossy(&backup[..400]).into_owned();
+    assert!(!header.contains("\nchip-id "), "{header}");
+}
+
+#[test]
+fn the_chip_id_of_the_boot_loader_is_compared() {
+    let case = Case::new("chip_same");
+    let output = case.update(&["--int"]).expect(0);
+    assert_eq!(output.err, "");
+
+    let case = Case::new("chip_other");
+    let dfu = case.board.dfu();
+    dfu.configure(|setup| setup.outside[0].1[0] = 0xff);
+    let output = case.update(&["--int"]).expect(1);
+    let message = format!(
+        "[compatibility error]: Chip ID ff020304050607080a0b0c0d in boot loader, \
+         expected {CHIP}\n{RESTARTED}"
+    );
+    assert_eq!(output.err, message);
+    assert!(!case.backup.exists());
+    case.assert_unchanged();
+
+    let case = Case::new("chip_unreadable");
+    let dfu = case.board.dfu();
+    dfu.configure(|setup| setup.outside.clear());
+    let output = case.update(&["--int"]).expect(1);
+    let message = "[boot loader error]: Cannot read chip ID: Address not supported\n";
+    assert_eq!(output.err, format!("{message}{RESTARTED}"));
+    case.assert_unchanged();
+}
+
+#[test]
+fn a_backup_from_the_boot_loader_has_the_chip_id() {
+    let case = Case::new("chip_backup");
+    case.board.press_button();
+    let output = case.update_dfu(&["--int"]).expect(0);
+    assert_eq!(output.err, ANY_BOARD);
+    let backup = fs::read(&case.backup).unwrap();
+    let header = String::from_utf8_lossy(&backup[..400]).into_owned();
+    assert!(header.contains(&format!("\nchip-id {CHIP}\n")), "{header}");
+
+    // The restore compares it.
+    case.board.press_button();
+    let dfu = case.board.dfu();
+    dfu.configure(|setup| setup.outside[0].1[0] = 0xff);
+    let output = case.restore(&["--dfu"]).expect(1);
+    let message = format!(
+        "[compatibility error]: Chip ID ff020304050607080a0b0c0d of device, backup of {CHIP}, \
+         --other-chip accepts it\n"
+    );
+    assert!(output.err.starts_with(&message), "{}", output.err);
+    assert!(case.board.flash() == case.new.flash());
+    let output = case.restore(&["--dfu", "--other-chip"]).expect(0);
+    assert_eq!(output.err, "");
+    assert!(case.board.flash() == case.old.flash());
 }

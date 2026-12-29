@@ -48,6 +48,11 @@ pub const FLASH: usize = 256 << 10;
 pub const SPLIT: usize = 128 << 10;
 
 pub const TARGET: &str = "stm32f746xg";
+pub const F722: &str = "stm32f722xe";
+/// Target whose address of the chip ID is not confirmed.
+pub const F446: &str = "stm32f446xe";
+/// Addresses at which boot loaders tell the chip ID.
+const ID_ADDRESSES: [(&str, u32); 2] = [(TARGET, 0x1ff0_f420), (F722, 0x1ff0_7a10)];
 pub const BOARD: &str = "NUCLEO-F746ZG test bed";
 
 /// ID of the simulated chip and its USB serial number.
@@ -73,6 +78,7 @@ pub struct Build {
     pub program_size: usize,
     /// Sectors of the chip, as the boot loader reports them.
     layout: &'static str,
+    target: &'static str,
 }
 
 impl Build {
@@ -93,6 +99,7 @@ impl Build {
             internal: FileMap::new(),
             program_size: 20_000,
             layout: LAYOUT,
+            target: TARGET,
         };
         build.edit_catalog(
             "hw/stm32f7xx.nfchip",
@@ -113,6 +120,22 @@ impl Build {
     pub fn split_disk(&mut self) -> &mut Self {
         self.layout = TWO_SECTORS_LAYOUT;
         self.edit_catalog("hw/stm32f7xx.nfchip", SECTORS, TWO_SECTORS)
+    }
+
+    /// Gives the build another target than [`TARGET`]. Comes after all other changes
+    /// of the chip.
+    pub fn retarget(&mut self, target: &'static str) -> &mut Self {
+        self.target = target;
+        // The sectors of the simulated chip stay.
+        let chips = self.catalog.get_mut("hw/stm32f7xx.nfchip").unwrap();
+        let text = String::from_utf8(chips.clone()).unwrap();
+        let text = text.replace(&format!("chip {target} "), "chip stm32f7other ");
+        let text = text.replace(&format!("chip {TARGET} "), &format!("chip {target} "));
+        *chips = text.into_bytes();
+        for name in ["catalog.nfcat", "board.nfboard"] {
+            self.edit_catalog(name, TARGET, target);
+        }
+        self.pack()
     }
 
     pub fn id(&self) -> String {
@@ -300,7 +323,7 @@ impl Board {
             port: Port::UsbCdc,
             max_packet: 512,
             build_id: BuildId::new(&build.id_bytes()).unwrap(),
-            target: format!("nodeflight-{TARGET}"),
+            target: format!("nodeflight-{}", build.target),
             chip_id: CHIP_ID.to_vec(),
             volumes: vec![volume(&build.internal), Volume::writable("ext")],
             ..Setup::default()
@@ -310,6 +333,9 @@ impl Board {
         nfcp.advance(Duration::from_secs(1));
         let mut chip = dfu::Setup::new(build.layout.parse().unwrap());
         chip.flash = build.flash();
+        let addresses = ID_ADDRESSES.iter();
+        let own = addresses.filter(|(target, _)| *target == build.target);
+        chip.outside = own.map(|(_, at)| (*at, CHIP_ID.to_vec())).collect();
         let board = Self(Rc::new(Parts {
             dfu: dfu::Simulator::new(chip, nfcp.clock()),
             nfcp,

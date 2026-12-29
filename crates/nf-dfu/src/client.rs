@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use nfcp::Clock;
 
-use crate::error::{Error, Status};
+use crate::error::{Error, Refusal, Status};
 use crate::layout::Layout;
 use crate::request::{In, Out};
 use crate::transport::{Device, UsbError};
@@ -48,6 +48,7 @@ mod state {
     pub const DNLOAD_SYNC: u8 = 3;
     pub const DNBUSY: u8 = 4;
     pub const DNLOAD_IDLE: u8 = 5;
+    pub const MANIFEST_SYNC: u8 = 6;
     pub const MANIFEST: u8 = 7;
     pub const UPLOAD_IDLE: u8 = 9;
     pub const ERROR: u8 = 10;
@@ -166,6 +167,54 @@ impl<D: Device, C: Clock> Client<D, C> {
         Ok(content)
     }
 
+    /// Reads a few bytes at an address outside of the [`layout`](Self::layout),
+    /// such as the ID of the chip.
+    ///
+    /// The boot loader decides which addresses it reads. It goes on after a
+    /// refusal.
+    ///
+    /// # Panics
+    ///
+    /// Panics without bytes, and for more than one block.
+    pub fn read_at(
+        &mut self,
+        address: u32,
+        length: u16,
+    ) -> Result<Result<Vec<u8>, Refusal>, Error> {
+        assert!(
+            (1..=self.device.transfer_size()).contains(&length),
+            "bytes fit one block"
+        );
+        let result = match self.read_block_at(address, length) {
+            Ok(data) => Ok(data),
+            Err(Error::Usb(UsbError::Stall)) => Err(Refusal::Stall),
+            Err(Error::Status(status)) => Err(Refusal::Status(status)),
+            Err(Error::ReadProtected) => Err(Refusal::Status(Status::VENDOR)),
+            Err(error) => return Err(error),
+        };
+        // Fails for a boot loader that refuses every request, which is no answer
+        // to the read.
+        self.make_idle()?;
+        Ok(result)
+    }
+
+    fn read_block_at(&mut self, address: u32, length: u16) -> Result<Vec<u8>, Error> {
+        self.make_idle()?;
+        self.execute(&Out::set_address(address))?;
+        self.make_idle()?;
+        let data = match self.device.receive(&In::read(0, length)) {
+            Ok(data) => data,
+            Err(UsbError::Stall) => return Err(self.refusal()?),
+            Err(error) => return Err(error.into()),
+        };
+        if data.len() != usize::from(length) {
+            return Err(Error::Length);
+        }
+        let answer = self.status()?;
+        check(&answer, state::UPLOAD_IDLE)?;
+        Ok(data)
+    }
+
     /// Erases the sector with an index of the [`layout`](Self::layout).
     ///
     /// A write-protected sector reports no error (section 5.3): only a read
@@ -235,6 +284,7 @@ impl<D: Device, C: Clock> Client<D, C> {
     /// The device disconnects.
     pub fn leave(mut self) -> Result<(), Error> {
         self.make_idle()?;
+        // The boot loader jumps to the last address, also one of a read.
         self.set_address(0)?;
         self.send(&Out::leave())?;
         // The status request starts the program, so its answer can be lost.
@@ -312,7 +362,12 @@ impl<D: Device, C: Clock> Client<D, C> {
             match state {
                 state::IDLE => return Ok(()),
                 _ if resets == RESETS => return Err(Error::State(state)),
-                state::DNLOAD_SYNC | state::DNLOAD_IDLE | state::UPLOAD_IDLE => {
+                // In `MANIFEST_SYNC`, a request to leave waits for the status request
+                // that starts the program.
+                state::DNLOAD_SYNC
+                | state::DNLOAD_IDLE
+                | state::MANIFEST_SYNC
+                | state::UPLOAD_IDLE => {
                     resets += 1;
                     match self.device.send(&Out::abort()) {
                         // The error state follows, and drops the command too.

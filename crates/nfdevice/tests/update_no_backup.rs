@@ -218,7 +218,8 @@ fn an_incomplete_program_has_no_warning() {
     case.board.press_button();
     let output = case.update(&[&case.deployment, "--dfu"]).expect(0);
     let info = "[update info]: No backup, incomplete program in flash\n";
-    assert_eq!(output.err, format!("{KEPT}{info}"));
+    let chip = "[update info]: Chip ID not compared, any board with --dfu\n";
+    assert_eq!(output.err, format!("{KEPT}{chip}{info}"));
     assert!(case.board.flash() == case.kept());
 }
 

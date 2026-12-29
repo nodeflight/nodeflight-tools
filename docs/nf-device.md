@@ -46,7 +46,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
 | `deploy` | `deploy`, its events and its outcome |
-| `update` | `update`, the content that it writes, its events and its outcome |
+| `update` | `update`, the content that it writes, its events and its outcome; `look` at a board in the boot loader |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |
 | `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
 | `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `write` and `set` for one value |
@@ -137,16 +137,68 @@ port and the boot loader itself. It does the steps of
   checks, for a deployment and for a backup. Another device is `Refused::OtherChip` with
   both sides, and stays as it is: `left` is `Running`. The port of a device without a chip
   ID is not known as its USB port, so `WithoutId` needs `any_port`.
+- `board` of `Reach::BootLoader` is the board that the caller means, see
+  [boards in the boot loader](#boards-in-the-boot-loader).
 - `Options::backup` is the place of the backup: a directory, where the file gets a name
   of its own, or a `NewFile`, which does not exist yet. `None` writes no file: the
   update then has no way back to the present firmware.
+
+### Boards in the boot loader
+
+The serial number of the boot loader has no relation to the chip. The boot loaders of the
+targets `stm32f722xe` and `stm32f746xg` return the unique device ID, which is the chip ID
+over NFCP. For other targets, the address is not confirmed on a board, and nothing is
+read. A boot loader with a confirmed address that refuses the read is
+`Refused::ChipUnreadable`, never a reason to compare less.
+
+With `Reach::Nfcp`, the ID is compared with the one of the firmware before the read of the
+flash. The build ID in the flash is compared in every case.
+
+`LoaderBoard` names the board of `Reach::BootLoader`:
+
+| Board | Compared before the first erase |
+| - | - |
+| `Any` | Nothing, except the chip ID of a backup to write. `target` serves a flash that does not tell it |
+| `Looked` | The chip ID. For a target without a confirmed address, the USB port and the content of the flash |
+| `Repair` | The chip ID. For a target without a confirmed address, the USB port, and that the flash is one that the failed update can have left |
+
+With an equal chip ID, the board can be at another USB port and have another content.
+
+`look` reads the flash of the one board in the boot loader, changes nothing, and leaves
+the boot loader running. `Looked` has the USB port, target and board name from the disk in
+the flash, build ID, whether the program has its start, and the chip ID. A refused read of
+the ID is the value `LoaderChip::Unreadable` there; an update of that board is refused. No
+board, several boards, and a flash without a target are `Refused::MissingBootLoader`,
+`SeveralBootLoaders` and `MissingTarget`. `look` sends `BootLoaderFound`,
+`BootLoaderReset` and `Reading`, and the progress of the step `Read`.
+
+`Failed::repair` is the board of an update that failed after it tried a change. The value
+lives in memory only and holds the old and the new content of the flash. It accepts:
+
+- Sectors with the old content.
+- Sectors with the new content, with erased bytes in any place.
+- One place that a loss of power cut in the whole flash: a sector whose erase has set some
+  bits of the old content, or 8 bytes whose write has not cleared all bits yet.
+
+A repair writes the new content again, or the backup of the failed update, which stays the
+backup in `recovery` of a repair. A flash with a part of a program gives no backup to
+restore: the file has no start of a program, or is left out with
+`BackupLeftOut`. A kept `/int` has to be the whole old or the whole new one.
+
+Without a chip ID, two boards with the same content, swapped at the same USB port, cannot
+be told apart. The same holds for a repair and a board with an erased flash, or one with
+the whole old or new content.
+
+A loss of power during the erase of the first sector can leave a start in front of an
+incomplete program. Only a repair finds this: `Any`, `Looked` and `look` take a program
+with a start for a whole one.
 
 ### Events of an update
 
 | Event | Meaning |
 | - | - |
 | `ExpectedChipNotCompared` | The device has no chip ID, as the caller expects, so it can be another one without an ID |
-| `ChipNotCompared` | The chip ID of the backup to write, or the one of the device, is not known |
+| `ChipNotCompared` | A chip ID is not compared. `Missing`: the backup or the firmware has none. `BootLoader`: its address is not confirmed for the target. `AnyBoard`: a deployment for any board in the boot loader |
 | `KeptFile`, `KeptModules` | A file of `/int` stays and differs from the deployment; the module descriptions stay and are those of another firmware |
 | `CardErrors`, `CardUnreadable` | Files outside `/int` do not load with the new firmware, or cannot be read. The update goes on |
 | `Device` | Target, board and build ID of the device, which fits the content |
@@ -185,8 +237,9 @@ returns nothing and cannot stop the update. The default does nothing, also for a
 
 ### Outcome of an update
 
-`Ok` is `Running` with the end of the load, or `NotChecked`. `Failed` has the `reason`
-and `left`:
+`Ok` is `Running` with the end of the load, or `NotChecked`. `Failed` has the `reason`,
+`left`, and `repair` for [another update from the boot
+loader](#boards-in-the-boot-loader):
 
 | `left` | Meaning |
 | - | - |
@@ -284,6 +337,11 @@ condition, so a change between the comparison and the write is lost.
   value on to its thread and returns.
 - A caller that shows a device passes its chip ID in `Reach::Nfcp`: the port can lead to
   another device since then.
+- A caller that shows a board in the boot loader passes its `Looked` in
+  `Reach::BootLoader`, and after a failed update its `Repair`: another board can be there
+  since then. `LoaderBoard::Any` writes to whichever board is there.
+- `Failed::repair` is `None` when a repair fails before its first change. The caller keeps
+  the value that it passed.
 - `deploy` opens a session of its own and ends it. A session does not outlast
   the call.
 - After `Unreachable`, or an `Error::Transport`, the port can be closed.

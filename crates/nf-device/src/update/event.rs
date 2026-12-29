@@ -35,7 +35,8 @@ pub enum Event {
     /// The device has no chip ID, as the caller expects. It can be another device
     /// without one.
     ExpectedChipNotCompared,
-    /// The chip ID of the backup to write is not compared with the device.
+    /// A chip ID is not compared: the one of the backup to write with the device,
+    /// or the one of the board in the boot loader with the board that is meant.
     ChipNotCompared(ChipUnknown),
     /// A file of `/int` stays and differs from the one of the deployment.
     KeptFile(Difference),
@@ -99,8 +100,12 @@ pub enum Event {
 pub enum ChipUnknown {
     /// The backup or the firmware of the device has none.
     Missing,
-    /// The boot loader does not tell the one of the device.
+    /// The boot loader does not tell the one of the device: the address is not
+    /// confirmed for the target.
     BootLoader,
+    /// The caller accepts any board in the boot loader, and a deployment names no
+    /// chip.
+    AnyBoard,
 }
 
 /// Reason why the start of the new content is not checked.

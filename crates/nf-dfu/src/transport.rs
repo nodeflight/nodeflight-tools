@@ -65,6 +65,14 @@ impl Port {
     }
 }
 
+/// Writes the bus and the port numbers: `001-1.4`.
+impl fmt::Display for Port {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let chain: Vec<String> = self.chain.iter().map(ToString::to_string).collect();
+        write!(f, "{}-{}", self.bus, chain.join("."))
+    }
+}
+
 /// Open DFU interface.
 pub trait Device {
     /// Returns the alternate settings of the interface, one per memory.

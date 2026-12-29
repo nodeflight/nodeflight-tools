@@ -24,8 +24,8 @@ use std::path::Path;
 use nf_device::connect::Connector;
 use nf_device::observer::{Observer, Reason};
 use nf_device::update::{
-    BackupPlace, ChipUnknown, Content, DifferenceKind, Event, ExpectedChip, InternalFiles, NewFile,
-    Options, Reach, Unchecked, Updated, update,
+    BackupPlace, ChipUnknown, Content, DifferenceKind, Event, ExpectedChip, InternalFiles,
+    LoaderBoard, NewFile, Options, Reach, Unchecked, Updated, update,
 };
 use nfcp::state::LoadStatus;
 
@@ -47,7 +47,9 @@ pub fn run<C: Connector>(
     let reach = if arguments.dfu {
         Reach::BootLoader {
             port,
-            target: arguments.target.as_deref(),
+            board: LoaderBoard::Any {
+                target: arguments.target.as_deref(),
+            },
         }
     } else {
         Reach::Nfcp {
@@ -154,6 +156,7 @@ impl Printer<'_, '_> {
                 let reason = match reason {
                     ChipUnknown::Missing => "missing in backup or device",
                     ChipUnknown::BootLoader => "unknown in boot loader",
+                    ChipUnknown::AnyBoard => "any board with --dfu",
                 };
                 console.message(format!("[update info]: Chip ID not compared, {reason}"));
             }

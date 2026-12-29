@@ -46,6 +46,9 @@ pub struct Setup {
     /// Indices of the sectors that ignore changes.
     pub write_protected: Vec<usize>,
     pub read_protected: bool,
+    /// Bytes outside of the layout that the boot loader reads, by their address.
+    /// It refuses all other addresses.
+    pub outside: Vec<(u32, Vec<u8>)>,
     /// Status requests that report a running erase, one per poll time.
     pub busy_rounds: u32,
 }
@@ -69,6 +72,7 @@ impl Setup {
             transfer_size: 2048,
             write_protected: Vec::new(),
             read_protected: false,
+            outside: Vec::new(),
             busy_rounds: 2,
         }
     }
@@ -96,6 +100,10 @@ pub enum Fault {
     /// The chip loses its power before the transfer, in the middle of a running
     /// operation.
     PowerLoss,
+    /// As `PowerLoss`, between two states of the cells: a running erase has set
+    /// some bits of the whole sector, and a running write has cleared some bits
+    /// of a word.
+    PowerLossInCells,
     /// The next operation that ends reports this status and has no effect.
     Status(u8),
     /// The boot loader gets stuck before the transfer. A running operation ends.
@@ -152,6 +160,16 @@ pub enum Presence {
 enum Operation {
     Command(Command),
     Write { address: u32, data: Vec<u8> },
+}
+
+/// Place where the end of the power cuts a running operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    None,
+    /// The first half of the bytes is done.
+    Half,
+    /// The cells of the sector or of a word are between two states.
+    InCells,
 }
 
 /// States of figure 1 and of the flow charts.
@@ -248,6 +266,13 @@ impl Simulator {
         let mut chip = self.lock();
         assert_eq!(chip.presence, Presence::Unplugged, "cable is out");
         chip.presence = Presence::Attached;
+    }
+
+    /// Connects the chip to the port with another number.
+    pub fn move_to(&self, port: u8) {
+        let mut chip = self.lock();
+        chip.port = port;
+        chip.connection += 1;
     }
 
     pub fn presence(&self) -> Presence {
@@ -403,7 +428,12 @@ impl SimulatedDevice {
                 }
                 Fault::PowerLoss => {
                     chip.fault = None;
-                    chip.lose_power();
+                    chip.lose_power(Cut::Half);
+                    return Err(UsbError::Disconnected);
+                }
+                Fault::PowerLossInCells => {
+                    chip.fault = None;
+                    chip.lose_power(Cut::InCells);
                     return Err(UsbError::Disconnected);
                 }
                 Fault::Stuck(stuck) => {
@@ -563,11 +593,23 @@ impl Chip {
         }
         let address = self.block_address(block, length);
         self.commands.push(Command::Read { address, length });
+        if let Some(bytes) = self.outside(address, length) {
+            self.state = State::UploadIdle;
+            return Ok(bytes);
+        }
         let Some(start) = self.offset(address, length) else {
             return Err(self.fail(TARGET));
         };
         self.state = State::UploadIdle;
         Ok(self.setup.flash[start..start + length].to_vec())
+    }
+
+    fn outside(&self, address: u32, length: usize) -> Option<Vec<u8>> {
+        let mut parts = self.setup.outside.iter();
+        parts.find_map(|(start, bytes)| {
+            let from = address.checked_sub(*start)? as usize;
+            Some(bytes.get(from..from + length)?.to_vec())
+        })
     }
 
     /// Returns the place of a part of the selected flash.
@@ -632,11 +674,14 @@ impl Chip {
         {
             return Err(status);
         }
-        self.apply(operation, 1)
+        self.apply(operation, Cut::None)
     }
 
-    /// Applies an operation, or the first part of it for a `divisor` above 1.
-    fn apply(&mut self, operation: Operation, divisor: usize) -> Result<(), u8> {
+    /// Applies an operation, or the part of it before the cut.
+    fn apply(&mut self, operation: Operation, cut: Cut) -> Result<(), u8> {
+        // Bits without a pattern, other ones at every place and interruption.
+        let seed = self.transfers;
+        let noise = |place: usize| ((place + seed * 31).wrapping_mul(0x9e37_79b1) >> 13) as u8;
         let command = match operation {
             Operation::Command(command) => command,
             Operation::Write { address, data } => {
@@ -648,7 +693,20 @@ impl Chip {
                 let start = self.offset(address, length).ok_or(TARGET)?;
                 // Section 5.1: the last write moves the address of the program.
                 self.pointer = address;
-                let end = start + length / divisor;
+                let end = match cut {
+                    Cut::None => start + length,
+                    Cut::Half => start + length / 2,
+                    Cut::InCells => {
+                        // The word after the first half is the one that is cut.
+                        let word = (start + length / 2) & !3;
+                        for place in word..(word + 4).min(start + length) {
+                            if !self.is_protected(place) {
+                                self.setup.flash[place] &= data[place - start] | noise(place);
+                            }
+                        }
+                        word
+                    }
+                };
                 let layout = &self.setup.layout;
                 for sector in layout.sectors() {
                     let part = sector.offsets(layout);
@@ -672,8 +730,18 @@ impl Chip {
                 let sector = self.sector(start);
                 if !self.is_protected(start) {
                     let part = sector.offsets(&self.setup.layout);
-                    let length = part.len() / divisor;
-                    self.setup.flash[part][..length].fill(0xff);
+                    match cut {
+                        Cut::None => self.setup.flash[part].fill(0xff),
+                        Cut::Half => {
+                            let half = part.len() / 2;
+                            self.setup.flash[part][..half].fill(0xff);
+                        }
+                        Cut::InCells => {
+                            for place in part {
+                                self.setup.flash[place] |= noise(place);
+                            }
+                        }
+                    }
                 }
             }
             Command::MassErase => self.setup.flash.fill(0xff),
@@ -698,7 +766,7 @@ impl Chip {
     fn finish(&mut self) {
         let state = std::mem::replace(&mut self.state, State::Idle);
         self.state = match state {
-            State::Busy { operation, .. } => match self.apply(operation, 1) {
+            State::Busy { operation, .. } => match self.apply(operation, Cut::None) {
                 Ok(()) => State::DownloadIdle,
                 Err(status) => State::Error(status),
             },
@@ -727,10 +795,10 @@ impl Chip {
         self.state = State::Idle;
     }
 
-    fn lose_power(&mut self) {
+    fn lose_power(&mut self, cut: Cut) {
         if let State::Busy { operation, .. } = std::mem::replace(&mut self.state, State::Idle) {
             // Nothing receives the result.
-            let _ = self.apply(operation, 2);
+            let _ = self.apply(operation, cut);
         }
         self.connection += 1;
         self.presence = Presence::Off;

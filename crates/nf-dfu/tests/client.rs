@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nf_dfu::simulator::{Command, Fault, Presence, Reset, Setup, Silence, Simulator, Stuck};
-use nf_dfu::{Bus, Client, Device, Error, Layout, Port, Status, UsbError};
+use nf_dfu::{Bus, Client, Device, Error, Layout, Port, Refusal, Status, UsbError};
 use nfcp::Clock;
 
 /// Time that passes by a sleep only.
@@ -458,4 +458,146 @@ fn a_port_is_bus_and_port_numbers() {
         assert_ne!(port, other);
     }
     assert_eq!(Port::new("001", &[]), None);
+}
+
+const CHIP_ID: (u32, [u8; 12]) = (0x1ff0_7a10, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+fn setup_with_id() -> Setup {
+    Setup {
+        outside: vec![(CHIP_ID.0, CHIP_ID.1.to_vec())],
+        ..setup()
+    }
+}
+
+/// Checks that the boot loader still reads, writes and leaves for the program.
+fn expect_usable(chip: &(Simulator, TestClock), mut client: Client<impl Device, TestClock>) {
+    assert_eq!(client.read(0..5000).unwrap(), chip.0.flash()[..5000]);
+    client.erase(1).unwrap();
+    client.write(0x4000, &[7; 64]).unwrap();
+    assert_eq!(chip.0.flash()[0x4000..0x4040], [7; 64]);
+    // The address of the read must not become the one of the program.
+    client.read_at(CHIP_ID.0, 12).unwrap().ok();
+    client.leave().unwrap();
+    assert_eq!(chip.0.presence(), Presence::Left(ORIGIN));
+}
+
+#[test]
+fn read_outside_of_the_layout() {
+    let chip = start(setup_with_id());
+    let before = chip.0.flash();
+    let mut client = open(&chip).unwrap();
+    assert_eq!(client.read_at(CHIP_ID.0, 12), Ok(Ok(CHIP_ID.1.to_vec())));
+    assert_eq!(client.read_at(CHIP_ID.0 + 4, 4), Ok(Ok(vec![5, 6, 7, 8])));
+    assert_eq!(chip.0.flash(), before);
+    expect_usable(&chip, client);
+}
+
+#[test]
+fn a_refused_read_outside_of_the_layout_is_an_answer() {
+    let chip = start(setup());
+    let mut client = open(&chip).unwrap();
+    let refused = Ok(Err(Refusal::Status(Status::TARGET)));
+    assert_eq!(client.read_at(CHIP_ID.0, 12), refused);
+    expect_usable(&chip, client);
+
+    // The address itself is refused, before the read.
+    let chip = start(setup_with_id());
+    let mut client = open(&chip).unwrap();
+    chip.0.inject(0, Fault::Status(1));
+    assert_eq!(client.read_at(CHIP_ID.0, 12), refused);
+    assert!(!chip.0.has_fault());
+    expect_usable(&chip, client);
+
+    let chip = start(Setup {
+        read_protected: true,
+        ..setup_with_id()
+    });
+    let mut client = open(&chip).unwrap();
+    let refused = Ok(Err(Refusal::Status(Status::VENDOR)));
+    assert_eq!(client.read_at(CHIP_ID.0, 12), refused);
+}
+
+#[test]
+fn a_lost_device_is_no_refusal() {
+    let chip = start(setup_with_id());
+    let mut client = open(&chip).unwrap();
+    let before = chip.0.transfers();
+    client.read_at(CHIP_ID.0, 12).unwrap().unwrap();
+    let transfers = chip.0.transfers() - before;
+    let stuck = |silence| {
+        let reset = Reset::Frees;
+        Fault::Stuck(Stuck { silence, reset })
+    };
+    for transfer in 0..transfers {
+        for (fault, error) in [
+            (Fault::Unplug, UsbError::Disconnected),
+            (stuck(Silence::Timeout), UsbError::Timeout),
+            (stuck(Silence::Stall), UsbError::Stall),
+        ] {
+            let chip = start(setup_with_id());
+            let mut client = open(&chip).unwrap();
+            chip.0.inject(transfer, fault);
+            let result = client.read_at(CHIP_ID.0, 12);
+            assert_eq!(result, Err(Error::Usb(error)), "{fault:?} at {transfer}");
+        }
+    }
+}
+
+#[test]
+fn power_loss_between_two_states_of_the_cells() {
+    let before = setup().flash;
+    let sector = 0x4000..0x8000;
+    // The state, the command and its first status request.
+    let chip = start(setup());
+    let mut client = open(&chip).unwrap();
+    chip.0.inject(3, Fault::PowerLossInCells);
+    client.erase(1).unwrap_err();
+    let flash = chip.0.flash();
+    let found = &flash[sector.clone()];
+    assert!(
+        found
+            .iter()
+            .zip(&before[sector.clone()])
+            .all(|(a, b)| a & b == *b)
+    );
+    assert!(found != &before[sector.clone()] && found.iter().any(|&byte| byte != 0xff));
+    assert_eq!(flash[..0x4000], before[..0x4000]);
+    assert_eq!(flash[0x8000..], before[0x8000..]);
+
+    let chip = start(setup());
+    let mut client = open(&chip).unwrap();
+    client.erase(1).unwrap();
+    // Three requests for the idle state, three for the address, and two of the
+    // write.
+    chip.0.inject(8, Fault::PowerLossInCells);
+    client.write(0x4000, &[0x5a; 64]).unwrap_err();
+    let flash = chip.0.flash();
+    assert_eq!(flash[0x4000..0x4020], [0x5a; 32]);
+    let word = &flash[0x4020..0x4024];
+    assert!(word.iter().all(|byte| byte & 0x5a == 0x5a), "{word:x?}");
+    assert!(word != [0x5a; 4] && word != [0xff; 4], "{word:x?}");
+    assert_eq!(flash[0x4024..0x4040], [0xff; 28]);
+}
+
+#[test]
+fn text_of_a_port() {
+    assert_eq!(Port::new("001", &[1, 4]).unwrap().to_string(), "001-1.4");
+}
+
+#[test]
+fn a_request_to_leave_without_its_status_request_is_dropped() {
+    let chip = start(setup());
+    let client = open(&chip).unwrap();
+    let before = chip.0.transfers();
+    client.leave().unwrap();
+    let last = chip.0.transfers() - before - 1;
+    chip.0.start();
+    let client = open(&chip).unwrap();
+    chip.0.inject(last, Fault::Unplug);
+    // The device can be gone after the request, so this is no error.
+    client.leave().unwrap();
+    assert_eq!(chip.0.presence(), Presence::Unplugged);
+    chip.0.plug();
+    let mut client = open(&chip).unwrap();
+    assert_eq!(client.read(0..64).unwrap(), chip.0.flash()[..64]);
 }

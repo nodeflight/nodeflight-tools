@@ -26,14 +26,17 @@ mod flash;
 mod hex;
 mod internal;
 mod left;
+mod loader;
+mod look;
 mod meter;
 mod refused;
+mod repair;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nf_dfu::{Bus, Client as BootLoader, Error as LoaderError, Layout, UsbError};
+use nf_dfu::{Bus, Layout, Port as UsbPort};
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
@@ -44,7 +47,10 @@ pub use event::{ChipUnknown, Event, Unchecked, Updated};
 pub(crate) use internal::Internal;
 pub use internal::{Difference, DifferenceKind, Unusable};
 pub use left::{Changed, Left, Program, Recovery};
-pub use refused::{DeploymentError, Inconsistency, OtherChip, Part, Refused, Source};
+pub use loader::LoaderChip;
+pub use look::{Looked, look};
+pub use refused::{DeploymentError, Inconsistency, OtherBoard, OtherChip, Part, Refused, Source};
+pub use repair::Repair;
 
 use crate::connect::{self, Connector, Port};
 use crate::failure::Failure;
@@ -54,7 +60,9 @@ use crate::{local, restart};
 use backup::Backup;
 use content::Kind;
 use flash::{Extent, WriteCause};
+use loader::{FoundOf, LoaderOf, POLL_TIME, single};
 use meter::Meter;
+use repair::{Identity, Whole};
 
 /// Start of the target that a device reports.
 const TARGET_PREFIX: &str = "nodeflight-";
@@ -62,17 +70,8 @@ const TARGET_PREFIX: &str = "nodeflight-";
 /// Time for the boot loader to appear on the USB bus. Boards took 0.6 s.
 const START_TIME: Duration = Duration::from_secs(10);
 
-/// Time for a device that is there to become usable: the rules of the system
-/// for its access apply shortly after it appears.
-const OPEN_TIME: Duration = Duration::from_secs(3);
-
-/// Time for the boot loader to come back and to become usable after a USB reset.
-const RESET_TIME: Duration = Duration::from_secs(10);
-
 /// Time for the new firmware to answer.
 const RETURN_TIME: Duration = Duration::from_secs(20);
-
-const POLL_TIME: Duration = Duration::from_millis(100);
 
 /// Choices of the user for an update.
 #[derive(Debug, Clone, Copy)]
@@ -99,9 +98,23 @@ pub enum Reach<'a> {
     BootLoader {
         /// Port for the comparison at the end; `None` leaves it out.
         port: Option<&'a Path>,
-        /// Target of the device, for a flash that does not tell it.
+        /// Board that the caller means. Another one stays as it is.
+        board: LoaderBoard<'a>,
+    },
+}
+
+/// Board in the boot loader that a caller means.
+#[derive(Debug, Clone, Copy)]
+pub enum LoaderBoard<'a> {
+    /// The only one, whichever it is.
+    Any {
+        /// Target of the board, for a flash that does not tell it.
         target: Option<&'a str>,
     },
+    /// The one that the caller has shown.
+    Looked(&'a Looked),
+    /// The one that an update failed on.
+    Repair(&'a Repair),
 }
 
 /// Place of the backup of the flash.
@@ -141,21 +154,26 @@ pub struct Failed<S> {
     pub reason: Reason<S>,
     /// What the device has now.
     pub left: Left,
+    /// The board, for [`LoaderBoard::Repair`]. `None` when the update did not try
+    /// to change the flash, or started the unchanged firmware again, and for a
+    /// board with neither a chip ID nor a USB port that is known. After a repair
+    /// without a value, the one that it got stays valid.
+    pub repair: Option<Repair>,
 }
 
 /// Source of target and board of the device in the boot loader.
 enum Origin<'a> {
     /// The firmware that the boot loader was requested from.
     Firmware(Firmware),
-    /// The flash, and the target that the user names.
-    Flash { target: Option<&'a str> },
+    /// The flash, the target that the user names, or an earlier look or update.
+    BootLoader(LoaderBoard<'a>),
 }
 
 impl Origin<'_> {
     fn firmware(&self) -> Option<&Firmware> {
         match self {
             Self::Firmware(firmware) => Some(firmware),
-            Self::Flash { .. } => None,
+            Self::BootLoader(_) => None,
         }
     }
 }
@@ -168,6 +186,14 @@ struct Firmware {
     board: Option<String>,
     chip: Option<ChipId>,
     build_id: String,
+}
+
+/// Board in the boot loader that fits the content.
+struct Accepted {
+    target: String,
+    board: Option<String>,
+    /// ID that the boot loader tells.
+    chip: Option<ChipId>,
 }
 
 struct Job<'a, C> {
@@ -195,12 +221,17 @@ pub fn update<C: Connector, O: Observer<Event>>(
         content,
         options,
     };
-    let result = job.update(&mut left, observer);
+    let mut repair = None;
+    let result = job.update(&mut left, &mut repair, observer);
     result.map_err(|reason| {
         if let Reason::Failed(failure) = &reason {
             observer.failed(failure);
         }
-        Box::new(Failed { reason, left })
+        Box::new(Failed {
+            reason,
+            left,
+            repair,
+        })
     })
 }
 
@@ -213,6 +244,7 @@ impl<C: Connector> Job<'_, C> {
     fn update<O: Observer<Event>>(
         &self,
         left: &mut Left,
+        repair: &mut Option<Repair>,
         observer: &mut O,
     ) -> Result<Updated, Reason<O::Stop>> {
         let (found, source) = match self.options.reach {
@@ -226,10 +258,10 @@ impl<C: Connector> Job<'_, C> {
                 let found = self.wait(any_port, &origin, left)?;
                 (found, Origin::Firmware(origin))
             }
-            Reach::BootLoader { target, .. } => {
+            Reach::BootLoader { board, .. } => {
                 let found = single(self.connector.bus().devices()?)?;
                 let found = found.ok_or(Refused::MissingBootLoader)?;
-                (found, Origin::Flash { target })
+                (found, Origin::BootLoader(board))
             }
         };
         let firmware = source.firmware();
@@ -239,8 +271,12 @@ impl<C: Connector> Job<'_, C> {
             target,
         };
         tell(observer, Event::BootLoaderFound)?;
-        let mut client = self.open(&found, firmware, left, observer)?;
-        let recovery = match self.replace(&mut client, &source, left, observer) {
+        // A USB reset ends the connection, and the board stays at its port.
+        let usb_port = self.connector.bus().port(&found);
+        let requested_from = firmware.map(|firmware| firmware.target.as_str());
+        let mut client = loader::open(self.connector, &found, requested_from, left, observer)?;
+        let result = self.replace(&mut client, &source, usb_port, left, repair, observer);
+        let recovery = match result {
             Ok(recovery) => recovery,
             Err(reason) => {
                 // The boot loader that the update started ends with it. One that
@@ -254,6 +290,7 @@ impl<C: Connector> Job<'_, C> {
                 );
                 if firmware.is_some() && is_unchanged && client.leave().is_ok() {
                     *left = Left::Restarted;
+                    *repair = None;
                 }
                 return Err(reason);
             }
@@ -379,7 +416,7 @@ impl<C: Connector> Job<'_, C> {
         any_port: bool,
         firmware: &Firmware,
         left: &mut Left,
-    ) -> Result<<C::Bus as Bus>::Found, Failure> {
+    ) -> Result<FoundOf<C>, Failure> {
         let clock = self.connector.clock();
         let deadline = clock.now() + START_TIME;
         while clock.now() < deadline {
@@ -420,87 +457,15 @@ impl<C: Connector> Job<'_, C> {
         })
     }
 
-    /// Opens the boot loader that was found and brings it into its idle state.
-    ///
-    /// Resets the device once when these first requests stall or time out: after
-    /// an interrupted write, a boot loader can answer nothing until a USB reset.
-    /// `firmware` is the one that the boot loader was requested from.
-    fn open<O: Observer<Event>>(
-        &self,
-        found: &<C::Bus as Bus>::Found,
-        firmware: Option<&Firmware>,
-        left: &mut Left,
-        observer: &mut O,
-    ) -> Result<LoaderOf<C>, Reason<O::Stop>> {
-        let bus = self.connector.bus();
-        let start = |found: &<C::Bus as Bus>::Found| {
-            BootLoader::new(bus.open(found)?, self.connector.clock())
-        };
-        let error = match self.retry(OPEN_TIME, is_early, || start(found)) {
-            Err(error @ LoaderError::Usb(UsbError::Stall | UsbError::Timeout)) => error,
-            result => return Ok(result?),
-        };
-        let target = firmware.map(|firmware| firmware.target.clone());
-        *left = Left::Unanswered {
-            // An interrupted update leaves no firmware that runs.
-            program: match firmware {
-                Some(_) => Program::Present,
-                None => Program::Unread,
-            },
-            target: target.clone(),
-        };
-        let Some(port) = bus.port(found).filter(|_| bus.can_reset()) else {
-            return Err(error.into());
-        };
-        tell(observer, Event::BootLoaderReset)?;
-        bus.reset(found)?;
-        // The interface is missing until the system has configured the device.
-        let is_early = |error: &UsbError| is_early(error) || *error == UsbError::MissingInterface;
-        let client = self.retry(RESET_TIME, is_early, || {
-            let devices = bus.devices()?;
-            let mut devices = devices.iter();
-            match devices.find(|device| bus.port(device).as_ref() == Some(&port)) {
-                Some(found) => start(found),
-                None => Err(UsbError::Disconnected.into()),
-            }
-        });
-        let client = client.map_err(|error| match error {
-            LoaderError::Usb(UsbError::Disconnected) => Refused::LostInReset.into(),
-            error => Failure::from(error),
-        })?;
-        *left = Left::BootLoader {
-            program: Program::Unread,
-            target,
-        };
-        Ok(client)
-    }
-
-    /// Repeats `start` for a time while the device is not usable yet.
-    fn retry(
-        &self,
-        time: Duration,
-        is_early: impl Fn(&UsbError) -> bool,
-        start: impl Fn() -> Result<LoaderOf<C>, LoaderError>,
-    ) -> Result<LoaderOf<C>, LoaderError> {
-        let clock = self.connector.clock();
-        let deadline = clock.now() + time;
-        loop {
-            match start() {
-                Err(LoaderError::Usb(error)) if is_early(&error) && clock.now() < deadline => {
-                    clock.sleep(POLL_TIME);
-                }
-                result => return result,
-            }
-        }
-    }
-
     /// Checks the device, writes the backup if it has a place, and replaces the
-    /// content of the flash.
+    /// content of the flash. `repair` gets the board as soon as a change was tried.
     fn replace<O: Observer<Event>>(
         &self,
         client: &mut LoaderOf<C>,
         origin: &Origin<'_>,
+        usb_port: Option<UsbPort>,
         left: &mut Left,
+        repair: &mut Option<Repair>,
         observer: &mut O,
     ) -> Result<Recovery, Reason<O::Stop>> {
         let layout = client.layout().clone();
@@ -509,12 +474,24 @@ impl<C: Connector> Job<'_, C> {
             let found = layout;
             return Err(Refused::Layout { expected, found }.into());
         }
+        let chip = match origin {
+            Origin::Firmware(firmware) => self.check_firmware(client, firmware, observer)?,
+            Origin::BootLoader(board) => {
+                self.check_identity(client, *board, usb_port.as_ref(), observer)?
+            }
+        };
         let bytes = layout.size();
         tell(observer, Event::Reading { bytes })?;
         let mut report = |progress| observer.progress(progress);
         let mut reading = Meter::new(Step::Read, bytes, &mut report);
         let current = client.read_with(0..bytes, |length| reading.advance(length))?;
-        let program = if flash::has_start(&current) {
+        // A board with the same chip can have got another content since.
+        let left_whole = match origin {
+            Origin::BootLoader(LoaderBoard::Repair(repair)) => repair.examine(&layout, &current),
+            _ => None,
+        };
+        let whole = left_whole.unwrap_or_else(|| Whole::of(&current));
+        let program = if whole.program {
             Program::Present
         } else {
             Program::Missing
@@ -523,23 +500,77 @@ impl<C: Connector> Job<'_, C> {
             program,
             target: origin.firmware().map(|firmware| firmware.target.clone()),
         };
-        let (target, board, chip_id) = match origin {
+        let accepted = match origin {
             Origin::Firmware(firmware) => {
                 if flash::build_id(&current).as_ref() != Some(&firmware.build_id) {
                     let expected = firmware.build_id.clone();
                     return Err(Refused::OtherDevice { expected }.into());
                 }
-                let chip = firmware.chip.as_ref().map(ToString::to_string);
-                (firmware.target.clone(), firmware.board.clone(), chip)
+                Accepted {
+                    target: firmware.target.clone(),
+                    board: firmware.board.clone(),
+                    chip,
+                }
             }
-            Origin::Flash { target } => {
+            Origin::BootLoader(LoaderBoard::Any { target }) => {
                 let (target, board) = self.identify(&current, &layout, *target, observer)?;
-                (target, board, None)
+                let chip = self.check_any(client, &target, observer)?;
+                Accepted {
+                    target,
+                    board,
+                    chip,
+                }
+            }
+            Origin::BootLoader(LoaderBoard::Looked(looked)) => {
+                if chip.is_none() {
+                    looked.check_flash(&current)?;
+                }
+                let target = Some(looked.target());
+                let (target, board) = self.identify(&current, &layout, target, observer)?;
+                Accepted {
+                    target,
+                    board,
+                    chip,
+                }
+            }
+            Origin::BootLoader(LoaderBoard::Repair(repair)) => {
+                if chip.is_none() && left_whole.is_none() {
+                    return Err(Refused::OtherBoard(OtherBoard::ForeignFlash).into());
+                }
+                let board = self.check_repair(repair, &current, &layout, whole, observer)?;
+                Accepted {
+                    target: repair.recovery.target.clone(),
+                    board,
+                    chip,
+                }
             }
         };
+        if let Origin::BootLoader(_) = origin {
+            let event = Event::Device {
+                target: accepted.target.clone(),
+                board: accepted.board.clone(),
+                build_id: flash::build_id(&current),
+            };
+            tell(observer, event)?;
+        }
+        let Accepted {
+            target,
+            board,
+            chip,
+        } = accepted;
         *left = Left::BootLoader {
             program,
             target: Some(target.clone()),
+        };
+        let known = chip.as_ref();
+        let known = known.or(origin
+            .firmware()
+            .and_then(|firmware| firmware.chip.as_ref()));
+        let chip_id = known.map(ToString::to_string);
+        // A repair can compare only an ID that the boot loader tells.
+        let identity = match chip {
+            Some(chip) => Some(Identity::Chip(chip)),
+            None => usb_port.map(Identity::UsbPort),
         };
         let present = Backup {
             target: target.clone(),
@@ -548,8 +579,14 @@ impl<C: Connector> Job<'_, C> {
             layout,
             flash: current,
         };
-        let path = self.save(&present)?;
-        let is_complete = program == Program::Present;
+        // A cut erase of the first sector can leave the start of a program that is
+        // not whole. A file with it would pass as a backup to restore.
+        let path = if !whole.program && flash::has_start(&present.flash) {
+            None
+        } else {
+            self.save(&present)?
+        };
+        let is_complete = whole.program;
         let event = match &path {
             Some(path) => Event::BackupWritten {
                 path: path.clone(),
@@ -558,20 +595,43 @@ impl<C: Connector> Job<'_, C> {
             None => Event::BackupLeftOut { is_complete },
         };
         tell(observer, event)?;
+        // The way back of a repair is the one of the update that failed.
+        let earlier = match origin {
+            Origin::BootLoader(LoaderBoard::Repair(repair)) => repair.recovery.backup.clone(),
+            _ => None,
+        };
         let recovery = Recovery {
             target,
-            backup: path.filter(|_| is_complete),
+            backup: earlier.or(path.filter(|_| is_complete)),
         };
 
-        let current = &present.flash;
-        let wanted = self.content.wanted(current);
-        let event = match flash::changed_sectors(client.layout(), current, &wanted) {
+        let Backup {
+            board,
+            flash: current,
+            ..
+        } = present;
+        let wanted = self.content.wanted(&current);
+        let sectors = flash::changed_sectors(client.layout(), &current, &wanted);
+        let event = match sectors {
             0 => Event::FlashUnchanged,
             sectors => Event::Writing { sectors },
         };
         tell(observer, event)?;
         let mut report = |progress| observer.progress(progress);
-        flash::replace(client, current, &wanted, &mut report).map_err(|error| {
+        let result = flash::replace(client, &current, &wanted, &mut report);
+        if sectors > 0 {
+            *repair = identity.map(|identity| Repair {
+                recovery: recovery.clone(),
+                board,
+                identity,
+                before: repair::Content {
+                    flash: current,
+                    whole,
+                },
+                written: wanted,
+            });
+        }
+        result.map_err(|error| {
             let changing = |changed| Left::Changing {
                 changed,
                 recovery: recovery.clone(),
@@ -593,6 +653,105 @@ impl<C: Connector> Job<'_, C> {
         Ok(recovery)
     }
 
+    /// Compares the chip in the boot loader with the one of the firmware that it
+    /// was requested from. Returns the ID that the boot loader tells.
+    fn check_firmware<O: Observer<Event>>(
+        &self,
+        client: &mut LoaderOf<C>,
+        firmware: &Firmware,
+        observer: &mut O,
+    ) -> Result<Option<ChipId>, Reason<O::Stop>> {
+        let found = LoaderChip::read::<C>(client, &firmware.target)?.id()?;
+        match (&found, &firmware.chip) {
+            (Some(found), Some(expected)) => loader::check_id(found, expected)?,
+            (None, _) => tell(observer, Event::ChipNotCompared(ChipUnknown::BootLoader))?,
+            // The check of a backup over NFCP has told this already.
+            (Some(_), None) if matches!(self.content.0, Kind::Backup { .. }) => {}
+            (Some(_), None) => tell(observer, Event::ChipNotCompared(ChipUnknown::Missing))?,
+        }
+        Ok(found)
+    }
+
+    /// Compares the board in the boot loader with one that is known, as far as this
+    /// needs no read of the flash. Returns the ID that the boot loader tells;
+    /// `None` too when the content of the flash has to be compared.
+    fn check_identity<O: Observer<Event>>(
+        &self,
+        client: &mut LoaderOf<C>,
+        board: LoaderBoard<'_>,
+        usb_port: Option<&UsbPort>,
+        observer: &mut O,
+    ) -> Result<Option<ChipId>, Reason<O::Stop>> {
+        let (target, expected, expected_port) = match board {
+            // The flash tells the target.
+            LoaderBoard::Any { .. } => return Ok(None),
+            LoaderBoard::Looked(looked) => {
+                let expected = looked.chip().clone().id()?;
+                (looked.target(), expected, looked.usb_port())
+            }
+            LoaderBoard::Repair(repair) => {
+                let target = repair.recovery.target.as_str();
+                self.content.check_target(target)?;
+                match &repair.identity {
+                    Identity::Chip(chip) => (target, Some(chip.clone()), None),
+                    Identity::UsbPort(port) => (target, None, Some(port)),
+                }
+            }
+        };
+        let found = LoaderChip::read::<C>(client, target)?.id()?;
+        if let (Some(found), Some(expected)) = (&found, &expected) {
+            loader::check_id(found, expected)?;
+            self.content.check_chip(Some(found), observer)?;
+            return Ok(Some(found.clone()));
+        }
+        loader::check_usb_port(usb_port, expected_port)?;
+        tell(observer, Event::ChipNotCompared(ChipUnknown::BootLoader))?;
+        Ok(None)
+    }
+
+    /// Compares the chip of any board in the boot loader with a backup to write.
+    /// Returns the ID that the boot loader tells.
+    fn check_any<O: Observer<Event>>(
+        &self,
+        client: &mut LoaderOf<C>,
+        target: &str,
+        observer: &mut O,
+    ) -> Result<Option<ChipId>, Reason<O::Stop>> {
+        let found = LoaderChip::read::<C>(client, target)?.id()?;
+        match (&found, &self.content.0) {
+            (None, _) => tell(observer, Event::ChipNotCompared(ChipUnknown::BootLoader))?,
+            (Some(_), Kind::Deployment { .. }) => {
+                tell(observer, Event::ChipNotCompared(ChipUnknown::AnyBoard))?;
+            }
+            (Some(found), Kind::Backup { .. }) => self.content.check_chip(Some(found), observer)?,
+        }
+        Ok(found)
+    }
+
+    /// Returns the disk of `/int` for a content that keeps it; `None` for another
+    /// one, which does not use the region.
+    fn kept_disk(&self, current: &[u8], whole: Whole) -> Result<Option<Internal>, Refused> {
+        let Kind::Deployment {
+            deployment,
+            internal: InternalFiles::Keep,
+            ..
+        } = &self.content.0
+        else {
+            return Ok(None);
+        };
+        let region = deployment.internal_region(current);
+        // A cut erase can leave the boot sector of a disk that is not whole.
+        let disk = if whole.disks {
+            Internal::from_flash(region)?
+        } else {
+            None
+        };
+        let disk = disk.ok_or_else(|| Refused::MissingDisk {
+            target: deployment.target().to_owned(),
+        })?;
+        Ok(Some(disk))
+    }
+
     /// Returns target and board from the disk in the flash and the option, and
     /// makes the checks that NFCP allows in the other case.
     fn identify<O: Observer<Event>>(
@@ -602,28 +761,10 @@ impl<C: Connector> Job<'_, C> {
         option: Option<&str>,
         observer: &mut O,
     ) -> Result<(String, Option<String>), Reason<O::Stop>> {
-        let kept = match &self.content.0 {
-            Kind::Deployment {
-                deployment,
-                internal: InternalFiles::Keep,
-                ..
-            } => Some(deployment),
-            _ => None,
-        };
-        let disk = match kept {
-            Some(deployment) => {
-                let region = deployment.internal_region(current);
-                let disk = Internal::from_flash(region)?;
-                Some(disk.ok_or_else(|| Refused::MissingDisk {
-                    target: deployment.target().to_owned(),
-                })?)
-            }
-            // The region is not used, so its damage does not matter.
-            None => layout.sectors().find_map(|sector| {
-                let region = &current[sector.offsets(layout).start..];
-                Internal::from_flash(region).ok().flatten()
-            }),
-        };
+        let kept = self.kept_disk(current, Whole::of(current))?;
+        let is_kept = kept.is_some();
+        // The region is not used otherwise, so its damage does not matter.
+        let disk = kept.or_else(|| look::find_disk(current, layout));
         let found = disk.as_ref().and_then(Internal::board);
         let target = match (&found, option) {
             (Some(board), Some(option)) if board.target != option => {
@@ -641,24 +782,40 @@ impl<C: Connector> Job<'_, C> {
         let name = found.map(|board| board.name);
         // A first installation and an interrupted replacement of `/int` have no
         // name to compare: the target of the user stands for it.
-        if name.is_some() || option.is_none() || kept.is_some() {
+        if name.is_some() || option.is_none() || is_kept {
             self.content.check_board(name.as_deref())?;
         }
         if let Some(disk) = &disk {
             self.content.check_kept(disk, observer)?;
         }
-        if let Kind::Backup { backup, .. } = &self.content.0
-            && backup.chip_id.is_some()
-        {
-            tell(observer, Event::ChipNotCompared(ChipUnknown::BootLoader))?;
-        }
-        let event = Event::Device {
-            target: target.clone(),
-            board: name.clone(),
-            build_id: flash::build_id(current),
-        };
-        tell(observer, event)?;
         Ok((target, name))
+    }
+
+    /// Checks a board that an update failed on against the content, and returns its
+    /// name. The target is known, also when the disk is missing.
+    fn check_repair<O: Observer<Event>>(
+        &self,
+        repair: &Repair,
+        current: &[u8],
+        layout: &Layout,
+        whole: Whole,
+        observer: &mut O,
+    ) -> Result<Option<String>, Reason<O::Stop>> {
+        let kept = self.kept_disk(current, whole)?;
+        let is_kept = kept.is_some();
+        let disk = kept.or_else(|| look::find_disk(current, layout).filter(|_| whole.disks));
+        let name = disk.as_ref().and_then(Internal::board);
+        let name = name
+            .map(|board| board.name)
+            .or_else(|| repair.board.clone());
+        // The board of a first installation has no name before its end.
+        if name.is_some() || is_kept {
+            self.content.check_board(name.as_deref())?;
+        }
+        if let Some(disk) = &disk {
+            self.content.check_kept(disk, observer)?;
+        }
+        Ok(name)
     }
 
     /// Writes the backup and returns its path; `None` without a place. Never
@@ -772,25 +929,6 @@ fn not_checked<O: Observer<Event>>(
 struct Returned {
     load: LoadStatus,
     build_id: String,
-}
-
-/// Client of the devices of a connector.
-type LoaderOf<C> = BootLoader<<<C as Connector>::Bus as Bus>::Device, <C as Connector>::Clock>;
-
-/// Returns the only device; `None` without one. Nothing tells several apart.
-fn single<T>(mut devices: Vec<T>) -> Result<Option<T>, Refused> {
-    if devices.len() > 1 {
-        return Err(Refused::SeveralBootLoaders);
-    }
-    Ok(devices.pop())
-}
-
-/// Reports whether an error is one of a device that is not usable yet.
-fn is_early(error: &UsbError) -> bool {
-    matches!(
-        error,
-        UsbError::Access | UsbError::Busy | UsbError::Disconnected
-    )
 }
 
 /// Returns the USB serial number that the firmware gives a chip: the three words

@@ -57,6 +57,25 @@ impl Status {
     pub const STALLED: Self = Self(0x0f);
 }
 
+/// Answer of the boot loader to a read that it does not do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The request was refused without a status.
+    Stall,
+    /// The boot loader reported this status.
+    Status(Status),
+}
+
+/// Writes the headline of an error, without its code.
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stall => f.write_str("Request refused by device"),
+            Self::Status(status) => status.fmt(f),
+        }
+    }
+}
+
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self.0 {

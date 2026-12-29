@@ -28,14 +28,15 @@ use nf_device::Failure;
 use nf_device::observer::{Observer, Progress, Reason, Step};
 use nf_device::update::{
     BackupError, BackupPlace, Changed, Content, Event, ExpectedChip, Failed, InternalFiles, Left,
-    NewFile, Options, OtherChip, Program, Reach, Recovery, Refused, Unchecked, Updated, update,
+    LoaderBoard, NewFile, Options, OtherChip, Program, Reach, Recovery, Refused, Unchecked,
+    Updated, update,
 };
 use nf_dfu::simulator::{Command, Fault, Presence};
 use nfcp::state::{ChipId, LoadStatus};
 
 const BOOT_LOADER: Reach<'static> = Reach::BootLoader {
     port: None,
-    target: None,
+    board: LoaderBoard::Any { target: None },
 };
 
 fn nfcp() -> Reach<'static> {
@@ -159,6 +160,7 @@ fn events_come_in_the_order_of_the_work() {
     let expected = [
         "BootLoaderFound",
         "Reading",
+        "ChipNotCompared",
         "Device",
         "BackupWritten",
         "FlashUnchanged",
@@ -202,7 +204,7 @@ fn a_stop_leaves_the_old_or_the_new_flash() {
             break;
         };
         assert_eq!(observer.failures, 0);
-        let Failed { reason, left } = *failed;
+        let Failed { reason, left, .. } = *failed;
         let Reason::Stopped(event) = reason else {
             panic!("{reason:?}");
         };

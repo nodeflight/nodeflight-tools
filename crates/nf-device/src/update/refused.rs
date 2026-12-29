@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use nf_dfu::Layout;
+use nf_dfu::{Layout, Port as UsbPort, Refusal};
 use nfcp::state::ChipId;
 
 use super::internal::Unusable;
@@ -64,6 +64,14 @@ pub enum Refused {
     Layout { expected: Layout, found: Layout },
     /// The flash has another program than the device that was asked over NFCP.
     OtherDevice { expected: String },
+    /// The board in the boot loader is not the one that is meant.
+    OtherBoard(OtherBoard),
+    /// The boot loader refused the read of the chip ID, which works on other
+    /// boards with the target.
+    ChipUnreadable { cause: Refusal },
+    /// The system does not tell the USB port, and nothing else identifies the
+    /// board.
+    UnknownUsbPort,
     /// The firmware does not know the request for the boot loader.
     UnknownRequest,
     /// The firmware still runs after the request.
@@ -93,6 +101,19 @@ pub enum OtherChip {
     MissingId { expected: ChipId },
     /// The device that the caller means has no chip ID.
     UnexpectedId { found: ChipId },
+}
+
+/// Difference between the board in the boot loader and the one that is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtherBoard {
+    /// The chip has another ID.
+    Chip { found: ChipId, expected: ChipId },
+    /// The board is at another USB port, and its boot loader tells no chip ID.
+    UsbPort { found: UsbPort, expected: UsbPort },
+    /// The flash has changed since the look at the board.
+    ChangedFlash,
+    /// The flash has content that the failed update cannot have left.
+    ForeignFlash,
 }
 
 /// Kind of the content that an update writes.
@@ -164,6 +185,31 @@ impl Refused {
                 "[compatibility error]: Expected build ID {expected} in flash, \
                  boot loader of another device"
             ),
+            Self::OtherBoard(OtherBoard::Chip { found, expected }) => {
+                format!(
+                    "[compatibility error]: Chip ID {found} in boot loader, expected {expected}"
+                )
+            }
+            Self::OtherBoard(OtherBoard::UsbPort { found, expected }) => format!(
+                "[usb error]: Board in boot loader at USB port {found}, needs port {expected} \
+                 from before"
+            ),
+            Self::OtherBoard(OtherBoard::ChangedFlash) => {
+                "[compatibility error]: Other content of flash than at look, other board possible"
+                    .to_owned()
+            }
+            Self::OtherBoard(OtherBoard::ForeignFlash) => {
+                "[compatibility error]: Content of flash not from failed update, other board \
+                 possible"
+                    .to_owned()
+            }
+            Self::ChipUnreadable { cause } => {
+                format!("[boot loader error]: Cannot read chip ID: {cause}")
+            }
+            Self::UnknownUsbPort => {
+                "[usb error]: Unknown USB port of board in boot loader, no comparison possible"
+                    .to_owned()
+            }
             Self::UnknownRequest => {
                 "[boot loader error]: Unknown request, firmware of device too old".to_owned()
             }

@@ -465,7 +465,8 @@ unless `--int` replaces all of them with those of the deployment.
 5. Requests the boot loader once, when no other device is in it, and waits up to
    10 s for exactly one device. A boot loader that answers nothing gets one
    [USB reset](#stuck-boot-loader).
-6. Compares the sectors that the boot loader reports with those of the target, reads
+6. Compares the sectors that the boot loader reports with those of the target, and the
+   [chip ID](#chip-id-in-the-boot-loader) with the one of the firmware. Then reads
    the whole flash, compares the build ID in it with the one of the device, and
    writes the backup, unless `--no-backup` is given.
 7. Erases the first sector. When something in the region of `/int` changes, erases
@@ -515,11 +516,32 @@ sha256 <64 digits>
 ```
 
 `sha256` covers the lines before it and the bytes of the flash. `board`, `build-id`
-and `chip-id` are missing when they are not known. The chip ID is known over NFCP
-only.
+and `chip-id` are missing when they are not known. With `--dfu`, the chip ID is known
+for the targets whose [boot loader tells it](#chip-id-in-the-boot-loader).
 
 `--restore` refuses a backup of another target, one of another chip without
 `--other-chip`, and one whose program is incomplete.
+
+### Chip ID in the boot loader
+
+The boot loaders of the targets `stm32f722xe` and `stm32f746xg` return the chip ID that
+the firmware reports. `update` compares it before the first change:
+
+- Without `--dfu`, with the ID of the firmware that was asked for the boot loader.
+- With `--restore`, with the ID in the backup, also with `--dfu`. `--other-chip` accepts
+  another one.
+
+A boot loader of these targets that refuses the read ends the command, and the flash is
+not changed. For all other targets, the address of the ID is not confirmed on a board:
+the command does not read it, and compares the build ID in the flash only.
+
+A message tells when no ID is compared:
+
+| `[update info]: Chip ID not compared, ...` | Reason |
+| - | - |
+| `unknown in boot loader` | The address is not confirmed for the target |
+| `any board with --dfu` | A deployment with `--dfu` names no chip |
+| `missing in backup or device` | The backup or the firmware has no chip ID |
 
 ### Boot button
 
@@ -533,7 +555,8 @@ nfdevice update <deployment directory> --dfu
 
 Target and board name come from `board.nfboard` in the `/int` of the flash, and the
 checks are the same. `--port` only names the port of the new firmware for the
-comparison at the end. After a refusal, the boot loader keeps running for the
+comparison at the end. The command takes the board that is in the boot loader,
+whichever it is. After a refusal, the boot loader keeps running for the
 next command.
 
 A flash without the disk of NodeFlight has another firmware, such as Betaflight.
@@ -657,11 +680,13 @@ device: reset or power cycle starts firmware
 | `[compatibility error]: Missing target in /int of device` | `--target` names it |
 | `[compatibility error]: Expected flash ...` | The chip in the boot loader has other sectors than the target |
 | `[compatibility error]: Expected build ID ... in flash` | The boot loader is the one of another board |
+| `[compatibility error]: Chip ID ... in boot loader` | The boot loader is the one of another board |
+| `[boot loader error]: Cannot read chip ID` | The boot loader refused the read, which works on other boards with the target |
 | `[port error]: Port ... not known as USB port of device` | The boot loader appears at the USB port of the chip, not at a UART or a debug probe |
 | `[boot loader error]: Blocked by prohibit-write input` | The prohibit-write input of the module `nfcp` is true, or the configuration loads |
 | `[boot loader error]: Not supported by device`, `Unknown request` | The firmware has no request for the boot loader: use the boot button |
 | `[boot loader error]: Request without effect` | The request was lost. It is never sent twice: repeat the command |
-| `[boot loader error]: Read protection active` | The chip gives no access to its flash. Removing the protection erases the whole flash, which this command does not do |
+| `[boot loader error]: Read protection active`, `Cannot read chip ID: Read protection active` | The chip gives no access to its flash. Removing the protection erases the whole flash, which this command does not do |
 | `[update warning]: Cannot read ..., not checked with new firmware` | The card is missing or damaged. The update goes on, and the configuration on the card can fail to load afterwards |
 | `[usb error]: Unexpected device in boot loader` | A second board could not be told from the first: disconnect it |
 | `[usb error]: Several devices in boot loader` | Same |
