@@ -16,10 +16,12 @@
 
 //! Text of what a device reports.
 
+use std::time::Duration;
+
 use nf_core::netlist::format_float;
 use nfcp::mgmt::LogMessage;
 use nfcp::param::Value;
-use nfcp::state::LoadStatus;
+use nfcp::state::{Health, LoadStatus, Schedule, Spans, Timing};
 
 /// Returns the state of the load, with place and reason of a stop.
 pub fn load(status: &LoadStatus) -> String {
@@ -64,4 +66,43 @@ pub fn value(value: Value) -> String {
 /// of the type.
 pub fn limit(limit: Option<Value>) -> String {
     limit.map_or_else(|| "-".to_owned(), value)
+}
+
+/// Returns a time, such as the uptime.
+pub fn seconds(duration: Duration) -> String {
+    format!("{:.3} s", duration.as_secs_f64())
+}
+
+/// Returns the use of the heap.
+pub fn heap(health: &Health) -> String {
+    format!("{} of {} bytes", health.heap_used, health.heap_size)
+}
+
+/// Titles of the columns of [`schedule`].
+pub const SCHEDULE_TITLES: [&str; 6] = ["schedule", "runs", "period us", "max", "exec us", "max"];
+
+/// Returns a schedule as a row of a table: its name, the number of runs, and the last and
+/// the longest period and execution time in microseconds, `-` for a time that does not exist
+/// yet.
+pub fn schedule(schedule: &Schedule) -> [String; 6] {
+    let (runs, period, execution) = match schedule.timing {
+        Timing::NotRun => (0, None, None),
+        Timing::RunOnce { execution } => (1, None, Some(execution)),
+        Timing::Running {
+            runs,
+            period,
+            execution,
+        } => (runs, Some(period), Some(execution)),
+    };
+    let text = |spans: Option<Spans>, time: fn(Spans) -> Duration| {
+        spans.map_or("-".to_owned(), |spans| time(spans).as_micros().to_string())
+    };
+    [
+        schedule.name.clone(),
+        runs.to_string(),
+        text(period, |spans| spans.last),
+        text(period, |spans| spans.max),
+        text(execution, |spans| spans.last),
+        text(execution, |spans| spans.max),
+    ]
 }

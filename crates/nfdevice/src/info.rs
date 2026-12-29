@@ -23,7 +23,7 @@ use nf_core::model::Manifest;
 use nf_device::build;
 use nf_device::connect::{Connector, Port};
 use nf_device::state::{Compared, Comparison, Digests, State};
-use nfcp::state::{LoadStatus, Schedule, Spans, Timing};
+use nfcp::state::{LoadStatus, Schedule};
 
 use crate::cli::InfoArgs;
 use crate::connect;
@@ -50,7 +50,6 @@ pub fn run<C: Connector>(
         let build = identity.build_id.to_string();
         let commit = identity.commit.map(|commit| commit.to_string());
         let or_none = |text: Option<String>| text.unwrap_or_else(|| "-".to_owned());
-        let used = format!("{} of {} bytes", health.heap_used, health.heap_size);
         for (name, value) in [
             ("target", target),
             ("build", build),
@@ -60,7 +59,7 @@ pub fn run<C: Connector>(
             ("parameters", or_none(parameters.map(|d| d.to_string()))),
             ("uptime", show::seconds(health.uptime)),
             ("reset", health.reset_cause.to_string()),
-            ("heap", used),
+            ("heap", show::heap(&health)),
         ] {
             console.line(format!("{name}: {value}"))?;
         }
@@ -114,27 +113,7 @@ fn compared<E: Display, F>(name: &str, compared: &Compared<E, F>) -> String {
 /// Returns a table with the times in microseconds; `-` for a time that does
 /// not exist yet.
 fn schedule_table(schedules: &[Schedule]) -> Vec<String> {
-    let titles = ["schedule", "runs", "period us", "max", "exec us", "max"];
-    let mut rows = vec![titles.map(str::to_owned).to_vec()];
-    for schedule in schedules {
-        let (runs, period, execution) = match schedule.timing {
-            Timing::NotRun => (0, None, None),
-            Timing::RunOnce { execution } => (1, None, Some(execution)),
-            Timing::Running {
-                runs,
-                period,
-                execution,
-            } => (runs, Some(period), Some(execution)),
-        };
-        let mut row = vec![schedule.name.clone(), runs.to_string()];
-        for spans in [period, execution] {
-            let text = |time: fn(Spans) -> std::time::Duration| {
-                spans.map_or("-".to_owned(), |spans| time(spans).as_micros().to_string())
-            };
-            row.push(text(|spans| spans.last));
-            row.push(text(|spans| spans.max));
-        }
-        rows.push(row);
-    }
-    show::table(&rows)
+    let titles = show::SCHEDULE_TITLES.map(str::to_owned).to_vec();
+    let rows = schedules.iter().map(|own| show::schedule(own).to_vec());
+    show::table(&[titles].into_iter().chain(rows).collect::<Vec<_>>())
 }

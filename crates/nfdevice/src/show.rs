@@ -16,13 +16,7 @@
 
 //! Text of the output beside that of the library.
 
-use std::time::Duration;
-
-pub use nf_device::show::{limit, load, log, value};
-
-pub fn seconds(duration: Duration) -> String {
-    format!("{:.3} s", duration.as_secs_f64())
-}
+pub use nf_device::show::{SCHEDULE_TITLES, heap, limit, load, log, schedule, seconds, value};
 
 /// Returns the lines of a table with aligned columns. The last column is not
 /// filled up.
