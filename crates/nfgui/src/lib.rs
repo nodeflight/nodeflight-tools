@@ -29,6 +29,7 @@
 
 mod analyst;
 mod app;
+mod arrangement;
 mod bars;
 mod build;
 mod catalog;
@@ -51,6 +52,7 @@ mod pins;
 mod press;
 mod problems;
 mod raise;
+mod settings;
 mod shortcuts;
 mod sight;
 mod stages;
@@ -58,6 +60,7 @@ mod start;
 mod tabs;
 mod theme;
 mod toasts;
+mod windows;
 
 use eframe::egui::{CentralPanel, Key, Label, Ui, ViewportBuilder, ViewportCommand};
 

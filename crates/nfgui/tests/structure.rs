@@ -85,6 +85,8 @@ fn place(graph: &str) -> Place {
 
 fn open(place: &Place) -> Editor {
     let mut editor = place.open();
+    // An earlier run can have left another tab in front.
+    editor.click("Project");
     editor.click("Graph mine");
     editor.settle();
     editor

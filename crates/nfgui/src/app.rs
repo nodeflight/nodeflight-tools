@@ -37,6 +37,7 @@ use nf_core::output::BuildDirectory;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
 use nf_mcp::Busy;
 
+use crate::arrangement::Arrangement;
 use crate::bars;
 use crate::build::{self, Build, BuildAnswer, BuildError, BuildQuestion, Subject};
 use crate::catalog::CatalogPanel;
@@ -60,13 +61,13 @@ use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
-use crate::shortcuts::ShortcutWindow;
 use crate::sight;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
 use crate::tabs::{Tab, TabId, Tabs};
 use crate::theme;
 use crate::toasts::Toasts;
+use crate::windows::{SideWindow, SideWindows};
 
 /// Editor with one project.
 pub struct App {
@@ -106,7 +107,7 @@ pub struct App {
     /// The window has come up on request, and the user does not know why yet.
     has_arrived: bool,
     dialog: Option<Dialog>,
-    shortcuts: ShortcutWindow,
+    windows: SideWindows,
     had_focus: bool,
     /// The user has decided about unsaved changes, and the window closes.
     is_closing: bool,
@@ -307,12 +308,15 @@ impl App {
         theme::install(ctx);
         let frame = ctx.clone();
         let kept = Kept::new(host.state_directory());
+        // egui has the theme of an earlier run in its own state.
+        ctx.set_theme(kept.theme());
         let (inbox, visits) = mpsc::channel();
         let mut app = Self {
             host,
             wake: Arc::new(move || frame.request_repaint()),
             recent: kept.recent(),
             catalog: CatalogPanel::new(kept.catalog_view()),
+            dock: Dock::new(kept.panels()),
             kept,
             inspector: Inspector::default(),
             stages: StagePanel::default(),
@@ -324,7 +328,6 @@ impl App {
             sought: None,
             tabs: Tabs::default(),
             tabs_version: None,
-            dock: Dock::default(),
             toasts: Toasts::default(),
             choice: None,
             build: None,
@@ -334,7 +337,7 @@ impl App {
             raise: Raise::Rest,
             has_arrived: false,
             dialog: None,
-            shortcuts: ShortcutWindow::default(),
+            windows: SideWindows::default(),
             had_focus: true,
             is_closing: false,
             title: String::new(),
@@ -427,7 +430,11 @@ impl App {
                 }
             }
             ViewCommand::ShowShortcuts => {
-                self.shortcuts.open();
+                self.windows.open(SideWindow::Shortcuts);
+                true
+            }
+            ViewCommand::ShowSettings => {
+                self.windows.open(SideWindow::Settings);
                 true
             }
             ViewCommand::ShowCatalog(view) => {
@@ -954,6 +961,16 @@ impl App {
                     let dialog = ClientDialog::new(self.kept.client_port());
                     self.dialog = Some(Dialog::Client(dialog));
                 }
+            }
+            Request::ChooseTheme(theme) => {
+                ctx.set_theme(theme);
+                if let Err(error) = self.kept.write_theme(theme) {
+                    self.toasts.error(error);
+                }
+            }
+            Request::RestorePanels => {
+                let panels = self.dock.restore();
+                self.write_panels(&panels);
             }
             Request::Undo(step) => self.change(|document| document.undo(step, now)),
             Request::Redo(step) => self.change(|document| document.redo(step, now)),
@@ -1763,7 +1780,7 @@ impl App {
         }
         // The tabs of a graph that is gone would close after the command.
         self.follow();
-        let (before, arrangement) = (self.aim(), self.dock.clone());
+        let (before, arrangement) = (self.aim(), self.dock.arrangement());
         // The inspector goes to the row of a param, also without another selection.
         let is_shown = matches!(command, ViewCommand::ShowItems { .. });
         let result = self.view(command);
@@ -1771,9 +1788,11 @@ impl App {
         if is_other {
             self.guards.change(Scope::Selection);
         }
-        if self.dock != arrangement || (is_shown && !is_other && result.is_ok()) {
+        if self.dock.arrangement() != arrangement || (is_shown && !is_other && result.is_ok()) {
             self.guards.change(Scope::Panels);
         }
+        // A hidden window has no frame that would do it.
+        self.keep_panels();
         if self.guards.against_click().is_some()
             && let Some(focus) = ctx.memory(|memory| memory.focused())
         {
@@ -1884,6 +1903,19 @@ impl App {
         self.dialog.is_some() || has_conflict
     }
 
+    /// Writes the arrangement of the panels after a change.
+    fn keep_panels(&mut self) {
+        if let Some(panels) = self.dock.take_change() {
+            self.write_panels(&panels);
+        }
+    }
+
+    fn write_panels(&mut self, panels: &Arrangement) {
+        if let Err(error) = self.kept.write_panels(panels) {
+            self.toasts.error(error);
+        }
+    }
+
     fn write_backup(&mut self, ctx: &Context, now: f64) {
         let Some(document) = &mut self.document else {
             return;
@@ -1958,7 +1990,8 @@ impl eframe::App for App {
             }
         });
         let has_dialog = self.has_dialog();
-        self.shortcuts.show(&ctx, has_dialog);
+        let view = self.catalog.view();
+        self.windows.show(&ctx, has_dialog, view, &mut requests);
         self.show_dialog(&ctx, now);
 
         for refusal in self.inspector.finish() {
@@ -2025,6 +2058,10 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.show_to_client();
+        // A drag changes the panels in every frame until the release.
+        if !ctx.input(|input| input.pointer.any_down()) {
+            self.keep_panels();
+        }
         self.write_backup(&ctx, now);
         self.toasts.show(&ctx, now);
         let title = bars::title(self.document.as_ref(), crate::TITLE);

@@ -20,12 +20,16 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
+use eframe::egui::ThemePreference;
 use nf_app::{Recovery, Storage as _};
 use nf_core::digest::Digest;
 use nf_core::netlist::Directory;
 use nf_mcp::http::Token;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
+use crate::arrangement::Arrangement;
 use crate::catalog::CatalogView;
 
 /// File with the recent projects.
@@ -102,16 +106,25 @@ pub enum LeftTexts {
     Damaged(PathBuf),
 }
 
-#[derive(Serialize, Deserialize)]
-struct SettingsFile {
-    catalog: CatalogView,
-    #[serde(default = "client_port")]
-    client_port: u16,
+/// Names of the settings in their file.
+mod setting {
+    pub const CATALOG: &str = "catalog";
+    pub const CLIENT_PORT: &str = "client_port";
+    pub const PANELS: &str = "panels";
+    pub const THEME: &str = "theme";
 }
 
-fn client_port() -> u16 {
-    CLIENT_PORT
+/// Names of the themes in the settings.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ThemePreference", rename_all = "lowercase")]
+enum ThemeName {
+    System,
+    Light,
+    Dark,
 }
+
+#[derive(Serialize, Deserialize)]
+struct Theme(#[serde(with = "ThemeName")] ThemePreference);
 
 #[derive(Serialize, Deserialize)]
 struct BuildFile {
@@ -155,40 +168,64 @@ impl Kept {
         self.write(RECENT, &json(&paths))
     }
 
-    fn settings(&self) -> SettingsFile {
+    /// Reads the settings by their names. Each value is checked by itself, so that a damaged
+    /// one leaves the others.
+    fn settings(&self) -> Map<String, Value> {
         let path = self.0.as_ref().map(|directory| directory.join(SETTINGS));
         let text = path.and_then(|path| fs::read_to_string(path).ok());
         let settings = text.and_then(|text| serde_json::from_str(&text).ok());
-        settings.unwrap_or_else(|| SettingsFile {
-            catalog: CatalogView::default(),
-            client_port: CLIENT_PORT,
-        })
+        settings.unwrap_or_default()
+    }
+
+    /// Returns a setting; `None` without a valid one.
+    fn setting<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_value(self.settings().remove(name)?).ok()
+    }
+
+    /// Writes a setting. The others stay as they are in the file, where another editor can
+    /// have written them.
+    fn write_setting(&self, name: &str, value: impl Serialize) -> Result<(), KeepError> {
+        let mut settings = self.settings();
+        let value = serde_json::to_value(value).expect("setting has a JSON form");
+        settings.insert(name.to_owned(), value);
+        self.write(SETTINGS, &json(&settings))
     }
 
     /// Returns the view of the catalog that the user has chosen, else the default.
     pub fn catalog_view(&self) -> CatalogView {
-        self.settings().catalog
+        self.setting(setting::CATALOG).unwrap_or_default()
     }
 
     pub fn write_catalog_view(&self, catalog: CatalogView) -> Result<(), KeepError> {
-        let settings = SettingsFile {
-            catalog,
-            ..self.settings()
-        };
-        self.write(SETTINGS, &json(&settings))
+        self.write_setting(setting::CATALOG, catalog)
+    }
+
+    /// Returns the theme that the user has chosen, else the default.
+    pub fn theme(&self) -> ThemePreference {
+        let theme = self.setting(setting::THEME);
+        theme.map_or(ThemePreference::System, |Theme(theme)| theme)
+    }
+
+    pub fn write_theme(&self, theme: ThemePreference) -> Result<(), KeepError> {
+        self.write_setting(setting::THEME, Theme(theme))
+    }
+
+    /// Returns the arrangement in which the user has left the panels.
+    pub fn panels(&self) -> Option<Arrangement> {
+        self.setting(setting::PANELS)
+    }
+
+    pub fn write_panels(&self, panels: &Arrangement) -> Result<(), KeepError> {
+        self.write_setting(setting::PANELS, panels)
     }
 
     /// Returns the port for AI clients that the user has chosen, else the default.
     pub fn client_port(&self) -> u16 {
-        self.settings().client_port
+        self.setting(setting::CLIENT_PORT).unwrap_or(CLIENT_PORT)
     }
 
     pub fn write_client_port(&self, client_port: u16) -> Result<(), KeepError> {
-        let settings = SettingsFile {
-            client_port,
-            ..self.settings()
-        };
-        self.write(SETTINGS, &json(&settings))
+        self.write_setting(setting::CLIENT_PORT, client_port)
     }
 
     /// Returns the token of the AI clients; `None` without a file that has one. A file that
@@ -446,6 +483,76 @@ mod tests {
         fs::write(path, r#"{"catalog": "blocks"}"#).expect("file is writable");
         assert_eq!(kept.catalog_view(), CatalogView::Blocks);
         assert_eq!(kept.client_port(), CLIENT_PORT);
+    }
+
+    #[test]
+    fn a_damaged_setting_leaves_the_others() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().to_owned()));
+        let path = directory.path().join(SETTINGS);
+        assert_eq!(kept.theme(), ThemePreference::System);
+        assert_eq!(kept.panels(), None);
+        let text = |[catalog, port, theme, panels]: [&str; 4]| {
+            format!(
+                r#"{{"catalog": {catalog}, "client_port": {port}, "theme": {theme}, "panels": {panels}}}"#
+            )
+        };
+        let valid = [r#""blocks""#, "2000", r#""light""#, r#""graphs""#];
+        for damaged in 0..=valid.len() {
+            let mut values = valid;
+            if let Some(value) = values.get_mut(damaged) {
+                *value = r#"{"row": []}"#;
+            }
+            fs::write(&path, text(values)).expect("file is writable");
+            let is_whole = |index| index != damaged;
+            let expected = (
+                if is_whole(0) {
+                    CatalogView::Blocks
+                } else {
+                    CatalogView::List
+                },
+                if is_whole(1) { 2000 } else { CLIENT_PORT },
+                if is_whole(2) {
+                    ThemePreference::Light
+                } else {
+                    ThemePreference::System
+                },
+                is_whole(3),
+            );
+            let present = || {
+                let panels = kept.panels().is_some();
+                (
+                    kept.catalog_view(),
+                    kept.client_port(),
+                    kept.theme(),
+                    panels,
+                )
+            };
+            assert_eq!(present(), expected, "{damaged}");
+            // A write of another setting leaves the damaged one to its owner.
+            let other = if damaged == 2 { "client_port" } else { "theme" };
+            let written = match other {
+                "theme" => kept.write_theme(ThemePreference::Light),
+                _ => kept.write_client_port(2000),
+            };
+            written.expect("directory is writable");
+            assert_eq!(present(), expected, "{damaged}");
+        }
+    }
+
+    #[test]
+    fn the_themes_have_stable_names() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().to_owned()));
+        for (theme, name) in [
+            (ThemePreference::System, "system"),
+            (ThemePreference::Light, "light"),
+            (ThemePreference::Dark, "dark"),
+        ] {
+            kept.write_theme(theme).expect("directory is writable");
+            assert_eq!(kept.theme(), theme);
+            assert_eq!(kept.settings()[setting::THEME], name);
+        }
     }
 
     #[cfg(unix)]

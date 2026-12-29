@@ -69,7 +69,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 
 | Part | Content |
 | - | - |
-| Button bar | Menu with every action, and buttons for the frequent ones. A disabled button gives the reason under the pointer |
+| Button bar | Menu with every action, and buttons for the frequent ones. In a low window the menu scrolls. The panels are in its submenu `Panels`, with a mark at the open ones. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason: a graph cannot contain itself. So is what [only the top graph](#parts-for-the-top-graph) can have. Two buttons at the search field choose the [view](#views-of-the-catalog). The panel is a tab behind the panel Project at first |
 | Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
@@ -81,8 +81,10 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, and the numbers of errors and warnings |
 
-A drag of its tab moves a panel. A closed panel opens at its default place. The
-arrangement is not stored.
+A drag of its tab moves a panel. A drop as a tab of the graph area, or of a whole row or
+column of panels has no effect. An entry of the submenu `Panels` opens a panel, or closes an
+open one. A closed panel opens at its default place. The editor [stores](#settings) the
+arrangement.
 
 The compiler runs in the background after each change. Until it has a result, the
 marks and quantities on the wires are those of the state before.
@@ -104,10 +106,6 @@ For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as i
 
 A wire to an outport or to a [label](#labels) has no text. Its quantity is the one of
 another wire from the same source, and `unknown` without such a wire.
-
-The menu has the choice between a light and a dark theme. `System` is the default.
-On Linux the window system does not report a theme to the editor, and `System` is
-dark there.
 
 ### Parts for the top graph
 
@@ -138,9 +136,42 @@ has the name of a block, which is below it when there is no room inside. It has 
 schedule. The blocks have 85 % of their size at the zoom 100 %, and one that is wider than
 the panel is scaled down to its width.
 
-The editor keeps the choice for the next run, for all projects, in the file
-`settings.json` of its [state directory](#recovery). Without the file, or with a damaged
-one, the panel shows the list.
+The window with the [settings](#settings) has the same choice. The editor keeps it for the
+next run, for all projects.
+
+### Settings
+
+`Settings` in the menu of the window opens a window with the settings. It can stay open during
+the work. Each choice applies at once and for all projects:
+
+| Setting | Choices |
+| - | - |
+| `Theme` | `System`, the default, `Light` or `Dark`. On Linux the window system does not report a theme to the editor, and `System` is dark there. The window says so |
+| `Catalog view` | `List`, the default, or `Blocks`, as the buttons in the [panel Catalog](#views-of-the-catalog) |
+| `Panels` | `Restore default places` opens every panel at its default place |
+
+The editor stores the open panels, their places, their sizes and the active tabs after each
+change, whether it comes from a drag or from another action in the window. A drag counts once,
+at its end. The sizes are shares of the window, so another size of the window is no change. A
+panel that an [AI client](#ai-client) opens or closes is stored as well. A client changes no
+other setting.
+
+The settings are in the file `settings.json` of the [state directory](#recovery):
+
+| Field | Value |
+| - | - |
+| `theme` | `system`, `light` or `dark` |
+| `catalog` | `list` or `blocks` |
+| `panels` | Arrangement of the panels |
+| `client_port` | Port for an [AI client](#ai-client), from its dialog |
+
+A setting without a field, or with an invalid value, has its default, and the others stay
+valid. In a file that is no JSON, every setting has its default. An arrangement is invalid
+without the graph area, or with a panel that is there twice.
+
+Several editors share the file. Each one reads it at the start and writes a setting when the
+user changes it. A change appears in the other editors after their next start, and the last
+change of a setting counts.
 
 ## Actions
 
@@ -184,10 +215,13 @@ one, the panel shows the list.
 | Connect an input to a label | Context menu of the input, or drag from a tag of the label |
 | Add a note | Context menu of an empty place, or the panel Inspector |
 | Context menu | Right click on a block, a wire, a port or an empty place |
+| Open or close a panel | `Panels` in the menu of the window |
+| Change the [settings](#settings) | `Settings` in the menu of the window |
 | List the shortcuts | `F1`, or `Keyboard shortcuts` in the menu of the window |
 
 The window with the shortcuts can stay open during the work. `Escape` closes it, unless a
-text field has the focus.
+dialog is open or a text field has the focus. The same holds for the window with the settings.
+With both open, `Escape` closes the one in front.
 
 macOS has the command key in place of `Ctrl`. The keys for the graph work while the
 pointer is over it and no text field has the focus.
@@ -966,7 +1000,7 @@ texts when the project opens again, and names the files that others have changed
 since. `Restore` is one step of the undo history and writes no project file.
 
 The recovery files, the recent projects, the directory of the last build of each project,
-the view of the catalog, the port and the token for an [AI client](#ai-client) and the settings
+the [settings](#settings), the token for an [AI client](#ai-client) and the size and position
 of the window are in the state directory of the user:
 
 | System | Directory |

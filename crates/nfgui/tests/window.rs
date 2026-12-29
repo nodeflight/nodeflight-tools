@@ -277,7 +277,7 @@ fn panels_close_and_open() {
         };
         assert!(shows(&editor), "{panel}");
         for expected in [false, true] {
-            editor.click("Menu");
+            editor.open_panel_menu();
             editor.click(panel);
             editor.steps(10);
             assert_eq!(shows(&editor), expected, "{panel}");

@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Align, AsIdSalt, Button, Context, Layout, Response, RichText, ThemePreference, Ui,
+    self, Align, AsIdSalt, Button, Context, Frame, Layout, Response, RichText, ScrollArea, Ui,
     UiBuilder, WidgetInfo,
 };
 use egui_phosphor::regular as icon;
@@ -60,7 +60,10 @@ pub fn top(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mu
     ui.horizontal_centered(|ui| {
         let menu = ui.add(Button::new(RichText::new(icon::LIST).size(ICON)).frame(false));
         name(&menu, MENU);
-        egui::Popup::menu(&menu).show(|ui| self::menu(ui, situation, recent, requests));
+        egui::Popup::menu(&menu).show(|ui| {
+            let height = ui.ctx().content_rect().bottom() - menu.rect.bottom();
+            scrolled(ui, height, |ui| self::menu(ui, situation, recent, requests));
+        });
         for group in [
             &[Action::Open, Action::Save, Action::Build][..],
             &[Action::Undo, Action::Redo],
@@ -102,39 +105,83 @@ fn button(ui: &mut Ui, action: Action, situation: &Situation, requests: &mut Vec
     }
 }
 
-/// Shows every action, the recent projects and the theme.
+/// Shows the lines of a menu, which scroll when they need more than `height` with the frame.
+fn scrolled(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
+    let frame = Frame::menu(ui.style()).total_margin().sum().y;
+    // The popup keeps this distance to its button.
+    let gap = ui.spacing().item_spacing.y;
+    let height = height - frame - gap;
+    // The bar would cover the shortcuts.
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.floating_allocated_width = scroll.bar_width;
+    // A popup offers less than the height of a large window.
+    let lines = ScrollArea::vertical().max_height(height);
+    lines.min_scrolled_height(height).show(ui, |ui| {
+        ui.set_min_width(220.0);
+        add(ui);
+    });
+}
+
+/// Shows a line that opens a menu, which can have the height of the window.
+fn group(ui: &mut Ui, title: String, add: impl FnOnce(&mut Ui)) {
+    let line = ui.menu_button(title, |ui| {
+        let height = ui.ctx().content_rect().height();
+        scrolled(ui, height, add);
+    });
+    reveal(&line.response);
+}
+
+/// Scrolls to a line of a menu that gets the focus of the keyboard.
+fn reveal(line: &Response) {
+    if line.gained_focus() {
+        line.scroll_to_me(None);
+    }
+}
+
+/// Shows every action and the recent projects.
 fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
-    ui.set_min_width(220.0);
     let is_arrangement =
         |action: &Action| matches!(action, Action::Act(act) if act.is_arrangement());
-    for action in Action::ALL.into_iter().filter(|a| !is_arrangement(a)) {
+    let is_panel = |action: &Action| matches!(action, Action::Panel(_));
+    let actions = Action::ALL.into_iter();
+    for action in actions.filter(|action| !is_arrangement(action) && !is_panel(action)) {
         if matches!(
             action,
-            Action::Undo
-                | Action::Act(Act::Cut)
-                | Action::Up
-                | Action::Panel(PanelKind::Project)
-                | Action::Shortcuts
+            Action::Undo | Action::Act(Act::Cut) | Action::Up | Action::Settings
         ) {
             ui.separator();
         }
         if action == Action::Act(Act::Subsystem) {
-            ui.menu_button(format!("{}  {ARRANGE}", icon::ALIGN_LEFT), |ui| {
-                ui.set_min_width(220.0);
-                for action in Action::ALL.into_iter().filter(is_arrangement) {
-                    entry(ui, action, situation, requests);
-                }
-            });
+            let title = format!("{}  {ARRANGE}", icon::ALIGN_LEFT);
+            submenu(ui, title, is_arrangement, situation, requests);
+        }
+        if action == Action::Settings {
+            let title = format!("{}  Panels", icon::LAYOUT);
+            submenu(ui, title, is_panel, situation, requests);
         }
         entry(ui, action, situation, requests);
         if action == Action::Open {
             let title = format!("{}  Recent projects", icon::CLOCK_COUNTER_CLOCKWISE);
             ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                ui.menu_button(title, |ui| self::recent(ui, recent, requests));
+                group(ui, title, |ui| self::recent(ui, recent, requests));
             });
         }
     }
-    ui.menu_button(format!("{}  Theme", icon::CIRCLE_HALF), theme);
+}
+
+/// Shows a line that opens a menu with some of the actions.
+fn submenu(
+    ui: &mut Ui,
+    title: String,
+    is_inside: impl Fn(&Action) -> bool,
+    situation: &Situation,
+    requests: &mut Vec<Request>,
+) {
+    group(ui, title, |ui| {
+        for action in Action::ALL.into_iter().filter(is_inside) {
+            entry(ui, action, situation, requests);
+        }
+    });
 }
 
 /// Shows an action as a line of a menu.
@@ -151,6 +198,7 @@ fn entry(ui: &mut Ui, action: Action, situation: &Situation, requests: &mut Vec<
     }
     let response = ui.add_enabled(request.is_ok(), button);
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, action.label()));
+    reveal(&response);
     match request {
         Ok(request) => {
             if response.clicked() {
@@ -171,21 +219,6 @@ pub fn recent(ui: &mut Ui, recent: &[PathBuf], requests: &mut Vec<Request>) {
         let button = ui.button(&*name).on_hover_text(path.display().to_string());
         if button.clicked() {
             requests.push(Request::OpenProject(path.clone()));
-        }
-    }
-}
-
-/// Shows the choice of the theme. egui keeps it with the rest of its state.
-fn theme(ui: &mut Ui) {
-    let present = ui.options(|options| options.theme_preference);
-    for (preference, name) in [
-        (ThemePreference::System, "System"),
-        (ThemePreference::Light, "Light"),
-        (ThemePreference::Dark, "Dark"),
-    ] {
-        if ui.selectable_label(present == preference, name).clicked() {
-            ui.ctx().set_theme(preference);
-            ui.close();
         }
     }
 }

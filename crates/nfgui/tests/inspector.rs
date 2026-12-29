@@ -935,7 +935,7 @@ fn an_entry_is_one_step_and_ends_in_many_ways() {
         |editor| editor.click_at(empty(editor)),
         // The panel goes away.
         |editor| {
-            editor.click("Menu");
+            editor.open_panel_menu();
             editor.press("Panel Inspector");
         },
     ];

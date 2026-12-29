@@ -296,7 +296,9 @@ fn the_view_is_kept_for_the_next_run() {
     let mut editor = open(&place);
     assert!(is_chosen(&editor, "List") && !is_chosen(&editor, "Blocks"));
     editor.click("List");
-    assert!(!path.exists());
+    // The click on the tab has written the places of the panels.
+    let settings = fs::read_to_string(&path).expect("file exists");
+    assert!(!settings.contains("\"catalog\":"), "{settings}");
     editor.click("Blocks");
     assert!(is_chosen(&editor, "Blocks"));
     drop(editor);

@@ -14,13 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Window with the keys and the gestures.
+//! Content of the window with the keys and the gestures.
 
-use eframe::egui::{Align2, Context, Grid, Key, RichText, ScrollArea, Ui, Window};
+use eframe::egui::{Context, Grid, RichText, Ui};
 
 use crate::command::Action;
-
-const TITLE: &str = "Keyboard shortcuts";
 
 /// Keys that the graph takes by itself, beside those of [`Action`].
 const GRAPH: &[(&str, &str)] = &[
@@ -52,45 +50,8 @@ const POINTER: &[(&str, &str)] = &[
     ("Scroll", "Move the view"),
 ];
 
-/// Window that the user moves and closes, beside the work in the graph.
-#[derive(Debug, Default)]
-pub struct ShortcutWindow {
-    is_open: bool,
-    /// A text field had the focus in the last frame. egui takes the focus away at the key
-    /// Escape before the window sees the key.
-    was_typing: bool,
-}
-
-impl ShortcutWindow {
-    pub fn open(&mut self) {
-        self.is_open = true;
-    }
-
-    /// Shows the window. The key Escape closes it, unless a dialog or a text field has the
-    /// key.
-    pub fn show(&mut self, ctx: &Context, has_dialog: bool) {
-        if !self.is_open {
-            return;
-        }
-        let was_typing = std::mem::replace(&mut self.was_typing, ctx.text_edit_focused());
-        let is_free = !has_dialog && !was_typing;
-        if is_free && ctx.input(|input| input.key_pressed(Key::Escape)) {
-            self.is_open = false;
-            return;
-        }
-        Window::new(TITLE)
-            .open(&mut self.is_open)
-            .collapsible(false)
-            .pivot(Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .default_size([500.0, 620.0])
-            .show(ctx, |ui| {
-                ScrollArea::vertical().show(ui, content);
-            });
-    }
-}
-
-fn content(ui: &mut Ui) {
+/// Shows the shortcuts of the actions, and the keys and gestures of the graph.
+pub fn content(ui: &mut Ui) {
     let (graph, window): (Vec<_>, Vec<_>) = { Action::ALL.into_iter() }
         .filter(|action| !action.shortcuts().is_empty())
         .partition(|action| action.is_of_graph());

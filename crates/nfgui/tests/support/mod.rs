@@ -31,7 +31,9 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
+use eframe::egui::{
+    Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ThemePreference, Vec2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_watch::{Change, ManualWatcher, Watch};
@@ -179,11 +181,20 @@ impl Place {
             is_choosing: is_choosing.clone(),
             directory_use: directory_use.clone(),
         };
+        let theme = Cell::new(ThemePreference::default());
         let harness = Harness::builder()
             .with_size(vec2(1200.0, 760.0))
             // Fast enough for a double click.
             .with_step_dt(1.0 / 60.0)
-            .build_eframe(|cc| App::new(&cc.egui_ctx, Box::new(host), start));
+            .build_eframe(|cc| {
+                // The state that eframe keeps can have any theme.
+                cc.egui_ctx.set_theme(ThemePreference::Light);
+                let app = App::new(&cc.egui_ctx, Box::new(host), start);
+                theme.set(cc.egui_ctx.options(|options| options.theme_preference));
+                app
+            });
+        // The harness puts its own theme in place of the one of the editor.
+        harness.ctx.set_theme(theme.get());
         let mut editor = Editor {
             harness,
             watcher,
@@ -276,6 +287,13 @@ impl Editor {
         self.harness
             .get_by_role_and_label(Role::Button, name)
             .click();
+        self.steps(3);
+    }
+
+    /// Opens the submenu of the menu of the window with the panels.
+    pub fn open_panel_menu(&mut self) {
+        self.click("Menu");
+        self.harness.get_by_label_contains("  Panels").click();
         self.steps(3);
     }
 

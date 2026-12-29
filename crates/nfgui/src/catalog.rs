@@ -54,10 +54,10 @@ pub enum CatalogView {
 }
 
 impl CatalogView {
-    const ALL: [Self; 2] = [Self::List, Self::Blocks];
+    pub const ALL: [Self; 2] = [Self::List, Self::Blocks];
 
     /// Returns the accessible name of the button.
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::List => "List",
             Self::Blocks => "Blocks",

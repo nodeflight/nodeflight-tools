@@ -18,7 +18,7 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{Key, KeyboardShortcut, Modifiers};
+use eframe::egui::{Key, KeyboardShortcut, Modifiers, ThemePreference};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphItem, Site, Snapshot, StepId, Version};
 use nf_diagram::{
@@ -85,6 +85,8 @@ pub enum ViewCommand {
     },
     /// Opens the window with the keys and the gestures.
     ShowShortcuts,
+    /// Opens the window with the settings.
+    ShowSettings,
 }
 
 /// What a widget of the window asks for. The window carries it out after the frame
@@ -166,6 +168,10 @@ pub enum Request {
     AskAgain,
     /// Shows the dialog for the access of AI clients.
     ShowClient,
+    /// Shows the window in this theme, also in later runs.
+    ChooseTheme(ThemePreference),
+    /// Puts every panel at its default place.
+    RestorePanels,
 }
 
 /// Entry of the button bar, the menu and the shortcuts.
@@ -188,6 +194,7 @@ pub enum Action {
     Up,
     Fit,
     Panel(PanelKind),
+    Settings,
     Shortcuts,
 }
 
@@ -231,7 +238,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
@@ -265,6 +272,7 @@ impl Action {
         Self::Panel(PanelKind::Problems),
         Self::Panel(PanelKind::Variables),
         Self::Panel(PanelKind::Changes),
+        Self::Settings,
         Self::Shortcuts,
     ];
 
@@ -296,6 +304,7 @@ impl Action {
             Self::Panel(PanelKind::Problems) => "Panel Problems",
             Self::Panel(PanelKind::Variables) => "Panel Variables",
             Self::Panel(PanelKind::Changes) => "Panel Changes",
+            Self::Settings => "Settings",
             Self::Shortcuts => "Keyboard shortcuts",
         }
     }
@@ -334,6 +343,7 @@ impl Action {
             Self::Panel(PanelKind::Inspector) => icon::SLIDERS_HORIZONTAL,
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
             Self::Panel(PanelKind::Variables) => icon::TABLE,
+            Self::Settings => icon::GEAR,
             Self::Shortcuts => icon::KEYBOARD,
         }
     }
@@ -367,6 +377,7 @@ impl Action {
             | Self::ShowChanges
             | Self::Client
             | Self::NewGraph
+            | Self::Settings
             | Self::Panel(_) => Vec::new(),
         }
     }
@@ -382,7 +393,7 @@ impl Action {
         let is_closed = situation.project == ProjectState::Closed;
         let needs_project = !matches!(
             self,
-            Self::NewProject | Self::Open | Self::Panel(_) | Self::Shortcuts
+            Self::NewProject | Self::Open | Self::Panel(_) | Self::Settings | Self::Shortcuts
         );
         if is_closed && needs_project {
             return Err(NO_PROJECT);
@@ -436,6 +447,7 @@ impl Action {
                 }),
                 None => return Err("No open graph"),
             },
+            Self::Settings => Request::View(ViewCommand::ShowSettings),
             Self::Shortcuts => Request::View(ViewCommand::ShowShortcuts),
             Self::NewGraph if situation.project != ProjectState::Editable => {
                 return Err("Read-only project");
@@ -494,7 +506,7 @@ mod tests {
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
         let expected = [Action::NewProject, Action::Open].into_iter().chain(panels);
-        let expected = expected.chain([Action::Shortcuts]);
+        let expected = expected.chain([Action::Settings, Action::Shortcuts]);
         assert_eq!(possible, expected.collect::<Vec<_>>());
     }
 

@@ -17,6 +17,8 @@
 //! Arrangement of the panels around the graphs. The only module that knows
 //! `egui_tiles`.
 
+use std::num::NonZeroU16;
+
 use eframe::egui::{
     Id, Margin, Painter, Rect, Sense, StrokeKind, Ui, UiBuilder, Visuals, WidgetText,
 };
@@ -24,9 +26,19 @@ use egui_tiles::{
     Container, Linear, LinearDir, SimplificationOptions, Tabs, Tile, TileId, Tiles, Tree,
     UiResponse,
 };
+use serde::{Deserialize, Serialize};
 
-/// Panel beside the graphs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+use crate::arrangement::{Arrangement, Cell, PanelTabs, Part};
+
+/// Sum of the shares in a row or a column of an [`Arrangement`], apart from rounding.
+const WHOLE: f64 = 10_000.0;
+
+/// Least width and height of a panel that shows its content.
+const LEAST: f32 = 24.0;
+
+/// Panel beside the graphs. The settings of the user have the names of the variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PanelKind {
     /// Files of the project.
     Project,
@@ -105,28 +117,63 @@ enum Pane {
 /// Panels and their places.
 ///
 /// The user drags panels by their tabs. The graphs have no tab, and no panel can
-/// go into their area as a second tab.
-#[derive(Debug, Clone, PartialEq)]
+/// go into their area as a second tab, or in front of a part that has them.
+#[derive(Debug, Clone)]
 pub struct Dock {
     tree: Tree<Pane>,
+    /// Arrangement at the start or at the last change that was taken.
+    taken: Arrangement,
 }
 
 impl Default for Dock {
     fn default() -> Self {
-        let mut tiles = Tiles::default();
-        let graphs = tiles.insert_pane(Pane::Graphs);
-        let root = tiles.insert_tab_tile(vec![graphs]);
-        let mut dock = Self {
-            tree: Tree::new(Id::unique("panels"), root, tiles),
-        };
+        let mut dock = Self::with(&Part::Graphs);
         for kind in PanelKind::ALL.into_iter().rev() {
             dock.open(kind);
         }
+        dock.take_change();
         dock
     }
 }
 
 impl Dock {
+    /// Puts the panels where the user has left them, else at their default places.
+    pub fn new(left: Option<Arrangement>) -> Self {
+        left.map_or_else(Self::default, |left| Self::with(left.part()))
+    }
+
+    /// Builds the tree of a valid arrangement.
+    fn with(part: &Part) -> Self {
+        let mut tiles = Tiles::default();
+        let root = insert(&mut tiles, part);
+        let mut tree = Tree::new(Id::unique("panels"), root, tiles);
+        // A row in a row becomes one, which is no change by the user.
+        tree.simplify(&SIMPLIFICATION);
+        let taken = arrangement(&tree).expect("arrangement is valid");
+        Self { tree, taken }
+    }
+
+    /// Returns the present arrangement; `None` when the window cannot have it.
+    pub fn arrangement(&self) -> Option<Arrangement> {
+        arrangement(&self.tree)
+    }
+
+    /// Returns the arrangement when it differs from the last one that was taken.
+    pub fn take_change(&mut self) -> Option<Arrangement> {
+        let present = self.arrangement()?;
+        if present == self.taken {
+            return None;
+        }
+        self.taken = present.clone();
+        Some(present)
+    }
+
+    /// Puts every panel at its default place. Returns the arrangement, which is taken.
+    pub fn restore(&mut self) -> Arrangement {
+        *self = Self::default();
+        self.taken.clone()
+    }
+
     /// Shows the panels and the graphs in the available space.
     pub fn show(&mut self, ui: &mut Ui, content: &mut dyn Content) {
         let before = self.tree.clone();
@@ -134,11 +181,12 @@ impl Dock {
         let mut behavior = Behavior {
             content,
             graphs,
-            graphs_rect: graphs.and_then(|group| self.tree.tiles.rect(group)),
+            closed: closed(&self.tree.tiles),
         };
         self.tree.ui(&mut behavior, ui);
+        self.tree.simplify(&SIMPLIFICATION);
         // `egui_tiles` accepts a drop everywhere.
-        if !self.has_graphs_alone() {
+        if self.arrangement().is_none() {
             self.tree = before;
             ui.request_repaint();
         }
@@ -270,13 +318,99 @@ impl Dock {
             _ => self.tree.root = Some(split),
         }
     }
+}
 
-    /// Returns whether the graphs are there, in a group of their own.
-    fn has_graphs_alone(&self) -> bool {
-        let tiles = &self.tree.tiles;
-        let group = graphs_group(tiles).and_then(|group| tiles.get_container(group));
-        group.is_some_and(|group| group.num_children() == 1)
+/// Adds the tiles of a part.
+fn insert(tiles: &mut Tiles<Pane>, part: &Part) -> TileId {
+    let (dir, cells) = match part {
+        Part::Graphs => {
+            let graphs = tiles.insert_pane(Pane::Graphs);
+            return tiles.insert_tab_tile(vec![graphs]);
+        }
+        Part::Tabs(tabs) => {
+            let panes = tabs
+                .panels()
+                .map(|kind| tiles.insert_pane(Pane::Panel(kind)));
+            let panes: Vec<TileId> = panes.collect();
+            let active = panes[tabs.before.len()];
+            let mut tabs = Tabs::new(panes);
+            tabs.set_active(active);
+            return tiles.insert_container(tabs);
+        }
+        Part::Row(cells) => (LinearDir::Horizontal, cells),
+        Part::Column(cells) => (LinearDir::Vertical, cells),
+    };
+    let children = cells.iter().map(|cell| insert(tiles, &cell.part));
+    let mut linear = Linear::new(dir, children.collect());
+    // `egui_tiles` gives a new tile the share 1, which has to be the mean.
+    let sum: f32 = cells.iter().map(|cell| f32::from(cell.share.get())).sum();
+    let scale = cells.len() as f32 / sum;
+    for (cell, tile) in cells.iter().zip(linear.children.clone()) {
+        let share = f32::from(cell.share.get()) * scale;
+        linear.shares.set_share(tile, share);
     }
+    tiles.insert_container(linear)
+}
+
+/// Returns the arrangement of a simplified tree; `None` when the window cannot have it.
+fn arrangement(tree: &Tree<Pane>) -> Option<Arrangement> {
+    Arrangement::try_from(part(&tree.tiles, tree.root?)?).ok()
+}
+
+fn part(tiles: &Tiles<Pane>, tile: TileId) -> Option<Part> {
+    match tiles.get_container(tile)? {
+        Container::Tabs(tabs) => {
+            let panes = tabs.children.iter().map(|child| tiles.get_pane(child));
+            let panes: Vec<&Pane> = panes.collect::<Option<_>>()?;
+            if panes == [&Pane::Graphs] {
+                return Some(Part::Graphs);
+            }
+            let panels = panes.into_iter().map(|pane| match pane {
+                Pane::Graphs => None,
+                Pane::Panel(kind) => Some(*kind),
+            });
+            let mut before: Vec<PanelKind> = panels.collect::<Option<_>>()?;
+            // The active tab can be gone until the next frame.
+            let active = tabs.next_active(tiles)?;
+            let index = tabs.children.iter().position(|child| *child == active)?;
+            let after = before.split_off(index + 1);
+            let active = before.pop()?;
+            Some(Part::Tabs(PanelTabs {
+                before,
+                active,
+                after,
+            }))
+        }
+        Container::Linear(linear) => {
+            let shares = linear.children.iter().map(|child| linear.shares[*child]);
+            let sum: f64 = shares.map(f64::from).sum();
+            let cells = linear.children.iter().map(|child| {
+                let share = f64::from(linear.shares[*child]) / sum * WHOLE;
+                // `egui_tiles` divides by the size of parts, which can be 0.
+                let share = share.is_finite().then(|| share.round().max(1.0) as u16);
+                Some(Cell {
+                    share: NonZeroU16::new(share?)?,
+                    part: part(tiles, *child)?,
+                })
+            });
+            let cells = cells.collect::<Option<_>>()?;
+            Some(match linear.dir {
+                LinearDir::Horizontal => Part::Row(cells),
+                LinearDir::Vertical => Part::Column(cells),
+            })
+        }
+        // No drop makes a grid.
+        Container::Grid(_) => None,
+    }
+}
+
+/// Returns the places that take no panel as a tab: the graphs, and each row and column.
+fn closed(tiles: &Tiles<Pane>) -> Vec<Rect> {
+    let linear = tiles.iter().filter_map(|(tile, content)| {
+        matches!(content, Tile::Container(Container::Linear(_))).then_some(*tile)
+    });
+    let closed = linear.chain(graphs_group(tiles));
+    closed.filter_map(|tile| tiles.rect(tile)).collect()
 }
 
 /// Returns the group of tabs that holds the graphs.
@@ -297,9 +431,10 @@ const SIMPLIFICATION: SimplificationOptions = SimplificationOptions {
 
 struct Behavior<'a> {
     content: &'a mut dyn Content,
-    /// Group of the graphs, and where it was in the last frame.
+    /// Group of the graphs.
     graphs: Option<TileId>,
-    graphs_rect: Option<Rect>,
+    /// Places in the last frame that take no panel as a tab.
+    closed: Vec<Rect>,
 }
 
 impl egui_tiles::Behavior<Pane> for Behavior<'_> {
@@ -308,6 +443,10 @@ impl egui_tiles::Behavior<Pane> for Behavior<'_> {
             Pane::Graphs => self.content.graphs(ui),
             Pane::Panel(kind) => {
                 let rect = ui.max_rect() - Margin::same(6);
+                // Widgets with a fixed size fail in less.
+                if rect.width().min(rect.height()) < LEAST {
+                    return UiResponse::None;
+                }
                 // The state of the widgets follows a panel that moves.
                 let builder = UiBuilder::new().id_salt(kind.title()).max_rect(rect);
                 let mut ui = ui.new_child(builder);
@@ -336,14 +475,14 @@ impl egui_tiles::Behavior<Pane> for Behavior<'_> {
         parent: Option<Rect>,
         preview: Rect,
     ) {
-        // A drop beside the graphs as a second tab has no effect.
-        let covers = |graphs: Rect| {
-            graphs.expand(1.0).contains_rect(preview) && {
-                let size = graphs.size() - preview.size();
+        // A drop as a tab has no effect there.
+        let covers = |closed: &Rect| {
+            closed.expand(1.0).contains_rect(preview) && {
+                let size = closed.size() - preview.size();
                 size.x < 1.0 && size.y < 1.0 + self.tab_bar_height(&Default::default())
             }
         };
-        if self.graphs_rect.is_some_and(covers) {
+        if self.closed.iter().any(covers) {
             return;
         }
         let stroke = self.drag_preview_stroke(visuals);
@@ -416,7 +555,7 @@ mod tests {
             assert_eq!(dock.outline(), "graphs");
             for index in order {
                 dock.open(PanelKind::ALL[index]);
-                assert!(dock.has_graphs_alone());
+                assert!(arrangement(&dock.tree).is_some());
             }
             assert_eq!(dock.outline(), DEFAULT, "{order:?}");
         }
@@ -429,6 +568,143 @@ mod tests {
         assert_eq!(dock.outline(), DEFAULT);
     }
 
+    fn parse(json: &str) -> Option<Arrangement> {
+        serde_json::from_str(json).ok()
+    }
+
+    #[test]
+    fn an_arrangement_becomes_the_same_tree() {
+        let mut dock = Dock::default();
+        assert_eq!(dock.take_change(), None);
+        dock.close(PanelKind::Stages);
+        dock.close(PanelKind::Inspector);
+        dock.open(PanelKind::Pins);
+        dock.open(PanelKind::Problems);
+        let change = dock.take_change().expect("panels have changed");
+        assert_eq!(dock.take_change(), None);
+        let json = serde_json::to_string(&change).expect("arrangement has a JSON form");
+        assert_eq!(
+            json,
+            r#"{"row":[{"share":3109,"part":{"tabs":{"before":["project","catalog"],"active":"pins","after":[]}}},{"share":6891,"part":{"column":[{"share":8000,"part":"graphs"},{"share":2000,"part":{"tabs":{"before":[],"active":"problems","after":["variables","changes"]}}}]}}]}"#
+        );
+        let mut again = Dock::new(parse(&json));
+        assert_eq!(again.outline(), dock.outline());
+        assert_eq!(again.taken, change);
+        assert_eq!(again.take_change(), None);
+        // A panel that opens later has its usual place and space.
+        for dock in [&mut dock, &mut again] {
+            dock.open(PanelKind::Inspector);
+        }
+        assert_eq!(again.take_change(), dock.take_change());
+    }
+
+    #[test]
+    fn every_panel_has_a_stable_name() {
+        let names = PanelKind::ALL.map(|kind| serde_json::to_value(kind).expect("kind has a name"));
+        let expected = [
+            "project",
+            "catalog",
+            "stages",
+            "pins",
+            "inspector",
+            "problems",
+            "variables",
+            "changes",
+        ];
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn only_a_possible_arrangement_loads() {
+        const PINS: &str = r#"{"tabs":{"before":[],"active":"pins","after":[]}}"#;
+        let row = |parts: &[(&str, &str)]| {
+            let cells = parts.iter();
+            let cells = cells.map(|(share, part)| format!(r#"{{"share":{share},"part":{part}}}"#));
+            format!(r#"{{"row":[{}]}}"#, cells.collect::<Vec<_>>().join(","))
+        };
+        let graphs = r#""graphs""#;
+        for valid in [
+            graphs.to_owned(),
+            row(&[("1", PINS), ("65535", graphs)]),
+            row(&[("65535", PINS), ("1", graphs)]),
+        ] {
+            assert!(parse(&valid).is_some(), "{valid}");
+        }
+        let mut deep = graphs.to_owned();
+        for _ in 0..30 {
+            deep = row(&[("1", &deep)]);
+        }
+        for invalid in [
+            // Without graphs, or with several.
+            PINS.to_owned(),
+            row(&[("1", graphs), ("1", graphs)]),
+            r#"{"tabs":{"before":[],"active":"graphs","after":[]}}"#.to_owned(),
+            // Panels that are there twice, or are unknown.
+            row(&[("1", PINS), ("1", graphs), ("1", PINS)]),
+            row(&[
+                ("1", graphs),
+                (
+                    "1",
+                    r#"{"tabs":{"before":["pins"],"active":"pins","after":[]}}"#,
+                ),
+            ]),
+            row(&[
+                ("1", graphs),
+                ("1", r#"{"tabs":{"before":[],"active":"pin","after":[]}}"#),
+            ]),
+            r#"{"tabs":{"before":[],"after":[]}}"#.to_owned(),
+            // Shares.
+            row(&[("0", PINS), ("1", graphs)]),
+            row(&[("-1", PINS), ("1", graphs)]),
+            row(&[("0.5", PINS), ("1", graphs)]),
+            row(&[("1e99", PINS), ("1", graphs)]),
+            row(&[("null", PINS), ("1", graphs)]),
+            // Rows without a division.
+            row(&[]),
+            row(&[("1", graphs)]),
+            deep,
+        ] {
+            assert_eq!(parse(&invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn a_row_in_a_row_is_no_change() {
+        let mut dock = Dock::new(parse(
+            r#"{"row":[{"share":1,"part":"graphs"},{"share":1,"part":{"row":[
+                {"share":1,"part":{"tabs":{"before":[],"active":"pins","after":[]}}},
+                {"share":3,"part":{"tabs":{"before":[],"active":"stages","after":[]}}}]}}]}"#,
+        ));
+        assert_eq!(dock.outline(), "Horizontal(graphs Pins Stages)");
+        assert_eq!(dock.take_change(), None);
+    }
+
+    #[test]
+    fn the_default_places_are_taken_with_their_return() {
+        let mut dock = Dock::default();
+        let default = dock.taken.clone();
+        dock.close(PanelKind::Project);
+        assert_eq!(dock.restore(), default);
+        assert_eq!(dock.outline(), DEFAULT);
+        assert_eq!(dock.take_change(), None);
+    }
+
+    /// The graphs would be behind a tab without a name.
+    #[test]
+    fn a_panel_in_front_of_a_row_is_noticed() {
+        let mut dock = Dock::default();
+        let tiles = &mut dock.tree.tiles;
+        let panel = tiles.find_pane(&Pane::Panel(PanelKind::Project));
+        let panel = panel.expect("panel is open");
+        let root = dock.tree.root.expect("dock has a root");
+        dock.tree.remove_recursively(panel);
+        let tiles = &mut dock.tree.tiles;
+        let panel = tiles.insert_pane(Pane::Panel(PanelKind::Project));
+        dock.tree.root = Some(tiles.insert_tab_tile(vec![root, panel]));
+        dock.tree.simplify(&SIMPLIFICATION);
+        assert!(arrangement(&dock.tree).is_none());
+    }
+
     /// The drop that `egui_tiles` allows and the window takes back.
     #[test]
     fn a_panel_beside_the_graphs_as_a_tab_is_noticed() {
@@ -438,6 +714,6 @@ mod tests {
         let panel = tiles.find_pane(&Pane::Panel(PanelKind::Project));
         let panel = panel.expect("panel is open");
         dock.tree.move_tile_to_container(panel, group, 1, false);
-        assert!(!dock.has_graphs_alone());
+        assert!(arrangement(&dock.tree).is_none());
     }
 }

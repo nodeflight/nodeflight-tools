@@ -156,7 +156,10 @@ impl Guards {
             | Request::Hardware(_)
             | Request::View(_)
             | Request::AskAgain
-            | Request::ShowClient => return None,
+            | Request::ShowClient
+            // Their results do not depend on the state.
+            | Request::ChooseTheme(_)
+            | Request::RestorePanels => return None,
         };
         let changed = scopes.iter().find(|scope| self.is_on(**scope));
         changed.map(|scope| (*scope, label))
