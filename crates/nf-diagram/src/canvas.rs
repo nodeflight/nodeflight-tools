@@ -184,6 +184,7 @@ impl Canvas {
             .id_salt("graph")
             .show(ui);
         let (response, transform) = (shown.response, shown.transform);
+        let was_pressed = self.is_pressed;
         self.is_pressed = response.is_pointer_button_down_on();
         if self.is_pressed {
             leave_text(ui);
@@ -195,7 +196,8 @@ impl Canvas {
         let at = pointer.unwrap_or_else(|| transform.to_canvas(response.rect.center()));
 
         let mut events = Vec::new();
-        if self.is_pressed && matches!(self.overlay, Overlay::Message { .. }) {
+        // The same press can end a field, whose message comes while the button is down.
+        if self.is_pressed && !was_pressed && matches!(self.overlay, Overlay::Message { .. }) {
             self.overlay = Overlay::None;
         }
         events.extend(pasted);
