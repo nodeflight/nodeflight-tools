@@ -18,6 +18,8 @@
 use std::convert::Infallible;
 use std::fmt;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use nf_app::query::{Diagnostics, Finding, Query, StepAnswer};
 use nf_app::{Additions, BatchError, Revision, Revisions, Storage, View};
 use nf_core::diff;
@@ -27,7 +29,7 @@ use nf_core::model::SourceFile;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
-use crate::editor::{Busy, Sight, ViewError};
+use crate::editor::{Busy, Picture, PictureError, Sight, ViewError};
 use crate::host::{EditError, Held, Unavailable};
 
 /// Largest text of an answer in bytes, some 20000 tokens.
@@ -51,6 +53,7 @@ pub(crate) enum Failure {
     NotSaved(nf_app::Error),
     /// The window of the editor is as before.
     View(ViewFailure),
+    Picture(PictureFailure),
     /// The answer has no JSON form.
     Internal,
     /// The answer is beyond the limit.
@@ -70,6 +73,32 @@ pub(crate) enum ViewFailure {
     Invalid,
     /// Error of the window.
     Unknown(String),
+}
+
+/// Reason why there is no picture of a window.
+#[derive(Debug)]
+pub(crate) enum PictureFailure {
+    Hidden,
+    Silent,
+}
+
+impl fmt::Display for PictureFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Hidden => "[view error]: Cannot take screenshot, window hidden",
+            Self::Silent => "[editor error]: Missing picture of window",
+        })
+    }
+}
+
+impl From<PictureError> for Failure {
+    fn from(error: PictureError) -> Self {
+        Self::Picture(match error {
+            PictureError::Unavailable(reason) => return Self::Unavailable(reason),
+            PictureError::Hidden => PictureFailure::Hidden,
+            PictureError::Silent => PictureFailure::Silent,
+        })
+    }
 }
 
 impl fmt::Display for ViewFailure {
@@ -123,6 +152,7 @@ impl fmt::Display for Failure {
             }
             Self::NotSaved(error) => write!(f, "{error}, edit dropped, read the files again"),
             Self::View(failure) => failure.fmt(f),
+            Self::Picture(failure) => failure.fmt(f),
             Self::Internal => f.write_str("[internal error]: Cannot write answer"),
             Self::Large { size, hint } => {
                 write!(
@@ -182,12 +212,12 @@ impl<E: Into<Self>> From<ViewError<E>> for Failure {
     }
 }
 
-/// Answer of a tool, as the texts of its content blocks.
-pub(crate) struct Answer(Vec<String>);
+/// Answer of a tool, as its content blocks.
+pub(crate) struct Answer(Vec<ContentBlock>);
 
 impl Answer {
     pub(crate) fn text(text: String) -> Self {
-        Self(vec![text])
+        Self(vec![ContentBlock::text(text)])
     }
 
     pub(crate) fn json(value: &impl Serialize) -> Result<Self, Failure> {
@@ -197,14 +227,23 @@ impl Answer {
 
     /// Adds a text after the present ones.
     pub(crate) fn and(mut self, text: &str) -> Self {
-        self.0.push(text.to_owned());
+        self.0.push(ContentBlock::text(text));
         self
+    }
+
+    /// Returns a picture after a text with its size.
+    pub(crate) fn picture(picture: &Picture) -> Result<Self, Failure> {
+        let mut answer = Self::json(&PictureHead::new(picture))?;
+        let data = BASE64_STANDARD.encode(&picture.png);
+        answer.0.push(ContentBlock::image(data, "image/png"));
+        Ok(answer)
     }
 
     /// Refuses an answer that would fill the context of the client. `hint` says
     /// how to ask for less.
     pub(crate) fn limited(self, hint: &'static str) -> Result<Self, Failure> {
-        let size = self.0.iter().map(String::len).sum();
+        let texts = self.0.iter().filter_map(ContentBlock::as_text);
+        let size = texts.map(|block| block.text.len()).sum();
         if size > LIMIT {
             return Err(Failure::Large { size, hint });
         }
@@ -216,9 +255,7 @@ impl Answer {
 /// client reads its text.
 pub(crate) fn result(answer: Result<Answer, Failure>) -> CallToolResult {
     match answer {
-        Ok(Answer(texts)) => {
-            CallToolResult::success(texts.into_iter().map(ContentBlock::text).collect())
-        }
+        Ok(Answer(blocks)) => CallToolResult::success(blocks),
         Err(failure) => CallToolResult::error(vec![ContentBlock::text(failure.to_string())]),
     }
 }
@@ -297,6 +334,28 @@ impl ViewAnswer {
             known.collect()
         });
         Self { sight, revision }
+    }
+}
+
+/// Text beside a picture of the window.
+#[derive(Serialize)]
+struct PictureHead {
+    /// Width and height in pixels.
+    size: [u32; 2],
+    window: [u32; 2],
+    /// Pixels of the picture per pixel of the window, 1 at most.
+    scale: f64,
+}
+
+impl PictureHead {
+    fn new(picture: &Picture) -> Self {
+        let [longest, whole] = [picture.size, picture.window].map(|[w, h]| w.max(h));
+        let scale = f64::from(longest) / f64::from(whole.max(1));
+        Self {
+            size: picture.size,
+            window: picture.window,
+            scale: (scale * 1000.0).round() / 1000.0,
+        }
     }
 }
 

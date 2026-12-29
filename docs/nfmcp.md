@@ -47,7 +47,8 @@ path starts at the directory in which the client starts the server:
 ## Access
 
 The server gives a client every input file of the project and every answer about it.
-What a client reads goes to the service behind the client. The only way to keep a file
+What a client reads goes to the service behind the client, also a
+[picture of the window](#picture-of-the-window) of the editor. The only way to keep a file
 from it is to start no server for the project.
 
 Two settings limit what a client changes, and the lower one applies:
@@ -177,6 +178,7 @@ file:
 | `get_view` | | What the window shows, see below |
 | `show` | `graph`, as for `get_graph`; `items`, by default none; `revision` | The view afterwards |
 | `set_panel` | `panel`; `open`, whether it is open afterwards | The view afterwards |
+| `get_screenshot` | | A picture of the window, see [below](#picture-of-the-window) |
 
 ```json
 {
@@ -213,8 +215,32 @@ An item is one of these:
 | `tag` | `label` and `tag` |
 | `note` | The index in `note` of `get_graph`, from 0 |
 
-`get_view` does not wait for the window, and also answers while it is hidden. The other two
+`get_view` does not wait for the window, and also answers while it is hidden. The others
 wait up to 5 s.
+
+### Picture of the window
+
+`get_screenshot` answers with two blocks: a text and an image in the format PNG. The text has the
+sizes in pixels, as width and height:
+
+```json
+{"size": [1568, 882], "window": [3840, 2160], "scale": 0.408}
+```
+
+- `size` is that of the picture, `window` that of the window, and `scale` the ratio of both. A
+  window whose longer side has more than 1568 pixels is scaled down.
+- The picture has what the user sees in the window: the graph and the panels, open dialogs and
+  menus, and texts that are not entered yet. It has nothing of other windows.
+- It shows the state after the last answer to the client, or a newer one. The window takes it
+  0.2 s after the call at the earliest, when a new dialog is no longer transparent.
+- The call is a read. It works while the user is in the middle of an action.
+- It helps to judge the layout of a graph and to help with a dialog. For names, values, wires and
+  errors, `get_graph`, `get_view` and `get_diagnostics` are exact and much smaller.
+
+| Error | Condition |
+| - | - |
+| `[view error]: Cannot take screenshot, window hidden` | The window is minimized or covered, so it has no frames |
+| `[editor error]: Missing picture of window` | The window has given no picture for 5 s. None comes later |
 
 ## Errors
 

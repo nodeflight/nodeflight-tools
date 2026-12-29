@@ -104,7 +104,10 @@ answered yet. Do not send the edit again unless the user asks you to.
 - get_view tells what the user has open and selected, such as for `this block`. show points the \
 user to items, when that helps or the user asks for it. set_panel opens and closes panels. They \
 change no file, and need no right to edit. They are refused while the user is in the middle of \
-an action: go on without them, or try again later."
+an action: go on without them, or try again later.
+- get_screenshot gives a picture of the window. Take one to judge the layout of a graph after \
+your edit, or to help with a dialog. Do not read names, values, wires or errors from it: \
+get_graph, get_view and get_diagnostics are exact and cheaper."
             }
         }
     }
@@ -458,6 +461,14 @@ impl<H: Editor> Server<H> {
     )]
     fn get_view(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
         result(arguments.and_then(|NoArguments {}| self.view()))
+    }
+
+    #[tool(
+        description = "Takes a picture of the window of the user as PNG, with open dialogs, menus and texts that the user is entering. Helps with what only a drawing shows: whether blocks and wires lie on top of each other, or what the user sees in a dialog. For everything else, get_graph, get_view and get_diagnostics are exact and need far fewer tokens. The first block has `size`, the pixels of the picture, `window`, those of the window, and `scale`; the longer side has 1568 pixels at most. Fails while the window is hidden. Changes nothing.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    fn get_screenshot(&self, Parameters(arguments): Parameters<NoArguments>) -> CallToolResult {
+        result(arguments.and_then(|NoArguments {}| Answer::picture(&self.project.screenshot()?)))
     }
 
     #[tool(

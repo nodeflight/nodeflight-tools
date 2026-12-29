@@ -28,4 +28,6 @@ jobs:
           persist-credentials: false
           submodules: true
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      # Tests of the editor render pictures, and the runner has no GPU.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
       - run: scripts/ci.sh --online

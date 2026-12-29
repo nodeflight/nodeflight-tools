@@ -61,6 +61,7 @@ use crate::jump::{self, Parts};
 use crate::kept::{Kept, LeftTexts, ProjectKey};
 use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
+use crate::picture::DueShot;
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
 use crate::sight;
@@ -1752,6 +1753,14 @@ impl App {
                     self.show_to_client();
                     reply.send();
                 }
+                Call::Picture(request) => {
+                    let (due, picture) = DueShot::new();
+                    if let Some(shots) = self.document.as_mut().and_then(Document::shots_mut) {
+                        shots.push(due);
+                    }
+                    request.answer(|()| picture).send();
+                    ctx.request_repaint();
+                }
                 Call::Ask(inquiry) => {
                     let is_asked = self.asks_to_save();
                     let Some(document) = &mut self.document else {
@@ -1769,6 +1778,25 @@ impl App {
                     reply.send();
                 }
             }
+        }
+    }
+
+    /// Refuses the pictures that calls wait for. A hidden window has no frames.
+    fn refuse_shots(&mut self) {
+        if let Some(shots) = self.document.as_mut().and_then(Document::shots_mut) {
+            shots.drain(..).for_each(DueShot::refuse);
+        }
+    }
+
+    /// Lets the renderer read the frames that calls wait for.
+    fn take_shots(&mut self, ctx: &Context, now: f64) {
+        let Some(shots) = self.document.as_mut().and_then(Document::shots_mut) else {
+            return;
+        };
+        let due = std::mem::take(shots).into_iter();
+        *shots = due.filter_map(|shot| shot.follow(ctx, now)).collect();
+        if !shots.is_empty() {
+            ctx.request_repaint();
         }
     }
 
@@ -2088,11 +2116,11 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.answer_visits(ctx);
         self.answer_clients(ctx);
-        let consent = self.document.as_mut().and_then(Document::consent_mut);
-        if is_hidden(ctx)
-            && let Some(consent) = consent
-        {
-            consent.put_back();
+        if is_hidden(ctx) {
+            self.refuse_shots();
+            if let Some(consent) = self.document.as_mut().and_then(Document::consent_mut) {
+                consent.put_back();
+            }
         }
     }
 
@@ -2236,6 +2264,7 @@ impl eframe::App for App {
         }
         self.write_backup(&ctx, now);
         self.toasts.show(&ctx, now);
+        self.take_shots(&ctx, now);
         let title = bars::title(self.document.as_ref(), crate::TITLE);
         if self.title != title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));

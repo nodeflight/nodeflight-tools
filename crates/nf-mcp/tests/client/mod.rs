@@ -21,6 +21,7 @@
 
 use std::io::{self, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -172,11 +173,14 @@ impl Client {
         Ok(reply)
     }
 
-    /// Calls a tool. The outer error is one of the connection, the inner one the text of
-    /// the tool.
-    pub fn call(&self, tool: &str, arguments: &Value) -> io::Result<Result<String, String>> {
+    /// Calls a tool and returns its result, with all blocks. The error is one of the
+    /// connection.
+    pub fn result(&self, tool: &str, arguments: &Value) -> io::Result<Value> {
+        // The server tells the calls of a session that run at once apart by their numbers.
+        static CALLS: AtomicU64 = AtomicU64::new(1);
+        let id = CALLS.fetch_add(1, Ordering::Relaxed);
         let reply = self.post(&json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments},
         }))?;
         if reply.status != 200 {
@@ -186,7 +190,13 @@ impl Client {
         if !reply.body.contains("\"result\"") {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let result = reply.message()["result"].clone();
+        Ok(reply.message()["result"].clone())
+    }
+
+    /// Calls a tool. The outer error is one of the connection, the inner one the text of
+    /// the tool.
+    pub fn call(&self, tool: &str, arguments: &Value) -> io::Result<Result<String, String>> {
+        let result = self.result(tool, arguments)?;
         let blocks = result["content"].as_array().cloned().unwrap_or_default();
         let text: String = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
         Ok(if result["isError"] == true {

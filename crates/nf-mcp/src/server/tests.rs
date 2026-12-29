@@ -31,7 +31,8 @@ use super::{GraphField, Server};
 use crate::answer::LIMIT;
 use crate::arguments::Parameters;
 use crate::editor::{
-    ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Question, Sight, Target, ViewError,
+    ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Picture, PictureError, Question, Sight,
+    Target, ViewError,
 };
 use crate::host::{EditError, Held, Host, Unavailable};
 
@@ -139,6 +140,19 @@ impl Editor for Window {
         }
         *open = Some(find(&self.workspace()).map_err(EditError::Refused)?);
         Ok(())
+    }
+
+    /// The window is hidden while it has no graph open.
+    fn screenshot(&mut self) -> Result<Picture, PictureError> {
+        let sight = self.1.lock().expect("no test panics with the lock");
+        if sight.open.is_empty() {
+            return Err(PictureError::Hidden);
+        }
+        Ok(Picture {
+            png: b"picture".to_vec(),
+            size: [1568, 882],
+            window: [3840, 2160],
+        })
     }
 }
 
@@ -462,7 +476,7 @@ fn the_schema_of_all_commands_is_within_the_limit() {
     assert!(size < LIMIT / 2, "{size} bytes");
 }
 
-const VIEW_TOOLS: [&str; 3] = ["get_view", "set_panel", "show"];
+const VIEW_TOOLS: [&str; 4] = ["get_screenshot", "get_view", "set_panel", "show"];
 
 #[test]
 fn only_an_editor_has_tools_for_the_window() {
@@ -484,7 +498,7 @@ fn only_an_editor_has_tools_for_the_window() {
     assert_eq!(others.len() + VIEW_TOOLS.len(), names(&editor).len());
     assert_eq!(names(&headless), others);
     let text = |server: &Server<Window>| server.get_info().instructions.expect("server has some");
-    for tool in ["get_view", "set_panel", "show points"] {
+    for tool in ["get_view", "get_screenshot", "set_panel", "show points"] {
         assert!(text(&editor).contains(tool) && !text(&headless).contains(tool));
     }
     // None of them needs the right to edit, and none changes the project.
@@ -509,6 +523,37 @@ fn only_an_editor_has_tools_for_the_window() {
     assert_eq!(text_of(refused), Err(error));
     assert_eq!(window.workspace().unsaved().count(), 0);
     assert_eq!(window.workspace().undo_steps().count(), 0);
+}
+
+#[test]
+fn a_screenshot_needs_the_right_to_read_only() {
+    let window = Window::new(&files());
+    let server = Server::of_editor(window.clone());
+    let take = || server.get_screenshot(Parameters::new(json!({})));
+    let error = "[view error]: Cannot take screenshot, window hidden";
+    assert_eq!(text_of(take()), Err(error.to_owned()));
+
+    window.workspace().set_ai_consent(Some(Access::Read));
+    let mut sight = window.1.lock().expect("no test panics with the lock");
+    sight.open = vec![OpenGraph {
+        path: GRAPH.to_owned(),
+        instance: None,
+    }];
+    drop(sight);
+    let answer = take();
+    assert_ne!(answer.is_error, Some(true));
+    let answer = serde_json::to_value(&answer.content).expect("content has a JSON form");
+    let head = r#"{"size":[1568,882],"window":[3840,2160],"scale":0.408}"#;
+    assert_eq!(answer[0], json!({"type": "text", "text": head}));
+    assert_eq!(
+        answer[1],
+        json!({"type": "image", "data": "cGljdHVyZQ==", "mimeType": "image/png"})
+    );
+    assert_eq!(answer.as_array().map(Vec::len), Some(2));
+
+    window.workspace().set_ai_consent(None);
+    let error = text_of(take()).expect_err("client has no access");
+    assert!(error.starts_with("[access error]"), "{error}");
 }
 
 /// A name means the item that the client has read, or nothing.

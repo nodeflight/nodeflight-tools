@@ -42,6 +42,7 @@ use crate::client::{self, ClientAccess, EditAnswer, Inquiry, Level, Project, Pro
 use crate::consent::Consent;
 use crate::host::{Host, Wake};
 use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
+use crate::picture::DueShot;
 
 /// Time between a change and the recovery file that has it, in seconds.
 const BACKUP_DELAY: f64 = 3.0;
@@ -621,6 +622,11 @@ impl Document {
         };
         link.consent = Some(Consent::new(question));
         EditAnswer::Taken
+    }
+
+    /// Returns the pictures that AI clients wait for.
+    pub fn shots_mut(&mut self) -> Option<&mut Vec<DueShot>> {
+        self.client.link_mut().map(|link| &mut link.shots)
     }
 
     /// Returns the edit of an AI client that waits for the consent of the user.

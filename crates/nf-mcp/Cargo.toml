@@ -15,6 +15,7 @@ http = ["dep:axum", "dep:tokio", "dep:tokio-util", "rmcp/transport-streamable-ht
 
 [dependencies]
 axum = { workspace = true, optional = true }
+base64.workspace = true
 nf-app.workspace = true
 nf-core.workspace = true
 rmcp.workspace = true

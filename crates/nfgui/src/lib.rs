@@ -50,6 +50,7 @@ mod jump;
 mod kept;
 mod new_project;
 mod panels;
+mod picture;
 mod pins;
 mod press;
 mod problems;

@@ -32,7 +32,8 @@ use common::projects::{self, Files};
 use nf_app::{Access, Workspace};
 use nf_mcp::http::{HttpServer, MAX_BODY, MAX_SESSIONS, StartError, Token};
 use nf_mcp::{
-    EditError, Editor, Held, Host, Panel, Question, Server, Sight, Target, Unavailable, ViewError,
+    EditError, Editor, Held, Host, Panel, Picture, PictureError, Question, Server, Sight, Target,
+    Unavailable, ViewError,
 };
 use serde_json::json;
 
@@ -79,6 +80,10 @@ impl Editor for Memory {
         _find: impl Fn(&Workspace<Files>) -> Result<Question, E>,
     ) -> Result<(), EditError<E>> {
         Err(EditError::Held(Held::Silent))
+    }
+
+    fn screenshot(&mut self) -> Result<Picture, PictureError> {
+        Err(PictureError::Silent)
     }
 }
 

@@ -698,7 +698,8 @@ impl ClientDialog {
             }
             let effect = match level {
                 Level::Read => {
-                    "Reads the project as you see it, with unsaved changes. Can show you items and panels"
+                    "Reads the project as you see it, with unsaved changes, and can take pictures of \
+                     this window. Can show you items and panels"
                 }
                 Level::Edit => {
                     "Changes the files that the project allows as well. An edit is a step to undo, \

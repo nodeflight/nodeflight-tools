@@ -905,7 +905,7 @@ the dialog:
 | Part | Function |
 | - | - |
 | `Off` | No access, and no server |
-| `Read` | The client reads every input file of the project, and sees and changes [what the window shows](#view-of-a-client). What it reads goes to the service behind the client |
+| `Read` | The client reads every input file of the project, and sees and changes [what the window shows](#view-of-a-client), also as a [picture](#picture-for-a-client). What it reads goes to the service behind the client |
 | `Edit` | The client also changes the files that the [`ai` node](formats/nfproj.md#ai-access) of the project file gives the level `edit` |
 | `Address` | Address of the server, `http://127.0.0.1:<port>/mcp` |
 | `Port` | 17613 by default, 1024 to 65535. The editor keeps another choice. It changes while the access is off |
@@ -1032,6 +1032,23 @@ something:
 | `[view error]: Cannot select <item> beside other items` | A param and a schedule are in a list of the inspector, one at a time |
 | `[conflict error]: Cannot change view, project changed during each attempt` | The project changed during five attempts |
 | `[editor error]: Missing answer of window, view unchanged` | The window has not answered for 5 s. The view does not change later |
+
+### Picture for a client
+
+With `Read` and with `Edit`, a client can take a picture of the window, with the tool
+[`get_screenshot`](nfmcp.md#picture-of-the-window). The picture goes to the service behind the
+client, like everything that the client reads.
+
+- It has the content of the window as it is, also an open dialog, a menu and a text that is not
+  entered yet, and the frame of the part with the focus of the keyboard. The levels of the files
+  do not limit it.
+- Other windows, the desktop and dialogs of the system, such as the one to choose a file, are
+  not in it.
+- The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
+  and nothing else changes.
+- The token of the client is never in it: the dialog `AI client` puts the token on the clipboard
+  only.
+- A hidden or minimized window gives no picture.
 
 ### Actions just after a change
 

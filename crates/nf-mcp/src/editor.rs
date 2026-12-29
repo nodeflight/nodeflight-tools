@@ -56,6 +56,31 @@ pub trait Editor: Host {
         &mut self,
         find: impl Fn(&Workspace<Self::Storage>) -> Result<Question, E>,
     ) -> Result<(), EditError<E>>;
+
+    /// Takes a picture of the content of the window, in a state that is at least as new as
+    /// the last answer to a client. The user sees nothing of it.
+    fn screenshot(&mut self) -> Result<Picture, PictureError>;
+}
+
+/// Picture of the content of a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// File in the format PNG.
+    pub png: Vec<u8>,
+    /// Width and height of the picture in pixels.
+    pub size: [u32; 2],
+    /// Width and height of the window in pixels of the screen. The picture shows all of it.
+    pub window: [u32; 2],
+}
+
+/// Reason why there is no picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureError {
+    Unavailable(Unavailable),
+    /// The window is minimized or covered, so it has no frames.
+    Hidden,
+    /// The window has given no picture in time.
+    Silent,
 }
 
 /// Edit of a client that adds blocks of modules with a warning, for the user to decide.

@@ -30,6 +30,8 @@
 //!   the version of the state that its names are from.
 //! - An edit that needs the consent of the user goes to the window as a question, and the call
 //!   ends. The window has one at a time, which ends with the access.
+//! - A call for a picture gets the pixels some frames later. It has its own channel for them,
+//!   so a picture never reaches another call.
 //!
 //! The lock of the desk is held for the exchange of a pointer only, so the window never waits
 //! for a call.
@@ -48,7 +50,8 @@ use nf_core::netlist::Directory;
 use nf_mcp::Server;
 use nf_mcp::http::{HttpServer, StartError};
 use nf_mcp::{
-    Busy, EditError, Editor, Held, Panel, Question, Sight, Target, Unavailable, ViewError,
+    Busy, EditError, Editor, Held, Panel, Picture, PictureError, Question, Sight, Target,
+    Unavailable, ViewError,
 };
 use serde_json::json;
 
@@ -56,6 +59,7 @@ use crate::command::ViewCommand;
 use crate::consent::Consent;
 use crate::host::Wake;
 use crate::kept::{KeepError, Kept};
+use crate::picture::{self, DueShot, Shot};
 use crate::sight;
 
 /// Time for the window to answer a call that edits.
@@ -172,6 +176,7 @@ impl ClientAccess {
                     desk,
                     waiting,
                     consent: None,
+                    shots: Vec::new(),
                     _server: server,
                 },
                 started,
@@ -223,6 +228,8 @@ pub struct Link {
     waiting: Receiver<Call>,
     /// Edit that the user has not decided about.
     pub consent: Option<Consent>,
+    /// Pictures that calls wait for.
+    pub shots: Vec<DueShot>,
     /// Ends the sessions, a moment later.
     _server: HttpServer,
 }
@@ -256,6 +263,7 @@ impl Link {
             Call::Edit(proposal) => proposal.claim(),
             Call::View(request) => request.claim(),
             Call::Ask(inquiry) => inquiry.claim(),
+            Call::Picture(request) => request.claim(),
         })
     }
 
@@ -271,6 +279,8 @@ pub enum Call {
     Edit(Waiting<Proposal, EditAnswer>),
     View(Waiting<ViewCommand, ViewAnswer>),
     Ask(Waiting<Inquiry, EditAnswer>),
+    /// The answer is where the picture arrives.
+    Picture(Waiting<(), Receiver<Shot>>),
 }
 
 /// Request of a call to the window, with the way back.
@@ -555,6 +565,22 @@ impl Editor for Served {
             }
         }
         Err(EditError::Held(Held::Restless))
+    }
+
+    fn screenshot(&mut self) -> Result<Picture, PictureError> {
+        self.enter().map_err(PictureError::Unavailable)?;
+        let end = Instant::now() + PATIENCE;
+        let coming = self.request((), Call::Picture, end);
+        let coming = coming.map_err(PictureError::Unavailable)?;
+        let coming = coming.ok_or(PictureError::Silent)?;
+        let shot = coming.recv_timeout(end.saturating_duration_since(Instant::now()));
+        // The access can have ended in the meantime, also as the reason for no picture.
+        self.project().map_err(PictureError::Unavailable)?;
+        match shot {
+            Ok(Shot::Taken(image)) => picture::encode(&image).ok_or(PictureError::Silent),
+            Ok(Shot::Hidden) => Err(PictureError::Hidden),
+            Err(_) => Err(PictureError::Silent),
+        }
     }
 }
 

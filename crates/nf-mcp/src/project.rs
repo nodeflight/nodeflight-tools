@@ -24,7 +24,7 @@ use nf_app::{Additions, Basis, BatchError, Origin, View, Workspace};
 
 use crate::answer::{EditAnswer, Failure, PreviewAnswer, ViewAnswer, ViewFailure};
 use crate::arguments::{Batch, Edit, Pointer, StepArguments};
-use crate::editor::{Editor, Panel, Question, Target};
+use crate::editor::{Editor, Panel, Picture, Question, Target};
 use crate::host::{Held, Host};
 
 /// Project with the operations of an AI client.
@@ -142,6 +142,14 @@ impl<H: Editor> Project<H> {
                 let view = workspace.view(Origin::Ai)?;
                 Ok(ViewAnswer::new(&view, sight.clone()))
             })?
+        })
+    }
+
+    /// Takes a picture of the window. It can show any file that the user has open.
+    pub(crate) fn screenshot(&self) -> Result<Picture, Failure> {
+        self.with_host(|host| {
+            host.read(|workspace| workspace.view(Origin::Ai).map(|_| ()))??;
+            Ok(host.screenshot()?)
         })
     }
 

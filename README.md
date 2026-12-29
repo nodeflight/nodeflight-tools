@@ -34,7 +34,9 @@ scripts/ci.sh
 `scripts/ci.sh` checks the formatting, runs clippy with warnings as errors,
 runs the tests, compares the crates that `nfbuild` depends on with
 `scripts/nfbuild-dependencies.txt`, and checks that the programs without a
-window depend on no GUI crate. The tests need neither a display nor a GPU.
+window depend on no GUI crate. The tests need neither a display nor a GPU, but
+some render pictures: without a GPU, they need the software renderer of Mesa
+(`mesa-vulkan-drivers` on Debian and Ubuntu).
 
 The tests of `nf-sim` and `nfsim` with the native firmware run when
 `NF_SIM_FIRMWARE` names the program, and the comparison of disk images when

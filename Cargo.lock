@@ -2619,6 +2619,7 @@ name = "nf-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "nf-app",
  "nf-core",
  "rmcp",
@@ -2685,11 +2686,13 @@ dependencies = [
 name = "nfgui"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "directories",
  "eframe",
  "egui-phosphor",
  "egui_kittest",
  "egui_tiles",
+ "image",
  "nf-app",
  "nf-core",
  "nf-diagram",
