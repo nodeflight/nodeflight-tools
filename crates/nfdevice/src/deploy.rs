@@ -18,6 +18,10 @@
 
 use std::path::Path;
 
+use nf_device::build::Build;
+use nf_device::compatibility::{self, Firmware};
+use nf_device::connect::{Connector, Port};
+use nf_device::restart::{self, Restarted};
 use nfcp::client::{Comparison, StagedFile};
 use nfcp::error::{Failure as Refusal, ReplaceError, ReplaceOutcome};
 use nfcp::file::{DevicePath, Directory, EntryName, Kind};
@@ -25,13 +29,10 @@ use nfcp::identity::Configuration;
 use nfcp::state::LoadStatus;
 use nfcp::{Clock, Error, Session, Transport};
 
-use crate::build::Build;
 use crate::cli::DeployArgs;
-use crate::compatibility::{self, Firmware};
-use crate::connect::{self, Connector, Port};
+use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
-use crate::reset::{self, Restarted};
 use crate::state::{self, Progress, Step};
 use crate::{Status, show};
 
@@ -74,7 +75,7 @@ fn deploy<T: Transport, C: Clock>(
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
     progress.start = Some(session.sample_uptime()?);
-    let load = reset::wait_loaded(session)?;
+    let load = restart::wait_loaded(session)?;
     if load == LoadStatus::Loading {
         return Err(Error::LoadTimeout.into());
     }
@@ -87,9 +88,8 @@ fn deploy<T: Transport, C: Clock>(
     let identity = session.identity()?;
     match compatibility::check(session, &identity, build, catalog)? {
         Firmware::Same => console.line("firmware: as build")?,
-        Firmware::Other { modules } => console.line(format!(
-            "firmware: {}, other than build, {modules} modules compatible",
-            identity.build_id
+        Firmware::Other { build_id, modules } => console.line(format!(
+            "firmware: {build_id}, other than build, {modules} modules compatible"
         ))?,
     }
 
@@ -137,7 +137,7 @@ fn deploy<T: Transport, C: Clock>(
         ));
     }
     progress.restart_sent = true;
-    let restarted = reset::restart(session)?;
+    let restarted = restart::restart(session)?;
     verify(session, build, &restarted)?;
     console.line("load: complete")?;
     let manifest = &build.manifest;
@@ -276,7 +276,7 @@ fn commit<T: Transport, C: Clock>(
                     "[deploy warning]: Unconfirmed rename to {target}, content as build"
                 ));
                 // The device refuses renames while it loads.
-                reset::wait_loaded(session)?;
+                restart::wait_loaded(session)?;
             }
             Err(error) => return Err(error.into()),
         }

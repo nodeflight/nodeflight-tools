@@ -28,16 +28,18 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use nf_device::configuration::Unreadable;
+use nf_device::connect::{Connector, Port};
+use nf_device::restart;
 use nf_dfu::{Bus, Client as BootLoader, Error as LoaderError, Layout, UsbError};
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use crate::cli::UpdateArgs;
-use crate::configuration::Unreadable;
-use crate::connect::{self, Connector, Port};
+use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
-use crate::{Status, local, reset, show};
+use crate::{Status, local, show};
 use backup::Backup;
 use deployment::Deployment;
 use flash::{Extent, WriteCause};
@@ -130,14 +132,13 @@ pub fn run<C: Connector>(
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
     let reach = if arguments.dfu {
-        let port = port.map(|path| Port::new(Some(path), connector));
         Reach::BootLoader {
-            port: port.transpose()?,
+            port: port.map(|path| Port::new(path, connector)),
             target: arguments.target.as_deref(),
         }
     } else {
         Reach::Nfcp {
-            port: Port::new(port, connector)?,
+            port: connect::port(port, connector)?,
             any_port: arguments.other_port,
         }
     };
@@ -422,7 +423,7 @@ impl<C: Connector> Job<'_, C> {
         console: &mut Console<'_>,
     ) -> Result<Origin, Failure> {
         // The device refuses the restart during a load.
-        if reset::wait_loaded(session)? == LoadStatus::Loading {
+        if restart::wait_loaded(session)? == LoadStatus::Loading {
             return Err(Error::LoadTimeout.into());
         }
         let target = session.capabilities()?.target;
@@ -850,7 +851,7 @@ impl<C: Connector> Job<'_, C> {
             if chip.is_some() && session.chip_id()?.as_ref() != chip {
                 return Ok(None);
             }
-            let load = reset::wait_loaded(&mut session)?;
+            let load = restart::wait_loaded(&mut session)?;
             let build_id = session.identity()?.build_id.to_string();
             Ok(Some(Returned { load, build_id }))
         };

@@ -20,11 +20,12 @@ use std::io;
 use std::path::PathBuf;
 
 use nf_core::diagnostic::Diagnostic;
+use nf_device::ConnectError;
+use nf_device::compatibility::Incompatible;
+use nf_device::failure::is_silent;
 use nfcp::Error;
 use nfcp::error::ReplaceError;
 use nfcp::file::PathError;
-
-use crate::connect::ConnectError;
 
 /// Reason why a command did not do its work.
 #[derive(Debug)]
@@ -32,20 +33,14 @@ pub enum Failure {
     /// Headline of an error of the command line.
     Usage(String),
     Port(ConnectError),
-    Device(Error),
+    /// The work with the device or with the files of a build failed.
+    Library(nf_device::Failure),
     BootLoader(nf_dfu::Error),
-    Replace(ReplaceError),
     /// The command does not apply to the device or to its input. Whole
     /// messages, one per line.
     Refused(Vec<String>),
-    /// A project file or a netlist has errors.
-    Diagnostics(Vec<Diagnostic>),
     /// Headline of an error of a local file to write.
     Target(String),
-    /// An input file cannot be read, which counts as an error of the input.
-    Read(PathBuf, io::Error),
-    /// The directory of an option cannot be read.
-    Directory(PathBuf),
     Write(PathBuf, io::Error),
     Output(io::Error),
     /// The messages are printed; holds the exit code.
@@ -58,13 +53,16 @@ impl Failure {
         Self::Refused(vec![message.into()])
     }
 
+    /// Builds the failure of a project file or a netlist with errors.
+    pub fn diagnostics(diagnostics: Vec<Diagnostic>) -> Self {
+        nf_device::Failure::Diagnostics(diagnostics).into()
+    }
+
     pub fn exit_code(&self) -> u8 {
         let is_finding = match self {
             Self::Reported(code) => return *code,
-            Self::Refused(_) | Self::Diagnostics(_) | Self::Read(..) => true,
-            Self::Device(error) | Self::Replace(ReplaceError { cause: error, .. }) => {
-                !is_silent(error) && !matches!(error, Error::Path(_))
-            }
+            Self::Refused(_) => true,
+            Self::Library(failure) => is_finding(failure),
             Self::BootLoader(error) => !matches!(error, nf_dfu::Error::Usb(_)),
             _ => false,
         };
@@ -73,41 +71,61 @@ impl Failure {
 
     /// Returns the messages, one per line.
     pub fn messages(&self) -> Vec<String> {
-        let read = |action: &str, path: &PathBuf, error: &io::Error| {
-            format!("[io error]: Cannot {action} {}: {error}", path.display())
-        };
         vec![match self {
             Self::Refused(messages) => return messages.clone(),
             Self::Reported(_) => return Vec::new(),
-            Self::Diagnostics(diagnostics) => {
-                return diagnostics.iter().map(ToString::to_string).collect();
-            }
+            Self::Library(failure) => return messages(failure),
             Self::Usage(headline) => format!("[usage error]: {headline}"),
             Self::Port(error) => error.to_string(),
-            Self::Device(error) => error.to_string(),
             Self::BootLoader(error) => error.to_string(),
-            Self::Replace(error) => error.to_string(),
             Self::Target(headline) => format!("[output error]: {headline}"),
-            Self::Read(path, error) => read("read", path, error),
-            Self::Directory(path) => format!("[io error]: Cannot read {}", path.display()),
-            Self::Write(path, error) => read("write", path, error),
+            Self::Write(path, error) => {
+                format!("[io error]: Cannot write {}: {error}", path.display())
+            }
             Self::Output(error) => format!("[io error]: Cannot write output: {error}"),
         }]
     }
 }
 
-/// Reports whether the device did not answer, as opposed to an answer that
-/// is a failure.
-pub fn is_silent(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Transport(_)
-            | Error::NoReply { .. }
-            | Error::LinkLost
-            | Error::NoSessionInformation
-            | Error::RestartTimeout
-            | Error::LoadTimeout
-    )
+/// Reports whether a failure is one that the device or an input reports, as
+/// opposed to a missing answer or an option that cannot be used.
+fn is_finding(failure: &nf_device::Failure) -> bool {
+    use nf_device::Failure;
+    match failure {
+        Failure::Device(error) | Failure::Replace(ReplaceError { cause: error, .. }) => {
+            !is_silent(error) && !matches!(error, Error::Path(_))
+        }
+        Failure::Directory(_) => false,
+        _ => true,
+    }
+}
+
+/// Returns the messages of a failure, with the options that help where the
+/// library names none.
+fn messages(failure: &nf_device::Failure) -> Vec<String> {
+    use nf_device::Failure;
+    match failure {
+        Failure::Incompatible(Incompatible::UnknownModules(cause)) => vec![format!(
+            "[compatibility error]: {cause}, \
+             needs nfdevice update --int or build of running firmware"
+        )],
+        Failure::Incompatible(Incompatible::ChangedModules(names)) => {
+            let message = |name| {
+                format!(
+                    "[compatibility error]: Changed description of module {name} on device, \
+                     comparison needs --catalog"
+                )
+            };
+            names.iter().map(message).collect()
+        }
+        failure => failure.messages(),
+    }
+}
+
+impl From<nf_device::Failure> for Failure {
+    fn from(failure: nf_device::Failure) -> Self {
+        Self::Library(failure)
+    }
 }
 
 impl From<ConnectError> for Failure {
@@ -118,7 +136,7 @@ impl From<ConnectError> for Failure {
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Self::Device(error)
+        Self::Library(error.into())
     }
 }
 
@@ -136,12 +154,12 @@ impl From<nf_dfu::UsbError> for Failure {
 
 impl From<ReplaceError> for Failure {
     fn from(error: ReplaceError) -> Self {
-        Self::Replace(error)
+        Self::Library(error.into())
     }
 }
 
 impl From<PathError> for Failure {
     fn from(error: PathError) -> Self {
-        Self::Device(error.into())
+        Self::Library(error.into())
     }
 }

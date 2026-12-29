@@ -18,10 +18,10 @@
 
 use std::time::Duration;
 
+use nf_device::connect::{Connector, Port};
 use nfcp::{Clock, Error};
 
 use crate::cli::LogArgs;
-use crate::connect::{Connector, Port};
 use crate::console::Console;
 use crate::failure::Failure;
 use crate::{Status, show};

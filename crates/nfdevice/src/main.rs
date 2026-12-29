@@ -16,12 +16,10 @@
 
 //! `nfdevice`: deploys to and reads from a NodeFlight device.
 
-mod serial;
-
 use std::io;
 use std::process::ExitCode;
 
-use serial::SerialPorts;
+use nf_device::serial::SerialPorts;
 
 fn main() -> ExitCode {
     let code = nfdevice::run(

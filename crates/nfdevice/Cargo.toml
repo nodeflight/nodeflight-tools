@@ -12,10 +12,10 @@ workspace = true
 [dependencies]
 clap.workspace = true
 nf-core.workspace = true
+nf-device.workspace = true
 nf-dfu.workspace = true
 nf-kdl.workspace = true
 nfcp.workspace = true
-serialport.workspace = true
 
 [dev-dependencies]
 fastrand.workspace = true

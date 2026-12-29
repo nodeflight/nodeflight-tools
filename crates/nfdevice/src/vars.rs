@@ -18,21 +18,23 @@
 
 use std::collections::BTreeSet;
 
-use nfcp::param::{Parameter, ParameterName, Setting, Value};
+use nf_device::connect::{Connector, Port};
+use nf_device::values;
+use nfcp::param::{Parameter, ParameterName, Value};
 use nfcp::{Clock, Error, Session, Transport};
 
 use crate::cli::{Assignment, VarsArgs, VarsCommand};
-use crate::connect::{Connector, Port};
+use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
-use crate::{Status, show, values};
+use crate::{Status, show};
 
 pub fn run<C: Connector>(
     arguments: &VarsArgs,
     port: &Port<'_, C>,
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
-    port.session(|session| {
+    connect::session(port, |session| {
         match &arguments.command {
             None => list(session, console)?,
             Some(VarsCommand::Get { name }) => get(session, name, console)?,
@@ -51,12 +53,9 @@ fn list<T: Transport, C: Clock>(
     let titles = ["name", "type", "value", "min", "max"];
     let mut rows = vec![titles.map(str::to_owned).to_vec()];
     for Parameter { name, setting } in &parameters {
-        let kind = match setting {
-            Setting::Float { .. } => "float",
-            Setting::Bool { .. } => "bool",
-            Setting::Int { .. } => "int",
-        };
+        let kind = values::kind(*setting);
         let (min, max) = values::limits(*setting);
+        let (min, max) = (show::limit(min), show::limit(max));
         let value = show::value(setting.value());
         rows.push(vec![name.to_string(), kind.to_owned(), value, min, max]);
     }
@@ -118,7 +117,7 @@ fn set<T: Transport, C: Clock>(
                 }
                 error => error.into(),
             })?;
-        if !show::is_same(stored, new) {
+        if !values::is_same(stored, new) {
             let (stored, new) = (show::value(stored), show::value(new));
             let message = format!("[parameter error]: Expected {new} for {name}, found {stored}");
             return Err(Failure::refused(message));

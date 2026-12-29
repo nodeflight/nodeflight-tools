@@ -16,24 +16,27 @@
 
 //! `nfdevice info`.
 
+use std::path::Path;
+
 use nf_core::model::Manifest;
+use nf_device::build;
+use nf_device::connect::{Connector, Port};
 use nfcp::identity::{Configuration, Identity};
 use nfcp::state::{LoadStatus, Schedule, Spans, Timing};
 
 use crate::cli::InfoArgs;
-use crate::connect::{Connector, Port};
+use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
-use crate::{Status, build, show};
+use crate::{Status, local, show};
 
 pub fn run<C: Connector>(
     arguments: &InfoArgs,
     port: &Port<'_, C>,
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
-    let manifest = arguments.build.as_deref().map(build::read_manifest);
-    let manifest = manifest.transpose()?;
-    port.session(|session| {
+    let manifest = arguments.build.as_deref().map(read_manifest).transpose()?;
+    connect::session(port, |session| {
         let target = session.capabilities()?.target;
         let load = session.load_status()?;
         let identity = session.identity()?;
@@ -79,6 +82,16 @@ pub fn run<C: Connector>(
             Status::Findings
         })
     })
+}
+
+/// Reads a manifest: `path` names the file, the directory of a build, or stdin.
+fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
+    let manifest = if local::is_standard_stream(path) {
+        build::parse_manifest(path, local::read(path)?)
+    } else {
+        build::read_manifest(path)
+    };
+    Ok(manifest?)
 }
 
 /// Prints what differs from a build. Returns whether nothing does.

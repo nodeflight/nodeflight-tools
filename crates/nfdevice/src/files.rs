@@ -18,11 +18,12 @@
 
 use std::path::PathBuf;
 
+use nf_device::connect::{Connector, Port};
 use nfcp::file::{self, EntryName, Kind};
 
 use crate::Status;
 use crate::cli::{Directory, GetArgs, LsArgs, PutArgs};
-use crate::connect::{Connector, Port};
+use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
 use crate::{local, show};
@@ -37,7 +38,7 @@ pub fn ls<C: Connector>(
         Directory::Root => file::Directory::Root,
         Directory::Path(path) => file::Directory::Path(path),
     };
-    let mut entries = port.session(|session| Ok(session.list(directory)?))?;
+    let mut entries = connect::session(port, |session| Ok(session.list(directory)?))?;
     entries.sort_by(|a, b| name(&a.name).cmp(name(&b.name)));
     let rows: Vec<Vec<String>> = entries
         .iter()
@@ -96,7 +97,7 @@ pub fn get<C: Connector>(
         );
         return Err(Failure::Target(headline));
     }
-    let bytes = port.session(|session| Ok(session.read_file(source)?))?;
+    let bytes = connect::session(port, |session| Ok(session.read_file(source)?))?;
     if is_stdout {
         console.bytes(&bytes)?;
         return Ok(Status::Success);
@@ -123,7 +124,7 @@ pub fn put<C: Connector>(
 ) -> Result<Status, Failure> {
     let bytes = local::read(&arguments.local)?;
     let target = &arguments.path;
-    port.session(|session| Ok(session.replace_file(target, &bytes)?))?;
+    connect::session(port, |session| Ok(session.replace_file(target, &bytes)?))?;
     let source = arguments.local.display();
     console.line(format!("{source} -> {target}, {} bytes", bytes.len()))?;
     Ok(Status::Success)

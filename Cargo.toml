@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/nf-app",
     "crates/nf-core",
+    "crates/nf-device",
     "crates/nf-dfu",
     "crates/nf-diagram",
     "crates/nf-kdl",
@@ -53,6 +54,7 @@ fastrand = "2.5.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 nf-app = { path = "crates/nf-app" }
 nf-core = { path = "crates/nf-core" }
+nf-device = { path = "crates/nf-device" }
 nf-dfu = { path = "crates/nf-dfu" }
 nf-diagram = { path = "crates/nf-diagram" }
 nf-kdl = { path = "crates/nf-kdl" }

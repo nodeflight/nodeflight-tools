@@ -47,7 +47,9 @@ pub enum ModuleFiles {
 /// Reason why a device has no descriptions of its running program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
+    /// The device has no directory of descriptions.
     MissingDirectory,
+    /// The directory has no file with the build ID.
     MissingBuildId,
     /// The file with the build ID has another form than [`parse_build_id`] takes.
     DamagedBuildId,

@@ -14,110 +14,41 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Ports and sessions.
+//! Port of the command line, and the session of a command.
 
-use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use nfcp::{Client, Clock, Session, Transport};
+use nf_device::connect::{Connector, Port, SessionOf};
+use nfcp::{Clock, Session, Transport};
 
 use crate::failure::Failure;
 
-/// Opens the ports of devices.
-pub trait Connector {
-    type Transport: Transport;
-    type Clock: Clock;
-    type Bus: nf_dfu::Bus;
-
-    /// Opens the port at `port`.
-    fn open(&self, port: &Path) -> Result<Self::Transport, ConnectError>;
-
-    /// Returns the clock for the timeouts of the transport.
-    fn clock(&self) -> Self::Clock;
-
-    /// Returns the USB devices that are in the boot loader.
-    fn bus(&self) -> Self::Bus;
-
-    /// Returns the serial number of the USB device that a port belongs to;
-    /// `None` for a port of another kind.
-    fn usb_serial(&self, port: &Path) -> Option<String>;
-
-    /// Returns the ports of the USB devices with a serial number.
-    fn ports_of(&self, serial: &str) -> Vec<PathBuf>;
-}
-
-/// Reason why a port cannot be opened. `Display` writes
-/// `[port error]: <headline>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectError(String);
-
-impl ConnectError {
-    /// Creates an error from its headline, without the error code.
-    pub fn new(headline: impl Into<String>) -> Self {
-        Self(headline.into())
-    }
-}
-
-impl fmt::Display for ConnectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[port error]: {}", self.0)
-    }
-}
-
-impl std::error::Error for ConnectError {}
-
-/// Client of the transport and the clock of a connector.
-pub type ClientOf<C> = Client<<C as Connector>::Transport, <C as Connector>::Clock>;
-
-/// Session of the transport and the clock of a connector.
-pub type SessionOf<'a, C> = Session<'a, <C as Connector>::Transport, <C as Connector>::Clock>;
-
-/// Port of the command line, not yet open. A command checks its local files
-/// before it opens the port.
-pub struct Port<'a, C> {
-    path: &'a Path,
+/// Returns the port of the command line, not yet open.
+pub fn port<'a, C: Connector>(
+    path: Option<&'a Path>,
     connector: &'a C,
+) -> Result<Port<'a, C>, Failure> {
+    let path = path.ok_or_else(|| Failure::Usage("Missing argument `--port <PORT>`".into()))?;
+    Ok(Port::new(path, connector))
 }
 
-impl<'a, C: Connector> Port<'a, C> {
-    pub fn new(path: Option<&'a Path>, connector: &'a C) -> Result<Self, Failure> {
-        let path = path.ok_or_else(|| Failure::Usage("Missing argument `--port <PORT>`".into()))?;
-        Ok(Self { path, connector })
-    }
-
-    pub fn path(&self) -> &'a Path {
-        self.path
-    }
-
-    /// Opens the port. Sends nothing.
-    pub fn client(&self) -> Result<ClientOf<C>, Failure> {
-        let transport = self.connector.open(self.path)?;
-        Ok(Client::new(transport, self.connector.clock()))
-    }
-
-    /// Returns a clock of its own origin.
-    pub fn clock(&self) -> C::Clock {
-        self.connector.clock()
-    }
-
-    /// Opens the port and a session, runs `command`, and ends the session, so
-    /// that the next host need not wait for its timeout.
-    pub fn session<R>(
-        &self,
-        command: impl FnOnce(&mut SessionOf<'_, C>) -> Result<R, Failure>,
-    ) -> Result<R, Failure> {
-        let mut client = self.client()?;
-        let mut session = client.open()?;
-        let result = command(&mut session);
-        close(session, &result);
-        result
-    }
+/// Opens the port and a session, runs `command`, and ends the session.
+pub fn session<C: Connector, R>(
+    port: &Port<'_, C>,
+    command: impl FnOnce(&mut SessionOf<'_, C>) -> Result<R, Failure>,
+) -> Result<R, Failure> {
+    let mut client = port.client()?;
+    let mut session = client.open()?;
+    let result = command(&mut session);
+    close(session, &result);
+    result
 }
 
-/// Ends the session after a command with `result`. The device ends it by its
-/// timeout when that fails, so the error does not matter.
+/// Ends the session after a command with `result`.
 pub fn close<T: Transport, C: Clock, R>(session: Session<'_, T, C>, result: &Result<R, Failure>) {
-    if !matches!(result, Err(Failure::Device(error)) if crate::failure::is_silent(error)) {
-        let _ = session.close();
-    }
+    let error = match result {
+        Err(Failure::Library(failure)) => failure.device_error(),
+        _ => None,
+    };
+    nf_device::connect::close(session, error);
 }

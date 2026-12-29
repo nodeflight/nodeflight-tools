@@ -54,7 +54,7 @@ impl Deployment {
     /// of the same build and that the firmware loads its `/int`.
     pub fn read(path: &Path) -> Result<Self, Failure> {
         let catalog = Directory(path.join("catalog"));
-        let catalog = Catalog::export(&catalog).map_err(Failure::Diagnostics)?;
+        let catalog = Catalog::export(&catalog).map_err(Failure::diagnostics)?;
         let hex_path = path.join("flash.hex");
         let shown = hex_path.display();
         let records = hex::parse(&local::read(&hex_path)?);

@@ -24,13 +24,13 @@ use nf_core::diagnostic::Severity;
 use nf_core::netlist::{
     DeviceDirectory, Files, Inspection, Instruction, PathMap, ReadError, SourceFile, inspect,
 };
+use nf_device::configuration::{self, Unreadable};
+use nf_device::descriptions::parse_build_id;
 use nfcp::error::Failure as Refusal;
 use nfcp::file::{DevicePath, EntryName, Kind};
 use nfcp::{Clock, Session, Transport};
 
 use super::disk;
-use crate::configuration::{self, Unreadable};
-use crate::descriptions::parse_build_id;
 use crate::failure::Failure;
 
 const BOARD: &str = "board.nfboard";

@@ -26,6 +26,7 @@ use nfcp::file::{DevicePath, Directory, EntryName, Kind};
 use nfcp::{Clock, Error, Session, Transport};
 
 use crate::build::Build;
+use crate::compatibility::Incompatible;
 use crate::failure::{Failure, is_silent};
 
 /// File that the load of a device starts from.
@@ -51,7 +52,9 @@ struct Volume<'v, 's, 'c, T, C> {
 
 /// Failure to read a file of a device, other than a missing one.
 pub struct Unreadable {
+    /// The file that cannot be read.
     pub path: DevicePath,
+    /// The answer of the device.
     pub error: Error,
 }
 
@@ -175,9 +178,7 @@ pub fn load_from<T: Transport, C: Clock>(
     match (failure.into_inner(), result) {
         (Some(Unreadable { error, .. }), _) => Err(error.into()),
         (None, Ok(load)) => Ok(load),
-        (None, Err(_)) => Err(Failure::refused(format!(
-            "[compatibility error]: Missing {BOOT} on device"
-        ))),
+        (None, Err(_)) => Err(Incompatible::MissingBoot.into()),
     }
 }
 

@@ -18,13 +18,13 @@
 
 use std::time::Duration;
 
+use nf_device::build::{Build, BuildFile};
 use nfcp::client::{Comparison, UptimeSample};
 use nfcp::error::Failure as Refusal;
 use nfcp::file::DevicePath;
 use nfcp::identity::{Configuration, Identity, LoadEnd};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
-use crate::build::{Build, BuildFile};
 use crate::console::Console;
 
 /// Time for a device to return, and to load its configuration.

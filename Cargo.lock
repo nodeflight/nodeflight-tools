@@ -2581,6 +2581,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-device"
+version = "0.1.0"
+dependencies = [
+ "nf-core",
+ "nf-dfu",
+ "nfcp",
+ "serialport",
+]
+
+[[package]]
 name = "nf-dfu"
 version = "0.1.0"
 dependencies = [
@@ -2675,11 +2685,11 @@ dependencies = [
  "clap",
  "fastrand",
  "nf-core",
+ "nf-device",
  "nf-dfu",
  "nf-kdl",
  "nf-sim",
  "nfcp",
- "serialport",
 ]
 
 [[package]]

@@ -14,19 +14,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Commands of `nfdevice` over the client of [`nfcp`].
+//! Commands of `nfdevice`: command line, texts and exit codes over
+//! [`nf_device`].
 //!
 //! [`run`] executes a command line. A [`Connector`] opens the port, so tests
 //! pass a simulated device.
 
-mod build;
 mod cli;
-mod compatibility;
-mod configuration;
 mod connect;
 mod console;
 mod deploy;
-mod descriptions;
 mod failure;
 mod files;
 mod info;
@@ -37,7 +34,6 @@ mod reset;
 mod show;
 mod state;
 mod update;
-mod values;
 mod vars;
 
 use std::ffi::OsString;
@@ -45,10 +41,9 @@ use std::io::Write;
 
 use clap::Parser;
 
-pub use connect::{ConnectError, Connector};
+pub use nf_device::{ConnectError, Connector};
 
 use cli::{Cli, Command};
-use connect::Port;
 use console::Console;
 use failure::Failure;
 
@@ -92,7 +87,7 @@ fn execute<C: Connector>(
     if let Command::Update(arguments) = &cli.command {
         return update::run(arguments, cli.port.as_deref(), connector, console);
     }
-    let port = Port::new(cli.port.as_deref(), connector)?;
+    let port = connect::port(cli.port.as_deref(), connector)?;
     match &cli.command {
         Command::Deploy(arguments) => deploy::run(arguments, &port, console),
         Command::Get(arguments) => files::get(arguments, &port, console),

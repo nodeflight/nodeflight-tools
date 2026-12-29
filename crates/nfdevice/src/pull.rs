@@ -22,19 +22,21 @@ use std::path::Path;
 use nf_core::compile::compile;
 use nf_core::model::{File, LoadedProject, SourceFile, Variables};
 use nf_core::netlist::{Load, Loaded, Statement};
+use nf_device::build::Build;
+use nf_device::configuration::{self, External};
+use nf_device::connect::{Connector, Port};
+use nf_device::{compatibility, restart, values};
 use nf_kdl::{Float, Integer, Node, Text, Word};
 use nfcp::identity::{Configuration, Digest, LoadEnd};
 use nfcp::param::Value;
 use nfcp::state::LoadStatus;
 use nfcp::{Clock, Error, Session, Transport};
 
-use crate::build::Build;
 use crate::cli::PullArgs;
-use crate::configuration::{self, External};
-use crate::connect::{Connector, Port};
+use crate::connect;
 use crate::console::Console;
 use crate::failure::Failure;
-use crate::{Status, compatibility, local, reset, show};
+use crate::{Status, local, show};
 
 /// Value of the device for the project.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,13 +60,13 @@ pub fn run<C: Connector>(
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
     let path = &arguments.project;
-    let project = LoadedProject::open(path).map_err(Failure::Diagnostics)?;
+    let project = LoadedProject::open(path).map_err(Failure::diagnostics)?;
     // The warnings of the compiler belong to a build.
-    let compiled = compile(&project).map_err(Failure::Diagnostics)?;
+    let compiled = compile(&project).map_err(Failure::diagnostics)?;
     let own = Build::of_project(path, &compiled)?;
     let deployed = arguments.build.as_deref().map(Build::read).transpose()?;
 
-    let changes = port.session(|session| {
+    let changes = connect::session(port, |session| {
         let ours = compatibility::check_digests(session, &own)?;
         let running = running(session, &ours, deployed.as_ref())?;
         check_same(&ours, &running)?;
@@ -110,7 +112,7 @@ fn running<T: Transport, C: Clock>(
     ours: &Loaded,
     deployed: Option<&Build>,
 ) -> Result<Loaded, Failure> {
-    let load = reset::wait_loaded(session)?;
+    let load = restart::wait_loaded(session)?;
     if load == LoadStatus::Loading {
         return Err(Error::LoadTimeout.into());
     }
@@ -140,10 +142,10 @@ fn running<T: Transport, C: Clock>(
     };
     match configuration::load_from(session, external) {
         Ok(Load::Complete(loaded)) if is_running(&loaded) => Ok(loaded),
-        Ok(_) | Err(Failure::Refused(_)) => Err(Failure::refused(format!(
+        Ok(_) | Err(nf_device::Failure::Incompatible(_)) => Err(Failure::refused(format!(
             "[compatibility error]: Device runs configuration {digest}, {reason}"
         ))),
-        Err(failure) => Err(failure),
+        Err(failure) => Err(failure.into()),
     }
 }
 
@@ -160,7 +162,7 @@ fn vars(loaded: &Loaded, is_internal: bool) -> impl Iterator<Item = (&str, Value
     let vars = loaded
         .vars()
         .filter(move |(name, _)| internal.contains(name) == is_internal);
-    vars.map(|(name, value)| (name, show::var_value(value)))
+    vars.map(|(name, value)| (name, values::of_var(value)))
 }
 
 /// Reports whether the firmware image holds a file. The start file of a load
@@ -239,10 +241,10 @@ fn compare<T: Transport, C: Clock>(
             ));
             continue;
         };
-        if show::is_same(old, *new) {
+        if values::is_same(old, *new) {
             continue;
         }
-        if show::is_same(*start, *new) && !all {
+        if values::is_same(*start, *new) && !all {
             let (old, new) = (show::value(old), show::value(*new));
             console.message(format!(
                 "[pull info]: Kept {name} {old} of project, {new} of device unchanged since \
@@ -261,7 +263,7 @@ fn compare<T: Transport, C: Clock>(
     }
     for (name, old) in vars(running, true) {
         if let Some(new) = values.get(name)
-            && !show::is_same(old, *new)
+            && !values::is_same(old, *new)
         {
             let (old, new) = (show::value(old), show::value(*new));
             console.message(format!(
@@ -370,9 +372,9 @@ fn verify(
         name: project.project().path().to_owned(),
         bytes: project.project().source().bytes.clone(),
     };
-    let edited = LoadedProject::load(start, &files).map_err(Failure::Diagnostics)?;
+    let edited = LoadedProject::load(start, &files).map_err(Failure::diagnostics)?;
     let compiled = |project: &LoadedProject| -> Result<BTreeMap<String, Value>, Failure> {
-        let compiled = compile(project).map_err(Failure::Diagnostics)?;
+        let compiled = compile(project).map_err(Failure::diagnostics)?;
         Ok(Build::of_project(path, &compiled)?.vars())
     };
     let mut expected = compiled(project)?;
@@ -380,7 +382,7 @@ fn verify(
     let found = compiled(&edited)?;
     let mut pairs = expected.iter().zip(&found);
     let is_equal = expected.len() == found.len()
-        && pairs.all(|(a, b)| a.0 == b.0 && show::is_same(*a.1, *b.1));
+        && pairs.all(|(a, b)| a.0 == b.0 && values::is_same(*a.1, *b.1));
     if is_equal {
         Ok(())
     } else {

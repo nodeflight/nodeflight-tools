@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nfcp::{SystemClock, Transport};
-use nfdevice::{ConnectError, Connector};
 use serialport::{SerialPort, SerialPortType};
+
+use crate::connect::{ConnectError, Connector};
 
 /// Rate of a UART of the device. A USB port ignores it.
 const BAUD_RATE: u32 = 230_400;
@@ -152,10 +153,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use nfcp::Transport;
-    use nfdevice::Connector;
     use serialport::{SerialPort, TTYPort};
 
     use super::{Serial, SerialPorts};
+    use crate::connect::Connector;
 
     const TIMEOUT: Duration = Duration::from_secs(5);
 

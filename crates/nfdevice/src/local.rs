@@ -35,7 +35,7 @@ pub fn read(path: &Path) -> Result<Vec<u8>, Failure> {
     } else {
         fs::read(path)
     };
-    bytes.map_err(|error| Failure::Read(path.to_owned(), error))
+    bytes.map_err(|error| nf_device::Failure::Read(path.to_owned(), error).into())
 }
 
 /// Writes a new file. An existing one is an error and stays as it is.

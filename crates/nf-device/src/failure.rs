@@ -1,0 +1,120 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Reasons why the work with a device ended early.
+
+use std::io;
+use std::path::PathBuf;
+
+use nf_core::diagnostic::Diagnostic;
+use nfcp::Error;
+use nfcp::error::ReplaceError;
+use nfcp::file::PathError;
+
+use crate::build::BuildError;
+use crate::compatibility::Incompatible;
+
+/// Reason why the work with a device ended early.
+#[derive(Debug)]
+pub enum Failure {
+    /// A request failed, or the device did not answer it.
+    Device(Error),
+    /// The replacement of a file on the device failed.
+    Replace(ReplaceError),
+    /// A local file cannot be read.
+    Read(PathBuf, io::Error),
+    /// A directory of a catalog cannot be read.
+    Directory(PathBuf),
+    /// A project file, a netlist or a description has errors.
+    Diagnostics(Vec<Diagnostic>),
+    /// The files of a build do not belong together.
+    Build(BuildError),
+    /// The build does not fit the firmware or the files of the device.
+    Incompatible(Incompatible),
+}
+
+impl Failure {
+    /// Returns the messages, one per line, each with its error code or as a
+    /// detail of the one before.
+    pub fn messages(&self) -> Vec<String> {
+        match self {
+            Self::Device(error) => vec![error.to_string()],
+            Self::Replace(error) => vec![error.to_string()],
+            Self::Read(path, error) => {
+                let path = path.display();
+                vec![format!("[io error]: Cannot read {path}: {error}")]
+            }
+            Self::Directory(path) => {
+                vec![format!("[io error]: Cannot read {}", path.display())]
+            }
+            Self::Diagnostics(diagnostics) => diagnostics.iter().map(ToString::to_string).collect(),
+            Self::Build(error) => error.messages(),
+            Self::Incompatible(reason) => reason.messages(),
+        }
+    }
+
+    /// Returns the error of a request, for [`close`](crate::connect::close).
+    pub fn device_error(&self) -> Option<&Error> {
+        match self {
+            Self::Device(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Reports whether the device did not answer, as opposed to an answer that
+/// is a failure.
+pub fn is_silent(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Transport(_)
+            | Error::NoReply { .. }
+            | Error::LinkLost
+            | Error::NoSessionInformation
+            | Error::RestartTimeout
+            | Error::LoadTimeout
+    )
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::Device(error)
+    }
+}
+
+impl From<ReplaceError> for Failure {
+    fn from(error: ReplaceError) -> Self {
+        Self::Replace(error)
+    }
+}
+
+impl From<PathError> for Failure {
+    fn from(error: PathError) -> Self {
+        Self::Device(error.into())
+    }
+}
+
+impl From<BuildError> for Failure {
+    fn from(error: BuildError) -> Self {
+        Self::Build(error)
+    }
+}
+
+impl From<Incompatible> for Failure {
+    fn from(reason: Incompatible) -> Self {
+        Self::Incompatible(reason)
+    }
+}
