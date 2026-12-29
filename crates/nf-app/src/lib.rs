@@ -88,7 +88,8 @@
 //! A batch that adds a block of a module with a warning is refused with
 //! [`BatchError::Unconfirmed`], which has the [`Additions`]. Once the user agrees to
 //! them, [`Workspace::apply_confirmed`] applies the batch, unless it adds others by then.
-//! It takes no [`Origin`], since only the user can agree.
+//! The batch keeps the [`Origin`] of its maker, but only the user can agree: a program
+//! calls it for an answer that the user gave in its window.
 //!
 //! # Copies
 //!

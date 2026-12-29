@@ -42,7 +42,7 @@ pub struct Addition {
 }
 
 /// Additions of a batch, at least one, sorted by graph and block. `Display` writes the
-/// headline of the refusal.
+/// headline of a refusal, without what the user can do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Additions {
     first: Addition,
@@ -89,7 +89,7 @@ impl fmt::Display for Additions {
         if !self.others.is_empty() {
             write!(f, " and {} more", self.others.len())?;
         }
-        f.write_str(", confirm in editor")
+        Ok(())
     }
 }
 

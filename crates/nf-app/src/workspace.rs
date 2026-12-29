@@ -112,22 +112,21 @@ pub(crate) enum Cause {
 /// Who applies a batch.
 enum Author<'a> {
     Unconfirmed(Origin),
-    /// The user, who agrees to additions.
-    Confirmed(&'a Confirmation),
+    /// The maker of a batch whose additions the user agrees to.
+    Confirmed(Origin, &'a Confirmation),
 }
 
 impl Author<'_> {
     fn origin(&self) -> Origin {
         match self {
-            Self::Unconfirmed(origin) => *origin,
-            Self::Confirmed(_) => Origin::User,
+            Self::Unconfirmed(origin) | Self::Confirmed(origin, _) => *origin,
         }
     }
 
     fn has_confirmed(&self, additions: &Additions) -> bool {
         match self {
             Self::Unconfirmed(_) => false,
-            Self::Confirmed(confirmation) => confirmation.covers(additions),
+            Self::Confirmed(_, confirmation) => confirmation.covers(additions),
         }
     }
 }
@@ -497,17 +496,20 @@ impl<S: Storage> Workspace<S> {
         self.apply_as(Author::Unconfirmed(origin), label, commands, basis)
     }
 
-    /// Applies commands of the user as [`apply_from`](Self::apply_from) does. The batch may
-    /// add the blocks that the user has confirmed. When it adds others, or some of them
-    /// only, it is refused with the present list.
+    /// Applies commands as [`apply_from`](Self::apply_from) does. The batch may add the
+    /// blocks that the user has confirmed, also when `origin` is an AI client, whose levels
+    /// count as before. When it adds others, or some of them only, it is refused with the
+    /// present list.
     pub fn apply_confirmed(
         &mut self,
+        origin: Origin,
         label: &str,
         commands: &[Command],
         basis: Basis<'_>,
         confirmation: &Confirmation,
     ) -> Result<Applied, BatchError> {
-        self.apply_as(Author::Confirmed(confirmation), label, commands, basis)
+        let author = Author::Confirmed(origin, confirmation);
+        self.apply_as(author, label, commands, basis)
     }
 
     fn apply_as(

@@ -365,16 +365,19 @@ fn a_confirmation_covers_its_list_only() {
     // Fewer, more, and others than those of the list.
     for (batch, confirmation, expected) in [(&two, &first, 2), (&one, &both, 1), (&one, &other, 1)]
     {
-        match w.apply_confirmed("Test", batch, basis(), confirmation) {
+        match w.apply_confirmed(Origin::User, "Test", batch, basis(), confirmation) {
             Err(BatchError::Unconfirmed(found)) => assert_eq!(found.iter().count(), expected),
             result => panic!("{result:?}"),
         }
     }
-    w.apply_confirmed("Test", &two, basis(), &both)
+    w.apply_confirmed(Origin::User, "Test", &two, basis(), &both)
         .expect("list is confirmed");
     // A confirmation is for one batch; the blocks exist by now.
     let (third, _) = ask(&mut w, &[add("c")]);
-    assert!(w.apply_confirmed("Test", &third, basis(), &both).is_err());
+    assert!(
+        w.apply_confirmed(Origin::User, "Test", &third, basis(), &both)
+            .is_err()
+    );
 
     // The history does not ask again.
     let placed = texts(&w);
@@ -399,4 +402,29 @@ fn an_ai_client_is_refused_as_well() {
     let batch = add_graph("i", "outer");
     let error = apply(&mut w, Origin::Ai, &batch).expect_err("adds a block");
     assert!(error.starts_with("[confirmation error]: "), "{error}");
+}
+
+#[test]
+fn a_confirmed_batch_stays_that_of_the_ai_client() {
+    let files = files("");
+    let mut w = open_for_ai(&files, flat::NAME, "ai default=edit");
+    let batch = commands(&format!("[{}]", add("a")));
+    let revisions = Revisions::new();
+    let basis = || Basis::Partial(&revisions);
+    let additions = match w.apply(Origin::Ai, "Test", &batch) {
+        Err(BatchError::Unconfirmed(additions)) => additions,
+        other => panic!("{other:?}"),
+    };
+    let confirmation = additions.confirm();
+    w.apply_confirmed(Origin::Ai, "Test", &batch, basis(), &confirmation)
+        .expect("list is confirmed");
+    let step = w.undo_steps().next().expect("batch is a step");
+    assert_eq!(step.origin(), Origin::Ai);
+
+    // The user agrees to the blocks, not to an edit of a file that the client can only read.
+    let mut w = open_for_ai(&files, flat::NAME, "ai default=read");
+    let error = w.apply_confirmed(Origin::Ai, "Test", &batch, basis(), &confirmation);
+    let error = error.expect_err("file is not open for edits");
+    assert!(!matches!(error, BatchError::Unconfirmed(_)), "{error}");
+    assert_eq!(w.undo_steps().count(), 0);
 }

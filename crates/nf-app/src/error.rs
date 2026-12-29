@@ -102,9 +102,14 @@ impl BatchError {
     pub fn into_error(self) -> Error {
         match self {
             Self::Command { error, .. } | Self::Batch(error) => error,
-            Self::Unconfirmed(additions) => Error::new(CONFIRMATION, additions.to_string()),
+            Self::Unconfirmed(additions) => Error::new(CONFIRMATION, confirm(&additions)),
         }
     }
+}
+
+/// Returns the headline for a program that does not ask the user.
+fn confirm(additions: &Additions) -> String {
+    format!("{additions}, confirm in editor")
 }
 
 impl From<Error> for BatchError {
@@ -118,7 +123,9 @@ impl fmt::Display for BatchError {
         match self {
             Self::Command { index, error } => write!(f, "{error}, command {index}"),
             Self::Batch(error) => error.fmt(f),
-            Self::Unconfirmed(additions) => write!(f, "[{CONFIRMATION}]: {additions}"),
+            Self::Unconfirmed(additions) => {
+                write!(f, "[{CONFIRMATION}]: {}", confirm(additions))
+            }
         }
     }
 }

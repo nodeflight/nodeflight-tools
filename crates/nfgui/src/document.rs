@@ -394,7 +394,7 @@ impl Document {
         let workspace = self.workspace_mut();
         match confirmation {
             None => workspace.apply_from(Origin::User, label, commands, basis),
-            Some(given) => workspace.apply_confirmed(label, commands, basis, given),
+            Some(given) => workspace.apply_confirmed(Origin::User, label, commands, basis, given),
         }?;
         self.changed(now);
         Ok(())
