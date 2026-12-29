@@ -83,7 +83,7 @@ every file is readable, and the references between files are right.
 | `library` | `version` is the lowest accepted one, `found` the one that the library has. `graph` has the names that a block of the project gives as `graph`. `found`, `doc` and `graph` are left out when the library is not known |
 | `graph` | Graphs of the project beside the top graph, each with `name` and `path` |
 | `output` | `dir` on the device, and each `stage` with `name` and `include`, the blocks that it names |
-| `ai` | The [`ai` node](formats/nfproj.md#ai-access): `default`, each `level` with `path` and `access`, and each `lock` with `path` and `sha256`. `file` has what a command of an AI client can do with each file, by the levels, the locks and the libraries: `off`, `read` or `edit`. It is left out when a path of the node cannot be resolved. Without `ai`, AI clients have no access |
+| `ai` | The [`ai` node](formats/nfproj.md#ai-access): `default`, each `level` with `path` and `access`, and each `lock` with `path` and `sha256`. `file` has what a command of an AI client can do with each file, by the levels, the locks and the libraries, without the limit by the consent of the user: `read` or `edit`. It has `read` for every file when a path of the node cannot be resolved. Without `ai`, the level of every file is `read` |
 | `file` | Files of the project without those of the catalog. `edit`: a command can change the file; `read`: it cannot, as for each file of a library. For an AI client, `ai` and the consent of the user limit it |
 
 A block of the top graph belongs to the `stage` that includes it, else to the first
@@ -308,33 +308,17 @@ Without `INSTANCE`, the pins and DMA streams of the chip:
 ```json
 {"diagnostic": [
   {"path": "system.nfgraph", "line": 70, "column": 5, "severity": "info", "code": "feedback info",
-   "headline": "lp_err.neg reads lp.out of the previous run"}],
- "complete": true}
+   "headline": "lp_err.neg reads lp.out of the previous run"}]}
 ```
 
 The fields are those of [`nfutil check --format json`](nfutil.md#output).
-`complete` is `false` when the project has files that are hidden from the
-client, since it can have more diagnostics.
 
 ## Access of AI clients
 
-For an AI client, a file with the level `off` is unknown, like one that does not
-exist:
-
-- What files store is read without the hidden ones. A name that a visible file
-  gives, such as the `graph` of a block, stays.
-- `computed` is left out when it can depend on a hidden file: the project file,
-  the top graph, a graph that it instantiates at any depth, a library, the
-  hardware file or the catalog. A hidden variables file has no effect on it.
-- The `value` of a param is left out when a hidden variables file can replace
-  it.
-- `ai` of `project` has the levels and locks of the project file. Its `file` has the
-  files that are not hidden, without the limit by the consent of the user.
-- With a hidden project file, `graph` and `block` find graphs by path, and
-  `project` has only `file`.
-- `revision` has no hidden file.
-
-Without access to the project, each query is an error.
+An AI client with the consent of the user gets the answers of the user, whatever the
+levels of the [`ai` node](formats/nfproj.md#ai-access) are, also while the project has
+errors. Only `file` of `project` differs, which has what the asking client can change.
+Without consent, each query is an error.
 
 ## Errors
 
@@ -344,5 +328,4 @@ Without access to the project, each query is an error.
 | `[project error]: Unknown top graph` | `graph` without name, and the project file is not known |
 | `[project error]: Unknown catalog` | The catalog cannot be read |
 | `[project error]: Cannot read <path>, file with errors` | The graph has an error of its text or its nodes |
-| `[access error]: Cannot access project, access off` | An AI client without consent of the user settings, or a project without `ai` node |
-| `[access error]: Cannot access project, access unknown` | An AI client with consent, while the project file has errors or a path of its `ai` node cannot be resolved |
+| `[access error]: Cannot access project, access off` | An AI client without the consent of the user |

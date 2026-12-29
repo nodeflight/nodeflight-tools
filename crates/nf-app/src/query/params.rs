@@ -85,7 +85,7 @@ fn values(content: &Option<model::Variables>) -> Option<Values<'_>> {
     Some(values.map(|v| (v.name(), &v.value.value)).collect())
 }
 
-/// Way through the instances, along the files that the viewer knows.
+/// Way through the instances, along the files of the project.
 struct Walk<'a> {
     sources: &'a Sources,
     /// Variables files, the one that applies last first.

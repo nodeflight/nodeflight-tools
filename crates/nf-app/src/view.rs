@@ -37,7 +37,7 @@ pub struct View<'w, S> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputFile {
     pub path: String,
-    /// What the viewer may do with the file: `read` or `edit`. A library or a
+    /// What the origin of the view may do with the file: `read` or `edit`. A library or a
     /// catalog file does not change through a project, whatever its level.
     pub access: Access,
 }

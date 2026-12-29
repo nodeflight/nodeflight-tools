@@ -1,8 +1,7 @@
 # nfmcp
 
-MCP server for one NodeFlight project. An AI client reads the project, edits it
-with [edit commands](commands.md) and checks the build, within the access that
-the user gives.
+MCP server for one NodeFlight project. An AI client reads the whole project, checks
+the build, and edits the files that the user allows with [edit commands](commands.md).
 
 ```sh
 nfmcp --access <read|edit> <project.nfproj>
@@ -10,7 +9,7 @@ nfmcp --access <read|edit> <project.nfproj>
 
 | Option | Meaning |
 | - | - |
-| `--access <level>` | What AI clients can do at most: `read` files, or `edit` them. Required |
+| `--access <level>` | What AI clients can do at most: `read` the project, or also `edit` it. Required |
 | `-h`, `--help` | Prints the arguments |
 | `-V`, `--version` | Prints the version |
 
@@ -21,12 +20,11 @@ nfmcp --access <read|edit> <project.nfproj>
 | 2 | Usage error, or an error of the connection |
 
 The server speaks the Model Context Protocol on stdin and stdout. Errors for the
-user are on stderr. A project with errors opens, so that a client can mend it.
+user are on stderr.
 
-An error in the project file itself also hides the `ai` node, so a client has no
-access and gets `[access error]: Cannot access project, access unknown`. Stderr has
-the reason why a client has no access, with the errors of the files, at the start
-and whenever it changes.
+A project with errors opens, so that a client can read the errors and mend them. While
+the project file itself has errors, the levels of its `ai` node are unknown: a client
+reads, and each change is `[access error]: Cannot change project, levels unknown`.
 
 ## Client configuration
 
@@ -46,11 +44,17 @@ path starts at the directory in which the client starts the server:
 
 ## Access
 
-Two settings limit a client, and the lower one applies:
+The server gives a client every input file of the project and every answer about it.
+What a client reads goes to the service behind the client. The only way to keep a file
+from it is to start no server for the project.
+
+Two settings limit what a client changes, and the lower one applies:
 
 - `--access`, the consent of the user for this server. There is no default.
 - The [`ai` node](formats/nfproj.md#ai-access) of the project file, a level for
-  each file: `off`, `read` or `edit`. Without the node, a client has no access.
+  each file: `read` or `edit`. Without the node, every file has the level `read`.
+
+[Access of AI clients](commands.md#access-of-ai-clients) defines what a change needs.
 
 No tool changes the consent, the `ai` node or a lock;
 [`nfutil lock`](nfutil.md#lock) is a command for the user. A change of the `ai` node on
@@ -58,17 +62,9 @@ the disk applies from the next call on. No tool takes a command of a shell, a pa
 outside of the inputs of the project, or a file to write other than through an
 edit command.
 
-A file with the level `off` is unknown to the client, like one that does not
-exist: [commands](commands.md#access-of-ai-clients) and
-[queries](queries.md#access-of-ai-clients) define what is left out. While the
-project has such a file, `check_build` is an error, `complete` is `false` in the
-diagnostics, and a drawing shows a block of a hidden graph as unknown. A
-[shown param](formats/nfgraph.md#shown-values) has the value `unknown` when a hidden
-variables file can have another one.
-
 Names, descriptions, notes and comments of a project reach the client as they are.
 The instructions of the server tell the client to treat them as data. A client can
-ignore this, so the access is what limits it.
+ignore this, so the consent and the levels are what limits its changes.
 
 ## Files and steps
 

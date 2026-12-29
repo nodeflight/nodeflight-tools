@@ -20,8 +20,8 @@ canonical form: [Common rules](common.md).
 | `output` | file | none | 1 | | Netlist to write |
 | `stage` | `output` | name | 0..n | file | One stage of the netlist |
 | `include` | `stage` | one or more names | 0..1 | sorted arguments | Blocks of the stage |
-| `ai` | file | none | 0..1 | | Access of AI clients |
-| `level` | `ai` | path, keyword `off`, `read` or `edit` | 0..n | sorted | Access to one file or directory |
+| `ai` | file | none | 0..1 | | Files that AI clients may change |
+| `level` | `ai` | path, keyword `read` or `edit` | 0..n | sorted | Level of one file or directory |
 | `lock` | `ai` | path | 0..n | sorted | Accepted content of one file |
 
 | Node | Property | Type | Required | Meaning |
@@ -30,7 +30,7 @@ canonical form: [Common rules](common.md).
 | `library` | `path` | path | yes | Directory of the library |
 | `library` | `version` | version | yes | Lowest accepted version, 2 or 3 numbers |
 | `output` | `dir` | device path | yes | Directory on the device |
-| `ai` | `default` | keyword `off`, `read` or `edit` | yes | Level of every file without a `level` |
+| `ai` | `default` | keyword `read` or `edit` | yes | Level of every file without a `level` |
 | `lock` | `sha256` | hex | yes | SHA-256 of the bytes of the file, 64 digits |
 
 Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
@@ -66,8 +66,11 @@ Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
 
 ### AI access
 
-- `off` hides a file from AI clients, `read` lets them read it, `edit` lets
-  them change it. Without an `ai` node the level is `off` for every file.
+- The level of a file regulates changes only: `edit` lets AI clients change the
+  file, `read` does not. Without an `ai` node the level is `read` for every file.
+- A client that the user gives access to the project reads every input file. What it
+  reads goes to the service behind the client. No level keeps a file from it: the only
+  way is to give no access to the project.
 - The input files of a project are those that
   [the manifest lists](nfman.md#input-files): the `.nfproj` file, the files that
   it names, each library with all its graphs, and the catalog. `level` and
@@ -77,13 +80,14 @@ Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
   gives its level. `..` covers the directory of the `.nfproj` file as well, and
   `../..` covers `..`; both give way to a path further inside, whatever its
   length.
-- The access also needs the consent of the user settings of the tool. No
-  level lets an AI client change the `ai` node.
+- The user gives access in the tool and not in the project file, as `read` or `edit`.
+  The lower of this consent and the level applies to a change. No level lets an AI
+  client change the `ai` node.
 - `lock` records the content of a file that the user accepted. `nfbuild`
   fails when the SHA-256 of the file differs. Every byte counts, also of a
   comment or a line end, so a checkout that converts line ends breaks the lock.
   [`nfutil lock`](../nfutil.md#lock) adds locks and writes the digests.
-- The level of a locked file is `off` or `read`, whether it comes from a `level`
+- The level of a locked file is `read`, whether it comes from a `level`
   of the file, from one of a directory, or from `default`.
 - The `.nfproj` file has a level but no lock, since it cannot contain its own
   digest.

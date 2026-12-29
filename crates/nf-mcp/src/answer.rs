@@ -34,8 +34,7 @@ pub(crate) const LIMIT: usize = 60_000;
 /// Diagnostics beside an answer at most. `get_diagnostics` has all.
 const DIAGNOSTICS: usize = 50;
 
-/// Reason why a call has no answer. The text is for the client, so it has
-/// nothing that a [`View`] does not give.
+/// Reason why a call has no answer. The text is for the client.
 #[derive(Debug)]
 pub(crate) enum Failure {
     /// Headline about the arguments.

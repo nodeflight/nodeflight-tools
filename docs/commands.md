@@ -607,22 +607,21 @@ at a block that depends on the names, so a rename can move the delay.
 
 ## Access of AI clients
 
-The [`ai` node](formats/nfproj.md) gives each file a level, and the user
-settings limit it for all files. A batch of an AI client needs the level `edit`
-for every file that it changes, including those that a rename or a subsystem
-touches without naming them. A new file needs the level `edit` at its path, and
-lies below the directory of the project file.
+An AI client has access with the consent of the user, `read` or `edit`. With both, it
+reads every input file of the project. What it changes is limited by the consent and by
+the level that the [`ai` node](formats/nfproj.md#ai-access) gives each file; the lower
+one applies. Without the node, the level is `read` for every file.
 
+- A batch needs the level `edit` for every file that it changes, including those that a
+  rename or a subsystem touches without naming them. A new file needs the level `edit`
+  at its path, and lies below the directory of the project file.
 - No batch of an AI client changes the `ai` node or a locked file.
-- A file with the level `off` is unknown to an AI client, like one that does not
-  exist. A command that would change it, or an error that would quote it, gives
-  `Cannot apply command, hidden file involved`.
-- While a project has hidden files, an AI client gets the diagnostics that do
-  not depend on them, and no compiler output. Whether the project loads is
-  not hidden.
-- [Queries](queries.md#access-of-ai-clients) leave out what depends on a hidden
-  file.
-- An AI client undoes and redoes steps of AI clients only.
+- While the project file has errors, or a path of its `ai` node cannot be resolved, the
+  levels are unknown, and an AI client changes nothing.
+- A path that names a file in another case or through a symbolic link never gives a
+  higher level than the strictest one of the file.
+- An AI client undoes and redoes steps of AI clients only, with the level `edit` for
+  every file of the step.
 - An unsaved change of a file that an AI client may not change keeps it from
   saving.
 
@@ -703,14 +702,13 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Cannot rename <kind> <name>, <reason>`, `Cannot create graph <name>, <reason>` | The project would not compile, or `changed delay of feedback loop` |
 | `[edit error]: Cannot change <path>, file of library <library>` | See [Files](#files) |
 | `[edit error]: Cannot edit project, <path> and <path> name one file` | The project lists one file by two paths |
-| `[project error]: Cannot edit project with errors, <headline> in <path>` | A file cannot be read, or a reference between files is wrong. Other errors do not hinder an edit. An AI client gets the text before the comma only when the project can have hidden files |
+| `[project error]: Cannot edit project with errors, <headline> in <path>` | A file cannot be read, or a reference between files is wrong. Other errors do not hinder an edit |
 | `[edit error]: Invalid batch, <reason>` | The project could not be loaded after the batch |
-| `[access error]: Cannot access project, access off` | An AI client without consent of the user settings, or a project without `ai` node |
-| `[access error]: Cannot access project, access unknown` | An AI client with consent, while the project file has errors or a path of its `ai` node cannot be resolved |
-| `[access error]: Cannot change <path>, level read` | An AI client; also `Cannot change <path>, locked` |
+| `[access error]: Cannot access project, access off` | An AI client without the consent of the user |
+| `[access error]: Cannot change project, levels unknown` | An AI client with consent, while the project file has errors or a path of its `ai` node cannot be resolved |
+| `[access error]: Cannot change <path>, level read` | An AI client; also `Cannot change <path>, locked`, and `Cannot change <path>, path unresolved` for a path that the storage cannot resolve |
 | `[access error]: Cannot create <path>, outside of project directory` | An AI client |
 | `[access error]: Cannot change ai node of <path>` | An AI client |
-| `[access error]: Cannot apply command, hidden file involved` | An AI client |
 
 An undo, a redo, a save or a read has no command index:
 
@@ -723,5 +721,4 @@ An undo, a redo, a save or a read has no command index:
 | `[save error]: Cannot save <path>, changed in storage` | The file on disk differs from the one that was read. Nothing is written |
 | `[io error]: Cannot write <path>, <reason>` | The files before it are written |
 | `[io error]: Missing file <path>`, `Cannot read <path>` | The project file on open or reload, or a file before a save |
-| `[access error]: Unknown file <path>` | No input file of the project, or a hidden one; also for a revision of a batch |
-| `[access error]: Cannot compile project, hidden file involved` | An AI client |
+| `[access error]: Unknown file <path>` | No input file of the project; also for a revision of a batch |

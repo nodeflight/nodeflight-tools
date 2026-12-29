@@ -269,7 +269,7 @@ documentation and layout.
 | Library file | `version: 0.1.0 -> 0.2.0`, `library math version: 1.0 -> 1.1`, `graph pi path: pi.nfgraph -> sub/pi.nfgraph` |
 | Project file | `top path: a.nfgraph -> b.nfgraph`, `library wave required: 0.1 -> 0.2`, `stage wave block gen: added` |
 | Order | `stages: sensors, wave -> wave, sensors`, `variables paths: a.nfvars, b.nfvars -> b.nfvars, a.nfvars` |
-| AI access | `ai default: read -> off`, `ai level system.nfgraph: added edit`, `ai lock system.nfgraph: changed` |
+| AI access | `ai default: edit -> read`, `ai level system.nfgraph: added edit`, `ai lock system.nfgraph: changed` |
 | Manifest | `catalog deployment: nucleo-f722ze -> nucleo-f746zg`, `source bench.nfhw: changed` |
 | Line of a netlist | `line: removed mod dt print_f fast tf_us.out 1000` |
 
@@ -293,7 +293,7 @@ documentation and layout.
   `0.0` and `-0.0` differ. Quantities are equal when they mean the same:
   `x*time/time` and `x`.
 - A default that is written out equals one that is left out: `pin_none`, the
-  third number of a required version, the level `off` without an `ai` node.
+  third number of a required version, the level `read` without an `ai` node.
 - A wire through a [label](formats/nfgraph.md#labels) counts as the direct wire from the
   source of the label, and a line of the meaning names that source. The labels
   themselves are layout, apart from their documentation. A direct wire in place of a
@@ -646,9 +646,9 @@ These errors have the exit code 1:
 | - | - |
 | ``[ai error]: Missing lock of <path>, add with `--add` `` | `<path>` has no `lock` |
 | `[ai error]: Duplicate lock of <path>` | `--add` of a file that has a `lock`, or twice of one file |
-| `[ai error]: Missing ai node in <path>` | `--add` in a project without `ai` node, which gives AI clients no access |
+| `[ai error]: Missing ai node in <path>` | `--add` in a project without `ai` node, where every file has the level `read` |
 | `[ai error]: Unknown path <path>` | The path is no input file, also for a present `lock` |
-| `[ai error]: Invalid lock of <path>, level edit` | The level of the file is `edit`; a locked file needs `read` or `off` |
+| `[ai error]: Invalid lock of <path>, level edit` | The level of the file is `edit`; a locked file needs `read` |
 | `[ai error]: Invalid lock of <path>, project file` | The project file cannot contain its own digest |
 | `[project error]: Cannot edit project with errors, <headline> in <path>` | A file cannot be read, or a reference between files is wrong |
 

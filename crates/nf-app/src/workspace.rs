@@ -288,8 +288,8 @@ impl<S: Storage> Workspace<S> {
         Ok(workspace)
     }
 
-    /// Sets the access that the user settings grant to AI clients at most, `None`
-    /// for no consent. With it, they read the whole project. They change a file when
+    /// Sets the access that the user gives AI clients at most, `None` for no
+    /// consent. With it, they read the whole project. They change a file when
     /// its level in the `ai` node allows that as well.
     pub fn set_ai_consent(&mut self, consent: Option<Access>) {
         self.consent = consent;
@@ -350,7 +350,7 @@ impl<S: Storage> Workspace<S> {
         })
     }
 
-    /// Returns the project as `origin` may see it. Fails without access.
+    /// Returns the project for `origin` to read. Fails for an AI client without consent.
     pub fn view(&self, origin: Origin) -> Result<View<'_, S>, Error> {
         Ok(View::new(self, self.policy(origin)?))
     }
