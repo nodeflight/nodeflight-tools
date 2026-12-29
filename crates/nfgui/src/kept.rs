@@ -24,7 +24,7 @@ use eframe::egui::ThemePreference;
 use nf_app::{Recovery, Storage as _};
 use nf_core::digest::Digest;
 use nf_core::netlist::Directory;
-use nf_device::connect::{PortInfo, PortKind, UsbDevice};
+use nf_device::port::PortIdentity;
 use nf_mcp::http::Token;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -136,77 +136,24 @@ struct BuildFile {
     directory: PathBuf,
 }
 
-/// Board that was connected last while a project was open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LastBoard {
-    /// Port of a USB device with a serial number, at any path.
+/// Form of a [`PortIdentity`] in the file with the last board.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "PortIdentity", rename_all = "lowercase")]
+enum BoardPort {
     Usb {
         serial: String,
-        /// Tells the ports of the device apart, where the operating system gives it.
         interface: Option<u8>,
         path: PathBuf,
     },
-    /// Whatever is at the port.
     Path(PathBuf),
-}
-
-impl LastBoard {
-    pub fn of(port: &PortInfo) -> Self {
-        let path = port.path.clone();
-        match &port.kind {
-            PortKind::Usb(UsbDevice {
-                serial: Some(serial),
-                interface,
-                ..
-            }) => Self::Usb {
-                serial: serial.clone(),
-                interface: *interface,
-                path,
-            },
-            PortKind::Usb(_) | PortKind::Other => Self::Path(path),
-        }
-    }
-
-    pub fn path(&self) -> &Path {
-        match self {
-            Self::Usb { path, .. } | Self::Path(path) => path,
-        }
-    }
-
-    /// Returns the ports that the board can be at, the last path first. There are several when
-    /// the operating system gives no interfaces.
-    pub fn candidates<'a>(&self, ports: &'a [PortInfo]) -> Vec<&'a PortInfo> {
-        let is_board = |port: &&PortInfo| match (self, &port.kind) {
-            (
-                Self::Usb {
-                    serial, interface, ..
-                },
-                PortKind::Usb(device),
-            ) => {
-                let interfaces = interface.zip(device.interface);
-                device.serial.as_ref() == Some(serial) && interfaces.is_none_or(|(a, b)| a == b)
-            }
-            (Self::Usb { .. }, PortKind::Other) => false,
-            // Another device can have the path by now.
-            (Self::Path(path), _) => port.path == *path && port.usb_serial().is_none(),
-        };
-        let mut found: Vec<_> = ports.iter().filter(is_board).collect();
-        found.sort_by_key(|port| port.path != self.path());
-        found
-    }
-
-    /// Returns the port of the board; `None` when it is not there.
-    pub fn find<'a>(&self, ports: &'a [PortInfo]) -> Option<&'a PortInfo> {
-        self.candidates(ports).first().copied()
-    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct BoardFile {
     /// For a person who looks at the file.
     project: String,
-    board: LastBoard,
+    #[serde(with = "BoardPort")]
+    board: PortIdentity,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -378,7 +325,7 @@ impl Kept {
     }
 
     /// Returns the board that was connected last with a project.
-    pub fn last_board(&self, project: &ProjectKey) -> Option<LastBoard> {
+    pub fn last_board(&self, project: &ProjectKey) -> Option<PortIdentity> {
         let path = self.0.as_ref()?.join(project.file(BOARD));
         let file: BoardFile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
         Some(file.board)
@@ -388,7 +335,7 @@ impl Kept {
     pub fn write_last_board(
         &self,
         project: &ProjectKey,
-        board: LastBoard,
+        board: PortIdentity,
     ) -> Result<(), KeepError> {
         if board.path().to_str().is_none() {
             return Ok(());
@@ -513,8 +460,6 @@ fn json(value: &impl Serialize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use nf_device::connect::{PortKind, UsbDevice};
-
     use super::*;
 
     fn texts(text: &str) -> Recovery {
@@ -524,62 +469,38 @@ mod tests {
     }
 
     #[test]
-    fn a_board_is_found_by_its_serial_number() {
-        let port_at = |path: &str, serial: Option<&str>, interface| PortInfo {
-            path: PathBuf::from(path),
-            kind: serial.map_or(PortKind::Other, |serial| {
-                PortKind::Usb(UsbDevice {
-                    vendor_id: 1,
-                    product_id: 2,
-                    manufacturer: None,
-                    product: None,
-                    serial: Some(serial.to_owned()),
-                    interface,
-                })
-            }),
-        };
-        let port = |path: &str, serial: Option<&str>| port_at(path, serial, None);
-        let find = |last: &PortInfo, ports: &[PortInfo]| {
-            let found = LastBoard::of(last).find(ports).cloned();
-            found.map(|port| port.path.display().to_string())
-        };
-        let found = |path: &str| Some(path.to_owned());
-        let board = port("/dev/a", Some("1"));
-        assert_eq!(find(&board, &[port("/dev/b", Some("1"))]), found("/dev/b"));
-        assert_eq!(find(&board, &[port("/dev/a", Some("2"))]), None);
-        assert_eq!(find(&board, &[port("/dev/a", None)]), None);
-        // A device with two ports.
-        let both = [port("/dev/0", Some("1")), port("/dev/a", Some("1"))];
-        assert_eq!(find(&board, &both), found("/dev/a"));
-        let [zero, two] = [0, 2].map(|interface| port_at("/dev/a", Some("1"), Some(interface)));
-        assert_eq!(find(&zero, std::slice::from_ref(&two)), None);
-        let swapped = [two, port_at("/dev/b", Some("1"), Some(0))];
-        assert_eq!(find(&zero, &swapped), found("/dev/b"));
-        assert_eq!(find(&zero, &both), found("/dev/a"));
-        let uart = port("/dev/s", None);
-        assert_eq!(find(&uart, &[port("/dev/t", None)]), None);
-        assert_eq!(find(&uart, &[port("/dev/s", Some("1"))]), None);
-        assert_eq!(find(&uart, std::slice::from_ref(&uart)), found("/dev/s"));
-    }
-
-    #[test]
     fn a_project_has_its_last_board() {
         let directory = tempfile::tempdir().expect("directory is new");
         let kept = Kept::new(Some(directory.path().to_owned()));
         let [a, b] = ["/p/a.nfproj", "/p/b.nfproj"].map(|path| ProjectKey::of(Path::new(path)));
         assert_eq!(kept.last_board(&a), None);
-        let usb = LastBoard::Usb {
+        let usb = PortIdentity::Usb {
             serial: "1".to_owned(),
             interface: Some(2),
             path: "/dev/a".into(),
         };
-        for board in [LastBoard::Path("/dev/s".into()), usb] {
+        let path = directory.path().join(a.file(BOARD));
+        for (board, json) in [
+            (
+                PortIdentity::Path("/dev/s".into()),
+                r#"{"project": "/p/a.nfproj", "board": {"path": "/dev/s"}}"#,
+            ),
+            (
+                usb,
+                r#"{"project": "/p/a.nfproj",
+                    "board": {"usb": {"serial": "1", "interface": 2, "path": "/dev/a"}}}"#,
+            ),
+        ] {
             let written = kept.write_last_board(&a, board.clone());
             written.expect("directory is writable");
             assert_eq!(kept.last_board(&a), Some(board));
+            let file = fs::read(&path).expect("file is readable");
+            let [file, json] = [&file[..], json.as_bytes()]
+                .map(|text| serde_json::from_slice::<Value>(text).expect("text is JSON"));
+            assert_eq!(file, json);
         }
         assert_eq!(kept.last_board(&b), None);
-        fs::write(directory.path().join(a.file(BOARD)), "{").expect("file is writable");
+        fs::write(path, "{").expect("file is writable");
         assert_eq!(kept.last_board(&a), None);
     }
 

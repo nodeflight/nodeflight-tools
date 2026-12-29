@@ -43,6 +43,7 @@ use std::time::Duration;
 
 use nf_core::digest::Digest;
 use nf_device::connect::PortInfo;
+use nf_device::port::PortIdentity;
 use nf_device::state::State;
 use nfcp::file::DevicePath;
 use nfcp::state::ChipId;
@@ -279,7 +280,7 @@ impl Device {
     }
 
     /// Returns the question for the port. It lists the ports, and opens none.
-    pub fn chooser(&self, last: Option<crate::kept::LastBoard>) -> Chooser {
+    pub fn chooser(&self, last: Option<PortIdentity>) -> Chooser {
         Chooser::new(self.access.clone(), self.wake.clone(), last)
     }
 

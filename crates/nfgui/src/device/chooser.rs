@@ -26,11 +26,11 @@ use eframe::egui::{
     TextWrapMode, Ui,
 };
 use nf_device::connect::{ConnectError, PortInfo, PortKind};
+use nf_device::port::PortIdentity;
 
 use super::DeviceAccess;
 use crate::dialogs::WIDTH;
 use crate::host::Wake;
-use crate::kept::LastBoard;
 
 /// Largest height of the list of ports.
 const HEIGHT: f32 = 260.0;
@@ -72,7 +72,7 @@ pub struct Chooser {
     access: Arc<dyn DeviceAccess>,
     wake: Wake,
     /// Board that was connected last with the project.
-    last: Option<LastBoard>,
+    last: Option<PortIdentity>,
     ports: Ports,
     /// Port that the user has chosen in place of the proposed one.
     chosen: Option<PathBuf>,
@@ -119,7 +119,11 @@ impl Ports {
 }
 
 impl Chooser {
-    pub(super) fn new(access: Arc<dyn DeviceAccess>, wake: Wake, last: Option<LastBoard>) -> Self {
+    pub(super) fn new(
+        access: Arc<dyn DeviceAccess>,
+        wake: Wake,
+        last: Option<PortIdentity>,
+    ) -> Self {
         Self {
             ports: Ports::list(access.clone(), wake.clone()),
             access,
@@ -130,6 +134,11 @@ impl Chooser {
         }
     }
 
+    /// Returns the port of the last board; `None` when it is not there.
+    fn proposed<'a>(&self, ports: &'a [PortInfo]) -> Option<&'a PortInfo> {
+        self.last.as_ref()?.candidates(ports).first().copied()
+    }
+
     /// Returns the port that a confirmation opens.
     fn selected(&self) -> Option<&PortInfo> {
         let Ports::Listed(ports) = &self.ports else {
@@ -137,7 +146,7 @@ impl Chooser {
         };
         let chosen = self.chosen.as_ref();
         let chosen = chosen.and_then(|path| ports.iter().find(|port| port.path == *path));
-        chosen.or_else(|| self.last.as_ref()?.find(ports))
+        chosen.or_else(|| self.proposed(ports))
     }
 
     /// Shows the question. Returns the answer and the place of the dialog.
@@ -173,7 +182,7 @@ impl Chooser {
         } else {
             ui.label("Port of the device:");
         }
-        let proposed = self.last.as_ref().and_then(|last| last.find(ports));
+        let proposed = self.proposed(ports);
         let selected = self.selected();
         let mut clicked = None;
         let list = ScrollArea::vertical().max_height(HEIGHT);
@@ -211,8 +220,8 @@ impl Chooser {
         {
             ui.add_space(4.0);
             let name = match last {
-                LastBoard::Usb { serial, .. } => format!("serial {serial}"),
-                LastBoard::Path(path) => path.display().to_string(),
+                PortIdentity::Usb { serial, .. } => format!("serial {serial}"),
+                PortIdentity::Path(path) => path.display().to_string(),
             };
             let text = format!("Last device of the project is not there: {name}");
             ui.add(Label::new(RichText::new(text).weak()).wrap());

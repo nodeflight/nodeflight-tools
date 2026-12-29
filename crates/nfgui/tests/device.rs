@@ -672,6 +672,16 @@ fn a_port_without_a_serial_number_keeps_its_path() {
     bench.device().unplug(None);
     let missing = "[port error]: Missing port sim";
     bench.pass_until(&mut editor, |editor| editor.has(missing));
+
+    // A USB device with a serial number at the path is another one, and is not opened.
+    bench.set_ports(vec![usb(PORT, "Other", "78")]);
+    let other = "[port error]: Other device at sim, USB serial number 78";
+    bench.pass_until(&mut editor, |editor| editor.has(other));
+    let count = bench.opened().len();
+    bench.pass(Duration::from_secs(5));
+    editor.steps(20);
+    assert_eq!(bench.opened().len(), count);
+    bench.set_ports(vec![uart(PORT)]);
     bench.move_to(PORT);
     bench.pass_until(&mut editor, |editor| editor.has(RUNS));
     assert!(bench.opened().iter().all(|port| port == Path::new(PORT)));

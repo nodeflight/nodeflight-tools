@@ -36,6 +36,7 @@ use nf_core::Shown;
 use nf_core::diagnostic::Severity;
 use nf_core::output::BuildDirectory;
 use nf_device::local;
+use nf_device::port::PortIdentity;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
 use nf_mcp::Busy;
 
@@ -61,7 +62,7 @@ use crate::guard::{self, Guards, Scope};
 use crate::host::{DirectoryUse, FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
 use crate::jump::{self, Parts};
-use crate::kept::{Kept, LastBoard, LeftTexts, ProjectKey};
+use crate::kept::{Kept, LeftTexts, ProjectKey};
 use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::picture::DueShot;
@@ -1596,13 +1597,13 @@ impl App {
                 Found::Moved(port) => {
                     let last = self.kept.last_board(document.key());
                     // The board can be the one of a project that was open before.
-                    if last.is_none_or(|last| last.find(slice::from_ref(&port)).is_none()) {
+                    if last.is_none_or(|last| last.candidates(slice::from_ref(&port)).is_empty()) {
                         continue;
                     }
                     port
                 }
             };
-            let board = LastBoard::of(&port);
+            let board = PortIdentity::of(&port);
             if let Err(error) = self.kept.write_last_board(document.key(), board) {
                 self.toasts.error(error);
             }

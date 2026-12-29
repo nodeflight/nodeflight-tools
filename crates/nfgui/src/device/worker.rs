@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use nf_core::digest::Digest;
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
 use nf_device::failure::is_silent;
+use nf_device::port::PortIdentity;
 use nf_device::state::State;
 use nfcp::client::{FileRead, Logged, UptimeSample};
 use nfcp::file::{DevicePath, Entry, EntryName, List};
@@ -41,7 +42,6 @@ use super::content::Content;
 use super::files::Folder;
 use super::log::{self, Gap};
 use crate::host::Wake;
-use crate::kept::LastBoard;
 
 /// Time between two readings of the state.
 pub const INTERVAL: Duration = Duration::from_secs(1);
@@ -535,28 +535,10 @@ impl<K: Clock> Server<K> {
     /// Looks once for the device whose link is lost. Returns the error of its first port when no
     /// port has a session.
     fn search<C: Connector<Clock = K>>(&mut self, connector: &C) -> Result<Next, String> {
-        let last = LastBoard::of(&self.port);
-        let paths = match &last {
-            LastBoard::Path(path) => vec![path.clone()],
-            // The system gives a device that comes back any free path, and its old one to
-            // another device.
-            LastBoard::Usb {
-                serial, interface, ..
-            } => {
-                let ports = connector.ports().map_err(|error| error.to_string())?;
-                let ports = last.candidates(&ports).into_iter();
-                let paths: Vec<PathBuf> = ports.map(|port| port.path.clone()).collect();
-                if paths.is_empty() {
-                    let interface = interface.map(|number| format!(", interface {number}"));
-                    let error = format!(
-                        "Missing port with USB serial number {serial}{}",
-                        interface.unwrap_or_default()
-                    );
-                    return Err(ConnectError::new(error).to_string());
-                }
-                paths
-            }
-        };
+        // The system gives a device that comes back any free path, and its old one to another
+        // device.
+        let paths = PortIdentity::of(&self.port).paths(connector);
+        let paths = paths.map_err(|error| error.to_string())?;
         let mut errors = Vec::new();
         for path in paths {
             match self.attempt(connector, path) {
