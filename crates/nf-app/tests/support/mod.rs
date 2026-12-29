@@ -166,7 +166,7 @@ pub fn apply(workspace: &mut Memory, origin: Origin, json: &str) -> Result<Vec<S
 pub fn texts(workspace: &Memory) -> BTreeMap<String, String> {
     let view = workspace.view(Origin::User).expect("access is on");
     let files = view.files().into_iter().map(|file| {
-        let bytes = view.read(&file.path).expect("file is visible");
+        let bytes = view.read(&file.path).expect("file is readable");
         let text = String::from_utf8_lossy(bytes).into_owned();
         (file.path, text)
     });

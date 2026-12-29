@@ -29,7 +29,7 @@ use nf_kdl::Node;
 use super::label::disconnect_readers;
 use super::names::{Symbol, expect_no_label};
 use super::tree::{self, Slot};
-use super::{Draft, Interface, Outcome, Pending, Target};
+use super::{Draft, Interface, Outcome, Pending};
 use crate::command::{NewBlock, NewBlockKind, NewInput, wire_reference};
 use crate::error::Refusal;
 
@@ -327,8 +327,7 @@ impl Draft<'_> {
         })
     }
 
-    /// Refuses a block of a module or a graph that does not exist. A hidden
-    /// graph is as unknown as one that does not exist.
+    /// Refuses a block of a module or a graph that does not exist.
     fn check_kind(&self, block: &Block) -> Outcome {
         match (&block.kind, self.target(block)) {
             (BlockKind::Module(module), None) => {
@@ -338,14 +337,9 @@ impl Draft<'_> {
                 let files = files.and_then(|path| ProjectPath::new(&path));
                 Err(Refusal::from_files(headline, files.into_iter().collect()))
             }
-            (BlockKind::Graph { reference, .. }, target) => {
-                let is_known = match target {
-                    Some(Target::Own(path, _)) => !self.is_hidden(path),
-                    Some(Target::Library(path, _)) => !self.is_hidden(path),
-                    _ => false,
-                };
+            (BlockKind::Graph { reference, .. }, None) => {
                 let headline = format!("Unknown graph {}", reference.value);
-                is_known.then_some(()).ok_or_else(|| Refusal::new(headline))
+                Err(Refusal::new(headline))
             }
             _ => Ok(()),
         }

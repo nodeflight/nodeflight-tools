@@ -327,8 +327,7 @@ fn blocks(stage: &Stage) -> BTreeSet<&str> {
 }
 
 fn ai<'a>(versions: [Option<&'a Ai>; 2], changes: &mut Vec<ProjectChange<'a>>) {
-    // A project without the node gives no access.
-    let [old, new] = versions.map(|ai| ai.map_or(Access::Off, |ai| ai.default));
+    let [old, new] = versions.map(|ai| ai.map_or_else(Access::default, |ai| ai.default));
     changes.extend(Pair::of(old, new).map(ProjectChange::AiDefault));
     let [old, new] = versions.map(|ai| slice(ai, |ai| &ai.levels));
     for (path, versions) in by_name(old, new) {

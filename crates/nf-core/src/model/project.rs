@@ -40,7 +40,7 @@ pub struct Project {
     /// Graphs beside the top graph.
     pub graphs: Items<GraphEntry<ProjectPath>>,
     pub output: Output,
-    /// Access of AI clients; `None` gives them none.
+    /// What AI clients may change; `None` for no file.
     pub ai: Option<Ai>,
 }
 
@@ -89,8 +89,8 @@ pub struct Include {
     pub blocks: Vec<At<Name>>,
 }
 
-/// Access of AI clients.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What AI clients may change. The default is that of a project without an `ai` node.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ai {
     /// Access to every file without a level.
     pub default: Access,
@@ -129,13 +129,13 @@ impl Named for Lock {
 
 impl Project {
     /// Returns the access of AI clients to the file at `path`, which is
-    /// [`Access::Off`] without an `ai` node.
+    /// [`Access::Read`] without an `ai` node.
     ///
     /// The project file has a level like any other file. No level covers its
     /// `ai` node.
     pub fn access(&self, path: &ProjectPath) -> Access {
         let ai = self.ai.as_ref();
-        ai.map_or(Access::Off, |ai| ai.access(path))
+        ai.map_or_else(Access::default, |ai| ai.access(path))
     }
 }
 

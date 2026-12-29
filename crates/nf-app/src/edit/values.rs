@@ -44,11 +44,9 @@ impl Draft<'_> {
         }
     }
 
-    /// Returns the variables files that a command can mean, without hidden
-    /// ones.
+    /// Returns the variables files that a command can mean.
     fn candidates(&self, file: Option<&str>) -> Outcome<Vec<ProjectPath>> {
         let mut paths = self.variables_paths();
-        paths.retain(|path| !self.is_hidden(path));
         if let Some(file) = file {
             paths.retain(|path| path == file);
             if paths.is_empty() {
@@ -67,9 +65,7 @@ impl Draft<'_> {
         let top = &self.project().top.value;
         let mut scope = self.graph(top).ok().map(|graph| (top.as_str(), graph));
         for segment in name.split('/') {
-            let Some((path, graph)) = scope.filter(|(path, _)| !self.is_hidden(path)) else {
-                break;
-            };
+            let Some((path, graph)) = scope else { break };
             self.address(path);
             let block = graph.blocks.get(segment);
             scope = block.and_then(|block| match self.target(block)? {
@@ -154,7 +150,7 @@ impl Draft<'_> {
     /// Returns the path of the hardware file.
     pub(super) fn hardware_path(&self) -> Outcome<ProjectPath> {
         let path = self.project().hardware.as_ref().map(|path| &path.value);
-        match path.filter(|path| !self.is_hidden(path)) {
+        match path {
             Some(path) => {
                 self.address(path);
                 Ok(path.clone())

@@ -55,8 +55,8 @@ use nf_core::netlist::{Files, ReadError};
 use nf_kdl::Document;
 
 use crate::command::{Command, Setting, WireChange, graph_reference};
-use crate::error::{ACCESS, BatchError, EDIT, Error, Evidence, Refusal};
-use crate::policy::{Policy, hidden};
+use crate::error::{ACCESS, BatchError, EDIT, Error, Refusal};
+use crate::policy::Policy;
 use crate::revision::{Basis, Revisions};
 use crate::storage::Storage;
 pub(crate) use block::bare;
@@ -83,8 +83,8 @@ pub(crate) struct Draft<'w> {
     pending: Vec<(usize, ProjectPath, Pending)>,
     command: usize,
     reading: Reading,
-    /// Files whose items the commands name, with the first command of each.
-    /// Hidden files are left out. In a cell, since look-ups borrow the draft.
+    /// Files whose items the commands name, with the first command of each. In a
+    /// cell, since look-ups borrow the draft.
     addressed: RefCell<BTreeMap<String, usize>>,
     /// Project of the present sources, when a check of a command has loaded it. The
     /// end of the batch needs it again, and the load is half of its time.
@@ -274,14 +274,12 @@ pub(crate) fn apply(
     }
     let mut draft = Draft::new(base, policy, storage, present)?;
     let start = draft.sources.clone();
-    check_paths(&draft).map_err(|refusal| draft.disclosed(refusal))?;
+    check_paths(&draft).map_err(|refusal| refusal.error)?;
     if let Err(refusal) = draft.run_all(commands) {
-        let error = draft.disclosed(refusal);
-        return Err(BatchError::at(draft.command, commands.len(), error));
+        return Err(BatchError::at(draft.command, commands.len(), refusal.error));
     }
     if let Some((index, refusal)) = draft.unresolved() {
-        let error = draft.disclosed(refusal);
-        return Err(BatchError::at(index, commands.len(), error));
+        return Err(BatchError::at(index, commands.len(), refusal.error));
     }
     if let Basis::Complete(revisions) = basis {
         draft
@@ -292,7 +290,7 @@ pub(crate) fn apply(
     let loaded = draft.loaded.take();
     let project = loaded.map_or_else(|| draft.load(), Ok).map_err(|errors| {
         let reason = errors.first().map_or("", |error| &error.headline);
-        draft.disclosed(Refusal::from_project(format!("Invalid batch, {reason}")))
+        Error::new(EDIT, format!("Invalid batch, {reason}"))
     })?;
     let mut stages = draft.stages;
     stages.retain(|before, after| after.as_ref() != Some(before));
@@ -328,7 +326,7 @@ pub(crate) fn refusal(base: &LoadedProject, commands: &[Command]) -> Option<Erro
         Err(error) => return Some(error),
     };
     let refusal = draft.run_all(commands).err()?;
-    Some(draft.disclosed(refusal))
+    Some(refusal.error)
 }
 
 impl<'w> Draft<'w> {
@@ -372,10 +370,8 @@ impl<'w> Draft<'w> {
 
     /// Records that the present command names an item of a file.
     fn address(&self, path: &str) {
-        if !self.is_hidden(path) {
-            let mut addressed = self.addressed.borrow_mut();
-            addressed.entry(path.to_owned()).or_insert(self.command);
-        }
+        let mut addressed = self.addressed.borrow_mut();
+        addressed.entry(path.to_owned()).or_insert(self.command);
     }
 
     /// Checks that every file that a command addresses has a revision. One
@@ -393,21 +389,6 @@ impl<'w> Draft<'w> {
             }
             None => Ok(()),
         }
-    }
-
-    /// Returns the error of a refusal, without the content of hidden files.
-    fn disclosed(&self, refusal: Refusal) -> Error {
-        let is_hidden = match &refusal.evidence {
-            Evidence::Files(files) => files.iter().any(|path| self.is_hidden(path)),
-            Evidence::Project => {
-                self.policy.may_hide() && self.base.inputs().any(|file| self.is_hidden(&file.name))
-            }
-        };
-        if is_hidden { hidden() } else { refusal.error }
-    }
-
-    fn is_hidden(&self, path: &str) -> bool {
-        self.policy.is_hidden(path, self.storage)
     }
 
     /// Runs the commands of a batch in their order. After a refusal, the present
@@ -814,31 +795,26 @@ impl<'w> Draft<'w> {
     }
 
     /// Finds the graph that a command names, by the path of its file or by its
-    /// name in the project file. A hidden graph is as unknown as one that does
-    /// not exist.
+    /// name in the project file.
     fn graph_path(&self, target: &str) -> Outcome<ProjectPath> {
         let unknown = || Refusal::new(format!("Unknown graph {}", Shown(target)));
         let own = self.graph_paths().into_iter().find(|path| path == target);
         if let Some(path) = own {
-            let is_hidden = self.is_hidden(&path);
             self.address(&path);
-            return if is_hidden { Err(unknown()) } else { Ok(path) };
+            return Ok(path);
         }
         let mut library_files = self.base.libraries().iter().flat_map(|library| {
             let graphs = library.graphs().map(|(_, file)| file.path());
             graphs.map(|path| (path, library.entry().name.value.as_str()))
         });
         let mut found = library_files.find(|(path, _)| *path == target);
-        // The names of the graphs are content of the project file.
         if found.is_none()
-            && !self.is_hidden(&self.project)
             && let Some(reference) = graph_reference(target)
         {
             match reference {
                 GraphReference::Own(name) => {
                     let entry = self.project().graphs.get(&name);
                     let path = entry.map(|entry| entry.path.value.clone());
-                    let path = path.filter(|path| !self.is_hidden(path));
                     if let Some(path) = &path {
                         self.address(path);
                     }
@@ -854,8 +830,8 @@ impl<'w> Draft<'w> {
             }
         }
         match found {
-            Some((path, library)) if !self.is_hidden(path) => Err(library_file(path, library)),
-            _ => Err(unknown()),
+            Some((path, library)) => Err(library_file(path, library)),
+            None => Err(unknown()),
         }
     }
 
@@ -974,11 +950,9 @@ impl<'w> Draft<'w> {
         }
     }
 
-    /// Returns the ports of a block; `None` when they are unknown or in a
-    /// hidden file, so that neither an error nor the place of a new input
-    /// discloses them.
+    /// Returns the ports of a block; `None` when they are unknown.
     fn interface(&self, block: &Block) -> Option<Interface<'_>> {
-        let target = self.visible_target(block)?;
+        let target = self.addressed_target(block)?;
         let shown = match &block.kind {
             BlockKind::Module(module) => module.value.to_string(),
             BlockKind::Graph { reference, .. } => reference.value.to_string(),
@@ -1013,20 +987,14 @@ impl<'w> Draft<'w> {
     }
 
     /// Returns what a block instantiates, and records that the present command reads
-    /// it; `None` when it is unknown or hidden.
-    fn visible_target(&self, block: &Block) -> Option<Target<'_>> {
+    /// it; `None` when it is unknown.
+    fn addressed_target(&self, block: &Block) -> Option<Target<'_>> {
         let target = self.target(block)?;
-        let file: &str = match &target {
-            Target::Module(module) => &module.location.path,
-            Target::Own(path, _) => path,
-            Target::Library(path, _) => path,
-        };
-        if self.is_hidden(file) {
-            return None;
-        }
-        // Of a module, only an update of the catalog changes the names.
-        if !matches!(target, Target::Module(_)) {
-            self.address(file);
+        match &target {
+            // Only an update of the catalog changes the names of a module.
+            Target::Module(_) => {}
+            Target::Own(path, _) => self.address(path),
+            Target::Library(path, _) => self.address(path),
         }
         Some(target)
     }
@@ -1196,7 +1164,7 @@ mod tests {
         for (policy, expected) in [
             (Policy::Unrestricted, None),
             (
-                Policy::of_client(content, Access::Edit, &storage).expect("node has no path"),
+                Policy::of_client(Some(content), Access::Edit, &storage),
                 Some("[access error]: Cannot change ai node of bench.nfproj"),
             ),
         ] {

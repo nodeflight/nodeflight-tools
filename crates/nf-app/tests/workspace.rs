@@ -345,7 +345,7 @@ fn links_give_no_access() {
     let project = Project::new("links-dangling");
     symlink("nowhere", project.path("deep")).expect("link is new");
     let mut w = project.open_for_ai("ai default=edit");
-    let error = "[access error]: Cannot apply command, hidden file involved";
+    let error = "[access error]: Cannot change deep/er/new.nfgraph, path unresolved";
     assert_eq!(apply(&mut w, Origin::Ai, SUBSYSTEM), Err(error.to_owned()));
 
     let error = "[edit error]: Cannot resolve deep/er/new.nfgraph";
@@ -378,6 +378,32 @@ fn links_give_no_access() {
         apply(&mut project.open(), Origin::User, edit),
         Err(error.to_owned())
     );
+}
+
+/// The file of a level is a link to nothing by now, so the level can cover any file. The
+/// step of the client, its save and a new edit are refused, and it still reads.
+#[test]
+fn a_level_that_cannot_be_resolved_allows_no_change() {
+    let project = Project::new("links-level-gone");
+    let mut w = project.open_for_ai("ai default=edit { level \"a.nfvars\" read; }");
+    let edit = r#"{"op": "set_graph_doc", "in": "outer.nfgraph", "doc": "New"}"#;
+    apply(&mut w, Origin::Ai, edit).expect("level is edit");
+    let before = project.read("outer.nfgraph");
+    fs::remove_file(project.path("a.nfvars")).expect("file exists");
+    symlink("nowhere", project.path("a.nfvars")).expect("link is new");
+    let unknown = "[access error]: Cannot change project, levels unknown";
+    let undone = w.undo(Origin::Ai).map(drop);
+    let saved = w.save(Origin::Ai).map(drop);
+    for result in [undone, saved] {
+        assert_eq!(result.map_err(|e| e.to_string()), Err(unknown.to_owned()));
+    }
+    let other = edit.replace("New", "Newer");
+    assert_eq!(apply(&mut w, Origin::Ai, &other), Err(unknown.to_owned()));
+    assert_eq!(project.read("outer.nfgraph"), before);
+    let view = w.view(Origin::Ai).expect("access is on");
+    assert!(view.read("outer.nfgraph").is_ok());
+    assert!(view.files().iter().all(|file| file.access == Access::Read));
+    w.undo(Origin::User).expect("user may undo");
 }
 
 /// The library is the one of the last load, until a reload.

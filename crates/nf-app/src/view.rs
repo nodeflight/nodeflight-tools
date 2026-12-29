@@ -14,70 +14,37 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Project as the user or an AI client may see it.
-//!
-//! What an AI client gets does not depend on the content of a hidden file, as
-//! long as the project loads. A diagnostic whose presence or text could depend
-//! on one is left out, not only a diagnostic in a hidden file: the text can
-//! quote names, types and quantities of the graphs that a file refers to.
-
-use std::collections::BTreeSet;
+//! Project as the user or an AI client reads it.
 
 use nf_core::Shown;
 use nf_core::compile::Compiled;
 use nf_core::diagnostic::Diagnostic;
-use nf_core::format::FileKind;
-use nf_core::model::{Access, BlockKind, LoadedProject, ProjectPath, SourceFile, check};
+use nf_core::model::Access;
 
 use crate::error::{ACCESS, CONFLICT, Error};
 use crate::policy::{Origin, Policy};
 use crate::revision::{Revision, Revisions};
-use crate::snapshot;
 use crate::storage::Storage;
 use crate::workspace::{State, Step, Workspace};
 
-/// Project as an [`Origin`] may see it.
+/// Project as an [`Origin`] with access reads it.
 pub struct View<'w, S> {
     pub(crate) workspace: &'w Workspace<S>,
     pub(crate) policy: Policy,
 }
 
-/// File of a [`View`].
+/// Input file of a [`View`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VisibleFile {
+pub struct InputFile {
     pub path: String,
     /// What the viewer may do with the file: `read` or `edit`. A library or a
     /// catalog file does not change through a project, whatever its level.
     pub access: Access,
 }
 
-/// Diagnostics of a [`View`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Findings {
-    pub diagnostics: Vec<Diagnostic>,
-    /// Whether the project has hidden files, so that diagnostics can be
-    /// missing.
-    pub has_hidden_files: bool,
-}
-
-/// Codes of the diagnostics of a graph file that depend on nothing but the
-/// graph, what it refers to, and the project file.
-const LOCAL_CODES: [&str; 6] = [
-    "reference error",
-    "argument error",
-    "type error",
-    "range error",
-    "graph error",
-    "module warning",
-];
-
 impl<'w, S: Storage> View<'w, S> {
     pub(crate) fn new(workspace: &'w Workspace<S>, policy: Policy) -> Self {
         Self { workspace, policy }
-    }
-
-    pub(crate) fn is_hidden(&self, path: &str) -> bool {
-        self.policy.is_hidden(path, &self.workspace.storage)
     }
 
     /// Returns the inputs of the project with their present content.
@@ -98,24 +65,23 @@ impl<'w, S: Storage> View<'w, S> {
         }
     }
 
-    /// Returns the input files of the project that are not hidden, sorted. A
-    /// project that does not load has its own files only.
-    pub fn files(&self) -> Vec<VisibleFile> {
-        let files = self.inputs().into_iter().map(|(path, _)| VisibleFile {
+    /// Returns the input files of the project, sorted. A project that does not load has
+    /// its own files only.
+    pub fn files(&self) -> Vec<InputFile> {
+        let files = self.inputs().into_iter().map(|(path, _)| InputFile {
             path: path.to_owned(),
             access: self.policy.access(path, &self.workspace.storage),
         });
-        let mut files: Vec<_> = files.filter(|file| file.access != Access::Off).collect();
+        let mut files: Vec<_> = files.collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         files
     }
 
-    /// Returns the present content of an input file. A hidden file is as
-    /// unknown as one that does not exist.
+    /// Returns the present content of an input file. Any other file is unknown, also
+    /// one that exists.
     pub fn read(&self, path: &str) -> Result<&'w [u8], Error> {
         let mut inputs = self.inputs().into_iter();
-        let input = inputs.find(|(input, _)| *input == path);
-        match input.filter(|_| !self.is_hidden(path)) {
+        match inputs.find(|(input, _)| *input == path) {
             Some((_, bytes)) => Ok(bytes),
             None => Err(Error::new(ACCESS, format!("Unknown file {}", Shown(path)))),
         }
@@ -141,122 +107,28 @@ impl<'w, S: Storage> View<'w, S> {
     /// Returns the steps that can be undone, the last one first; for an AI
     /// client those of AI clients.
     pub fn undo_steps(&self) -> impl Iterator<Item = &'w Step> {
-        self.visible(self.workspace.undo_steps())
+        self.own_steps(self.workspace.undo_steps())
     }
 
     /// Returns the steps that can be redone, the next one first; for an AI
     /// client those of AI clients.
     pub fn redo_steps(&self) -> impl Iterator<Item = &'w Step> {
-        self.visible(self.workspace.redo_steps())
+        self.own_steps(self.workspace.redo_steps())
     }
 
-    fn visible(&self, steps: impl Iterator<Item = &'w Step>) -> impl Iterator<Item = &'w Step> {
+    fn own_steps(&self, steps: impl Iterator<Item = &'w Step>) -> impl Iterator<Item = &'w Step> {
         let is_restricted = !matches!(self.policy, Policy::Unrestricted);
         steps.filter(move |step| !is_restricted || step.origin() == Origin::Ai)
     }
 
-    /// Returns the diagnostics that disclose nothing about hidden files.
-    pub fn diagnostics(&self) -> Findings {
-        let diagnostics = self.workspace.diagnostics();
-        let has_hidden_files = self.has_hidden_files();
-        if !has_hidden_files {
-            return Findings {
-                diagnostics,
-                has_hidden_files,
-            };
-        }
-        let visible = diagnostics.into_iter().filter(|found| {
-            !self.is_hidden(&found.path) && (self.is_own(found) || self.is_local(found))
-        });
-        Findings {
-            diagnostics: visible.collect(),
-            has_hidden_files,
-        }
-    }
-
-    pub(crate) fn has_hidden_files(&self) -> bool {
-        match &self.workspace.state {
-            // A finding about symbols can depend on a file that is no input.
-            State::Loaded(project) => project.files().any(|file| self.is_hidden(&file.name)),
-            // The inputs are not all known.
-            State::Invalid(_) => self.policy.may_hide(),
-        }
-    }
-
-    /// Returns whether the check of the file by itself has the diagnostic.
-    fn is_own(&self, found: &Diagnostic) -> bool {
-        let Some(FileKind::Kdl(format)) = FileKind::of_path(&found.path) else {
-            return false;
-        };
-        let mut inputs = self.inputs().into_iter();
-        let input = inputs.find(|(path, _)| *path == found.path);
-        input.is_some_and(|(path, bytes)| {
-            let file = SourceFile {
-                name: path.to_owned(),
-                bytes: bytes.to_vec(),
-            };
-            check(&file, format).contains(found)
-        })
-    }
-
-    /// Returns whether a diagnostic depends on visible files only.
-    fn is_local(&self, found: &Diagnostic) -> bool {
-        let State::Loaded(project) = &self.workspace.state else {
-            return false;
-        };
-        LOCAL_CODES.contains(&found.code) && self.is_visible_below(project, &found.path)
-    }
-
-    /// Returns whether a graph is visible with everything that its resolution
-    /// reads: the graphs that it instantiates at any depth, the project file,
-    /// the libraries, the hardware and the catalog. Values of params are no
-    /// part of it.
-    pub(crate) fn is_visible_below(&self, project: &LoadedProject, graph: &str) -> bool {
-        let Some(files) = referenced(project, graph) else {
-            return false;
-        };
-        let hardware = project.hardware().map(|file| file.path());
-        let libraries = project.libraries().iter().map(|l| l.file().path());
-        let catalog = &project.project().content().catalog.path.value;
-        let catalog = project
-            .inputs()
-            .map(|file| file.name.as_str())
-            .filter(|path| ProjectPath::new(path).is_some_and(|path| path.is_within(catalog)));
-        let files = files
-            .into_iter()
-            .chain(hardware)
-            .chain(libraries)
-            .chain(catalog);
-        let mut files = files.chain([project.project().path()]);
-        !files.any(|path| self.is_hidden(path))
+    /// Returns the diagnostics of the compiler, sorted.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.workspace.diagnostics()
     }
 
     /// Compiles the present texts, or returns the diagnostics of a project with
-    /// errors. The output has the content of every file, so there is none
-    /// while the project has hidden ones.
-    pub fn compile(&self) -> Result<Result<Compiled, Vec<Diagnostic>>, Error> {
-        if self.has_hidden_files() {
-            let headline = "Cannot compile project, hidden file involved";
-            return Err(Error::new(ACCESS, headline.to_owned()));
-        }
-        Ok(self.workspace.compile())
+    /// errors.
+    pub fn compile(&self) -> Result<Compiled, Vec<Diagnostic>> {
+        self.workspace.compile()
     }
-}
-
-/// Returns the paths of a graph file and of the graphs that it instantiates,
-/// at any depth; `None` for a path that is no graph.
-fn referenced<'p>(project: &'p LoadedProject, path: &str) -> Option<BTreeSet<&'p str>> {
-    let mut open = vec![snapshot::find(project, path)?];
-    let mut found = BTreeSet::new();
-    while let Some((file, graph)) = open.pop() {
-        if !found.insert(file.path) {
-            continue;
-        }
-        for block in &graph.blocks {
-            if let BlockKind::Graph { reference, .. } = &block.kind {
-                open.extend(snapshot::target(project, file.owner, &reference.value));
-            }
-        }
-    }
-    Some(found)
 }

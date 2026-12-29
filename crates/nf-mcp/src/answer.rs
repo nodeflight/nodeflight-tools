@@ -139,7 +139,6 @@ struct Report {
     /// Number of diagnostics that are left out.
     #[serde(skip_serializing_if = "is_zero")]
     omitted: usize,
-    complete: bool,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -159,7 +158,6 @@ impl From<Diagnostics> for Report {
         Self {
             diagnostic,
             omitted,
-            complete: found.complete,
         }
     }
 }
@@ -254,8 +252,8 @@ pub(crate) struct BuildAnswer {
 }
 
 impl BuildAnswer {
-    pub(crate) fn new<S: Storage>(view: &View<'_, S>) -> Result<Self, Failure> {
-        let output = view.compile()?.ok().map(|compiled| {
+    pub(crate) fn new<S: Storage>(view: &View<'_, S>) -> Self {
+        let output = view.compile().ok().map(|compiled| {
             let files = compiled.files.into_iter().map(|file| OutputFile {
                 size: file.bytes.len(),
                 sha256: Digest::of(&file.bytes).to_string(),
@@ -263,10 +261,10 @@ impl BuildAnswer {
             });
             files.collect()
         });
-        Ok(Self {
+        Self {
             output,
             report: view.query().diagnostics().into(),
-        })
+        }
     }
 }
 

@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! What the blocks of a graph instantiate, for a loaded project and for the files that a
-//! viewer may read.
+//! What the blocks of a graph instantiate, for a loaded project and for the files of
+//! one that does not load.
 
 use std::collections::BTreeMap;
 

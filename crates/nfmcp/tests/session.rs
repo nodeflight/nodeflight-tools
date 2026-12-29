@@ -139,7 +139,7 @@ fn a_client_edits_the_project() {
         assert_eq!(listed["sha256"], Digest::of(&file.bytes).to_string());
     }
     let place = client.call("read_file", &json!({"path": GRAPH, "line": 2, "count": 1}));
-    let place = place.expect("file is visible");
+    let place = place.expect("file is readable");
     assert_eq!(place[1], "nodeflight-graph version=1\n");
     let place: Value = serde_json::from_str(&place[0]).expect("block is JSON");
     assert_eq!(place["revision"], first["revision"][GRAPH]);
@@ -198,7 +198,6 @@ fn a_client_works_with_labels() {
         changes.contains(&json!("layout label sine_gen: added gen.out")),
         "{preview}"
     );
-    assert_eq!(preview["complete"], true);
     assert_eq!(project.tree(), before);
     let first = client.apply(&batch, &revision).expect("files may change");
     assert_eq!(netlist(&project), direct);
@@ -308,8 +307,6 @@ fn an_edit_beyond_the_access_changes_nothing() {
         json!([{"op": "set_graph_doc", "in": "lib/nf-wave/lowpass1.nfgraph", "doc": "x"}]);
     let rename = json!([{"op": "rename_block", "in": GRAPH, "name": "lp", "to": "low"}]);
     let outside = |path: &str| json!([{"op": "create_subsystem", "in": GRAPH, "blocks": ["lp"], "name": "part", "graph": "part", "path": path}]);
-    let off = "[access error]: Cannot access project, access off";
-    let unknown = "[access error]: Cannot access project, access unknown";
     for (index, (access, ai, batch, expected)) in [
         (
             "read",
@@ -354,9 +351,13 @@ fn an_edit_beyond_the_access_changes_nothing() {
             outside("../part.nfgraph"),
             "[json error]: Invalid path ../part.nfgraph",
         ),
-        // The node lacks its level, which is an error of the file.
-        ("edit", "ai", move_lp(1), unknown),
-        ("edit", "", move_lp(1), off),
+        // Without a node, the level is `read`.
+        (
+            "edit",
+            "",
+            move_lp(1),
+            "[access error]: Cannot change system.nfgraph, level read",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -364,12 +365,7 @@ fn an_edit_beyond_the_access_changes_nothing() {
         let project = Project::new(&format!("access-{index}"), ai);
         let before = project.tree();
         let mut client = Client::new(&project, access);
-        let is_open = ![off, unknown].contains(&expected);
-        let revision = if is_open {
-            client.revisions()
-        } else {
-            json!({})
-        };
+        let revision = client.revisions();
         for tool in ["preview_commands", "apply_commands"] {
             let mut arguments = json!({"commands": batch, "revision": revision});
             if tool == "apply_commands" {
@@ -382,9 +378,6 @@ fn an_edit_beyond_the_access_changes_nothing() {
         for (tool, arguments) in readers() {
             let answer = client.call(tool, &arguments);
             match tool {
-                // The commands are not those of the project.
-                "get_command_schema" => assert!(answer.is_ok()),
-                _ if !is_open => assert_eq!(answer, Err(expected.to_owned()), "{tool}"),
                 "preview_commands" => assert_eq!(
                     answer,
                     Err("[edit error]: Missing command in batch".to_owned())
@@ -395,7 +388,7 @@ fn an_edit_beyond_the_access_changes_nothing() {
         let step = json!({"step": "000000000000"});
         let error = client.call("undo", &step).expect_err("there is no step");
         let missing = "[history error]: Unknown step 000000000000 to undo";
-        assert_eq!(error, if is_open { missing } else { expected });
+        assert_eq!(error, missing);
     }
 }
 
@@ -415,15 +408,15 @@ fn a_change_of_the_ai_node_applies_to_the_next_call() {
     assert!(error.starts_with(read), "{error}");
     let error = client.call("undo", &json!({"step": step["step"]}));
     assert!(error.is_err());
-    // A step does not name a file that is hidden by now.
-    let hidden = format!("ai default=read {{ level \"{GRAPH}\" off; }}");
-    project.edit(NAME, "ai default=read", &hidden);
+    // Without the node, the client still reads, its step included.
+    project.edit(NAME, "ai default=read", "");
     let steps = client.ask("get_steps", &json!({}));
     assert_eq!(steps["undo"][0]["step"], step["step"]);
-    assert_eq!(steps["undo"][0]["changed"], json!([]));
-    project.edit(NAME, &hidden, "");
-    let off = Err("[access error]: Cannot access project, access off".to_owned());
-    assert_eq!(client.call("get_graph", &json!({})), off);
+    assert_eq!(steps["undo"][0]["changed"], json!([GRAPH]));
+    client.ask("get_graph", &json!({}));
+    let revision = client.revisions();
+    let error = client.apply(&move_lp(2), &revision);
+    assert_eq!(error, Err(read.to_owned()));
 }
 
 #[test]
@@ -638,34 +631,47 @@ fn a_project_file_that_is_gone_can_come_back() {
     );
 }
 
+/// The client can tell the user what is wrong, and changes nothing meanwhile.
 #[test]
-fn an_error_in_the_project_file_is_for_the_user_only() {
+fn a_client_reads_a_project_file_with_errors() {
     let project = Project::new("broken", EDIT);
-    let text = project.read(NAME);
-    project.edit(NAME, "name bench_lib", "tuning bench_lib");
     let mut client = Client::new(&project, "edit");
-    let unknown = "[access error]: Cannot access project, access unknown";
-    for _ in 0..2 {
-        for (tool, arguments) in readers() {
-            if tool != "get_command_schema" {
-                let answer = client.call(tool, &arguments);
-                assert_eq!(answer, Err(unknown.to_owned()), "{tool}");
-            }
+    let revision = client.revisions();
+    let step = client.apply(&move_lp(1), &revision).expect("level is edit");
+    project.edit(NAME, "name bench_lib", "tuning bench_lib");
+    let before = project.tree();
+    let found = client.ask("get_diagnostics", &json!({"severity": "error"}));
+    let errors = found["diagnostic"].as_array().expect("answer has a list");
+    let is_named = |error: &Value| error["headline"] == "Unknown node tuning";
+    assert!(errors.iter().any(is_named), "{found}");
+    let text = client.call("read_file", &json!({"path": NAME}));
+    assert_eq!(text.expect("file is readable")[1], project.read(NAME));
+    // The other inputs are those that the file names, and it cannot be parsed.
+    let graph = client.call("read_file", &json!({"path": GRAPH}));
+    assert_eq!(graph, Err(format!("[access error]: Unknown file {GRAPH}")));
+    let build = client.ask("check_build", &json!({}));
+    assert_eq!(build["diagnostic"], found["diagnostic"]);
+    for (tool, arguments) in readers() {
+        if !["preview_commands", "read_file"].contains(&tool)
+            && let Err(error) = client.call(tool, &arguments)
+        {
+            assert!(!error.starts_with("[access error]"), "{tool}: {error}");
         }
     }
-    fs::write(project.path(NAME), &text).expect("file is writable");
-    client.ask("get_project", &json!({}));
-    project.edit(NAME, "name bench_lib", "tuning bench_lib");
-    let answer = client.call("get_project", &json!({}));
-    assert_eq!(answer, Err(unknown.to_owned()));
-
-    let (code, stderr) = client.close();
-    assert_eq!(code, Some(0));
-    // Once at the start and once for the second change, not for each call.
-    let count = |part: &str| stderr.lines().filter(|line| line.contains(part)).count();
-    assert_eq!(count(unknown), 2, "{stderr}");
-    assert_eq!(count("bench-lib.nfproj:"), count("error: ["), "{stderr}");
-    assert!(count("tuning") >= 2, "{stderr}");
+    let unknown = "[access error]: Cannot change project, levels unknown";
+    let edit = json!({"commands": move_lp(2), "revision": {}});
+    let preview = client.call("preview_commands", &edit);
+    assert_eq!(preview, Err(unknown.to_owned()));
+    assert_eq!(
+        client.apply(&move_lp(2), &json!({})),
+        Err(unknown.to_owned())
+    );
+    for tool in ["undo", "redo"] {
+        let answer = client.call(tool, &json!({"step": step["step"]}));
+        assert_eq!(answer, Err(unknown.to_owned()), "{tool}");
+    }
+    assert_eq!(project.tree(), before);
+    assert_eq!(client.close(), (Some(0), String::new()));
 }
 
 #[test]

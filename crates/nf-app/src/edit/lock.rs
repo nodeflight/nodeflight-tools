@@ -113,8 +113,8 @@ pub(crate) fn lock(
     };
 
     let ai = file.content().ai.as_ref();
-    // A lock keeps AI clients from a change. Without the node they have no access, and
-    // whether they get it is up to the user.
+    // A lock keeps AI clients from a change. Without the node they change no file, and
+    // whether they get a level is up to the user.
     if ai.is_none() && !added.is_empty() {
         return Err(error(format!("Missing ai node in {}", file.path())));
     }

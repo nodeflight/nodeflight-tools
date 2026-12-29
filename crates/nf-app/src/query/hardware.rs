@@ -51,7 +51,7 @@ pub struct Peripherals {
     /// replaces; `None` when the catalog is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<Vec<Tag>>,
-    /// `None` when it can depend on a hidden file.
+    /// `None` for a project that does not load.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computed: Option<TakenResources>,
     /// Revision of the hardware file.

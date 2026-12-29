@@ -125,7 +125,7 @@
 //! workspace checks the level of every file at the place where its text
 //! changes, so the rule covers files that a command does not name. The levels
 //! are those of the project before the batch. The `ai` node does not change in
-//! an AI batch. [`Workspace::view`] gives the reads.
+//! an AI batch. [`Workspace::view`] gives the reads, which cover the whole project.
 //!
 //! [`Workspace::lock`] writes the digests of accepted contents. It is no
 //! [`Command`](command::Command) and takes no [`Origin`], since only the user accepts.
@@ -189,5 +189,5 @@ pub use variables::{
     GivenValue, ParamPlace, SortDirection, StrayReason, StrayValue, TunableParam, Variable,
     VariableColumn, VariableFilter, VariableOrder, VariableTable,
 };
-pub use view::{Findings, View, VisibleFile};
+pub use view::{InputFile, View};
 pub use workspace::{Applied, Step, Workspace};

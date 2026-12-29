@@ -20,14 +20,9 @@
 //! node of a file has the fields of the command that adds it, so that an
 //! answer can go into a command.
 //!
-//! An answer for an AI client is made in two ways, neither of which discloses
-//! hidden files:
-//!
-//! - What files store is read again through a filter that knows no hidden
-//!   file. A hidden file and one that does not exist therefore give the same
-//!   answer.
-//! - What the compiler computes is given only when every file that it depends
-//!   on is visible.
+//! What files store is read file by file, so that a project that does not load has
+//! answers as well. What the compiler computes is given for a loaded project. An AI
+//! client gets the answers of the user, apart from what it can do with each file.
 //!
 //! ```
 //! use nf_app::{Error, Origin, Storage, Workspace};
@@ -63,7 +58,7 @@ pub struct Query<'v, 'w, S> {
 }
 
 impl<'w, S: Storage> View<'w, S> {
-    /// Reads what the viewer may know of the project.
+    /// Reads the files for the answers.
     pub fn query(&self) -> Query<'_, 'w, S> {
         Query {
             view: self,
@@ -76,8 +71,6 @@ impl<'w, S: Storage> View<'w, S> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Diagnostics {
     pub diagnostic: Vec<Finding>,
-    /// Whether these are all. A project with hidden files can have more.
-    pub complete: bool,
 }
 
 /// Diagnostic with the fields of `nfutil check --format json`.
@@ -118,7 +111,7 @@ pub struct StepAnswer {
     #[serde(rename = "step")]
     pub id: StepId,
     pub label: String,
-    /// Files that the step changes and that the viewer may read at present.
+    /// Files that the step changes.
     pub changed: Vec<String>,
 }
 
@@ -126,7 +119,7 @@ impl<S: Storage> Query<'_, '_, S> {
     /// Returns the steps that can be undone and redone.
     pub fn steps(&self) -> Steps {
         let answer = |step: &Step| {
-            let files = step.files().filter(|path| !self.view.is_hidden(path));
+            let files = step.files();
             StepAnswer {
                 id: step.id(),
                 label: step.label().to_owned(),
@@ -141,17 +134,14 @@ impl<S: Storage> Query<'_, '_, S> {
 
     /// Returns the diagnostics of the compiler.
     pub fn diagnostics(&self) -> Diagnostics {
-        let findings = self.view.diagnostics();
-        let diagnostics = findings.diagnostics.into_iter();
+        let diagnostics = self.view.diagnostics().into_iter();
         Diagnostics {
             diagnostic: diagnostics.map(Finding::from).collect(),
-            complete: !findings.has_hidden_files,
         }
     }
 }
 
-/// Builds the error for a name that the viewer's part of the project does not
-/// have.
+/// Builds the error for a name that the project does not have.
 fn unknown(kind: &str, name: &str) -> Error {
     Error::new(QUERY, format!("Unknown {kind} {}", Shown(name)))
 }

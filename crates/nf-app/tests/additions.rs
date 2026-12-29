@@ -396,12 +396,7 @@ fn an_ai_client_is_refused_as_well() {
         apply(&mut w, Origin::Ai, &batch).expect_err("adds a block"),
         "[confirmation error]: Unconfirmed arming_always in block a of top.nfgraph, confirm in editor"
     );
-    // The graph is known to the client, and what it instantiates is not.
-    let ai = "ai default=edit { level \"part.nfgraph\" off; }";
-    let mut w = open_for_ai(&files, flat::NAME, ai);
     let batch = add_graph("i", "outer");
-    assert_eq!(
-        apply(&mut w, Origin::Ai, &batch).expect_err("adds a block"),
-        "[access error]: Cannot apply command, hidden file involved"
-    );
+    let error = apply(&mut w, Origin::Ai, &batch).expect_err("adds a block");
+    assert!(error.starts_with("[confirmation error]: "), "{error}");
 }

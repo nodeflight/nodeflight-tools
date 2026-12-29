@@ -892,8 +892,8 @@ fn the_order_of_stages_counts() {
         lines("stage s", "stage t"),
         ["stage s: removed", "stage t: added"]
     );
-    // A project without the node gives AI clients the level off.
-    let ai = project("name a; catalog c; top t; output dir=\"/ext\"; ai default=off");
+    // A project without the node gives every file the level read.
+    let ai = project("name a; catalog c; top t; output dir=\"/ext\"; ai default=read");
     assert!(diff::project(Some(&file("")), Some(&ai)).is_empty());
 }
 

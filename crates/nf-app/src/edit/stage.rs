@@ -35,7 +35,6 @@ use super::source::Kind;
 use super::{Draft, Outcome, tree};
 use crate::command::BlocksOfStage;
 use crate::error::Refusal;
-use crate::policy::hidden;
 
 /// Returns the name of a `stage` node.
 fn name_of(stage: &Node) -> String {
@@ -229,8 +228,6 @@ impl Draft<'_> {
                 }
             }
             Some(BlocksOfStage::Delete(named)) => {
-                // Also an empty list tells which names have a block.
-                self.expect_visible_top()?;
                 self.address(&self.project().top.value);
                 self.check_blocks(named, "delete")?;
                 let graph = self.graph(&self.project().top.value)?;
@@ -319,10 +316,6 @@ impl Draft<'_> {
     /// Returns the `stage` nodes in the order of loading, at least one: without
     /// one in the file, a node for the stage with the name of the project.
     fn stages(&self) -> Outcome<Vec<Node>> {
-        // The names of the stages are content of the project file.
-        if self.is_hidden(&self.project) {
-            return Err(hidden().into());
-        }
         self.address(&self.project);
         let source = self.sources.get(&self.project);
         let nodes = source.into_iter().flat_map(|s| s.document.nodes());
@@ -381,7 +374,6 @@ impl Draft<'_> {
             return Ok(());
         }
         let top = &self.project().top.value;
-        self.expect_visible_top()?;
         self.address(top);
         let graph = self.graph(top)?;
         let mut seen = BTreeSet::new();
@@ -396,8 +388,6 @@ impl Draft<'_> {
 
     /// Returns the blocks of the first stage: those that no other one names.
     fn blocks_of_first(&self) -> Outcome<Vec<Name>> {
-        // The names would go into the project file, which the client can read.
-        self.expect_visible_top()?;
         let project = self.project();
         let blocks = self.graph(&project.top.value)?.blocks.iter();
         let names = blocks.map(|block| &block.name.value);
@@ -409,13 +399,5 @@ impl Draft<'_> {
             stage.is_none() || stage == first
         });
         Ok(names.cloned().collect())
-    }
-
-    /// Refuses a command that depends on the blocks of a hidden top graph.
-    fn expect_visible_top(&self) -> Outcome {
-        if self.is_hidden(&self.project().top.value) {
-            return Err(hidden().into());
-        }
-        Ok(())
     }
 }

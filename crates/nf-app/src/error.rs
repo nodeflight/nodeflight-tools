@@ -53,8 +53,7 @@ impl Error {
         self.code
     }
 
-    /// Returns whether a query names something that the viewer's part of the
-    /// project does not have.
+    /// Returns whether a query names something that the project does not have.
     pub fn is_unknown_name(&self) -> bool {
         self.code == QUERY
     }

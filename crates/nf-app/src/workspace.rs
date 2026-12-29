@@ -26,13 +26,13 @@ use nf_core::diagnostic::{Diagnostic, Severity};
 use nf_core::model::{Access, LoadedProject, Name, Project, ProjectPath, SourceFile};
 use nf_core::netlist::{Files, ReadError};
 
-use crate::additions::{Addition, Additions, Confirmation, additions};
+use crate::additions::{Additions, Confirmation, additions};
 use crate::change::{Change, Direction};
 use crate::command::Command;
 use crate::edit::{self, LockError, Locked, Relock, own_files};
-use crate::error::{BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
+use crate::error::{ACCESS, BatchError, CONFLICT, Error, HISTORY, IO, PROJECT, RECOVERY, SAVE};
 use crate::external::{Content, Dependency, Reads, Recorder, StorageChanges, known_names};
-use crate::policy::{Origin, Policy, hidden, no_access, unknown_access};
+use crate::policy::{Origin, Policy};
 use crate::problem::{Problem, Unplaced};
 use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revision, Revisions, StepId};
@@ -289,7 +289,8 @@ impl<S: Storage> Workspace<S> {
     }
 
     /// Sets the access that the user settings grant to AI clients at most, `None`
-    /// for no consent. The levels of the `ai` node apply within it.
+    /// for no consent. With it, they read the whole project. They change a file when
+    /// its level in the `ai` node allows that as well.
     pub fn set_ai_consent(&mut self, consent: Option<Access>) {
         self.consent = consent;
     }
@@ -504,9 +505,10 @@ impl<S: Storage> Workspace<S> {
     ) -> Result<Applied, BatchError> {
         let origin = author.origin();
         let policy = self.policy(origin)?;
+        policy.check_known()?;
         let project = match &self.state {
             State::Loaded(project) => project,
-            State::Invalid(errors) => return Err(invalid_project(errors, &policy).into()),
+            State::Invalid(errors) => return Err(invalid_project(errors).into()),
         };
         self.view(origin)?.check_revisions(basis.revisions())?;
         let present = Overlay::new(&self.storage, &self.files, Some(project));
@@ -516,13 +518,7 @@ impl<S: Storage> Workspace<S> {
         if let Some(additions) = additions(&old, &new, commands)
             && !author.has_confirmed(&additions)
         {
-            let view = self.view(origin)?;
-            let is_visible = |found: &Addition| view.is_visible_below(&after, &found.graph);
-            return Err(if additions.iter().all(is_visible) {
-                BatchError::Unconfirmed(additions)
-            } else {
-                hidden().into()
-            });
+            return Err(BatchError::Unconfirmed(additions));
         }
         let reads = present.into_reads();
         let texts = result
@@ -554,9 +550,7 @@ impl<S: Storage> Workspace<S> {
     ) -> Result<Vec<Locked>, LockError> {
         let project = match &self.state {
             State::Loaded(project) => project,
-            State::Invalid(errors) => {
-                return Err(invalid_project(errors, &Policy::Unrestricted).into());
-            }
+            State::Invalid(errors) => return Err(invalid_project(errors).into()),
         };
         let result = edit::lock(project, present, added)?;
         let texts = BTreeMap::from([(result.project, Some(result.text))]);
@@ -612,6 +606,7 @@ impl<S: Storage> Workspace<S> {
     /// the files before it are written.
     pub fn save(&mut self, origin: Origin) -> Result<Vec<ProjectPath>, Error> {
         let policy = self.policy(origin)?;
+        policy.check_known()?;
         let mut paths: Vec<ProjectPath> = self.unsaved().cloned().collect();
         for path in &paths {
             policy.check_edit(path, &self.storage)?;
@@ -790,16 +785,15 @@ impl<S: Storage> Workspace<S> {
         if origin == Origin::User {
             return Ok(Policy::Unrestricted);
         }
-        let consent = self.consent.ok_or_else(no_access)?;
-        match &self.state {
-            State::Loaded(project) => {
-                Policy::of_client(project.project().content(), consent, &self.storage)
-            }
-            State::Invalid(_) => {
-                let project = self.parsed_project().ok_or_else(unknown_access)?;
-                Policy::of_client(&project, consent, &self.storage)
-            }
-        }
+        let Some(consent) = self.consent else {
+            let headline = "Cannot access project, access off";
+            return Err(Error::new(ACCESS, headline.to_owned()));
+        };
+        let client = |project| Policy::of_client(project, consent, &self.storage);
+        Ok(match &self.state {
+            State::Loaded(project) => client(Some(project.project().content())),
+            State::Invalid(_) => client(self.parsed_project().as_ref()),
+        })
     }
 
     fn project_file(&self) -> SourceFile {
@@ -898,10 +892,8 @@ impl<S: Storage> Workspace<S> {
 
     fn push(&mut self, label: &str, origin: Origin, cause: Cause, change: Change) {
         self.redo.clear();
-        // The step before it tells two equal changes apart. A step of another
-        // origin can have the content of a hidden file, which an identifier
-        // does not depend on.
-        let before = self.undo.iter().rfind(|step| step.origin == origin);
+        // The step before it tells two equal changes apart.
+        let before = self.undo.last();
         let before = before.map(|step| step.id.to_string());
         let before = before.unwrap_or_default();
         let mut identity = format!("{before} {label}\0").into_bytes();
@@ -925,14 +917,15 @@ impl<S: Storage> Workspace<S> {
         id: Option<StepId>,
     ) -> Result<Applied, Error> {
         let policy = self.policy(origin)?;
+        policy.check_known()?;
         let (steps, word) = match direction {
             Direction::Backward => (&self.undo, "undo"),
             Direction::Forward => (&self.redo, "redo"),
         };
         let error = |headline| Err(Error::new(HISTORY, headline));
         if let Some(id) = id {
-            let is_visible = |step: &Step| origin == Origin::User || step.origin == origin;
-            let place = steps.iter().rposition(|s| s.id == id && is_visible(s));
+            let is_known = |step: &Step| origin == Origin::User || step.origin == origin;
+            let place = steps.iter().rposition(|s| s.id == id && is_known(s));
             match place {
                 None => return error(format!("Unknown step {id} to {word}")),
                 Some(place) if place + 1 != steps.len() => {
@@ -972,15 +965,15 @@ fn changed_again() -> Error {
 }
 
 /// Builds the error of an edit of a project that does not load.
-fn invalid_project(errors: &[Diagnostic], policy: &Policy) -> Error {
+fn invalid_project(errors: &[Diagnostic]) -> Error {
     let mut errors = errors.iter();
     let error = errors.find(|error| error.severity == Severity::Error);
     match error {
-        Some(error) if !policy.may_hide() => {
+        Some(error) => {
             let Diagnostic { path, headline, .. } = error;
             let headline = format!("Cannot edit project with errors, {headline} in {path}");
             Error::new(PROJECT, headline)
         }
-        _ => Error::new(PROJECT, "Cannot edit project with errors".to_owned()),
+        None => Error::new(PROJECT, "Cannot edit project with errors".to_owned()),
     }
 }

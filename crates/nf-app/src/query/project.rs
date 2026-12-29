@@ -31,7 +31,7 @@ use crate::storage::Storage;
 /// Project file with the access to its files.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Project {
-    /// `None` when the project file is hidden or has errors.
+    /// `None` when the project file has errors.
     #[serde(flatten)]
     pub declaration: Option<Declaration>,
     /// What commands can do with each file, `read` or `edit`, without the files
@@ -71,7 +71,7 @@ pub struct Declaration {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub graph: Vec<GraphEntry>,
     pub output: Output,
-    /// `None` without an `ai` node, which gives AI clients no access.
+    /// `None` without an `ai` node, which gives every file the level `read`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai: Option<Ai>,
 }
@@ -86,9 +86,9 @@ pub struct Ai {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lock: Vec<LockEntry>,
     /// What commands of an AI client can do with each file, by the levels, the locks and
-    /// the owner of the file. `None` when a path of the node cannot be resolved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub file: Option<BTreeMap<String, AiAccess>>,
+    /// the owner of the file. `read` for every file when a path of the node cannot be
+    /// resolved.
+    pub file: BTreeMap<String, Access>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -107,15 +107,6 @@ pub struct LockEntry {
     pub path: ProjectPath,
     #[serde(serialize_with = "shown")]
     pub sha256: Digest,
-}
-
-/// What commands of an AI client can do with a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AiAccess {
-    Off,
-    #[serde(untagged)]
-    On(Access),
 }
 
 /// Writes a level as the word of the file.
@@ -217,7 +208,7 @@ impl<S: Storage> Query<'_, '_, S> {
         let project = self.sources.project.as_ref();
         Project {
             declaration: project.map(|project| self.declaration(project)),
-            file: self.accesses(),
+            file: self.accesses(&self.view.policy),
             revision: self.sources.revisions([&self.view.workspace.project]),
         }
     }
@@ -291,14 +282,7 @@ impl<S: Storage> Query<'_, '_, S> {
 
     fn ai(&self, project: &model::Project, ai: &model::Ai) -> Ai {
         let storage = &self.view.workspace.storage;
-        let policy = Policy::of_client(project, model::Access::Edit, storage).ok();
-        let files = |policy: Policy| {
-            let access = |(path, is_own)| {
-                let access = self.access(&policy, path, is_own);
-                (path.to_string(), access.map_or(AiAccess::Off, AiAccess::On))
-            };
-            self.files().into_iter().map(access).collect()
-        };
+        let policy = Policy::of_client(Some(project), model::Access::Edit, storage);
         let levels = ai.levels.iter().map(|level| LevelEntry {
             path: level.path.value.clone(),
             access: level.access,
@@ -311,45 +295,31 @@ impl<S: Storage> Query<'_, '_, S> {
             default: ai.default,
             level: levels.collect(),
             lock: locks.collect(),
-            file: policy.map(files),
+            file: self.accesses(&policy),
         }
     }
 
-    /// Returns what commands can do with each file outside of the catalog.
-    fn accesses(&self) -> BTreeMap<String, Access> {
-        let files = self.files().into_iter();
-        let accesses = files.filter_map(|(path, is_own)| {
-            let access = self.access(&self.view.policy, path, is_own)?;
-            Some((path.to_string(), access))
-        });
-        accesses.collect()
-    }
-
-    /// Returns what commands can do with a file under `policy`; `None` for a hidden one.
-    fn access(&self, policy: &Policy, path: &ProjectPath, is_own: bool) -> Option<Access> {
+    /// Returns what commands can do with each file outside of the catalog under `policy`.
+    fn accesses(&self, policy: &Policy) -> BTreeMap<String, Access> {
         let storage = &self.view.workspace.storage;
-        if policy.is_hidden(path, storage) {
-            return None;
-        }
-        Some(if is_own && policy.check_edit(path, storage).is_ok() {
-            Access::Edit
-        } else {
-            Access::Read
-        })
+        let access = |(path, is_own): (&ProjectPath, bool)| {
+            let can_edit = is_own && policy.check_edit(path, storage).is_ok();
+            let access = if can_edit { Access::Edit } else { Access::Read };
+            (path.to_string(), access)
+        };
+        self.files().into_iter().map(access).collect()
     }
 
-    /// Returns the files outside of the catalog that the viewer may read, and whether
-    /// each one belongs to the project and not to a library.
+    /// Returns the files outside of the catalog, and whether each one belongs to the
+    /// project and not to a library.
     fn files(&self) -> BTreeMap<&ProjectPath, bool> {
-        let view = self.view;
         let project = self.sources.project.as_ref();
         let is_library = |path: &ProjectPath| {
             let libraries = project.into_iter().flat_map(|project| &project.libraries);
             let mut directories = libraries.map(|library| &library.path.value);
             directories.any(|directory| path.is_within(directory))
         };
-        let own = view.workspace.files.keys();
-        let own = own.filter(|path| !view.is_hidden(path));
+        let own = self.view.workspace.files.keys();
         let mut files: BTreeMap<_, _> = own.map(|path| (path, !is_library(path))).collect();
         for path in self
             .sources

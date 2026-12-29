@@ -19,13 +19,13 @@ mod support;
 
 use nf_app::{Basis, Origin, Revision, Revisions, StepId};
 use serde_json::{Value, json};
-use support::{Memory, commands, flat, levels, open, open_for_ai, projects, texts};
+use support::{Memory, commands, flat, levels, open_for_ai, projects, texts};
 
 /// Returns the revisions of every file that an AI client can read.
 fn revisions(workspace: &Memory) -> Revisions {
     let view = workspace.view(Origin::Ai).expect("access is on");
     let files = view.files().into_iter().map(|file| {
-        let revision = view.revision(&file.path).expect("file is visible");
+        let revision = view.revision(&file.path).expect("file is readable");
         (file.path, revision)
     });
     files.collect()
@@ -140,7 +140,7 @@ fn an_edit_needs_the_present_revision_of_each_file_that_it_addresses() {
             .view(Origin::Ai)
             .expect("access is on")
             .revision(path);
-        revisions.insert(path.to_owned(), present.expect("file is visible"));
+        revisions.insert(path.to_owned(), present.expect("file is readable"));
         edit(&mut workspace, &revisions, &batch).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
 }
@@ -240,19 +240,17 @@ fn the_revisions_after_an_edit_are_those_of_the_next_one() {
     assert_eq!(revisions(&workspace), old);
 }
 
+/// A revision cannot stand for a file that the project does not name.
 #[test]
-fn a_hidden_file_has_no_revision() {
-    let ai = "ai default=edit { level \"sub\" off; }";
-    let mut workspace = open_for_ai(&levels(), flat::NAME, ai);
+fn a_file_outside_of_the_project_has_no_revision() {
+    let mut files = levels();
+    files.insert("notes.txt".to_owned(), b"private".to_vec());
+    let mut workspace = open_for_ai(&files, flat::NAME, "ai default=edit");
     let step = json!([{"op": "move_block", "in": "outer", "name": "i", "at": [1, 1]}]);
-    let whole = open(&levels(), flat::NAME);
-    let right = whole
-        .view(Origin::User)
-        .expect("access is on")
-        .revision("sub/inner.nfgraph");
-    let right = right.expect("user reads all files");
+    let right = nf_core::digest::Digest::of(b"private").to_string();
+    let right = Revision::parse(&right[..12]).expect("text is a revision");
     let wrong = Revision::parse("000000000000").expect("text is a revision");
-    for path in ["sub/inner.nfgraph", "sub/none.nfgraph", "/etc/passwd"] {
+    for path in ["notes.txt", "sub/none.nfgraph", "/etc/passwd"] {
         for revision in [right, wrong] {
             let mut revisions = revisions(&workspace);
             revisions.insert(path.to_owned(), revision);
@@ -260,18 +258,6 @@ fn a_hidden_file_has_no_revision() {
             assert_refused(&mut workspace, &revisions, &step, &expected);
         }
     }
-    // The answers have none either.
-    let view = workspace.view(Origin::Ai).expect("access is on");
-    let query = view.query();
-    let graph = query.graph(Some("outer")).expect("graph is visible");
-    let paths: Vec<_> = graph.revision.keys().collect();
-    assert_eq!(paths, ["outer.nfgraph"]);
-    let params = query.params();
-    let paths: Vec<_> = params.revision.keys().collect();
-    assert_eq!(
-        paths,
-        ["a.nfvars", "b.nfvars", "outer.nfgraph", "top.nfgraph"]
-    );
 }
 
 #[test]

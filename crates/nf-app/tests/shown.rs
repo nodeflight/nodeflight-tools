@@ -114,19 +114,18 @@ fn a_graph_without_an_instance_has_its_defaults() {
     assert_eq!(found, ["k = gain = 3", "c = 5", "k = 2", "c = 5"]);
 }
 
-/// A viewer gets the drawing of the user, without what a hidden file says.
+/// The drawing of a query has the values of the one of the editor, for the user and for
+/// an AI client.
 #[test]
-fn a_hidden_variables_file_leaves_the_values_unknown() {
+fn a_query_draws_the_values() {
     let files = files();
-    let draw = |ai: &str, origin: Origin| {
-        let workspace = open_for_ai(&files, flat::NAME, ai);
+    let workspace = open_for_ai(&files, flat::NAME, "ai default=read");
+    let draw = |origin: Origin| {
         let view = workspace.view(origin).expect("access is on");
-        let query = view.query();
-        query.drawing(Some("outer")).expect("graph is known")
+        let drawing = view.query().drawing(Some("outer"));
+        drawing.expect("graph is known")
     };
-    let hidden = "ai default=edit { level \"b.nfvars\" off; }";
-    let user = draw(hidden, Origin::User);
-    let workspace = open(&files, flat::NAME);
+    let user = draw(Origin::User);
     let project = workspace.snapshot().expect("project loads");
     let diagram = project.diagram("outer.nfgraph").expect("graph exists");
     let of_snapshot = render_svg(&diagram, &Annotations::default());
@@ -135,11 +134,21 @@ fn a_hidden_variables_file_leaves_the_values_unknown() {
         lines.map(str::to_owned).collect()
     };
     assert_eq!(values(&user), values(&of_snapshot));
-    assert_eq!(draw("ai default=edit", Origin::Ai), user);
-    let ai = draw(hidden, Origin::Ai);
-    assert!(ai.contains("k = gain = unknown"), "{ai}");
-    assert!(ai.contains(">c = unknown<"), "{ai}");
-    assert!(!ai.contains("several values"), "{ai}");
+    assert_eq!(draw(Origin::Ai), user);
+}
+
+/// A variables file with an error can have any value.
+#[test]
+fn a_broken_variables_file_leaves_the_values_unknown() {
+    let mut files = files();
+    files.insert("b.nfvars".to_owned(), b"broken\n".to_vec());
+    let workspace = open(&files, flat::NAME);
+    let view = workspace.view(Origin::User).expect("access is on");
+    let drawing = view.query().drawing(Some("outer"));
+    let drawing = drawing.expect("graph is known");
+    assert!(drawing.contains("k = gain = unknown"), "{drawing}");
+    assert!(drawing.contains(">c = unknown<"), "{drawing}");
+    assert!(!drawing.contains("several values"), "{drawing}");
 }
 
 /// A variable of the module is no unit, since the wires of the block decide on it.

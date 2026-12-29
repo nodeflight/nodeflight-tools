@@ -814,6 +814,5 @@ $ diagnostics
       "code": "feedback info",
       "headline": "lp_err.neg reads lp.out of the previous run"
     }
-  ],
-  "complete": true
+  ]
 }

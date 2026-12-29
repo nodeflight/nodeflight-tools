@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Files of a project, read without the hidden ones.
+//! Files of a project, read one by one.
 
 use std::collections::BTreeMap;
 
@@ -36,10 +36,10 @@ use crate::storage::Storage;
 use crate::view::View;
 use crate::workspace::{Overlay, State};
 
-/// Content of the files that the viewer may read, each parsed by itself, so
-/// that a file with errors leaves the others as they are.
+/// Content of the files, each parsed by itself, so that a file with errors leaves
+/// the others as they are.
 pub(super) struct Sources {
-    /// `None` when the project file is hidden or has errors. The files then
+    /// `None` when the project file has errors. The files then
     /// have no roles, and graphs are found by their paths only.
     pub(super) project: Option<Project>,
     /// Graph files by path, with the errors of each file by itself.
@@ -54,7 +54,7 @@ pub(super) struct Sources {
     library_files: Vec<ProjectPath>,
     pub(super) hardware: Option<Hardware>,
     /// Variables files in the order in which they apply, `None` for the content
-    /// of one that is hidden or has errors.
+    /// of one that is missing or has errors.
     pub(super) variables: Vec<(ProjectPath, Option<Variables>)>,
     pub(super) catalog: Option<Export>,
     /// Revisions of the own files and the graphs.
@@ -72,33 +72,6 @@ pub(super) enum Found<'a> {
     Graph(&'a ProjectPath, &'a Graph),
     /// The file has errors.
     Invalid(&'a ProjectPath, &'a [Diagnostic]),
-}
-
-/// Files of the project as the viewer knows them.
-struct Visible<'a, 'w, S> {
-    view: &'a View<'w, S>,
-    files: Overlay<'a, S>,
-}
-
-impl<S: Storage> Files for Visible<'_, '_, S> {
-    fn name(&self, path: &str) -> String {
-        path.to_owned()
-    }
-
-    fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
-        if self.view.is_hidden(path) {
-            return Err(ReadError::Missing);
-        }
-        self.files.read(path)
-    }
-}
-
-impl<S: Storage> Listing for Visible<'_, '_, S> {
-    fn list(&self, directory: &str) -> Result<Vec<String>, ReadError> {
-        let mut names = self.files.list(directory)?;
-        names.retain(|name| !self.view.is_hidden(&format!("{directory}/{name}")));
-        Ok(names)
-    }
 }
 
 /// Files below a directory of the project, with project paths as names.
@@ -156,10 +129,7 @@ impl Sources {
             State::Loaded(project) => Some(&**project),
             State::Invalid(_) => None,
         };
-        let files = Visible {
-            view,
-            files: Overlay::new(&workspace.storage, &workspace.files, base),
-        };
+        let files = Overlay::new(&workspace.storage, &workspace.files, base);
         let mut sources = Self {
             project: read(&files, &workspace.project, Project::parse).and_then(Result::ok),
             graphs: BTreeMap::new(),

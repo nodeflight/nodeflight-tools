@@ -14,12 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Access of AI clients to the files of a project.
+//! What AI clients may change in a project.
 //!
-//! The access to a file is the lower of two values: the level that the `ai`
-//! node of the project file gives it ([`Ai::access`]), and the consent of the
-//! user settings. Without an `ai` node, and while the project file has errors,
-//! it is `off`.
+//! A client with the consent of the user reads every file of the project. It
+//! changes a file only when both the consent and the level of the file are
+//! `edit`. The level comes from the `ai` node of the project file
+//! ([`Ai::access`]), and is `read` without one. While the project file has errors,
+//! or a path of the node cannot be resolved, no file changes.
 //!
 //! A file can have several paths: through the name of the project directory,
 //! through a symbolic link, or in another case on a file system that ignores
@@ -46,6 +47,9 @@ pub enum Origin {
 /// Rules for one origin, for one state of the project file.
 pub(crate) enum Policy {
     Unrestricted,
+    /// The project file has errors, or its `ai` node has a path that the storage
+    /// cannot resolve. A client changes nothing.
+    Unknown,
     Ai(Rules),
 }
 
@@ -191,9 +195,18 @@ impl View {
         })
     }
 
+    /// Returns the name of a file; `None` for one that the storage cannot resolve.
+    fn path(&self, path: &str, storage: &dyn Storage) -> Option<ProjectPath> {
+        match self.naming.place(path, storage)? {
+            Place::Path(path) => Some(path),
+            // A directory is no file.
+            Place::Root => None,
+        }
+    }
+
     fn access(&self, path: &str, storage: &dyn Storage) -> Access {
-        let Some(Place::Path(path)) = self.naming.place(path, storage) else {
-            return Access::Off;
+        let Some(path) = self.path(path, storage) else {
+            return Access::Read;
         };
         let access = self.ai.access(&path);
         match self.root {
@@ -203,32 +216,34 @@ impl View {
     }
 
     fn is_locked(&self, path: &str, storage: &dyn Storage) -> bool {
-        match self.naming.place(path, storage) {
-            Some(Place::Path(path)) => self.locks.contains(&path),
-            _ => true,
-        }
+        let path = self.path(path, storage);
+        path.is_none_or(|path| self.locks.contains(&path))
     }
 }
 
 impl Policy {
-    /// Reads the rules that a project has for AI clients. Fails when they have no
-    /// access: without an `ai` node, and when one of its paths cannot be resolved.
+    /// Reads the rules that a project has for AI clients; `None` for a project file
+    /// with errors.
     pub(crate) fn of_client(
-        project: &Project,
+        project: Option<&Project>,
         consent: Access,
         storage: &dyn Storage,
-    ) -> Result<Self, Error> {
-        let ai = project.ai.as_ref().ok_or_else(no_access)?;
+    ) -> Self {
+        let Some(project) = project else {
+            return Self::Unknown;
+        };
+        let without = Ai::default();
+        let ai = project.ai.as_ref().unwrap_or(&without);
         let views = NAMINGS.map(|naming| View::new(ai, naming, storage));
         let views: Option<Vec<View>> = views.into_iter().collect();
-        let views = views.ok_or_else(unknown_access)?;
-        Ok(Self::Ai(Rules { consent, views }))
+        views.map_or(Self::Unknown, |views| Self::Ai(Rules { consent, views }))
     }
 
     /// Returns the access to the file at `path`.
     pub(crate) fn access(&self, path: &str, storage: &dyn Storage) -> Access {
         match self {
             Self::Unrestricted => Access::Edit,
+            Self::Unknown => Access::Read,
             Self::Ai(rules) => {
                 let levels = rules.views.iter().map(|view| view.access(path, storage));
                 levels.fold(rules.consent, lower)
@@ -236,21 +251,14 @@ impl Policy {
         }
     }
 
-    pub(crate) fn is_hidden(&self, path: &str, storage: &dyn Storage) -> bool {
-        self.access(path, storage) == Access::Off
-    }
-
-    /// Returns whether a file can be hidden at all.
-    pub(crate) fn may_hide(&self) -> bool {
+    /// Checks that the levels are known, before the check of each file. Without
+    /// them, a batch, an undo or a save fails also when it changes nothing.
+    pub(crate) fn check_known(&self) -> Result<(), Error> {
         match self {
-            Self::Unrestricted => false,
-            Self::Ai(rules) => {
-                let views = rules.views.iter();
-                let mut levels = views.flat_map(|view| {
-                    let levels = view.ai.levels.iter().map(|level| level.access);
-                    levels.chain(view.root).chain([view.ai.default])
-                });
-                levels.any(|access| access == Access::Off)
+            Self::Unrestricted | Self::Ai(_) => Ok(()),
+            Self::Unknown => {
+                let headline = "Cannot change project, levels unknown";
+                Err(Error::new(ACCESS, headline.to_owned()))
             }
         }
     }
@@ -261,17 +269,25 @@ impl Policy {
         path: &ProjectPath,
         storage: &dyn Storage,
     ) -> Result<(), Error> {
-        let error = |headline| Err(Error::new(ACCESS, headline));
-        let is_locked = match self {
+        let reason = match self {
             Self::Unrestricted => return Ok(()),
-            Self::Ai(rules) => rules.views.iter().any(|v| v.is_locked(path, storage)),
+            Self::Unknown => "level unknown",
+            Self::Ai(Rules { views, .. }) => {
+                if views.iter().any(|view| view.path(path, storage).is_none()) {
+                    "path unresolved"
+                } else if views.iter().any(|view| view.is_locked(path, storage)) {
+                    "locked"
+                } else if self.access(path, storage) == Access::Edit {
+                    return Ok(());
+                } else {
+                    "level read"
+                }
+            }
         };
-        match self.access(path, storage) {
-            Access::Off => Err(hidden()),
-            _ if is_locked => error(format!("Cannot change {path}, locked")),
-            Access::Read => error(format!("Cannot change {path}, level read")),
-            Access::Edit => Ok(()),
-        }
+        Err(Error::new(
+            ACCESS,
+            format!("Cannot change {path}, {reason}"),
+        ))
     }
 
     /// Checks that a new file may be written at `path`: with the level `edit`,
@@ -295,22 +311,4 @@ impl Policy {
         let headline = format!("Cannot create {path}, outside of project directory");
         Err(Error::new(ACCESS, headline))
     }
-}
-
-/// Builds the error of a client without consent, or without an `ai` node.
-pub(crate) fn no_access() -> Error {
-    Error::new(ACCESS, "Cannot access project, access off".to_owned())
-}
-
-/// Builds the error of a client whose access cannot be told. It leaves out the
-/// errors of the project file, which can quote it.
-pub(crate) fn unknown_access() -> Error {
-    Error::new(ACCESS, "Cannot access project, access unknown".to_owned())
-}
-
-/// Builds the error of a command that needs a hidden file. It names neither
-/// the file nor the reason.
-pub(crate) fn hidden() -> Error {
-    let headline = "Cannot apply command, hidden file involved";
-    Error::new(ACCESS, headline.to_owned())
 }

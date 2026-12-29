@@ -622,7 +622,7 @@ fn a_library_and_a_lock_only_allow_reading() {
         "ai default=edit {{ level \"bench.nfhw\" read; lock \"variables.nfvars\" sha256=\"{digest}\"; }}"
     );
     let access = |workspace: &Memory, origin| {
-        let project = ask(workspace, origin, &["project"]).expect("project is visible");
+        let project = ask(workspace, origin, &["project"]).expect("project is readable");
         let files = project["file"]
             .as_object()
             .expect("files are a map")
@@ -661,7 +661,7 @@ fn a_project_shows_the_access_of_ai_clients() {
     let mut files = projects::project("bench-lib");
     let digest = nf_core::digest::Digest::of(&files["variables.nfvars"]).to_string();
     let node = format!(
-        "ai default=edit {{ level \"bench.nfhw\" off; level \"lib\" edit; lock \"variables.nfvars\" sha256=\"{digest}\"; }}"
+        "ai default=edit {{ level \"bench.nfhw\" read; level \"lib\" edit; lock \"variables.nfvars\" sha256=\"{digest}\"; }}"
     );
     files.insert(name.to_owned(), {
         let workspace = open_for_ai(&files, name, "");
@@ -672,11 +672,11 @@ fn a_project_shows_the_access_of_ai_clients() {
     let mut workspace = open(&files, name);
     let ai = json!({
         "default": "edit",
-        "level": [{"path": "bench.nfhw", "access": "off"}, {"path": "lib", "access": "edit"}],
+        "level": [{"path": "bench.nfhw", "access": "read"}, {"path": "lib", "access": "edit"}],
         "lock": [{"path": "variables.nfvars", "sha256": digest}],
         "file": {
             "bench-lib.nfproj": "edit",
-            "bench.nfhw": "off",
+            "bench.nfhw": "read",
             "lib/nf-wave/lowpass1.nfgraph": "read",
             "lib/nf-wave/sine_gen.nfgraph": "read",
             "lib/nf-wave/wave.nflib": "read",
@@ -689,10 +689,7 @@ fn a_project_shows_the_access_of_ai_clients() {
     workspace.set_ai_consent(Some(Access::Read));
     let answer = self::ai(&workspace, &["project"]);
     assert_eq!(answer["file"]["system.nfgraph"], "read");
-    let mut expected = ai;
-    let files = expected["file"].as_object_mut();
-    files.expect("files are a map").remove("bench.nfhw");
-    assert_eq!(answer["ai"], expected);
+    assert_eq!(answer["ai"], ai);
 
     let without = open(&projects::project("bench"), "bench.nfproj");
     assert_eq!(user(&without, &["project"]).get("ai"), None);
@@ -714,233 +711,70 @@ fn a_project_shows_the_firmware_build_of_the_catalog() {
 }
 
 #[test]
-fn an_ai_client_needs_access() {
+fn an_ai_client_needs_the_consent_of_the_user() {
     let off = "[access error]: Cannot access project, access off";
-    let mut workspace = open(&levels(), flat::NAME);
-    workspace.set_ai_consent(Some(Access::Edit));
-    assert_eq!(
-        ask(&workspace, Origin::Ai, &["project"]),
-        Err(off.to_owned())
-    );
-    let mut workspace = open_for_ai(&levels(), flat::NAME, "ai default=read");
-    assert!(ask(&workspace, Origin::Ai, &["project"]).is_ok());
-    workspace.set_ai_consent(None);
-    assert_eq!(
-        ask(&workspace, Origin::Ai, &["diagnostics"]),
-        Err(off.to_owned())
-    );
-}
-
-/// Without a hidden file, an AI client gets what the user gets.
-#[test]
-fn an_ai_client_that_may_read_everything_gets_everything() {
-    for (name, files) in all() {
-        let workspace = open_for_ai(&files, name, "ai default=edit");
-        let subjects = subjects(&workspace);
-        assert_eq!(
-            answers(&workspace, Origin::Ai, &subjects),
-            answers(&workspace, Origin::User, &subjects)
-        );
+    for node in ["", "ai default=edit"] {
+        let mut workspace = open_for_ai(&levels(), flat::NAME, node);
+        assert!(ask(&workspace, Origin::Ai, &["project"]).is_ok());
+        workspace.set_ai_consent(None);
+        for subject in ["project", "diagnostics"] {
+            let answer = ask(&workspace, Origin::Ai, &[subject]);
+            assert_eq!(answer, Err(off.to_owned()));
+        }
     }
 }
 
+/// Only `file` of the project tells what a client can do.
 #[test]
-fn a_hidden_graph_is_unknown() {
-    let workspace = open_for_ai(
-        &levels(),
-        flat::NAME,
-        "ai default=edit { level \"sub\" off; }",
-    );
-    for graph in ["inner", "sub/inner.nfgraph"] {
-        let error = ask(&workspace, Origin::Ai, &["graph", graph]);
-        assert_eq!(error, Err(format!("[query error]: Unknown graph {graph}")));
-    }
-    let outer = ai(&workspace, &["graph", "outer"]);
-    assert_eq!(
-        outer["block"],
-        user(&workspace, &["graph", "outer"])["block"]
-    );
-    assert_eq!(outer["interface"].get("graph"), None);
-    assert_eq!(outer.get("computed"), None);
-    let block = ai(&workspace, &["block", "outer", "i"]);
-    assert_eq!(
-        (block.get("interface"), block.get("computed")),
-        (None, None)
-    );
-    let drawing = text(&ai(&workspace, &["drawing", "outer"]));
-    assert!(drawing.contains("unknown graph inner"), "{drawing}");
-    let drawn = text(&user(&workspace, &["drawing", "outer"]));
-    assert!(drawn.contains("graph inner, schedule a"), "{drawn}");
-    // The marks of the top graph depend on every graph below it.
-    let mark = "to slow at";
-    let top = |origin| text(&ask(&workspace, origin, &["drawing"]).expect("graph is drawn"));
-    assert!(top(Origin::User).contains(mark), "{}", top(Origin::User));
-    assert!(!top(Origin::Ai).contains(mark), "{}", top(Origin::Ai));
-    let params = ai(&workspace, &["params"]);
-    assert_eq!(list(&params, "param").len(), 2);
-    assert_eq!(
-        params["unknown"],
-        json!(["one/i", "one/j", "solo", "two/i", "two/j"])
-    );
-    assert_eq!(ai(&workspace, &["diagnostics"])["complete"], json!(false));
-    let project = ai(&workspace, &["project"]);
-    assert_eq!(project["file"].get("sub/inner.nfgraph"), None);
-    // The project file, which is visible, names it.
-    assert_eq!(
-        project["graph"][0],
-        json!({"name": "inner", "path": "sub/inner.nfgraph"})
-    );
-}
-
-#[test]
-fn a_hidden_variables_file_hides_the_values_that_it_can_change() {
-    let value = |level: &str| {
-        let ai_node = format!("ai default=edit {{ level \"{level}\" off; }}");
-        let workspace = open_for_ai(&levels(), flat::NAME, &ai_node);
-        let graph = ai(&workspace, &["graph"]);
-        assert_eq!(graph["computed"], user(&workspace, &["graph"])["computed"]);
-        let params = ai(&workspace, &["params"]);
-        let params = list(&params, "param").iter();
-        let known = params.filter(|param| param.get("value").is_some());
-        known.map(|param| text(&param["name"])).collect::<Vec<_>>()
-    };
-    // The last file can replace every value.
-    assert_eq!(value("b.nfvars"), Vec::<String>::new());
-    // The values of the last file apply, whatever the first one has.
-    assert_eq!(value("a.nfvars"), ["two/j/k"]);
-}
-
-#[test]
-fn a_hidden_project_file_leaves_the_paths() {
-    let workspace = open_for_ai(
-        &levels(),
-        flat::NAME,
-        &format!("ai default=edit {{ level \"{}\" off; }}", flat::NAME),
-    );
-    let project = ai(&workspace, &["project"]);
-    assert_eq!(
-        project.as_object().map(serde_json::Map::len),
-        Some(1),
-        "{project}"
-    );
-    assert_eq!(project["file"]["outer.nfgraph"], "edit");
-    let outer = ai(&workspace, &["graph", "outer.nfgraph"]);
-    // The project file tells what a name stands for, and where the catalog is.
-    assert_eq!(outer["interface"], json!({}));
-    assert_eq!(
-        ask(&workspace, Origin::Ai, &["graph", "outer"]),
-        Err("[query error]: Unknown graph outer".to_owned())
-    );
-    assert_eq!(ai(&workspace, &["params"]), json!({}));
-}
-
-/// Returns another valid content of a file, which changes what the user sees.
-fn variant(path: &str, text: &str) -> Option<String> {
-    let suffix = path.rsplit('.').next()?;
-    let header = text.lines().find(|line| line.starts_with("nodeflight-"));
-    Some(match suffix {
-        "nfgraph" => format!(
-            "{}\ndoc \"secret\"\nparam secret type=bool default=#true\n",
-            header?
-        ),
-        "nfvars" => format!("{}\nvalue secret 1\n", header?),
-        "nfhw" => format!("{}\nperipheral secret instance=tim2_ch1\n", header?),
-        "nfproj" => text.replacen("\nname ", "\nname secret_", 1),
-        "nflib" => text.replacen("version \"0.1.0\"", "version \"0.1.7\"", 1),
-        "nfmod" => text.replacen("\nmodule ", "\nmodule secret_", 1),
-        "nfunits" => text.replacen("symbol=\"", "symbol=\"secret", 1),
-        "nfperiph" => text.replacen("doc \"", "doc \"Secret. ", 1),
-        "nfcat" => text.replacen("deployment ", "deployment secret-", 1),
-        _ if path.ends_with("int/defaults.nfnet") => text.replacen(
-            "end defaults",
-            "per secret tim3_ch1 pin_none dma_none\nend defaults",
-            1,
-        ),
-        _ => return None,
-    })
-}
-
-/// Hides each file in turn. Neither another content nor, where the project
-/// does not load, its absence changes an answer for an AI client.
-#[test]
-fn answers_do_not_depend_on_hidden_files() {
-    let mut suffixes = BTreeSet::new();
+fn an_ai_client_gets_the_answers_of_the_user() {
     for (name, files) in all() {
-        let subjects = subjects(&open(&files, name));
-        for (path, bytes) in &files {
-            let Ok(content) = std::str::from_utf8(bytes) else {
-                continue;
-            };
-            let node = format!("ai default=edit {{ level \"{path}\" off; }}");
-            let open_with = |content: Option<&str>| {
-                let mut files: Files = files.clone();
-                match content {
-                    Some(content) => files.insert(path.clone(), content.into()),
-                    None => files.remove(path),
-                };
-                open_for_ai(&files, name, &node)
-            };
-            let ai = |workspace: &Memory| answers(workspace, Origin::Ai, &subjects);
-            let user = |workspace: &Memory| answers(workspace, Origin::User, &subjects);
-            let compare = |found: &[String], expected: &[String], reason: &str| {
-                for (found, expected) in found.iter().zip(expected) {
-                    assert_eq!(found, expected, "{name}: {path} {reason}");
-                }
-            };
-            // The project file has the access itself.
-            if path != name {
-                let broken = open_with(Some("nodeflight-secret version=1\n"));
-                let missing = open_with(None);
-                // Some files of a catalog are optional.
-                if missing.loaded().is_none() {
-                    compare(&ai(&broken), &ai(&missing), "missing");
-                }
-            }
-            if let Some(other) = variant(path, content) {
-                let before = open_with(Some(content));
-                let after = open_with(Some(&other));
-                let is_loaded = before.loaded().is_some() && after.loaded().is_some();
-                assert!(is_loaded, "{name}: {path}\n{other}");
-                let found = ai(&after);
-                compare(&found, &ai(&before), "changed");
-                assert!(
-                    !found
-                        .iter()
-                        .any(|answer| answer.to_lowercase().contains("secret"))
+        let level = "ai default=edit { level \"catalog\" read; }";
+        for node in ["", "ai default=read", "ai default=edit", level] {
+            for consent in [Access::Read, Access::Edit] {
+                let mut workspace = open_for_ai(&files, name, node);
+                workspace.set_ai_consent(Some(consent));
+                let mut subjects = subjects(&workspace);
+                subjects.retain(|subject| subject != &["project"]);
+                assert_eq!(
+                    answers(&workspace, Origin::Ai, &subjects),
+                    answers(&workspace, Origin::User, &subjects),
+                    "{name} {node}"
                 );
-                assert_ne!(user(&before), user(&after), "{name}: {path}");
-                suffixes.extend(path.rsplit('.').next().map(str::to_owned));
+                let [mut ai, mut user] = [Origin::Ai, Origin::User]
+                    .map(|o| ask(&workspace, o, &["project"]).expect("access is on"));
+                let [own, all] = [&mut ai, &mut user].map(|answer| answer["file"].take());
+                assert_eq!(ai, user, "{name} {node}");
+                let paths = |files: Value| -> Vec<String> {
+                    let files = files.as_object().expect("files are a map");
+                    files.keys().cloned().collect()
+                };
+                assert_eq!(paths(own), paths(all), "{name} {node}");
             }
         }
     }
-    let expected = [
-        "nfcat", "nfgraph", "nfhw", "nflib", "nfmod", "nfnet", "nfperiph", "nfproj", "nfunits",
-        "nfvars",
-    ];
-    assert!(suffixes.iter().eq(expected), "{suffixes:?}");
 }
 
-/// The directories of a library and of the modules are read as a whole.
+/// Each file with an error in turn, the project file among them.
 #[test]
-fn a_hidden_file_does_not_show_in_a_listing() {
-    let files = projects::project("bench-lib");
-    let name = "bench-lib.nfproj";
-    for (path, subject) in [
-        ("lib/nf-wave/other.nflib", ["project"]),
-        ("catalog/modules/other.nfmod", ["catalog"]),
+fn an_ai_client_gets_the_answers_about_a_project_with_errors() {
+    for (name, files) in [
+        (flat::NAME, levels()),
+        ("bench-lib.nfproj", projects::project("bench-lib")),
     ] {
-        let node = format!("ai default=edit {{ level \"{path}\" off; }}");
-        let mut with = files.clone();
-        with.insert(path.to_owned(), b"none\n".to_vec());
-        let (with, without) = (
-            open_for_ai(&with, name, &node),
-            open_for_ai(&files, name, &node),
-        );
-        assert_eq!(ai(&with, &subject), ai(&without, &subject), "{path}");
-        assert_ne!(
-            ask(&with, Origin::User, &subject),
-            ask(&without, Origin::User, &subject)
-        );
+        let subjects = subjects(&open(&files, name));
+        for path in files.keys() {
+            let mut files = files.clone();
+            files.insert(path.clone(), b"broken 77\n".to_vec());
+            let mut workspace = open(&files, name);
+            workspace.set_ai_consent(Some(Access::Edit));
+            let answers = |origin| {
+                let mut answers = answers(&workspace, origin, &subjects);
+                // What a client can do differs.
+                answers.retain(|answer| !answer.starts_with("project: "));
+                answers
+            };
+            assert_eq!(answers(Origin::Ai), answers(Origin::User), "{path}");
+        }
     }
 }
 

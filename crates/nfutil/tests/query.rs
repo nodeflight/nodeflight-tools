@@ -106,7 +106,6 @@ fn a_project_with_errors_has_an_answer_and_the_errors() {
     let (_, check, _) = run(&["check", "--format", "json", text(&path)], "");
     let check: Value = serde_json::from_str(&check).expect("output is JSON");
     assert_eq!(answer["diagnostic"], check);
-    assert_eq!(answer["complete"], true);
 
     // Without an answer, the errors tell why.
     fs::write(root.join("system.nfgraph"), "none\n").expect("file is written");

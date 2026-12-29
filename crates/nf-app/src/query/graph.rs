@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 use nf_core::catalog::{ArgumentKind, DisplayUnit};
 use nf_core::compile::{self, Allocation, Computed, Transfer, computed};
 use nf_core::model::{
-    self, ArgumentValue, GraphReference, HierarchicalName, LoadedProject, Name, Named, Orientation,
-    Point, ProjectPath, QuantityText, ScheduleRole, Side, Size, Source, WireReference,
+    self, ArgumentValue, GraphReference, HierarchicalName, Name, Named, Orientation, Point,
+    ProjectPath, QuantityText, ScheduleRole, Side, Size, Source, WireReference,
 };
 use nf_layout::Shape;
 use serde::Serialize;
@@ -36,7 +36,6 @@ use crate::error::{Error, PROJECT};
 use crate::labels::{self, tag_readers};
 use crate::revision::Revisions;
 use crate::storage::Storage;
-use crate::workspace::State;
 
 /// Graph with what its blocks instantiate and what the compiler computes for
 /// it.
@@ -448,30 +447,19 @@ impl<S: Storage> Query<'_, '_, S> {
     }
 
     /// Returns the path of the top graph and what the compiler computes; `None`
-    /// when it can depend on a hidden file.
+    /// for a project that does not load.
     pub(super) fn computed(&self) -> Option<(&str, Computed)> {
-        let project = self.visible_project()?;
+        let project = self.view.workspace.loaded()?;
         Some((project.top().path(), computed(project)))
     }
 
-    /// Returns the peripherals with their pins; `None` when they can depend on a hidden
-    /// file.
+    /// Returns the peripherals with their pins; `None` for a project that does not load.
     pub(super) fn allocation(&self) -> Option<Allocation> {
-        self.visible_project().map(Allocation::of)
-    }
-
-    /// Returns the project when each file is visible that the resolution of the top graph
-    /// reads.
-    fn visible_project(&self) -> Option<&LoadedProject> {
-        let State::Loaded(project) = &self.view.workspace.state else {
-            return None;
-        };
-        let top = project.top().path();
-        self.view.is_visible_below(project, top).then_some(project)
+        self.view.workspace.loaded().map(Allocation::of)
     }
 
     /// Returns the computed values of a graph, or of one block of it; `None`
-    /// when they can depend on a hidden file.
+    /// for a project that does not load.
     fn instances(
         &self,
         path: &ProjectPath,

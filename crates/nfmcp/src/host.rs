@@ -29,49 +29,19 @@ impl<S: Storage> Headless<S> {
     pub fn open(storage: S, name: &str, consent: Access) -> Result<Self, Error> {
         let mut workspace = Workspace::open(storage, name)?;
         workspace.set_ai_consent(Some(consent));
-        let host = Self { workspace };
-        print(&host.obstacles());
-        Ok(host)
+        Ok(Self { workspace })
     }
 
     /// Takes up the files on the disk. After an error, the next call tries
     /// again.
     fn reload(&mut self) -> Result<(), Unavailable> {
-        let before = self.obstacles();
         match self.workspace.reload() {
-            Ok(_) => {
-                let after = self.obstacles();
-                if after != before {
-                    print(&after);
-                }
-                Ok(())
-            }
+            Ok(_) => Ok(()),
             Err(error) => {
                 eprintln!("{error}");
                 Err(Unavailable)
             }
         }
-    }
-
-    /// Returns why AI clients have no access, for the user; nothing while they
-    /// have access. The errors can quote the files, so a client does not get
-    /// them.
-    fn obstacles(&self) -> Vec<String> {
-        let Err(error) = self.workspace.view(Origin::Ai) else {
-            return Vec::new();
-        };
-        let mut lines = vec![error.to_string()];
-        if self.workspace.loaded().is_none() {
-            let errors = self.workspace.diagnostics();
-            lines.extend(errors.iter().map(ToString::to_string));
-        }
-        lines
-    }
-}
-
-fn print(lines: &[String]) {
-    for line in lines {
-        eprintln!("{line}");
     }
 }
 

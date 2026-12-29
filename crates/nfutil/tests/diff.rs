@@ -169,7 +169,6 @@ fn bench_against_its_version_from_the_library() {
         "name: bench -> bench_lib",
         "doc: changed",
         "library wave: added lib/nf-wave, version 0.1",
-        "ai default: off -> read",
         "ai level system.nfgraph: added edit",
     ];
     lines.extend(top.iter().map(String::as_str));

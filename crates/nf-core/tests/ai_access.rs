@@ -263,7 +263,7 @@ fn the_innermost_level_gives_the_access() {
     ] {
         assert_eq!(levels.access(&path(file)), expected, "{file}");
     }
-    assert_eq!(project("").access(&path("t.nfgraph")), Access::Off);
+    assert_eq!(project("").access(&path("t.nfgraph")), Access::Read);
     let default = project("ai default=edit");
     assert_eq!(default.access(&path("p.nfproj")), Access::Edit);
 }

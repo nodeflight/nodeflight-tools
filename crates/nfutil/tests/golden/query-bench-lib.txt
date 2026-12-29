@@ -385,6 +385,5 @@ $ diagnostics
       "code": "rate warning",
       "headline": "filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass"
     }
-  ],
-  "complete": true
+  ]
 }

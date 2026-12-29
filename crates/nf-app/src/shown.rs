@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Values that a drawing shows, for a loaded project and for the files that a viewer may
-//! read.
+//! Values that a drawing shows, for a loaded project and for the files of one that does
+//! not load.
 
 use nf_core::catalog::{Factor, Quantity, Units};
 use nf_core::model::{BlockKind, Graph, Named, Param, ParamValue};

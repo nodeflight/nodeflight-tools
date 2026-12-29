@@ -48,8 +48,7 @@ fn errors(workspace: &Memory) -> Vec<String> {
     let found = workspace
         .view(Origin::User)
         .expect("access is on")
-        .diagnostics()
-        .diagnostics;
+        .diagnostics();
     let found = found.iter().map(ToString::to_string);
     found.filter(|text| text.contains(" error: ")).collect()
 }

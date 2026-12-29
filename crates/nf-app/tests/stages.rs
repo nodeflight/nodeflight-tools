@@ -30,7 +30,6 @@ use support::{
 };
 
 const SERVO: &str = "servo-wave.nfproj";
-const HIDDEN: &str = "[access error]: Cannot apply command, hidden file involved";
 
 /// Stages in the order of loading, each with its blocks. Works without the code
 /// under test, from the rules of the file format.
@@ -755,24 +754,8 @@ const EACH: [(&str, bool); 8] = [
 
 #[test]
 fn an_ai_client_needs_the_access_to_the_project_file() {
-    // Neither error tells whether the name exists.
-    let unknown = [
-        r#"{"op": "remove_stage", "name": "none"}"#,
-        r#"{"op": "set_block_stage", "blocks": ["none"], "stage": "none"}"#,
-    ];
     let read = "[access error]: Cannot change servo-wave.nfproj, level read";
-    let each = EACH.map(|(json, _)| json);
-    for json in each.into_iter().chain(unknown) {
-        let mut w = ai("\"servo-wave.nfproj\" off");
-        let before = texts(&w);
-        assert_eq!(
-            apply(&mut w, Origin::Ai, json).err().as_deref(),
-            Some(HIDDEN),
-            "{json}"
-        );
-        assert_eq!(texts(&w), before, "{json}");
-    }
-    for json in each {
+    for (json, _) in EACH {
         let mut w = ai("\"servo-wave.nfproj\" read");
         assert_eq!(
             apply(&mut w, Origin::Ai, json).err().as_deref(),
@@ -789,27 +772,6 @@ fn an_ai_client_needs_the_access_to_the_project_file() {
     }
 }
 
-/// The names of the blocks of a hidden graph reach neither an error nor the
-/// project file.
-#[test]
-fn a_hidden_top_graph_keeps_its_blocks() {
-    let unknown = (
-        r#"{"op": "set_block_stage", "blocks": ["none"], "stage": "wave"}"#,
-        true,
-    );
-    let empty = (
-        r#"{"op": "remove_stage", "name": "wave", "delete": []}"#,
-        true,
-    );
-    for (json, needs_blocks) in EACH.into_iter().chain([unknown, empty]) {
-        let mut w = ai("\"system.nfgraph\" off");
-        let result = apply(&mut w, Origin::Ai, json);
-        let expected = needs_blocks.then_some(HIDDEN);
-        assert_eq!(result.err().as_deref(), expected, "{json}");
-        assert!(!text(&w, SERVO).contains("motion"), "{json}");
-    }
-}
-
 #[test]
 fn a_command_goes_with_the_revisions_of_what_it_names() {
     let edit = "ai default=edit";
@@ -818,7 +780,7 @@ fn a_command_goes_with_the_revisions_of_what_it_names() {
     let revisions = |w: &Memory, paths: &[&str]| -> Revisions {
         let view = w.view(Origin::Ai).expect("access is on");
         let paths = paths.iter().map(|path| {
-            let revision = view.revision(path).expect("file is visible");
+            let revision = view.revision(path).expect("file is readable");
             ((*path).to_owned(), revision)
         });
         paths.collect()

@@ -18,10 +18,8 @@
 
 mod support;
 
-use nf_app::{Access, Origin, Workspace};
+use nf_app::{Access, Origin};
 use support::{Files, Memory, apply, commands, flat, levels, open_for_ai, projects, text, texts};
-
-const HIDDEN: &str = "[access error]: Cannot apply command, hidden file involved";
 
 #[track_caller]
 fn assert_refused(workspace: &mut Memory, json: &str, expected: &str) {
@@ -32,6 +30,45 @@ fn assert_refused(workspace: &mut Memory, json: &str, expected: &str) {
     assert_eq!(workspace.unsaved().count(), 0);
 }
 
+/// Checks that a client reads what the user reads, and that only the files `editable`
+/// have the level `edit` for it.
+#[track_caller]
+fn assert_reads_all(workspace: &Memory, editable: &[&str]) {
+    let [user, ai] = [Origin::User, Origin::Ai].map(|o| workspace.view(o).expect("access is on"));
+    let paths = |view: &nf_app::View<'_, Files>| -> Vec<String> {
+        view.files().into_iter().map(|file| file.path).collect()
+    };
+    assert_eq!(paths(&ai), paths(&user));
+    for path in paths(&user) {
+        assert!(user.read(&path).is_ok(), "{path}");
+        assert_eq!(ai.read(&path), user.read(&path));
+        assert_eq!(ai.revision(&path), user.revision(&path));
+    }
+    assert_eq!(ai.diagnostics(), user.diagnostics());
+    assert_eq!(ai.compile().is_ok(), user.compile().is_ok());
+    let files = ai.files().into_iter();
+    // The level of a file of the catalog is `edit` as well, and no command changes it.
+    let files = files.filter(|file| !file.path.starts_with("catalog/"));
+    let files = files.filter(|file| file.access == Access::Edit);
+    let found: Vec<_> = files.map(|file| file.path).collect();
+    assert_eq!(found, editable);
+}
+
+/// Checks that a client changes nothing in any way while no level is known.
+#[track_caller]
+fn assert_nothing_changes(workspace: &mut Memory) {
+    let unknown = "[access error]: Cannot change project, levels unknown";
+    assert_refused(workspace, MOVE, unknown);
+    assert_refused(workspace, r#"{"op": "add_graph", "name": "new"}"#, unknown);
+    for result in [
+        workspace.undo(Origin::Ai).map(drop),
+        workspace.redo(Origin::Ai).map(drop),
+        workspace.save(Origin::Ai).map(drop),
+    ] {
+        assert_eq!(result.map_err(|e| e.to_string()), Err(unknown.to_owned()));
+    }
+}
+
 fn three(ai: &str) -> Memory {
     open_for_ai(&levels(), flat::NAME, ai)
 }
@@ -39,13 +76,16 @@ fn three(ai: &str) -> Memory {
 const MOVE: &str = r#"{"op": "move_block", "in": "outer.nfgraph", "name": "i", "at": [1, 1]}"#;
 
 #[test]
-fn consent_and_ai_node_are_both_needed() {
+fn a_change_needs_consent_and_level() {
     let off = "[access error]: Cannot access project, access off";
+    let read = "[access error]: Cannot change outer.nfgraph, level read";
     let mut w = support::open(&levels(), flat::NAME);
     assert_refused(&mut w, MOVE, off);
-    w.set_ai_consent(Some(Access::Edit));
-    assert_refused(&mut w, MOVE, off);
     assert!(w.view(Origin::Ai).is_err());
+    // Without a node, the level is `read`.
+    w.set_ai_consent(Some(Access::Edit));
+    assert_refused(&mut w, MOVE, read);
+    assert_reads_all(&w, &[]);
 
     let mut w = three("ai default=edit");
     w.set_ai_consent(None);
@@ -65,18 +105,8 @@ fn consent_and_ai_node_are_both_needed() {
     );
     w.set_ai_consent(Some(Access::Read));
     assert_eq!(w.ai_consent(), Some(Access::Read));
-    assert_refused(
-        &mut w,
-        MOVE,
-        "[access error]: Cannot change outer.nfgraph, level read",
-    );
-    assert!(
-        w.view(Origin::Ai)
-            .expect("access is on")
-            .files()
-            .iter()
-            .all(|file| file.access == Access::Read)
-    );
+    assert_refused(&mut w, MOVE, read);
+    assert_reads_all(&w, &[]);
     w.set_ai_consent(Some(Access::Edit));
     apply(&mut w, Origin::Ai, MOVE).expect("level is edit");
     let step = w.undo_steps().next().expect("step exists");
@@ -87,23 +117,21 @@ fn consent_and_ai_node_are_both_needed() {
 fn the_innermost_level_counts() {
     let inner = r#"{"op": "set_graph_doc", "in": "sub/inner.nfgraph", "doc": "x"}"#;
     let read = "[access error]: Cannot change sub/inner.nfgraph, level read";
-    let unknown = "[edit error]: Unknown graph sub/inner.nfgraph";
     for (ai, expected) in [
-        ("ai default=off { level \"sub\" edit; }", None),
+        ("ai default=read { level \"sub\" edit; }", None),
         ("ai default=edit { level \"sub\" read; }", Some(read)),
-        ("ai default=edit { level \"sub\" off; }", Some(unknown)),
         (
-            "ai default=edit { level \"sub\" off; level \"sub/inner.nfgraph\" edit; }",
+            "ai default=edit { level \"sub\" read; level \"sub/inner.nfgraph\" edit; }",
             None,
         ),
         (
             "ai default=edit { level \"sub\" edit; level \"sub/inner.nfgraph\" read; }",
             Some(read),
         ),
-        ("ai default=off { level \"..\" edit; }", None),
+        ("ai default=read { level \"..\" edit; }", None),
         // A name that only starts like the path is no directory of it.
         (
-            "ai default=edit { level \"su\" off; level \"sub/inner\" off; }",
+            "ai default=edit { level \"su\" read; level \"sub/inner\" read; }",
             None,
         ),
     ] {
@@ -125,13 +153,16 @@ fn every_touched_file_needs_the_level() {
             rename,
             "[access error]: Cannot change outer.nfgraph, level read",
         ),
-        ("\"top.nfgraph\" off", rename, HIDDEN),
+        (
+            "\"top.nfgraph\" read",
+            rename,
+            "[access error]: Cannot change top.nfgraph, level read",
+        ),
         (
             "\"a.nfvars\" read",
             rename_block,
             "[access error]: Cannot change a.nfvars, level read",
         ),
-        ("\"a.nfvars\" off", rename_block, HIDDEN),
         (
             "\"a.nfvars\" read",
             remove,
@@ -142,18 +173,15 @@ fn every_touched_file_needs_the_level() {
             subsystem,
             "[access error]: Cannot change flat.nfproj, level read",
         ),
-        ("\"a.nfvars\" off", subsystem, HIDDEN),
+        (
+            "\"a.nfvars\" read",
+            subsystem,
+            "[access error]: Cannot change a.nfvars, level read",
+        ),
         (
             "\"new.nfgraph\" read",
             subsystem,
             "[access error]: Cannot change new.nfgraph, level read",
-        ),
-        ("\"new.nfgraph\" off", subsystem, HIDDEN),
-        // The references of the command are content of the project file.
-        (
-            "\"flat.nfproj\" off",
-            rename,
-            "[edit error]: Unknown graph inner",
         ),
     ] {
         let mut w = three(&format!("ai default=edit {{ level {level}; }}"));
@@ -259,8 +287,6 @@ fn other_spellings_of_a_path_do_not_help() {
             MOVE,
             "[access error]: Cannot change outer.nfgraph, level read",
         );
-        let mut w = three(&format!("ai default=edit {{ level \"{level}\" off; }}"));
-        assert_refused(&mut w, MOVE, "[edit error]: Unknown graph outer.nfgraph");
         // It does not grant anything either.
         let mut w = three(&format!("ai default=read {{ level \"{level}\" edit; }}"));
         assert_refused(
@@ -325,19 +351,10 @@ fn names_with_leading_dots_are_inside_the_project() {
         files.insert(path.to_owned(), outer);
         projects::edit(&mut files, flat::NAME, "outer.nfgraph", path);
         let json = format!(r#"{{"op": "set_graph_doc", "in": "{path}", "doc": "x"}}"#);
-        for (level, expected) in [
-            (
-                "read",
-                format!("[access error]: Cannot change {path}, level read"),
-            ),
-            ("off", format!("[edit error]: Unknown graph {path}")),
-        ] {
-            let ai = format!("ai default=edit {{ level \"../project\" {level}; }}");
-            let mut w = open_for_ai(&files, flat::NAME, &ai);
-            assert_refused(&mut w, &json, &expected);
-            let is_visible = w.view(Origin::Ai).expect("access is on").read(path).is_ok();
-            assert_eq!(is_visible, level == "read", "{path}");
-        }
+        let ai = "ai default=edit { level \"../project\" read; }";
+        let mut w = open_for_ai(&files, flat::NAME, ai);
+        let expected = format!("[access error]: Cannot change {path}, level read");
+        assert_refused(&mut w, &json, &expected);
         // A new file with such a name is inside as well.
         let mut w = three("ai default=edit");
         let new = format!(
@@ -356,7 +373,8 @@ fn names_with_leading_dots_are_inside_the_project() {
     }
 }
 
-/// One file under two paths has the more restrictive level, for reads too.
+/// One file under two paths has the lower level. No edit reaches it anyway, since the
+/// text would have to change twice.
 #[test]
 fn an_alias_has_the_lower_level() {
     let mut files = levels();
@@ -369,23 +387,23 @@ fn an_alias_has_the_lower_level() {
         "graph twin \"../project/sub/inner.nfgraph\"\ngraph outer",
     );
     for ai in [
-        "ai default=edit { level \"sub/inner.nfgraph\" off; level \"../project/sub/inner.nfgraph\" edit; }",
-        "ai default=edit { level \"sub/inner.nfgraph\" edit; level \"../project/sub/inner.nfgraph\" off; }",
+        "ai default=edit { level \"sub/inner.nfgraph\" read; level \"../project/sub/inner.nfgraph\" edit; }",
+        "ai default=edit { level \"sub/inner.nfgraph\" edit; level \"../project/sub/inner.nfgraph\" read; }",
     ] {
         let mut w = open_for_ai(&files, flat::NAME, ai);
-        for path in ["sub/inner.nfgraph", "../project/sub/inner.nfgraph"] {
-            let error = w
-                .view(Origin::Ai)
-                .expect("access is on")
-                .read(path)
-                .map_err(|e| e.to_string());
-            assert_eq!(
-                error,
-                Err(format!("[access error]: Unknown file {path}")),
-                "{ai}"
+        let view = w.view(Origin::Ai).expect("access is on");
+        let twins = view.files().into_iter();
+        let twins = twins.filter(|file| file.path.ends_with("sub/inner.nfgraph"));
+        let access: Vec<_> = twins.map(|file| file.access).collect();
+        assert_eq!(access, [Access::Read; 2], "{ai}");
+        let inner = r#"{"op": "set_graph_doc", "in": "sub/inner.nfgraph", "doc": "x"}"#;
+        for json in [MOVE, inner] {
+            assert_refused(
+                &mut w,
+                json,
+                "[edit error]: Cannot edit project, ../project/sub/inner.nfgraph and sub/inner.nfgraph name one file",
             );
         }
-        assert_refused(&mut w, MOVE, HIDDEN);
     }
 }
 
@@ -400,8 +418,8 @@ fn a_new_graph_needs_the_level_of_both_files() {
             Some("[access error]: Cannot change flat.nfproj, level read"),
         ),
         (
-            "ai default=edit { level \"flat.nfproj\" off; }",
-            Some(HIDDEN),
+            "",
+            Some("[access error]: Cannot change new.nfgraph, level read"),
         ),
         (
             "ai default=read { level \"flat.nfproj\" edit; }",
@@ -512,178 +530,65 @@ fn an_ai_client_saves_only_what_it_may_change() {
     assert_eq!(w.unsaved().count(), 1);
 }
 
-/// A command gives the same error for a hidden item and for none at all.
+/// A command can name what a file has that it may not change.
 #[test]
-fn hidden_files_look_like_missing_ones() {
-    let mut w = three("ai default=edit { level \"sub\" off; level \"b.nfvars\" off; }");
-    let view = w.view(Origin::Ai).expect("access is on");
-    assert!(
-        view.files()
-            .iter()
-            .all(|f| f.path != "sub/inner.nfgraph" && f.path != "b.nfvars")
+fn a_file_with_the_level_read_is_known() {
+    let mut w = three("ai default=edit { level \"sub\" read; level \"b.nfvars\" read; }");
+    assert_reads_all(
+        &w,
+        &["a.nfvars", "flat.nfproj", "outer.nfgraph", "top.nfgraph"],
     );
-    for path in ["sub/inner.nfgraph", "sub/none.nfgraph", "b.nfvars"] {
-        let error = view.read(path).map_err(|e| e.to_string());
-        assert_eq!(error, Err(format!("[access error]: Unknown file {path}")));
+    let inner = "[access error]: Cannot change sub/inner.nfgraph, level read";
+    for name in ["inner", "sub/inner.nfgraph"] {
+        let json = format!(r#"{{"op": "set_graph_doc", "in": "{name}", "doc": "x"}}"#);
+        assert_refused(&mut w, &json, inner);
     }
-    let error = view.compile().map_err(|e| e.to_string());
-    let expected = "[access error]: Cannot compile project, hidden file involved";
-    assert_eq!(error.err().as_deref(), Some(expected));
-    for (hidden, none) in [("inner", "none"), ("sub/inner.nfgraph", "sub/none.nfgraph")] {
-        for name in [hidden, none] {
-            let json = format!(r#"{{"op": "set_graph_doc", "in": "{name}", "doc": "x"}}"#);
-            assert_refused(
-                &mut w,
-                &json,
-                &format!("[edit error]: Unknown graph {name}"),
-            );
+    let variables = "[access error]: Cannot change b.nfvars, level read";
+    for file in ["", r#""in": "b.nfvars", "#] {
+        for (op, value) in [("remove_value", ""), ("set_value", r#", "value": 8"#)] {
+            let json = format!(r#"{{"op": "{op}", {file}"name": "two/j/k"{value}}}"#);
+            assert_refused(&mut w, &json, variables);
         }
     }
-    for name in ["inner", "none"] {
-        let json = format!(
-            r#"{{"op": "add_block", "in": "outer", "name": "x", "graph": "{name}", "at": [0, 0]}}"#
-        );
-        assert_refused(
-            &mut w,
-            &json,
-            &format!("[edit error]: Unknown graph {name}"),
-        );
-    }
-    assert_refused(
-        &mut w,
-        r#"{"op": "remove_value", "in": "b.nfvars", "name": "two/j/k"}"#,
-        "[edit error]: Unknown variables file b.nfvars",
-    );
-    assert_refused(
-        &mut w,
-        r#"{"op": "remove_value", "name": "two/j/k"}"#,
-        "[edit error]: Unknown value two/j/k",
-    );
-    // An input of a hidden graph is neither confirmed nor denied.
     let wire = |input: &str| {
         format!(
-            r#"{{"op": "connect", "in": "outer", "block": "i", "input": "{input}", "from": "j.guess"}}"#
+            r#"{{"op": "connect", "in": "outer", "block": "i", "input": "{input}", "from": "j.y"}}"#
         )
     };
-    for input in ["u", "guess"] {
-        apply(&mut w, Origin::Ai, &wire(input)).expect("graph is unknown");
-        w.undo(Origin::Ai).expect("step can be undone");
-    }
+    apply(&mut w, Origin::Ai, &wire("u")).expect("outer.nfgraph has the level edit");
+    w.undo(Origin::Ai).expect("step can be undone");
+    assert_refused(
+        &mut w,
+        &wire("guess"),
+        "[edit error]: Unknown input guess of inner",
+    );
 }
 
-/// The content of a hidden file changes nothing that an AI client gets.
+/// The inputs are those that the project names. Any other file stays unknown.
 #[test]
-fn results_do_not_depend_on_hidden_files() {
-    let ai = "ai default=edit { level \"sub\" off; level \"b.nfvars\" off; }";
-    let batches = [
-        MOVE,
-        r#"{"op": "connect", "in": "outer", "block": "i", "input": "guess", "from": "j.y"}"#,
-        r#"{"op": "connect", "in": "outer", "block": "j", "input": "a", "from": "x"}"#,
-        r#"{"op": "bind_param", "in": "outer", "block": "j", "param": "k", "from": "gain"}"#,
-        r#"{"op": "bind_param", "in": "outer", "block": "j", "param": "c", "from": "gain"}"#,
-        r#"{"op": "set_output_side", "in": "outer", "block": "j", "output": "z", "side": "top"}"#,
-        r#"{"op": "set_arg", "in": "outer", "block": "j", "arg": "tick", "value": "a"}"#,
-        r#"{"op": "remove_param", "in": "outer", "name": "gain"}"#,
-        r#"{"op": "remove_schedule", "in": "outer", "name": "a"}"#,
-        r#"{"op": "remove_inport", "in": "outer", "name": "x"}"#,
-        r#"{"op": "remove_block", "in": "outer", "name": "end"}"#,
-        r#"{"op": "set_value", "name": "two/j/c", "value": 3}"#,
-        r#"{"op": "set_value", "name": "one/i/c", "value": 3}"#,
-        r#"{"op": "add_param", "in": "outer", "name": "new", "type": "bool", "default": true}"#,
-        r#"{"op": "rename_param", "in": "inner", "name": "k", "to": "z"}"#,
-    ];
-    // Each a valid file with another content.
-    let edits: [&[flat::Edit<'_>]; 6] = [
-        &[],
-        &[(
-            "sub/inner.nfgraph",
-            "inport u quantity=\"1\"",
-            "inport u quantity=\"time\"",
-        )],
-        &[(
-            "sub/inner.nfgraph",
-            "param c type=float",
-            "param c2 type=float",
-        )],
-        &[("sub/inner.nfgraph", "outport z", "outport other")],
-        &[
-            ("sub/inner.nfgraph", "module=gain", "module=missing"),
-            ("sub/inner.nfgraph", "schedule run", "schedule stop"),
-        ],
-        &[("b.nfvars", "two/j/k\" 7", "two/none\" #true")],
-    ];
-    let mut expected: Option<Vec<String>> = None;
-    for edits in edits {
-        let mut files: Files = levels();
-        for (path, from, to) in edits {
-            projects::edit(&mut files, path, from, to);
-        }
-        let mut results = Vec::new();
-        let observe = |w: &Memory| {
-            let view = w.view(Origin::Ai).expect("access is on");
-            format!("{:?} {:?}", view.files(), view.diagnostics())
-        };
-        let mut w = open_for_ai(&files, flat::NAME, ai);
-        results.push(observe(&w));
-        for json in batches {
-            let result = apply(&mut w, Origin::Ai, json);
-            results.push(observe(&w));
-            let undone = result.is_ok().then(|| w.undo(Origin::Ai).is_ok());
-            results.push(format!("{json} {result:?} {undone:?}"));
-            let visible = ["outer.nfgraph", "a.nfvars", flat::NAME, "top.nfgraph"];
-            results.extend(visible.map(|path| text(&w, path)));
-            w = open_for_ai(&files, flat::NAME, ai);
-        }
-        let expected = expected.get_or_insert_with(|| results.clone());
-        for (found, expected) in results.iter().zip(expected.iter()) {
-            assert_eq!(found, expected, "{edits:?}");
-        }
-    }
-}
-
-/// An error in visible files is reported beside hidden ones.
-#[test]
-fn visible_errors_are_reported() {
+fn a_file_outside_of_the_project_is_unknown() {
     let mut files = levels();
-    projects::edit(
-        &mut files,
-        "sub/inner.nfgraph",
-        "module=sum",
-        "module=secret",
-    );
-    projects::edit(&mut files, "sub/inner.nfgraph", "param=k", "param=secret");
-    let found = |ai: &str| {
-        let w = open_for_ai(&files, flat::NAME, ai);
-        let findings = w.view(Origin::Ai).expect("access is on").diagnostics();
-        let paths: Vec<_> = findings.diagnostics.into_iter().map(|d| d.path).collect();
-        (findings.has_hidden_files, paths)
-    };
-    let (has_hidden, paths) = found("ai default=read");
-    assert!(!has_hidden);
-    assert_eq!(
-        paths
-            .iter()
-            .filter(|path| *path == "sub/inner.nfgraph")
-            .count(),
-        2
-    );
-    let (has_hidden, paths) = found("ai default=read { level \"top.nfgraph\" off; }");
-    assert!(has_hidden);
-    assert_eq!(
-        paths
-            .iter()
-            .filter(|path| *path == "sub/inner.nfgraph")
-            .count(),
-        2,
-        "{paths:?}"
-    );
-    let (has_hidden, paths) = found("ai default=read { level \"sub\" off; }");
-    assert!(has_hidden);
-    assert_eq!(paths, Vec::<String>::new());
+    files.insert("notes.txt".to_owned(), b"private".to_vec());
+    files.insert("../other.nfgraph".to_owned(), b"private".to_vec());
+    let w = open_for_ai(&files, flat::NAME, "ai default=edit");
+    let view = w.view(Origin::Ai).expect("access is on");
+    for path in [
+        "notes.txt",
+        "../other.nfgraph",
+        "sub/none.nfgraph",
+        "../project/outer.nfgraph",
+        "OUTER.nfgraph",
+        "/etc/passwd",
+    ] {
+        let error = view.read(path).map_err(|error| error.to_string());
+        assert_eq!(error, Err(format!("[access error]: Unknown file {path}")));
+    }
 }
 
+/// Neither an error in the project file nor one in another file keeps a client from
+/// reading, and no file changes meanwhile.
 #[test]
-fn a_project_with_errors_tells_an_ai_client_nothing_hidden() {
+fn a_client_reads_a_project_with_errors() {
     let mut files = levels();
     projects::edit(
         &mut files,
@@ -691,58 +596,30 @@ fn a_project_with_errors_tells_an_ai_client_nothing_hidden() {
         "schedule run",
         "secret run",
     );
-    let mut w = open_for_ai(&files, flat::NAME, "ai default=edit { level \"sub\" off; }");
+    let mut w = open_for_ai(&files, flat::NAME, "ai default=edit");
     assert!(w.loaded().is_none());
-    assert_refused(
-        &mut w,
-        MOVE,
-        "[project error]: Cannot edit project with errors",
-    );
-    assert_eq!(
-        w.view(Origin::Ai)
-            .expect("access is on")
-            .diagnostics()
-            .diagnostics,
-        []
-    );
-    let error = apply(&mut w, Origin::User, MOVE).expect_err("file has an error");
-    assert_eq!(
-        error,
-        "[project error]: Cannot edit project with errors, Unknown node secret in sub/inner.nfgraph"
-    );
-    let paths: Vec<_> = w
-        .view(Origin::Ai)
-        .expect("access is on")
-        .files()
-        .into_iter()
-        .map(|file| file.path)
-        .collect();
-    assert_eq!(
-        paths,
-        [
-            "a.nfvars",
-            "b.nfvars",
-            "flat.nfproj",
-            "outer.nfgraph",
-            "top.nfgraph"
-        ]
-    );
+    let error = "[project error]: Cannot edit project with errors, Unknown node secret in sub/inner.nfgraph";
+    assert_refused(&mut w, MOVE, error);
+    let own = [
+        "a.nfvars",
+        "b.nfvars",
+        "flat.nfproj",
+        "outer.nfgraph",
+        "sub/inner.nfgraph",
+        "top.nfgraph",
+    ];
+    assert_reads_all(&w, &own);
 
     // Without a readable project file, no level is known.
     projects::edit(&mut files, flat::NAME, "name flat", "name");
-    let mut w = Workspace::open(files, flat::NAME).expect("file is readable");
-    w.set_ai_consent(Some(Access::Edit));
-    assert!(w.view(Origin::Ai).is_err());
-    assert_refused(
-        &mut w,
-        MOVE,
-        "[access error]: Cannot access project, access unknown",
-    );
-    // Without consent, the state of the file stays with the user.
+    let mut w = open_for_ai(&files, flat::NAME, "ai default=edit");
+    assert_reads_all(&w, &[]);
+    let view = w.view(Origin::Ai).expect("access is on");
+    assert!(view.diagnostics().iter().any(|d| d.path == flat::NAME));
+    assert_nothing_changes(&mut w);
+    // Without consent, a client gets nothing.
     w.set_ai_consent(None);
-    assert_refused(
-        &mut w,
-        MOVE,
-        "[access error]: Cannot access project, access off",
-    );
+    let off = "[access error]: Cannot access project, access off";
+    assert_refused(&mut w, MOVE, off);
+    assert!(w.view(Origin::Ai).is_err());
 }

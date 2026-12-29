@@ -189,16 +189,9 @@ fn an_answer_has_type_class_and_warning() {
 fn a_view_has_the_warning_and_no_error() {
     let files = files();
     let user = open(&files, flat::NAME);
-    // The finding depends on no value of a param, so it is told beside a hidden file.
-    let ai = open_for_ai(
-        &files,
-        flat::NAME,
-        "ai default=read { level \"a.nfvars\" off; }",
-    );
+    let ai = open_for_ai(&files, flat::NAME, "ai default=read");
     for (workspace, origin) in [(&user, Origin::User), (&ai, Origin::Ai)] {
-        let findings = workspace.view(origin).expect("access is on").diagnostics();
-        assert_eq!(findings.has_hidden_files, origin == Origin::Ai);
-        let found = findings.diagnostics;
+        let found = workspace.view(origin).expect("access is on").diagnostics();
         assert!(found.iter().all(|d| d.severity == Severity::Warning));
         let warnings = found.iter().filter(|d| d.headline.contains(" uses "));
         assert_eq!(warnings.count(), 2, "{origin:?} {found:?}");
@@ -280,18 +273,4 @@ fn a_drawing_has_signs_and_permits() {
     let query = view.query();
     let svg = query.drawing(None).expect("graph is drawn");
     assert!(!svg.contains("ffc107") && !svg.contains("c80a9a"));
-}
-
-/// A graph with a dangerous block in a hidden graph looks like one without.
-#[test]
-fn a_drawing_for_an_ai_client_has_nothing_of_hidden_graphs() {
-    let ai = "ai default=edit { level \"part.nfgraph\" off; }";
-    let workspace = open_for_ai(&files(), flat::NAME, ai);
-    let view = workspace.view(Origin::Ai).expect("access is on");
-    let query = view.query();
-    let svg = query.drawing(Some("top.nfgraph")).expect("graph is drawn");
-    assert!(!svg.contains("arming_always"));
-    assert!(svg.contains("o: graph outer"));
-    // One of its own.
-    assert!(svg.contains("odd (experiment): Dangerous module"));
 }

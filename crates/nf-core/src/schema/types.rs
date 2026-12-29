@@ -596,9 +596,10 @@ impl fmt::Display for ArgumentValue {
 }
 
 /// Access of AI clients to a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Access {
     Off,
+    #[default]
     Read,
     Edit,
 }

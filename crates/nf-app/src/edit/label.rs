@@ -498,9 +498,9 @@ impl Draft<'_> {
     }
 
     /// Returns the shape of a block with the ports of what it instantiates, or with
-    /// those that the graph shows when they are unknown or hidden.
+    /// those that the graph shows when they are unknown.
     fn shape(&self, graph: &Graph, block: &Block) -> Shape {
-        let interface = match self.visible_target(block) {
+        let interface = match self.addressed_target(block) {
             Some(Target::Module(module)) => {
                 nf_layout::Interface::Module(module, self.base.catalog().symbol_of(block))
             }
