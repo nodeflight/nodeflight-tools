@@ -149,7 +149,7 @@ pub enum WriteError {
     },
 }
 
-/// Reason why [`set`] does not change a value. `Display` writes the message with its error
+/// Reason why [`check`] fails, or [`set`] does not change a value. `Display` writes the message with its error
 /// code.
 #[derive(Debug)]
 pub enum SetError {
@@ -189,18 +189,13 @@ pub fn write<T: Transport, C: Clock>(
         })
 }
 
-/// Writes a value in place of the one that the user has seen, `seen`, on the device with the
-/// chip ID `chip`. Returns the value that the device then has.
-///
-/// The protocol has no write with a condition: a write of the device itself between the
-/// comparison and this one is lost.
-pub fn set<T: Transport, C: Clock>(
+/// Checks that the device with the chip ID `chip` still has the value that the user has seen.
+pub fn check<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
     chip: Option<&ChipId>,
     name: &ParameterName,
     seen: Value,
-    new: Value,
-) -> Result<Value, SetError> {
+) -> Result<(), SetError> {
     let found = session.chip_id()?;
     if found.as_ref() != chip {
         let expected = chip.cloned();
@@ -216,6 +211,22 @@ pub fn set<T: Transport, C: Clock>(
         let name = name.clone();
         return Err(SetError::OtherValue { name, seen, found });
     }
+    Ok(())
+}
+
+/// Writes a value in place of the one that the user has seen, `seen`, on the device with the
+/// chip ID `chip`. Returns the value that the device then has.
+///
+/// The protocol has no write with a condition: a write of the device itself between the
+/// comparison and this one is lost.
+pub fn set<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+    chip: Option<&ChipId>,
+    name: &ParameterName,
+    seen: Value,
+    new: Value,
+) -> Result<Value, SetError> {
+    check(session, chip, name, seen)?;
     write(session, name, new).map_err(SetError::Write)
 }
 
