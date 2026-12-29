@@ -219,6 +219,28 @@ fn frames_with_1000_blocks() {
     let block = "sum20_10";
     editor.select(block);
     let selected = measure("frame with a selected block", &mut editor);
+    // The list has a line for each output that fits, and all of them are built in each frame.
+    editor.push("Input a");
+    let bare = |editor: &mut Editor| (0..FRAMES).map(|_| bare_frame(editor, None)).collect();
+    let mut listed = Vec::new();
+    for (name, text) in [("sources", None), ("filtered sources", Some("sum20"))] {
+        if let Some(text) = text {
+            editor.write(text);
+        }
+        let is_there = |source: &str| editor.has(&format!("wire {source}.out"));
+        assert!(is_there("sum20_9") && is_there("gen0") == text.is_none());
+        listed.push(measure(
+            &format!("frame with {name} of an input"),
+            &mut editor,
+        ));
+        let times = bare(&mut editor);
+        listed.push(report(
+            &format!("bare frame with {name} of an input"),
+            times,
+        ));
+    }
+    editor.key(Modifiers::NONE, Key::Escape);
+    editor.steps(3);
     let start = editor.grab(block, vec2(20.0, 0.0));
     let mut dragged = Vec::new();
     for round in 0..10 {
@@ -256,7 +278,10 @@ fn frames_with_1000_blocks() {
         bare_panned,
         selected,
         dragged,
-    ] {
+    ]
+    .into_iter()
+    .chain(listed)
+    {
         assert!(time < LARGE_BUDGET, "{time:?}");
     }
 }
