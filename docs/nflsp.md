@@ -147,6 +147,11 @@ a compiled project.
 The name of a label or a tag has no use in another file, so an error there does not
 prevent its rename.
 
+A name in `show` of an instance stands for a param before an inport, and is there once.
+When a param or an inport gets a name that the `show` node already has, the old name
+leaves the node. So does the name of an inport that gets the name of a param. A `show`
+node without names goes with its line.
+
 A rename does not move nodes. The canonical form sorts blocks and other nodes by
 name, so `nfutil fmt --check` can report a file after a rename until it is
 formatted.
@@ -155,6 +160,12 @@ The execution order of blocks that do not depend on each other follows their
 names, so a rename of a block can change it. The rename then takes place, and the
 server shows a message per schedule:
 `[rename warning]: Changed execution order of schedule fast in bench.nfproj`.
+
+A scenario with a syntax error does not prevent a rename, and none of its text changes.
+The server shows a message per scenario that contains the name as a word and whose
+`project` is a project of the item or cannot be read:
+`[rename warning]: Syntax error in scenario scenarios/loop.nfscen, not renamed`. The path
+is relative to the directory of the project; without a known project it is the file name.
 
 ### Formatting
 
@@ -276,8 +287,9 @@ error `ContentModified`. For a rename, a change of any document counts.
 - No rename in netlists, and no formatting of them.
 - The `catalog` of a scenario and the path of a `playback` have no definition to
   go to.
-- A rename does not change a scenario that has a syntax error, and does not
-  report it.
+- A rename does not change a scenario that has a syntax error. A message names the
+  scenario, unless the graph of the item is in no project and the error hides the
+  `graph` node that lists it.
 - A rename in a library does not find uses in projects and libraries that are
   outside of the search.
 - Semantic tokens of whole documents only, without ranges and differences.

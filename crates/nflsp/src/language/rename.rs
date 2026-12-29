@@ -28,9 +28,11 @@ use nf_kdl::Word;
 
 use super::document::Document;
 use super::edit::{TextEdit, apply};
+use super::left_out::{is_left_out, left_out};
 use super::navigate::{places, related_files};
 use super::path;
 use super::project::{first_text, text_of};
+use super::shown::{self, NewName};
 use super::snapshot::Snapshot;
 use super::symbol::{self, BlockType, Instances, Local, LocalKind, Role, Symbol, Tag, block_types};
 
@@ -206,30 +208,60 @@ fn is_defined(snapshot: &Snapshot, item: &Item) -> bool {
     !definitions.is_empty()
 }
 
+/// Returns whether a param has the name `new` that an inport gets.
+fn is_covered(snapshot: &Snapshot, item: &Item, new: &str) -> bool {
+    match item {
+        Item::Local(Local {
+            scope,
+            kind: LocalKind::Inport,
+            ..
+        }) => {
+            let param = Local::new(scope, LocalKind::Param, new);
+            is_defined(snapshot, &Item::Local(param))
+        }
+        Item::Local(_) | Item::Tag(_) => false,
+    }
+}
+
 /// Edits of a rename that is not refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Renamed {
     /// By file.
     pub edits: BTreeMap<String, Vec<TextEdit>>,
-    pub warnings: Vec<Reordered>,
+    pub warnings: Vec<Warning>,
 }
 
-/// Schedule whose blocks run in another order after a rename. The compiler
-/// orders blocks that do not depend on each other by name.
+/// Effect of a rename that its edits do not show.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Reordered {
-    /// Name of the project file.
-    project: String,
-    schedule: String,
+pub enum Warning {
+    /// Schedule whose blocks run in another order. The compiler orders blocks
+    /// that do not depend on each other by name.
+    Reordered {
+        /// Name of the project file.
+        project: String,
+        schedule: String,
+    },
+    /// Scenario with a syntax error, which keeps the old name.
+    LeftOut {
+        /// Path relative to the directory of the project, or the file name.
+        scenario: String,
+    },
 }
 
-impl fmt::Display for Reordered {
+impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { project, schedule } = self;
-        write!(
-            f,
-            "[rename warning]: Changed execution order of schedule {schedule} in {project}"
-        )
+        f.write_str("[rename warning]: ")?;
+        match self {
+            Self::Reordered { project, schedule } => {
+                write!(
+                    f,
+                    "Changed execution order of schedule {schedule} in {project}"
+                )
+            }
+            Self::LeftOut { scenario } => {
+                write!(f, "Syntax error in scenario {scenario}, not renamed")
+            }
+        }
     }
 }
 
@@ -289,14 +321,24 @@ pub fn rename(
         }
     }
 
-    let mut edits: BTreeMap<String, Vec<TextEdit>> = BTreeMap::new();
+    let mut uses: BTreeMap<String, Vec<Span>> = BTreeMap::new();
     let files = related_files(snapshot, item.scope());
     for place in places(snapshot, &files, &item.symbol(), |role| role != Role::Value) {
-        edits.entry(place.path.clone()).or_default().push(TextEdit {
-            span: place.range(),
-            text: new.to_owned(),
-        });
+        let range = place.range();
+        uses.entry(place.path).or_default().push(range);
     }
+    let new_name = NewName {
+        text: new,
+        is_covered: is_covered(snapshot, &item, new),
+    };
+    let edits = uses.into_iter().filter_map(|(path, places)| {
+        let document = snapshot.document(&path).ok()?;
+        if is_left_out(&document) {
+            return None;
+        }
+        Some((path, shown::edits(&document, places, new_name)))
+    });
+    let edits: BTreeMap<String, Vec<TextEdit>> = edits.collect();
 
     // Projects that share an edited file can give the name another meaning.
     let mut projects = BTreeSet::new();
@@ -345,6 +387,10 @@ pub fn rename(
             ));
         }
     }
+    if let Some(local) = item.shared() {
+        let scenarios = left_out(snapshot, &files, local).into_iter();
+        warnings.extend(scenarios.map(|scenario| Warning::LeftOut { scenario }));
+    }
     Ok(Renamed { edits, warnings })
 }
 
@@ -352,12 +398,12 @@ pub fn rename(
 ///
 /// The blocks with another name are left out: they keep their order among each
 /// other, so when one of them moves, a block that keeps its name moves too.
-fn reordered(project: &str, before: &Computed, after: &Computed) -> BTreeSet<Reordered> {
+fn reordered(project: &str, before: &Computed, after: &Computed) -> BTreeSet<Warning> {
     let moved = before.places.iter().filter(|(name, place)| {
         let after = after.places.get(*name);
         after.is_some_and(|after| after != *place)
     });
-    let schedules = moved.map(|(_, place)| Reordered {
+    let schedules = moved.map(|(_, place)| Warning::Reordered {
         project: project.to_owned(),
         schedule: place.schedule.to_string(),
     });

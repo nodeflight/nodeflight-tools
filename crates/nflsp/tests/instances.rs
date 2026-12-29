@@ -25,6 +25,8 @@ use common::core::projects::{Files, load, servo_wave};
 use common::{add, cursor, edit, example, flat, nested, opened, shown, snapshot, submodule, text};
 use nf_core::Span;
 use nf_core::compile::compile;
+use nf_core::format::Format;
+use nf_core::model::canonical;
 use nflsp::language::complete::complete;
 use nflsp::language::diagnostics::check;
 use nflsp::language::edit::apply;
@@ -275,6 +277,126 @@ fn shown_names_lead_to_the_interface_and_follow_a_rename() {
     let renamed = renamed(&memory, OFFSET, at, "moved_by").expect("name can change");
     assert!(text(&renamed, MIDDLE).contains(&shown("raw moved_by")));
     assert!(findings(&snapshot(&renamed)).is_empty());
+}
+
+/// Returns the nested project with an inport `both` in the graph `offset`, which
+/// has a param of this name, and with `node` in its instance `second`.
+fn showing(node: &str) -> Memory {
+    let mut memory = nested();
+    let ports =
+        "param both type=float quantity=\"1\" default=1\ninport both { at 9 9; }\ninport raw";
+    edit(&mut memory, OFFSET, "inport raw", ports);
+    let block = "block second graph=offset { at 0 0; arg loop=run; ";
+    edit(&mut memory, MIDDLE, block, &format!("{block}{node}"));
+    let feed = "arg loop=run; param shift from=bias; input raw from=\"feed\"; ";
+    edit(
+        &mut memory,
+        MIDDLE,
+        feed,
+        &format!("{feed}input both from=\"feed\"; "),
+    );
+    let feed = "input raw from=\"first.moved\"; ";
+    edit(
+        &mut memory,
+        MIDDLE,
+        feed,
+        &format!("{feed}input both from=\"feed\"; "),
+    );
+    memory
+}
+
+/// A name of a param and an inport stands for the param, and `show` has it once.
+#[test]
+fn a_shown_name_stays_single_in_a_rename() {
+    for (names, item, new, expected) in [
+        ("raw shift", "param sh|ift", "raw", "show raw; "),
+        ("shift raw", "param sh|ift", "raw", "show raw; "),
+        ("shift", "param sh|ift", "raw", "show raw; "),
+        (
+            "raw shift both",
+            "inport r|aw",
+            "shift",
+            "show shift both; ",
+        ),
+        ("both   raw", "inport r|aw", "shift", "show both; "),
+        ("both raw", "inport r|aw", "new", "show both new; "),
+        ("\"raw\"shift", "inport r|aw", "shift", "show shift; "),
+        ("raw", "inport r|aw", "shift", ""),
+        ("both", "inport bo|th", "new", "show both; "),
+        ("both raw", "param bo|th", "new", "show new raw; "),
+        ("both raw", "param bo|th", "raw", "show raw; "),
+        // A name without a meaning gets one.
+        ("shift lost", "param sh|ift", "lost", "show lost; "),
+        ("lost raw", "inport r|aw", "lost", "show lost; "),
+    ] {
+        let case = format!("{names}: {item} => {new}");
+        let memory = showing(&format!("show {names}; "));
+        let at = cursor(&memory, OFFSET, item);
+        let after = renamed(&memory, OFFSET, at, new);
+        let after = after.unwrap_or_else(|error| panic!("{case}: {error}"));
+        let block = format!("block second graph=offset {{ at 0 0; arg loop=run; {expected}input");
+        let found = text(&after, MIDDLE);
+        assert!(found.contains(&block), "{case}: {found}");
+        assert!(
+            findings(&snapshot(&after))
+                .iter()
+                .all(|f| f.contains("lost")),
+            "{case}"
+        );
+    }
+}
+
+/// Returns the text of a graph in the form of `nfutil fmt`.
+fn formatted(memory: &Memory, path: &str) -> String {
+    let state = snapshot(memory);
+    let document = state.document(path).expect("file exists");
+    canonical(&document.source(), Format::Graph).expect("graph is valid")
+}
+
+#[test]
+fn a_file_without_a_shown_name_stays_canonical() {
+    for (names, item, new, expected) in [
+        ("raw shift", "inport r|aw", "shift", &["    show shift"][..]),
+        ("raw both", "param bo|th", "raw", &["    show raw"]),
+        ("raw", "inport r|aw", "shift", &[]),
+    ] {
+        let mut memory = showing(&format!("show {names}; "));
+        let canonical = formatted(&memory, MIDDLE);
+        memory.insert(MIDDLE.to_owned(), canonical.clone().into_bytes());
+        let at = cursor(&memory, OFFSET, item);
+        let after = renamed(&memory, OFFSET, at, new).expect("name can change");
+        let found = text(&after, MIDDLE);
+        assert_eq!(formatted(&after, MIDDLE), found, "{names}");
+        let is_shown = |line: &&str| line.contains("show");
+        let shown: Vec<_> = found.lines().filter(is_shown).collect();
+        assert_eq!(shown, expected, "{names}");
+        let removed = canonical.lines().count() - found.lines().count();
+        assert_eq!(removed, 1 - expected.len(), "{names}");
+    }
+}
+
+/// The nodes around the one that goes keep their lines and comments.
+#[test]
+fn a_shown_node_goes_with_its_line() {
+    for (node, expected) in [
+        ("\n    show raw // Shown.\n    ", "\n    "),
+        (
+            "\n    // Above.\n    show raw;\r\n    ",
+            "\n    // Above.\n    ",
+        ),
+        ("\n    show raw ; ", "\n    "),
+        ("show raw // Shown.\n    ", "// Shown.\n    "),
+        ("show raw\n    ", "\n    "),
+    ] {
+        let memory = showing(node);
+        let at = cursor(&memory, OFFSET, "inport r|aw");
+        let after = renamed(&memory, OFFSET, at, "shift").expect("name can change");
+        let start = "block second graph=offset { at 0 0; arg loop=run;";
+        let found = text(&after, MIDDLE);
+        let (_, found) = found.split_once(start).expect("block exists");
+        let (found, _) = found.split_once("input").expect("block has an input");
+        assert_eq!(found.trim_start_matches(' '), expected, "{node:?}");
+    }
 }
 
 /// Every name that the project defines can change, wherever it is used, and

@@ -352,3 +352,92 @@ fn a_rename_changes_the_names_in_scenarios() {
     let of_scenario = used.iter().filter(|place| place.starts_with(LOOP));
     assert_eq!(of_scenario.count(), 4, "{used:?}");
 }
+
+/// Renames the item of `path` at `pattern`. Returns the changed files and the
+/// warnings.
+fn renamed(memory: &Memory, path: &str, pattern: &str, new: &str) -> (Vec<String>, Vec<String>) {
+    let state = snapshot(memory);
+    let renamed = rename(&state, path, cursor(memory, path, pattern), new);
+    let renamed = renamed.unwrap_or_else(|refusal| panic!("{pattern}: {refusal}"));
+    let warnings = renamed.warnings.iter().map(ToString::to_string);
+    (renamed.edits.into_keys().collect(), warnings.collect())
+}
+
+const PI: &str = "/w/pi.nfgraph";
+
+/// A part of a scenario with a syntax error can be read, but none of it changes.
+#[test]
+fn a_rename_names_the_scenarios_with_a_syntax_error() {
+    let warning = |file: &str| {
+        vec![format!(
+            "[rename warning]: Syntax error in scenario {file}, not renamed"
+        )]
+    };
+    let relative = warning("scenarios/loop.nfscen");
+    let mut memory = scenarios();
+    let (files, warnings) = renamed(&memory, PI, "param k|i", "gain_i");
+    assert!(files.iter().any(|file| file == LOOP), "{files:?}");
+    assert_eq!(warnings, [""; 0]);
+
+    edit(&mut memory, LOOP, "duration 1.0", "duration (s)1.0");
+    for (path, pattern) in [
+        (PI, "param k|i"),
+        (PI, "outport u|"),
+        (GRAPH, "block ct|rl"),
+        (GRAPH, "schedule pl|ant"),
+        (GRAPH, "inport set|point"),
+    ] {
+        let (files, warnings) = renamed(&memory, path, pattern, "zz_new");
+        assert!(
+            files.iter().any(|file| file == path),
+            "{pattern}: {files:?}"
+        );
+        assert!(
+            !files.iter().any(|file| file == LOOP),
+            "{pattern}: {files:?}"
+        );
+        assert_eq!(warnings, relative, "{pattern}");
+    }
+    // The scenario has no such word: `err` is a part of others only.
+    edit(
+        &mut memory,
+        LOOP,
+        "record \"ctrl.u\"",
+        "record \"ctrl.u\" // errors my_err err2",
+    );
+    assert_eq!(renamed(&memory, GRAPH, "block er|r", "zz_new").1, [""; 0]);
+
+    // Other files cannot use the name of a label.
+    let mut labelled = memory.clone();
+    let label = "label y from=\"plant.out\" { at 9 9; tag now { at 9 19; }; }\nblock ctrl";
+    edit(&mut labelled, GRAPH, "block ctrl", label);
+    assert_eq!(renamed(&labelled, GRAPH, "label y|", "zz_new").1, [""; 0]);
+    assert_eq!(
+        renamed(&labelled, GRAPH, "outport y|", "zz_new").1,
+        relative
+    );
+
+    // The project is not known.
+    let mut unknown = memory.clone();
+    edit(
+        &mut unknown,
+        LOOP,
+        "project \"../loop-sim.nfproj\"",
+        "project (p)\"../loop-sim.nfproj",
+    );
+    assert_eq!(
+        renamed(&unknown, PI, "param k|i", "zz_new").1,
+        warning("loop.nfscen")
+    );
+    let mut bytes = memory[LOOP].clone();
+    bytes.push(0xff);
+    let mut binary = memory.clone();
+    binary.insert(LOOP.to_owned(), bytes);
+    assert_eq!(
+        renamed(&binary, PI, "param k|i", "zz_new").1,
+        warning("loop.nfscen")
+    );
+    // It is another one.
+    edit(&mut memory, LOOP, "../loop-sim.nfproj", "../other.nfproj");
+    assert_eq!(renamed(&memory, PI, "param k|i", "zz_new").1, [""; 0]);
+}
