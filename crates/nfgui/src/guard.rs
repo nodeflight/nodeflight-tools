@@ -46,22 +46,24 @@ impl fmt::Display for Scope {
     }
 }
 
-/// Guard of one [`Scope`]. The times are those of the window, in seconds.
+/// Time after something new in the window, such as the change of a [`Scope`]. The times are
+/// those of the window, in seconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-enum Guard {
+pub enum Guard {
     #[default]
     Off,
     /// No frame has shown the change to the user yet.
     Unseen,
     /// The change is on the window since a time.
     Shown(f64),
-    /// As `Shown`, and the user holds a button or has a menu open. The guard stays on until
-    /// that ends.
+    /// As `Shown`, and the user holds a button or a key, or has a menu open. The guard stays on
+    /// until that ends.
     Held(f64),
 }
 
 impl Guard {
-    fn begin(&mut self, now: f64) {
+    /// Begins a frame that the user sees.
+    pub fn begin(&mut self, now: f64) {
         match *self {
             Self::Unseen => *self = Self::Shown(now),
             Self::Shown(since) if now - since >= TIME => *self = Self::Off,
@@ -69,11 +71,24 @@ impl Guard {
         }
     }
 
-    fn end(&mut self, is_held: bool) {
+    /// Ends a frame after its actions.
+    pub fn end(&mut self, is_held: bool) {
         match *self {
             Self::Shown(since) if is_held => *self = Self::Held(since),
             Self::Held(since) if !is_held => *self = Self::Shown(since),
             Self::Off | Self::Unseen | Self::Shown(_) | Self::Held(_) => {}
+        }
+    }
+
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+
+    /// Returns the time until the guard ends by itself.
+    pub fn rest(self, now: f64) -> Option<f64> {
+        match self {
+            Self::Shown(since) => Some((since + TIME - now).max(0.0)),
+            Self::Off | Self::Unseen | Self::Held(_) => None,
         }
     }
 }
@@ -111,10 +126,7 @@ impl Guards {
     /// Returns the time until the next guard ends by itself.
     pub fn rest(&self, now: f64) -> Option<f64> {
         let guards = [self.project, self.selection, self.panels].into_iter();
-        let rests = guards.filter_map(|guard| match guard {
-            Guard::Shown(since) => Some((since + TIME - now).max(0.0)),
-            Guard::Off | Guard::Unseen | Guard::Held(_) => None,
-        });
+        let rests = guards.filter_map(|guard| guard.rest(now));
         rests.reduce(f64::min)
     }
 
@@ -171,7 +183,7 @@ impl Guards {
             Scope::Selection => self.selection,
             Scope::Panels => self.panels,
         };
-        guard != Guard::Off
+        guard.is_on()
     }
 
     fn all(&mut self) -> impl Iterator<Item = &mut Guard> {

@@ -19,7 +19,7 @@ use std::convert::Infallible;
 use std::fmt;
 
 use nf_app::query::{Diagnostics, Finding, Query, StepAnswer};
-use nf_app::{BatchError, Revision, Revisions, Storage, View};
+use nf_app::{Additions, BatchError, Revision, Revisions, Storage, View};
 use nf_core::diff;
 use nf_core::digest::Digest;
 use nf_core::format::FileKind;
@@ -28,7 +28,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
 use crate::editor::{Busy, Sight, ViewError};
-use crate::host::{Held, Unavailable};
+use crate::host::{EditError, Held, Unavailable};
 
 /// Largest text of an answer in bytes, some 20000 tokens.
 pub(crate) const LIMIT: usize = 60_000;
@@ -45,6 +45,8 @@ pub(crate) enum Failure {
     Held(Held),
     Project(nf_app::Error),
     Refused(BatchError),
+    /// The batch adds these blocks, and the editor asks the user about it.
+    Asked(Additions),
     /// The edit did not reach the storage.
     NotSaved(nf_app::Error),
     /// The window of the editor is as before.
@@ -106,6 +108,9 @@ impl fmt::Display for Failure {
                 Held::Question => {
                     "[conflict error]: Cannot edit, answer of user to question in editor first"
                 }
+                Held::Confirmation => {
+                    "[conflict error]: Cannot ask user, another edit waits for answer in editor"
+                }
                 Held::Silent => "[editor error]: Missing answer of window, edit dropped",
                 Held::Restless => {
                     "[conflict error]: Cannot edit, project changed during each attempt, edit dropped"
@@ -113,6 +118,9 @@ impl fmt::Display for Failure {
             }),
             Self::Project(error) => error.fmt(f),
             Self::Refused(error) => error.fmt(f),
+            Self::Asked(additions) => {
+                write!(f, "[confirmation error]: {additions}, user asked in editor")
+            }
             Self::NotSaved(error) => write!(f, "{error}, edit dropped, read the files again"),
             Self::View(failure) => failure.fmt(f),
             Self::Internal => f.write_str("[internal error]: Cannot write answer"),
@@ -147,6 +155,17 @@ impl From<Unavailable> for Failure {
 impl From<Infallible> for Failure {
     fn from(never: Infallible) -> Self {
         match never {}
+    }
+}
+
+impl From<EditError<Self>> for Failure {
+    fn from(error: EditError<Self>) -> Self {
+        match error {
+            EditError::Unavailable(reason) => Self::Unavailable(reason),
+            EditError::Held(reason) => Self::Held(reason),
+            EditError::Refused(error) => error,
+            EditError::NotSaved(error) => Self::NotSaved(error),
+        }
     }
 }
 

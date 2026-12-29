@@ -28,6 +28,8 @@
 //!   state.
 //! - The desk also has what the window shows. A call that changes this goes to the window with
 //!   the version of the state that its names are from.
+//! - An edit that needs the consent of the user goes to the window as a question, and the call
+//!   ends. The window has one at a time, which ends with the access.
 //!
 //! The lock of the desk is held for the exchange of a pointer only, so the window never waits
 //! for a call.
@@ -45,10 +47,13 @@ use nf_app::Workspace;
 use nf_core::netlist::Directory;
 use nf_mcp::Server;
 use nf_mcp::http::{HttpServer, StartError};
-use nf_mcp::{Busy, EditError, Editor, Held, Panel, Sight, Target, Unavailable, ViewError};
+use nf_mcp::{
+    Busy, EditError, Editor, Held, Panel, Question, Sight, Target, Unavailable, ViewError,
+};
 use serde_json::json;
 
 use crate::command::ViewCommand;
+use crate::consent::Consent;
 use crate::host::Wake;
 use crate::kept::{KeepError, Kept};
 use crate::sight;
@@ -166,6 +171,7 @@ impl ClientAccess {
                 link: Link {
                     desk,
                     waiting,
+                    consent: None,
                     _server: server,
                 },
                 started,
@@ -201,6 +207,13 @@ impl ClientAccess {
             Self::Off | Self::Failed { .. } => None,
         }
     }
+
+    pub fn link_mut(&mut self) -> Option<&mut Link> {
+        match self {
+            Self::Starting { link, .. } | Self::Running { link, .. } => Some(link),
+            Self::Off | Self::Failed { .. } => None,
+        }
+    }
 }
 
 /// Side of the window. The access ends with the value: from then on, no call gets the
@@ -208,6 +221,8 @@ impl ClientAccess {
 pub struct Link {
     desk: Arc<Desk>,
     waiting: Receiver<Call>,
+    /// Edit that the user has not decided about.
+    pub consent: Option<Consent>,
     /// Ends the sessions, a moment later.
     _server: HttpServer,
 }
@@ -240,6 +255,7 @@ impl Link {
         self.waiting.try_iter().find(|call| match call {
             Call::Edit(proposal) => proposal.claim(),
             Call::View(request) => request.claim(),
+            Call::Ask(inquiry) => inquiry.claim(),
         })
     }
 
@@ -254,6 +270,7 @@ impl Link {
 pub enum Call {
     Edit(Waiting<Proposal, EditAnswer>),
     View(Waiting<ViewCommand, ViewAnswer>),
+    Ask(Waiting<Inquiry, EditAnswer>),
 }
 
 /// Request of a call to the window, with the way back.
@@ -272,7 +289,14 @@ pub struct Proposal {
     edited: Arc<Project>,
 }
 
-/// What the window does with a proposal.
+/// Edit of a client that needs the consent of the user.
+pub struct Inquiry {
+    /// State that the edit was tried on.
+    base: Arc<Project>,
+    question: Question,
+}
+
+/// What the window does with a proposal or an inquiry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditAnswer {
     Taken,
@@ -339,6 +363,13 @@ impl Proposal {
     }
 }
 
+impl Inquiry {
+    /// Returns the question, if `project` is the state that it is about.
+    pub fn question(self, project: &Arc<Project>) -> Option<Question> {
+        Arc::ptr_eq(&self.base, project).then_some(self.question)
+    }
+}
+
 /// Where the window and the calls meet; nothing once the access has ended.
 struct Desk(Mutex<Option<Sheet>>);
 
@@ -385,7 +416,7 @@ impl Served {
     }
 
     /// Lets the window answer a request until `end`; `None` when it does not.
-    fn ask<T, A>(
+    fn request<T, A>(
         &self,
         request: T,
         call: impl FnOnce(Waiting<T, A>) -> Call,
@@ -420,7 +451,7 @@ impl Served {
         let end = Instant::now() + PATIENCE;
         for _ in 0..ATTEMPTS {
             let project = self.project().map_err(ViewError::Unavailable)?;
-            let answer = self.ask(make(&project)?, Call::View, end);
+            let answer = self.request(make(&project)?, Call::View, end);
             match answer.map_err(ViewError::Unavailable)? {
                 Some(ViewAnswer::Done) => return Ok(()),
                 Some(ViewAnswer::Outdated) => {}
@@ -458,7 +489,7 @@ impl nf_mcp::Host for Served {
                 return Ok(value);
             }
             let edited = Arc::new(edited);
-            let answer = self.ask(Proposal { base, edited }, Call::Edit, end);
+            let answer = self.request(Proposal { base, edited }, Call::Edit, end);
             match answer.map_err(EditError::Unavailable)? {
                 Some(EditAnswer::Taken) => return Ok(value),
                 Some(EditAnswer::Outdated) => {}
@@ -504,6 +535,26 @@ impl Editor for Served {
                 ViewCommand::ClosePanel(panel.into())
             })
         })
+    }
+
+    fn ask<E>(
+        &mut self,
+        find: impl Fn(&Project) -> Result<Question, E>,
+    ) -> Result<(), EditError<E>> {
+        self.enter().map_err(EditError::Unavailable)?;
+        let end = Instant::now() + PATIENCE;
+        for _ in 0..ATTEMPTS {
+            let base = self.project().map_err(EditError::Unavailable)?;
+            let question = find(&base).map_err(EditError::Refused)?;
+            let answer = self.request(Inquiry { base, question }, Call::Ask, end);
+            match answer.map_err(EditError::Unavailable)? {
+                Some(EditAnswer::Taken) => return Ok(()),
+                Some(EditAnswer::Outdated) => {}
+                Some(EditAnswer::Held(reason)) => return Err(EditError::Held(reason)),
+                None => return Err(EditError::Held(Held::Silent)),
+            }
+        }
+        Err(EditError::Held(Held::Restless))
     }
 }
 

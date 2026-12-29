@@ -635,7 +635,7 @@ fn a_question_about_a_dangerous_block() {
     assert!(editor.has_part("[conflict error]: Changed file top.nfgraph"));
     assert!(!editor.has("own_2"));
 
-    // Nobody answers a question for the client.
+    // The question about the edit of a client is another one.
     let edit = r#"[{"op": "add_block", "in": "top.nfgraph", "name": "n", "module": "arming_always", "at": [0, 0]}]"#;
     let answer = ai::during(&mut editor, || {
         client.call(
@@ -644,9 +644,10 @@ fn a_question_about_a_dangerous_block() {
         )
     });
     let error = ai::error(answer);
-    assert!(error.starts_with("[confirmation error]"), "{error}");
+    assert!(error.ends_with(", user asked in editor"), "{error}");
     editor.settle();
-    assert!(!editor.has("Add") && !editor.has("n"));
+    assert!(!editor.has("Add") && editor.has_part("Apply edit of AI client?"));
+    assert!(!editor.has("n"));
 }
 
 /// The dialog is about a directory. The edit is one more change that the user has to save

@@ -96,7 +96,7 @@ impl NameField {
     }
 }
 
-const WIDTH: f32 = 440.0;
+pub const WIDTH: f32 = 440.0;
 /// Largest height of the list of blocks with a warning.
 const ADDITIONS_HEIGHT: f32 = 260.0;
 /// Largest height of the list of inputs that lose their source.
@@ -449,12 +449,7 @@ impl AdditionQuestion {
             let area = ScrollArea::vertical().max_height(ADDITIONS_HEIGHT);
             area.show(ui, |ui| {
                 ui.take_available_width();
-                for (index, group) in by_warning(&self.additions).into_iter().enumerate() {
-                    if index > 0 {
-                        ui.add_space(10.0);
-                    }
-                    additions(ui, &group);
-                }
+                warnings(ui, &self.additions);
             });
             ui.add_space(12.0);
             let mut answer = None;
@@ -474,6 +469,16 @@ impl AdditionQuestion {
         });
         let closed = modal.should_close().then_some(AdditionAnswer::Cancel);
         modal.inner.or(closed)
+    }
+}
+
+/// Shows additions with their warnings.
+pub fn warnings(ui: &mut Ui, list: &Additions) {
+    for (index, group) in by_warning(list).into_iter().enumerate() {
+        if index > 0 {
+            ui.add_space(10.0);
+        }
+        additions(ui, &group);
     }
 }
 

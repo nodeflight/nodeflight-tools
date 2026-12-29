@@ -38,6 +38,7 @@ mod channel;
 mod claim;
 mod client;
 mod command;
+mod consent;
 mod dialogs;
 mod dock;
 mod document;
@@ -61,6 +62,7 @@ mod tabs;
 mod theme;
 mod toasts;
 mod windows;
+mod words;
 
 use eframe::egui::{CentralPanel, Key, Label, Ui, ViewportBuilder, ViewportCommand};
 

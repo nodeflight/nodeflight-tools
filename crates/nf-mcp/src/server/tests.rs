@@ -30,21 +30,32 @@ use serde_json::{Value, json};
 use super::{GraphField, Server};
 use crate::answer::LIMIT;
 use crate::arguments::Parameters;
-use crate::editor::{ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Sight, Target, ViewError};
-use crate::host::{EditError, Host, Unavailable};
+use crate::editor::{
+    ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Question, Sight, Target, ViewError,
+};
+use crate::host::{EditError, Held, Host, Unavailable};
 
 const GRAPH: &str = "system.nfgraph";
 
 /// Host like a window: the user sees each edit and saves it.
 #[derive(Clone)]
-struct Window(Arc<Mutex<Workspace<Files>>>, Arc<Mutex<Sight>>);
+struct Window(
+    Arc<Mutex<Workspace<Files>>>,
+    Arc<Mutex<Sight>>,
+    /// The user has not answered it.
+    Arc<Mutex<Option<Question>>>,
+);
 
 impl Window {
     fn new(files: &Files) -> Self {
         let workspace = Workspace::open(files.clone(), "bench-lib.nfproj");
         let mut workspace = workspace.expect("project opens");
         workspace.set_ai_consent(Some(Access::Edit));
-        Self(Arc::new(Mutex::new(workspace)), Arc::default())
+        Self(
+            Arc::new(Mutex::new(workspace)),
+            Arc::default(),
+            Arc::default(),
+        )
     }
 
     fn workspace(&self) -> MutexGuard<'_, Workspace<Files>> {
@@ -117,6 +128,18 @@ impl Editor for Window {
         sight.panel.extend(is_open.then_some(panel));
         Ok(())
     }
+
+    fn ask<E>(
+        &mut self,
+        find: impl Fn(&Workspace<Files>) -> Result<Question, E>,
+    ) -> Result<(), EditError<E>> {
+        let mut open = self.2.lock().expect("no test panics with the lock");
+        if open.is_some() {
+            return Err(EditError::Held(Held::Confirmation));
+        }
+        *open = Some(find(&self.workspace()).map_err(EditError::Refused)?);
+        Ok(())
+    }
 }
 
 fn files() -> Files {
@@ -156,7 +179,7 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
         "commands": [{"op": "move_block", "in": GRAPH, "name": "lp", "at": [1, 1]}],
         "revision": graph["revision"],
     });
-    let answer = json(server.apply_commands(Parameters::new(edit.clone())));
+    let answer = json(server.apply_or_ask(Parameters::new(edit.clone())));
     {
         let workspace = window.workspace();
         assert_eq!(workspace.unsaved().count(), 1);
@@ -168,7 +191,7 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
     let mut next = edit;
     next["revision"] = answer["revision"].clone();
     let error = "[conflict error]: Changed file system.nfgraph, read it again".to_owned();
-    let result = server.apply_commands(Parameters::new(next));
+    let result = server.apply_or_ask(Parameters::new(next));
     assert_eq!(text_of(result), Err(error));
     let step = answer["step"].as_str().expect("edit is a step");
     let undo = || text_of(server.undo(Parameters::new(json!({"step": step}))));
@@ -182,21 +205,98 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
     assert_eq!(window.workspace().unsaved().count(), 0);
 }
 
-/// A client has no way to confirm, also not for a user who has allowed every edit.
+/// Returns the edit that adds a block of a module with a warning.
+fn dangerous(window: &Window, name: &str) -> Value {
+    json!({
+        "label": "Add",
+        "commands": [{"op": "add_block", "in": GRAPH, "name": name, "module": "arming_always", "at": [0, 0]}],
+        "revision": {GRAPH: window.revision()},
+    })
+}
+
 #[test]
-fn a_block_of_a_module_with_a_warning_is_refused() {
+fn a_block_of_a_module_with_a_warning_is_a_question_to_the_user() {
     let window = Window::new(&files());
     let server = Server::of_editor(window.clone());
-    let graph = json(server.get_graph(Parameters::new(json!({}))));
-    let add = json!({
-        "label": "Add",
-        "commands": [{"op": "add_block", "in": GRAPH, "name": "n", "module": "arming_always", "at": [0, 0]}],
-        "revision": graph["revision"],
-    });
-    let error = "[confirmation error]: Unconfirmed arming_always in block n of system.nfgraph, confirm in editor";
-    let result = server.apply_commands(Parameters::new(add));
-    assert_eq!(text_of(result), Err(error.to_owned()));
+    let apply = |edit: &Value| text_of(server.apply_or_ask(Parameters::new(edit.clone())));
+    let open = || window.2.lock().expect("no test panics with the lock");
+    let edit = dangerous(&window, "n");
+    let error = "[confirmation error]: Unconfirmed arming_always in block n of system.nfgraph, user asked in editor";
+    assert_eq!(apply(&edit), Err(error.to_owned()));
+    let question = open().clone().expect("user is asked");
+    assert_eq!(question.label, "Add");
+    assert_eq!(question.commands.len(), 1);
+    assert_eq!(question.additions.iter().count(), 1);
+    assert_eq!(
+        question.revisions,
+        [(GRAPH.to_owned(), window.revision())].into()
+    );
     assert_eq!(window.workspace().undo_steps().count(), 0);
+
+    // One question at a time. The first one stays.
+    let error = "[conflict error]: Cannot ask user, another edit waits for answer in editor";
+    assert_eq!(apply(&dangerous(&window, "m")), Err(error.to_owned()));
+    assert_eq!(open().as_ref(), Some(&question));
+    *open() = None;
+
+    // An edit that the client may not make is no question.
+    window.workspace().set_ai_consent(Some(Access::Read));
+    let error = apply(&edit).expect_err("client can only read");
+    assert!(!error.starts_with("[confirmation error]"), "{error}");
+    window.workspace().set_ai_consent(Some(Access::Edit));
+    window.edit(&format!(
+        r#"[{{"op": "move_block", "in": "{GRAPH}", "name": "gen", "at": [7, 7]}}]"#
+    ));
+    let error = apply(&edit).expect_err("file has changed");
+    assert!(!error.starts_with("[confirmation error]"), "{error}");
+    assert!(open().is_none());
+}
+
+/// Nobody is there to answer.
+#[test]
+fn a_server_without_a_window_asks_nobody() {
+    let window = Window::new(&files());
+    let server = Server::headless(window.clone());
+    let result = server.apply_commands(Parameters::new(dangerous(&window, "n")));
+    let error = "[confirmation error]: Unconfirmed arming_always in block n of system.nfgraph, confirm in editor";
+    assert_eq!(text_of(result), Err(error.to_owned()));
+    assert!(
+        window
+            .2
+            .lock()
+            .expect("no test panics with the lock")
+            .is_none()
+    );
+}
+
+/// The consent is an answer in the window. Neither a tool nor a field of a tool gives it.
+#[test]
+fn no_tool_confirms() {
+    let server = Server::of_editor(Window::new(&files()));
+    let tools = server.tools.list_all();
+    let mut names: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    names.retain(|name| !name.starts_with("get_"));
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "apply_commands",
+            "check_build",
+            "preview_commands",
+            "read_file",
+            "redo",
+            "render_graph",
+            "set_panel",
+            "show",
+            "undo",
+        ]
+    );
+    let apply = tools.iter().find(|tool| tool.name == "apply_commands");
+    let schema = &apply.expect("tool is there").input_schema;
+    let fields = schema["properties"].as_object().expect("tool has fields");
+    let mut fields: Vec<_> = fields.keys().collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["commands", "label", "revision"]);
 }
 
 /// A label of a permit follows the rules of its wires, which need no confirmation.
@@ -216,7 +316,7 @@ fn a_label_of_a_permit_needs_no_confirmation() {
         ],
         "revision": graph["revision"],
     });
-    let answer = json(server.apply_commands(Parameters::new(edit)));
+    let answer = json(server.apply_or_ask(Parameters::new(edit)));
     assert_eq!(answer["changed"], json!([GRAPH]), "{answer}");
     let graph = json(server.get_graph(Parameters::new(json!({"fields": ["reader"]}))));
     assert_eq!(graph["reader"], json!({"armed": {"front": ["state.in"]}}));
@@ -346,7 +446,7 @@ fn a_large_answer_is_an_error_with_a_hint() {
         "commands": [{"op": "move_block", "in": GRAPH, "name": "gen", "at": [1, 1]}],
         "revision": graph["revision"],
     });
-    let answer = json(server.apply_commands(Parameters::new(edit)));
+    let answer = json(server.apply_or_ask(Parameters::new(edit)));
     assert_eq!(answer["diagnostic"].as_array().map(Vec::len), Some(50));
     assert!(answer["omitted"].as_u64() >= Some(150), "{answer}");
     let all = json(server.get_diagnostics(Parameters::new(json!({"severity": "error"}))));

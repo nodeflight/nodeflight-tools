@@ -17,11 +17,12 @@
 
 use std::convert::Infallible;
 
-use nf_app::Workspace;
+use nf_app::command::Command;
+use nf_app::{Additions, Revisions, Workspace};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Host, Unavailable};
+use crate::host::{EditError, Host, Unavailable};
 
 /// Host with a window, which clients look at and point the user to items in.
 ///
@@ -43,6 +44,28 @@ pub trait Editor: Host {
 
     /// Opens a panel and brings it in front of those at the same place, or closes it.
     fn set_panel(&mut self, panel: Panel, is_open: bool) -> Result<(), ViewError<Infallible>>;
+
+    /// Lets the window ask the user the question that `find` returns for the present
+    /// project, and does not wait for the answer. When the project changes in the meantime,
+    /// the editor calls `find` again with the new state. Refuses with
+    /// [`Held::Confirmation`](crate::Held::Confirmation) while the user has such a question.
+    ///
+    /// Only an answer in the window counts as consent. The editor applies the edit then, as
+    /// a step of the client.
+    fn ask<E>(
+        &mut self,
+        find: impl Fn(&Workspace<Self::Storage>) -> Result<Question, E>,
+    ) -> Result<(), EditError<E>>;
+}
+
+/// Edit of a client that adds blocks of modules with a warning, for the user to decide.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    pub label: String,
+    pub commands: Vec<Command>,
+    /// Files that the client has read for the edit.
+    pub revisions: Revisions,
+    pub additions: Additions,
 }
 
 /// What a window shows.

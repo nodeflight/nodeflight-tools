@@ -334,11 +334,19 @@ fn client(ui: &mut Ui, document: &Document, requests: &mut Vec<Request>) {
         ClientAccess::Starting { .. } => "starting".to_owned(),
         ClientAccess::Running { link, .. } => {
             let level = document.client_level().map_or("", client::name);
-            let (since, next) = client::since(link.last_call());
-            if let Some(next) = next {
-                ui.ctx().request_repaint_after(next);
+            if document.consent().is_some_and(|consent| !consent.is_open()) {
+                hint = "An edit of the client needs your consent. The question opens once no \
+                        entry, dialog or choice about changed files is open."
+                    .to_owned();
+                color = Some(ui.visuals().warn_fg_color);
+                format!("{level}, question waits")
+            } else {
+                let (since, next) = client::since(link.last_call());
+                if let Some(next) = next {
+                    ui.ctx().request_repaint_after(next);
+                }
+                format!("{level}, {since}")
             }
-            format!("{level}, {since}")
         }
         ClientAccess::Failed { error, .. } => {
             hint = error.to_string();

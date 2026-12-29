@@ -19,6 +19,7 @@
 mod support;
 
 use nf_app::{Addition, Additions, Basis, BatchError, GraphCopy, Origin, Revisions};
+use nf_core::digest::Digest;
 use nf_core::model::Point;
 use support::common::arming::{GATE, project};
 use support::{Files, Memory, apply, commands, flat, open, open_for_ai, selection, texts};
@@ -422,9 +423,18 @@ fn a_confirmed_batch_stays_that_of_the_ai_client() {
     assert_eq!(step.origin(), Origin::Ai);
 
     // The user agrees to the blocks, not to an edit of a file that the client can only read.
-    let mut w = open_for_ai(&files, flat::NAME, "ai default=read");
-    let error = w.apply_confirmed(Origin::Ai, "Test", &batch, basis(), &confirmation);
-    let error = error.expect_err("file is not open for edits");
-    assert!(!matches!(error, BatchError::Unconfirmed(_)), "{error}");
-    assert_eq!(w.undo_steps().count(), 0);
+    // Such a batch is not one to ask about in the first place.
+    let digest = Digest::of(&files[TOP]);
+    let lock = format!("ai default=edit {{ lock \"{TOP}\" sha256=\"{digest}\"; }}");
+    for ai in ["ai default=read", &lock] {
+        let mut w = open_for_ai(&files, flat::NAME, ai);
+        for error in [
+            w.apply(Origin::Ai, "Test", &batch),
+            w.apply_confirmed(Origin::Ai, "Test", &batch, basis(), &confirmation),
+        ] {
+            let error = error.expect_err("file is not open for edits").to_string();
+            assert!(error.starts_with("[access error]"), "{error}");
+        }
+        assert_eq!(w.undo_steps().count(), 0);
+    }
 }

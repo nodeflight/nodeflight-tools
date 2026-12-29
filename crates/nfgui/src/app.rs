@@ -45,6 +45,7 @@ use crate::channel::{Answer, Visit};
 use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
+use crate::consent::{Consent, ConsentAnswer};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
@@ -1441,7 +1442,8 @@ impl App {
             Some(Dialog::Lose(loss)) => self.ask_loss(ctx, loss, now),
             Some(Dialog::NewProject(dialog)) => self.ask_new_project(ctx, dialog, now),
             Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
-            None => self.ask_conflict(ctx, now),
+            None if self.has_own_dialog() => self.ask_conflict(ctx, now),
+            None => self.ask_consent(ctx, now),
         }
     }
 
@@ -1715,13 +1717,10 @@ impl App {
             match call {
                 Call::Edit(edit) => {
                     let before = self.aim();
+                    let is_asked = self.asks_to_save();
                     let Some(document) = &mut self.document else {
                         return;
                     };
-                    let is_asked = matches!(
-                        self.dialog,
-                        Some(Dialog::Unsaved(_) | Dialog::SaveToBuild(_))
-                    );
                     let now = ctx.input(|input| input.time);
                     let reply = edit.answer(|edit| document.take_client_edit(edit, is_asked, now));
                     if *reply.answer() == EditAnswer::Taken {
@@ -1730,11 +1729,113 @@ impl App {
                     self.show_to_client();
                     reply.send();
                 }
+                Call::Ask(inquiry) => {
+                    let is_asked = self.asks_to_save();
+                    let Some(document) = &mut self.document else {
+                        return;
+                    };
+                    inquiry
+                        .answer(|inquiry| document.take_inquiry(inquiry, is_asked))
+                        .send();
+                    // The window can have a frame for the call only.
+                    ctx.request_repaint();
+                }
                 Call::View(command) => {
                     let reply = command.answer(|command| self.view_for_client(ctx, command));
                     self.show_to_client();
                     reply.send();
                 }
+            }
+        }
+    }
+
+    /// Returns whether the user is asked what happens with the present changes.
+    fn asks_to_save(&self) -> bool {
+        matches!(
+            self.dialog,
+            Some(Dialog::Unsaved(_) | Dialog::SaveToBuild(_))
+        )
+    }
+
+    /// Opens the question of an AI client once the user is free for it, and puts it back
+    /// when something else comes first. `is_back` tells that the user has just come to the
+    /// window, and can have opened it with a key or click that is not for the question.
+    fn begin_consent(&mut self, ctx: &Context, now: f64, is_back: bool) {
+        let has_dialog = self.has_own_dialog();
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        // The files on the disk decide what an edit applies to.
+        let is_overtaken = has_dialog || document.question().is_some();
+        let Some(consent) = document.consent_mut() else {
+            return;
+        };
+        if is_hidden(ctx) || is_overtaken {
+            consent.put_back();
+            return;
+        }
+        let is_open = consent.is_open();
+        if !is_open && self.busy(ctx).is_some() {
+            return;
+        }
+        let consent = self.document.as_mut().and_then(Document::consent_mut);
+        if let Some(consent) = consent {
+            if !is_open || is_back {
+                consent.open();
+            }
+            consent.begin(now);
+        }
+        // Enter would press the button of a panel, or one of the dialog later.
+        if !is_open && let Some(focus) = ctx.memory(|memory| memory.focused()) {
+            ctx.memory_mut(|memory| memory.surrender_focus(focus));
+        }
+    }
+
+    /// Shows the question of an AI client, and carries out the answer.
+    fn ask_consent(&mut self, ctx: &Context, now: f64) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let is_current = document.is_consent_current();
+        let answer = document
+            .consent()
+            .and_then(|consent| consent.ask(ctx, is_current));
+        match answer {
+            None => {}
+            Some(ConsentAnswer::Refuse) => document.end_consent(),
+            Some(ConsentAnswer::Apply) => match document.apply_consent(now) {
+                Ok(()) if document.consent().is_none() => {
+                    self.toasts.result("Applied edit of AI client", now);
+                }
+                Ok(()) => {}
+                Err(error) => self.toasts.error(error),
+            },
+        }
+        // The panels behind the dialog have the frame of the state before.
+        if answer.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Ends the frame of the question of an AI client, and asks for the next one that
+    /// matters to it.
+    fn end_consent(&mut self, ctx: &Context, now: f64) {
+        let consent = self.document.as_mut().and_then(Document::consent_mut);
+        let Some(consent) = consent else {
+            return;
+        };
+        if consent.is_open() {
+            let is_held =
+                ctx.input(|input| input.pointer.any_down() || !input.keys_down.is_empty());
+            consent.end(is_held);
+            if let Some(rest) = consent.rest(now) {
+                ctx.request_repaint_after(Duration::from_secs_f64(rest));
+            }
+        } else if !is_hidden(ctx) && self.engaged(ctx).is_none() {
+            let document = self.document.as_ref();
+            if document.is_some_and(|document| document.question().is_none()) {
+                // The user has ended an action, and no other event may follow.
+                ctx.request_repaint();
             }
         }
     }
@@ -1819,6 +1920,29 @@ impl App {
     /// Returns what the user is in the middle of, also with an input of this frame, which
     /// belongs to what the window showed before it.
     fn busy(&mut self, ctx: &Context) -> Option<Busy> {
+        let has_input = ctx.input(|input| {
+            // Moves and scrolls choose nothing.
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::Copy
+                        | Event::Cut
+                        | Event::Paste(_)
+                        | Event::Text(_)
+                        | Event::Ime(_)
+                        | Event::Key { .. }
+                        | Event::PointerButton { .. }
+                        | Event::Touch { .. }
+                        | Event::AccessKitActionRequest(_)
+                )
+            })
+        });
+        let action = has_input.then_some(Busy::Action);
+        self.engaged(ctx).or(action)
+    }
+
+    /// Returns what the user is in the middle of, apart from the inputs of this frame.
+    fn engaged(&mut self, ctx: &Context) -> Option<Busy> {
         if self.has_dialog() || self.choice.is_some() {
             return Some(Busy::Dialog);
         }
@@ -1828,25 +1952,7 @@ impl App {
         if Popup::is_any_open(ctx) {
             return Some(Busy::Menu);
         }
-        let is_acting = ctx.input(|input| {
-            let is_held = input.pointer.any_down() || !input.keys_down.is_empty();
-            // Moves and scrolls choose nothing.
-            is_held
-                || input.events.iter().any(|event| {
-                    matches!(
-                        event,
-                        Event::Copy
-                            | Event::Cut
-                            | Event::Paste(_)
-                            | Event::Text(_)
-                            | Event::Ime(_)
-                            | Event::Key { .. }
-                            | Event::PointerButton { .. }
-                            | Event::Touch { .. }
-                            | Event::AccessKitActionRequest(_)
-                    )
-                })
-        });
+        let is_acting = ctx.input(|input| input.pointer.any_down() || !input.keys_down.is_empty());
         let canvas = self.tabs.active_mut().map(Tab::canvas);
         let is_in_use = canvas.is_some_and(|canvas| canvas.is_in_use());
         (is_acting || is_in_use).then_some(Busy::Action)
@@ -1905,6 +2011,12 @@ impl App {
     }
 
     fn has_dialog(&self) -> bool {
+        let consent = self.document.as_ref().and_then(Document::consent);
+        self.has_own_dialog() || consent.is_some_and(Consent::is_open)
+    }
+
+    /// Returns whether a dialog is open that is not about an edit of an AI client.
+    fn has_own_dialog(&self) -> bool {
         let document = self.document.as_ref();
         let has_conflict = document.is_some_and(|document| {
             matches!(document.question(), Some(Question::Conflict(_))) && !document.is_put_off()
@@ -1948,6 +2060,12 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.answer_visits(ctx);
         self.answer_clients(ctx);
+        let consent = self.document.as_mut().and_then(Document::consent_mut);
+        if is_hidden(ctx)
+            && let Some(consent) = consent
+        {
+            consent.put_back();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -1956,9 +2074,11 @@ impl eframe::App for App {
         if !is_hidden(&ctx) {
             self.guards.begin(now);
         }
+        let is_back = ctx.input(|input| input.focused) && !self.had_focus;
         self.poll(&ctx, now);
         self.check_close(&ctx, now);
         self.follow();
+        self.begin_consent(&ctx, now, is_back);
 
         // Everything that the user can click names the state from here on, and the
         // requests are carried out after the last widget.
@@ -2014,6 +2134,7 @@ impl eframe::App for App {
             // The next click has to find the panels without the shield.
             ctx.request_repaint_after(Duration::from_secs_f64(rest));
         }
+        self.end_consent(&ctx, now);
         let has_requests = !requests.is_empty() || answer.is_some();
         // The text of a field comes before what the user did next.
         let has_changes = self.inspector.has_outgoing();

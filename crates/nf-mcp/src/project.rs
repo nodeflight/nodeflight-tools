@@ -20,12 +20,12 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use nf_app::{Basis, BatchError, Origin, View, Workspace};
+use nf_app::{Additions, Basis, BatchError, Origin, View, Workspace};
 
 use crate::answer::{EditAnswer, Failure, PreviewAnswer, ViewAnswer, ViewFailure};
 use crate::arguments::{Batch, Edit, Pointer, StepArguments};
-use crate::editor::{Editor, Panel, Target};
-use crate::host::{EditError, Host};
+use crate::editor::{Editor, Panel, Question, Target};
+use crate::host::{Held, Host};
 
 /// Project with the operations of an AI client.
 pub(crate) struct Project<H>(Mutex<H>);
@@ -96,12 +96,8 @@ impl<H: Host> Project<H> {
         edit: impl Fn(&mut Workspace<H::Storage>) -> Result<T, BatchError>,
     ) -> Result<T, Failure> {
         self.with_host(|host| {
-            host.edit(edit).map_err(|error| match error {
-                EditError::Unavailable(reason) => Failure::Unavailable(reason),
-                EditError::Held(reason) => Failure::Held(reason),
-                EditError::Refused(error) => Failure::Refused(error),
-                EditError::NotSaved(error) => Failure::NotSaved(error),
-            })
+            let edited = host.edit(|workspace| edit(workspace).map_err(Failure::Refused));
+            edited.map_err(Failure::from)
         })
     }
 
@@ -113,6 +109,33 @@ impl<H: Host> Project<H> {
 }
 
 impl<H: Editor> Project<H> {
+    /// Applies a batch as one step. One that needs the consent of the user changes nothing;
+    /// the editor asks for the consent, and applies the batch itself later.
+    pub(crate) fn apply_or_ask(&self, edit: &Edit) -> Result<EditAnswer, Failure> {
+        match self.apply(edit) {
+            Err(Failure::Refused(BatchError::Unconfirmed(additions))) => {
+                self.ask(edit)?;
+                Err(Failure::Asked(additions))
+            }
+            result => result,
+        }
+    }
+
+    fn ask(&self, edit: &Edit) -> Result<(), Failure> {
+        let batch = &edit.batch;
+        self.with_host(|host| {
+            let asked = host.ask(|workspace| {
+                Ok(Question {
+                    label: edit.label.as_str().to_owned(),
+                    commands: batch.commands.clone(),
+                    revisions: batch.revision.clone(),
+                    additions: unconfirmed(workspace, edit)?,
+                })
+            });
+            asked.map_err(Failure::from)
+        })
+    }
+
     pub(crate) fn sight(&self) -> Result<ViewAnswer, Failure> {
         self.with_host(|host| {
             host.sight(|workspace, sight| {
@@ -147,6 +170,19 @@ impl<H: Editor> Project<H> {
 
     pub(crate) fn set_panel(&self, panel: Panel, is_open: bool) -> Result<(), Failure> {
         self.with_host(|host| Ok(host.set_panel(panel, is_open)?))
+    }
+}
+
+/// Returns the blocks that a batch adds and that the user has to agree to.
+fn unconfirmed<S: nf_app::Storage + Clone>(
+    workspace: &Workspace<S>,
+    edit: &Edit,
+) -> Result<Additions, Failure> {
+    match apply(&mut workspace.clone(), edit.label.as_str(), &edit.batch) {
+        Err(BatchError::Unconfirmed(additions)) => Ok(additions),
+        Err(error) => Err(Failure::Refused(error)),
+        // The project has the blocks since the refusal of the batch.
+        Ok(_) => Err(Failure::Held(Held::Restless)),
     }
 }
 

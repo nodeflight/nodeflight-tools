@@ -866,9 +866,10 @@ A choice of the level applies at once. Sessions stay when it changes between `Re
 `Edit`. The dialog tells when the project file gives no file the level `edit`, as without an
 `ai` node, with the error that a change gets. A client reads everything and changes nothing then.
 
-The status bar shows `AI client` with the level and the time since the last call while the
-access is on, and `failed` when the server cannot start. The reason is under the pointer, and a
-click opens the dialog.
+The status bar shows `AI client` with the level and the time since the last call while
+the access is on, `question waits` for an [edit that needs
+consent](#question-of-a-client), and `failed` when the server cannot start. The reason
+is under the pointer, and a click opens the dialog.
 
 ### Configuration of the client
 
@@ -910,7 +911,8 @@ The configuration stays valid for later runs of the editor and for other project
   and the reason is at the place of the action.
 - For 0.5 s after an edit, `Save`, `Undo`, `Redo` and the actions of the menu on the selection
   are refused, by the rule of [Actions just after a change](#actions-just-after-a-change).
-- A block with a [warning](#blocks-with-a-warning) is refused. Only the user can confirm it.
+- A block with a [warning](#blocks-with-a-warning) needs the consent of the user; see
+  [Question of a client](#question-of-a-client).
 
 An edit waits up to 5 s for the window. These errors of an edit are about the editor:
 
@@ -921,6 +923,33 @@ An edit waits up to 5 s for the window. These errors of an edit are about the ed
 | `[conflict error]: Cannot edit, project changed during each attempt, edit dropped` | The user changed the project during five attempts |
 | `[editor error]: Missing answer of window, edit dropped` | The window has shown no frame for 5 s. The edit does not come later |
 | `[access error]: Cannot access project, access ended` | The user has ended the access during the call |
+
+### Question of a client
+
+An edit that adds a block with a [warning](#blocks-with-a-warning) changes nothing by itself. The
+client gets an [error](nfmcp.md#consent-of-the-user) at once, and the dialog `Apply edit of AI
+client?` shows the label of the edit, the warnings with the new blocks, and each command with
+all of its fields.
+
+| Choice | Effect |
+| - | - |
+| `Refuse` | None. `Escape` does the same |
+| `Apply` | Applies the edit as a step of the client, with the mark `(AI client)` |
+
+- The question waits while the user is in the middle of something, by the rule of the
+  [view](#view-of-a-client), and for the choice about [changed files](#files). The status bar
+  shows `question waits` until then.
+- An open window with the settings or the keyboard shortcuts holds nothing up. The question is above
+  it, and `Escape` belongs to the question.
+- For the first 0.5 s, the dialog takes no answer, so a key or a click for the window before is
+  none. A key or a button that is down extends the time until it is released. The time begins
+  again when the user comes back to the window.
+- No button has the keyboard at first, so `Enter` does nothing. A click beside the dialog does
+  nothing either.
+- When a file of the edit has changed since the question, the dialog says so, and only `Refuse`
+  is possible.
+- There is one question at a time. It ends without a change with the access, with the project,
+  with `New token`, and when the level becomes `Read`.
 
 ### View of a client
 

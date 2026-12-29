@@ -141,6 +141,7 @@ The tools that change the project:
 | Consent of the user | `--access` | Dialog, for the open project only |
 | State that the client reads | Files on the disk | State of the window, with unsaved changes |
 | `apply_commands`, `undo`, `redo` | Save the files | Leave the files unsaved. No tool saves them |
+| Block of a module with a [warning](commands.md#confirmation) | Is refused | Is refused, and the [user is asked](#consent-of-the-user) |
 | Step of a client | Ends with the server | Is in the undo history of the user, with a mark |
 | Files that others have changed | Are read before each call | Refuse each edit until the user has chosen |
 | Sessions | One | Several, with one undo history |
@@ -148,6 +149,23 @@ The tools that change the project:
 The instructions of each server describe its side of the table. The editor has errors of its
 own for [edits](nfgui.md#edits-of-a-client) and for [the view](nfgui.md#view-of-a-client), and
 none of `[project error]: Cannot read project`, `[save error]` and `[io error]`.
+
+### Consent of the user
+
+`apply_commands` applies no batch that adds a block of a module with a
+[warning](commands.md#confirmation). The editor asks the user, and the call ends at once with
+an error:
+
+| Error | Condition |
+| - | - |
+| `[confirmation error]: Unconfirmed <module> in block <path> of <graph>, user asked in editor` | The [question](nfgui.md#question-of-a-client) is open, or waits until the user is free. Nothing is changed yet |
+| `[conflict error]: Cannot ask user, another edit waits for answer in editor` | One question is there at a time, for all clients. This edit is dropped |
+
+- Only an answer in the window counts. No tool and no argument gives the consent.
+- After the consent, `get_steps` lists the edit as a step of the client, and its files have new
+  revisions. Without the step, the user has refused, or not answered yet.
+- An edit that the client may not make is refused without a question: one of a locked file, of
+  the `ai` node, of a file with the level `read`, or with an outdated revision.
 
 ### Tools for the window
 

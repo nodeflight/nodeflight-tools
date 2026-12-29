@@ -38,7 +38,8 @@ use nf_watch::{Status, Target, Watch};
 use crate::analyst::Analyst;
 use crate::changes::{Changes, Comparison};
 use crate::claim::Lease;
-use crate::client::{self, ClientAccess, EditAnswer, Level, Project, Proposal};
+use crate::client::{self, ClientAccess, EditAnswer, Inquiry, Level, Project, Proposal};
+use crate::consent::Consent;
 use crate::host::{Host, Wake};
 use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
 
@@ -525,16 +526,19 @@ impl Document {
     }
 
     /// Writes the consent of the user into the project. Nothing else does.
-    fn set_consent(&mut self, level: Option<Level>) {
+    fn set_level(&mut self, level: Option<Level>) {
         if level != self.client_level() {
             self.workspace_mut().set_ai_consent(level);
         }
     }
 
     /// Lets AI clients in with a level. A server that runs goes on with it; a new one
-    /// listens at `port`.
+    /// listens at `port`. Without the right to edit, an edit has nothing to wait for.
     pub fn admit_client(&mut self, level: Level, port: u16, kept: &Kept) {
-        self.set_consent(Some(level));
+        self.set_level(Some(level));
+        if level != Level::Edit {
+            self.end_consent();
+        }
         if self.client.link().is_none() {
             self.client = ClientAccess::start(&self.workspace, level, port, kept, &self.wake);
             self.close_failed();
@@ -544,7 +548,7 @@ impl Document {
     /// Ends the access of AI clients.
     pub fn dismiss_client(&mut self) {
         self.client = ClientAccess::Off;
-        self.set_consent(None);
+        self.set_level(None);
     }
 
     /// Ends every session, and listens again at the same port.
@@ -576,7 +580,7 @@ impl Document {
     /// Takes the consent back when there is no server.
     fn close_failed(&mut self) {
         if self.client.link().is_none() {
-            self.set_consent(None);
+            self.set_level(None);
         }
     }
 
@@ -594,6 +598,80 @@ impl Document {
             self.changed(now);
         }
         answer
+    }
+
+    /// Takes an edit of an AI client that needs the consent of the user. `is_asked` is that
+    /// of [`take_client_edit`](Self::take_client_edit).
+    pub fn take_inquiry(&mut self, inquiry: Inquiry, is_asked: bool) -> EditAnswer {
+        let is_changed = self.question().is_some();
+        let Some(link) = self.client.link_mut() else {
+            return EditAnswer::Outdated;
+        };
+        if link.consent.is_some() {
+            return EditAnswer::Held(Held::Confirmation);
+        }
+        if is_changed {
+            return EditAnswer::Held(Held::ChangedFiles);
+        }
+        if is_asked {
+            return EditAnswer::Held(Held::Question);
+        }
+        let Some(question) = inquiry.question(&self.workspace) else {
+            return EditAnswer::Outdated;
+        };
+        link.consent = Some(Consent::new(question));
+        EditAnswer::Taken
+    }
+
+    /// Returns the edit of an AI client that waits for the consent of the user.
+    pub fn consent(&self) -> Option<&Consent> {
+        self.client.link()?.consent.as_ref()
+    }
+
+    pub fn consent_mut(&mut self) -> Option<&mut Consent> {
+        self.client.link_mut()?.consent.as_mut()
+    }
+
+    /// Ends the question about the edit of an AI client, which changes nothing.
+    pub fn end_consent(&mut self) {
+        if let Some(link) = self.client.link_mut() {
+            link.consent = None;
+        }
+    }
+
+    /// Returns whether the files of the edit that waits for a consent are those that the
+    /// client has read.
+    pub fn is_consent_current(&self) -> bool {
+        self.consent().is_some_and(|consent| {
+            let view = self.workspace.view(Origin::User);
+            let revisions = &consent.question().revisions;
+            self.is_editable() && view.is_ok_and(|view| view.check_revisions(revisions).is_ok())
+        })
+    }
+
+    /// Applies the edit that waits for a consent, which the user has given, as a step of the
+    /// AI client. When the edit adds other blocks by now, the user is asked again.
+    pub fn apply_consent(&mut self, now: f64) -> Result<(), BatchError> {
+        let consent = self.client.link_mut().and_then(|link| link.consent.take());
+        let Some(mut consent) = consent else {
+            return Ok(());
+        };
+        let question = consent.question();
+        let (label, commands) = (&question.label, &question.commands);
+        let basis = Basis::Complete(&question.revisions);
+        let confirmation = question.additions.clone().confirm();
+        let workspace = self.workspace_mut();
+        match workspace.apply_confirmed(Origin::Ai, label, commands, basis, &confirmation) {
+            Ok(_) => self.changed(now),
+            Err(BatchError::Unconfirmed(additions)) => {
+                consent.renew(additions);
+                if let Some(link) = self.client.link_mut() {
+                    link.consent = Some(consent);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     /// Takes the results of the watch and of the compiler.

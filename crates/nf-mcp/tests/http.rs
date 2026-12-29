@@ -31,7 +31,9 @@ use client::{Client, Reply, send};
 use common::projects::{self, Files};
 use nf_app::{Access, Workspace};
 use nf_mcp::http::{HttpServer, MAX_BODY, MAX_SESSIONS, StartError, Token};
-use nf_mcp::{EditError, Editor, Host, Panel, Server, Sight, Target, Unavailable, ViewError};
+use nf_mcp::{
+    EditError, Editor, Held, Host, Panel, Question, Server, Sight, Target, Unavailable, ViewError,
+};
 use serde_json::json;
 
 /// Project in the memory of the program.
@@ -70,6 +72,13 @@ impl Editor for Memory {
 
     fn set_panel(&mut self, _panel: Panel, _is_open: bool) -> Result<(), ViewError<Infallible>> {
         Err(ViewError::Silent)
+    }
+
+    fn ask<E>(
+        &mut self,
+        _find: impl Fn(&Workspace<Files>) -> Result<Question, E>,
+    ) -> Result<(), EditError<E>> {
+        Err(EditError::Held(Held::Silent))
     }
 }
 

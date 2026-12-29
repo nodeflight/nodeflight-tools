@@ -43,7 +43,8 @@ mod schema;
 mod server;
 
 pub use editor::{
-    ActiveGraph, Busy, Editor, Item, OpenGraph, OpenInstance, Panel, Sight, Target, ViewError,
+    ActiveGraph, Busy, Editor, Item, OpenGraph, OpenInstance, Panel, Question, Sight, Target,
+    ViewError,
 };
 pub use host::{EditError, Held, Host, Unavailable};
 pub use server::Server;

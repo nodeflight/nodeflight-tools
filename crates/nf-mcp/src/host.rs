@@ -60,6 +60,9 @@ pub enum Held {
     ChangedFiles,
     /// The user is asked whether the present changes are saved.
     Question,
+    /// The user is asked about another edit of a client, which adds blocks of modules with a
+    /// warning.
+    Confirmation,
     /// The window has not answered in time.
     Silent,
     /// The project was another one after each attempt.
