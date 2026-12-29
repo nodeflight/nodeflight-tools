@@ -28,9 +28,13 @@ use crate::configuration::Unreadable;
 ///
 /// An observer can stop the update at every event. The device then has its old
 /// content up to `Writing` and `FlashUnchanged`, and the whole new content from
-/// `FlashVerified` on. No event comes in between.
+/// `FlashVerified` on. No event comes in between, only calls of
+/// [`Observer::progress`](crate::observer::Observer::progress).
 #[derive(Debug)]
 pub enum Event {
+    /// The device has no chip ID, as the caller expects. It can be another device
+    /// without one.
+    ExpectedChipNotCompared,
     /// The chip ID of the backup to write is not compared with the device.
     ChipNotCompared(ChipUnknown),
     /// A file of `/int` stays and differs from the one of the deployment.

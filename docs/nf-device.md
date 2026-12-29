@@ -56,7 +56,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `values`, `show` | Syntax, type and range of a value; texts of a load, a log line, a value, the heap and a schedule |
 | `load` | `StoppedLoad`: place, reason, item of the project and log; `Stop::of` finds the item for a load status |
 | `local` | Files of the host. `create`: a new file, never in place of another one; `replace`: another content for an existing file in one step; `write`: one of both |
-| `observer` | `Observer` and `Reason`, for work that reports its progress |
+| `observer` | `Observer`, `Progress` and `Reason`, for work that reports its progress |
 | `failure` | `Failure`, the reasons why work with a device ends early |
 
 `Failure::messages` returns the text of a failure, one line per item, in the format
@@ -132,6 +132,11 @@ port and the boot loader itself. It does the steps of
   `Content::backup` takes the bytes of a backup file.
 - `Options::reach` is the way to the boot loader: `Nfcp` with the port of the
   firmware, or `BootLoader` for a device that the boot button brought there.
+- `chip` of `Reach::Nfcp` is the device that the caller means: `ExpectedChip::Any`, `Id`
+  with its chip ID, or `WithoutId` for one that has none. It is compared before all other
+  checks, for a deployment and for a backup. Another device is `Refused::OtherChip` with
+  both sides, and stays as it is: `left` is `Running`. The port of a device without a chip
+  ID is not known as its USB port, so `WithoutId` needs `any_port`.
 - `Options::backup` is the place of the backup: a directory, where the file gets a name
   of its own, or a `NewFile`, which does not exist yet. `None` writes no file: the
   update then has no way back to the present firmware.
@@ -140,6 +145,7 @@ port and the boot loader itself. It does the steps of
 
 | Event | Meaning |
 | - | - |
+| `ExpectedChipNotCompared` | The device has no chip ID, as the caller expects, so it can be another one without an ID |
 | `ChipNotCompared` | The chip ID of the backup to write, or the one of the device, is not known |
 | `KeptFile`, `KeptModules` | A file of `/int` stays and differs from the deployment; the module descriptions stay and are those of another firmware |
 | `CardErrors`, `CardUnreadable` | Files outside `/int` do not load with the new firmware, or cannot be read. The update goes on |
@@ -156,6 +162,26 @@ port and the boot loader itself. It does the steps of
 An observer can stop the update at every event. No event comes between `Writing` and
 `FlashVerified`, so a stop leaves the old or the new content. A stop at `FlashVerified`
 leaves the device in the boot loader.
+
+### Progress of an update
+
+`Observer::progress` takes a `Progress`: a `Step`, and the bytes `done` of `total`. It
+returns nothing and cannot stop the update. The default does nothing, also for a closure.
+
+| Step | Calls | Total |
+| - | - | - |
+| `Read` | After `Reading`, one per block | Size of the flash |
+| `Write` | After `Writing`, one per erased sector and one per written block | Bytes of the written blocks, and an eighth of the size of each erased sector |
+| `Compare` | After `Write`, one per block | Size of the flash |
+
+- A block has up to 2048 bytes. Blocks of 0xff are not written and do not count.
+- `done` rises with every call of a step and ends at `total`, unless the step fails. No
+  call follows a failure.
+- The share of an erase is an estimate of its time.
+- With `FlashUnchanged`, only `Read` has progress.
+- The end of `Compare` is not the end of the change: the boot sector of `/int`, the start
+  of the program and the result of the comparison follow without progress.
+  `FlashVerified` is the end.
 
 ### Outcome of an update
 
@@ -254,6 +280,10 @@ condition, so a change between the comparison and the write is lost.
   before the questions for `left`.
 - `update` blocks as well, and must not be killed after `Writing`: the device then has
   no program that starts, until another update from the boot loader.
+- `update` waits for the return of `Observer::progress`. A caller with a window passes the
+  value on to its thread and returns.
+- A caller that shows a device passes its chip ID in `Reach::Nfcp`: the port can lead to
+  another device since then.
 - `deploy` opens a session of its own and ends it. A session does not outlast
   the call.
 - After `Unreachable`, or an `Error::Transport`, the port can be closed.

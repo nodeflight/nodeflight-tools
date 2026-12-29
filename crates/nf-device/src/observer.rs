@@ -38,6 +38,39 @@ pub trait Observer<E> {
     fn failed(&mut self, failure: &Failure) {
         let _ = failure;
     }
+
+    /// Takes the progress of work between two events. Cannot stop the work,
+    /// which waits for the return.
+    fn progress(&mut self, progress: Progress) {
+        let _ = progress;
+    }
+}
+
+/// Progress of a step of long work.
+///
+/// Within a step, `done` rises with every report and ends at `total`, unless the
+/// step fails. `total` stays the same and is not zero.
+///
+/// Both count the bytes that a step transfers. A write leaves out blocks of
+/// 0xff, the content of erased flash, so they do not count. The erase of a
+/// sector transfers nothing and takes a second or more for a large one: it
+/// counts as an eighth of the size of the sector, in one report at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub step: Step,
+    pub done: usize,
+    pub total: usize,
+}
+
+/// Step of long work that reports its progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Step {
+    /// Read of the whole flash before a change.
+    Read,
+    /// Erase and write of the sectors that change.
+    Write,
+    /// Read of the whole flash and its comparison with the written content.
+    Compare,
 }
 
 impl<E, S, F: FnMut(E) -> Result<(), S>> Observer<E> for F {

@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nf_dfu::Layout;
+use nfcp::state::ChipId;
 
 use super::internal::Unusable;
 
@@ -27,6 +28,8 @@ use super::internal::Unusable;
 /// not run the new firmware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
+    /// The device at the port is not the one that the caller means.
+    OtherChip(OtherChip),
     /// The content is for another target.
     Target {
         found: String,
@@ -81,6 +84,17 @@ pub enum Refused {
     NoAnswer { within: Duration },
 }
 
+/// Difference between the device at a port and the one that the caller means.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtherChip {
+    /// Both have a chip ID.
+    OtherId { found: ChipId, expected: ChipId },
+    /// The device at the port has no chip ID.
+    MissingId { expected: ChipId },
+    /// The device that the caller means has no chip ID.
+    UnexpectedId { found: ChipId },
+}
+
 /// Kind of the content that an update writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -92,6 +106,15 @@ impl Refused {
     pub(crate) fn messages(&self) -> Vec<String> {
         let mut messages = Vec::new();
         let message = match self {
+            Self::OtherChip(OtherChip::OtherId { found, expected }) => {
+                format!("[compatibility error]: Other chip {found}, expected {expected}")
+            }
+            Self::OtherChip(OtherChip::MissingId { expected }) => {
+                format!("[compatibility error]: Other chip without ID, expected {expected}")
+            }
+            Self::OtherChip(OtherChip::UnexpectedId { found }) => {
+                format!("[compatibility error]: Other chip {found}, expected one without ID")
+            }
             Self::Target {
                 found,
                 expected,

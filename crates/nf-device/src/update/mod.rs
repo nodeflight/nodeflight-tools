@@ -17,6 +17,7 @@
 //! Replacement of the firmware over the boot loader in the ROM of the chip.
 
 mod backup;
+mod chip;
 mod content;
 mod deployment;
 mod disk;
@@ -25,6 +26,7 @@ mod flash;
 mod hex;
 mod internal;
 mod left;
+mod meter;
 mod refused;
 
 use std::io::ErrorKind;
@@ -36,21 +38,23 @@ use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 pub use backup::BackupError;
+pub use chip::ExpectedChip;
 pub use content::{Content, InternalFiles};
 pub use event::{ChipUnknown, Event, Unchecked, Updated};
 pub(crate) use internal::Internal;
 pub use internal::{Difference, DifferenceKind, Unusable};
 pub use left::{Changed, Left, Program, Recovery};
-pub use refused::{DeploymentError, Inconsistency, Part, Refused, Source};
+pub use refused::{DeploymentError, Inconsistency, OtherChip, Part, Refused, Source};
 
 use crate::connect::{self, Connector, Port};
 use crate::failure::Failure;
-use crate::observer::{Observer, Reason};
+use crate::observer::{Observer, Reason, Step};
 use crate::port::PortIdentity;
 use crate::{local, restart};
 use backup::Backup;
 use content::Kind;
 use flash::{Extent, WriteCause};
+use meter::Meter;
 
 /// Start of the target that a device reports.
 const TARGET_PREFIX: &str = "nodeflight-";
@@ -88,6 +92,8 @@ pub enum Reach<'a> {
         port: &'a Path,
         /// Accepts a port that is not known as the USB port of the device.
         any_port: bool,
+        /// Device that the caller means. Another one at the port stays as it is.
+        chip: ExpectedChip<'a>,
     },
     /// The boot loader runs already.
     BootLoader {
@@ -210,9 +216,13 @@ impl<C: Connector> Job<'_, C> {
         observer: &mut O,
     ) -> Result<Updated, Reason<O::Stop>> {
         let (found, source) = match self.options.reach {
-            Reach::Nfcp { port, any_port } => {
+            Reach::Nfcp {
+                port,
+                any_port,
+                chip,
+            } => {
                 let port = Port::new(port, self.connector);
-                let origin = self.request(&port, any_port, left, observer)?;
+                let origin = self.request(&port, any_port, chip, left, observer)?;
                 let found = self.wait(any_port, &origin, left)?;
                 (found, Origin::Firmware(origin))
             }
@@ -258,13 +268,14 @@ impl<C: Connector> Job<'_, C> {
         &self,
         port: &Port<'_, C>,
         any_port: bool,
+        chip: ExpectedChip<'_>,
         left: &mut Left,
         observer: &mut O,
     ) -> Result<Firmware, Reason<O::Stop>> {
         let mut client = port.client()?;
         let mut session = client.open()?;
         *left = Left::Running;
-        let result = self.check_device(&mut session, port, any_port, observer);
+        let result = self.check_device(&mut session, port, any_port, chip, observer);
         let result = result.and_then(|firmware| {
             let target = firmware.target.clone();
             *left = Left::Requested { target };
@@ -294,8 +305,13 @@ impl<C: Connector> Job<'_, C> {
         session: &mut Session<'_, T, K>,
         port: &Port<'_, C>,
         any_port: bool,
+        expected: ExpectedChip<'_>,
         observer: &mut O,
     ) -> Result<Firmware, Reason<O::Stop>> {
+        // First, so that another device is reported as such and not by a
+        // property that differs as well.
+        let chip = session.chip_id()?;
+        expected.check(chip.as_ref(), observer)?;
         // The device refuses the restart during a load.
         if restart::wait_loaded(session)? == LoadStatus::Loading {
             return Err(Error::LoadTimeout.into());
@@ -308,7 +324,7 @@ impl<C: Connector> Job<'_, C> {
             port: port.identity(),
             target: target.to_owned(),
             board: internal.board().map(|board| board.name),
-            chip: session.chip_id()?,
+            chip,
             build_id: session.identity()?.build_id.to_string(),
         };
         self.content.check_board(firmware.board.as_deref())?;
@@ -495,7 +511,9 @@ impl<C: Connector> Job<'_, C> {
         }
         let bytes = layout.size();
         tell(observer, Event::Reading { bytes })?;
-        let current = client.read(0..bytes)?;
+        let mut report = |progress| observer.progress(progress);
+        let mut reading = Meter::new(Step::Read, bytes, &mut report);
+        let current = client.read_with(0..bytes, |length| reading.advance(length))?;
         let program = if flash::has_start(&current) {
             Program::Present
         } else {
@@ -552,7 +570,8 @@ impl<C: Connector> Job<'_, C> {
             sectors => Event::Writing { sectors },
         };
         tell(observer, event)?;
-        flash::replace(client, current, &wanted).map_err(|error| {
+        let mut report = |progress| observer.progress(progress);
+        flash::replace(client, current, &wanted, &mut report).map_err(|error| {
             let changing = |changed| Left::Changing {
                 changed,
                 recovery: recovery.clone(),

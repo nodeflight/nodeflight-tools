@@ -17,14 +17,22 @@
 //! Replacement of the content of a flash, in an order that leaves no program
 //! which starts and is incomplete.
 
-use nf_dfu::{Client, Device, Error, Layout};
+use std::ops::Range;
+
+use nf_dfu::{Client, Device, Error, Layout, Sector};
 use nfcp::Clock;
 
 use super::disk::{BOOT_SECTOR, is_disk};
+use super::meter::Meter;
+use crate::observer::{Progress, Step};
 
 /// Stack pointer and reset vector. A chip whose reset vector is erased runs no
 /// program.
 const START: usize = 8;
+
+/// Part of the size of a sector that its erase counts in [`Step::Write`]. An
+/// estimate: only the pace of the progress depends on it.
+const ERASE_DIVISOR: usize = 8;
 
 /// Header of the note with the build ID: lengths of name and ID, type, name.
 const NOTE: &[u8; 16] = b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0";
@@ -115,6 +123,39 @@ impl Changes {
     fn count(&self) -> usize {
         self.disks.len() + self.others.len()
     }
+
+    /// Returns the part of a sector that is written before the comparison;
+    /// `None` for a sector that stays. The first sector always changes.
+    fn part(&self, sector: Sector, layout: &Layout) -> Option<Range<usize>> {
+        let index = sector.index();
+        let Range { start, end } = sector.offsets(layout);
+        if index == 0 {
+            Some(START..end)
+        } else if self.others.contains(&index) {
+            Some(start..end)
+        } else if self.disks.contains(&index) {
+            Some(start + BOOT_SECTOR..end)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the total of [`Step::Write`]. Every sector with a part is erased
+    /// once.
+    fn work<D: Device, C: Clock>(&self, client: &Client<D, C>, wanted: &[u8]) -> usize {
+        let layout = client.layout();
+        let sectors = layout.sectors();
+        let work = sectors.filter_map(|sector| {
+            let part = self.part(sector, layout)?;
+            Some(erase_work(sector) + client.write_size(part.start, &wanted[part]))
+        });
+        work.sum()
+    }
+}
+
+/// Returns the share of an erase in [`Step::Write`].
+fn erase_work(sector: Sector) -> usize {
+    (sector.size() as usize).div_ceil(ERASE_DIVISOR)
 }
 
 /// Returns the number of sectors that [`replace`] changes, without a first
@@ -135,17 +176,23 @@ pub fn changed_sectors(layout: &Layout, current: &[u8], wanted: &[u8]) -> usize 
 /// Erases the boot sector of a disk before the rest of the disk, and writes it
 /// after the comparison. A later update that keeps `/int` takes every disk with
 /// a boot sector for a whole one.
+///
+/// `report` takes the progress of [`Step::Write`] and [`Step::Compare`]. The boot
+/// sectors and the start of the program, which follow the comparison, do not
+/// count.
 pub fn replace<D: Device, C: Clock>(
     client: &mut Client<D, C>,
     current: &[u8],
     wanted: &[u8],
+    report: &mut dyn FnMut(Progress),
 ) -> Result<(), WriteError> {
     let changes = Changes::new(client.layout(), current, wanted);
     if changes.count() == 0 {
         return Ok(());
     }
-    erase_first(client, current)?;
-    fill(client, &changes, wanted).map_err(|cause| WriteError {
+    let mut writing = Meter::new(Step::Write, changes.work(client, wanted), report);
+    erase_first(client, current, &mut writing)?;
+    fill(client, &changes, wanted, writing).map_err(|cause| WriteError {
         cause,
         extent: Extent::Incomplete,
     })?;
@@ -156,10 +203,11 @@ pub fn replace<D: Device, C: Clock>(
 fn erase_first<D: Device, C: Clock>(
     client: &mut Client<D, C>,
     current: &[u8],
+    writing: &mut Meter<'_>,
 ) -> Result<(), WriteError> {
     let layout = client.layout();
-    let first = layout.sectors().next().expect("layout has a sector");
-    let first = first.offsets(layout);
+    let sector = layout.sectors().next().expect("layout has a sector");
+    let first = sector.offsets(layout);
     let result = client.erase(0);
     // Also after an error: the sector tells what happened to it.
     let found = client.read(first.clone());
@@ -171,7 +219,10 @@ fn erase_first<D: Device, C: Clock>(
     let cause = match (result, found) {
         (Err(error), _) | (Ok(()), Err(error)) => error.into(),
         (Ok(()), Ok(found)) => match found.iter().position(|&byte| byte != 0xff) {
-            None => return Ok(()),
+            None => {
+                writing.advance(erase_work(sector));
+                return Ok(());
+            }
             Some(place) => WriteCause::Differs(client.layout().address(place)),
         },
     };
@@ -184,38 +235,41 @@ fn fill<D: Device, C: Clock>(
     client: &mut Client<D, C>,
     changes: &Changes,
     wanted: &[u8],
+    mut writing: Meter<'_>,
 ) -> Result<(), WriteCause> {
     let layout = client.layout().clone();
     let boot_sectors = layout
         .sectors()
         .filter(|sector| changes.disks.contains(&sector.index()))
-        .map(|sector| (sector.index(), sector.offsets(&layout).start))
-        .map(|(index, start)| (index, start..start + BOOT_SECTOR));
+        .map(|sector| (sector, sector.offsets(&layout).start))
+        .map(|(sector, start)| (sector, start..start + BOOT_SECTOR));
     let boot_sectors: Vec<_> = boot_sectors.collect();
 
     // Content for the comparison, without the parts that are written later.
     let mut expected = wanted.to_vec();
     expected[..START].fill(0xff);
-    for (index, place) in &boot_sectors {
+    for (sector, place) in &boot_sectors {
         expected[place.clone()].fill(0xff);
-        client.erase(*index)?;
+        client.erase(sector.index())?;
+        writing.advance(erase_work(*sector));
         // The rest of a disk whose boot sector stays must not change.
         compare(client, place.start, &expected[place.clone()])?;
     }
     for sector in layout.sectors() {
+        let Some(part) = changes.part(sector, &layout) else {
+            continue;
+        };
         let index = sector.index();
-        let part = sector.offsets(&layout);
-        if index == 0 {
-            client.write(START, &wanted[START..part.end])?;
-        } else if changes.others.contains(&index) {
+        // The first sector and those of `disks` are erased already.
+        if index != 0 && changes.others.contains(&index) {
             client.erase(index)?;
-            client.write(part.start, &wanted[part])?;
-        } else if changes.disks.contains(&index) {
-            let start = part.start + BOOT_SECTOR;
-            client.write(start, &wanted[start..part.end])?;
+            writing.advance(erase_work(sector));
         }
+        client.write_with(part.start, &wanted[part], |bytes| writing.advance(bytes))?;
     }
-    compare(client, 0, &expected)?;
+    let mut comparing = writing.next(Step::Compare, expected.len());
+    let found = client.read_with(0..expected.len(), |bytes| comparing.advance(bytes))?;
+    check(client.layout(), 0, &found, &expected)?;
 
     for (_, place) in boot_sectors {
         let result = client.write(place.start, &wanted[place.clone()]);
@@ -235,9 +289,14 @@ fn compare<D: Device, C: Clock>(
     expected: &[u8],
 ) -> Result<(), WriteCause> {
     let found = client.read(offset..offset + expected.len())?;
+    check(client.layout(), offset, &found, expected)
+}
+
+/// Compares the content of a part of the flash, which starts at `offset`.
+fn check(layout: &Layout, offset: usize, found: &[u8], expected: &[u8]) -> Result<(), WriteCause> {
     match found.iter().zip(expected).position(|(a, b)| a != b) {
         None => Ok(()),
-        Some(place) => Err(WriteCause::Differs(client.layout().address(offset + place))),
+        Some(place) => Err(WriteCause::Differs(layout.address(offset + place))),
     }
 }
 

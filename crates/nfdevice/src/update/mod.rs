@@ -24,8 +24,8 @@ use std::path::Path;
 use nf_device::connect::Connector;
 use nf_device::observer::{Observer, Reason};
 use nf_device::update::{
-    BackupPlace, ChipUnknown, Content, DifferenceKind, Event, InternalFiles, NewFile, Options,
-    Reach, Unchecked, Updated, update,
+    BackupPlace, ChipUnknown, Content, DifferenceKind, Event, ExpectedChip, InternalFiles, NewFile,
+    Options, Reach, Unchecked, Updated, update,
 };
 use nfcp::state::LoadStatus;
 
@@ -53,6 +53,7 @@ pub fn run<C: Connector>(
         Reach::Nfcp {
             port: connect::port(port, connector)?.path(),
             any_port: arguments.other_port,
+            chip: ExpectedChip::Any,
         }
     };
     let directory = env::current_dir().unwrap_or_default();
@@ -146,6 +147,9 @@ impl Printer<'_, '_> {
     fn print(&mut self, event: Event) -> Result<(), Failure> {
         let console = &mut *self.console;
         match event {
+            Event::ExpectedChipNotCompared => {
+                console.message("[update info]: Device not compared, missing chip ID");
+            }
             Event::ChipNotCompared(reason) => {
                 let reason = match reason {
                     ChipUnknown::Missing => "missing in backup or device",

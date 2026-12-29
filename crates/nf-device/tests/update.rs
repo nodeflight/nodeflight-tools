@@ -21,16 +21,17 @@ mod common;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use common::board::{BOARD, Board, Build, FLASH, TARGET, directories};
+use common::board::{BOARD, Board, Build, CHIP, FLASH, ORIGIN, TARGET, directories};
 use nf_device::Failure;
-use nf_device::observer::{Observer, Reason};
+use nf_device::observer::{Observer, Progress, Reason, Step};
 use nf_device::update::{
-    BackupError, BackupPlace, Changed, Content, Event, Failed, InternalFiles, Left, NewFile,
-    Options, Program, Reach, Recovery, Refused, Unchecked, Updated, update,
+    BackupError, BackupPlace, Changed, Content, Event, ExpectedChip, Failed, InternalFiles, Left,
+    NewFile, Options, OtherChip, Program, Reach, Recovery, Refused, Unchecked, Updated, update,
 };
-use nf_dfu::simulator::{Command, Presence};
-use nfcp::state::LoadStatus;
+use nf_dfu::simulator::{Command, Fault, Presence};
+use nfcp::state::{ChipId, LoadStatus};
 
 const BOOT_LOADER: Reach<'static> = Reach::BootLoader {
     port: None,
@@ -38,9 +39,7 @@ const BOOT_LOADER: Reach<'static> = Reach::BootLoader {
 };
 
 fn nfcp() -> Reach<'static> {
-    let port = Path::new("usb0");
-    let any_port = false;
-    Reach::Nfcp { port, any_port }
+    nfcp_to(ExpectedChip::Any)
 }
 
 struct Case {
@@ -380,4 +379,352 @@ fn a_backup_restores_and_needs_a_whole_program() {
     let third = std::fs::read(&third).unwrap();
     let error = Content::backup(&third, false).err();
     assert_eq!(error, Some(BackupError::IncompleteProgram));
+}
+
+/// Returns the way to a device at the port that has the chip ID `chip`.
+fn nfcp_to(chip: ExpectedChip<'_>) -> Reach<'_> {
+    let port = Path::new("usb0");
+    // A device without a chip ID has no known USB port.
+    let any_port = chip == ExpectedChip::WithoutId;
+    Reach::Nfcp {
+        port,
+        any_port,
+        chip,
+    }
+}
+
+fn chip_id(digits: [u8; 12]) -> ChipId {
+    ChipId::new(&digits).unwrap()
+}
+
+/// Returns the ID of the simulated chip.
+fn own_chip() -> ChipId {
+    let chip = chip_id([1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0xb, 0xc, 0xd]);
+    assert_eq!(chip.to_string(), CHIP);
+    chip
+}
+
+fn without_chip_id(setup: &mut nfcp::simulator::Setup) {
+    setup.chip_id = Vec::new();
+}
+
+/// Returns a backup of the board of `case`.
+fn backup_of(case: &Case) -> Content {
+    case.events(nfcp()).1.unwrap();
+    let file = std::fs::read(case.backup()).unwrap();
+    Content::backup(&file, true).unwrap()
+}
+
+/// Expects a refusal for another chip, before any change and any request to the boot
+/// loader.
+fn expect_other_chip(
+    case: &Case,
+    content: &Content,
+    chip: ExpectedChip<'_>,
+    other: &OtherChip,
+    message: &str,
+) {
+    let board = &case.board;
+    let flash = board.flash();
+    let transfers = board.dfu().transfers();
+    let options = Options {
+        reach: nfcp_to(chip),
+        backup: BackupPlace::None,
+    };
+    let mut events = Vec::new();
+    let mut observer = |event| {
+        events.push(event);
+        Ok::<(), Infallible>(())
+    };
+    let failed = *update(board, content, options, &mut observer).unwrap_err();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(failed.left, Left::Running);
+    let Reason::Failed(failure) = failed.reason;
+    assert_eq!(failure.messages(), [message]);
+    let Failure::Update(reason) = failure else {
+        panic!("{failure:?}");
+    };
+    assert_eq!(*reason, Refused::OtherChip(other.clone()));
+    assert_eq!(board.boot_loader_requests(), 0);
+    assert_eq!(board.dfu().transfers(), transfers);
+    assert!(board.flash() == flash);
+}
+
+#[test]
+fn the_expected_chip_is_updated() {
+    let case = Case::new("device_update_same_chip");
+    let chip = own_chip();
+    let (events, result) = case.events(nfcp_to(ExpectedChip::Id(&chip)));
+    assert_eq!(result.unwrap(), Updated::Running(LoadStatus::Complete));
+    assert_eq!(names(&events)[0], "Device");
+    assert!(case.board.flash() == case.new.flash());
+}
+
+#[test]
+fn another_chip_is_refused() {
+    let source = Case::new("device_update_other_chip_source");
+    let backup = backup_of(&source);
+    let mut case = Case::new("device_update_other_chip");
+    let expected = chip_id([9; 12]);
+    let other = OtherChip::OtherId {
+        found: own_chip(),
+        expected: expected.clone(),
+    };
+    let message = format!("[compatibility error]: Other chip {CHIP}, expected {expected}");
+    for content in [case.content(), backup] {
+        let chip = ExpectedChip::Id(&expected);
+        // The chip comes before everything else that does not fit.
+        case.board = Board::with(&case.old, |setup| {
+            setup.target = "nodeflight-other".to_owned();
+        });
+        expect_other_chip(&case, &content, chip, &other, &message);
+        // A load that does not end.
+        case.board = Board::with(&case.old, |setup| {
+            setup.load_time = Duration::from_secs(3600)
+        });
+        case.board.nfcp().restart();
+        case.board.nfcp().advance(Duration::from_secs(1));
+        expect_other_chip(&case, &content, chip, &other, &message);
+        case.board = Board::new(&case.old);
+        expect_other_chip(&case, &content, chip, &other, &message);
+    }
+}
+
+#[test]
+fn a_chip_id_on_one_side_only_is_refused() {
+    let source = Case::new("device_update_one_chip_source");
+    let backup = backup_of(&source);
+    let mut case = Case::new("device_update_one_chip");
+    let own = own_chip();
+    for content in [case.content(), backup] {
+        case.board = Board::new(&case.old);
+        expect_other_chip(
+            &case,
+            &content,
+            ExpectedChip::WithoutId,
+            &OtherChip::UnexpectedId { found: own.clone() },
+            &format!("[compatibility error]: Other chip {CHIP}, expected one without ID"),
+        );
+        case.board = Board::with(&case.old, without_chip_id);
+        expect_other_chip(
+            &case,
+            &content,
+            ExpectedChip::Id(&own),
+            &OtherChip::MissingId {
+                expected: own.clone(),
+            },
+            &format!("[compatibility error]: Other chip without ID, expected {CHIP}"),
+        );
+    }
+}
+
+#[test]
+fn two_missing_chip_ids_are_reported() {
+    let mut case = Case::new("device_update_no_chip");
+    case.board = Board::with(&case.old, without_chip_id);
+    case.board.know(&case.new);
+    let (events, result) = case.events(nfcp_to(ExpectedChip::WithoutId));
+    assert_eq!(result.unwrap(), Updated::Running(LoadStatus::Complete));
+    assert_eq!(names(&events)[..2], ["ExpectedChipNotCompared", "Device"]);
+    assert!(case.board.flash() == case.new.flash());
+
+    // The comparison of a backup with the device has an event of its own.
+    let source = Case::new("device_update_no_chip_source");
+    let backup = backup_of(&source);
+    let options = Options {
+        reach: nfcp_to(ExpectedChip::WithoutId),
+        backup: BackupPlace::None,
+    };
+    let mut events = Vec::new();
+    let mut observer = |event| {
+        events.push(event);
+        Ok::<(), Infallible>(())
+    };
+    update(&case.board, &backup, options, &mut observer).unwrap();
+    let expected = ["ExpectedChipNotCompared", "ChipNotCompared", "Device"];
+    assert_eq!(names(&events)[..3], expected);
+}
+
+/// Call of an observer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Call {
+    Event(String),
+    Progress(Progress),
+    Failed,
+}
+
+/// Records all calls, and pulls the cable some transfers after `Writing`.
+struct Recorder<'a> {
+    board: &'a Board,
+    unplug_after: Option<usize>,
+    calls: Vec<Call>,
+}
+
+impl<'a> Recorder<'a> {
+    fn new(board: &'a Board) -> Self {
+        Self {
+            board,
+            unplug_after: None,
+            calls: Vec::new(),
+        }
+    }
+
+    /// Returns the progress of a step.
+    fn step(&self, step: Step) -> Vec<Progress> {
+        let progress = self.calls.iter().filter_map(|call| match call {
+            Call::Progress(progress) if progress.step == step => Some(*progress),
+            _ => None,
+        });
+        progress.collect()
+    }
+
+    /// Returns the calls without a repetition: events by name, steps by theirs.
+    fn order(&self) -> Vec<String> {
+        let name = |call: &Call| match call {
+            Call::Event(name) => name.clone(),
+            Call::Progress(progress) => format!("{:?}", progress.step),
+            Call::Failed => "Failed".to_owned(),
+        };
+        let mut order: Vec<String> = self.calls.iter().map(name).collect();
+        order.dedup();
+        order
+    }
+}
+
+impl Observer<Event> for Recorder<'_> {
+    type Stop = Infallible;
+
+    fn event(&mut self, event: Event) -> Result<(), Infallible> {
+        if let (Event::Writing { .. }, Some(transfers)) = (&event, self.unplug_after) {
+            self.board.dfu().inject(transfers, Fault::Unplug);
+        }
+        self.calls.push(Call::Event(name(&event)));
+        Ok(())
+    }
+
+    fn failed(&mut self, _: &Failure) {
+        self.calls.push(Call::Failed);
+    }
+
+    fn progress(&mut self, progress: Progress) {
+        self.calls.push(Call::Progress(progress));
+    }
+}
+
+fn expect_rise(progress: &[Progress]) {
+    let total = progress[0].total;
+    assert!(progress.iter().all(|progress| progress.total == total));
+    assert!(progress[0].done > 0);
+    assert!(progress.is_sorted_by(|a, b| a.done < b.done));
+}
+
+/// Updates and checks the progress of the read, the write and the comparison.
+fn expect_progress(board: &Board, content: &Content) {
+    let options = Options {
+        reach: nfcp(),
+        backup: BackupPlace::None,
+    };
+    let before = board.dfu().commands().len();
+    let mut recorder = Recorder::new(board);
+    update(board, content, options, &mut recorder).unwrap();
+    let order = recorder.order();
+    let place = |name: &str| order.iter().position(|call| call == name).unwrap();
+    let work = &order[place("Reading")..=place("FlashVerified")];
+    let expected = [
+        "Reading",
+        "Read",
+        "BackupLeftOut",
+        "Writing",
+        "Write",
+        "Compare",
+        "FlashVerified",
+    ];
+    assert_eq!(work, expected);
+    for step in [Step::Read, Step::Write, Step::Compare] {
+        let progress = recorder.step(step);
+        expect_rise(&progress);
+        let last = progress.last().unwrap();
+        assert_eq!(last.done, last.total, "{step:?}");
+    }
+    for step in [Step::Read, Step::Compare] {
+        let progress = recorder.step(step);
+        assert_eq!((progress.len(), progress[0].total), (FLASH / 2048, FLASH));
+    }
+    // One call per erase and per write. The last writes follow the comparison.
+    let commands = board.dfu().commands().split_off(before);
+    let whole = |command: &Command| {
+        let first = Command::Read {
+            address: ORIGIN,
+            length: 2048,
+        };
+        *command == first
+    };
+    let compared = commands.iter().rposition(whole).unwrap();
+    let is_change = |c: &&Command| matches!(c, Command::Erase(_) | Command::Write { .. });
+    let changes = commands[..compared].iter().filter(is_change).count();
+    assert_eq!(recorder.step(Step::Write).len(), changes);
+}
+
+#[test]
+fn progress_rises_to_the_total() {
+    let case = Case::new("device_update_progress");
+    let internal = InternalFiles::Keep;
+    let keep = Content::deployment(&case.deployment, internal, false).unwrap();
+    expect_progress(&case.board, &keep);
+
+    let case = Case::new("device_update_progress_int");
+    expect_progress(&case.board, &case.content());
+
+    let case = Case::new("device_update_progress_restore");
+    let backup = backup_of(&case);
+    expect_progress(&case.board, &backup);
+    assert!(case.board.flash() == case.old.flash());
+}
+
+#[test]
+fn progress_counts_an_erase_without_a_write() {
+    let mut case = Case::new("device_update_progress_erase");
+    // The new program leaves the sectors 1 to 4 of the old one erased.
+    case.old.program_size = 100_000;
+    case.new.program_size = 10_000;
+    case.new.write(&case.deployment);
+    case.board = Board::new(&case.old);
+    case.board.know(&case.new);
+    let mut recorder = Recorder::new(&case.board);
+    case.update(nfcp(), &mut recorder).unwrap();
+    let write = recorder.step(Step::Write);
+    let steps = write.windows(2).map(|pair| pair[1].done - pair[0].done);
+    let erases = [16 << 10, 16 << 10, 16 << 10, 64 << 10].map(|size: usize| size / 8);
+    let steps: Vec<usize> = steps.collect();
+    assert!(steps.windows(4).any(|steps| steps == erases), "{steps:?}");
+}
+
+#[test]
+fn an_unchanged_flash_has_the_progress_of_the_read_only() {
+    let case = Case::new("device_update_progress_unchanged");
+    case.events(nfcp()).1.unwrap();
+    let mut recorder = Recorder::new(&case.board);
+    case.update(nfcp(), &mut recorder).unwrap();
+    let read = recorder.step(Step::Read);
+    expect_rise(&read);
+    assert_eq!(read.last().unwrap().done, FLASH);
+    assert!(recorder.step(Step::Write).is_empty());
+    assert!(recorder.step(Step::Compare).is_empty());
+}
+
+#[test]
+fn an_interrupted_write_ends_the_progress() {
+    let case = Case::new("device_update_progress_unplugged");
+    let mut recorder = Recorder::new(&case.board);
+    recorder.unplug_after = Some(100);
+    let failed = *case.update(nfcp(), &mut recorder).unwrap_err();
+    assert!(matches!(failed.left, Left::Changing { .. }));
+    assert_eq!(case.board.dfu().presence(), Presence::Unplugged);
+    let write = recorder.step(Step::Write);
+    expect_rise(&write);
+    let last = write.last().unwrap();
+    assert!(last.done < last.total);
+    let end = [Call::Progress(*last), Call::Failed];
+    assert!(recorder.calls.ends_with(&end));
+    assert!(recorder.step(Step::Compare).is_empty());
 }

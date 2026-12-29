@@ -113,6 +113,20 @@ impl<D: Device, C: Clock> Client<D, C> {
     ///
     /// Panics if the part is not in the flash.
     pub fn read(&mut self, part: Range<usize>) -> Result<Vec<u8>, Error> {
+        self.read_with(part, |_| {})
+    }
+
+    /// Reads a part of the flash as [`read`](Self::read) does. `progress` takes
+    /// the length of each block after its transfer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the part is not in the flash.
+    pub fn read_with(
+        &mut self,
+        part: Range<usize>,
+        mut progress: impl FnMut(usize),
+    ) -> Result<Vec<u8>, Error> {
         assert!(part.end <= self.layout.size(), "part is in the flash");
         let size = usize::from(self.device.transfer_size());
         let mut content = Vec::with_capacity(part.len());
@@ -142,6 +156,9 @@ impl<D: Device, C: Clock> Client<D, C> {
                     return Err(Error::Length);
                 }
                 content.extend(data);
+                // Between blocks, the boot loader waits in dfuUPLOAD-IDLE. AN3156
+                // gives no limit for this time.
+                progress(block);
             }
             let answer = self.status()?;
             check(&answer, state::UPLOAD_IDLE)?;
@@ -173,25 +190,45 @@ impl<D: Device, C: Clock> Client<D, C> {
     ///
     /// Panics if the data is not in the flash.
     pub fn write(&mut self, offset: usize, data: &[u8]) -> Result<(), Error> {
+        self.write_with(offset, data, |_| {})
+    }
+
+    /// Writes data as [`write`](Self::write) does. `progress` takes the length
+    /// of each block after its end, without those that are left out. The sum is
+    /// the [`write_size`](Self::write_size).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the data is not in the flash.
+    pub fn write_with(
+        &mut self,
+        offset: usize,
+        data: &[u8],
+        mut progress: impl FnMut(usize),
+    ) -> Result<(), Error> {
         assert!(
             offset + data.len() <= self.layout.size(),
             "data is in the flash"
         );
-        let size = usize::from(self.device.transfer_size());
-        let mut done = 0;
+        let size = self.device.transfer_size().into();
         self.make_idle()?;
-        while done < data.len() {
-            let start = offset + done;
-            // Ends at a multiple of the size, also after an uneven start.
-            let length = (size - start % size).min(data.len() - done);
-            let block = &data[done..done + length];
-            if block.iter().any(|&byte| byte != 0xff) {
-                self.set_address(start)?;
-                self.execute(&Out::write(block))?;
-            }
-            done += length;
+        for (start, block) in blocks(size, offset, data) {
+            self.set_address(start)?;
+            self.execute(&Out::write(block))?;
+            // The operation has ended, and the boot loader waits in
+            // dfuDNLOAD-IDLE. AN3156 gives no limit for this time.
+            progress(block.len());
         }
         Ok(())
+    }
+
+    /// Returns the number of bytes that a write of this data sends, without the
+    /// blocks that are left out.
+    pub fn write_size(&self, offset: usize, data: &[u8]) -> usize {
+        let size = self.device.transfer_size().into();
+        blocks(size, offset, data)
+            .map(|(_, block)| block.len())
+            .sum()
     }
 
     /// Leaves the boot loader and starts the program at the start of the flash.
@@ -299,6 +336,21 @@ impl<D: Device, C: Clock> Client<D, C> {
             }
         }
     }
+}
+
+/// Splits data for a write into blocks with their places in the flash. Leaves
+/// out blocks of 0xff.
+fn blocks(size: usize, offset: usize, data: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+    let mut done = 0;
+    let all = std::iter::from_fn(move || {
+        let rest = &data[done..];
+        let start = offset + done;
+        // Ends at a multiple of the size, also after an uneven start.
+        let length = (size - start % size).min(rest.len());
+        done += length;
+        (length > 0).then(|| (start, &rest[..length]))
+    });
+    all.filter(|(_, block)| block.iter().any(|&byte| byte != 0xff))
 }
 
 fn check(answer: &Answer, state: u8) -> Result<(), Error> {

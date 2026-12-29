@@ -103,6 +103,37 @@ fn erase_and_write_change_their_part_only() {
     );
 }
 
+#[test]
+fn progress_has_every_block_that_is_transferred() {
+    let chip = start(setup());
+    let mut client = open(&chip).unwrap();
+    let mut blocks = Vec::new();
+    client
+        .read_with(100..5000, |length| blocks.push(length))
+        .unwrap();
+    assert_eq!(blocks, [2048, 2048, 804]);
+
+    let mut data = vec![0; 9000];
+    data[2040..4088].fill(0xff);
+    let size = client.write_size(0x10008, &data);
+    client.erase(4).unwrap();
+    blocks.clear();
+    client
+        .write_with(0x10008, &data, |length| blocks.push(length))
+        .unwrap();
+    assert_eq!(blocks, [2040, 2048, 2048, 816]);
+    assert_eq!(size, blocks.iter().sum());
+    assert_eq!(client.write_size(0, &[0xff; 5000]), 0);
+
+    // The state, three requests for the address, and the data of the first block
+    // come before the cable is out.
+    blocks.clear();
+    chip.0.inject(5, Fault::Unplug);
+    let result = client.write_with(0x10008, &data, |length| blocks.push(length));
+    assert_eq!(result, Err(Error::Usb(UsbError::Disconnected)));
+    assert!(blocks.is_empty());
+}
+
 fn is_write(command: &Command) -> bool {
     matches!(command, Command::Write { .. })
 }
