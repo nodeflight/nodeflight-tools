@@ -374,7 +374,7 @@ impl Picture {
             }
         });
         let blocks: Vec<Block> = blocks.collect();
-        // An output has one quantity, also at an outport or a label, which has no input.
+        // An output has one quantity, also at a label, which the compiler does not know.
         let mut of_sources: HashMap<WireId, BTreeSet<String>> = HashMap::new();
         for wire in diagram.wires() {
             if let Some(texts) = annotations.quantities_of(&wire.id) {
@@ -498,10 +498,15 @@ impl Picture {
         Some(&self.wires[*self.wires_by_id.get(wire)?].quantity)
     }
 
+    /// Returns the type of a wire; `None` when no known module gives it.
+    pub fn link_type(&self, wire: &WireId) -> Option<LinkType> {
+        let source = direct(self.graph()?, borrowed_end(self.source(wire)?));
+        quantity::type_of(&self.project, &self.path, &source, wire)
+    }
+
     /// Returns the type of a wire that carries a vector; `None` for another wire.
     pub fn vector(&self, wire: &WireId) -> Option<LinkType> {
-        let source = direct(self.graph()?, borrowed_end(self.source(wire)?));
-        let link_type = quantity::type_of(&self.project, &self.path, &source, wire);
+        let link_type = self.link_type(wire);
         link_type.filter(|link_type| link_type.size().is_some())
     }
 

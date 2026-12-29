@@ -108,8 +108,10 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as in
 `quantity notch_coef, float size 4`, and the inspector has it as `Type`.
 
-A wire to an outport or to a [label](#labels) has no text. Its quantity is the one of
-another wire from the same source, and `unknown` without such a wire.
+A wire to an outport or to a [label](#labels) has no text. The quantity of a wire to an
+outport is the one of its source, also when no other wire reads that source. The one of a
+wire to a label is that of another wire from the same source, and `unknown` without such a
+wire.
 
 ### Parts for the top graph
 
@@ -690,7 +692,8 @@ marks.
 | - | - |
 | Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note. The top graph has no ports, so `Add inport` and `Add outport` are dimmed there with the reason below them. Ports that its file has all the same are listed, and can be removed |
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
-| Port, note | Its fields |
+| Inport, note | Its fields |
+| Outport | Name, description, and the type and the quantity of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
 | Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers, and `none` |
 | Tag | Name and source of its label, and the inputs that read the tag |
 | Wire | Source, target and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |

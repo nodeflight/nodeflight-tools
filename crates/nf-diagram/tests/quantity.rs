@@ -110,7 +110,7 @@ fn a_wire_in_a_graph_with_instances_names_every_quantity() {
         "chained.on: - | none, bool",
         "other.in: time | time",
         "outport high: - | none, bool",
-        "outport one: - | unknown",
+        "outport one: - | 1",
         "outport other: - | time",
         "outport straight: - | none, bool",
         "same.a: - | 1",

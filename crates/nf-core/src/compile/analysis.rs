@@ -34,6 +34,9 @@ pub struct Computed {
     /// by instance and inport. An input whose quantity the wires leave open is
     /// not there.
     pub quantities: BTreeMap<(HierarchicalName, String), Quantity>,
+    /// Quantities of the outports that carry a number, by instance and outport, under
+    /// the same condition. They are those of the sources, which need no other reader.
+    pub outport_quantities: BTreeMap<(HierarchicalName, String), Quantity>,
     /// Place of each block of a module among those of its schedule, over all
     /// stages. Empty when a block cannot be resolved.
     pub places: BTreeMap<HierarchicalName, Placement>,
@@ -97,10 +100,7 @@ pub fn computed(project: &LoadedProject) -> Computed {
             }
         }
     }
-    let quantities = quantity::of_inputs(&flat, &project.catalog().units);
-    let quantities = quantities
-        .into_iter()
-        .filter_map(|(block, argument, quantity)| Some(((block, argument), quantity?)));
+    let quantities = quantity::of_ports(&flat, &project.catalog().units);
     let mut instances: BTreeMap<String, Vec<Instance>> = BTreeMap::new();
     for (path, instance) in flat.instances() {
         instances.entry(path.to_owned()).or_default().push(instance);
@@ -118,7 +118,8 @@ pub fn computed(project: &LoadedProject) -> Computed {
     } = execution(project, flat).unwrap_or_default();
     Computed {
         rates,
-        quantities: quantities.collect(),
+        quantities: quantities.inputs,
+        outport_quantities: quantities.outports,
         instances,
         values,
         places,

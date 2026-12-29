@@ -750,7 +750,10 @@ fn ports_are_added_and_changed() {
     assert_eq!(lines[0], "+inport in_2 {", "{lines:?}");
     let lines = part(|editor| {
         editor.pick("Add outport", "run.t");
-        assert_eq!(editor.value("Source of outport out_2"), "run.t");
+        assert!(!editor.has("Source of outport out_2"));
+        // No other wire reads the output.
+        assert_eq!(editor.value("Type of outport out_2"), "float");
+        assert_eq!(editor.value("Quantity of outport out_2"), "time (s)");
     });
     assert_eq!(lines[0], "+outport out_2 from=\"run.t\" {", "{lines:?}");
     let lines = part(|editor| {
@@ -759,18 +762,9 @@ fn ports_are_added_and_changed() {
     });
     assert_eq!(lines, ["-inport in quantity=\"time\" {", "+inport in {"]);
     let lines = part(|editor| {
+        editor.painted("from keep.out");
         editor.push("Outport out");
-        editor.pick("Source of outport out", "run.t");
-    });
-    assert_eq!(
-        lines,
-        [
-            "-outport out from=\"keep.out\" {",
-            "+outport out from=\"run.t\" {",
-        ]
-    );
-    let lines = part(|editor| {
-        editor.push("Outport out");
+        assert_eq!(editor.value("Quantity of outport out"), "time (s)");
         editor.enter("Description of outport out", "Result.");
     });
     assert_eq!(lines, ["+doc \"Result.\""]);

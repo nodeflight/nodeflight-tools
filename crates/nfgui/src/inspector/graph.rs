@@ -30,11 +30,11 @@ use nf_core::model::{
     Graph, Name, Named, NumericParam, ParamKind, ParamValue, QuantityText, Real, ScheduleRole,
     WireReference,
 };
-use nf_diagram::{ItemId, Picture, free_name};
+use nf_diagram::{ItemId, Picture, PortId, WireId, WireQuantity, free_name};
 
 use super::entry::{self, Outcome, ParamPart, SchedulePart, Target};
 use super::form::{Form, Hints, Shape, fact, section};
-use super::{Section, Sought, block, values};
+use super::{Section, Sought, block, values, wire};
 use crate::bars::keyed;
 
 fn captioned(caption: &str) -> Hints<'_> {
@@ -314,18 +314,13 @@ fn fields(form: &mut Form<'_>, ui: &mut Ui, kind: Section, name: &str) {
             form.text(ui, &label("Quantity"), target, Shape::Line, hints);
         }
         Section::Outport => {
-            let from = graph
-                .outports
-                .get(name)
-                .map(|port| entry::source_text(graph, &port.from.value));
-            form.choice(
-                ui,
-                &label("Source"),
-                &from.unwrap_or_default(),
-                captioned("Source"),
-                starts,
-                |picture, from| set_source(picture, name, from),
-            );
+            let end = WireId::new(ItemId::Outport(name.into()), PortId::Input(name.into()));
+            let link_type = picture.link_type(&end);
+            let link_type = link_type.map_or_else(|| "unknown".to_owned(), |own| own.to_string());
+            fact(ui, "Type", &label("Type"), &link_type);
+            let quantity = picture.quantity(&end).unwrap_or(&WireQuantity::Unknown);
+            let quantity = wire::described(&picture, quantity);
+            fact(ui, "Quantity", &label("Quantity"), &quantity);
         }
     }
     let hints = captioned("Description");
@@ -538,19 +533,6 @@ fn add_param(picture: &Picture, name: Option<Name>, kind: ValueType) -> Outcome 
         doc: None,
         index: None,
     });
-    Ok(Some(picture.edit(label, vec![command])))
-}
-
-fn set_source(picture: &Picture, port: &str, from: WireReference) -> Outcome {
-    let label = format!("Connect {from} to {port}");
-    let command = Command::ChangeOutport {
-        graph: picture.path().to_owned(),
-        name: name_of(port)?,
-        from: Some(from),
-        at: None,
-        doc: Setting::Keep,
-        index: None,
-    };
     Ok(Some(picture.edit(label, vec![command])))
 }
 

@@ -377,17 +377,25 @@ pub(super) fn infer(flat: &Flat<'_, '_>, units: &Units) -> Vec<Quantity> {
     params.collect()
 }
 
-/// Wires that [`of_inputs`] leaves out before it stops. A project with more
+/// Wires that [`of_ports`] leaves out before it stops. A project with more
 /// contradictions has no useful quantities.
 const MAX_CONFLICTS: usize = 8;
 
-/// Finds the quantity of each input of a block or an instance that reads a
-/// number, by the names of both; `None` for one that the wires leave open. A
-/// wire that leaves no assignment does not count.
-pub(super) fn of_inputs(
-    flat: &Flat<'_, '_>,
-    units: &Units,
-) -> Vec<(HierarchicalName, String, Option<Quantity>)> {
+/// Quantities of ports by the names of the block or the instance and of the port.
+pub(super) type Found = BTreeMap<(HierarchicalName, String), Quantity>;
+
+/// Quantities that [`of_ports`] finds. A port that carries no number, or whose
+/// quantity the wires leave open, is not there.
+pub(super) struct Ports {
+    /// Of the blocks and the instances.
+    pub(super) inputs: Found,
+    /// Of the instances, by their sources, which need no reader.
+    pub(super) outports: Found,
+}
+
+/// Finds the quantities of the inputs that read a wire and of the outports. A wire
+/// that leaves no assignment does not count.
+pub(super) fn of_ports(flat: &Flat<'_, '_>, units: &Units) -> Ports {
     let equations = flat
         .wires
         .iter()
@@ -407,19 +415,24 @@ pub(super) fn of_inputs(
             Some(index) => conflicts.push(index),
         }
     };
+    let solved = |end| {
+        let own = product(flat, units, end, Params::Declared)?;
+        assignment.solve(own).ok()?.quantity()
+    };
     let inputs = flat.wires.iter().filter_map(|wire| {
         let WireNode::Input(input) = wire.node else {
             return None;
         };
-        let expected = product(flat, units, wire.reader, Params::Declared)?;
-        let quantity = assignment.solve(expected).ok();
-        Some((
-            flat.reader(wire)?.clone(),
-            input.name.value.to_string(),
-            quantity.and_then(|product| product.quantity()),
-        ))
+        let name = (flat.reader(wire)?.clone(), input.name.value.to_string());
+        Some((name, solved(wire.reader)?))
     });
-    inputs.collect()
+    let outports = flat.outports().filter_map(|(instance, port, end)| {
+        Some(((instance.clone(), port.to_string()), solved(end)?))
+    });
+    Ports {
+        inputs: inputs.collect(),
+        outports: outports.collect(),
+    }
 }
 
 /// Adds the equations of wires in their order, without those that leave no

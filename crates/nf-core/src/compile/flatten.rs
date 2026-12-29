@@ -292,6 +292,23 @@ impl<'a, 'p> Flat<'a, 'p> {
         self.tree.schedule(instance, given)?.value.span
     }
 
+    /// Returns the outports of the instances below the root, each with the name of its
+    /// instance and the end that it gets its value from. One whose source is not known is
+    /// left out.
+    pub(super) fn outports(&self) -> impl Iterator<Item = (&HierarchicalName, &'p Name, End<'p>)> {
+        let instances = self.tree.instances.iter().enumerate();
+        let instances = instances.filter_map(|(index, instance)| {
+            let content = self.tree.units[instance.graph.0].source.content();
+            Some((InstanceId(index), instance.name()?, content))
+        });
+        instances.flat_map(move |(id, name, content)| {
+            content.outports.iter().filter_map(move |port| {
+                let end = self.source_end(id, &port.from.value, |_, _| {})?;
+                Some((name, &port.name.value, end))
+            })
+        })
+    }
+
     /// Returns the instances below the root, each with the path of its graph.
     pub(super) fn instances(&self) -> impl Iterator<Item = (&'p str, super::Instance)> {
         let instances = self.tree.instances.iter();

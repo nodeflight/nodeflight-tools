@@ -32,6 +32,8 @@ pub struct Annotations {
     rates: BTreeMap<String, String>,
     /// Quantities by the block and the input that they reach.
     quantities: BTreeMap<(String, String), BTreeSet<String>>,
+    /// Quantities by the outport that they reach.
+    outports: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Mark of a wire.
@@ -62,6 +64,8 @@ impl Annotations {
             marks: marks(computed, |instance| instance.is_none()),
             rates: rates.collect(),
             quantities: quantities(computed, |instance| instance.is_none()),
+            // The top graph has no outports.
+            outports: BTreeMap::new(),
         }
     }
 
@@ -72,10 +76,18 @@ impl Annotations {
         let instances = computed.instances.get(path).into_iter().flatten();
         let names: BTreeSet<&str> = instances.map(|instance| instance.name.as_str()).collect();
         let is_drawn = |instance: Option<&str>| instance.is_some_and(|name| names.contains(name));
+        let mut outports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for ((instance, outport), quantity) in &computed.outport_quantities {
+            if names.contains(instance.as_str()) {
+                let found = outports.entry(outport.clone()).or_default();
+                found.insert(quantity.to_string());
+            }
+        }
         Self {
             marks: marks(computed, is_drawn),
             rates: BTreeMap::new(),
             quantities: quantities(computed, is_drawn),
+            outports,
         }
     }
 
@@ -101,11 +113,14 @@ impl Annotations {
     /// Returns the quantities that a wire has in the instances of the graph, as the
     /// graph format writes them. An instance whose quantity is not known has none here.
     pub fn quantities_of(&self, wire: &WireId<'_>) -> Option<&BTreeSet<String>> {
-        let NodeId::Block(block) = wire.block else {
-            return None;
-        };
-        let key = (block.to_owned(), wire.port.name().to_owned());
-        self.quantities.get(&key)
+        match wire.block {
+            NodeId::Block(block) => {
+                let key = (block.to_owned(), wire.port.name().to_owned());
+                self.quantities.get(&key)
+            }
+            NodeId::Outport(name) => self.outports.get(name),
+            NodeId::Note(_) | NodeId::Inport(_) | NodeId::Label(_) | NodeId::Tag { .. } => None,
+        }
     }
 
     /// Returns the rate of a schedule in Hz, when it is known.
