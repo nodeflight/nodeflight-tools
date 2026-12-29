@@ -58,7 +58,12 @@ const POINTER: &[(&str, &str)] = &[
     ("Double click on a tag", "Go to the label"),
     ("Double click in the catalog", "Add a block"),
     ("Right click", "Open the context menu"),
-    ("Scroll", "Move the view"),
+    ("Mouse wheel", "Zoom at the pointer"),
+    ("Shift + mouse wheel", "Move the view sideways"),
+    (
+        "Two fingers on a touchpad",
+        "Move the view, on X11 and Windows zoom",
+    ),
 ];
 
 /// Shows the shortcuts of the actions, and the keys and gestures of the graph.

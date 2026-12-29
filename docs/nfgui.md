@@ -271,6 +271,17 @@ shows no message: the client gets the paths.
 A message at the place of the action gives the reason when an edit is refused. The
 graphs of libraries are read-only and refuse every change.
 
+### View of the graph
+
+| Input over the graph | Effect |
+| - | - |
+| Mouse wheel, `Ctrl` + wheel, pinch | Zooms at the pointer |
+| `Shift` + wheel | Moves the view sideways |
+| Middle button + drag, `Space` + drag | Moves the view |
+| Two fingers on a touchpad | Move the view on Wayland and macOS. On X11 and Windows, a touchpad counts as a wheel: up and down zooms, sideways moves the view |
+
+In the panels, the lists and the menus, the wheel scrolls.
+
 ### Use by keyboard
 
 A click on the graph gives it the focus, and so does `F6` in a window without a focus. The graph

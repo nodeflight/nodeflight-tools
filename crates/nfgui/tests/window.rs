@@ -22,8 +22,11 @@ use std::fs;
 use std::process::Command;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, ViewportCommand, vec2};
-use egui_kittest::kittest::Queryable;
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase,
+    ViewportCommand, pos2, vec2,
+};
+use egui_kittest::kittest::{NodeT, Queryable};
 use nfgui::ViewCommand;
 use support::{Editor, PROJECT, Place, TOP};
 
@@ -299,6 +302,76 @@ fn fit_shows_the_whole_graph() {
     editor.click("Fit graph");
     editor.steps(5);
     assert!(editor.center("gen").distance(before) < 1.0);
+}
+
+/// Turns the mouse wheel by a number of notches at a place, away from the user above 0.
+fn wheel(editor: &mut Editor, position: Pos2, modifiers: Modifiers, notches: f32) {
+    editor.pointer(position);
+    editor.harness.event_modifiers(
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0.0, notches),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers,
+        },
+        modifiers,
+    );
+    editor.wait(1.0);
+}
+
+#[test]
+fn the_wheel_zooms_the_graph_at_the_pointer() {
+    let place = Place::new();
+    let mut editor = place.open();
+    let width = |editor: &Editor| editor.center("lp").x - editor.center("gen").x;
+    let (fixed, before) = (editor.center("gen"), width(&editor));
+    wheel(&mut editor, fixed, Modifiers::NONE, 2.0);
+    let near = width(&editor);
+    assert!(near > before * 1.1, "{near} after {before}");
+    assert!(editor.center("gen").distance(fixed) < 1.0);
+    wheel(&mut editor, fixed, Modifiers::NONE, -2.0);
+    assert!((width(&editor) - before).abs() < 1.0);
+
+    wheel(&mut editor, fixed, Modifiers::SHIFT, 2.0);
+    let moved = editor.center("gen") - fixed;
+    assert!(moved.x.abs() > 10.0 && moved.y.abs() < 1.0, "{moved}");
+    assert!((width(&editor) - before).abs() < 1.0);
+}
+
+#[test]
+fn the_wheel_scrolls_a_panel_beside_the_graph() {
+    let place = Place::new();
+    let mut editor = place.open();
+    editor.click("Catalog");
+    editor.steps(3);
+    let names = ["gen", "lp"];
+    let graph = |editor: &Editor| names.map(|name| editor.center(name));
+    let canvas = editor.harness.get_by_role(Role::Canvas).rect();
+    let entries = |editor: &Editor| -> Vec<(String, f32)> {
+        let nodes = editor.harness.get_all_by_role(Role::Button);
+        let nodes = nodes.filter(|node| {
+            let rect = node.rect();
+            rect.right() < canvas.left() && rect.top() > canvas.center().y
+        });
+        let label = |node: &egui_kittest::Node<'_>| node.accesskit_node().label();
+        nodes
+            .filter_map(|node| Some((label(&node)?, node.rect().top())))
+            .collect()
+    };
+    let (blocks, before) = (graph(&editor), entries(&editor));
+    assert!(!before.is_empty());
+    // Close to the border of the graph.
+    let position = pos2(canvas.left() - 12.0, canvas.center().y);
+    wheel(&mut editor, position, Modifiers::NONE, -3.0);
+    assert_ne!(entries(&editor), before);
+    assert_eq!(graph(&editor), blocks);
+
+    let scrolled = entries(&editor);
+    let position = pos2(canvas.left() + 4.0, canvas.center().y);
+    wheel(&mut editor, position, Modifiers::NONE, -3.0);
+    assert_eq!(entries(&editor), scrolled);
+    assert_ne!(graph(&editor), blocks);
 }
 
 #[test]
