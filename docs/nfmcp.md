@@ -3,7 +3,7 @@
 MCP server for one NodeFlight project. An AI client reads the whole project, checks
 the build, and edits the files that the user allows with [edit commands](commands.md).
 A project that is open in the editor has a server [there](nfgui.md#ai-client), with the
-same tools and [some differences](#server-of-the-editor).
+same tools, [some more](#tools-for-the-window) and [some differences](#server-of-the-editor).
 
 ```sh
 nfmcp --access <read|edit> <project.nfproj>
@@ -145,9 +145,58 @@ The tools that change the project:
 | Files that others have changed | Are read before each call | Refuse each edit until the user has chosen |
 | Sessions | One | Several, with one undo history |
 
-The instructions of each server describe its side of the table. The editor has
-[errors of its own](nfgui.md#edits-of-a-client), and none of `[project error]: Cannot read
-project`, `[save error]` and `[io error]`.
+The instructions of each server describe its side of the table. The editor has errors of its
+own for [edits](nfgui.md#edits-of-a-client) and for [the view](nfgui.md#view-of-a-client), and
+none of `[project error]: Cannot read project`, `[save error]` and `[io error]`.
+
+### Tools for the window
+
+Only the server of the editor has these tools. They need the consent `Read`, and change no
+file:
+
+| Tool | Arguments | Answer |
+| - | - | - |
+| `get_view` | | What the window shows, see below |
+| `show` | `graph`, as for `get_graph`; `items`, by default none; `revision` | The view afterwards |
+| `set_panel` | `panel`; `open`, whether it is open afterwards | The view afterwards |
+
+```json
+{
+  "open": [
+    {"in": "system.nfgraph"},
+    {"in": "lib/nf-wave/sine_gen.nfgraph", "root": "system.nfgraph", "instance": "gen"}
+  ],
+  "active": {"open": 0, "selection": [{"block": "lp"}, {"input": {"block": "log", "input": "in"}}]},
+  "panel": ["project", "inspector", "problems"],
+  "revision": {"system.nfgraph": "ca978112ca1b", "lib/nf-wave/sine_gen.nfgraph": "3e23e8160039"}
+}
+```
+
+- `open` lists the open graphs in the order of their tabs. `root` and `instance` tell through
+  which blocks the user has reached a graph.
+- `active` has the index of the graph in front, and its selected items. A selected wire is the
+  item with the input that the wire ends at. It is missing when no graph is open.
+- `panel` lists the open panels, also those behind another one at the same place: `project`,
+  `catalog`, `stages`, `pins`, `inspector`, `problems`, `variables`, `changes`. `set_panel` with
+  `open` brings a panel to the front of its place.
+- `revision` has the open graphs. It is missing while the project does not load: the window
+  shows an earlier state then, whose names can be missing in the files.
+- `show` selects all of `items` together, at most 200, and nothing without items. The panel
+  `inspector` opens for a param, a schedule and a graph without a selection.
+- `revision` of `show` has the revision of the graph from which the names are, as for an
+  edit. When one of the given files has changed since, the call fails.
+
+An item is one of these:
+
+| Item | Value |
+| - | - |
+| `block`, `inport`, `outport`, `label`, `param`, `schedule` | The name |
+| `input` | `block` and `input`, for the wire or the block without one |
+| `tag` | `label` and `tag` |
+| `note` | The index in `note` of `get_graph`, from 0 |
+
+`get_view` does not wait for the window, and also answers while it is hidden. The other two
+wait up to 5 s.
 
 ## Errors
 

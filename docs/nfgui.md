@@ -809,7 +809,8 @@ A build does not send anything to a device.
 
 An AI client on the same computer can work on the open project beside the user. It sees the
 present state with the unsaved changes, and its edits show in the window at once. The editor
-is a server for the Model Context Protocol then, with the [tools](nfmcp.md#tools) of `nfmcp`.
+is a server for the Model Context Protocol then, with the [tools](nfmcp.md#tools) of `nfmcp`
+and [some for the window](#view-of-a-client).
 For a project that is not open in an editor, there is [`nfmcp`](nfmcp.md).
 
 The access is off when a project opens, and the editor does not store it. It ends with the
@@ -819,7 +820,7 @@ the dialog:
 | Part | Function |
 | - | - |
 | `Off` | No access, and no server |
-| `Read` | The client reads every input file of the project. What it reads goes to the service behind the client |
+| `Read` | The client reads every input file of the project, and sees and changes [what the window shows](#view-of-a-client). What it reads goes to the service behind the client |
 | `Edit` | The client also changes the files that the [`ai` node](formats/nfproj.md#ai-access) of the project file gives the level `edit` |
 | `Address` | Address of the server, `http://127.0.0.1:<port>/mcp` |
 | `Port` | 17613 by default, 1024 to 65535. The editor keeps another choice. It changes while the access is off |
@@ -873,10 +874,8 @@ The configuration stays valid for later runs of the editor and for other project
 - An action that the user has begun, such as a drag, an open dialog or a text in a field, belongs
   to the state in which it began. After an edit of the client in between, it changes nothing,
   and the reason is at the place of the action.
-- `Save`, `Undo` and `Redo` are refused when an edit of the client comes between the press of
-  the button and its release, or together with the key, with
-  `[conflict error]: Changed project, not applied: <action>`. The next press is for the state
-  with the edit.
+- For 0.5 s after an edit, `Save`, `Undo`, `Redo` and the actions of the menu on the selection
+  are refused, by the rule of [Actions just after a change](#actions-just-after-a-change).
 - A block with a [warning](#blocks-with-a-warning) is refused. Only the user can confirm it.
 
 An edit waits up to 5 s for the window. These errors of an edit are about the editor:
@@ -888,6 +887,57 @@ An edit waits up to 5 s for the window. These errors of an edit are about the ed
 | `[conflict error]: Cannot edit, project changed during each attempt, edit dropped` | The user changed the project during five attempts |
 | `[editor error]: Missing answer of window, edit dropped` | The window has shown no frame for 5 s. The edit does not come later |
 | `[access error]: Cannot access project, access ended` | The user has ended the access during the call |
+
+### View of a client
+
+With `Read` and with `Edit`, a client sees which graphs and panels are open and what is
+selected in the active graph. It can open a graph, select items there, and open or close a
+panel, with the [tools for the window](nfmcp.md#tools-for-the-window). This is no change of
+the project and no step of the undo history.
+
+- The window does not come to the front, and the keyboard stays where it is.
+- Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
+  keys act on this selection, as on one of the user. See
+  [Actions just after a change](#actions-just-after-a-change).
+- Items have the names of the files that the client has read. After a change of these files,
+  the client has to read them again, so it never points to another item.
+- A window that is hidden or minimized stays so. It has the graph and the selection when the
+  user comes back.
+
+The view stays as it is, and the client gets an error, while the user is in the middle of
+something:
+
+| Error | Condition |
+| - | - |
+| `[view error]: Cannot change view, dialog open in editor` | A dialog waits for an answer, also one of the system or a question about files |
+| `[view error]: Cannot change view, text entry of user open` | A text field has the keyboard, or has a text that the project has not taken |
+| `[view error]: Cannot change view, menu open in editor` | A menu or a list is open |
+| `[view error]: Cannot change view, action of user in progress` | A drag, a button of the pointer or a key that is down, a context menu of the graph, or a paste |
+| `[view error]: Cannot show items, project has errors` | The project does not load, and the window shows an earlier state |
+| `[view error]: Unknown <item> in <graph>` | The graph does not have the item |
+| `[view error]: Cannot select <item> beside other items` | A param and a schedule are in a list of the inspector, one at a time |
+| `[conflict error]: Cannot change view, project changed during each attempt` | The project changed during five attempts |
+| `[editor error]: Missing answer of window, view unchanged` | The window has not answered for 5 s. The view does not change later |
+
+### Actions just after a change
+
+A key or a click can come just after a change by a client and be meant for what the window showed
+before. For 0.5 s after the first frame that shows the change, the window refuses the actions that
+depend on it:
+
+| Change by a client | Refused | Message |
+| - | - | - |
+| Edit, undo or redo | `Save`, `Undo`, `Redo` and the actions of the menu on the selection, such as `Duplicate` and `Align left` | `[conflict error]: Changed project, not applied: <action>` |
+| Another selection or active graph, also when an edit removes a selected item | Every edit in the graph with a key, the menu or the pointer, `Rename`, `Create subsystem`, `Add label`, `Select all` and `Graph above`. Copies are possible | `[conflict error]: Changed selection, not applied: <action>` |
+| The same | Clicks and drags on the panels, which show the selection | `[conflict error]: Changed selection, not applied: Click` |
+| A panel that opens, closes or comes to the front, or a param that the inspector goes to | Clicks and drags on the panels, whose places are others | `[conflict error]: Changed panels, not applied: Click` |
+
+- Each further change begins the time again.
+- A button of the pointer that is down and an open menu of the window extend the time until they
+  end.
+- For a hidden window, the time begins when the user sees it again.
+- A button that has the keyboard after the key Tab loses it when the selection or the panels
+  change.
 
 ### Limits of the server
 
