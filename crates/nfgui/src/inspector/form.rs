@@ -505,8 +505,10 @@ fn line<T>(ui: &mut Ui, entry: &Entry<T>, is_present: bool) -> Response {
     let mut button = Button::selectable(is_present, &entry.text).wrap_mode(TextWrapMode::Extend);
     if !entry.note.is_empty() {
         let note = RichText::new(&entry.note).small();
-        // An unavailable line is dimmed as a whole already, and its reason has to be read.
-        button = button.right_text(if is_available { note.weak() } else { note });
+        // An unavailable line is dimmed as a whole already, and its reason has to be read. The
+        // secondary colour is hard to read on the fill of the present line.
+        let is_weak = is_available && !is_present;
+        button = button.right_text(if is_weak { note.weak() } else { note });
     }
     let response = ui.add_enabled(is_available, button);
     response

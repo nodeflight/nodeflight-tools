@@ -29,22 +29,30 @@ struct Palette {
     error: Color32,
     /// Edge of fields, boxes and buttons. A field has nearly the colour of the panel around it.
     edge: Color32,
+    /// Fill of an entry or a button under the pointer. Entries have secondary texts.
+    hovered: Color32,
+    /// Fill while the button of the pointer is down.
+    pressed: Color32,
 }
 
 impl Palette {
     const LIGHT: Self = Self {
         text: Color32::from_gray(50),
-        weak_text: Color32::from_rgb(100, 103, 112),
+        weak_text: Color32::from_rgb(84, 87, 96),
         warning: Color32::from_rgb(156, 90, 0),
         error: Color32::from_rgb(190, 30, 30),
         edge: Color32::from_gray(168),
+        hovered: Color32::from_gray(220),
+        pressed: Color32::from_gray(206),
     };
     const DARK: Self = Self {
         text: Color32::from_gray(205),
-        weak_text: Color32::from_rgb(152, 152, 162),
+        weak_text: Color32::from_rgb(161, 161, 171),
         warning: Color32::from_rgb(238, 178, 72),
         error: Color32::from_rgb(255, 120, 120),
         edge: Color32::from_gray(85),
+        hovered: Color32::from_gray(56),
+        pressed: Color32::from_gray(40),
     };
 
     fn of(theme: Theme) -> Self {
@@ -60,6 +68,8 @@ impl Palette {
         visuals.warn_fg_color = self.warning;
         visuals.error_fg_color = self.error;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, self.edge);
+        visuals.widgets.hovered.weak_bg_fill = self.hovered;
+        visuals.widgets.active.weak_bg_fill = self.pressed;
     }
 }
 
@@ -116,6 +126,40 @@ mod tests {
                     assert!(contrast >= 4.5, "{theme:?}: {name} on {place}: {contrast}");
                 }
             }
+        }
+    }
+
+    /// Entries of lists have secondary texts, and the catalog has the sign of a dangerous
+    /// module.
+    #[test]
+    fn entries_are_legible_in_every_state() {
+        let ctx = Context::default();
+        install(&ctx);
+        for theme in [Theme::Light, Theme::Dark] {
+            let style = ctx.style_of(theme);
+            let visuals = &style.visuals;
+            let widgets = &visuals.widgets;
+            for (state, look) in [
+                ("hovered", &widgets.hovered),
+                ("pressed", &widgets.active),
+                ("open", &widgets.open),
+            ] {
+                let fill = look.weak_bg_fill;
+                for (name, text, least) in [
+                    ("text", look.text_color(), 4.5),
+                    ("weak text", visuals.weak_text_color(), 4.5),
+                    ("sign", visuals.warn_fg_color, 3.0),
+                ] {
+                    let contrast = contrast(text, fill);
+                    assert!(
+                        contrast >= least,
+                        "{theme:?}: {name} on {state}: {contrast}"
+                    );
+                }
+            }
+            let (text, fill) = (visuals.selection.stroke.color, visuals.selection.bg_fill);
+            let contrast = contrast(text, fill);
+            assert!(contrast >= 4.5, "{theme:?}: text on selected: {contrast}");
         }
     }
 
