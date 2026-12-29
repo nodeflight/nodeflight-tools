@@ -69,6 +69,56 @@ fn a_batch_changes_the_files_and_prints_them() {
     assert!(variables.contains("\nvalue gen_amp 2\n"), "{variables}");
 }
 
+/// Runs the top graph of `bench` with its own catalog.
+const SCENARIO: &str = r#"nodeflight-scenario version=1
+project "../bench.nfproj"
+catalog "../catalog"
+duration 1.0
+record "lp.out"
+"#;
+
+#[test]
+fn a_rename_names_the_scenarios_with_the_old_name() {
+    let root = project("edit-scenarios", "bench");
+    fs::create_dir(root.join("scenarios")).expect("directory is new");
+    let broken = format!("{SCENARIO}check {{\n");
+    for (name, text) in [("a", &broken), ("b", &SCENARIO.to_owned())] {
+        let path = root.join(format!("scenarios/{name}.nfscen"));
+        fs::write(path, text).expect("file is written");
+    }
+    let old = tree(&root);
+    let warnings = "\
+[rename warning]: Cannot check scenario scenarios/a.nfscen, possibly old name
+[rename warning]: Old name in scenario scenarios/b.nfscen, not changed
+";
+    let rename = format!("[{RENAME}]");
+    let (code, _, dry) = apply(&root, &["--dry-run"], &rename);
+    assert_eq!(code, Some(0), "{dry}");
+    assert!(
+        dry.starts_with(&format!("{warnings}system.nfgraph:")),
+        "{dry}"
+    );
+    assert_eq!(tree(&root), old);
+
+    // The command runs in the directory of the project, whose path is empty then.
+    let commands = root.with_file_name("edit-scenarios.json");
+    fs::write(&commands, &rename).expect("file is written");
+    let output = Command::new(env!("CARGO_BIN_EXE_nfutil"))
+        .args(["edit", "bench.nfproj", text(&commands)])
+        .current_dir(&root)
+        .output()
+        .expect("nfutil runs");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "system.nfgraph\n");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), dry);
+    assert_eq!(changed(&old, &tree(&root)), ["system.nfgraph"]);
+
+    // Without a rename, there is no warning.
+    let (code, _, err) = apply(&root, &[], &format!("[{VALUE}]"));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!err.contains("scenario"), "{err}");
+}
+
 #[test]
 fn a_batch_comes_from_a_file_and_has_no_effect_twice() {
     let root = project("edit-file", "bench");

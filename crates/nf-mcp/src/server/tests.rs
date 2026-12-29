@@ -219,6 +219,47 @@ fn an_edit_is_a_step_of_the_user_history_and_not_saved() {
     assert_eq!(window.workspace().unsaved().count(), 0);
 }
 
+#[test]
+fn an_edit_names_the_scenarios_with_an_old_name() {
+    let scenario = "nodeflight-scenario version=1
+project \"../bench-lib.nfproj\"
+catalog \"../catalog\"
+duration 1.0
+record \"lp.out\"
+";
+    let mut files = files();
+    files.insert("scenarios/a.nfscen".to_owned(), scenario.into());
+    let broken = format!("{scenario}check {{\n");
+    files.insert("scenarios/b.nfscen".to_owned(), broken.into());
+    let window = Window::new(&files);
+    let server = Server::of_editor(window.clone());
+    let edit = |command: Value| {
+        let paths = [GRAPH, "variables.nfvars"];
+        let workspace = window.workspace();
+        let view = workspace.view(Origin::Ai).expect("client has access");
+        let revisions = paths.map(|path| (path, view.revision(path).expect("file is there")));
+        let revisions: std::collections::BTreeMap<_, _> = revisions.into();
+        drop(workspace);
+        let edit = json!({"label": "Edit", "commands": [command], "revision": revisions});
+        json(server.apply_or_ask(Parameters::new(edit)))
+    };
+    let renamed = edit(json!({"op": "rename_block", "in": GRAPH, "name": "lp", "to": "low"}));
+    let expected = json!({
+        "outdated": ["scenarios/a.nfscen"],
+        "unchecked": ["scenarios/b.nfscen"],
+    });
+    assert_eq!(renamed["scenarios"], expected);
+    // Neither another edit nor an undo has the field, nor a rename that no scenario uses.
+    let moved = edit(json!({"op": "move_block", "in": GRAPH, "name": "low", "at": [1, 1]}));
+    assert_eq!(moved.get("scenarios"), None);
+    let step = json!({"step": moved["step"]});
+    let undone = json(server.undo(Parameters::new(step)));
+    assert_eq!(undone.get("scenarios"), None);
+    let other = edit(json!({"op": "rename_block", "in": GRAPH, "name": "low", "to": "last"}));
+    assert!(other["step"].is_string());
+    assert_eq!(other.get("scenarios"), None);
+}
+
 /// Returns the edit that adds a block of a module with a warning.
 fn dangerous(window: &Window, name: &str) -> Value {
     json!({

@@ -4,6 +4,11 @@ A test bench of a graph in simulated time: the values of its inputs, the
 signals to record, and limits on them. Types, paths and the canonical form:
 [Common rules](common.md).
 
+A scenario names blocks, params, schedules, inports and outports of its project. The rename
+of [`nflsp`](../nflsp.md#rename) changes these names as well. A rename through an
+[edit command](../commands.md#scenarios-after-a-rename) changes no scenario, and names those
+below the directory of the project that have the old name.
+
 ## Nodes
 
 | Node | Parent | Arguments | Count | Order | Meaning |

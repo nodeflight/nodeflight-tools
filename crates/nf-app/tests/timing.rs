@@ -216,3 +216,43 @@ fn large_graph() {
     });
     measure("changed_in_storage", 20, |_| drop(w.changed_in_storage()));
 }
+
+/// Measures a rename with scenarios that use the old name, which are loaded twice.
+#[test]
+#[ignore = "measures times, without a result to check"]
+fn renames_with_scenarios() {
+    let scenario = r#"nodeflight-scenario version=1
+project "../bench-lib.nfproj"
+catalog "../catalog"
+duration 1.0
+record "sum5_3.out"
+"#;
+    let batch = r#"[{"op":"rename_block","in":"system.nfgraph","name":"sum5_3","to":"other"}]"#;
+    let batch = commands(batch);
+    let sizes = [
+        (150, large::GridSize::BLOCKS_150),
+        (1000, large::GridSize::BLOCKS_1000),
+    ];
+    for (blocks, size) in sizes {
+        for count in [0, 1, 10] {
+            let name = format!("timing-{blocks}-{count}");
+            let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+            let mut files = large::files_of(size);
+            let scenarios = (0..count).map(|index| format!("scenarios/{index}.nfscen"));
+            files.extend(scenarios.map(|path| (path, scenario.into())));
+            for (path, bytes) in files {
+                let path = root.join(path);
+                std::fs::create_dir_all(path.parent().expect("file has a directory"))
+                    .expect("directory is writable");
+                std::fs::write(path, bytes).expect("file is writable");
+            }
+            let w = Workspace::open(Directory(root), large::NAME);
+            let mut w = w.expect("project file is readable");
+            measure(&format!("{blocks} blocks, {count} scenarios"), 20, |_| {
+                let applied = w.apply(Origin::User, "Rename", &batch);
+                assert_eq!(applied.expect("batch applies").scenarios.len(), count);
+                w.undo(Origin::User).expect("step exists");
+            });
+        }
+    }
+}

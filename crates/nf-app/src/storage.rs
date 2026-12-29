@@ -16,7 +16,7 @@
 
 //! Place of the files of a project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -36,6 +36,11 @@ pub trait Storage: Listing {
     /// that does not exist, the existing part is resolved. The empty path is
     /// the directory of the project file.
     fn resolve(&self, path: &str) -> io::Result<String>;
+
+    /// Returns the names of the directories directly in `directory`, in any order.
+    /// A symbolic link is none, so that a search ends. The empty path is the directory
+    /// of the project file.
+    fn directories(&self, directory: &str) -> Result<Vec<String>, ReadError>;
 
     /// Writes a new file and creates its directories. An existing file is an
     /// error and stays as it is.
@@ -91,6 +96,21 @@ impl Storage for Directory {
         Ok(text)
     }
 
+    fn directories(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        let error = |error: io::Error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ReadError::Missing,
+            _ => ReadError::Unreadable,
+        };
+        let entries = fs::read_dir(self.root().join(directory)).map_err(error)?;
+        let names = entries.filter_map(|entry| {
+            let entry = entry.ok()?;
+            // The type is the one of a link itself.
+            let is_directory = entry.file_type().ok()?.is_dir();
+            is_directory.then(|| entry.file_name().into_string().ok())?
+        });
+        Ok(names.collect())
+    }
+
     fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
         let path = self.root().join(path);
         if let Some(parent) = path.parent() {
@@ -139,6 +159,10 @@ impl Storage for Directory {
 impl Storage for Box<dyn Storage> {
     fn resolve(&self, path: &str) -> io::Result<String> {
         (**self).resolve(path)
+    }
+
+    fn directories(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        (**self).directories(directory)
     }
 
     fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
@@ -199,6 +223,25 @@ impl Storage for BTreeMap<String, Vec<u8>> {
             }
         }
         Ok(format!("/{}", parts.join("/")))
+    }
+
+    fn directories(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        let below = |path: &'_ String| -> Option<usize> {
+            if directory.is_empty() {
+                return Some(0);
+            }
+            let rest = path.strip_prefix(directory)?;
+            rest.starts_with('/').then_some(directory.len() + 1)
+        };
+        let paths = self.keys();
+        let paths = paths.filter_map(|path| Some(&path[below(path)?..]));
+        let mut paths = paths.peekable();
+        if paths.peek().is_none() && !directory.is_empty() {
+            return Err(ReadError::Missing);
+        }
+        let names = paths.filter_map(|path| path.split_once('/').map(|(name, _)| name));
+        let names: BTreeSet<&str> = names.filter(|name| *name != "..").collect();
+        Ok(names.into_iter().map(str::to_owned).collect())
     }
 
     fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {

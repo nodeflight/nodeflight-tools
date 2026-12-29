@@ -254,6 +254,20 @@ window showed it fails and changes nothing, and a drag ends when the graph below
 it changes. An open menu, an open field for a name and a drag from the catalog belong
 to the graph as it was when they began.
 
+A rename changes no [scenario](formats/nfscen.md). A message names the scenarios that have
+the old name of a block, a param, a schedule, an inport or an outport:
+
+```text
+Rename lp to low
+Scenarios with old name, not changed: scenarios/lowpass.nfscen
+Scenarios not checked, errors in file: scenarios/draft.nfscen
+```
+
+It stays until it is dismissed or the rename is undone. Scenarios outside the directory of
+the project are [not found](commands.md#scenarios-after-a-rename). The rename of the
+[language server](nflsp.md#rename) changes the scenarios as well. A rename by an AI client
+shows no message: the client gets the paths.
+
 A message at the place of the action gives the reason when an edit is refused. The
 graphs of libraries are read-only and refuse every change.
 

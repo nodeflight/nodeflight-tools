@@ -422,7 +422,7 @@ impl<H: Host> Server<H> {
 #[tool_router(router = edit_router)]
 impl<H: Host> Server<H> {
     #[tool(
-        description = "Applies commands to the project as one step, all or none. Such as [{\"op\": \"move_block\", \"in\": \"system.nfgraph\", \"name\": \"lp\", \"at\": [240, 50]}]. Gives the step for undo, the changed files, the new revisions, and the diagnostics afterwards. Without effect, there is no step.",
+        description = "Applies commands to the project as one step, all or none. Such as [{\"op\": \"move_block\", \"in\": \"system.nfgraph\", \"name\": \"lp\", \"at\": [240, 50]}]. Gives the step for undo, the changed files, the new revisions, and the diagnostics afterwards. Without effect, there is no step. A rename changes no scenario: `scenarios` has the paths of those with the old name in `outdated`, and of those that cannot be checked in `unchecked`. Tell the user about them.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -441,7 +441,7 @@ impl<H: Host> Server<H> {
 impl<H: Editor> Server<H> {
     #[tool(
         name = "apply_commands",
-        description = "Applies commands to the project as one step, all or none. Such as [{\"op\": \"move_block\", \"in\": \"system.nfgraph\", \"name\": \"lp\", \"at\": [240, 50]}]. Gives the step for undo, the changed files, the new revisions, and the diagnostics afterwards. Without effect, there is no step. Commands that add a block of a module with a warning change nothing: the user is asked in the editor, and the edit applies later when the user agrees.",
+        description = "Applies commands to the project as one step, all or none. Such as [{\"op\": \"move_block\", \"in\": \"system.nfgraph\", \"name\": \"lp\", \"at\": [240, 50]}]. Gives the step for undo, the changed files, the new revisions, and the diagnostics afterwards. Without effect, there is no step. A rename changes no scenario: `scenarios` has the paths of those with the old name in `outdated`, and of those that cannot be checked in `unchecked`. Tell the user about them. Commands that add a block of a module with a warning change nothing: the user is asked in the editor, and the edit applies later when the user agrees.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

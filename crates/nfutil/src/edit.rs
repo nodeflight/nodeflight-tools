@@ -19,7 +19,8 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use nf_app::{Basis, Origin, Workspace, command};
+use nf_app::{Basis, Origin, ScenarioState, ScenarioUse, Workspace, command};
+use nf_core::Shown;
 use nf_core::netlist::Directory;
 
 use crate::check::print_text;
@@ -57,15 +58,15 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
         .transpose()?;
     let revisions = arguments.revisions.iter().cloned().collect();
     let basis = Basis::Partial(&revisions);
-    let files = match workspace.apply_from(Origin::User, "Edit", &commands, basis) {
-        Ok(applied) => applied.files,
+    let applied = match workspace.apply_from(Origin::User, "Edit", &commands, basis) {
+        Ok(applied) => applied,
         Err(error) => return Ok(workspace::refuse(&error.to_string())?),
     };
 
     let mut text = String::new();
     if let Some(old) = &mut old {
         let mut new = contents(&workspace)?;
-        for path in &files {
+        for path in &applied.files {
             let path = path.as_str();
             text.push_str(&format!("{path}\n"));
             for change in diff::changes(path, old.remove(path), new.remove(path)) {
@@ -78,9 +79,26 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
         }
     }
     io::stdout().write_all(text.as_bytes())?;
+    print_scenarios(&applied.scenarios)?;
     let diagnostics = workspace.diagnostics();
     print_text(&diagnostics)?;
     Ok(workspace::status(&diagnostics))
+}
+
+/// Prints a warning for each scenario that has the old name of a renamed item.
+fn print_scenarios(scenarios: &[ScenarioUse]) -> io::Result<()> {
+    let mut text = String::new();
+    for ScenarioUse { path, state } in scenarios {
+        let path = Shown(path);
+        let headline = match state {
+            ScenarioState::Outdated => format!("Old name in scenario {path}, not changed"),
+            ScenarioState::Unchecked => {
+                format!("Cannot check scenario {path}, possibly old name")
+            }
+        };
+        text.push_str(&format!("[rename warning]: {headline}\n"));
+    }
+    io::stderr().write_all(text.as_bytes())
 }
 
 /// Returns the present contents of the files by path.

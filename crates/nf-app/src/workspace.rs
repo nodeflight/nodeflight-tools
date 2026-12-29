@@ -36,6 +36,7 @@ use crate::policy::{Origin, Policy};
 use crate::problem::{Problem, Unplaced};
 use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revision, Revisions, StepId};
+use crate::scenario::ScenarioUse;
 use crate::snapshot::{Snapshot, Version};
 use crate::storage::Storage;
 use crate::unsaved::{FileVersions, UnsavedFiles};
@@ -257,6 +258,18 @@ impl<S: Storage> Listing for Overlay<'_, S> {
 pub struct Applied {
     /// Files with another content than before, sorted.
     pub files: Vec<ProjectPath>,
+    /// Scenarios that have the old name of an item that the batch renames, sorted by path.
+    /// No scenario changes with a project. Empty for an undo, a redo and a reload.
+    pub scenarios: Vec<ScenarioUse>,
+}
+
+impl Applied {
+    fn of(files: Vec<ProjectPath>) -> Self {
+        Self {
+            files,
+            scenarios: Vec::new(),
+        }
+    }
 }
 
 impl<S: Storage> Workspace<S> {
@@ -543,10 +556,9 @@ impl<S: Storage> Workspace<S> {
             .map(|(path, text)| (path, Some(text)));
         let texts: BTreeMap<_, _> = texts.collect();
         let change = self.change_to(&texts);
-        let applied = Applied {
-            files: change.paths().cloned().collect(),
-        };
+        let mut applied = Applied::of(change.paths().cloned().collect());
         if !change.is_empty() {
+            applied.scenarios = self.scenarios_left(commands, &texts);
             self.set_present(texts);
             self.foreign.extend(reads);
             self.version.advance();
@@ -683,9 +695,7 @@ impl<S: Storage> Workspace<S> {
         let change = self.change_to(&texts);
         self.files = files;
         self.refresh(false);
-        let applied = Applied {
-            files: change.paths().cloned().collect(),
-        };
+        let applied = Applied::of(change.paths().cloned().collect());
         if !change.is_empty() {
             self.push("Reload", Origin::User, Cause::Texts, change);
         }
@@ -700,7 +710,7 @@ impl<S: Storage> Workspace<S> {
         self.check_seen(seen)?;
         if seen.own.is_empty() {
             self.refresh(false);
-            return Ok(Applied { files: Vec::new() });
+            return Ok(Applied::of(Vec::new()));
         }
         self.reload()
     }
@@ -785,9 +795,7 @@ impl<S: Storage> Workspace<S> {
             texts.insert(own, file.text.bytes());
         }
         let change = self.change_to(&texts);
-        let applied = Applied {
-            files: change.paths().cloned().collect(),
-        };
+        let applied = Applied::of(change.paths().cloned().collect());
         if !change.is_empty() {
             self.set_present(texts);
             self.refresh(true);
@@ -975,7 +983,7 @@ impl<S: Storage> Workspace<S> {
         };
         self.set_present(texts);
         self.refresh(true);
-        Ok(Applied { files })
+        Ok(Applied::of(files))
     }
 }
 

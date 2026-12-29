@@ -21,7 +21,9 @@ use std::fmt;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use nf_app::query::{Diagnostics, Finding, Query, StepAnswer};
-use nf_app::{Additions, BatchError, Revision, Revisions, Storage, View};
+use nf_app::{
+    Additions, BatchError, Revision, Revisions, ScenarioState, ScenarioUse, Storage, View,
+};
 use nf_core::diff;
 use nf_core::digest::Digest;
 use nf_core::format::FileKind;
@@ -298,19 +300,49 @@ pub(crate) struct EditAnswer {
     step: Option<StepAnswer>,
     #[serde(skip_serializing_if = "Revisions::is_empty")]
     revision: Revisions,
+    /// `None` when no scenario has an old name since the edit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scenarios: Option<ScenarioPaths>,
     #[serde(flatten)]
     report: Report,
+}
+
+/// Paths of the scenarios that have the old name of a renamed item, at least one.
+#[derive(Serialize)]
+struct ScenarioPaths {
+    outdated: Vec<String>,
+    unchecked: Vec<String>,
+}
+
+impl ScenarioPaths {
+    fn of(scenarios: Vec<ScenarioUse>) -> Option<Self> {
+        if scenarios.is_empty() {
+            return None;
+        }
+        let is_outdated = |scenario: &ScenarioUse| scenario.state == ScenarioState::Outdated;
+        let (outdated, unchecked): (Vec<_>, Vec<_>) = scenarios.into_iter().partition(is_outdated);
+        let paths = |scenarios: Vec<ScenarioUse>| {
+            let paths = scenarios.into_iter().map(|scenario| scenario.path);
+            paths.collect()
+        };
+        Some(Self {
+            outdated: paths(outdated),
+            unchecked: paths(unchecked),
+        })
+    }
 }
 
 impl EditAnswer {
     pub(crate) fn new<S: Storage>(
         step: Option<StepAnswer>,
         revision: Revisions,
+        scenarios: Vec<ScenarioUse>,
         query: &Query<'_, '_, S>,
     ) -> Self {
         Self {
             step,
             revision,
+            scenarios: ScenarioPaths::of(scenarios),
             report: query.diagnostics().into(),
         }
     }

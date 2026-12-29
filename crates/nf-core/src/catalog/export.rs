@@ -146,7 +146,11 @@ impl Listing for Directory {
             _ => ReadError::Unreadable,
         };
         let mut names = Vec::new();
-        for entry in fs::read_dir(self.0.join(directory)).map_err(error)? {
+        let mut directory = self.0.join(directory);
+        if directory.as_os_str().is_empty() {
+            directory.push(".");
+        }
+        for entry in fs::read_dir(directory).map_err(error)? {
             let entry = entry.map_err(error)?;
             // A name that is not UTF-8 is not one of a catalog.
             if entry.path().is_file()

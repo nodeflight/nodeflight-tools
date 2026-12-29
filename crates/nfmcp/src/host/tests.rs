@@ -86,6 +86,10 @@ impl Storage for Disk {
         self.files().resolve(path)
     }
 
+    fn directories(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        self.files().directories(directory)
+    }
+
     fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
         self.count()?;
         self.files().create(path, bytes)

@@ -616,6 +616,16 @@ system.nfgraph:36:5: info: [rate info]: filt.in reads low.out at 100 Hz from 100
   directory of the project file. A batch without effect prints none.
 - The diagnostics of the project after the edit are on stderr, as `check` prints
   them.
+- A rename changes no scenario. A line on stderr before the diagnostics names each one that
+  has the [old name](commands.md#scenarios-after-a-rename), also with `--dry-run`:
+
+  | Warning | Condition |
+  | - | - |
+  | `[rename warning]: Old name in scenario <path>, not changed` | The scenario has an error since the rename |
+  | `[rename warning]: Cannot check scenario <path>, possibly old name` | The scenario has the name as a word, and errors from before |
+
+  The exit code does not depend on them. Scenarios outside the directory of the project are
+  not found. The rename of [`nflsp`](nflsp.md#rename) changes the scenarios as well.
 - `--dry-run` writes nothing. Below the path of each file, it prints the changes
   in the [lines](#lines) of `diff --layout`, indented by two spaces. A file whose
   meaning stays, such as a number with another spelling, has a path only.

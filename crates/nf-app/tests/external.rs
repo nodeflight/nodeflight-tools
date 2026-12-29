@@ -83,6 +83,10 @@ impl Storage for Shared {
         self.0.borrow().resolve(path)
     }
 
+    fn directories(&self, directory: &str) -> Result<Vec<String>, ReadError> {
+        self.0.borrow().directories(directory)
+    }
+
     fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
         self.0.borrow_mut().create(path, bytes)
     }

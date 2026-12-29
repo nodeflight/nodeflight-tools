@@ -20,7 +20,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use nf_app::{Additions, Basis, BatchError, Origin, View, Workspace};
+use nf_app::{Additions, Applied, Basis, BatchError, Origin, View, Workspace};
 
 use crate::answer::{EditAnswer, Failure, PreviewAnswer, ViewAnswer, ViewFailure};
 use crate::arguments::{Batch, Edit, Pointer, StepArguments};
@@ -58,16 +58,22 @@ impl<H: Host> Project<H> {
     /// Applies a batch as one step.
     pub(crate) fn apply(&self, edit: &Edit) -> Result<EditAnswer, Failure> {
         self.edit(|workspace| {
-            let is_changed = apply(workspace, edit.label.as_str(), &edit.batch)?;
+            let applied = apply(workspace, edit.label.as_str(), &edit.batch)?;
             let view = workspace.view(Origin::Ai)?;
             let query = view.query();
+            let is_changed = !applied.files.is_empty();
             let step = is_changed.then(|| query.steps().undo.into_iter().next());
             // A revision stands for content that the client knows. It has not
             // seen the other files that a rename changes.
             let known = edit.batch.revision.keys();
             let known = known.filter_map(|path| Some((path.clone(), view.revision(path).ok()?)));
             let revisions = known.collect();
-            Ok(EditAnswer::new(step.flatten(), revisions, &query))
+            Ok(EditAnswer::new(
+                step.flatten(),
+                revisions,
+                applied.scenarios,
+                &query,
+            ))
         })
     }
 
@@ -77,7 +83,7 @@ impl<H: Host> Project<H> {
             let view = workspace.view(Origin::Ai)?;
             let query = view.query();
             let undone = query.steps().redo.into_iter().next();
-            Ok(EditAnswer::new(undone, [].into(), &query))
+            Ok(EditAnswer::new(undone, [].into(), Vec::new(), &query))
         })
     }
 
@@ -87,7 +93,7 @@ impl<H: Host> Project<H> {
             let view = workspace.view(Origin::Ai)?;
             let query = view.query();
             let redone = query.steps().undo.into_iter().next();
-            Ok(EditAnswer::new(redone, [].into(), &query))
+            Ok(EditAnswer::new(redone, [].into(), Vec::new(), &query))
         })
     }
 
@@ -194,13 +200,12 @@ fn unconfirmed<S: nf_app::Storage + Clone>(
     }
 }
 
-/// Applies a batch, and returns whether it changes a file.
+/// Applies a batch.
 fn apply<S: nf_app::Storage>(
     workspace: &mut Workspace<S>,
     label: &str,
     batch: &Batch,
-) -> Result<bool, BatchError> {
+) -> Result<Applied, BatchError> {
     let basis = Basis::Complete(&batch.revision);
-    let applied = workspace.apply_from(Origin::Ai, label, &batch.commands, basis)?;
-    Ok(!applied.files.is_empty())
+    workspace.apply_from(Origin::Ai, label, &batch.commands, basis)
 }

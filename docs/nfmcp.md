@@ -109,9 +109,9 @@ The tools that change the project:
 
 | Tool | Arguments | Answer |
 | - | - | - |
-| `apply_commands` | `label`, `commands`, `revision` | `step`, `label`, `changed`, `revision`, and the diagnostics afterwards |
-| `undo` | `step` | The same without `revision` |
-| `redo` | `step` | The same without `revision` |
+| `apply_commands` | `label`, `commands`, `revision` | `step`, `label`, `changed`, `revision`, `scenarios`, and the diagnostics afterwards |
+| `undo` | `step` | The same without `revision` and `scenarios` |
+| `redo` | `step` | The same without `revision` and `scenarios` |
 
 - `commands` is a [batch](commands.md#batches), `label` one line of at most 100
   characters for the undo history.
@@ -125,6 +125,12 @@ The tools that change the project:
   one of the type `arming`: only modules with a warning do.
 - The revision from `get_module` can be among them. A change of the module in the
   catalog then refuses the edit.
+- `scenarios` is there after a rename that leaves scenarios with the
+  [old name](commands.md#scenarios-after-a-rename). `outdated` lists the paths of those that
+  use it, and `unchecked` of those whose errors prevent the check, relative to the directory
+  of the project file. The client learns these paths and no content: a scenario is no input
+  of the project, so no tool reads or changes it. The rename of [`nflsp`](nflsp.md#rename)
+  changes the scenarios as well. Scenarios outside the directory of the project are not found.
 - An edit without effect has neither `step` nor `label` nor `changed`.
 - The diagnostics beside another answer are at most 50, errors first. `omitted`
   counts the others.

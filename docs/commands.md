@@ -598,6 +598,34 @@ When the project compiles, a rename or a new subsystem that changes the netlist
 in more than names and order is refused. The compiler breaks a feedback loop
 at a block that depends on the names, so a rename can move the delay.
 
+### Scenarios after a rename
+
+A [scenario](formats/nfscen.md) names its project, and the project does not list it. A
+batch changes no scenario. When it renames a block, a param, a schedule, an inport or an
+outport, the answer names the scenarios of the project that have the old name:
+
+| State | Condition |
+| - | - |
+| Outdated | The scenario has an error after the batch that it does not have before |
+| Unchecked | The scenario has the old name as a word, and only errors that it has before the batch as well, such as a syntax error or a missing catalog |
+
+- A scenario that has the name for something else, such as a block of another graph, is not
+  named.
+- The comparison uses the present texts of the project, with unsaved changes. An undo, a
+  redo and a reload name no scenario.
+- The search covers the directory of the project file and those below it. Scenarios
+  elsewhere are not found.
+- The search leaves out hidden directories, `build`, `node_modules`, `out` and `target`,
+  symbolic links to directories, other repositories, exported catalogs, and directories
+  that a `.gitignore` of the repository names without a pattern. It ends after 20000
+  directories, and skips a directory that cannot be read.
+- The graphs that only a scenario lists are not compiled. One that wires an input or sets an
+  argument of an instance by the old name fails when the scenario runs, and the scenario is
+  not named for it.
+- A scenario whose names have another meaning without an error, as after two blocks exchange
+  their names, is not named.
+- The rename of the [language server](nflsp.md#rename) changes the scenarios as well.
+
 ## Files
 
 - Commands change the project file, its graphs, its hardware file and its

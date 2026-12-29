@@ -25,7 +25,8 @@ use std::sync::Arc;
 use nf_app::command::Command;
 use nf_app::{
     Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut, Problem,
-    Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version, Workspace,
+    Recovery, RestoredCut, ScenarioUse, Scope, Snapshot, Step, StepId, StorageChanges, Version,
+    Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::format::FileKind;
@@ -201,6 +202,14 @@ pub enum Compiled<'a> {
     /// The files do not belong together, for these reasons.
     Invalid(&'a [String]),
     Built(&'a Build),
+}
+
+/// Edit that has changed the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    pub step: StepId,
+    /// Scenarios that have the old name of an item that the edit renames.
+    pub scenarios: Vec<ScenarioUse>,
 }
 
 /// Reason why a save does not happen.
@@ -435,8 +444,7 @@ impl Document {
 
     /// Applies an edit that the user made in a picture. Fails when one of its files
     /// has another revision by now. The user made one change, so the error does not
-    /// name one of its commands. Returns the step that the edit adds; `None` when it changes
-    /// no file.
+    /// name one of its commands. Returns `None` when the edit changes no file.
     ///
     /// Without `confirmation`, an edit that adds blocks of modules with a warning is
     /// refused with the list that a confirmation has to have.
@@ -445,7 +453,7 @@ impl Document {
         edit: &Edit,
         confirmation: Option<&Confirmation>,
         now: f64,
-    ) -> Result<Option<StepId>, BatchError> {
+    ) -> Result<Option<Edited>, BatchError> {
         let basis = Basis::Complete(&edit.revisions);
         let (label, commands) = (&edit.label, &edit.commands);
         let workspace = self.workspace_mut();
@@ -454,8 +462,12 @@ impl Document {
             Some(given) => workspace.apply_confirmed(Origin::User, label, commands, basis, given),
         }?;
         self.changed(now);
+        if applied.files.is_empty() {
+            return Ok(None);
+        }
+        let scenarios = applied.scenarios;
         let step = self.undo_steps().next();
-        Ok(step.filter(|_| !applied.files.is_empty()))
+        Ok(step.map(|step| Edited { step, scenarios }))
     }
 
     /// Finds the wires and the stages of a cut that come back with a paste.

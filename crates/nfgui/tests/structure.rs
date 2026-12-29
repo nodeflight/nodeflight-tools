@@ -286,6 +286,79 @@ fn a_name_changes_in_place() {
     });
 }
 
+/// Runs the graph `mine`.
+const SCENARIO: &str = r#"nodeflight-scenario version=1
+project "../bench-lib.nfproj"
+catalog "../catalog"
+test "mine"
+duration 1.0
+schedule loop frequency=1000 priority=4
+stimulus "in" {
+    constant 1.0
+}
+record "rate.out" "err.out"
+"#;
+
+#[test]
+fn a_rename_names_the_scenarios_with_the_old_name() {
+    const TITLE: &str = "Scenarios with old name, not changed";
+    let place = place(BLOCKS);
+    let scenarios = [
+        ("scenarios/mine.nfscen", SCENARIO.to_owned()),
+        ("scenarios/open.nfscen", format!("{SCENARIO}check {{\n")),
+    ];
+    std::fs::create_dir(place.path("scenarios")).expect("directory is new");
+    for (path, text) in &scenarios {
+        std::fs::write(place.path(path), text).expect("file is writable");
+    }
+    let mut editor = open(&place);
+    let message = |label: &str| {
+        format!(
+            "{label}\n{TITLE}: scenarios/mine.nfscen\n\
+             Scenarios not checked, errors in file: scenarios/open.nfscen"
+        )
+    };
+    let count = |editor: &Editor| {
+        let messages = editor.harness.query_all_by_label_contains(TITLE);
+        messages.count()
+    };
+    // In the graph.
+    editor.click_at(editor.center("rate"));
+    editor.key(Modifiers::NONE, Key::F2);
+    editor.write("speed");
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    assert!(editor.has(&message("Rename rate to speed")));
+    assert_eq!(count(&editor), 1);
+    // The message stays with other edits, and goes with its step.
+    editor.wait(10.0);
+    assert_eq!(count(&editor), 1);
+    editor.undo();
+    editor.settle();
+    assert!(editor.has("rate"));
+    assert_eq!(count(&editor), 0);
+    editor.redo();
+    editor.settle();
+    assert_eq!(count(&editor), 0);
+    // In the inspector.
+    editor.select("err");
+    editor.enter("Name", "error");
+    editor.settle();
+    assert!(editor.has(&message("Rename err to error")));
+    assert_eq!(count(&editor), 1);
+    // No scenario has the name.
+    editor.undo();
+    editor.select("int");
+    editor.enter("Name", "sum");
+    editor.settle();
+    assert!(editor.has("sum"));
+    assert_eq!(count(&editor), 0);
+    editor.save();
+    for (path, text) in scenarios {
+        assert_eq!(place.read(path), text);
+    }
+}
+
 #[test]
 fn a_block_turns_and_changes_its_size() {
     for (key, orientation) in [(Key::R, "down"), (Key::F, "left")] {

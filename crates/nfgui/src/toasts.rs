@@ -21,12 +21,13 @@ use std::time::Duration;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RichText, Ui, vec2};
 use egui_phosphor::regular as icon;
-use nf_app::{LeftWire, LostStage, SlotChange, StepId, UnsetValue};
+use nf_app::{LeftWire, LostStage, ScenarioState, SlotChange, StepId, UnsetValue};
 use nf_core::digest::Digest;
 use nf_core::model::HierarchicalName;
 use nf_diagram::{Copied, Edit, Pasted};
 
 use crate::bars::counted;
+use crate::document::Edited;
 
 /// Seconds for which a result stays.
 const LIFETIME: f64 = 4.0;
@@ -129,6 +130,30 @@ impl Toasts {
     /// Tells about something that is gone with an edit, which the user has not asked for.
     pub fn loss(&mut self, text: String, step: Option<StepId>) {
         self.push(text, End::of_loss(step));
+    }
+
+    /// Names the scenarios that have an old name since an edit, if any.
+    pub fn renamed(&mut self, label: &str, edited: &Edited) {
+        let line = |title: &str, state: ScenarioState| {
+            let scenarios = edited.scenarios.iter();
+            let scenarios = scenarios.filter(|scenario| scenario.state == state);
+            let paths: Vec<&str> = scenarios.map(|scenario| scenario.path.as_str()).collect();
+            (!paths.is_empty()).then(|| format!("{title}: {}", paths.join(", ")))
+        };
+        let lines = [
+            line(
+                "Scenarios with old name, not changed",
+                ScenarioState::Outdated,
+            ),
+            line(
+                "Scenarios not checked, errors in file",
+                ScenarioState::Unchecked,
+            ),
+        ];
+        let lines: Vec<String> = lines.into_iter().flatten().collect();
+        if !lines.is_empty() {
+            self.loss(format!("{label}\n{}", lines.join("\n")), Some(edited.step));
+        }
     }
 
     /// Tells about reads of a later stage. The message takes over what is left of an
