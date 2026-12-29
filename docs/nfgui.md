@@ -67,6 +67,8 @@ first. The request waits for the answer. It changes no file and is no step of th
 
 ## Window
 
+![Window with a project, the light theme and a selected instance](images/window.png)
+
 | Part | Content |
 | - | - |
 | Button bar | Menu with every action, and buttons for the frequent ones. In a low window the menu scrolls. The panels are in its submenu `Panels`, with a mark at the open ones. A disabled button gives the reason under the pointer |
@@ -124,6 +126,8 @@ A drop, a paste and `Duplicate` are refused for the same reasons, with a message
 place. The command [`add_block`](commands.md) adds such a block, and the compiler reports it.
 
 ### Views of the catalog
+
+![Panel Catalog with the view Blocks](images/catalog.png)
 
 | Button | View |
 | - | - |
@@ -322,6 +326,8 @@ the class has the text and no sign.
 
 ### Wires
 
+![Low-pass with its feedback wire: z⁻¹ marks an input that reads the previous run, and a diamond a wire between two rates](images/graph.png)
+
 During the drag of a wire, the ports are marked that it can go to: those whose types
 and quantities fit all present wires, by the rules of the compiler. A
 [vector](formats/descriptions.md#vectors) goes to blocks of its own schedule only. A drop on
@@ -494,6 +500,8 @@ the project editable.
 
 ### Pins
 
+![Panel Pins with the pins, the DMA streams and the peripherals without pins](images/pins.png)
+
 A hardware block is a block of the top graph with an argument for a peripheral. The
 [hardware file](formats/nfhw.md) says which instance of the chip the peripheral is, and
 which pins and DMA streams it has. The inspector shows these fields below the argument:
@@ -549,6 +557,8 @@ The editor does not know every limit of the chip. Two channels of a timer share 
 frequency, and two pins with the same number on different ports share an external interrupt.
 
 ### Variables
+
+![Panel Variables with a value, a default and a range per param](images/variables.png)
 
 The panel Variables has a row for each param of the netlist, by its hierarchical name:
 `gen_omega` for a param of the top graph, `lp/cutoff` for one of the instance `lp`. A param
