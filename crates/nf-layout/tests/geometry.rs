@@ -52,7 +52,9 @@ fn size_follows_the_number_of_ports() {
             (120, 40),
         ),
         // An input has a port without a wire as well, but not with a param.
-        ("module=add_f { at 0 0; }", (120, 60)),
+        ("module=mul_f { at 0 0; }", (120, 60)),
+        // A list has one input without a source after the present ones.
+        ("module=add_f { at 0 0; }", (120, 40)),
         (
             "module=add_f { at 0 0; input a from=\"a.out\"; }",
             (120, 60),

@@ -185,7 +185,7 @@ impl Bench<'_> {
     }
 
     /// Returns the inputs with a feedback delay, in the order of the names of their
-    /// blocks, then of the arguments. A project with errors has none.
+    /// blocks, then of the `mod` line. A project with errors has none.
     ///
     /// The added blocks have no such input: those that record run last, and the
     /// others read nothing.
@@ -200,10 +200,10 @@ impl Bench<'_> {
         let timing = timing::Timing::new(&design, &executions);
         let mut delays = Vec::new();
         for (id, block) in design.blocks() {
-            for (argument, link) in block.links() {
+            for (operand, link) in block.links() {
                 if timing.is_delayed(id, link) {
                     delays.push(Delay {
-                        input: format!("{}.{}", block.name, argument.name),
+                        input: format!("{}.{}", block.name, operand.name),
                         signal: self.signal_of(&design, link),
                     });
                 }

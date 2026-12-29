@@ -563,8 +563,7 @@ impl<'s> Resolver<'_, 's> {
             match &block.kind {
                 BlockKind::Module(module) => {
                     let module = self.modules.get(&module.value);
-                    let mut arguments = module.into_iter().flat_map(|m| &m.arguments);
-                    let argument = arguments.find(|argument| argument.name == input);
+                    let argument = module.and_then(|module| module.input(input));
                     if let Some(ArgumentKind::Link { signal, .. }) = argument.map(|a| &a.kind) {
                         return Found::Type(signal.link_type());
                     }

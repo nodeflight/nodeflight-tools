@@ -224,7 +224,7 @@ fn numeric<T, U, Q: From<QuantityText>>(
 fn block(item: &super::read::Block<'_>, name: &Name, names: &ItemNames) -> Block {
     let mut arguments = Vec::new();
     let mut inputs = Vec::new();
-    for (declaration, given) in item.arguments() {
+    for (operand, given) in item.arguments() {
         let text = |name: &str| Ok(ArgumentValue::Text(name.to_owned()));
         let value = match &given.value {
             Value::LeftOut => continue,
@@ -247,12 +247,12 @@ fn block(item: &super::read::Block<'_>, name: &Name, names: &ItemNames) -> Block
         };
         match value {
             Ok(value) => arguments.push(Argument {
-                name: Key::new(&declaration.name).expect("arguments have identifiers"),
+                name: Key::new(operand.name).expect("arguments have identifiers"),
                 value: value.into(),
             }),
             Err(source) => inputs.push(Input {
                 node: Place::default(),
-                name: declared(&declaration.name).into(),
+                name: declared(operand.name).into(),
                 source,
             }),
         }

@@ -638,10 +638,8 @@ impl Names<'_> {
                 "input" => {
                     match own {
                         Some(BlockType::Module(module)) => {
-                            self.first(child, Role::Reference, |name| Symbol::Argument {
-                                module: module.clone(),
-                                name,
-                            });
+                            let symbol = self.input_of(module);
+                            self.first(child, Role::Reference, symbol);
                         }
                         _ => {
                             if let Some(graph) = graph {
@@ -675,11 +673,9 @@ impl Names<'_> {
     fn shown(&mut self, node: &Node, own: Option<&BlockType>) {
         match own {
             Some(BlockType::Module(module)) => {
+                let symbol = self.input_of(module);
                 for value in node.args() {
-                    self.text(value, Role::Reference, |name| Symbol::Argument {
-                        module: module.clone(),
-                        name,
-                    });
+                    self.text(value, Role::Reference, &symbol);
                 }
             }
             Some(BlockType::Graph {
@@ -708,6 +704,20 @@ impl Names<'_> {
                 }
             }
             Some(BlockType::Graph { path: None, .. }) | None => {}
+        }
+    }
+
+    /// Returns the argument that a name of a block stands for, by the name: the one with
+    /// this name, or a list.
+    fn input_of(&self, module: &str) -> impl Fn(String) -> Symbol + use<> {
+        let (catalog, module) = (self.catalog.clone(), module.to_owned());
+        move |name| {
+            let known = catalog.as_ref().and_then(|c| c.module(&module));
+            let argument = known.and_then(|known| known.input(&name));
+            Symbol::Argument {
+                module: module.clone(),
+                name: argument.map_or(name, |argument| argument.name.clone()),
+            }
         }
     }
 

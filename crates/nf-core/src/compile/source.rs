@@ -57,9 +57,8 @@ pub(super) fn check(project: &LoadedProject, draft: &Draft<'_>, diagnostics: &mu
 /// unknown module names the schedule.
 fn may_have_source(project: &LoadedProject, draft: &Draft<'_>, schedule: &str) -> bool {
     let has_faulty_output = |block: &Block<'_, Option<_>>| {
-        let mut slots = block.module.arguments.iter().zip(&block.arguments);
-        slots.any(|(argument, value)| {
-            let is_output = argument.kind.direction() == Some(Direction::Out);
+        block.operands().any(|(operand, value)| {
+            let is_output = operand.argument.kind.direction() == Some(Direction::Out);
             is_output && value.is_none()
         })
     };

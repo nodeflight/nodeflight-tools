@@ -31,6 +31,9 @@ copied with `nfutil catalog import`. Its `catalog.nfcat` names the build. The
 tests take the build ID from the program that they run, so another build with
 the same modules needs no new copy.
 
+In both catalogs, `arithmetic.nfmod`, `arithmetic.nfsym` and `logic.nfmod` are those of
+commit `9d34c162af1955a1acc21e8bbf08d6677e85cf13`.
+
 ## Refresh the copies
 
 With `fw` set to a checkout of `nodeflight-fw`, from the repository root:

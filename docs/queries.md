@@ -129,7 +129,8 @@ Without a readable project file, the answer has only `file` and `revision`.
   out when it is empty. `from` of an input or an outport is the tag that it reads.
 - `interface` lists the names that a block can use, by module and by graph
   reference: `arg` for `set_arg`, `param` for `bind_param`, `input`, `output`.
-  An empty list is left out. A module or graph that is not known is left out.
+  An empty list is left out. A module or graph that is not known is left out. A
+  [list of inputs](formats/descriptions.md#lists-of-inputs) has the name of its argument.
 - `default_size` has the sizes of the blocks without `size`, `[width, height]`.
   They follow from the ports of the block; for an unknown module or graph, from
   the ports that the graph shows. A block with a
@@ -228,7 +229,7 @@ Without `place`, a block of the project cannot be resolved: `delay` and
 ## catalog
 
 ```json
-{"module": [{"name": "add_f", "doc": "Adds two float links on each run of a schedule."}],
+{"module": [{"name": "add_f", "doc": "Adds any number of float links on each run of a schedule."}],
  "quantity": [{"name": "angle", "symbol": "rad", "doc": "Plane angle, in radians."}],
  "peripheral": [{"name": "usb_vcp", "type": "serial", "doc": "Serial port over USB.", "instance": ["usb_vcp", "usb_vcp2"]}]}
 ```
@@ -277,6 +278,10 @@ values. It is left out otherwise. The numbers of the answer are in rad/s in both
 `"optional": true` marks an argument that can be left out. A `const` can be left
 out with `default` as well. [Rates](formats/descriptions.md#rates) has the meaning of
 `rate` and `downsample`.
+
+`"list": 0` or `"list": 1` marks a [list of inputs](formats/descriptions.md#lists-of-inputs)
+and is their least number. For an input of the list, `connect` and `bind_input` take any
+name that no other argument has.
 
 ## chip
 

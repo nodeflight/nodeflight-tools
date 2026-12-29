@@ -159,13 +159,13 @@ fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<Execution> {
     let mut transfers = BTreeMap::new();
     let mut lowered: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for (id, block) in design.blocks() {
-        for (argument, link) in block.links() {
-            let input = || (block.name.clone(), argument.name.to_string());
+        for (operand, link) in block.links() {
+            let input = || (block.name.clone(), operand.name.to_owned());
             let transfer = if timing.is_delayed(id, link) {
                 Transfer::Delay
             } else if let Some(transition) = timing.transition(id, link) {
-                if timing.needs_low_pass(argument, transition) {
-                    for (instance, inport) in tree.inports(block, argument) {
+                if timing.needs_low_pass(operand.argument, transition) {
+                    for (instance, inport) in tree.inports(block, operand) {
                         let inport = (instance.clone(), inport.to_string());
                         lowered.entry(inport).or_default().insert(input());
                     }

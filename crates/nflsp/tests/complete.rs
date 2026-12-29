@@ -440,7 +440,16 @@ fn description_files_suggest_their_words() {
             &["float", "int", "bool", "arming"],
         ),
         ("arg a kind=const type=|", &["float", "int", "bool"]),
-        ("arg a kind=link type=arming |", &["downsample", "optional"]),
+        (
+            "arg a kind=link type=arming |",
+            &["downsample", "list", "optional"],
+        ),
+        ("arg a kind=link type=bool list=|", &["0", "1"]),
+        ("arg a kind=link type=bool list=1 |", &["downsample"]),
+        (
+            "arg a kind=link type=bool optional=#true |",
+            &["downsample"],
+        ),
         (
             "arg a kind=link type=bool downsample=|",
             &["#true", "#false"],

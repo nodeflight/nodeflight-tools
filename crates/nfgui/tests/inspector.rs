@@ -26,7 +26,7 @@ use egui_kittest::kittest::Queryable;
 use egui_phosphor::regular as icon;
 use nf_core::model::SourceFile;
 use support::common::projects::model_text;
-use support::common::{arming, filters, flat};
+use support::common::{arming, filters, flat, lists};
 use support::{Editor, Files, Place, changes};
 
 const TOP: &str = "top.nfgraph";
@@ -183,6 +183,31 @@ fn a_missing_argument_and_input_are_marked() {
     editor.select("scaled");
     editor.pick("Input k", "none");
     assert!(editor.has("Missing: float, y"));
+}
+
+#[test]
+fn a_list_has_a_row_for_a_further_input() {
+    let nodes = "block sum module=total { at 0 200; arg s=fast; }
+block both module=all { at 300 200; arg s=fast; }
+";
+    let place = Place::with(&lists::files(nodes));
+    let mut editor = open(&place);
+    editor.select("sum");
+    assert!(editor.has("float, x, list of zero or more"));
+    assert!(!editor.has_part("Missing: "));
+    editor.pick("Input a", "wire time.t");
+    assert_eq!(editor.value("Input a"), "wire time.t");
+    editor.pick("Input b", "wire time.t");
+    assert!(editor.has("Input c") && !editor.has("Input d"));
+    editor.pick("Input a", "none");
+    assert!(editor.has("Input a") && editor.has("Input b") && !editor.has("Input c"));
+
+    editor.select("both");
+    assert!(editor.has("Missing: bool, list of one or more"));
+    editor.pick("Input a", "param on");
+    assert!(editor.has("Input b") && !editor.has_part("Missing: "));
+    editor.pick("Input a", "none");
+    assert!(editor.has("Missing: bool, list of one or more"));
 }
 
 #[test]

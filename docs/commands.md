@@ -138,6 +138,8 @@ next one.
   `graph` only.
 - An `input` has exactly one of `from` and `param`. `side` and `via` are valid
   with `from` only.
+- `add_block` puts the inputs of a [list](formats/descriptions.md#lists-of-inputs) in the
+  order of their names. `connect` and `bind_input` add an input after the present ones.
 - `show` lists names in any order, each once. The file has them in the order of the
   module or graph.
 - The size of a block with a [symbol](formats/nfsym.md#in-a-diagram) is fixed.

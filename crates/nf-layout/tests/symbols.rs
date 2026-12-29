@@ -450,3 +450,23 @@ fn dots_have_different_forms() {
     });
     assert_eq!(forms, ["d", "r", "rd", "rh"]);
 }
+
+#[test]
+fn every_input_of_a_list_has_the_side_of_its_port() {
+    let world = World::new();
+    let ports = |inputs: &str| {
+        let graph = graph(&format!(
+            "{HEAD}{}",
+            block("add", "add_f", inputs, "0 0", "")
+        ));
+        let block = &graph.blocks.as_slice()[0];
+        let shape = Shape::of_block(block, world.interface(&graph, block));
+        let ports = shape.inputs.into_iter();
+        ports.map(|port| port.name).collect::<Vec<_>>()
+    };
+    assert_eq!(ports(""), ["a"]);
+    assert_eq!(ports("a b"), ["a", "b", "c"]);
+    assert_eq!(ports("b gyro"), ["b", "gyro", "a"]);
+    // An input with a param has no port, and its name is not free.
+    assert_eq!(ports("a=k"), ["b"]);
+}

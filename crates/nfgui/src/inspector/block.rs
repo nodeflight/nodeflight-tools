@@ -19,7 +19,7 @@
 use eframe::egui::{Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use nf_app::command::Command;
-use nf_core::catalog::{self, ArgumentKind, Constant};
+use nf_core::catalog::{self, ArgumentKind, Constant, Least, Operand, Presence};
 use nf_core::compile::Transfer;
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, HierarchicalName, Name, Named, Param, Source,
@@ -276,18 +276,27 @@ struct Port<'a> {
 fn inputs(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface<'_>) {
     let ports: Vec<Port<'_>> = match interface {
         Interface::Module(module) => {
-            let arguments = module.arguments.iter();
-            let links = arguments.filter_map(|argument| match &argument.kind {
-                kind @ ArgumentKind::Link { optional, .. } => Some(Port {
-                    name: &argument.name,
-                    doc: &argument.doc,
-                    details: describe::argument(kind),
-                    is_required: !optional,
-                    can_show: true,
-                }),
-                _ => None,
+            let present = module.operands(block.input_names());
+            let present: Vec<Operand<'_>> = present.filter(Operand::is_input).collect();
+            let has_list = present
+                .iter()
+                .any(|own| own.argument.kind.least().is_some());
+            let free = module.free_input(block.input_names());
+            let free = free.zip(module.list());
+            let free = free.map(|(name, argument)| Operand { name, argument });
+            let ports = present.into_iter().chain(free);
+            let ports = ports.map(|Operand { name, argument }| Port {
+                name,
+                doc: &argument.doc,
+                details: describe::argument(&argument.kind),
+                is_required: match argument.kind.presence() {
+                    Presence::Required => true,
+                    Presence::Optional => false,
+                    Presence::List(least) => least == Least::One && !has_list,
+                },
+                can_show: true,
             });
-            links.collect()
+            ports.collect()
         }
         Interface::Graph(graph) => {
             let ports = graph.inports.iter().map(|port| Port {

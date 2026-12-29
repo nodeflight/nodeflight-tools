@@ -97,6 +97,7 @@ pub(super) fn argument(kind: &ArgumentKind) -> String {
         } => list([
             Some(signal(own)),
             downsample.then(|| "downsample".to_owned()),
+            kind.least().map(|least| format!("list of {least}")),
         ]),
         ArgumentKind::Const(constant) => {
             return match constant {

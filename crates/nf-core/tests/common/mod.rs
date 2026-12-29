@@ -26,6 +26,7 @@ pub mod flat;
 pub mod function;
 pub mod labels;
 pub mod large;
+pub mod lists;
 pub mod nested;
 pub mod projects;
 pub mod scenarios;

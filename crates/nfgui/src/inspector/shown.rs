@@ -18,7 +18,6 @@
 
 use eframe::egui::{Checkbox, Rect, Response, Ui, UiBuilder, accesskit::Toggled};
 use nf_app::command::Command;
-use nf_core::catalog::ArgumentKind;
 use nf_core::model::{Block, BlockKind, Named, Source};
 use nf_diagram::{ItemId, Picture};
 
@@ -139,12 +138,10 @@ fn tickable<'a>(picture: &'a Picture, block: &'a Block) -> Vec<&'a str> {
     match &block.kind {
         BlockKind::Module(module) => {
             let module = project.project().catalog().modules.get(&module.value);
-            let arguments = module.into_iter().flat_map(|module| module.showable());
-            let names = arguments.filter(|argument| {
-                let is_input = matches!(argument.kind, ArgumentKind::Link { .. });
-                !is_input || reads_param(&argument.name)
-            });
-            names.map(|argument| argument.name.as_str()).collect()
+            let own = module.into_iter();
+            let own = own.flat_map(|module| module.showable(block.input_names()));
+            let names = own.filter(|own| !own.is_input() || reads_param(own.name));
+            names.map(|own| own.name).collect()
         }
         BlockKind::Graph { .. } => {
             let target = project.target(picture.path(), block.name());

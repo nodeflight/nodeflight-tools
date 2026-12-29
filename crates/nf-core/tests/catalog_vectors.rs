@@ -20,7 +20,7 @@ mod common;
 
 use common::descriptions::{Case, check, errors, file, replace};
 use nf_core::catalog::{
-    ArgumentKind, Catalog, Descriptions, LinkType, Modules, Signal, ValueType, VectorSize,
+    ArgumentKind, Catalog, Descriptions, LinkType, Modules, Presence, Signal, ValueType, VectorSize,
 };
 
 const NAME: &str = "m.nfmod";
@@ -59,12 +59,12 @@ fn a_link_and_an_output_have_a_size() {
     let catalog = read(FULL);
     let module = modules(&catalog).get("m").expect("module exists");
     let ArgumentKind::Link {
-        signal, optional, ..
+        signal, presence, ..
     } = &module.arguments[0].kind
     else {
         panic!("{:?}", module.arguments[0]);
     };
-    assert!(optional);
+    assert_eq!(*presence, Presence::Optional);
     assert_eq!(signal.link_type(), vector(2));
     let quantity = signal.quantity().map(ToString::to_string);
     assert_eq!(quantity.as_deref(), Some("time"));

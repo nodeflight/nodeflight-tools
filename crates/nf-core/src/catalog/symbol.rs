@@ -403,7 +403,8 @@ impl ParamLinks {
             let input = block.inputs.get(name);
             input.is_some_and(|input| matches!(input.source, Source::Param(_)))
         };
-        Self::of_count(module.links().filter(|a| reads_param(&a.name)).count())
+        let operands = module.operands(block.input_names());
+        Self::of_count(operands.filter(|own| reads_param(own.name)).count())
     }
 }
 
@@ -412,7 +413,7 @@ impl ParamLinks {
 pub struct SymbolNames {
     /// Applies when `param` does not.
     pub otherwise: SymbolName,
-    /// Applies while exactly one link argument reads a param.
+    /// Applies while exactly one input reads a param.
     pub param: Option<SymbolName>,
 }
 
@@ -570,6 +571,17 @@ impl Export {
         };
         let module = self.modules.get(&name.value)?;
         self.symbol(&module.name, ParamLinks::of_block(block, module))
+    }
+
+    /// Returns what the symbol of `block` states for the port of an input. Every input of
+    /// a list has the port of the list.
+    pub fn symbol_port_of(&self, block: &Block, input: &str) -> Option<&Port> {
+        let symbol = self.symbol_of(block)?;
+        let BlockKind::Module(name) = &block.kind else {
+            return None;
+        };
+        let module = self.modules.get(&name.value)?;
+        symbol.port(&module.input(input)?.name)
     }
 
     /// Returns the warnings about the symbols of the catalog, sorted.

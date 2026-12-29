@@ -21,7 +21,7 @@ mod common;
 use common::arming::MODULES;
 use common::descriptions::{Case, check, errors, file, replace};
 use nf_core::catalog::{
-    ArgumentKind, Catalog, Class, Constant, Descriptions, LinkType, Modules, ValueType,
+    ArgumentKind, Catalog, Class, Constant, Descriptions, LinkType, Modules, Presence, ValueType,
 };
 
 const NAME: &str = "m.nfmod";
@@ -57,14 +57,14 @@ fn a_module_has_class_warning_and_permits() {
     assert_eq!(module.class, Some(Class::Dangerous));
     assert_eq!(module.warning.as_deref(), Some("Mind the propeller."));
     let ArgumentKind::Link {
-        signal, optional, ..
+        signal, presence, ..
     } = &module.arguments[0].kind
     else {
         panic!("{:?}", module.arguments[0]);
     };
     assert_eq!(signal.link_type(), LinkType::Arming);
     assert_eq!(signal.quantity(), None);
-    assert!(optional);
+    assert_eq!(*presence, Presence::Optional);
     assert!(matches!(
         module.arguments[1].kind,
         ArgumentKind::Const(Constant::Bool { .. })

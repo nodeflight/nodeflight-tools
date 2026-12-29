@@ -40,7 +40,7 @@ fn is_vector(signal: &Signal) -> bool {
 /// node in the graph of its block.
 pub(super) fn check(draft: &Draft<'_>, diagnostics: &mut Vec<Diagnostic>) {
     for (_, block) in draft.blocks() {
-        for (argument, link) in block.links() {
+        for (operand, link) in block.links() {
             let Link::Output { block: id, output } = link else {
                 continue;
             };
@@ -55,12 +55,12 @@ pub(super) fn check(draft: &Draft<'_>, diagnostics: &mut Vec<Diagnostic>) {
             let headline = format!(
                 "Invalid vector between schedules, {}.{} on {} reads {} on {}",
                 block.name,
-                argument.name,
+                operand.name,
                 name(transition.consumer),
                 draft.link_word(link),
                 name(transition.producer),
             );
-            let place = block.input(argument).and_then(|input| input.node.span);
+            let place = block.input(operand).and_then(|input| input.node.span);
             diagnostics.push(block.origin.graph.error(place, SCHEDULE, headline));
         }
     }

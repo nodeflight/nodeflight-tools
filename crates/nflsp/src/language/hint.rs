@@ -77,7 +77,10 @@ fn netlist(snapshot: &Snapshot, document: &Document) -> Vec<Hint> {
         };
         let names: Vec<&str> = match statement.keyword() {
             Ok(Keyword::Mod) => match catalog.module(&kind.value) {
-                Some(module) => module.arguments.iter().map(|a| a.name.as_str()).collect(),
+                Some(module) => {
+                    let arguments = (0..words.len()).map_while(|index| module.argument_at(index));
+                    arguments.map(|a| a.name.as_str()).collect()
+                }
                 None => continue,
             },
             Ok(Keyword::Per) => match hardware.and_then(|h| h.instance(&kind.value)) {

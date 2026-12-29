@@ -471,13 +471,12 @@ fn symbol_texts(
     let names = port_name_areas(block).into_iter().map(|(_, area)| area);
     let taken: Vec<Rect> = stripe.chain(names).collect();
     // Only a symbol for one input with a param has a place for the name.
-    let is_link = |name: &str| module.links().any(|link| link.name == name);
     let lines = node.lines.iter().enumerate();
     let mut follows = lines.filter_map(|(index, line)| match line {
         ValueLine::Follows { name, param, value } => Some((index, *name, *param, value)),
         ValueLine::Own { .. } => None,
     });
-    let shown = follows.find(|(_, input, ..)| is_link(input));
+    let shown = follows.find(|(_, input, ..)| module.input(input).is_some());
     let labels = node.labels(block, shown.map(|(_, _, param, _)| param), &taken);
     let (inside, has_param) = labels.map_or((Vec::new(), false), |l| (l.texts, l.has_param));
 

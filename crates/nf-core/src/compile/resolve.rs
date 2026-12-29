@@ -30,8 +30,8 @@ use super::hardware::{Peripherals, TagError};
 use super::value::{self, Constant, INTEGERS, Rejection, type_error};
 use super::variables;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, Constant as ConstantKind, Export, LinkType, Module, Number,
-    Omission,
+    self, ArgumentKind, Bounds, Constant as ConstantKind, Export, Least, LinkType, Module, Number,
+    Omission, Operand,
 };
 use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::model::{
@@ -186,7 +186,11 @@ pub(super) fn resolve<'p>(
                     unused_shown(
                         source,
                         item,
-                        |name| module.showable().any(|a| a.name == name),
+                        |name| {
+                            module
+                                .showable(item.input_names())
+                                .any(|own| own.name == name)
+                        },
                         diagnostics,
                     );
                 }
@@ -302,7 +306,7 @@ impl<'p> Resolver<'_, 'p> {
             Target::Module(module) => MemberKind::Module {
                 module,
                 arguments: if self.is_misplaced(item, module, diagnostics) {
-                    vec![None; module.arguments.len()]
+                    vec![None; module.operands(item.input_names()).count()]
                 } else {
                     let has = |name: &str| module.outputs.iter().any(|o| o.name == name);
                     self.unknown_outputs(item, has, diagnostics);
@@ -355,31 +359,41 @@ impl<'p> Resolver<'_, 'p> {
     ) -> Vec<Option<Value<'p>>> {
         // A name that is not known may be a missing one, misspelled.
         let has_unknown = self.unknown_names(item, module, diagnostics);
-        let arguments = module.arguments.iter().map(|argument| {
-            let value = match &argument.kind {
-                ArgumentKind::Link { signal, .. } => match item.inputs.get(&argument.name) {
-                    Some(input) => self
-                        .input(input, Some(signal.link_type()), types)
-                        .map(|()| Some(Value::Input(input))),
-                    None => Ok(None),
-                },
-                _ => self.argument(item, argument),
-            };
-            match value {
-                Ok(Some(value)) => Some(value),
-                Ok(None) => match self.left_out(item, argument) {
-                    Ok(value) => Some(value),
+        if let Some(list) = module.list()
+            && list.kind.least() == Some(Least::One)
+            && !module
+                .operands(item.input_names())
+                .any(|own| own.argument == list)
+        {
+            diagnostics.extend((!has_unknown).then(|| self.missing(item, list)));
+        }
+        let arguments = module
+            .operands(item.input_names())
+            .map(|Operand { name, argument }| {
+                let value = match &argument.kind {
+                    ArgumentKind::Link { signal, .. } => match item.inputs.get(name) {
+                        Some(input) => self
+                            .input(input, Some(signal.link_type()), types)
+                            .map(|()| Some(Value::Input(input))),
+                        None => Ok(None),
+                    },
+                    _ => self.argument(item, argument),
+                };
+                match value {
+                    Ok(Some(value)) => Some(value),
+                    Ok(None) => match self.left_out(item, argument) {
+                        Ok(value) => Some(value),
+                        Err(error) => {
+                            diagnostics.extend(error.filter(|_| !has_unknown));
+                            None
+                        }
+                    },
                     Err(error) => {
-                        diagnostics.extend(error.filter(|_| !has_unknown));
+                        diagnostics.extend(error);
                         None
                     }
-                },
-                Err(error) => {
-                    diagnostics.extend(error);
-                    None
                 }
-            }
-        });
+            });
         arguments.collect()
     }
 
@@ -753,11 +767,10 @@ impl<'p> Resolver<'_, 'p> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> bool {
         let count = diagnostics.len();
-        let has = |name: &str, is_link: bool| {
+        let has_argument = |name: &str| {
             let mut arguments = module.arguments.iter();
             arguments.any(|argument| {
-                argument.name == name
-                    && matches!(argument.kind, ArgumentKind::Link { .. }) == is_link
+                argument.name == name && !matches!(argument.kind, ArgumentKind::Link { .. })
             })
         };
         let mut unknown = |span, kind, name: &str| {
@@ -766,12 +779,12 @@ impl<'p> Resolver<'_, 'p> {
         };
         for argument in &item.arguments {
             let name = argument.name.as_str();
-            if !has(name, false) {
+            if !has_argument(name) {
                 unknown(argument.value.span, "argument", name);
             }
         }
         for input in &item.inputs {
-            if !has(&input.name.value, true) {
+            if module.input(&input.name.value).is_none() {
                 unknown(input.name.span, "input", &input.name.value);
             }
         }
@@ -818,15 +831,17 @@ impl<'p> Resolver<'_, 'p> {
         match default {
             Some(value) => Ok(Value::Constant(value)),
             None if argument.kind.is_optional() => Ok(Value::LeftOut),
-            None => {
-                let kind = match argument.kind {
-                    ArgumentKind::Link { .. } => "input",
-                    _ => "argument",
-                };
-                let headline = format!("Missing {kind} {name} of {}", item.name.value);
-                Err(Some(self.error(item.node.span, ARGUMENT, headline)))
-            }
+            None => Err(Some(self.missing(item, argument))),
         }
+    }
+
+    fn missing(&self, item: &model::Block, argument: &catalog::Argument) -> Diagnostic {
+        let kind = match argument.kind {
+            ArgumentKind::Link { .. } => "input",
+            _ => "argument",
+        };
+        let headline = format!("Missing {kind} {} of {}", argument.name, item.name.value);
+        self.error(item.node.span, ARGUMENT, headline)
     }
 
     /// Resolves an argument other than an input; `None` when the block does

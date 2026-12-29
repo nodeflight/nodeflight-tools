@@ -359,6 +359,12 @@ fn refuses_incompatible_modules() {
             "arg neg kind=link type=int quantity=\"x\" {\n        doc \"Subtrahend.",
             "Expected neg link float as argument 3 of sub_f, found neg link int",
         ),
+        // Firmware with two inputs in place of the list.
+        (
+            "arg in kind=link type=float quantity=\"x\" list=0 {\n        doc \"Terms.\"",
+            "arg a kind=link type=float quantity=\"x\" {\n        doc \"Term.\"\n    }\n    arg b kind=link type=float quantity=\"x\" {\n        doc \"Term.\"",
+            "Expected in link float list=0 as argument 2 of add_f, found a link float",
+        ),
     ]
     .into_iter()
     .enumerate()

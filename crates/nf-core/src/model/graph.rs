@@ -746,6 +746,12 @@ fn oriented(position: Point, orientation: Orientation) -> Node {
 }
 
 impl Block {
+    /// Returns the names of the inputs in the order of the file, which is that of the
+    /// links of a list.
+    pub fn input_names(&self) -> impl Iterator<Item = &str> {
+        self.inputs.iter().map(|input| input.name.value.as_str())
+    }
+
     fn read(node: &View<'_>) -> Option<Self> {
         let kind = match node.property("module") {
             Some(module) => BlockKind::Module(module),

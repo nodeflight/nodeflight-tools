@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use common::arming;
 use common::flat;
+use common::lists;
 use common::nested::Nested;
 use common::projects::Files;
 use common::symbols;
@@ -61,6 +62,13 @@ pub fn open_with_symbols(nodes: &str) -> Memory {
 pub fn open_with_arming(nodes: &str) -> Memory {
     let mut files = files(nodes);
     files.insert(arming::PATH.to_owned(), arming::MODULES.into());
+    open_files(files)
+}
+
+/// Opens the same project with modules that have a list of inputs.
+pub fn open_with_lists(nodes: &str) -> Memory {
+    let mut files = files(nodes);
+    files.insert(lists::PATH.to_owned(), lists::MODULES.into());
     open_files(files)
 }
 

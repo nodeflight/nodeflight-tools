@@ -411,8 +411,7 @@ impl Snapshot {
     fn signature(&self, path: &str, block: &Block, input: &str) -> Option<Signature> {
         match &block.kind {
             BlockKind::Module(module) => {
-                let mut arguments = self.module(&module.value)?.arguments.iter();
-                let argument = arguments.find(|argument| argument.name == input)?;
+                let argument = self.module(&module.value)?.input(input)?;
                 let ArgumentKind::Link { signal, .. } = &argument.kind else {
                     return None;
                 };

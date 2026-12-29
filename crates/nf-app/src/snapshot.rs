@@ -261,9 +261,10 @@ impl Snapshot {
             return Vec::new();
         };
         let known: Vec<&str> = match self.content(path, block) {
-            Some(Content::Module(module, _)) => {
-                module.showable().map(|own| own.name.as_str()).collect()
-            }
+            Some(Content::Module(module, _)) => module
+                .showable(block.input_names())
+                .map(|own| own.name)
+                .collect(),
             Some(Content::Graph(_, graph)) => graph.showable().collect(),
             None => return Vec::new(),
         };

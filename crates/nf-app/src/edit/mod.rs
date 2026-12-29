@@ -45,7 +45,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use nf_core::Shown;
-use nf_core::catalog::{ArgumentKind, Listing, Module};
+use nf_core::catalog::{Listing, Module};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
     Block, BlockKind, Graph, GraphReference, Hardware, Items, LoadedProject, Name, Project,
@@ -115,9 +115,12 @@ enum Pending {
 struct Interface<'d> {
     /// Name in messages: the module, or the graph reference.
     shown: String,
+    /// `None` for a graph.
+    module: Option<&'d Module>,
     /// Arguments other than wires.
     arguments: Vec<&'d str>,
     params: Vec<&'d str>,
+    /// Includes those that the block has of a list, which takes others as well.
     inputs: Vec<&'d str>,
     outputs: Vec<&'d str>,
     /// Names whose values the block can show.
@@ -949,7 +952,12 @@ impl<'w> Draft<'w> {
     }
 
     /// Returns the ports of a block; `None` when they are unknown.
-    fn interface(&self, block: &Block) -> Option<Interface<'_>> {
+    fn interface<'b>(&'b self, block: &'b Block) -> Option<Interface<'b>> {
+        self.interface_with(block, &block.input_names().collect::<Vec<_>>())
+    }
+
+    /// Returns the ports of a block as if it had `inputs`.
+    fn interface_with<'b>(&'b self, block: &Block, inputs: &[&'b str]) -> Option<Interface<'b>> {
         let target = self.addressed_target(block)?;
         let shown = match &block.kind {
             BlockKind::Module(module) => module.value.to_string(),
@@ -957,24 +965,26 @@ impl<'w> Draft<'w> {
         };
         Some(match target {
             Target::Module(module) => {
-                let is_link = |kind: &ArgumentKind| matches!(kind, ArgumentKind::Link { .. });
+                let inputs = || inputs.iter().copied();
                 let names = |wanted: bool| {
-                    let arguments = module.arguments.iter();
-                    let arguments = arguments.filter(|a| is_link(&a.kind) == wanted);
-                    arguments.map(|argument| argument.name.as_str()).collect()
+                    let operands = module.operands(inputs());
+                    let operands = operands.filter(|own| own.is_input() == wanted);
+                    operands.map(|own| own.name).collect()
                 };
                 let outputs = module.outputs.iter();
                 Interface {
                     shown,
+                    module: Some(module),
                     arguments: names(false),
                     params: Vec::new(),
                     inputs: names(true),
                     outputs: outputs.map(|output| output.name.as_str()).collect(),
-                    showable: module.showable().map(|a| a.name.as_str()).collect(),
+                    showable: module.showable(inputs()).map(|own| own.name).collect(),
                 }
             }
             Target::Own(_, graph) | Target::Library(_, graph) => Interface {
                 shown,
+                module: None,
                 arguments: item_names(&graph.schedules),
                 params: item_names(&graph.params),
                 inputs: item_names(&graph.inports),

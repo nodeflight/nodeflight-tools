@@ -318,20 +318,20 @@ impl<'p> Stage<'_, 'p> {
 
     fn block(&self, output: &mut Output, id: BlockId, block: &Block<'_, Argument<'_>>) {
         origin(output, &block.origin, "block", &block.item.name.value);
-        for (argument, link) in block.links() {
+        for (operand, link) in block.links() {
             if self.timing.is_delayed(id, link) {
                 let source = self.design.link_word(link);
-                output.annotation(&["feedback", &argument.name, &source]);
+                output.annotation(&["feedback", operand.name, &source]);
             }
         }
-        for (argument, link) in block.links() {
+        for (operand, link) in block.links() {
             if let Some(transition) = self.timing.transition(id, link) {
                 let source = self.design.link_word(link);
                 let producer = self.schedule_words(transition.producer);
                 let consumer = self.schedule_words(transition.consumer);
                 output.annotation(&[
                     "rate",
-                    &argument.name,
+                    operand.name,
                     &source,
                     &producer[0],
                     &producer[1],

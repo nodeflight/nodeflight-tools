@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use nf_core::catalog::{
-    Argument as Declaration, ArgumentKind, Constant, Direction, Export, Location, Module,
+    Argument as Declaration, ArgumentKind, Constant, Direction, Export, Location, Module, Operand,
 };
 use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::model::{ArgumentValue, Name, Real};
@@ -118,23 +118,33 @@ impl BlockName {
 }
 
 impl<'c> Block<'c> {
-    /// Returns the arguments with their declarations.
-    pub fn arguments(&self) -> impl Iterator<Item = (&'c Declaration, &Item<Value>)> {
-        self.module.arguments.iter().zip(&self.arguments)
+    /// Returns the words with their arguments. The links of a list get the names of new
+    /// inputs, in the order of the words.
+    pub fn arguments(&self) -> impl Iterator<Item = (Operand<'c>, &Item<Value>)> {
+        let (module, mut names) = (self.module, Vec::new());
+        let words = self.arguments.iter().enumerate();
+        words.filter_map(move |(index, item)| {
+            let argument = module.argument_at(index)?;
+            let name = match argument.kind.least() {
+                None => &argument.name,
+                Some(_) => module.free_input(names.iter().copied())?,
+            };
+            names.push(name);
+            Some((Operand { name, argument }, item))
+        })
     }
 
     /// Returns the schedules of the arguments with a direction.
     pub fn schedules(&self, direction: Direction) -> impl Iterator<Item = usize> {
-        self.arguments().filter_map(
-            move |(argument, item)| match (&argument.kind, &item.value) {
+        self.arguments()
+            .filter_map(move |(own, item)| match (&own.argument.kind, &item.value) {
                 (ArgumentKind::Schedule { port, .. }, Value::Schedule(schedule))
                     if port.direction() == direction =>
                 {
                     Some(*schedule)
                 }
                 _ => None,
-            },
-        )
+            })
     }
 }
 
@@ -400,7 +410,10 @@ impl<'c> Reader<'c> {
             [module.name.as_str()].into_iter().chain(own),
         );
         let mut arguments = Vec::new();
-        for (argument, word) in module.arguments.iter().zip(words) {
+        for (index, word) in words.iter().enumerate() {
+            let Some(argument) = module.argument_at(index) else {
+                break;
+            };
             let place = text.place(word);
             let value = self.value(argument, &word.value).unwrap_or_else(|| {
                 // Only a file of `/int` can define it.

@@ -114,12 +114,12 @@ impl<'a, 'p> Timing<'a, 'p> {
     /// Reports the delays and the rate transitions.
     pub(super) fn report(&self, diagnostics: &mut Vec<Diagnostic>) {
         for (id, block) in self.design.blocks() {
-            for (argument, link) in block.links() {
-                let place = block.input(argument).and_then(|input| input.node.span);
+            for (operand, link) in block.links() {
+                let place = block.input(operand).and_then(|input| input.node.span);
                 let reads = format!(
                     "{}.{} reads {}",
                     block.name,
-                    argument.name,
+                    operand.name,
                     self.design.link_word(link)
                 );
                 let mut push = |severity, code, headline| {
@@ -135,7 +135,7 @@ impl<'a, 'p> Timing<'a, 'p> {
                     let producer = self.rate(transition.producer);
                     let headline =
                         format!("{reads} at {} from {}", shown(consumer), shown(producer));
-                    if self.needs_low_pass(argument, transition) {
+                    if self.needs_low_pass(operand.argument, transition) {
                         let headline = format!("{headline} without low-pass");
                         push(Severity::Warning, RATE_WARNING, headline);
                     } else {

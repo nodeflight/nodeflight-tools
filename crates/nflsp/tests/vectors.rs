@@ -75,20 +75,21 @@ fn a_size_is_suggested_where_it_is_valid() {
                 "max",
                 "downsample",
                 "size",
+                "list",
                 "optional",
             ][..],
         ),
         (
             "arg a kind=link type=float size=4 |",
-            &["quantity", "unit", "optional"],
+            &["quantity", "unit", "list", "optional"],
         ),
         (
             "arg a kind=link type=float min=0 |",
-            &["quantity", "unit", "max", "downsample", "optional"],
+            &["quantity", "unit", "max", "downsample", "list", "optional"],
         ),
         (
             "arg a kind=link type=int |",
-            &["quantity", "min", "max", "downsample", "optional"],
+            &["quantity", "min", "max", "downsample", "list", "optional"],
         ),
         (
             "arg a kind=const type=float |",

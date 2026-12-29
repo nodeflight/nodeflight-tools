@@ -214,7 +214,7 @@ fn the_description_of_a_block_is_under_the_pointer() {
     let place = Place::new();
     let mut editor = open_blocks(&place);
     search(&mut editor, "add_f");
-    let text = "Adds two float links on each run of a schedule.";
+    let text = "Adds any number of float links on each run of a schedule.";
     assert!(!editor.has_part(text));
     editor.pointer(editor.center("Block add_f"));
     editor.wait(1.0);

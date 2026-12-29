@@ -32,7 +32,7 @@ pub fn compare(content: &Content<'_>, compiled: &[usize], names: &[&str]) -> Vec
     let (before, after) = (runs(content, &written), runs(content, compiled));
     let mut found = Vec::new();
     for (reader, block) in content.blocks.iter().enumerate() {
-        for (argument, item) in block.arguments() {
+        for (operand, item) in block.arguments() {
             let Value::Output {
                 block: driver,
                 output,
@@ -49,7 +49,7 @@ pub fn compare(content: &Content<'_>, compiled: &[usize], names: &[&str]) -> Vec
                 let headline = format!(
                     "{}.{} reads {}.{output} of the {} run, {} run in netlist",
                     names[reader],
-                    argument.name,
+                    operand.name,
                     names[*driver],
                     run(is),
                     run(was)

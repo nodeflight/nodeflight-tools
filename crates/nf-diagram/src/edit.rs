@@ -1250,10 +1250,12 @@ impl Writer<'_> {
         // A present wire keeps its side.
         let side = match self.0.wire(target) {
             Some(_) => None,
-            None => self
-                .0
-                .symbol(block)
-                .and_then(|symbol| symbol.port(input)?.side()),
+            None => self.0.graph().and_then(|graph| {
+                let catalog = self.0.project().project().catalog();
+                catalog
+                    .symbol_port_of(graph.blocks.get(block)?, input)?
+                    .side()
+            }),
         };
         Some(Command::Connect {
             graph,
@@ -1272,7 +1274,9 @@ impl Writer<'_> {
             return None;
         }
         let label = format!("Connect {} to {}", shown_end(source), shown_end(target));
-        Some(self.edit(label, vec![self.wire(source, target)?]))
+        let edit = self.edit(label, vec![self.wire(source, target)?]);
+        // A list gets another free input, so the others move.
+        Some(self.with_routes(edit, &block_name(&target.block).into_iter().collect()))
     }
 
     fn connect_label(&self, label: &str, target: &WireId) -> Option<Edit> {
@@ -1310,19 +1314,28 @@ impl Writer<'_> {
             self.wire(&source, target)?,
         ];
         let label = format!("Connect label {label} to {}", shown_end(target));
-        Some(self.with_free_flags(self.edit(label, commands)))
+        let edit = self.with_free_flags(self.edit(label, commands));
+        Some(self.with_routes(edit, &block_name(&target.block).into_iter().collect()))
     }
 
     fn reconnect(&self, wire: &WireId, source: &WireId, target: &WireId) -> Translated {
         if wire == target {
             return Ok(self.connect(source, target));
         }
-        let mut edit = self.disconnect(wire)?;
-        if let Some((edit, wire)) = edit.as_mut().zip(self.wire(source, target)) {
-            edit.label = format!("Connect {} to {}", shown_end(source), shown_end(target));
-            edit.commands.push(wire);
-        }
-        Ok(edit)
+        let Some(edit) = self.disconnect(wire)? else {
+            return Ok(None);
+        };
+        let commands = self.disconnect_input(wire).zip(self.wire(source, target));
+        let Some((disconnect, connect)) = commands else {
+            return Ok(Some(edit));
+        };
+        let label = format!("Connect {} to {}", shown_end(source), shown_end(target));
+        let edit = self.edit(label, vec![disconnect, connect]);
+        let blocks = [wire, target].map(|end| block_name(&end.block));
+        Ok(Some(self.with_routes(
+            edit,
+            &blocks.into_iter().flatten().collect(),
+        )))
     }
 
     fn disconnect(&self, wire: &WireId) -> Translated {

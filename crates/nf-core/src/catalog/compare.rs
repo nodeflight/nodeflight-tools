@@ -19,7 +19,7 @@
 use std::fmt;
 
 use super::module::{
-    ArgumentKind, Direction, LinkType, Module, Modules, PeripheralFilter, ValueType,
+    ArgumentKind, Direction, LinkType, Module, Modules, PeripheralFilter, Presence, ValueType,
 };
 use super::quantity::Quantity;
 use crate::diagnostic::{self, Diagnostic};
@@ -32,7 +32,7 @@ const CODE: &str = "compatibility error";
 struct Signature<'a> {
     name: &'a str,
     shape: Shape,
-    optional: bool,
+    presence: Presence,
 }
 
 #[derive(PartialEq)]
@@ -51,7 +51,7 @@ impl Modules {
     /// A name that these modules do not have is left out.
     ///
     /// A module must have the same arguments and outputs in the same order:
-    /// name, kind, type, direction and whether `-` is valid. Documentation,
+    /// name, kind, type, direction and the words that a `mod` line gives. Documentation,
     /// class, warning, symbols, quantities, units, ranges and defaults do not count,
     /// since a firmware does not contain them. The diagnostics are at the descriptions of
     /// these modules, sorted for output.
@@ -191,7 +191,7 @@ fn arguments_of(module: &Module) -> Vec<Signature<'_>> {
                 ArgumentKind::Const(constant) => Shape::Const(constant.value_type()),
                 ArgumentKind::Text { .. } => Shape::Text,
             },
-            optional: argument.kind.is_optional(),
+            presence: argument.kind.presence(),
         });
     }
     result
@@ -203,7 +203,7 @@ fn outputs_of(module: &Module) -> Vec<Signature<'_>> {
         .map(|output| Signature {
             name: &output.name,
             shape: Shape::Output(output.signal.link_type()),
-            optional: false,
+            presence: Presence::Required,
         })
         .collect()
 }
@@ -219,6 +219,10 @@ impl fmt::Display for Signature<'_> {
             Shape::Text => f.write_str("string"),
             Shape::Output(link_type) => write!(f, "{link_type}"),
         }?;
-        f.write_str(if self.optional { " optional" } else { "" })
+        match self.presence {
+            Presence::Required => Ok(()),
+            Presence::Optional => f.write_str(" optional"),
+            Presence::List(least) => write!(f, " list={}", least.count()),
+        }
     }
 }

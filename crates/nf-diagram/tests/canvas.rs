@@ -31,7 +31,10 @@ use nf_diagram::{
     ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, Point, PortId, WireId,
 };
 use nf_layout::{ArmingWire, Background, Ink};
-use support::{Memory, draw, open, open_with_arming, open_with_inport, open_with_symbols, text};
+use support::{
+    Memory, draw, open, open_with_arming, open_with_inport, open_with_lists, open_with_symbols,
+    text,
+};
 
 const TEXT: &str = r#"schedule a priority=1
 schedule b priority=2
@@ -359,6 +362,25 @@ fn a_wire_connects_the_ports_that_fit() {
     test.press(end, false);
     assert_eq!(test.labels(), ["Connect t.t to w.t"]);
     assert!(test.text().contains("input t from=\"t.t\""));
+}
+
+#[test]
+fn a_wire_to_the_free_port_of_a_list_adds_an_input() {
+    let nodes = "schedule a
+block t module=elapsed { at 0 0; arg s=a; }
+block x module=total { at 300 0; arg s=a; }
+";
+    let mut test = Test::of(open_with_lists(nodes), Mode::Edit);
+    for (free, next) in [("a", "b"), ("b", "c")] {
+        assert!(!test.has(&format!("x: {next}")));
+        let offset = test.center(&format!("x: {free}")) - test.center("t: t");
+        let end = test.drag("t: t", offset);
+        test.press(end, false);
+        test.0.run();
+        assert!(test.text().contains(&format!("input {free} from=\"t.t\"")));
+        assert!(test.has(&format!("x: {next}")));
+    }
+    assert_eq!(test.labels(), ["Connect t.t to x.a", "Connect t.t to x.b"]);
 }
 
 #[test]

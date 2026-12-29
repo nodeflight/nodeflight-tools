@@ -138,6 +138,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
                 if kind == Some("link") {
                     all.push(("downsample", BOOL));
                     all.push(("size", &[]));
+                    all.push(("list", &["0", "1"]));
                 }
                 all.push(("optional", BOOL));
                 all
@@ -194,6 +195,8 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
             "size" => can_have_size,
             "unit" => can_have_unit,
             "min" | "max" | "downsample" => !is_vector,
+            "list" => node.property("optional").is_none(),
+            "optional" => node.property("list").is_none(),
             _ => true,
         });
     }

@@ -28,7 +28,8 @@ or `sectors`.
 
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
 format has version 1 only. Version 2 adds the type `arming`, the property
-[`size`](#vectors), the property [`unit`](#units-of-angular-velocities) and the nodes
+[`size`](#vectors), the property [`list`](#lists-of-inputs), the property
+[`unit`](#units-of-angular-velocities) and the nodes
 `class`, `warning` and `symbol`; they are errors in a file of version 1. A catalog can
 have files of both versions.
 
@@ -85,7 +86,7 @@ the description file, in the same directory.
 
 | Node | Count | Applies |
 | - | - | - |
-| `symbol <name> when=param` | 0..1 | While exactly one link argument of the block reads a param |
+| `symbol <name> when=param` | 0..1 | While exactly one input of the block reads a param |
 | `symbol <name>` | 0..1 | Otherwise. Required beside one with `when=param` |
 
 A symbol that is missing or has an error is a
@@ -138,6 +139,29 @@ module notch_apply_f {
   the same schedule. The firmware checks the size only.
 - A constant, a param and a `var` line have one value, so a vector always comes from a
   module.
+
+## Lists of inputs
+
+`list` makes the last argument of a module a list: a block has any number of inputs for
+it, and the `mod` line has one word per input.
+
+```kdl
+module add_f {
+    // Documentation and other arguments
+    arg in kind=link type=float quantity="x" list=0 { doc "Terms."; }
+}
+```
+
+| Property | Valid on | Value | Meaning |
+| - | - | - | - |
+| `list` | `kind=link` of the last `arg` | `0` or `1` | Least number of inputs. Without it, the argument is one input |
+
+- Every input of the list has the type and the quantity of the argument. A variable of
+  the quantity has one value for all of them.
+- `optional=#true` is not valid beside it.
+- The blocks of a graph name their inputs [themselves](nfgraph.md#wires).
+- A netlist line has at most 32 words, which leaves 28 for the list of a module with a
+  schedule. The compiler reports a longer [line](nfproj.md#errors) at the block.
 - The quantity belongs to the vector as a whole. Filters with the same size have
   coefficients of other meanings, so each kind has a quantity of its own in
   `units.nfunits`, with the symbol `1`. The check of the wires then keeps them apart.
@@ -277,12 +301,15 @@ module sim_in_f {
 | `[range error]: Invalid size <n>, expected 2 to 16` | E | The `size` of a vector is out of range. The code is `[schema error]` for a value that is no integer |
 | `[schema error]: Unexpected size on <type> <item>` | E | Only a `float` has a size |
 | `[schema error]: Unexpected <property> beside size of <item>` | E | `min`, `max` or `downsample=#true` of a vector |
+| `[range error]: Invalid list <n>, expected 0 or 1` | E | The least number of inputs of a list is out of range. The code is `[schema error]` for a value that is no integer |
+| `[schema error]: Unexpected optional beside list of <item>` | E | A list has a least number of inputs in place of it |
+| `[schema error]: Unexpected arg <name> after list <name>` | E | A list is the last argument |
 | `[schema error]: Unexpected unit on <type> <item>` | E | Only a `float` has a [unit](#units-of-angular-velocities) |
 | `[schema error]: Unexpected unit beside quantity <quantity> of <item>, expected angle/time` | E | The quantity has no choice of units, or has a variable |
 | `[schema error]: Invalid keyword <word>, expected Hz, rpm` | E | The unit is not known |
 | `[schema error]: Unexpected rate on dir=in <item>` | E | The schedule has its rate from its source |
 | `[range error]: Invalid value <value> of rate, expected above 0` | E | The rate is 0 or negative |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `unit` or `type arming` |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `list`, `unit` or `type arming` |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
 | `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |
@@ -340,8 +367,8 @@ module sim_in_f {
 
 Two catalogs are compatible for a configuration when every module type that it
 uses has the same arguments and outputs in both, in the same order: name,
-kind, type with its [size](#vectors), direction of a schedule, and whether the
-argument is optional.
+kind, type with its [size](#vectors), direction of a schedule, whether the
+argument is optional, and the least number of inputs of a [list](#lists-of-inputs).
 Documentation, `class`, `warning`, `symbol`, quantities, units, ranges, defaults, `rate`
 and `downsample` do not count, since the firmware does not contain them.
 

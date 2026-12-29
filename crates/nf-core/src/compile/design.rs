@@ -25,7 +25,7 @@ use nf_kdl::Span;
 
 use super::graphs::Source;
 use super::value::Constant;
-use crate::catalog::{self, Direction, Module};
+use crate::catalog::{self, Direction, Module, Operand};
 use crate::model::{At, HierarchicalName, Input, Name, ParamKind};
 
 /// Index of a block in [`Design::blocks`], which is in the order of the names.
@@ -88,7 +88,7 @@ pub(super) struct Block<'p, A> {
     pub(super) origin: Origin<'p>,
     pub(super) item: &'p crate::model::Block,
     pub(super) module: &'p Module,
-    /// One per argument of the module, in their order.
+    /// One per [`operand`](Module::operands) of the block, in their order.
     pub(super) arguments: Vec<A>,
 }
 
@@ -214,26 +214,33 @@ impl<'p, A> Block<'p, A> {
         self.item.arguments.get(&argument.name)?.value.span
     }
 
-    /// Returns the `input` node of an argument.
-    pub(super) fn input(&self, argument: &catalog::Argument) -> Option<&'p Input> {
-        self.item.inputs.get(&argument.name)
+    /// Returns the `input` node of an operand.
+    pub(super) fn input(&self, operand: Operand<'_>) -> Option<&'p Input> {
+        self.item.inputs.get(operand.name)
+    }
+
+    /// Returns the operands, each with its place in `arguments`.
+    pub(super) fn operands(&self) -> impl Iterator<Item = (Operand<'p>, &A)> {
+        self.module
+            .operands(self.item.input_names())
+            .zip(&self.arguments)
     }
 }
 
 impl<'p, A: Slot<'p>> Block<'p, A> {
-    /// Returns the values that are given, each with its argument.
-    pub(super) fn given(&self) -> impl Iterator<Item = (&'p catalog::Argument, Argument<'p>)> {
-        let slots = self.module.arguments.iter().zip(&self.arguments);
-        slots.filter_map(|(argument, slot)| match slot.value()? {
-            Argument::LeftOut => None,
-            value => Some((argument, value)),
-        })
+    /// Returns the values that are given, each with its operand.
+    pub(super) fn given(&self) -> impl Iterator<Item = (Operand<'p>, Argument<'p>)> {
+        self.operands()
+            .filter_map(|(operand, slot)| match slot.value()? {
+                Argument::LeftOut => None,
+                value => Some((operand, value)),
+            })
     }
 
-    /// Returns the inputs, each with its argument.
-    pub(super) fn links(&self) -> impl Iterator<Item = (&'p catalog::Argument, Link)> {
-        self.given().filter_map(|(argument, value)| match value {
-            Argument::Link(link) => Some((argument, link)),
+    /// Returns the inputs, each link of a list under its own name.
+    pub(super) fn links(&self) -> impl Iterator<Item = (Operand<'p>, Link)> {
+        self.given().filter_map(|(operand, value)| match value {
+            Argument::Link(link) => Some((operand, link)),
             _ => None,
         })
     }
@@ -244,19 +251,21 @@ impl<'p, A: Slot<'p>> Block<'p, A> {
         &self,
         direction: Direction,
     ) -> impl Iterator<Item = (&'p catalog::Argument, ScheduleId)> {
-        self.given().filter_map(move |(argument, value)| {
-            let is_asked = argument.kind.direction() == Some(direction);
-            match value {
-                Argument::Schedule(schedule) if is_asked => Some((argument, schedule)),
-                _ => None,
-            }
-        })
+        self.given()
+            .filter_map(move |(Operand { argument, .. }, value)| {
+                let is_asked = argument.kind.direction() == Some(direction);
+                match value {
+                    Argument::Schedule(schedule) if is_asked => Some((argument, schedule)),
+                    _ => None,
+                }
+            })
     }
 
     /// Returns whether no error hides a schedule of the block.
     pub(super) fn has_known_schedules(&self) -> bool {
-        let mut slots = self.module.arguments.iter().zip(&self.arguments);
-        slots.all(|(argument, slot)| argument.kind.direction().is_none() || slot.value().is_some())
+        self.operands().all(|(operand, slot)| {
+            operand.argument.kind.direction().is_none() || slot.value().is_some()
+        })
     }
 
     /// Returns the schedule that runs the block.

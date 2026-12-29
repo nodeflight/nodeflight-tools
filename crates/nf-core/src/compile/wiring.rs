@@ -36,7 +36,7 @@ use super::quantity::{self, Assignment, Product, Variable};
 use super::resolve::MemberKind;
 use super::stages::{StageId, Stages};
 use super::vectors;
-use crate::catalog::{Argument, ArgumentKind, LinkType, Units};
+use crate::catalog::{ArgumentKind, LinkType, Units};
 use crate::model::{Graph, LoadedProject, Name, Source, Tag, WireReference};
 
 /// End of a wire in a graph that reads a value.
@@ -304,8 +304,8 @@ fn label_readers(graph: &Graph) -> BTreeMap<Name, Vec<WireTarget>> {
     found
 }
 
-/// Returns the names of the outputs and the inputs of each block of a graph
-/// whose module or graph is known.
+/// Returns the names of the outputs and the inputs of each block of a graph, the
+/// free input of a list included, whose module or graph is known.
 fn ports<'a>(
     resolution: &'a Resolution<'_>,
     graph: GraphId,
@@ -315,11 +315,13 @@ fn ports<'a>(
         let (outputs, inputs) = match &member.kind {
             MemberKind::Module { module, .. } => {
                 let outputs = module.outputs.iter();
-                let is_link = |a: &&Argument| matches!(a.kind, ArgumentKind::Link { .. });
-                let inputs = module.arguments.iter().filter(is_link);
+                let own = || member.item.input_names();
+                let operands = module.operands(own());
+                let inputs = operands.filter(|own| own.is_input()).map(|own| own.name);
+                let inputs = inputs.chain(module.free_input(own()));
                 (
                     outputs.filter_map(|o| Name::new(&o.name)).collect(),
-                    inputs.filter_map(|a| Name::new(&a.name)).collect(),
+                    inputs.filter_map(Name::new).collect(),
                 )
             }
             MemberKind::Instance(connections) => {

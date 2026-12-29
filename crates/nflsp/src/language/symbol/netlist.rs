@@ -118,7 +118,10 @@ impl Names<'_> {
     }
 
     fn arguments(&mut self, module: &Module, words: &[Word]) {
-        for (argument, word) in module.arguments.iter().zip(words) {
+        for (index, word) in words.iter().enumerate() {
+            let Some(argument) = module.argument_at(index) else {
+                break;
+            };
             let symbol = Symbol::Argument {
                 module: module.name.clone(),
                 name: argument.name.clone(),

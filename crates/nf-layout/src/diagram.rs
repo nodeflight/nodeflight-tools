@@ -367,6 +367,20 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Returns the sign of a port, empty for one without; `None` for a node without a
+    /// symbol.
+    fn sign(&self, port: PortId<'_>) -> Option<&'a str> {
+        let Item::Block(_, interface) = self.item else {
+            return None;
+        };
+        interface.symbol()?;
+        let port = match port {
+            PortId::Input(name) => interface.symbol_port(name),
+            PortId::Output(_) => None,
+        };
+        Some(port.and_then(symbol::Port::sign).unwrap_or_default())
+    }
+
     fn name(&self) -> &'a str {
         match (self.id, self.item) {
             (_, Item::Note(note)) => &note.text,
@@ -386,7 +400,6 @@ impl<'a> Diagram for GraphDiagram<'a> {
 
     fn blocks(&self) -> impl Iterator<Item = BlockOf<'_, Self>> {
         self.nodes.iter().map(|node| {
-            let symbol = node.symbol();
             let ports = node.ports.iter().map(|port| {
                 let offset = port.offset;
                 let port_of = match port.id {
@@ -395,8 +408,8 @@ impl<'a> Diagram for GraphDiagram<'a> {
                 };
                 let port_of = port_of.on_side(side(port.side));
                 // The sign is the only text of a port at a symbol.
-                match symbol {
-                    Some(symbol) => port_of.with_text(sign(symbol, port.id)),
+                match node.sign(port.id) {
+                    Some(sign) => port_of.with_text(sign),
                     None => port_of,
                 }
             });
@@ -440,15 +453,6 @@ impl<'a> Diagram for GraphDiagram<'a> {
     ) -> bool {
         false
     }
-}
-
-/// Returns the sign of a port, empty for one without.
-fn sign<'a>(symbol: &'a Symbol, port: PortId<'_>) -> &'a str {
-    let port = match port {
-        PortId::Input(name) => symbol.port(name),
-        PortId::Output(_) => None,
-    };
-    port.and_then(symbol::Port::sign).unwrap_or_default()
 }
 
 /// Returns the wire to an input.

@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use nf_core::catalog::symbol::ParamLinks;
-use nf_core::catalog::{Export, Module};
+use nf_core::catalog::{Export, Module, Operand};
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, Name, Orientation, Point, ProjectPath, Side, Size,
     WireReference,
@@ -102,6 +102,16 @@ fn expect(names: &[&str], kind: &str, name: &str, interface: &Interface<'_>) -> 
         return Ok(());
     }
     Err(unknown(kind, name, interface))
+}
+
+fn expect_input(name: &str, interface: &Interface<'_>) -> Outcome {
+    let is_in_list = interface
+        .module
+        .is_some_and(|own| own.input(name).is_some());
+    if is_in_list {
+        return Ok(());
+    }
+    expect(&interface.inputs, "input", name, interface)
 }
 
 /// Gives an `input` node its source.
@@ -264,13 +274,16 @@ impl Draft<'_> {
             ..bare(&new.name, &new.kind)
         };
         self.check_kind(&block)?;
-        let interface = self.interface(&block);
+        // A command after this one can add an input that the block shows.
+        let inputs = new.inputs.keys().chain(&new.shown);
+        let inputs: Vec<&str> = inputs.map(|name| name.as_str()).collect();
+        let interface = self.interface_with(&block, &inputs);
         let interface = interface.as_ref();
         for name in new.arguments.keys() {
             interface.map_or(Ok(()), |i| expect(&i.arguments, "argument", name, i))?;
         }
         for name in new.inputs.keys() {
-            interface.map_or(Ok(()), |i| expect(&i.inputs, "input", name, i))?;
+            interface.map_or(Ok(()), |i| expect_input(name, i))?;
         }
         for name in new.outputs.keys() {
             interface.map_or(Ok(()), |i| expect(&i.outputs, "output", name, i))?;
@@ -453,7 +466,7 @@ impl Draft<'_> {
     ) -> Outcome {
         let interface = self.interface(self.block(self.graph(path)?, block)?);
         if let Some(interface) = &interface {
-            expect(&interface.inputs, "input", name, interface)?;
+            expect_input(name, interface)?;
         }
         let names = owned(interface.map(|interface| interface.inputs));
         self.expect(path.clone(), pending(input));
@@ -638,16 +651,14 @@ impl Draft<'_> {
 /// Tells whether a block has a symbol with the inputs that its node has now, which the
 /// model of the graph does not know yet.
 fn has_symbol(catalog: &Export, block: &Node, module: &Module) -> bool {
-    let reads_param = |input: &str| {
-        let mut children = block.children().iter();
-        children.any(|node| {
-            tree::kind(node) == "input"
-                && tree::label(node).as_deref() == Some(input)
-                && tree::text(node, "param").is_some()
-        })
-    };
-    let count = module.links().filter(|a| reads_param(&a.name)).count();
-    let links = ParamLinks::of_count(count);
+    let inputs = block.children().iter();
+    let inputs =
+        inputs.filter(|node| tree::kind(node) == "input" && tree::text(node, "param").is_some());
+    let names: Vec<String> = inputs.filter_map(tree::label).collect();
+    let operands = module.operands(names.iter().map(String::as_str));
+    let reads_param =
+        |own: &Operand<'_>| own.is_input() && names.iter().any(|name| name == own.name);
+    let links = ParamLinks::of_count(operands.filter(reads_param).count());
     catalog.symbol(&module.name, links).is_some()
 }
 

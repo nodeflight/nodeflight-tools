@@ -278,11 +278,22 @@ pub struct GetModuleArgument {
     pub index: u16,
 }
 
+/// Words of a configuration for an argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgumentMode {
+    Required,
+    /// `-` leaves the argument out.
+    Optional,
+    /// All remaining words of the line, which can be none.
+    List,
+    /// All remaining words of the line, at least one.
+    NonEmptyList,
+}
+
 /// Argument of a module type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Argument {
-    /// `-` in the configuration leaves the argument out.
-    pub optional: bool,
+    pub mode: ArgumentMode,
     pub kind: ArgumentType,
     pub name: String,
 }
@@ -380,9 +391,11 @@ object_request!(
     Argument,
     |mut fields| {
         Ok(Argument {
-            optional: match fields.u8()? {
-                0 => false,
-                1 => true,
+            mode: match fields.u8()? {
+                0 => ArgumentMode::Required,
+                1 => ArgumentMode::Optional,
+                2 => ArgumentMode::List,
+                3 => ArgumentMode::NonEmptyList,
                 mode => {
                     return Err(DecodeError::UnknownValue {
                         field: "argument mode",

@@ -116,7 +116,10 @@ pub(crate) fn lines<'a>(
     values: &dyn Values,
 ) -> Vec<ValueLine<'a>> {
     let names: Vec<&str> = match interface {
-        Interface::Module(module, _) => module.showable().map(|own| own.name.as_str()).collect(),
+        Interface::Module(module, _) => {
+            let operands = module.showable(block.input_names());
+            operands.map(|own| own.name).collect()
+        }
         Interface::Graph(target) => target.showable().collect(),
         // Every name that the file gives a value counts.
         Interface::Unknown(_) => block.shown.iter().map(|own| own.value.as_str()).collect(),

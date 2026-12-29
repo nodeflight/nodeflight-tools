@@ -74,9 +74,9 @@ pub(crate) use measure::ANGULAR_VELOCITY;
 pub use measure::{DisplayUnit, EntryError, Measure};
 pub use memory::Flash;
 pub use module::{
-    Argument, ArgumentKind, Class, Constant, Direction, LinkType, Module, Modules, Numeric,
-    Omission, Output, PeripheralFilter, Rate, RateSource, SchedulePort, Signal, TopRole, ValueType,
-    VectorSize,
+    Argument, ArgumentKind, Class, Constant, Direction, Least, LinkType, Module, Modules, Numeric,
+    Omission, Operand, Output, PeripheralFilter, Presence, Rate, RateSource, SchedulePort, Signal,
+    TopRole, ValueType, VectorSize,
 };
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};

@@ -152,7 +152,7 @@ directory holds copies of the files, whose modules would be duplicates.
 
 | Check | Needs |
 | - | - |
-| `mod`: module type, number of arguments, constants with type and range, `-` for optional arguments only, schedules, sources of schedules, peripheral tags, names of instances, links to parameters | Module descriptions |
+| `mod`: module type, number of arguments with those of a [list](formats/descriptions.md#lists-of-inputs), constants with type and range, `-` for optional arguments only, schedules, sources of schedules, peripheral tags, names of instances, links to parameters | Module descriptions |
 | `end`: links between instances, and schedules of the stage that no module drives | Module descriptions |
 | `per`: peripheral, number of resources, resource per slot | Peripherals of a target |
 | `mod`: type of the peripheral, instance and resources that another argument uses | Module descriptions, peripherals of a target |
@@ -485,6 +485,8 @@ bytes, other than `main` and `vars`.
 - An instance without a name, `-`, gets the name `<schedule>_src` when it drives
   a schedule, else the name of its module, with a number where that is taken.
   These names are not reported.
+- The inputs of a [list](formats/descriptions.md#lists-of-inputs) get the names `a`, `b`
+  and so on in the order of their words.
 - A peripheral tag that is defined again gives a second peripheral. A definition
   that no block uses before the next one is dropped.
 

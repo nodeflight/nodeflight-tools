@@ -107,8 +107,11 @@ impl Draft<'_> {
             ["mod", _, module, arguments @ ..] => {
                 parts[1] = Some(Part::Block);
                 let module = self.base.catalog().modules.get(module);
-                let kinds = module.into_iter().flat_map(|module| &module.arguments);
-                for (part, (argument, word)) in parts[3..].iter_mut().zip(kinds.zip(arguments)) {
+                let argument = |index| module.and_then(|module| module.argument_at(index));
+                for (index, (part, word)) in parts[3..].iter_mut().zip(arguments).enumerate() {
+                    let Some(argument) = argument(index) else {
+                        break;
+                    };
                     *part = match argument.kind {
                         ArgumentKind::Schedule { .. } => Some(Part::Schedule),
                         ArgumentKind::Peripheral { .. } => Some(Part::Peripheral),

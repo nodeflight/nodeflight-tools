@@ -24,7 +24,7 @@ use sha2::{Digest as _, Sha256};
 use super::Setup;
 use super::faults::Fault;
 use super::files::{Context, Files};
-use crate::cap::{ArgumentType, LinkType, PeripheralType};
+use crate::cap::{ArgumentMode, ArgumentType, LinkType, PeripheralType};
 use crate::param::{Parameter, Setting, ValueType};
 use crate::state::{LoadStatus, Spans, Timing};
 
@@ -467,7 +467,7 @@ impl Device {
                 .and_then(|module| module.arguments.get(index))
                 .map(|argument| {
                     let (kind, subtype) = argument_type(argument.kind);
-                    let head = vec![u8::from(argument.optional), kind, subtype];
+                    let head = vec![argument_mode(argument.mode), kind, subtype];
                     (head, &argument.name)
                 }),
             (3, 2) => setup
@@ -690,6 +690,15 @@ fn peripheral_type(kind: PeripheralType) -> u8 {
         PeripheralType::Pwm => 3,
         PeripheralType::Spi => 4,
         PeripheralType::Unknown(code) => code,
+    }
+}
+
+fn argument_mode(mode: ArgumentMode) -> u8 {
+    match mode {
+        ArgumentMode::Required => 0,
+        ArgumentMode::Optional => 1,
+        ArgumentMode::List => 2,
+        ArgumentMode::NonEmptyList => 3,
     }
 }
 

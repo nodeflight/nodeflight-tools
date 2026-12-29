@@ -18,7 +18,7 @@
 
 use nf_core::catalog::{
     Argument, ArgumentKind, Bounds, Catalog, Constant, DisplayUnit, Factor, Measure, Module,
-    Number, Omission, Output, PeripheralType, Quantity, SchedulePort, Signal, Units,
+    Number, Omission, Output, PeripheralType, Presence, Quantity, SchedulePort, Signal, Units,
 };
 use nf_core::model::Literal;
 
@@ -158,13 +158,17 @@ pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
         ArgumentKind::Link {
             signal: s,
             downsample,
-            ..
+            presence,
         } => {
             let mut parts = signal(s, units);
             if *downsample {
                 parts.push("downsample".to_owned());
             }
-            ("link", parts, None)
+            let list = match presence {
+                Presence::List(least) => Some(format!("list of {least}")),
+                Presence::Required | Presence::Optional => None,
+            };
+            ("link", parts, list)
         }
         ArgumentKind::Const(constant) => {
             let (parts, last) = match constant {

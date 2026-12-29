@@ -672,6 +672,11 @@ The choice of an input has its present wire, the params, outputs and inports tha
 route. A wire from a tag is shown as `wire label <name>`. An input of the type `arming` and an
 input of a vector take no param.
 
+A block of a module with a [list of inputs](formats/descriptions.md#lists-of-inputs) has one
+more input after the present ones, in the diagram and in the panel Inspector. A source for
+it makes it an input of the list, and the next free one follows. It is marked only while
+the list needs an input and has none.
+
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last
 variables file; `Use default` removes it. In a graph with several instances, the value

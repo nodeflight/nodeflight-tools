@@ -470,6 +470,42 @@ fn names_become_identifiers() {
 }
 
 #[test]
+fn inputs_of_a_list_have_letters_as_names() {
+    let setup = Setup::new("import-lists");
+    let modules = fixtures().join("examples/bench/catalog/modules");
+    for name in ["arithmetic.nfmod", "arithmetic.nfsym", "logic.nfmod"] {
+        let path = setup.root.join("catalog/modules").join(name);
+        fs::copy(modules.join(name), path).expect("fixture is copied");
+    }
+    let lines = [
+        "mod none add_f fast",
+        "mod three add_f fast none.out @k none.out",
+        "mod both and_b fast @on @on",
+    ];
+    let text = format!(
+        "{FAST}var k float 2\nvar on bool true\n{}\n",
+        lines.join("\n")
+    );
+    let (code, err) = setup.import_stage(&text);
+    assert_eq!(code, Some(0), "{err}");
+    let graph = setup.output("system.nfgraph");
+    let inputs = graph.lines().map(str::trim);
+    let inputs: Vec<_> = inputs.filter(|line| line.starts_with("input ")).collect();
+    let expected = [
+        "input a param=on",
+        "input b param=on",
+        "input a from=\"none.out\"",
+        "input b param=k",
+        "input c from=\"none.out\"",
+    ];
+    assert_eq!(inputs, expected);
+    let output = stream(&build(&setup.out().join("a.nfproj")));
+    for line in lines {
+        assert!(output.contains(&format!("{line}\n")), "{line}\n{output}");
+    }
+}
+
+#[test]
 fn a_block_keeps_the_peripheral_of_its_line() {
     let setup = Setup::new("import-tags");
     let defaults = "begin defaults 0.1\nper led tim2_ch1 pin_a00 dma_none\nend defaults\n";

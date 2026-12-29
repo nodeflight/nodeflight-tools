@@ -332,8 +332,10 @@ impl<'c> Semantics<'c> {
         let Some(module) = modules.get(&module_type.value) else {
             return Err(module_type.fault(FaultKind::UnknownModule));
         };
-        if arguments.len() != module.arguments.len() {
-            return Err(statement.arguments_fault(module.arguments.len() + 2));
+        let least = module.least_words();
+        let is_missing = arguments.len() < least;
+        if is_missing || arguments.len() > least && module.list().is_none() {
+            return Err(statement.arguments_fault(least + 2));
         }
         let effects = self.effects(name, module, arguments, names)?;
         self.claims.instances.extend(effects.claims.instances);
@@ -357,7 +359,8 @@ impl<'c> Semantics<'c> {
     ) -> Result<Effects<'c>, Fault> {
         let mut effects = Effects::default();
         let given = || {
-            let pairs = module.arguments.iter().zip(words);
+            let words = words.iter().enumerate();
+            let pairs = words.filter_map(|(index, word)| Some((module.argument_at(index)?, word)));
             pairs.filter(|(argument, word)| !(argument.kind.is_optional() && word.value == "-"))
         };
         for (argument, word) in given() {

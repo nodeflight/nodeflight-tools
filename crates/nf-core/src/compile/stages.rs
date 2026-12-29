@@ -141,13 +141,13 @@ impl<'p> Stages<'p> {
         };
         for block in &draft.blocks {
             let own = self.of(&block.name);
-            for (argument, link) in block.links() {
+            for (operand, link) in block.links() {
                 let Link::Output { block: driver, .. } = link else {
                     continue;
                 };
                 let stage = self.of(&draft.block(driver).name);
                 if stage > own
-                    && let Some(input) = flat.top_input(block, argument)
+                    && let Some(input) = flat.top_input(block, operand)
                 {
                     let from = WireNode::Input(input).source(project.top().content());
                     let headline = format!(

@@ -111,7 +111,7 @@ impl<'c> Search<'c> {
     fn of_input(&mut self, path: &str, block: &Block, input: &str) -> Option<LinkType> {
         match self.contents.content(path, block)? {
             Content::Module(module, _) => {
-                let argument = module.arguments.iter().find(|own| own.name == input)?;
+                let argument = module.input(input)?;
                 match &argument.kind {
                     ArgumentKind::Link { signal, .. } => Some(signal.link_type()),
                     _ => None,

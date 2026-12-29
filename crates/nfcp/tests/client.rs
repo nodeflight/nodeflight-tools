@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use common::{client, content, name, path, setup};
 use nfcp::cap::{
-    Argument, ArgumentType, LinkType, Module, Output, Peripheral, PeripheralType, Resource,
-    ResourceOption, VectorSize,
+    Argument, ArgumentMode, ArgumentType, LinkType, Module, Output, Peripheral, PeripheralType,
+    Resource, ResourceOption, VectorSize,
 };
 use nfcp::client::BootLoaderStart;
 use nfcp::client::Comparison;
@@ -115,8 +115,8 @@ fn state() {
 
 #[test]
 fn capabilities() {
-    let argument = |optional, kind, name: &str| Argument {
-        optional,
+    let argument = |mode, kind, name: &str| Argument {
+        mode,
         kind,
         name: name.to_owned(),
     };
@@ -148,18 +148,50 @@ fn capabilities() {
             options: Vec::new(),
         },
     ];
-    let modules = vec![Module {
+    let list = |name: &str, mode| Module {
+        name: name.to_owned(),
+        arguments: vec![
+            argument(ArgumentMode::Required, ArgumentType::ScheduleInput, "run"),
+            argument(mode, ArgumentType::Link(ValueType::Bool.into()), "in"),
+        ],
+        outputs: Vec::new(),
+    };
+    let all = Module {
         name: "all".to_owned(),
         arguments: vec![
-            argument(false, ArgumentType::Peripheral(PeripheralType::Spi), "spi"),
-            argument(false, ArgumentType::ScheduleInput, "run"),
-            argument(true, ArgumentType::ScheduleOutput, "trigger"),
-            argument(true, ArgumentType::Link(ValueType::Bool.into()), "enable"),
-            argument(false, ArgumentType::Link(LinkType::Arming), "permit"),
-            argument(true, ArgumentType::Link(vector(16)), "coef"),
-            argument(false, ArgumentType::String, "text"),
-            argument(false, ArgumentType::Constant(ValueType::Int), "n"),
-            argument(false, unknown, "later"),
+            argument(
+                ArgumentMode::Required,
+                ArgumentType::Peripheral(PeripheralType::Spi),
+                "spi",
+            ),
+            argument(ArgumentMode::Required, ArgumentType::ScheduleInput, "run"),
+            argument(
+                ArgumentMode::Optional,
+                ArgumentType::ScheduleOutput,
+                "trigger",
+            ),
+            argument(
+                ArgumentMode::Optional,
+                ArgumentType::Link(ValueType::Bool.into()),
+                "enable",
+            ),
+            argument(
+                ArgumentMode::Required,
+                ArgumentType::Link(LinkType::Arming),
+                "permit",
+            ),
+            argument(
+                ArgumentMode::Optional,
+                ArgumentType::Link(vector(16)),
+                "coef",
+            ),
+            argument(ArgumentMode::Required, ArgumentType::String, "text"),
+            argument(
+                ArgumentMode::Required,
+                ArgumentType::Constant(ValueType::Int),
+                "n",
+            ),
+            argument(ArgumentMode::Required, unknown, "later"),
         ],
         outputs: vec![
             Output {
@@ -175,7 +207,12 @@ fn capabilities() {
                 name: "pair".to_owned(),
             },
         ],
-    }];
+    };
+    let modules = vec![
+        all,
+        list("list", ArgumentMode::List),
+        list("non_empty", ArgumentMode::NonEmptyList),
+    ];
     let simulator = Simulator::new(Setup {
         resources: resources.clone(),
         peripherals: peripherals.clone(),
@@ -185,7 +222,7 @@ fn capabilities() {
     let mut client = client(&simulator);
     let mut session = client.open().unwrap();
     let info = session.capabilities().unwrap();
-    assert_eq!((info.cpu_mhz, info.modules), (216, 1));
+    assert_eq!((info.cpu_mhz, info.modules), (216, 3));
     assert_eq!(session.resources().unwrap(), resources);
     assert_eq!(session.peripherals().unwrap(), peripherals);
     assert_eq!(session.modules().unwrap(), modules);

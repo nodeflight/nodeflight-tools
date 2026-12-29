@@ -29,7 +29,7 @@ use super::design::{Design, ScheduleId};
 use super::graphs::{GraphId, Graphs, Source as GraphSource};
 use super::resolve::{Interconnection, MemberKind, Unit, Value};
 use super::variables;
-use crate::catalog;
+use crate::catalog::{self, Operand};
 use crate::diagnostic::Diagnostic;
 use crate::model::{
     self, ArgumentValue, Binding, HierarchicalName, Inport, Input, MAX_NAME_BYTES, Name,
@@ -216,8 +216,7 @@ impl<'a, 'p> Flat<'a, 'p> {
         let child = self.tree.instances[instance.0].children[member];
         match (&unit.members[member].kind, child) {
             (MemberKind::Module { module, .. }, Child::Module(block)) => {
-                let mut arguments = module.arguments.iter();
-                let argument = arguments.find(|argument| argument.name == input)?;
+                let argument = module.input(input)?;
                 Some(End::Argument { block, argument })
             }
             (MemberKind::Instance(_), Child::Instance(child)) => {
@@ -268,10 +267,10 @@ impl<'a, 'p> Flat<'a, 'p> {
     pub(super) fn top_input<A>(
         &self,
         block: &Block<'p, A>,
-        argument: &catalog::Argument,
+        operand: Operand<'_>,
     ) -> Option<&'p Input> {
         let instance = self.tree.holder(block)?;
-        let trace = self.tree.trace(instance, block.input(argument)?);
+        let trace = self.tree.trace(instance, block.input(operand)?);
         trace.top
     }
 
@@ -349,11 +348,11 @@ impl<'a, 'p> Tree<'a, 'p> {
     pub(super) fn inports<A>(
         &self,
         block: &Block<'p, A>,
-        argument: &catalog::Argument,
+        operand: Operand<'_>,
     ) -> Vec<(&HierarchicalName, &'p Name)> {
         let trace = self
             .holder(block)
-            .zip(block.input(argument))
+            .zip(block.input(operand))
             .map(|(instance, input)| self.trace(instance, input));
         let entered = trace.into_iter().flat_map(|trace| trace.entered);
         let inports = entered.filter_map(|(instance, index)| {
@@ -580,7 +579,8 @@ impl<'a, 'p> Tree<'a, 'p> {
         for (member, child) in unit.members.iter().zip(children) {
             match (&member.kind, *child) {
                 (MemberKind::Module { module, arguments }, Child::Module(block)) => {
-                    for (argument, value) in module.arguments.iter().zip(arguments) {
+                    let operands = module.operands(member.item.input_names()).zip(arguments);
+                    for (Operand { argument, .. }, value) in operands {
                         if let Some(Value::Input(input)) = value {
                             let source = self.source_end(instance, &input.source);
                             let reader = End::Argument { block, argument };

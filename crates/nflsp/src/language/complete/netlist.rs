@@ -139,7 +139,11 @@ fn modules(snapshot: &Snapshot, document: &Document, found: &mut Suggestions) {
     let known = catalog.as_ref().and_then(|catalog| catalog.known());
     let modules = known.and_then(|catalog| catalog.modules());
     for module in modules.into_iter().flat_map(|modules| modules.iter()) {
-        let arguments: Vec<&str> = module.arguments.iter().map(|a| a.name.as_str()).collect();
+        let arguments = module.arguments.iter().map(|argument| {
+            let dots = argument.kind.least().map_or("", |_| "...");
+            format!("{}{dots}", argument.name)
+        });
+        let arguments: Vec<String> = arguments.collect();
         let detail = arguments.join(" ");
         let kind = CompletionKind::Module;
         let doc = describe::module_doc(module);
@@ -158,7 +162,7 @@ fn argument(
     let Some(catalog) = snapshot.catalog_of(document.path()) else {
         return;
     };
-    let argument = catalog.module(module).and_then(|m| m.arguments.get(index));
+    let argument = catalog.module(module).and_then(|m| m.argument_at(index));
     let Some(argument) = argument else { return };
     let load = snapshot.load_of(document.path());
     let files = load.files();

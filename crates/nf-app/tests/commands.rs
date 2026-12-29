@@ -150,6 +150,32 @@ fn a_block_with_a_symbol_loses_its_size() {
     assert!(error.contains(expected), "{error}");
 }
 
+/// Only an input that reads a param counts for `when=param`.
+#[test]
+fn a_block_with_a_symbol_for_one_param_loses_its_size() {
+    let (system, modules) = ("system.nfgraph", "catalog/modules/arithmetic.nfmod");
+    let mut files = projects::project("bench");
+    let edits = [
+        // The other case of the module has no symbol.
+        (modules, "symbol product", "symbol none"),
+        (
+            system,
+            "block gen_amp_m module=mul_f {\n",
+            "block gen_amp_m module=mul_f {\n    size 120 60\n",
+        ),
+    ];
+    for (path, old, new) in edits {
+        let text = String::from_utf8(files[path].clone()).expect("file is a text");
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        files.insert(path.to_owned(), text.replace(old, new).into_bytes());
+    }
+    let mut w = open(&files, "bench.nfproj");
+    let command =
+        r#"{"op": "move_block", "in": "system.nfgraph", "name": "gen_amp_m", "at": [360, 80]}"#;
+    let found = lines(&mut w, command);
+    assert!(found.contains(&"-    size 120 60".to_owned()), "{found:?}");
+}
+
 #[test]
 fn wires_and_arguments_change_at_their_place() {
     let mut w = bench();
@@ -1717,7 +1743,10 @@ fn placements(path: &str, graph: &Graph, catalog: &Export) -> Vec<Command> {
             && let Some(module) = catalog.modules.get(&module.value)
         {
             // Against the order of the description.
-            let names: Vec<&str> = module.showable().map(|a| a.name.as_str()).collect();
+            let names: Vec<&str> = module
+                .showable(block.input_names())
+                .map(|a| a.name)
+                .collect();
             commands.extend(names.iter().rev().filter_map(|name| {
                 Some(Command::SetShown {
                     graph: path.to_owned(),

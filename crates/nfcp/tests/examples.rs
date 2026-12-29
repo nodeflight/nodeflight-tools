@@ -24,7 +24,9 @@ use std::time::Duration;
 
 use common::examples::numbered;
 use common::{exchange, name, path, unhex};
-use nfcp::cap::{self, Argument, ArgumentType, GetModuleArgument, Module, PeripheralType};
+use nfcp::cap::{
+    self, Argument, ArgumentMode, ArgumentType, GetModuleArgument, Module, PeripheralType,
+};
 use nfcp::error::Failure;
 use nfcp::file::{
     Checksum, Covered, Existing, Export, Mode, Open, Read, Rename, VolumeName, Write,
@@ -122,7 +124,7 @@ fn stopped() -> LoadStatus {
 
 fn serial_argument() -> Argument {
     Argument {
-        optional: false,
+        mode: ArgumentMode::Required,
         kind: ArgumentType::Peripheral(PeripheralType::Serial),
         name: "serial".to_owned(),
     }

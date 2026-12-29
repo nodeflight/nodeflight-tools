@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::LazyLock;
 
 use nf_kdl::{Node, Shown, Span, Spanned, Value};
 
@@ -76,6 +77,31 @@ pub struct Output {
     pub location: Location,
 }
 
+/// Word of the `mod` line of one block, with its argument.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Operand<'a> {
+    /// Name of the argument, or of the input for a link of a list.
+    pub name: &'a str,
+    pub argument: &'a Argument,
+}
+
+/// Words that a `mod` line gives for an argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Required,
+    /// One, or `-`.
+    Optional,
+    /// All remaining words of the line. Only the last argument is a list, of links.
+    List(Least),
+}
+
+/// Least number of links of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Least {
+    Zero,
+    One,
+}
+
 /// What a `mod` line gives for an argument. An `optional` argument takes `-`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArgumentKind {
@@ -91,7 +117,7 @@ pub enum ArgumentKind {
         signal: Signal,
         /// The input is meant to read single samples of a faster source.
         downsample: bool,
-        optional: bool,
+        presence: Presence,
     },
     /// Number, `true` or `false`.
     Const(Constant),
@@ -233,17 +259,84 @@ pub enum Omission<T> {
 }
 
 impl Module {
-    /// Returns the arguments that are inputs of a block.
+    /// Returns the arguments that are inputs of a block. A list stands for all its inputs.
     pub fn links(&self) -> impl Iterator<Item = &Argument> {
         let arguments = self.arguments.iter();
         arguments.filter(|argument| matches!(argument.kind, ArgumentKind::Link { .. }))
     }
 
-    /// Returns the arguments whose values a block can show, in the order of the
-    /// description. A schedule has its own mark in the drawing.
-    pub fn showable(&self) -> impl Iterator<Item = &Argument> {
-        let arguments = self.arguments.iter();
-        arguments.filter(|argument| !matches!(argument.kind, ArgumentKind::Schedule { .. }))
+    /// Returns the argument that takes the remaining words of a `mod` line; `None` for a
+    /// module without a list.
+    pub fn list(&self) -> Option<&Argument> {
+        self.arguments
+            .last()
+            .filter(|last| last.kind.least().is_some())
+    }
+
+    /// Returns the argument of the input `name` of a block; `None` for a name that no
+    /// input can have. A list takes every name but those of the other arguments.
+    pub fn input(&self, name: &str) -> Option<&Argument> {
+        let mut own = self.arguments.iter().filter(|own| own.name == name);
+        match own.next() {
+            Some(own) => matches!(own.kind, ArgumentKind::Link { .. }).then_some(own),
+            None => self.list(),
+        }
+    }
+
+    /// Returns the argument of a word of a `mod` line, counted from the first one after
+    /// the module; `None` behind the last.
+    pub fn argument_at(&self, word: usize) -> Option<&Argument> {
+        self.arguments.get(word).or_else(|| self.list())
+    }
+
+    /// Returns the least number of words after the module that a `mod` line has.
+    pub(crate) fn least_words(&self) -> usize {
+        let is_open = |list: &Argument| list.kind.least() == Some(Least::Zero);
+        self.arguments.len() - usize::from(self.list().is_some_and(is_open))
+    }
+
+    /// Returns the words of the `mod` line of a block with these inputs, which are in the
+    /// order of the graph file. Leaves out an input that the module does not have.
+    pub fn operands<'a>(
+        &'a self,
+        inputs: impl Iterator<Item = &'a str>,
+    ) -> impl Iterator<Item = Operand<'a>> {
+        let is_single = |argument: &&Argument| argument.kind.least().is_none();
+        let single = self.arguments.iter().filter(is_single);
+        let single = single.map(|argument| Operand {
+            name: &argument.name,
+            argument,
+        });
+        let links = inputs.filter_map(|name| {
+            let argument = self.input(name)?;
+            argument.kind.least()?;
+            Some(Operand { name, argument })
+        });
+        single.chain(links)
+    }
+
+    /// Returns the name of the next input of a list beside those of `inputs`: the first
+    /// free one of a to z, aa, ab and so on. `None` for a module without a list.
+    pub fn free_input<'a>(&'a self, inputs: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+        static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+            let long = ('a'..='z').flat_map(|a| ('a'..='z').map(move |b| format!("{a}{b}")));
+            ('a'..='z').map(String::from).chain(long).collect()
+        });
+        self.list()?;
+        let arguments = self.arguments.iter().map(|argument| argument.name.as_str());
+        let taken: BTreeSet<&str> = arguments.chain(inputs).collect();
+        let mut names = NAMES.iter().map(String::as_str);
+        names.find(|name| !taken.contains(name))
+    }
+
+    /// Returns the arguments whose values a block with these inputs can show, in the
+    /// order of the description. A schedule has its own mark in the drawing.
+    pub fn showable<'a>(
+        &'a self,
+        inputs: impl Iterator<Item = &'a str>,
+    ) -> impl Iterator<Item = Operand<'a>> {
+        let operands = self.operands(inputs);
+        operands.filter(|own| !matches!(own.argument.kind, ArgumentKind::Schedule { .. }))
     }
 
     /// Returns the headline of the finding about a block of the module, whose name is
@@ -364,17 +457,67 @@ impl ArgumentKind {
 
     /// Returns whether a `mod` line may give `-`.
     pub fn is_optional(&self) -> bool {
-        match self {
+        self.presence() == Presence::Optional
+    }
+
+    /// Returns the words that a `mod` line gives.
+    pub fn presence(&self) -> Presence {
+        let is_optional = match self {
+            Self::Link { presence, .. } => return *presence,
             Self::Peripheral { optional, .. }
             | Self::Schedule { optional, .. }
-            | Self::Link { optional, .. }
             | Self::Text { optional } => *optional,
             Self::Const(constant) => match constant {
                 Constant::Float { omission, .. } => matches!(omission, Omission::Dash),
                 Constant::Int { omission, .. } => matches!(omission, Omission::Dash),
                 Constant::Bool { omission } => matches!(omission, Omission::Dash),
             },
+        };
+        Presence::of(is_optional)
+    }
+
+    /// Returns the least number of links of a list; `None` for another argument.
+    pub fn least(&self) -> Option<Least> {
+        match self.presence() {
+            Presence::List(least) => Some(least),
+            Presence::Required | Presence::Optional => None,
         }
+    }
+}
+
+impl Operand<'_> {
+    /// Returns whether the operand is an input of the block.
+    pub fn is_input(&self) -> bool {
+        matches!(self.argument.kind, ArgumentKind::Link { .. })
+    }
+}
+
+impl Presence {
+    fn of(is_optional: bool) -> Self {
+        if is_optional {
+            Self::Optional
+        } else {
+            Self::Required
+        }
+    }
+}
+
+impl Least {
+    /// Returns the value of the property `list` of a module file.
+    pub fn count(self) -> u8 {
+        match self {
+            Self::Zero => 0,
+            Self::One => 1,
+        }
+    }
+}
+
+impl fmt::Display for Least {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Zero => "zero or more",
+            Self::One => "one or more",
+        })
     }
 }
 
@@ -688,7 +831,7 @@ impl Modules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Version {
     One,
-    /// Adds the type `arming`, the properties `size` and `unit`, and the nodes
+    /// Adds the type `arming`, the properties `size`, `list` and `unit`, and the nodes
     /// `class`, `warning` and `symbol`.
     Two,
 }
@@ -771,6 +914,10 @@ fn module(
         if let Some(argument) = item.argument(reader) {
             if arguments.iter().any(|a| a.name == argument.name) {
                 reader.duplicate(child.name().span, "arg", &argument.name);
+            }
+            if let Some(list) = arguments.iter().find(|a| a.kind.least().is_some()) {
+                let headline = format!("Unexpected arg {} after list {}", argument.name, list.name);
+                reader.node_error(child, SCHEMA, headline);
             }
             arguments.push(argument);
         }
@@ -909,6 +1056,27 @@ fn vector_size(reader: &mut Reader<'_>, value: &Spanned<Value>) -> Option<Vector
     size
 }
 
+/// Reads the least number of links of a list.
+fn least(reader: &mut Reader<'_>, value: &Spanned<Value>) -> Option<Least> {
+    match (integer(&value.value), &value.value) {
+        (Some(0), _) => Some(Least::Zero),
+        (Some(1), _) => Some(Least::One),
+        (_, invalid) => {
+            let code = match invalid {
+                Value::Integer(_) => RANGE,
+                _ => SCHEMA,
+            };
+            let shown = crate::reader::show(invalid);
+            reader.error(
+                value.span,
+                code,
+                format!("Invalid list {shown}, expected 0 or 1"),
+            );
+            None
+        }
+    }
+}
+
 /// `arg` or `output` node of a module.
 struct Item<'n> {
     node: &'n Node,
@@ -1045,6 +1213,7 @@ impl<'n> Item<'n> {
                     "max",
                     "downsample",
                     "optional",
+                    "list",
                 ];
                 reader.properties(node, &allowed);
                 let downsample = match property(node, "downsample") {
@@ -1054,6 +1223,7 @@ impl<'n> Item<'n> {
                 let is_plain = downsample != Some(true)
                     || property(node, "size").is_none()
                     || self.has_none_beside_size(reader, &["downsample"]);
+                let presence = self.presence(reader, optional);
                 let signal = self.signal(reader)?;
                 if !is_plain {
                     return None;
@@ -1061,7 +1231,7 @@ impl<'n> Item<'n> {
                 ArgumentKind::Link {
                     signal,
                     downsample: downsample?,
-                    optional: optional?,
+                    presence: presence?,
                 }
             }
             Kind::Const => {
@@ -1072,6 +1242,24 @@ impl<'n> Item<'n> {
                 ArgumentKind::Const(self.constant(reader, optional)?)
             }
         })
+    }
+
+    /// Reads the number of links. `optional` is `None` for a property with an error.
+    fn presence(&self, reader: &mut Reader<'_>, optional: Option<bool>) -> Option<Presence> {
+        let Some(list) = property(self.node, "list") else {
+            return optional.map(Presence::of);
+        };
+        if !self.version.has(reader, list.span, "list") {
+            return None;
+        }
+        let least = least(reader, &list);
+        if optional? {
+            let headline = format!("Unexpected optional beside list of {}", self.shown());
+            let optional = property(self.node, "optional");
+            reader.error(optional.and_then(|value| value.span), SCHEMA, headline);
+            return None;
+        }
+        least.map(Presence::List)
     }
 
     /// Reads the direction of a schedule, and the rate that only a source has.

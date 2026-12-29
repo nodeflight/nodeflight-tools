@@ -1070,6 +1070,29 @@ impl From<NewInput> for InputFields {
     }
 }
 
+impl NewInput {
+    /// Returns the command that gives the source to an input of a present block.
+    pub(crate) fn command(self, graph: &str, block: &Name, input: Name) -> Command {
+        let (graph, block) = (graph.to_owned(), block.clone());
+        match self {
+            Self::Wire { from, side, via } => Command::Connect {
+                graph,
+                block,
+                input,
+                from,
+                side: Some(side),
+                via,
+            },
+            Self::Param(param) => Command::BindInput {
+                graph,
+                block,
+                input,
+                param,
+            },
+        }
+    }
+}
+
 /// JSON form of [`NewBlock`].
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

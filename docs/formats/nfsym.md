@@ -22,7 +22,7 @@ counts as one without a symbol.
 | outline | `symbol` | as below | 1 | `circle`, `rectangle` or `polygon`; the first node |
 | `origin` | `symbol` | `<x> <y>` | 0..1 | Zero point of the drawing, relative to the centre of the block. Default: the centre |
 | drawing | `symbol` | as below | 0..n | `circle`, `rectangle`, `polygon`, `line`, `curve`, `text` or `param-name` |
-| `port` | `symbol` | name | 0..n | Link argument of the module, each once |
+| `port` | `symbol` | name | 0..n | Link argument of the module, each once. The port of a [list](descriptions.md#lists-of-inputs) applies to all its inputs |
 
 | Node | Property | Type | Required | Meaning |
 | - | - | - | - | - |

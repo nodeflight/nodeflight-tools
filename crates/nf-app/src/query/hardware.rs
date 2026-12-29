@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 
 use nf_core::catalog::{
-    self, Bounds, Constant, Direction, DisplayUnit, Export, Number, Resource, ResourceKind,
-    SchedulePort,
+    self, Bounds, Constant, Direction, DisplayUnit, Export, Number, Presence, Resource,
+    ResourceKind, SchedulePort,
 };
 use nf_core::compile::Allocation;
 use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
@@ -210,8 +210,8 @@ pub enum ArgumentKind {
         /// The input is meant to read single samples of a faster source.
         #[serde(skip_serializing_if = "is_false")]
         downsample: bool,
-        #[serde(skip_serializing_if = "is_false")]
-        optional: bool,
+        #[serde(flatten, serialize_with = "words")]
+        presence: Presence,
     },
     Const {
         #[serde(flatten)]
@@ -223,6 +223,17 @@ pub enum ArgumentKind {
         #[serde(skip_serializing_if = "is_false")]
         optional: bool,
     },
+}
+
+/// Writes the property `optional`, `list` with the least number of links, or none.
+fn words<S: Serializer>(presence: &Presence, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(None)?;
+    match presence {
+        Presence::Required => {}
+        Presence::Optional => map.serialize_entry("optional", &true)?,
+        Presence::List(least) => map.serialize_entry("list", &least.count())?,
+    }
+    map.end()
 }
 
 /// Type of a link or an output with its quantity and range.
@@ -612,11 +623,11 @@ impl ArgumentKind {
             catalog::ArgumentKind::Link {
                 signal,
                 downsample,
-                optional,
+                presence,
             } => Self::Link {
                 signal: Signal::new(signal),
                 downsample: *downsample,
-                optional: *optional,
+                presence: *presence,
             },
             catalog::ArgumentKind::Const(constant) => {
                 let (value, omission) = match constant {

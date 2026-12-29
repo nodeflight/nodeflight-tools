@@ -187,7 +187,7 @@ $ graph
   ],
   "interface": {
     "module": {
-      "add_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
+      "add_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
       "int_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
       "int_wrap_f": {"arg": ["schedule", "min", "max"], "input": ["in"], "output": ["out"]},
       "mul_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
@@ -394,7 +394,7 @@ $ peripherals
 $ catalog
 {
   "module": [
-    {"name": "add_f", "doc": "Adds two float links on each run of a schedule."},
+    {"name": "add_f", "doc": "Adds any number of float links on each run of a schedule."},
     {
       "name": "clamp_f",
       "doc": "Limits a float link to the interval between two other links, on each run of a schedule."

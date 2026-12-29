@@ -134,6 +134,10 @@ the hardware patch may hold primitives and params.
   graph.
 - A link argument without `input` node is left out: valid with
   `optional=#true` only. Every inport of an instance has an `input` node.
+- For a [list](descriptions.md#lists-of-inputs), every `input` whose name is no other
+  argument of the module is one input of the list. The order of the nodes is that of the
+  words in the netlist and of the ports in the diagram. Tools add an input after the
+  present ones, by default with the first free name of `a` to `z`, `aa`, `ab` and so on.
 - An input of an instance may read a param. The inputs that read the inport
   then read the param.
 - A wire that passes instances only, from outport to inport, ends at an output
@@ -433,7 +437,7 @@ nothing. A block that no such block reaches is furthest.
 | `[reference error]: Unknown input <input> of <block>` | E | As above, for an `input` node |
 | `[reference error]: Unknown output <output> of <block>` | E | As above, for an `output` node with another side than the default |
 | `[argument error]: Missing argument <argument> of <block>` | E | A required argument or schedule port is left out; at the `block` node. Not reported for a block with an unknown argument or input, which may be the missing one |
-| `[argument error]: Missing input <input> of <block>` | E | A required link argument or an inport has no `input` node; as above |
+| `[argument error]: Missing input <input> of <block>` | E | A required link argument or an inport has no `input` node, or a list with `list=1` has no input; as above |
 | `[argument error]: Invalid string <value> for <argument>` | E | The string has no spelling in a netlist |
 | `[type error]: Expected <type> for <name>, found <value>` | E | A value of `arg`, or a value of a param, has another type. `<type>` is `name` for a schedule or a peripheral |
 | `[type error]: Expected <type> for <input>, found <type> of <source>` | E | The ends of a wire, or a param and its input or binding, differ; at `from` or `param`. An inport has the type of its first reader, by the name of the block |

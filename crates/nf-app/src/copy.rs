@@ -503,9 +503,12 @@ impl Snapshot {
             })
             .collect();
         for block in &copy.content.blocks {
-            let block = pasting.block(block, &mut open);
+            let (block, inputs) = pasting.block(block, &mut open);
             revisions.extend(self.part_revision(path, &block.kind));
+            let name = block.name.clone();
             commands.push(Command::AddBlock(block));
+            let inputs = inputs.into_iter();
+            commands.extend(inputs.map(|(input, source)| source.command(path, &name, input)));
         }
         let mut tags = Vec::new();
         for label in &copy.content.labels {
@@ -671,12 +674,14 @@ struct Pasting<'a> {
 }
 
 impl Pasting<'_> {
-    /// Returns the command for a block. Inputs and params without a source go to
-    /// `open`.
-    fn block(&self, block: &Block, open: &mut Vec<String>) -> NewBlock {
+    /// Returns the command for a block, and the inputs to add after it in their order.
+    /// Inputs and params without a source go to `open`.
+    fn block(&self, block: &Block, open: &mut Vec<String>) -> (NewBlock, Vec<(Name, NewInput)>) {
         let name = self.blocks.get(block.name());
         let name = name.unwrap_or(&block.name.value).clone();
         let mut inputs = BTreeMap::new();
+        // A new block has the inputs of a list in the order of their names.
+        let mut later = Vec::new();
         for input in &block.inputs {
             let source = match &input.source {
                 Source::Wire { from, side, via } => {
@@ -692,7 +697,15 @@ impl Pasting<'_> {
                 Source::Param(param) => self.param(&param.value).map(NewInput::Param),
             };
             match source {
-                Some(source) => drop(inputs.insert(input.name.value.clone(), source)),
+                Some(source) => {
+                    let name = input.name.value.clone();
+                    let is_sorted = inputs.last_key_value().is_none_or(|(last, _)| *last < name);
+                    if self.is_in_list(block, &name) && !(is_sorted && later.is_empty()) {
+                        later.push((name, source));
+                    } else {
+                        inputs.insert(name, source);
+                    }
+                }
                 None => open.push(format!("{name}.{}", input.name())),
             }
         }
@@ -725,17 +738,17 @@ impl Pasting<'_> {
         });
         // The project has the module or the graph, and can have another version of it.
         let has = |name: &str| match &block.kind {
-            BlockKind::Module(module) => self
-                .project
-                .module(&module.value)
-                .is_some_and(|module| module.showable().any(|own| own.name == name)),
+            BlockKind::Module(module) => self.project.module(&module.value).is_some_and(|module| {
+                let mut names = module.showable(block.input_names());
+                names.any(|own| own.name == name)
+            }),
             BlockKind::Graph { reference, .. } => self
                 .project
                 .referenced(self.path, &reference.value)
                 .is_some_and(|graph| graph.showable().any(|own| own == name)),
         };
         let shown = block.shown.iter().map(|name| &name.value);
-        NewBlock {
+        let block = NewBlock {
             graph: self.path.to_owned(),
             kind,
             at: shifted(block.position, self.offset),
@@ -747,7 +760,18 @@ impl Pasting<'_> {
             inputs,
             outputs: outputs.collect(),
             name,
-        }
+        };
+        (block, later)
+    }
+
+    /// Returns whether an input of a block is one of a list.
+    fn is_in_list(&self, block: &Block, input: &str) -> bool {
+        let BlockKind::Module(module) = &block.kind else {
+            return false;
+        };
+        let module = self.project.module(&module.value);
+        let argument = module.and_then(|module| module.input(input));
+        argument.is_some_and(|argument| argument.kind.least().is_some())
     }
 
     /// Returns the command for a label. Its name goes to `open` when it loses its source.

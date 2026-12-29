@@ -81,14 +81,24 @@ impl<'a> Interface<'a> {
         }
     }
 
+    /// Returns what the symbol has for an input; every input of a list has the port of
+    /// the list.
+    pub(crate) fn symbol_port(self, input: &str) -> Option<&'a symbol::Port> {
+        match self {
+            Self::Module(module, symbol) => symbol?.port(&module.input(input)?.name),
+            Self::Graph(_) | Self::Unknown(_) => None,
+        }
+    }
+
     /// Returns the side of an input without a wire while the block faces right.
     pub fn open_side(self, input: &str) -> Side {
-        let port = self.symbol().and_then(|symbol| symbol.port(input));
+        let port = self.symbol_port(input);
         port.and_then(symbol::Port::side).unwrap_or(Side::INPUT)
     }
 
     /// Returns the inputs of `block` that have a port, in the order of the
-    /// description, with their sides while the block faces right.
+    /// description, with their sides while the block faces right. A list has one more
+    /// input after the present ones.
     pub(crate) fn inputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {
         let port = |name: &'a str| match block.inputs.get(name).map(|input| &input.source) {
             Some(Source::Wire { side, .. }) => Some((name, *side)),
@@ -96,7 +106,12 @@ impl<'a> Interface<'a> {
             None => Some((name, self.open_side(name))),
         };
         match self {
-            Self::Module(module, _) => module.links().filter_map(|a| port(&a.name)).collect(),
+            Self::Module(module, _) => {
+                let operands = module.operands(block.input_names());
+                let inputs = operands.filter(|own| own.is_input()).map(|own| own.name);
+                let inputs = inputs.chain(module.free_input(block.input_names()));
+                inputs.filter_map(port).collect()
+            }
             Self::Graph(graph) => {
                 let inports = graph.inports.iter();
                 inports.filter_map(|i| port(i.name())).collect()

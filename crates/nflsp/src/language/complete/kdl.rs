@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use nf_core::catalog::{
-    ArgumentKind, Class, Constant, DisplayUnit, Measure, Module, PeripheralFilter,
+    ArgumentKind, Class, Constant, DisplayUnit, Measure, Module, Operand, PeripheralFilter,
 };
 use nf_core::compile::scenario::SignalType;
 use nf_core::format::{FileKind, Format};
@@ -258,6 +258,13 @@ impl Context<'_> {
         nodes.any(|(node, first)| node == kind && first == name)
     }
 
+    /// Returns the names of the inputs above the line of the block that contains it.
+    fn input_names(&self) -> impl Iterator<Item = &str> {
+        let nodes = self.block().into_iter().flat_map(|block| &block.children);
+        let inputs = nodes.filter(|(node, _)| node == "input");
+        inputs.map(|(_, name)| name.as_str())
+    }
+
     /// Returns the module of the block that contains the line.
     fn module(&self) -> Option<&Module> {
         let module = self.block()?.property("module")?;
@@ -285,12 +292,17 @@ impl Context<'_> {
             (Format::Graph, ["block"], "input") if index == 0 => {
                 let units = self.known().and_then(|catalog| catalog.units());
                 let taken = |name: &str| self.has_sibling("input", name);
-                for argument in self.module().into_iter().flat_map(|m| &m.arguments) {
-                    let is_link = matches!(argument.kind, ArgumentKind::Link { .. });
-                    if is_link && !taken(&argument.name) {
+                let links = self.module().into_iter().flat_map(|module| {
+                    let single = module.links().filter(|own| own.kind.least().is_none());
+                    let single = single.map(|own| (own.name.as_str(), own));
+                    let free = module.free_input(self.input_names());
+                    single.chain(free.zip(module.list()))
+                });
+                for (name, argument) in links {
+                    if !taken(name) {
                         let detail = describe::argument_kind(&argument.kind, units);
                         let kind = CompletionKind::Property;
-                        found.add_with(Form::Bare, kind, &argument.name, &detail, &argument.doc);
+                        found.add_with(Form::Bare, kind, name, &detail, &argument.doc);
                     }
                 }
                 for name in self.inner_names(Item::Inport) {
@@ -302,11 +314,14 @@ impl Context<'_> {
             (Format::Graph, ["block"], "show") => {
                 let units = self.known().and_then(|catalog| catalog.units());
                 let taken = |name: &str| node.arguments.iter().any(|own| own == name);
-                for argument in self.module().into_iter().flat_map(Module::showable) {
-                    if !taken(&argument.name) {
+                let module = self.module().into_iter();
+                for Operand { name, argument } in
+                    module.flat_map(|m| m.showable(self.input_names()))
+                {
+                    if !taken(name) {
                         let detail = describe::argument_kind(&argument.kind, units);
                         let kind = CompletionKind::Property;
-                        found.add_with(Form::Bare, kind, &argument.name, &detail, &argument.doc);
+                        found.add_with(Form::Bare, kind, name, &detail, &argument.doc);
                     }
                 }
                 let params = self.inner_names(Item::Param);

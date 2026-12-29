@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 use super::Builder;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, LinkType, Measure, Module, Numeric, Quantity, SchedulePort, Signal,
-    ValueType,
+    self, ArgumentKind, Bounds, LinkType, Measure, Module, Numeric, Presence, Quantity,
+    SchedulePort, Signal, ValueType,
 };
 use crate::compile::scenario::ScheduleFrequency;
 use crate::model::{ArgumentValue, Block, BlockKind, Graph, Name, Named, Source, WireReference};
@@ -88,7 +88,7 @@ impl Builder<'_, '_> {
                     let kind = ArgumentKind::Link {
                         signal,
                         downsample: false,
-                        optional: true,
+                        presence: Presence::Optional,
                     };
                     argument(input.name(), kind);
                 }
@@ -189,9 +189,8 @@ impl<'a> Types<'a> {
                 let Some(output) = of_block(self.graph.direct(&from.value)) else {
                     continue;
                 };
-                let arguments = self.module(reader.name()).into_iter();
-                let mut arguments = arguments.flat_map(|module| &module.arguments);
-                let argument = arguments.find(|argument| argument.name == input.name());
+                let module = self.module(reader.name());
+                let argument = module.and_then(|module| module.input(input.name()));
                 let known = argument.and_then(|argument| match &argument.kind {
                     ArgumentKind::Link { signal, .. } => Some(signal.link_type()),
                     _ => None,

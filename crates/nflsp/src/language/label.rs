@@ -228,8 +228,7 @@ impl Types<'_> {
         match own {
             BlockType::Module(module) => {
                 let catalog = self.snapshot.catalog_of(path)?;
-                let mut arguments = catalog.module(module)?.arguments.iter();
-                match &arguments.find(|own| own.name == input)?.kind {
+                match &catalog.module(module)?.input(input)?.kind {
                     ArgumentKind::Link { signal, .. } => Some(signal.link_type()),
                     _ => None,
                 }
