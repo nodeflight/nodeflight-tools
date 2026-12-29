@@ -21,6 +21,9 @@
 //! when changes come from the disk and go there. `nfmcp` is a host without user
 //! interface, on stdin and stdout.
 //!
+//! With the feature `http`, the module [`http`] serves the project of a program to the
+//! clients on the same computer.
+//!
 //! # Access
 //!
 //! The tools have no access to the workspace. They get a
@@ -31,6 +34,8 @@
 mod answer;
 mod arguments;
 mod host;
+#[cfg(feature = "http")]
+pub mod http;
 mod project;
 mod schema;
 mod server;
