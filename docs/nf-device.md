@@ -48,6 +48,8 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `deploy` | `deploy`, its events and its outcome |
 | `update` | `update`, the content that it writes, its events and its outcome |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |
+| `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
+| `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `write` and `set` for one value |
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
 | `restart` | Restart, and the wait for the end of a load |
@@ -183,6 +185,67 @@ Each value that differs from the project has `SinceStart`: `Changed` was set on 
 running device, `Unchanged` is the value from its start, so the project moved on.
 `firmware` has the changed parameters that belong to the firmware. The crate writes
 no project file.
+
+### Comparison without a session
+
+An editor compares after each edit, while the device goes on with its configuration. It
+reads `RunningConfiguration` and `Parameters` once, and compares them with each build.
+Both values can move to another thread.
+
+```rust
+use nf_device::connect::{Connector, SessionOf};
+use nf_device::difference::Difference;
+use nf_device::parameters::Parameters;
+use nf_device::running::RunningConfiguration;
+use nf_device::{Build, Failure};
+
+struct Known {
+    running: RunningConfiguration,
+    parameters: Parameters,
+}
+
+/// Reads again what has changed. Two requests without a change.
+fn refresh<C: Connector>(
+    session: &mut SessionOf<'_, '_, C>,
+    known: Option<Known>,
+) -> Result<Known, Failure> {
+    let identity = session.identity()?;
+    match known {
+        Some(known) if known.running.is_run_by(&identity) => {
+            if known.parameters.is_current(session)? {
+                return Ok(known);
+            }
+            let parameters = Parameters::read(session)?;
+            Ok(Known { parameters, ..known })
+        }
+        _ => Ok(Known {
+            running: RunningConfiguration::read(session, None)?,
+            parameters: Parameters::read(session)?,
+        }),
+    }
+}
+
+fn compare(known: &Known, project: &Build) -> Result<Difference, Failure> {
+    known.running.compare(project, &known.parameters)
+}
+```
+
+- `RunningConfiguration::read` takes the files from the device or from the deployed
+  build, and fails with `Failure::UnknownConfiguration` when their digest is not the one
+  that the device reports. A project that the device runs unchanged serves as the
+  deployed build as well.
+- `Parameters::digest` is computed from names, types and values. A value that changes
+  during `Parameters::read` gives another digest at the next `is_current`.
+- `RunningConfiguration::compare` fails with `Failure::OtherConfiguration` as
+  `difference::compare` does.
+
+### Write of a value
+
+`parameters::set` takes the chip ID and the value that the user has seen, and returns the
+value that the device then has. `SetError` tells why nothing was written: another chip,
+an unknown parameter, or another present value. After `SetError::Write` with
+`WriteError::Device`, the device can have the new value. NFCP has no write with a
+condition, so a change between the comparison and the write is lost.
 
 ## Rules for a caller
 

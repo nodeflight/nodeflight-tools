@@ -162,7 +162,8 @@ pub fn check<T: Transport, C: Clock>(
     build: &Build,
     catalog: Option<&Path>,
 ) -> Result<Firmware, Failure> {
-    check_digests(session, build)?;
+    let load = configuration::load_from(session, External::Build(build))?;
+    check_digests(load, build)?;
     if identity.build_id.to_string() == build.manifest.firmware.build_id.as_str() {
         return Ok(Firmware::Same);
     }
@@ -175,13 +176,10 @@ pub fn check<T: Transport, C: Clock>(
     Ok(Firmware::Other { build_id, modules })
 }
 
-/// Loads the files of the build with those of `/int` of the device, and checks
-/// that the digests are those of the manifest. Returns the configuration.
-pub(crate) fn check_digests<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-    build: &Build,
-) -> Result<Loaded, Failure> {
-    let loaded = match configuration::load_from(session, External::Build(build))? {
+/// Checks a load of the files of the build with those of `/int` of the device: the
+/// digests are those of the manifest. Returns the configuration.
+pub(crate) fn check_digests(load: Load, build: &Build) -> Result<Loaded, Failure> {
+    let loaded = match load {
         Load::Complete(loaded) => loaded,
         Load::Stopped { path, .. } => return Err(Incompatible::MissingFile { path }.into()),
         Load::Failed(diagnostics) => return Err(Failure::Diagnostics(diagnostics)),

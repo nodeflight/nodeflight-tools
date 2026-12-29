@@ -16,19 +16,21 @@
 
 //! Comparison of the values of a device with a project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nf_core::netlist::{Content, Load, Loaded, Statement};
-use nfcp::identity::{Configuration, Digest, LoadEnd};
+use nf_core::netlist::{Content, Loaded, Statement};
 use nfcp::param::Value;
-use nfcp::state::LoadStatus;
-use nfcp::{Clock, Error, Session, Transport};
+use nfcp::{Clock, Session, Transport};
 
 use crate::build::Build;
 use crate::compatibility;
-use crate::configuration::{self, External};
+use crate::configuration;
 use crate::failure::Failure;
-use crate::restart;
+use crate::parameters::Parameters;
+use crate::running;
+#[cfg(doc)]
+use crate::running::RunningConfiguration;
+use crate::update::Internal;
 use crate::values;
 
 /// Values in which a device differs from a project with the same configuration.
@@ -155,59 +157,44 @@ impl OtherConfiguration {
 /// `deployed` is the build that the device started with. Without it, the values
 /// from the start come from the project or from the files of the device, as far
 /// as these are what the device runs.
+///
+/// A caller that compares again and again keeps a [`RunningConfiguration`] and
+/// [`Parameters`], which need no session.
 pub fn compare<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
     project: &Build,
     deployed: Option<&Build>,
 ) -> Result<Difference, Failure> {
-    let ours = compatibility::check_digests(session, project)?;
-    let running = running(session, &ours, deployed)?;
+    let internal = Internal::from_device(session)?;
+    let ours =
+        compatibility::check_digests(configuration::load_build(&internal, project)?, project)?;
+    let digest = running::digest(session)?;
+    let running = match deployed {
+        None if running::has_digest(&ours, digest) => ours.clone(),
+        _ => running::load(session, &internal, digest, deployed)?,
+    };
     check_same(&ours, &running)?;
-    values(session, &ours, &running)
+    let parameters = Parameters::read(session)?;
+    Ok(values(&ours, &running, &parameters))
 }
 
-/// Returns the configuration that the device runs, with the values from its
-/// start. The device reports only the digest, so the files come from the
-/// project, from `deployed`, or from the device, where they may have changed
-/// since the start.
-fn running<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-    ours: &Loaded,
-    deployed: Option<&Build>,
-) -> Result<Loaded, Failure> {
-    let load = restart::wait_loaded(session)?;
-    if load == LoadStatus::Loading {
-        return Err(Error::LoadTimeout.into());
-    }
-    let digest = match session.identity()?.configuration {
-        Configuration::Loaded {
-            end: LoadEnd::Complete,
-            config_digest,
-            ..
-        } => config_digest,
-        _ => return Err(Failure::NotLoaded(load)),
-    };
-    let is_running = |loaded: &Loaded| Digest(*loaded.config_digest().as_bytes()) == digest;
-    if deployed.is_none() && is_running(ours) {
-        return Ok(ours.clone());
-    }
-    let (external, reference) = match deployed {
-        Some(build) => (External::Build(build), Reference::Deployed),
-        None => (External::Device, Reference::Device),
-    };
-    match configuration::load_from(session, external) {
-        Ok(Load::Complete(loaded)) if is_running(&loaded) => Ok(loaded),
-        Ok(_) | Err(Failure::Incompatible(_)) => Err(Failure::UnknownConfiguration {
-            found: digest,
-            reference,
-        }),
-        Err(failure) => Err(failure),
-    }
+/// Compares the values `parameters` of a device with those of a project, as [`compare`]
+/// does. `internal` has the files of `/int` of the device, and `running` is what it runs.
+pub(crate) fn between(
+    project: &Build,
+    internal: &Internal,
+    running: &Loaded,
+    parameters: &Parameters,
+) -> Result<Difference, Failure> {
+    let ours =
+        compatibility::check_digests(configuration::load_build(internal, project)?, project)?;
+    check_same(&ours, running)?;
+    Ok(values(&ours, running, parameters))
 }
 
 /// Returns the values of the `var` lines outside of `/int`, or of those in it.
 fn vars(loaded: &Loaded, is_internal: bool) -> impl Iterator<Item = (&str, Value)> {
-    let internal: Vec<&str> = loaded
+    let internal: BTreeSet<&str> = loaded
         .files()
         .iter()
         .filter(|file| is_in_firmware(file.device_path.as_deref()))
@@ -231,7 +218,7 @@ fn is_in_firmware(path: Option<&str>) -> bool {
 /// the project. The ranges are part of the comparison, so that every value of
 /// the device is a valid one of the project.
 fn check_same(ours: &Loaded, running: &Loaded) -> Result<(), Failure> {
-    let names: Vec<&str> = vars(ours, false).map(|(name, _)| name).collect();
+    let names: BTreeSet<&str> = vars(ours, false).map(|(name, _)| name).collect();
     let (ours, running) = (lines(ours, &names), lines(running, &names));
     let mut pairs = ours.iter().zip(&running);
     let (project, device) = match pairs.find(|(ours, running)| ours.text != running.text) {
@@ -249,7 +236,7 @@ fn check_same(ours: &Loaded, running: &Loaded) -> Result<(), Failure> {
 
 /// Returns the executed lines, with `*` for the values of the parameters in
 /// `names`.
-fn lines(loaded: &Loaded, names: &[&str]) -> Vec<Line> {
+fn lines(loaded: &Loaded, names: &BTreeSet<&str>) -> Vec<Line> {
     let files = loaded.files().iter();
     let lines = files.flat_map(|file| {
         let path = file.device_path.as_deref().unwrap_or(configuration::BOOT);
@@ -268,7 +255,7 @@ fn lines(loaded: &Loaded, names: &[&str]) -> Vec<Line> {
 
 /// Returns the words of a line, with `*` for the value of a parameter in
 /// `names`.
-fn text(statement: &Statement, names: &[&str]) -> String {
+fn text(statement: &Statement, names: &BTreeSet<&str>) -> String {
     let mut words: Vec<&str> = statement.words().map(|word| word.value.as_str()).collect();
     if let ["var", name, _, value, ..] = words.as_mut_slice()
         && names.contains(name)
@@ -280,12 +267,7 @@ fn text(statement: &Statement, names: &[&str]) -> String {
 
 /// Compares the present values with those of the project and with those from the
 /// start.
-fn values<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-    ours: &Loaded,
-    running: &Loaded,
-) -> Result<Difference, Failure> {
-    let parameters = session.parameters()?;
+fn values(ours: &Loaded, running: &Loaded, parameters: &Parameters) -> Difference {
     let present: BTreeMap<&str, Value> = parameters
         .iter()
         .map(|parameter| (parameter.name.as_str(), parameter.setting.value()))
@@ -319,5 +301,5 @@ fn values<T: Transport, C: Clock>(
             difference.firmware.push(Change::new(name, old, new));
         }
     }
-    Ok(difference)
+    difference
 }

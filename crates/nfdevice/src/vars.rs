@@ -19,9 +19,10 @@
 use std::collections::BTreeSet;
 
 use nf_device::connect::{Connector, Port};
+use nf_device::parameters::{self, WriteError};
 use nf_device::values;
 use nfcp::param::{Parameter, ParameterName, Value};
-use nfcp::{Clock, Error, Session, Transport};
+use nfcp::{Clock, Session, Transport};
 
 use crate::cli::{Assignment, VarsArgs, VarsCommand};
 use crate::connect;
@@ -108,15 +109,10 @@ fn set<T: Transport, C: Clock>(
         return Err(Failure::Refused(errors));
     }
     for (name, old, new) in changes {
-        let stored = session
-            .set_parameter(name, new)
-            .map_err(|error| match error {
-                // The code alone does not name the parameter.
-                Error::Failure { failure, .. } => {
-                    Failure::refused(format!("[device error]: Cannot set {name}: {failure}"))
-                }
-                error => error.into(),
-            })?;
+        let stored = parameters::write(session, name, new).map_err(|error| match error {
+            WriteError::Device(error) => error.into(),
+            error @ WriteError::Refused { .. } => Failure::refused(error.to_string()),
+        })?;
         if !values::is_same(stored, new) {
             let (stored, new) = (show::value(stored), show::value(new));
             let message = format!("[parameter error]: Expected {new} for {name}, found {stored}");

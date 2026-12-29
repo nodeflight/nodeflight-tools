@@ -1,0 +1,204 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Parameters of a device: reading, detection of a change, and writes.
+
+use std::fmt;
+
+use nf_core::digest::Digest as Sha256;
+use nfcp::identity::Digest;
+use nfcp::param::{Parameter, ParameterName, Value};
+use nfcp::state::ChipId;
+use nfcp::{Clock, Error, Session, Transport};
+
+use crate::{show, values};
+
+/// Parameters of a device at one time, in the order of the load.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parameters(Vec<Parameter>);
+
+impl Parameters {
+    /// Reads name, value and range of every parameter, with one request each.
+    pub fn read<T: Transport, C: Clock>(session: &mut Session<'_, T, C>) -> Result<Self, Error> {
+        session.parameters().map(Self)
+    }
+
+    /// Returns the parameters in the order of the load.
+    pub fn iter(&self) -> impl Iterator<Item = &Parameter> {
+        self.0.iter()
+    }
+
+    /// Computes the digest that a device with these names, types and values reports.
+    pub fn digest(&self) -> Digest {
+        let mut parameters: Vec<&Parameter> = self.0.iter().collect();
+        parameters.sort_by_key(|parameter| parameter.name.as_str());
+        let mut data = Vec::new();
+        for Parameter { name, setting } in parameters {
+            let (kind, bytes) = match setting.value() {
+                Value::Float(value) => (1, value.to_be_bytes()),
+                Value::Bool(value) => (2, u32::from(value).to_be_bytes()),
+                Value::Int(value) => (3, value.to_be_bytes()),
+            };
+            data.extend_from_slice(name.as_str().as_bytes());
+            data.extend_from_slice(&[0, kind]);
+            data.extend_from_slice(&bytes);
+        }
+        Digest(*Sha256::of(data).as_bytes())
+    }
+
+    /// Reports whether the device still has these values, with one request. The ranges are
+    /// not compared: they belong to the configuration.
+    pub fn is_current<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<bool, Error> {
+        Ok(session.parameter_summary()?.digest == self.digest())
+    }
+}
+
+/// Reason why a value is not written. `Display` writes the message with its error code.
+#[derive(Debug)]
+pub enum WriteError {
+    /// The request failed, or the device did not answer it. The device can have the new
+    /// value.
+    Device(Error),
+    /// The device refuses the value, such as one outside of the range.
+    Refused {
+        name: ParameterName,
+        failure: nfcp::Failure,
+    },
+}
+
+/// Reason why [`set`] does not change a value. `Display` writes the message with its error
+/// code.
+#[derive(Debug)]
+pub enum SetError {
+    /// A request before the write failed. Nothing is written.
+    Device(Error),
+    Write(WriteError),
+    /// Another chip answers. Nothing is written.
+    OtherChip {
+        expected: Option<ChipId>,
+        found: Option<ChipId>,
+    },
+    /// The device has no such parameter.
+    UnknownParameter(ParameterName),
+    /// The present value is another one than the caller has seen. Nothing is written.
+    OtherValue {
+        name: ParameterName,
+        seen: Value,
+        found: Value,
+    },
+}
+
+/// Writes a value and returns the one that the device then has.
+pub fn write<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+    name: &ParameterName,
+    value: Value,
+) -> Result<Value, WriteError> {
+    session
+        .set_parameter(name, value)
+        .map_err(|error| match error {
+            // The code alone does not name the parameter.
+            Error::Failure { failure, .. } => WriteError::Refused {
+                name: name.clone(),
+                failure,
+            },
+            error => WriteError::Device(error),
+        })
+}
+
+/// Writes a value in place of the one that the user has seen, `seen`, on the device with the
+/// chip ID `chip`. Returns the value that the device then has.
+///
+/// The protocol has no write with a condition: a write of the device itself between the
+/// comparison and this one is lost.
+pub fn set<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+    chip: Option<&ChipId>,
+    name: &ParameterName,
+    seen: Value,
+    new: Value,
+) -> Result<Value, SetError> {
+    let found = session.chip_id()?;
+    if found.as_ref() != chip {
+        let expected = chip.cloned();
+        return Err(SetError::OtherChip { expected, found });
+    }
+    let found = match session.parameter(name) {
+        Err(error) if error.failure() == Some(nfcp::Failure::NotFound) => {
+            return Err(SetError::UnknownParameter(name.clone()));
+        }
+        found => found?,
+    };
+    if !values::is_same(found, seen) {
+        let name = name.clone();
+        return Err(SetError::OtherValue { name, seen, found });
+    }
+    write(session, name, new).map_err(SetError::Write)
+}
+
+impl From<Error> for SetError {
+    fn from(error: Error) -> Self {
+        Self::Device(error)
+    }
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(error) => error.fmt(f),
+            Self::Refused { name, failure } => {
+                write!(f, "[device error]: Cannot set {name}: {failure}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for WriteError {}
+
+impl fmt::Display for SetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let id = |chip: &Option<ChipId>| match chip {
+            Some(chip) => chip.to_string(),
+            None => "none".to_owned(),
+        };
+        match self {
+            Self::Device(error) => error.fmt(f),
+            Self::Write(error) => error.fmt(f),
+            Self::OtherChip { expected, found } => {
+                let (expected, found) = (id(expected), id(found));
+                write!(
+                    f,
+                    "[device error]: Expected chip ID {expected}, found {found}"
+                )
+            }
+            Self::UnknownParameter(name) => {
+                write!(f, "[parameter error]: Unknown parameter {name}")
+            }
+            Self::OtherValue { name, seen, found } => {
+                let (seen, found) = (show::value(*seen), show::value(*found));
+                write!(
+                    f,
+                    "[parameter error]: Expected present value {seen} of {name}, found {found}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for SetError {}

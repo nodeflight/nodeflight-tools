@@ -38,6 +38,7 @@ use nfcp::{Client, Clock, Error, Session, Transport};
 pub use backup::BackupError;
 pub use content::{Content, InternalFiles};
 pub use event::{ChipUnknown, Event, Unchecked, Updated};
+pub(crate) use internal::Internal;
 pub use internal::{Difference, DifferenceKind, Unusable};
 pub use left::{Changed, Left, Program, Recovery};
 pub use refused::{DeploymentError, Inconsistency, Part, Refused, Source};
@@ -50,7 +51,6 @@ use crate::{local, restart};
 use backup::Backup;
 use content::Kind;
 use flash::{Extent, WriteCause};
-use internal::Internal;
 
 /// Start of the target that a device reports.
 const TARGET_PREFIX: &str = "nodeflight-";

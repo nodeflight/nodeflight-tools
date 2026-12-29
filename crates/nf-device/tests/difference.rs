@@ -25,9 +25,12 @@ use std::time::Duration;
 use common::{Device, Project};
 use nf_device::build::OriginItem;
 use nf_device::difference::{self, Change, Difference, OtherConfiguration, Reference, SinceStart};
+use nf_device::parameters::{self, Parameters, SetError, WriteError};
+use nf_device::running::RunningConfiguration;
 use nf_device::state::{Compared, Comparison, State};
 use nf_device::{Build, Failure, Port};
-use nfcp::param::Value;
+use nfcp::param::{ParameterName, Value};
+use nfcp::state::ChipId;
 
 fn build(project: &Project) -> Build {
     Build::read(Path::new(&project.build().out())).expect("build is valid")
@@ -157,4 +160,151 @@ fn the_state_is_compared_with_a_manifest() {
     };
     assert_eq!(expected, second.param_digest);
     assert_eq!(found.0, *first.param_digest.as_bytes());
+}
+
+/// Reads what a comparison without the device needs.
+fn read(device: &Device) -> (RunningConfiguration, Parameters) {
+    let port = Port::new(Path::new("sim"), device);
+    let mut client = port.client().expect("port opens");
+    let mut session = client.open().expect("session opens");
+    let running = RunningConfiguration::read(&mut session, None).expect("files are those");
+    let parameters = Parameters::read(&mut session).expect("device answers");
+    (running, parameters)
+}
+
+#[test]
+fn a_comparison_needs_no_device() {
+    let project = Project::new("device_offline");
+    let device = Device::running(&project);
+    device.run(&["vars", "set", "gen_amp=2"]).expect(0);
+    let read = read(&device);
+    let requests = device.simulator().requests().len();
+    // The values move to another thread, and stay while the project changes.
+    let project = std::thread::spawn(move || {
+        let (running, parameters) = &read;
+        let compare = |project: &Project| running.compare(&build(project), parameters);
+        assert_eq!(compare(&project).unwrap().project.len(), 1);
+        project.edit("variables.nfvars", "lp_gain 10.0", "lp_gain 20.0");
+        assert_eq!(compare(&project).unwrap().project.len(), 2);
+        project.edit("system.nfgraph", "frequency=1000", "frequency=500");
+        let failure = compare(&project).unwrap_err();
+        assert!(matches!(failure, Failure::OtherConfiguration(_)));
+        project.edit("system.nfgraph", "frequency=500", "frequency=1000");
+        project
+    });
+    let project = project.join().unwrap();
+    assert_eq!(device.simulator().requests().len(), requests);
+    let (running, parameters) = self::read(&device);
+    let build = build(&project);
+    let offline = running.compare(&build, &parameters).unwrap();
+    assert_eq!(offline, compare(&device, &build).unwrap());
+}
+
+#[test]
+fn a_running_configuration_comes_from_the_deployed_build() {
+    let project = Project::new("device_running");
+    let device = Device::running(&project);
+    let deployed = build(&project);
+    for (path, _) in project.built() {
+        device.simulator().put(&path, b"");
+    }
+    let port = Port::new(Path::new("sim"), &device);
+    let mut client = port.client().unwrap();
+    let mut session = client.open().unwrap();
+    let failure = RunningConfiguration::read(&mut session, None).unwrap_err();
+    assert!(matches!(failure, Failure::UnknownConfiguration { .. }));
+    let running = RunningConfiguration::read(&mut session, Some(&deployed)).unwrap();
+    assert!(running.is_run_by(&session.identity().unwrap()));
+    drop(session);
+    device.restart();
+    let mut session = client.reconnect(Duration::from_secs(10)).unwrap();
+    session.wait_loaded(Duration::from_secs(10)).unwrap();
+    assert!(!running.is_run_by(&session.identity().unwrap()));
+}
+
+#[test]
+fn the_digest_tells_of_changed_parameters() {
+    let project = Project::new("device_digest");
+    let device = Device::running(&project);
+    let (_, parameters) = read(&device);
+    let expected = build(&project).manifest.param_digest;
+    assert_eq!(parameters.digest().0, *expected.as_bytes());
+    let port = Port::new(Path::new("sim"), &device);
+    let mut client = port.client().unwrap();
+    let mut session = client.open().unwrap();
+    let count = device.simulator().requests().len();
+    assert!(parameters.is_current(&mut session).unwrap());
+    assert_eq!(device.simulator().requests().len(), count + 1);
+    let name = ParameterName::new("gen_amp").unwrap();
+    session.set_parameter(&name, Value::Float(2.0)).unwrap();
+    assert!(!parameters.is_current(&mut session).unwrap());
+    session.set_parameter(&name, Value::Float(1.0)).unwrap();
+    assert!(parameters.is_current(&mut session).unwrap());
+}
+
+#[test]
+fn a_value_is_set_only_in_place_of_the_one_that_was_seen() {
+    let project = Project::new("device_set");
+    let device = Device::running(&project);
+    let chip = ChipId::new(&[0xa1, 0xb2]);
+    device
+        .simulator()
+        .configure(|setup| setup.chip_id = vec![0xa1, 0xb2]);
+    let port = Port::new(Path::new("sim"), &device);
+    let mut client = port.client().unwrap();
+    let mut session = client.open().unwrap();
+    let amplitude = ParameterName::new("gen_amp").unwrap();
+    let [one, two] = [1.0, 2.0].map(Value::Float);
+    let mut set = |chip: Option<&ChipId>, name: &ParameterName, seen, new| {
+        parameters::set(&mut session, chip, name, seen, new)
+    };
+    let other = ChipId::new(&[0xc3]);
+    let error = set(other.as_ref(), &amplitude, one, two).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "[device error]: Expected chip ID c3, found a1b2"
+    );
+    let error = set(None, &amplitude, one, two).unwrap_err();
+    assert!(matches!(error, SetError::OtherChip { .. }), "{error}");
+    let error = set(chip.as_ref(), &amplitude, two, two).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "[parameter error]: Expected present value 2 of gen_amp, found 1"
+    );
+    let unknown = ParameterName::new("none").unwrap();
+    let error = set(chip.as_ref(), &unknown, one, two).unwrap_err();
+    assert!(matches!(error, SetError::UnknownParameter(_)), "{error}");
+    // Another type than the parameter has.
+    let error = set(chip.as_ref(), &amplitude, one, Value::Int(2)).unwrap_err();
+    let is_refused = matches!(error, SetError::Write(WriteError::Refused { .. }));
+    assert!(is_refused, "{error}");
+    assert_eq!(set(chip.as_ref(), &amplitude, one, two).unwrap(), two);
+    assert_eq!(set(chip.as_ref(), &amplitude, two, one).unwrap(), one);
+}
+
+/// Run by `cargo test --release -p nf-device --test difference -- --ignored --nocapture`.
+#[test]
+#[ignore = "measures time"]
+fn a_comparison_of_1000_blocks() {
+    use common::core::large::{self, GridSize};
+
+    let files = large::files_of(GridSize::BLOCKS_1000);
+    let project = Project::of("device_large", large::NAME, &files);
+    let device = Device::running(&project);
+    let (running, parameters) = read(&device);
+    let build = build(&project);
+    let mut times: Vec<Duration> = (0..50)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            let difference = running.compare(&build, &parameters).unwrap();
+            assert!(difference.project.is_empty() && difference.missing.is_empty());
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let count = parameters.iter().count();
+    println!(
+        "{count} parameters: median {:?}, longest {:?}",
+        times[25], times[49]
+    );
 }

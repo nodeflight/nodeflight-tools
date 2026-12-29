@@ -28,6 +28,7 @@ use nfcp::{Clock, Error, Session, Transport};
 use crate::build::Build;
 use crate::compatibility::Incompatible;
 use crate::failure::{Failure, is_silent};
+use crate::update::Internal;
 
 /// File that the load of a device starts from.
 pub const BOOT: &str = "/int/boot.nfnet";
@@ -181,6 +182,21 @@ pub(crate) fn load_from<T: Transport, C: Clock>(
         (None, Ok(load)) => Ok(load),
         (None, Err(_)) => Err(Incompatible::MissingBoot.into()),
     }
+}
+
+/// Loads the configuration that a device with the files `internal` in `/int` has with the
+/// files of a build.
+pub(crate) fn load_build(internal: &Internal, build: &Build) -> Result<Load, Failure> {
+    let boot = internal.file("boot.nfnet");
+    let bytes = boot.ok_or(Incompatible::MissingBoot)?.clone();
+    let mut map = PathMap::default();
+    map.insert(DeviceDirectory::internal(), internal);
+    if let Some(directory) = DeviceDirectory::new(build.volume()) {
+        let files = build.volume_files();
+        map.insert(directory, BuildVolume { build, files });
+    }
+    let name = BOOT.to_owned();
+    Ok(load(SourceFile { name, bytes }, &map))
 }
 
 /// Reports whether a load includes the file `path` of the device.
