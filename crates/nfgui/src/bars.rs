@@ -152,7 +152,12 @@ fn reveal(line: &Response) {
 fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut Vec<Request>) {
     let is_arrangement =
         |action: &Action| matches!(action, Action::Act(act) if act.is_arrangement());
-    let is_panel = |action: &Action| matches!(action, Action::Panel(_));
+    let is_panel = |action: &Action| {
+        matches!(
+            action,
+            Action::NextPanel | Action::PreviousPanel | Action::Panel(_)
+        )
+    };
     let actions = Action::ALL.into_iter();
     for action in actions.filter(|action| !is_arrangement(action) && !is_panel(action)) {
         if matches!(

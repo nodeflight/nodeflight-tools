@@ -71,7 +71,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 
 | Part | Content |
 | - | - |
-| Button bar | Menu with every action, and buttons for the frequent ones. In a low window the menu scrolls. The panels are in its submenu `Panels`, with a mark at the open ones. A disabled button gives the reason under the pointer |
+| Button bar | Menu with every action, and buttons for the frequent ones. In a low window the menu scrolls. Its submenu `Panels` has the panels, with a mark at the open ones, and the steps between them. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason: a graph cannot contain itself. So is what [only the top graph](#parts-for-the-top-graph) can have. Two buttons at the search field choose the [view](#views-of-the-catalog). The panel is a tab behind the panel Project at first |
 | Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
