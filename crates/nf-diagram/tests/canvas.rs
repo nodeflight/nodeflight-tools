@@ -1382,7 +1382,9 @@ fn a_wire_is_selected_from_outside() {
         wire
     };
     test.window().canvas.select(ItemId::Block("e".into()));
-    test.window().canvas.select_wire(wire.clone());
+    let picture = test.window().picture.clone();
+    let canvas = &mut test.window().canvas;
+    canvas.select_in(&picture, Vec::new(), vec![wire.clone()]);
     test.0.run();
     let canvas = &test.window().canvas;
     assert_eq!(

@@ -52,7 +52,7 @@ use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::host::{DirectoryUse, FileChoice, Host, Wake};
 use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
-use crate::jump::Parts;
+use crate::jump::{self, Parts};
 use crate::kept::{Kept, LeftTexts, ProjectKey};
 use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
@@ -373,10 +373,18 @@ impl App {
             }
             ViewCommand::ShowSite { version, site } => {
                 return self.jump(|parts, document| {
-                    if document.shown().map(Snapshot::version) != Some(version) {
-                        return Err("[conflict error]: Changed project, item not shown".into());
-                    }
+                    jump::check_version(document, version)?;
                     parts.show(document, &site)
+                });
+            }
+            ViewCommand::ShowItems {
+                version,
+                graph,
+                items,
+            } => {
+                return self.jump(|parts, document| {
+                    jump::check_version(document, version)?;
+                    parts.show_items(document, &graph, &items)
                 });
             }
             ViewCommand::Ascend { tab, depth } => self.tabs.ascend(tab, depth),

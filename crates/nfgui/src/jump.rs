@@ -16,11 +16,13 @@
 
 //! The way to an item of the project, from another part of the window.
 
-use nf_app::{GraphItem, ParamPlace, Site};
-use nf_diagram::{ItemId, PortId, WireId};
+use std::sync::Arc;
+
+use nf_app::{GraphItem, ParamPlace, Site, Snapshot, Version};
+use nf_diagram::{ItemId, Picture, PortId, WireId};
 
 use crate::dock::{Dock, PanelKind};
-use crate::document::{Document, ShownGraph};
+use crate::document::Document;
 use crate::inspector::{Inspector, Section};
 use crate::pins::PinPanel;
 use crate::tabs::Tabs;
@@ -67,12 +69,40 @@ pub struct Parts<'a> {
 
 /// What shows an item of a graph.
 enum Spot {
-    /// Nothing is selected, so the inspector shows the graph.
-    Graph,
-    /// Entry of a list of the inspector.
-    Entry(Section, String),
+    Drawn(Drawn),
+    Listed(Listed),
+}
+
+/// Part of the drawing.
+enum Drawn {
     Item(ItemId),
     Wire(WireId),
+}
+
+/// Part of the inspector while nothing is selected.
+enum Listed {
+    Graph,
+    /// Entry of a list.
+    Entry(Section, String),
+}
+
+/// What shows items of a graph together.
+enum Spots {
+    Drawn {
+        picture: Arc<Picture>,
+        items: Vec<ItemId>,
+        wires: Vec<WireId>,
+    },
+    Listed(Listed),
+}
+
+/// Checks that a command was made for the present state of the project.
+pub fn check_version(document: &Document, version: Version) -> Result<(), String> {
+    if document.shown().map(Snapshot::version) == Some(version) {
+        Ok(())
+    } else {
+        Err("[conflict error]: Changed project, item not shown".to_owned())
+    }
 }
 
 impl Parts<'_> {
@@ -83,21 +113,13 @@ impl Parts<'_> {
         let project = project.clone();
         match site {
             Site::Graph { graph, item } => {
-                let shown = document.graph(graph);
-                let shown = shown.ok_or_else(|| unknown(format!("graph {graph}")))?;
-                let spot = spot(&shown, item);
-                let spot = spot.ok_or_else(|| unknown(format!("{} in {graph}", named(item))))?;
-                // A tab that shows the graph below another one keeps the way to it.
-                if self.tabs.active().is_none_or(|tab| tab.graph() != graph) {
-                    self.tabs.open(graph);
-                }
-                self.point(graph, spot);
+                self.show_items(document, graph, std::slice::from_ref(item))?;
             }
             Site::Peripheral(tag) => {
                 let top = project.project().top().path();
                 if let Some(block) = project.peripheral_users(tag).first() {
                     self.tabs.open(top);
-                    self.point(top, Spot::Item(ItemId::Block((*block).into())));
+                    self.select(ItemId::Block((*block).into()));
                 } else if project.allocation().peripheral(tag).is_some() {
                     self.dock.open(PanelKind::Pins);
                     self.pins.seek(tag, project.version());
@@ -106,6 +128,37 @@ impl Parts<'_> {
                 }
             }
             Site::Value(param) => self.show_param(document, param)?,
+        }
+        Ok(())
+    }
+
+    /// Selects items of a graph together, and shows them. One that is part of a list of the
+    /// inspector, and the graph itself, has no others beside it. Fails without a change when
+    /// the project does not have one of them.
+    pub fn show_items(
+        &mut self,
+        document: &mut Document,
+        graph: &str,
+        items: &[GraphItem],
+    ) -> Result<(), String> {
+        let shown = document.graph(graph);
+        let shown = shown.ok_or_else(|| unknown(format!("graph {graph}")))?;
+        let spots = spots(graph, shown.picture, items)?;
+        // A tab that shows the graph below another one keeps the way to it.
+        if self.tabs.active().is_none_or(|tab| tab.graph() != graph) {
+            self.tabs.open(graph);
+        }
+        match spots {
+            Spots::Drawn {
+                picture,
+                items,
+                wires,
+            } => {
+                if let Some(tab) = self.tabs.active_mut() {
+                    tab.canvas().select_in(&picture, items, wires);
+                }
+            }
+            Spots::Listed(listed) => self.list(graph, listed),
         }
         Ok(())
     }
@@ -122,7 +175,7 @@ impl Parts<'_> {
         match place {
             ParamPlace::Top { param } => {
                 self.tabs.open(top);
-                self.point(top, Spot::Entry(Section::Param, param.to_owned()));
+                self.list(top, Listed::Entry(Section::Param, param.to_owned()));
             }
             ParamPlace::Instance {
                 outer,
@@ -130,7 +183,7 @@ impl Parts<'_> {
                 param,
             } => {
                 self.tabs.open_instance(top, &outer);
-                self.point(top, Spot::Item(ItemId::Block(block.into())));
+                self.select(ItemId::Block(block.into()));
                 self.inspector.seek_binding(param);
                 self.dock.open(PanelKind::Inspector);
             }
@@ -138,30 +191,59 @@ impl Parts<'_> {
         Ok(())
     }
 
-    /// Shows a spot of the graph in the active tab.
-    fn point(&mut self, graph: &str, spot: Spot) {
+    /// Selects an item of the graph in the active tab.
+    fn select(&mut self, item: ItemId) {
+        if let Some(tab) = self.tabs.active_mut() {
+            tab.canvas().select(item);
+        }
+    }
+
+    /// Shows a part of the inspector for the graph in the active tab.
+    fn list(&mut self, graph: &str, listed: Listed) {
         let Some(tab) = self.tabs.active_mut() else {
             return;
         };
-        let canvas = tab.canvas();
-        match spot {
-            Spot::Item(item) => return canvas.select(item),
-            Spot::Wire(wire) => return canvas.select_wire(wire),
-            Spot::Graph => {}
-            Spot::Entry(section, name) => self.inspector.seek_entry(graph, section, &name),
+        tab.canvas().deselect();
+        if let Listed::Entry(section, name) = listed {
+            self.inspector.seek_entry(graph, section, &name);
         }
-        canvas.deselect();
         self.dock.open(PanelKind::Inspector);
     }
 }
 
+/// Finds what shows the items of a graph; without items, the graph itself.
+fn spots(graph: &str, picture: Arc<Picture>, wanted: &[GraphItem]) -> Result<Spots, String> {
+    let (mut items, mut wires) = (Vec::new(), Vec::new());
+    for item in wanted {
+        let spot = spot(&picture, item);
+        match spot.ok_or_else(|| unknown(format!("{} in {graph}", named(item))))? {
+            Spot::Drawn(Drawn::Item(item)) => items.push(item),
+            Spot::Drawn(Drawn::Wire(wire)) => wires.push(wire),
+            Spot::Listed(listed) if wanted.len() == 1 => return Ok(Spots::Listed(listed)),
+            Spot::Listed(_) => {
+                let item = named(item);
+                return Err(format!(
+                    "[view error]: Cannot select {item} beside other items"
+                ));
+            }
+        }
+    }
+    if items.is_empty() && wires.is_empty() {
+        return Ok(Spots::Listed(Listed::Graph));
+    }
+    Ok(Spots::Drawn {
+        picture,
+        items,
+        wires,
+    })
+}
+
 /// Returns what shows an item of a graph; `None` when the graph does not have it.
-fn spot(shown: &ShownGraph, item: &GraphItem) -> Option<Spot> {
-    let picture = &shown.picture;
+fn spot(picture: &Picture, item: &GraphItem) -> Option<Spot> {
     let graph = picture.graph()?;
-    let entry = |section, name: &str| Spot::Entry(section, name.to_owned());
+    let entry = |section, name: &str| Spot::Listed(Listed::Entry(section, name.to_owned()));
     let item = match item {
-        GraphItem::Graph => return Some(Spot::Graph),
+        GraphItem::Graph => return Some(Spot::Listed(Listed::Graph)),
         GraphItem::Schedule(name) => {
             let schedule = graph.schedules.get(name);
             return schedule.map(|_| entry(Section::Schedule, name));
@@ -175,7 +257,7 @@ fn spot(shown: &ShownGraph, item: &GraphItem) -> Option<Spot> {
             let wire = WireId::new(block.clone(), PortId::Input(input.as_str().into()));
             // An input with a param has no wire, and one with an unknown source shows none.
             if picture.is_drawn(&wire) {
-                return Some(Spot::Wire(wire));
+                return Some(Spot::Drawn(Drawn::Wire(wire)));
             }
             block
         }
@@ -192,5 +274,5 @@ fn spot(shown: &ShownGraph, item: &GraphItem) -> Option<Spot> {
             ItemId::Note(notes.position(|n| n.text == *text && n.position == *position)?)
         }
     };
-    picture.has(&item).then_some(Spot::Item(item))
+    picture.has(&item).then_some(Spot::Drawn(Drawn::Item(item)))
 }

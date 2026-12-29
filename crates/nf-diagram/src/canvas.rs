@@ -65,8 +65,8 @@ pub struct Canvas {
     own: Option<Revisions>,
     /// Stage whose blocks have a frame.
     stage: Option<String>,
-    /// Item or wire that the next frame brings into view.
-    sought: Option<Sought>,
+    /// Items and wires that the next frame brings into view.
+    sought: Sought,
 }
 
 /// Paste from a menu. The text arrives as an input of a later frame.
@@ -151,11 +151,11 @@ pub enum CanvasEvent {
     OpenCatalog,
 }
 
-/// Item or wire with its place in the graph.
-#[derive(Debug)]
-enum Sought {
-    Item(ItemId),
-    Wire(WireId),
+/// Items and wires with a place in the graph.
+#[derive(Debug, Default)]
+struct Sought {
+    items: Vec<ItemId>,
+    wires: Vec<WireId>,
 }
 
 /// Least distance between the end of a long wire and the edge of the view.
@@ -169,9 +169,8 @@ impl Canvas {
     /// menu or field stays, and its edit names the earlier files.
     pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
         self.follow(picture);
-        if let Some(sought) = self.sought.take() {
-            self.reveal(picture, &sought, ui.available_size());
-        }
+        let sought = std::mem::take(&mut self.sought);
+        self.reveal(picture, &sought, ui.available_size());
         let pasted = self.receive(ui, mode);
         let labels = self.state.selection.blocks().filter_map(ItemId::label);
         let look = paint::Look {
@@ -239,9 +238,21 @@ impl Canvas {
 
     /// Selects an item, and brings it into view with the next frame.
     pub fn select(&mut self, item: ItemId) {
+        self.select_these(vec![item], Vec::new());
+    }
+
+    /// Selects items and wires of a picture, and brings them into view with the next frame.
+    /// The canvas can have shown an earlier picture last.
+    pub fn select_in(&mut self, picture: &Arc<Picture>, items: Vec<ItemId>, wires: Vec<WireId>) {
+        // A note of the earlier picture can have the index of another one here.
+        self.follow(picture);
+        self.select_these(items, wires);
+    }
+
+    fn select_these(&mut self, items: Vec<ItemId>, wires: Vec<WireId>) {
         self.awaited = Vec::new();
-        self.state.selection = Selection::new([item.clone()], []);
-        self.sought = Some(Sought::Item(item));
+        self.state.selection = Selection::new(items.iter().cloned(), wires.iter().cloned());
+        self.sought = Sought { items, wires };
     }
 
     /// Selects every item of the graph. The wires follow their items.
@@ -251,20 +262,13 @@ impl Canvas {
         self.state.selection = Selection::new(items, []);
     }
 
-    /// Selects a wire, and brings it into view with the next frame.
-    pub fn select_wire(&mut self, wire: WireId) {
-        self.awaited = Vec::new();
-        self.sought = Some(Sought::Wire(wire.clone()));
-        self.state.selection = Selection::new([], [wire]);
-    }
-
     /// Selects nothing.
     pub fn deselect(&mut self) {
-        self.awaited = Vec::new();
-        self.state.selection = Selection::default();
+        self.select_these(Vec::new(), Vec::new());
     }
 
-    /// Moves the view to what a widget of the size `size` does not show as a whole.
+    /// Moves the view to what a widget of the size `size` does not show as a whole. Several
+    /// parts that do not fit show with the whole graph.
     fn reveal(&mut self, picture: &Picture, sought: &Sought, size: egui::Vec2) {
         let Viewport::View(view) = self.state.viewport else {
             // The whole graph is on the window.
@@ -273,21 +277,27 @@ impl Canvas {
         let rect = |item: &ItemId| picture.block(item).map(|block| block.rect);
         let size = size / view.zoom();
         let half = size / 2.0;
-        let area = match sought {
-            Sought::Item(item) => rect(item),
-            Sought::Wire(wire) => rect(&wire.block).map(|target| {
-                let source = picture.source(wire).and_then(|source| rect(&source.block));
-                let both = source.map(|source| target.union(&source));
-                let both = both.filter(|both| both.size().x <= size.x && both.size().y <= size.y);
-                // Of a long wire, the end is shown.
-                let place = || Some(Scene::new(picture).anchor(wire).ok()?.position);
-                let end = || place().map(|at| geom::Rect::from_corners(at, at).expanded(WIRE_END));
-                both.or_else(end).unwrap_or(target)
-            }),
+        let of_wire = |wire: &WireId| {
+            let target = rect(&wire.block)?;
+            let source = picture.source(wire).and_then(|source| rect(&source.block));
+            let both = source.map(|source| target.union(&source));
+            let both = both.filter(|both| both.size().x <= size.x && both.size().y <= size.y);
+            // Of a long wire, the end is shown.
+            let place = || Some(Scene::new(picture).anchor(wire).ok()?.position);
+            let end = || place().map(|at| geom::Rect::from_corners(at, at).expanded(WIRE_END));
+            Some(both.or_else(end).unwrap_or(target))
         };
-        let Some(rect) = area else {
+        let areas = sought.items.iter().filter_map(rect);
+        let areas = areas.chain(sought.wires.iter().filter_map(of_wire));
+        let all = areas.reduce(|all, area| all.union(&area));
+        let Some(rect) = all else {
             return;
         };
+        let is_large = rect.size().x > size.x || rect.size().y > size.y;
+        if is_large && sought.items.len() + sought.wires.len() > 1 {
+            self.state.viewport = Viewport::Fit;
+            return;
+        }
         let distance = rect.center() - view.center();
         let is_shown = distance.x.abs() + rect.size().x / 2.0 <= half.x
             && distance.y.abs() + rect.size().y / 2.0 <= half.y;
