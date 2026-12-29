@@ -59,6 +59,8 @@ fn assert_reads_all(workspace: &Memory, editable: &[&str]) {
 fn assert_nothing_changes(workspace: &mut Memory) {
     let unknown = "[access error]: Cannot change project, levels unknown";
     assert_refused(workspace, MOVE, unknown);
+    let edits = workspace.check_ai_edits().map_err(|e| e.to_string());
+    assert_eq!(edits, Err(unknown.to_owned()));
     assert_refused(workspace, r#"{"op": "add_graph", "name": "new"}"#, unknown);
     for result in [
         workspace.undo(Origin::Ai).map(drop),
@@ -86,9 +88,20 @@ fn a_change_needs_consent_and_level() {
     w.set_ai_consent(Some(Access::Edit));
     assert_refused(&mut w, MOVE, read);
     assert_reads_all(&w, &[]);
+    let edits = |w: &Memory| w.check_ai_edits().map_err(|e| e.to_string());
+    let error = edits(&w).expect_err("no file has the level edit");
+    assert!(
+        error.starts_with("[access error]: Cannot change "),
+        "{error}"
+    );
+    assert!(error.ends_with(", level read"), "{error}");
 
     let mut w = three("ai default=edit");
     w.set_ai_consent(None);
+    // The question about the levels gives no consent.
+    assert_eq!(edits(&w), Ok(()));
+    let one = three("ai default=read { level \"outer.nfgraph\" edit; }");
+    assert_eq!(edits(&one), Ok(()));
     assert_refused(&mut w, MOVE, off);
     assert!(w.view(Origin::Ai).is_err());
     assert_eq!(

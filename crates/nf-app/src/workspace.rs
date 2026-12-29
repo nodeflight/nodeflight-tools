@@ -299,6 +299,20 @@ impl<S: Storage> Workspace<S> {
         self.consent
     }
 
+    /// Checks that the project lets AI clients change any of its files, with the consent
+    /// `edit`, which this does not give. The error is the one that a change gets.
+    pub fn check_ai_edits(&self) -> Result<(), Error> {
+        let policy = self.client_policy(Access::Edit);
+        policy.check_known()?;
+        let paths = self.files.keys();
+        let mut results = paths.map(|path| policy.check_edit(path, &self.storage));
+        let first = results.next().unwrap_or(Ok(()));
+        if results.any(|result| result.is_ok()) {
+            return Ok(());
+        }
+        first
+    }
+
     /// Returns the loaded project; `None` while a file has an error that
     /// hinders it. For the user only.
     pub fn loaded(&self) -> Option<&LoadedProject> {
@@ -789,11 +803,16 @@ impl<S: Storage> Workspace<S> {
             let headline = "Cannot access project, access off";
             return Err(Error::new(ACCESS, headline.to_owned()));
         };
+        Ok(self.client_policy(consent))
+    }
+
+    /// Returns the rules for an AI client with a consent.
+    fn client_policy(&self, consent: Access) -> Policy {
         let client = |project| Policy::of_client(project, consent, &self.storage);
-        Ok(match &self.state {
+        match &self.state {
             State::Loaded(project) => client(Some(project.project().content())),
             State::Invalid(_) => client(self.parsed_project().as_ref()),
-        })
+        }
     }
 
     fn project_file(&self) -> SourceFile {
