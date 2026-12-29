@@ -16,7 +16,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 # Checks formatting, lints and tests of the workspace, the dependencies of
-# nfbuild, and that the programs without a window depend on no GUI crate. Builds
+# nfbuild, and that the programs without a window depend on no crate of the editor. Builds
 # offline, from a cargo source replacement or the local registry cache, unless
 # --online is given.
 #
@@ -51,11 +51,12 @@ if ! diff -u scripts/nfbuild-dependencies.txt - <<< "$dependencies"; then
 fi
 
 # These programs run on machines without a display. Every GUI crate of the
-# workspace depends on one of the listed crates.
+# workspace depends on one of the listed crates. Only the editor listens on a port,
+# with axum.
 for program in nfbuild nfdevice nflsp nfmcp nfsim nfutil; do
     dependencies=$(cargo tree "${net[@]}" --locked -p "$program" -e normal,build --target all --prefix none --format '{p}')
-    if found=$(cut -d ' ' -f 1 <<< "$dependencies" | LC_ALL=C sort -u | grep -xE 'eframe|egui|wgpu|winit'); then
-        echo "[dependency error]: Unexpected GUI crates in $program: ${found//$'\n'/, }" >&2
+    if found=$(cut -d ' ' -f 1 <<< "$dependencies" | LC_ALL=C sort -u | grep -xE 'axum|eframe|egui|wgpu|winit'); then
+        echo "[dependency error]: Unexpected crates of the editor in $program: ${found//$'\n'/, }" >&2
         exit 1
     fi
 done
