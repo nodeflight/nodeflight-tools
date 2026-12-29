@@ -24,6 +24,9 @@ mod read;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use nf_app::create::catalog::{self, Copy, Source};
+use nf_app::create::project::{MAX_STAGE_BYTES, is_stage_name};
+use nf_app::create::{self, Files};
 use nf_core::Shown;
 use nf_core::catalog::Export;
 use nf_core::compile::{compile, execution_order, param_quantities};
@@ -33,22 +36,18 @@ use nf_core::model::{Block, BlockKind, Graph, LoadedProject, Name, SourceFile};
 use nf_core::netlist::{self, DeviceDirectory, Instruction, Load, Loaded, PathMap};
 use nf_layout::Interface;
 
-use crate::catalog_import::{self, Copy, Source};
 use crate::check::print_text;
 use crate::cli::ImportArgs;
-use crate::tree::{self, Files};
 use crate::{Failure, Status, input};
 use project::ItemNames;
 use read::Content;
 
-/// Longest name of a stage, which has the name of the project.
-const MAX_STAGE_BYTES: usize = 31;
 /// Error of a check that the firmware does not have.
 const QUANTITY: &str = "quantity error";
 
 /// Creates the project, unless the netlist has errors.
 pub fn run(arguments: &ImportArgs) -> Result<Status, Failure> {
-    tree::check_free(&arguments.out)?;
+    create::check_free(&arguments.out)?;
     let name = arguments.name.as_deref().map(given_name).transpose()?;
     let mut map = input::path_map(&arguments.maps.maps)?;
     let internal = DeviceDirectory::internal();
@@ -56,7 +55,7 @@ pub fn run(arguments: &ImportArgs) -> Result<Status, Failure> {
         let headline = "Unexpected --map /int, the catalog has its files".to_owned();
         return Err(Failure::Usage(headline));
     }
-    let source = match catalog_import::read(&arguments.catalog)? {
+    let source = match catalog::read(&arguments.catalog)? {
         Ok(source) => source,
         Err(errors) => return findings(errors),
     };
@@ -85,7 +84,7 @@ pub fn run(arguments: &ImportArgs) -> Result<Status, Failure> {
     match build(&content, &name, &source, &arguments.out, &mut diagnostics) {
         Some(files) => {
             // Written before the diagnostics, which name its files.
-            tree::create(&arguments.out, &files)?;
+            create::create(&arguments.out, &files)?;
             findings(diagnostics)
         }
         None => findings(diagnostics),
@@ -172,14 +171,6 @@ fn given_name(text: &str) -> Result<Name, Failure> {
     })
 }
 
-/// Returns whether the compiler accepts the name for the stage of a project.
-fn is_stage_name(name: &Name) -> bool {
-    let is_reserved = ["main", "vars"]
-        .iter()
-        .any(|reserved| name.eq_ignore_ascii_case(reserved));
-    name.len() <= MAX_STAGE_BYTES && !is_reserved
-}
-
 /// Names the project after its stage, or after the file when no stage has
 /// blocks.
 fn stage_name(
@@ -235,15 +226,7 @@ fn build(
     }
     let hardware = project::hardware(content, &names, &source.export);
 
-    let catalog = &source.files;
-    let files = |graph: &Graph| -> Files {
-        let texts = project::texts(name, graph, &hardware).into_iter();
-        let texts = texts.map(|(path, text)| (path, text.into_bytes()));
-        let catalog = catalog.iter();
-        let catalog =
-            catalog.map(|(path, bytes)| (format!("{}/{path}", project::CATALOG), bytes.clone()));
-        texts.chain(catalog).collect()
-    };
+    let files = |graph: &Graph| create::project::files(name, graph, &hardware, &source.files);
     let mut fail = |errors: Vec<Diagnostic>| {
         diagnostics.extend(errors.into_iter().map(|error| Diagnostic {
             path: out.join(&error.path).display().to_string(),
@@ -251,7 +234,7 @@ fn build(
         }));
     };
     let load = |files: &Files| {
-        let path = project::project_path(name);
+        let path = create::project::project_path(name);
         let bytes = files[&path].clone();
         LoadedProject::load(SourceFile { name: path, bytes }, files)
     };

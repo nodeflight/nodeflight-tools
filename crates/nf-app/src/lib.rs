@@ -119,6 +119,12 @@
 //! [`changes`](UnsavedFiles::changes) are those of `nfutil diff`, each with the item of the
 //! present state that it is about.
 //!
+//! # New projects
+//!
+//! [`create::project::files`] gives the files of a project with one stage and a copy of
+//! a catalog, which [`create::catalog::read`] checks. [`create::create`] writes them into
+//! a missing or empty directory, and leaves nothing of them after a failure.
+//!
 //! # Access of AI clients
 //!
 //! Each batch, undo, redo and save has an [`Origin`]. For [`Origin::Ai`], the
@@ -135,6 +141,7 @@ mod change;
 pub mod command;
 mod contents;
 mod copy;
+pub mod create;
 mod edit;
 mod error;
 mod external;

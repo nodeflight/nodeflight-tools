@@ -14,29 +14,20 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Models of the files of the new project.
+//! Models of the top graph and the hardware file of the new project.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nf_core::catalog::{Direction, Export};
 use nf_core::model::{
-    Argument, ArgumentValue, At, Block, BlockKind, CatalogEntry, DevicePath, Graph, Hardware,
-    HierarchicalName, Input, Items, Key, Limits, Name, Named, NumericParam, Orientation, Output,
-    Param, ParamKind, Peripheral, Place, Point, Project, ProjectPath, QuantityText, Real, Schedule,
-    ScheduleRole, Side, SlotAssignment, Source, Variables, WireReference,
+    Argument, ArgumentValue, Block, BlockKind, Graph, Hardware, HierarchicalName, Input, Items,
+    Key, Limits, Name, Named, NumericParam, Orientation, Param, ParamKind, Peripheral, Place,
+    Point, QuantityText, Real, Schedule, ScheduleRole, Side, SlotAssignment, Source, WireReference,
 };
 use nf_core::netlist::{Instruction, Netlist, Range, VarValue};
 
 use super::names::{self, Wanted};
 use super::read::{BlockName, Content, Item, Value, board_tags};
-
-/// Directory of the catalog in the project.
-pub const CATALOG: &str = "catalog";
-/// Path of the top graph.
-pub const TOP: &str = "system.nfgraph";
-const VARIABLES: &str = "variables.nfvars";
-/// Directory of the netlist on the device.
-const OUTPUT: &str = "/ext/nf";
 
 /// Names in the project, one per item of [`Content`].
 pub struct ItemNames {
@@ -152,55 +143,6 @@ impl Internal {
         }
         internal
     }
-}
-
-/// Returns the project file.
-pub fn project(name: &Name) -> Project {
-    Project {
-        name: name.clone().into(),
-        doc: None,
-        catalog: CatalogEntry {
-            node: Place::default(),
-            path: path(CATALOG),
-        },
-        top: path(TOP),
-        hardware: Some(path(&hardware_path(name))),
-        variables: vec![path(VARIABLES)],
-        libraries: Items::default(),
-        graphs: Items::default(),
-        output: Output {
-            directory: DevicePath::new(OUTPUT).expect("path is valid").into(),
-            stages: Items::default(),
-        },
-        ai: None,
-    }
-}
-
-fn path(text: &str) -> At<ProjectPath> {
-    ProjectPath::new(text).expect("path is valid").into()
-}
-
-fn hardware_path(name: &Name) -> String {
-    format!("{name}.nfhw")
-}
-
-/// Returns path and text of every file except those of the catalog.
-pub fn texts(project_name: &Name, graph: &Graph, hardware: &Hardware) -> Vec<(String, String)> {
-    // The declarations have the values.
-    let variables = Variables {
-        values: Items::default(),
-    };
-    vec![
-        (project_path(project_name), project(project_name).to_text()),
-        (TOP.to_owned(), graph.to_text()),
-        (hardware_path(project_name), hardware.to_text()),
-        (VARIABLES.to_owned(), variables.to_text()),
-    ]
-}
-
-/// Returns the path of the project file.
-pub fn project_path(name: &Name) -> String {
-    format!("{name}.nfproj")
 }
 
 /// Returns the top graph without a layout. `quantities` holds the quantities

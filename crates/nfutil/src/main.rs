@@ -40,6 +40,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use nf_app::create::CreateError;
 use nf_core::Shown;
 use nf_core::diagnostic::Diagnostic;
 
@@ -70,11 +71,19 @@ enum Failure {
     /// The files of a project cannot be written, or a name of the command line
     /// is not in the project.
     Project(nf_app::Error),
+    /// A catalog cannot be read, or a directory cannot take new files.
+    Create(CreateError),
 }
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         Self::Output(error)
+    }
+}
+
+impl From<CreateError> for Failure {
+    fn from(error: CreateError) -> Self {
+        Self::Create(error)
     }
 }
 
@@ -96,6 +105,7 @@ impl Display for Failure {
                 write!(f, "[io error]: Cannot write {}: {error}", Shown(&path))
             }
             Self::Project(error) => error.fmt(f),
+            Self::Create(error) => error.fmt(f),
             Self::Output(error) => write!(f, "[io error]: Cannot write output: {error}"),
         }
     }

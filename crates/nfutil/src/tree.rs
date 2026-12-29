@@ -14,22 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Directories that a command writes as a whole.
+//! Directory of a catalog that a command replaces as a whole.
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::path::Path;
 
+use nf_app::create::{Files, create, is_free};
 use nf_core::Shown;
 use nf_core::catalog::INDEX_FILE;
 use nf_core::format::{FileKind, Format};
 
 use crate::Failure;
-
-/// Contents of files by their path below a directory, with `/`.
-pub type Files = BTreeMap<String, Vec<u8>>;
 
 /// Directory of a catalog before an import.
 pub enum CatalogTarget {
@@ -37,28 +34,6 @@ pub enum CatalogTarget {
     Free,
     /// The files of a catalog.
     Catalog(Files),
-}
-
-/// Checks that `directory` is missing or empty.
-pub fn check_free(directory: &Path) -> Result<(), Failure> {
-    if is_free(directory)? {
-        return Ok(());
-    }
-    let headline = format!(
-        "Expected empty directory, found files in {}",
-        show(directory)
-    );
-    Err(Failure::Target(headline))
-}
-
-fn is_free(directory: &Path) -> Result<bool, Failure> {
-    // A broken link is no missing directory.
-    if fs::symlink_metadata(directory).is_err() {
-        return Ok(true);
-    }
-    let unreadable = |_: io::Error| Failure::Input(directory.to_owned());
-    let mut entries = fs::read_dir(directory).map_err(unreadable)?;
-    Ok(entries.next().is_none())
 }
 
 /// Reads the directory that takes a catalog. One that holds anything else is
@@ -129,60 +104,6 @@ fn is_catalog_file(path: &str) -> bool {
         Some(("hw", _)) => matches!(format, Some(Format::Peripherals | Format::Chip)),
         Some(_) => false,
     }
-}
-
-/// Writes `files` into `directory`, which is missing or empty. After a failure
-/// nothing of them is left.
-pub fn create(directory: &Path, files: &Files) -> Result<(), Failure> {
-    let mut created = Vec::new();
-    let result = fill(directory, files, &mut created);
-    if result.is_err() {
-        // The first error is the one to report.
-        for entry in created.iter().rev() {
-            let _ = remove(entry);
-        }
-    }
-    result
-}
-
-/// Entry of the file system that this program has made.
-enum Created {
-    File(PathBuf),
-    Directory(PathBuf),
-}
-
-fn remove(entry: &Created) -> io::Result<()> {
-    match entry {
-        Created::File(path) => fs::remove_file(path),
-        // Fails when another program has added a file, which stays.
-        Created::Directory(path) => fs::remove_dir(path),
-    }
-}
-
-fn fill(directory: &Path, files: &Files, created: &mut Vec<Created>) -> Result<(), Failure> {
-    make_directory(directory, created)?;
-    for (path, bytes) in files {
-        for (end, _) in path.match_indices('/') {
-            make_directory(&directory.join(&path[..end]), created)?;
-        }
-        let path = directory.join(path);
-        let failure = |error| Failure::Write(path.clone(), error);
-        let mut options = OpenOptions::new();
-        let file = options.write(true).create_new(true).open(&path);
-        let mut file = file.map_err(failure)?;
-        created.push(Created::File(path.clone()));
-        file.write_all(bytes).map_err(failure)?;
-        file.sync_all().map_err(failure)?;
-    }
-    Ok(())
-}
-
-fn make_directory(path: &Path, created: &mut Vec<Created>) -> Result<(), Failure> {
-    if !path.is_dir() {
-        fs::create_dir(path).map_err(|error| Failure::Write(path.to_owned(), error))?;
-        created.push(Created::Directory(path.to_owned()));
-    }
-    Ok(())
 }
 
 /// Replaces the catalog in `directory`, whose files are `old`.
@@ -261,25 +182,6 @@ mod tests {
 
     /// `b` is a file and a directory, so the last file cannot be written.
     const INVALID: [&str; 4] = ["a", "b", "aa/c", "b/d"];
-
-    #[test]
-    fn a_failed_write_leaves_nothing() {
-        let root = scratch("failed-create");
-        let missing = root.join("missing");
-        assert!(create(&missing, &files(&INVALID)).is_err());
-        assert_eq!(entries(&root), [""; 0]);
-        let empty = root.join("empty");
-        fs::create_dir(&empty).expect("directory is writable");
-        assert!(create(&empty, &files(&INVALID)).is_err());
-        assert_eq!(entries(&root), ["empty"]);
-        assert_eq!(entries(&empty), [""; 0]);
-        create(&empty, &files(&["a", "b/c/d"])).expect("files are written");
-        assert_eq!(
-            fs::read(empty.join("b/c/d")).expect("file exists"),
-            b"b/c/d"
-        );
-        fs::remove_dir_all(&root).expect("directory is writable");
-    }
 
     #[test]
     fn a_failed_replacement_leaves_the_old_catalog() {
