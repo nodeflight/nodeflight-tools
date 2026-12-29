@@ -139,6 +139,12 @@ module notch_apply_f {
   the same schedule. The firmware checks the size only.
 - A constant, a param and a `var` line have one value, so a vector always comes from a
   module.
+- The quantity belongs to the vector as a whole. Filters with the same size have
+  coefficients of other meanings, so each kind has a quantity of its own in
+  `units.nfunits`, with the symbol `1`. The check of the wires then keeps them apart.
+- A netlist has no size: a `mod` line names the output, as for every other link.
+- The [monitor](../nfcp.md) of a device, records and [scenarios](nfscen.md#signals)
+  have no vectors.
 
 ## Lists of inputs
 
@@ -162,12 +168,6 @@ module add_f {
 - The blocks of a graph name their inputs [themselves](nfgraph.md#wires).
 - A netlist line has at most 32 words, which leaves 28 for the list of a module with a
   schedule. The compiler reports a longer [line](nfproj.md#errors) at the block.
-- The quantity belongs to the vector as a whole. Filters with the same size have
-  coefficients of other meanings, so each kind has a quantity of its own in
-  `units.nfunits`, with the symbol `1`. The check of the wires then keeps them apart.
-- A netlist has no size: a `mod` line names the output, as for every other link.
-- The [monitor](../nfcp.md) of a device, records and [scenarios](nfscen.md#signals)
-  have no vectors.
 
 ## Units of angular velocities
 
