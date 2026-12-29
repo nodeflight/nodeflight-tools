@@ -24,7 +24,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    CentralPanel, Context, FontDefinitions, Frame, Panel, Ui, UserAttentionType, ViewportCommand,
+    CentralPanel, Context, FontDefinitions, Frame, Panel, Popup, Ui, UserAttentionType,
+    ViewportCommand,
 };
 use nf_app::command::Command;
 use nf_app::{
@@ -40,10 +41,12 @@ use crate::build::{self, Build, BuildAnswer, BuildError, BuildQuestion, Subject}
 use crate::catalog::CatalogPanel;
 use crate::channel::{Answer, Visit};
 use crate::claim::{self, Attempt, Elsewhere, Lease};
-use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
+use crate::client;
+use crate::command::{Action, ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::dialogs::{
-    self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ConflictAnswer, LeftAnswer,
-    LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer, RemovalQuestion, UnsavedAnswer,
+    self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
+    ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
+    RemovalQuestion, UnsavedAnswer,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
@@ -75,6 +78,9 @@ pub struct App {
     /// Reads of a later stage before a change of the stages, whose result of the
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
+    /// An AI client has edited the project since the user pressed a button or opened a menu,
+    /// or in this frame.
+    is_overtaken: bool,
     document: Option<Document>,
     /// What a start of the program asks to see of the document. It waits for the answers
     /// of open questions.
@@ -155,6 +161,8 @@ enum Dialog {
     Add(Box<Proposal>),
     /// An edit removes labels or tags that inputs read.
     Lose(Box<Loss>),
+    /// The user decides about the access of AI clients.
+    Client(ClientDialog),
 }
 
 /// Edit that waits for the user to confirm which inputs lose their source.
@@ -292,6 +300,7 @@ impl App {
             pins: PinPanel::default(),
             variables: VariablePanel::default(),
             late_reads: None,
+            is_overtaken: false,
             document: None,
             sought: None,
             tabs: Tabs::default(),
@@ -852,7 +861,6 @@ impl App {
             let mut severities = problems.list.iter().map(|found| found.diagnostic.severity);
             problems.is_current && severities.any(|severity| severity == Severity::Error)
         });
-        let owned = |(step, label): (_, &str)| (step, label.to_owned());
         let kinds = PanelKind::ALL.into_iter();
         let tab = self.tabs.active();
         Situation {
@@ -869,8 +877,8 @@ impl App {
             } else {
                 has_errors.then_some("The project has errors")
             },
-            undo: document.and_then(Document::undo_step).map(owned),
-            redo: document.and_then(Document::redo_step).map(owned),
+            undo: document.and_then(Document::undo_step),
+            redo: document.and_then(Document::redo_step),
             tab: tab.map(|tab| (tab.id(), tab.instances().len())),
             graph,
             open_panels: kinds.filter(|kind| self.dock.is_open(*kind)).collect(),
@@ -902,6 +910,12 @@ impl App {
             Request::AskAgain => {
                 if let Some(document) = &mut self.document {
                     document.ask_again();
+                }
+            }
+            Request::ShowClient => {
+                if self.dialog.is_none() {
+                    let dialog = ClientDialog::new(self.kept.client_port());
+                    self.dialog = Some(Dialog::Client(dialog));
                 }
             }
             Request::Undo(step) => self.change(|document| document.undo(step, now)),
@@ -1356,6 +1370,7 @@ impl App {
             Some(Dialog::Remove(question)) => self.ask_removal(ctx, question, now),
             Some(Dialog::Add(proposal)) => self.ask_addition(ctx, proposal, now),
             Some(Dialog::Lose(loss)) => self.ask_loss(ctx, loss, now),
+            Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
             None => self.ask_conflict(ctx, now),
         }
     }
@@ -1543,6 +1558,92 @@ impl App {
         }
     }
 
+    /// Shows the access of AI clients, and carries out what the user chooses.
+    fn ask_client(&mut self, ctx: &Context, mut dialog: ClientDialog, now: f64) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        match dialog.ask(ctx, document) {
+            Some(ClientAnswer::Close) => return,
+            None => {}
+            Some(ClientAnswer::End) => document.dismiss_client(),
+            Some(ClientAnswer::Admit { level, port }) => {
+                if port != self.kept.client_port()
+                    && let Err(error) = self.kept.write_client_port(port)
+                {
+                    self.toasts.error(error);
+                }
+                document.admit_client(level, port, &self.kept);
+            }
+            // The system chooses one.
+            Some(ClientAnswer::FreePort(level)) => document.admit_client(level, 0, &self.kept),
+            Some(ClientAnswer::Copy(address)) => match self.kept.token_or_new() {
+                Ok(token) => {
+                    ctx.copy_text(client::configuration(address, &token));
+                    self.toasts.result("Copied configuration", now);
+                }
+                Err(error) => self.toasts.error(error),
+            },
+            Some(ClientAnswer::NewToken) => match self.kept.renew_token() {
+                Ok(()) => {
+                    document.restart_client(&self.kept);
+                    self.toasts.result("New token, all sessions ended", now);
+                }
+                Err(error) => self.toasts.error(error),
+            },
+        }
+        self.dialog = Some(Dialog::Client(dialog));
+    }
+
+    /// Lets the edits of AI clients into the project.
+    fn take_client_edits(&mut self, ctx: &Context) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        document.poll_client();
+        if document.client().link().is_none() {
+            return;
+        }
+        // A question about files on the disk comes before another edit.
+        document.poll();
+        let is_asked = matches!(
+            self.dialog,
+            Some(Dialog::Unsaved(_) | Dialog::SaveToBuild(_))
+        );
+        let (now, is_hidden) = ctx.input(|input| {
+            let is_hidden = input.viewport().visible() == Some(false);
+            (input.time, is_hidden)
+        });
+        if !document.take_client_edits(is_asked, now) {
+            return;
+        }
+        self.is_overtaken = true;
+        if is_hidden {
+            // The time of a hidden window stands still, so the delay would not end.
+            if let Err(error) = document.write_backup(&self.kept, f64::INFINITY) {
+                self.toasts.error(error);
+            }
+        }
+    }
+
+    /// Refuses the actions on the present state that the user chose for the state before an
+    /// edit of an AI client. An undo would take back the step of the client otherwise. The
+    /// other requests name the state that they are for.
+    fn refuse_overtaken(&mut self, requests: &mut Vec<Request>) {
+        requests.retain(|request| {
+            let label = match request {
+                Request::Undo(_) => Action::Undo.label(),
+                Request::Redo(_) => Action::Redo.label(),
+                Request::Act { act, .. } => act.label(),
+                _ => return true,
+            };
+            self.toasts.error(format!(
+                "[conflict error]: Changed project, not applied: {label}"
+            ));
+            false
+        });
+    }
+
     fn ask_conflict(&mut self, ctx: &Context, now: f64) {
         let Some(document) = &mut self.document else {
             return;
@@ -1588,6 +1689,7 @@ impl eframe::App for App {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.answer_visits(ctx);
+        self.take_client_edits(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -1636,6 +1738,12 @@ impl eframe::App for App {
 
         for refusal in self.inspector.finish() {
             self.toasts.error(refusal);
+        }
+        if self.is_overtaken {
+            self.refuse_overtaken(&mut requests);
+            // A click ends in the frame of the release, and a menu closes with it.
+            self.is_overtaken =
+                ctx.input(|input| input.pointer.any_down()) || Popup::is_any_open(&ctx);
         }
         let has_requests = !requests.is_empty() || answer.is_some();
         // The text of a field comes before what the user did next.
@@ -1689,6 +1797,9 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.follow();
+        if let Some(document) = &self.document {
+            document.show_to_client();
+        }
         self.write_backup(&ctx, now);
         self.toasts.show(&ctx, now);
         let title = bars::title(self.document.as_ref(), crate::TITLE);

@@ -23,6 +23,9 @@
 //! Widgets do not change anything while a frame is drawn. They make a [`Request`] that
 //! names the state of the project that the user saw, and the window carries it out at
 //! the end of the frame. A [`ViewCommand`] changes only what the window shows.
+//!
+//! AI clients work beside the window on the same project, through a server of `nf-mcp` in
+//! threads of its own. The window takes their edits between two frames.
 
 mod analyst;
 mod app;
@@ -32,6 +35,7 @@ mod catalog;
 mod changes;
 mod channel;
 mod claim;
+mod client;
 mod command;
 mod dialogs;
 mod dock;

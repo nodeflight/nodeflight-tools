@@ -18,6 +18,7 @@ nf-app.workspace = true
 nf-core.workspace = true
 nf-diagram.workspace = true
 nf-layout.workspace = true
+nf-mcp = { workspace = true, features = ["http"] }
 nf-watch.workspace = true
 rfd.workspace = true
 serde.workspace = true

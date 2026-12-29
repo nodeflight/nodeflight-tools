@@ -27,6 +27,7 @@ use nf_core::diagnostic::Severity;
 use nf_diagram::{ARRANGE, Act};
 use nf_watch::Status;
 
+use crate::client::{self, ClientAccess};
 use crate::command::{Action, Request, Situation, ViewCommand};
 use crate::dock::PanelKind;
 use crate::document::{Access, Document};
@@ -261,6 +262,7 @@ pub fn status(
             let text = format!("{} Watch incomplete", icon::EYE_SLASH);
             ui.label(text).on_hover_text(lines(&texts));
         }
+        client(ui, document, requests);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let problems = document.problems();
             let count = |severity| {
@@ -288,6 +290,37 @@ pub fn status(
             }
         });
     });
+}
+
+/// Shows the access of AI clients while there is one, or that it has failed.
+fn client(ui: &mut Ui, document: &Document, requests: &mut Vec<Request>) {
+    let mut hint = "Show the access of AI clients".to_owned();
+    let mut color = None;
+    let text = match document.client() {
+        ClientAccess::Off => return,
+        ClientAccess::Starting { .. } => "starting".to_owned(),
+        ClientAccess::Running { link, .. } => {
+            let level = document.client_level().map_or("", client::name);
+            let (since, next) = client::since(link.last_call());
+            if let Some(next) = next {
+                ui.ctx().request_repaint_after(next);
+            }
+            format!("{level}, {since}")
+        }
+        ClientAccess::Failed { error, .. } => {
+            hint = error.to_string();
+            color = Some(ui.visuals().error_fg_color);
+            "failed".to_owned()
+        }
+    };
+    let mut text = RichText::new(format!("{} AI client: {text}", icon::ROBOT));
+    if let Some(color) = color {
+        text = text.color(color);
+    }
+    let button = ui.add(Button::new(text).frame_when_inactive(false));
+    if button.on_hover_text(hint).clicked() {
+        requests.push(Request::ShowClient);
+    }
 }
 
 /// Returns a number with its noun.

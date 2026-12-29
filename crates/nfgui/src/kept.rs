@@ -16,12 +16,14 @@
 
 //! Files that the program keeps between runs, outside of any project.
 
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use nf_app::{Recovery, Storage as _};
 use nf_core::digest::Digest;
 use nf_core::netlist::Directory;
+use nf_mcp::http::Token;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::CatalogView;
@@ -30,6 +32,8 @@ use crate::catalog::CatalogView;
 const RECENT: &str = "recent.json";
 /// File with the choices of the user for the window.
 const SETTINGS: &str = "settings.json";
+/// File with the token of the AI clients.
+const TOKEN: &str = "client-token";
 /// Directory with the files per project: the unsaved texts, the directory of the last
 /// build and what keeps a second editor away.
 const RECOVERY: &str = "recovery";
@@ -37,6 +41,9 @@ const RECOVERY: &str = "recovery";
 const TEXTS: &str = "json";
 /// Suffix of the file with the directory of the last build of a project.
 const BUILD: &str = "build";
+/// Port for AI clients until the user chooses another one. The system gives a port of this
+/// range to no connection by itself.
+const CLIENT_PORT: u16 = 17613;
 /// Recent projects that the program remembers.
 const MAX_RECENT: usize = 10;
 
@@ -98,6 +105,12 @@ pub enum LeftTexts {
 #[derive(Serialize, Deserialize)]
 struct SettingsFile {
     catalog: CatalogView,
+    #[serde(default = "client_port")]
+    client_port: u16,
+}
+
+fn client_port() -> u16 {
+    CLIENT_PORT
 }
 
 #[derive(Serialize, Deserialize)]
@@ -142,18 +155,90 @@ impl Kept {
         self.write(RECENT, &json(&paths))
     }
 
+    fn settings(&self) -> SettingsFile {
+        let path = self.0.as_ref().map(|directory| directory.join(SETTINGS));
+        let text = path.and_then(|path| fs::read_to_string(path).ok());
+        let settings = text.and_then(|text| serde_json::from_str(&text).ok());
+        settings.unwrap_or_else(|| SettingsFile {
+            catalog: CatalogView::default(),
+            client_port: CLIENT_PORT,
+        })
+    }
+
     /// Returns the view of the catalog that the user has chosen, else the default.
     pub fn catalog_view(&self) -> CatalogView {
-        let Some(directory) = &self.0 else {
-            return CatalogView::default();
-        };
-        let text = fs::read_to_string(directory.join(SETTINGS)).unwrap_or_default();
-        let settings = serde_json::from_str(&text).ok();
-        settings.map_or_else(CatalogView::default, |own: SettingsFile| own.catalog)
+        self.settings().catalog
     }
 
     pub fn write_catalog_view(&self, catalog: CatalogView) -> Result<(), KeepError> {
-        self.write(SETTINGS, &json(&SettingsFile { catalog }))
+        let settings = SettingsFile {
+            catalog,
+            ..self.settings()
+        };
+        self.write(SETTINGS, &json(&settings))
+    }
+
+    /// Returns the port for AI clients that the user has chosen, else the default.
+    pub fn client_port(&self) -> u16 {
+        self.settings().client_port
+    }
+
+    pub fn write_client_port(&self, client_port: u16) -> Result<(), KeepError> {
+        let settings = SettingsFile {
+            client_port,
+            ..self.settings()
+        };
+        self.write(SETTINGS, &json(&settings))
+    }
+
+    /// Returns the token of the AI clients; `None` without a file that has one. A file that
+    /// other users can read has none, since they can know it.
+    pub fn token(&self) -> Option<Token> {
+        let file = fs::File::open(self.0.as_ref()?.join(TOKEN)).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            if file.metadata().ok()?.permissions().mode() & 0o077 != 0 {
+                return None;
+            }
+        }
+        let mut text = String::new();
+        // One byte more than a token tells a longer text apart.
+        file.take(65).read_to_string(&mut text).ok()?;
+        Token::parse(&text)
+    }
+
+    /// Returns the token of the AI clients, and makes one when there is none.
+    pub fn token_or_new(&self) -> Result<Token, KeepError> {
+        if let Some(token) = self.token() {
+            return Ok(token);
+        }
+        self.renew_token()?;
+        // Another editor can have made one at the same time, and the last file counts.
+        self.token()
+            .ok_or_else(|| self.token_error(io::ErrorKind::NotFound))
+    }
+
+    /// Writes another token in place of the present one, which ends to be valid in every
+    /// editor.
+    pub fn renew_token(&self) -> Result<(), KeepError> {
+        let Some(directory) = &self.0 else {
+            return Err(self.token_error(io::ErrorKind::NotFound));
+        };
+        let written = create_private(directory).and_then(|()| {
+            let token = Token::random()?;
+            write_private(&directory.join(TOKEN), token.reveal().as_bytes())
+        });
+        written.map_err(|error| self.token_error(error.kind()))
+    }
+
+    fn token_error(&self, kind: io::ErrorKind) -> KeepError {
+        let directory = self.0.as_deref().unwrap_or(Path::new(""));
+        KeepError {
+            path: directory.join(TOKEN),
+            kind,
+        }
     }
 
     /// Returns the directory of the last build of a project.
@@ -263,6 +348,28 @@ fn create_private(directory: &Path) -> io::Result<()> {
     builder.create(directory)
 }
 
+/// Writes a file at once that other users cannot read at any time.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    // A crash can have left one, with any permissions.
+    match fs::remove_file(&temporary) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temporary)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = written.and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // The first error is the one to report.
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
 fn json(value: &impl Serialize) -> Vec<u8> {
     // The types have no maps with keys other than texts.
     serde_json::to_vec_pretty(value).expect("value has a JSON form")
@@ -321,6 +428,71 @@ mod tests {
         let error = kept.write_catalog_view(CatalogView::List);
         let error = error.expect_err("directory cannot exist").to_string();
         assert!(error.starts_with("[state error]: Cannot write "), "{error}");
+    }
+
+    #[test]
+    fn the_settings_do_not_overwrite_each_other() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let kept = Kept::new(Some(directory.path().to_owned()));
+        assert_eq!(kept.client_port(), CLIENT_PORT);
+        kept.write_client_port(2000).expect("directory is writable");
+        kept.write_catalog_view(CatalogView::Blocks)
+            .expect("directory is writable");
+        assert_eq!(kept.client_port(), 2000);
+        kept.write_client_port(2001).expect("directory is writable");
+        assert_eq!(kept.catalog_view(), CatalogView::Blocks);
+        // A file from before the port has its other settings.
+        let path = directory.path().join(SETTINGS);
+        fs::write(path, r#"{"catalog": "blocks"}"#).expect("file is writable");
+        assert_eq!(kept.catalog_view(), CatalogView::Blocks);
+        assert_eq!(kept.client_port(), CLIENT_PORT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_token_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = tempfile::tempdir().expect("directory is new");
+        let state = directory.path().join("new");
+        let kept = Kept::new(Some(state.clone()));
+        assert!(kept.token().is_none());
+        let first = kept.token_or_new().expect("directory is writable");
+        let path = state.join(TOKEN);
+        let mode = |path: &Path| {
+            let metadata = fs::metadata(path).expect("file exists");
+            metadata.permissions().mode() & 0o777
+        };
+        assert_eq!((mode(&path), mode(&state)), (0o600, 0o700));
+        let again = kept.token_or_new().expect("file is readable");
+        assert!(again.matches(&first));
+        kept.renew_token().expect("directory is writable");
+        let second = kept.token().expect("file has a token");
+        assert!(!second.matches(&first));
+        assert_eq!(mode(&path), 0o600);
+        // Nothing else is left behind.
+        assert_eq!(fs::read_dir(&state).expect("directory exists").count(), 1);
+        // Others can have read it.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("file is ours");
+        assert!(kept.token().is_none());
+        let third = kept.token_or_new().expect("directory is writable");
+        assert!(!third.matches(&second));
+        assert_eq!(mode(&path), 0o600);
+        fs::write(&path, format!("{}0", third.reveal())).expect("file is writable");
+        assert!(kept.token().is_none());
+    }
+
+    #[test]
+    fn a_token_that_cannot_be_kept_is_an_error() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let file = directory.path().join("file");
+        fs::write(&file, "").expect("directory is writable");
+        for place in [None, Some(file)] {
+            let error = Kept::new(place).token_or_new().expect_err("no directory");
+            let text = error.to_string();
+            assert!(text.starts_with("[state error]: Cannot write "), "{text}");
+            assert!(text.contains(TOKEN), "{text}");
+        }
     }
 
     #[test]

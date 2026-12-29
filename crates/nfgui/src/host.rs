@@ -21,8 +21,6 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use nf_app::Storage;
-use nf_core::netlist::Directory;
 use nf_watch::{DiskWatcher, Watch};
 
 /// Asks for a frame of the window, from any thread.
@@ -35,9 +33,6 @@ pub type FileChoice = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 /// What the editor takes from its surroundings. Tests have an implementation with
 /// temporary directories and prepared answers.
 pub trait Host {
-    /// Returns the files of a directory that holds a project file.
-    fn storage(&self, directory: &Path) -> Box<dyn Storage>;
-
     /// Starts a watch without targets. `wake` runs when it has a change.
     fn watcher(&self, wake: Wake) -> Box<dyn Watch>;
 
@@ -57,10 +52,6 @@ pub trait Host {
 pub struct System;
 
 impl Host for System {
-    fn storage(&self, directory: &Path) -> Box<dyn Storage> {
-        Box::new(Directory(directory.to_owned()))
-    }
-
     fn watcher(&self, wake: Wake) -> Box<dyn Watch> {
         Box::new(DiskWatcher::new(move || wake()))
     }

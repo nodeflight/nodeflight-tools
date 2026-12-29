@@ -24,18 +24,21 @@ use std::sync::Arc;
 use nf_app::command::Command;
 use nf_app::{
     Analysis, Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut,
-    Problem, Recovery, RestoredCut, Scope, Snapshot, StepId, Storage, StorageChanges, Version,
+    Problem, Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version,
     Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::format::FileKind;
 use nf_core::model::Graph;
+use nf_core::netlist::Directory;
 use nf_diagram::{Edit, Mode, Picture};
+use nf_mcp::Held;
 use nf_watch::{Status, Target, Watch};
 
 use crate::analyst::Analyst;
 use crate::changes::{Changes, Comparison};
 use crate::claim::Lease;
+use crate::client::{self, ClientAccess, Level, Project};
 use crate::host::{Host, Wake};
 use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
 
@@ -49,7 +52,11 @@ pub struct Document {
     /// Keeps other editors away for as long as the document lives.
     lease: Lease,
     directory: PathBuf,
-    workspace: Workspace<Box<dyn Storage>>,
+    /// AI clients read the same state, which a change replaces by a copy then.
+    workspace: Arc<Project>,
+    /// Ends with the document.
+    client: ClientAccess,
+    wake: Wake,
     /// Last state that loaded.
     shown: Option<Snapshot>,
     /// Findings that keep the present texts from loading.
@@ -136,6 +143,16 @@ pub enum OpenError {
     Project(Error),
 }
 
+/// Returns a step with its label for the user, who has to know which steps are of an AI
+/// client.
+fn described(step: &Step) -> (StepId, String) {
+    let label = match step.origin() {
+        Origin::User => step.label().to_owned(),
+        Origin::Ai => format!("{} (AI client)", step.label()),
+    };
+    (step.id(), label)
+}
+
 /// Returns whether the picture of a graph depends on the [`Place`].
 fn has_values(graph: &Graph) -> bool {
     graph.blocks.iter().any(|block| !block.shown.is_empty())
@@ -194,7 +211,7 @@ impl Document {
         let name = path.file_name().and_then(|name| name.to_str());
         let name = name.ok_or_else(error)?;
         let directory = path.parent().ok_or_else(error)?.to_owned();
-        let workspace = Workspace::open(host.storage(&directory), name);
+        let workspace = Workspace::open(Directory(directory.clone()), name);
         let workspace = workspace.map_err(OpenError::Project)?;
         let left = match kept.left_texts(lease.key()) {
             // The texts have reached the files.
@@ -207,7 +224,9 @@ impl Document {
         };
         let mut document = Self {
             directory,
-            workspace,
+            workspace: Arc::new(workspace),
+            client: ClientAccess::Off,
+            wake: wake.clone(),
             shown: None,
             load_problems: Vec::new(),
             analysis: None,
@@ -261,20 +280,18 @@ impl Document {
     /// Returns the differences between the saved files and the present texts, as far as
     /// they are known.
     pub fn changes(&mut self) -> Changes {
-        let workspace = &self.workspace;
+        let workspace = &*self.workspace;
         self.comparison.changes(|| workspace.unsaved_files())
     }
 
     /// Returns the step that an undo takes back, with its label.
-    pub fn undo_step(&self) -> Option<(StepId, &str)> {
-        let step = self.workspace.undo_steps().next()?;
-        Some((step.id(), step.label()))
+    pub fn undo_step(&self) -> Option<(StepId, String)> {
+        self.workspace.undo_steps().next().map(described)
     }
 
     /// Returns the step that a redo applies again, with its label.
-    pub fn redo_step(&self) -> Option<(StepId, &str)> {
-        let step = self.workspace.redo_steps().next()?;
-        Some((step.id(), step.label()))
+    pub fn redo_step(&self) -> Option<(StepId, String)> {
+        self.workspace.redo_steps().next().map(described)
     }
 
     /// Returns the values of the last result of the compiler, which can belong to an
@@ -374,7 +391,7 @@ impl Document {
     ) -> Result<(), BatchError> {
         let basis = Basis::Complete(&edit.revisions);
         let (label, commands) = (&edit.label, &edit.commands);
-        let workspace = &mut self.workspace;
+        let workspace = self.workspace_mut();
         match confirmation {
             None => workspace.apply_from(Origin::User, label, commands, basis),
             Some(given) => workspace.apply_confirmed(label, commands, basis, given),
@@ -390,7 +407,7 @@ impl Document {
 
     /// Applies commands that no picture is behind, as one step.
     pub fn apply(&mut self, label: &str, commands: &[Command], now: f64) -> Result<(), Error> {
-        self.workspace
+        self.workspace_mut()
             .apply(Origin::User, label, commands)
             .map_err(BatchError::into_error)?;
         self.changed(now);
@@ -399,14 +416,14 @@ impl Document {
 
     /// Takes back a step, which must be the last one.
     pub fn undo(&mut self, step: StepId, now: f64) -> Result<(), Error> {
-        self.workspace.undo_step(Origin::User, step)?;
+        self.workspace_mut().undo_step(Origin::User, step)?;
         self.changed(now);
         Ok(())
     }
 
     /// Applies an undone step again, which must be the next one.
     pub fn redo(&mut self, step: StepId, now: f64) -> Result<(), Error> {
-        self.workspace.redo_step(Origin::User, step)?;
+        self.workspace_mut().redo_step(Origin::User, step)?;
         self.changed(now);
         Ok(())
     }
@@ -418,7 +435,7 @@ impl Document {
             self.disk = Disk::Changed(changes.clone());
             return Err(SaveError::Conflict);
         }
-        let saved = self.workspace.save(Origin::User);
+        let saved = self.workspace_mut().save(Origin::User);
         self.comparison.outdate();
         self.update_backup(now);
         saved.map(|files| files.len()).map_err(SaveError::Failed)
@@ -426,7 +443,7 @@ impl Document {
 
     /// Loads the files that others have changed, as `seen`.
     pub fn reload(&mut self, seen: &StorageChanges, now: f64) -> Result<(), Error> {
-        let result = self.workspace.reload_from(seen);
+        let result = self.workspace_mut().reload_from(seen);
         self.compare_with_disk();
         result?;
         self.changed(now);
@@ -435,7 +452,7 @@ impl Document {
 
     /// Lets the next save overwrite the files that others have changed, as `seen`.
     pub fn keep_mine(&mut self, seen: &StorageChanges, now: f64) -> Result<(), Error> {
-        let result = self.workspace.keep_present(seen);
+        let result = self.workspace_mut().keep_present(seen);
         self.comparison.outdate();
         self.compare_with_disk();
         result?;
@@ -486,6 +503,103 @@ impl Document {
         };
     }
 
+    /// Returns the project for a change. While AI clients have the present state, the change
+    /// goes to a copy, and [`show_to_client`](Self::show_to_client) hands that out.
+    fn workspace_mut(&mut self) -> &mut Project {
+        Arc::make_mut(&mut self.workspace)
+    }
+
+    /// Returns the server for AI clients.
+    pub fn client(&self) -> &ClientAccess {
+        &self.client
+    }
+
+    /// Returns what the user allows AI clients at most; `None` without access.
+    pub fn client_level(&self) -> Option<Level> {
+        self.workspace.ai_consent()
+    }
+
+    /// Returns why the project itself lets AI clients change nothing.
+    pub fn client_limit(&self) -> Option<String> {
+        client::limit(&self.workspace)
+    }
+
+    /// Writes the consent of the user into the project. Nothing else does.
+    fn set_consent(&mut self, level: Option<Level>) {
+        if level != self.client_level() {
+            self.workspace_mut().set_ai_consent(level);
+        }
+        self.show_to_client();
+    }
+
+    /// Lets AI clients in with a level. A server that runs goes on with it; a new one
+    /// listens at `port`.
+    pub fn admit_client(&mut self, level: Level, port: u16, kept: &Kept) {
+        self.set_consent(Some(level));
+        if self.client.link().is_none() {
+            self.client = ClientAccess::start(&self.workspace, level, port, kept, &self.wake);
+            self.close_failed();
+        }
+    }
+
+    /// Ends the access of AI clients.
+    pub fn dismiss_client(&mut self) {
+        self.client = ClientAccess::Off;
+        self.set_consent(None);
+    }
+
+    /// Ends every session, and listens again at the same port.
+    pub fn restart_client(&mut self, kept: &Kept) {
+        if let ClientAccess::Running { address, .. } = &self.client
+            && let Some(level) = self.client_level()
+        {
+            let port = address.port();
+            self.client = ClientAccess::Off;
+            self.admit_client(level, port, kept);
+        }
+    }
+
+    /// Lets clients see the present state. A state that they have already costs nothing.
+    pub fn show_to_client(&self) {
+        if let Some(link) = self.client.link() {
+            link.show(&self.workspace);
+        }
+    }
+
+    /// Takes the result of a start of the server.
+    pub fn poll_client(&mut self) {
+        if let Some(level) = self.client_level() {
+            self.client.poll(level);
+            self.close_failed();
+        }
+    }
+
+    /// Takes the consent back when there is no server.
+    fn close_failed(&mut self) {
+        if self.client.link().is_none() {
+            self.set_consent(None);
+        }
+    }
+
+    /// Takes the edits of AI clients that wait. Returns whether the project has changed.
+    /// `is_asked` tells that a question about the present changes is open.
+    pub fn take_client_edits(&mut self, is_asked: bool, now: f64) -> bool {
+        let mut is_changed = false;
+        while let Some(link) = self.client.link()
+            && let Some(proposal) = link.proposal()
+        {
+            if self.question().is_some() {
+                proposal.refuse(Held::ChangedFiles);
+            } else if is_asked {
+                proposal.refuse(Held::Question);
+            } else if proposal.apply(&mut self.workspace, link) {
+                self.changed(now);
+                is_changed = true;
+            }
+        }
+        is_changed
+    }
+
     /// Takes the results of the watch and of the compiler.
     pub fn poll(&mut self) {
         if self.watcher.poll().is_some() {
@@ -509,7 +623,7 @@ impl Document {
 
     /// Makes the texts of an earlier run the present ones.
     pub fn restore(&mut self, texts: &Recovery, now: f64) -> Result<(), Error> {
-        self.workspace.restore(texts)?;
+        self.workspace_mut().restore(texts)?;
         self.backup = Backup::Current;
         self.changed(now);
         Ok(())

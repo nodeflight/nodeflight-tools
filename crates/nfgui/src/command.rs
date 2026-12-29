@@ -147,6 +147,8 @@ pub enum Request {
     View(ViewCommand),
     /// Shows the question about changed files again.
     AskAgain,
+    /// Shows the dialog for the access of AI clients.
+    ShowClient,
 }
 
 /// Entry of the button bar, the menu and the shortcuts.
@@ -156,6 +158,7 @@ pub enum Action {
     Save,
     Build,
     ShowChanges,
+    Client,
     Undo,
     Redo,
     /// The keys belong to the graph under the pointer, and to a text field with the
@@ -210,11 +213,12 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Open,
         Self::Save,
         Self::Build,
         Self::ShowChanges,
+        Self::Client,
         Self::Undo,
         Self::Redo,
         Self::Act(Act::Cut),
@@ -256,6 +260,7 @@ impl Action {
             Self::Save => "Save",
             Self::Build => "Build",
             Self::ShowChanges => "Show changes",
+            Self::Client => "AI client",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Act(act) => act.label(),
@@ -281,6 +286,7 @@ impl Action {
             Self::Save => icon::FLOPPY_DISK,
             Self::Build => icon::HAMMER,
             Self::ShowChanges | Self::Panel(PanelKind::Changes) => icon::GIT_DIFF,
+            Self::Client => icon::ROBOT,
             Self::Undo => icon::ARROW_COUNTER_CLOCKWISE,
             Self::Redo => icon::ARROW_CLOCKWISE,
             Self::Act(Act::Copy) => icon::COPY,
@@ -335,7 +341,9 @@ impl Action {
             Self::Up => vec![KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp)],
             // Ctrl+0 is the zoom of the whole window.
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
-            Self::Build | Self::ShowChanges | Self::NewGraph | Self::Panel(_) => Vec::new(),
+            Self::Build | Self::ShowChanges | Self::Client | Self::NewGraph | Self::Panel(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -361,6 +369,7 @@ impl Action {
             },
             Self::ShowChanges if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
+            Self::Client => Request::ShowClient,
             Self::Undo => match &situation.undo {
                 Some((step, _)) => Request::Undo(*step),
                 None => return Err("No step to undo"),

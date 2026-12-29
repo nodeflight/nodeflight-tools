@@ -32,8 +32,6 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use nf_app::Storage;
-use nf_core::netlist::Directory;
 use nf_watch::{Change, ManualWatcher, Watch};
 use nfgui::{App, FileChoice, Host, Start, Wake};
 use tempfile::TempDir;
@@ -77,10 +75,6 @@ struct TestHost {
 }
 
 impl Host for TestHost {
-    fn storage(&self, directory: &Path) -> Box<dyn Storage> {
-        Box::new(Directory(directory.to_owned()))
-    }
-
     fn watcher(&self, _wake: Wake) -> Box<dyn Watch> {
         Box::new(self.watcher.clone())
     }
@@ -279,6 +273,11 @@ impl Editor {
 
     pub fn is_enabled(&self, button: &str) -> bool {
         let node = self.harness.get_by_role_and_label(Role::Button, button);
+        !node.accesskit_node().is_disabled()
+    }
+
+    pub fn is_enabled_field(&self, name: &str) -> bool {
+        let node = self.harness.get_by_label(name);
         !node.accesskit_node().is_disabled()
     }
 

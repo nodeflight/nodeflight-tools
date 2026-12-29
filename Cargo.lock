@@ -2694,6 +2694,7 @@ dependencies = [
  "nf-core",
  "nf-diagram",
  "nf-layout",
+ "nf-mcp",
  "nf-watch",
  "rfd",
  "serde",

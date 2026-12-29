@@ -16,15 +16,21 @@
 
 //! Questions that the user answers before anything else happens.
 
+use std::net::{Ipv4Addr, SocketAddr};
+
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    Atom, Button, Context, Id, Key, Label, Modal, RichText, ScrollArea, TextEdit, Ui, vec2,
+    Atom, Button, Context, Id, Key, Label, Modal, RadioButton, RichText, ScrollArea, TextEdit, Ui,
+    vec2,
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Addition, Additions};
 use nf_diagram::{Edit, Labelling};
+use nf_mcp::http::{self, StartError};
 
 use crate::bars::counted;
+use crate::client::{self, ClientAccess, ClientError, Level};
+use crate::document::Document;
 use crate::stages::{Choice, Fate, Removal};
 
 /// Answer to the question about unsaved changes.
@@ -579,4 +585,164 @@ fn name(
         Some(NameAnswer::Cancel),
     );
     entered.or(answer)
+}
+
+/// What the user does in the dialog for AI clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientAnswer {
+    Close,
+    /// Ends the access.
+    End,
+    /// Gives access with a level. A server that starts takes the port.
+    Admit {
+        level: Level,
+        port: u16,
+    },
+    /// Starts at any free port, until the access ends.
+    FreePort(Level),
+    /// Copies the configuration for this address.
+    Copy(SocketAddr),
+    NewToken,
+}
+
+/// Dialog for the access of AI clients.
+#[derive(Debug, Clone)]
+pub struct ClientDialog {
+    /// Text of the field, which can be no port.
+    port: String,
+}
+
+/// Lowest port that a program without special rights gets.
+const FIRST_PORT: u16 = 1024;
+
+impl ClientDialog {
+    pub fn new(port: u16) -> Self {
+        Self {
+            port: port.to_string(),
+        }
+    }
+
+    fn port(&self) -> Option<u16> {
+        let port = self.port.trim().parse().ok();
+        port.filter(|port| *port >= FIRST_PORT)
+    }
+
+    /// Shows the access with the choices of the user.
+    pub fn ask(&mut self, ctx: &Context, document: &Document) -> Option<ClientAnswer> {
+        let modal = Modal::new(Id::unique("question")).show(ctx, |ui| {
+            ui.set_width(WIDTH);
+            ui.heading("AI client");
+            ui.add_space(8.0);
+            let text = "An AI client on this computer can work on the open project beside you. \
+                        The access ends with the project.";
+            ui.add(Label::new(text).wrap());
+            let mut answer = self.levels(ui, document);
+            answer = self.server(ui, document).or(answer);
+            if let Some(text) = document.client_limit() {
+                ui.add_space(8.0);
+                let text = RichText::new(text).color(ui.visuals().warn_fg_color);
+                ui.add(Label::new(text).wrap());
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let address = self.address(document);
+                let copy = Button::new("Copy configuration");
+                let copy = ui.add_enabled(address.is_some(), copy);
+                let copy = copy.on_hover_text(
+                    "Entry for the configuration of the client, with the token. Whoever has the \
+                     token gets in.",
+                );
+                if copy.clicked() {
+                    answer = address.map(ClientAnswer::Copy);
+                }
+                let renew = ui.button("New token").on_hover_text(
+                    "Ends all sessions. Each client needs the new configuration afterwards.",
+                );
+                if renew.clicked() {
+                    answer = Some(ClientAnswer::NewToken);
+                }
+                if ui.button("Close").on_hover_text("Escape").clicked() {
+                    answer = Some(ClientAnswer::Close);
+                }
+            });
+            answer
+        });
+        let closed = modal.should_close().then_some(ClientAnswer::Close);
+        modal.inner.or(closed)
+    }
+
+    /// Shows the choice of the level, or of no access.
+    fn levels(&self, ui: &mut Ui, document: &Document) -> Option<ClientAnswer> {
+        let present = document.client_level();
+        let mut answer = None;
+        ui.add_space(8.0);
+        if ui.radio(present.is_none(), "Off").clicked() && present.is_some() {
+            answer = Some(ClientAnswer::End);
+        }
+        ui.indent("Off", |ui| ui.label("No access"));
+        for level in client::LEVELS {
+            ui.add_space(8.0);
+            let port = self.port();
+            let radio = RadioButton::new(present == Some(level), client::name(level));
+            let radio = ui.add_enabled(port.is_some(), radio);
+            if radio.clicked()
+                && present != Some(level)
+                && let Some(port) = port
+            {
+                answer = Some(ClientAnswer::Admit { level, port });
+            }
+            let effect = match level {
+                Level::Read => "Reads the project as you see it, with unsaved changes",
+                Level::Edit => {
+                    "Changes the files that the project allows as well. An edit is a step to undo, \
+                     and stays unsaved until you save"
+                }
+            };
+            ui.indent(client::name(level), |ui| ui.add(Label::new(effect).wrap()));
+        }
+        answer
+    }
+
+    /// Shows the address, the port, and why there is no server.
+    fn server(&mut self, ui: &mut Ui, document: &Document) -> Option<ClientAnswer> {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.label("Address");
+            let address = self.address(document).map(http::url);
+            ui.add(Label::new(address.unwrap_or_default()).selectable(true));
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label("Port");
+            let is_on = document.client().link().is_some();
+            let field = TextEdit::singleline(&mut self.port).desired_width(60.0);
+            let field = ui.add_enabled(!is_on, field).labelled_by(label.id);
+            field.on_disabled_hover_text("Switch the access off to change the port");
+            if self.port().is_none() {
+                let text = format!("[port error]: Invalid port, range {FIRST_PORT} to 65535");
+                ui.colored_label(ui.visuals().error_fg_color, text);
+            }
+        });
+        let ClientAccess::Failed { error, level } = document.client() else {
+            return None;
+        };
+        ui.add_space(8.0);
+        let text = RichText::new(error.to_string()).color(ui.visuals().error_fg_color);
+        ui.add(Label::new(text).wrap());
+        if !matches!(error, ClientError::Start(StartError::PortInUse(_))) {
+            return None;
+        }
+        let button = ui.button("Use free port").on_hover_text(
+            "Another port until the access ends. The client needs the configuration with it.",
+        );
+        let is_chosen = button.clicked();
+        is_chosen.then_some(ClientAnswer::FreePort(*level))
+    }
+
+    /// Returns the address of the server, or the one that it gets at the next start.
+    fn address(&self, document: &Document) -> Option<SocketAddr> {
+        match document.client() {
+            ClientAccess::Running { address, .. } => Some(*address),
+            _ => Some((Ipv4Addr::LOCALHOST, self.port()?).into()),
+        }
+    }
 }

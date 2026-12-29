@@ -21,12 +21,18 @@
 
 mod support;
 
+#[path = "support/ai.rs"]
+mod ai;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Key, Modifiers, vec2};
+use serde_json::json;
 use support::common::large::{self, GridSize};
 use support::common::projects::complete;
-use support::{Editor, Place, TOP};
+use support::{Editor, PROJECT, Place, TOP};
 
 const FRAMES: usize = 300;
 /// Longest time of a frame without a change.
@@ -389,6 +395,93 @@ fn frames_with_2000_variables() {
     }
     report("two frames of the end of an entry", entries);
     assert!(still < without + BUDGET, "{still:?}");
+}
+
+/// Measures the window while an AI client asks without a pause, and then while it edits.
+#[test]
+#[ignore = "measures time"]
+fn frames_with_a_client() {
+    let place = Place::with(&large::files());
+    ai::allow(&place, PROJECT);
+    let mut editor = place.open();
+    editor.select("sum3_3");
+    let measure = |name: &str, editor: &mut Editor| {
+        let times = (0..FRAMES).map(|_| frame(editor)).collect();
+        report(name, times)
+    };
+    let drops = |name: &str, editor: &mut Editor| {
+        let mut times = Vec::new();
+        for offset in [30.0, -30.0].into_iter().cycle().take(20) {
+            editor.grab("gen0", vec2(offset, 0.0));
+            let position = editor.center("gen0");
+            editor.harness.event(eframe::egui::Event::PointerButton {
+                pos: position,
+                button: eframe::egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+            times.push(frame(editor) + frame(editor));
+            editor.settle();
+        }
+        report(name, times)
+    };
+    let without = measure("frame without access", &mut editor);
+    let alone = drops("two frames of a drop without access", &mut editor);
+
+    let client = ai::admit(&mut editor, "Edit");
+    let (is_over, calls) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let (busy, dropped) = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Relaxed) {
+                for (tool, arguments) in [
+                    ("get_graph", json!({"fields": ["block"]})),
+                    ("get_diagnostics", json!({"severity": "error"})),
+                    ("check_build", json!({})),
+                ] {
+                    let answer = client.call(tool, &arguments).expect("server answers");
+                    answer.expect("call has an answer");
+                    calls.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        let busy = measure("frame beside a busy client", &mut editor);
+        let dropped = drops("two frames of a drop beside a busy client", &mut editor);
+        is_over.store(true, Ordering::Relaxed);
+        (busy, dropped)
+    });
+    let calls = calls.into_inner();
+    println!("{calls} calls");
+    assert!(calls > 10);
+
+    // The frame that takes an edit and the one that shows it.
+    let text = place.read(TOP);
+    let after = text
+        .split_once("block gen0 ")
+        .expect("graph has the block")
+        .1;
+    let at = after.split_once("at ").expect("block has a place").1;
+    let mut at = at.split_whitespace().map(|word| word.parse::<i32>());
+    let mut next = || at.next().and_then(Result::ok).expect("place has numbers");
+    let (x, y) = (next(), next());
+    let mut taken = Vec::new();
+    for round in 1..=20 {
+        let commands = format!(
+            r#"[{{"op": "move_block", "in": "{TOP}", "name": "gen0", "at": [{}, {y}]}}]"#,
+            x + 30 * (round % 2)
+        );
+        let arguments = ai::batch(&client, &[TOP], &commands);
+        ai::edit_with(&mut editor, &client, &arguments, |editor| {
+            taken.push(frame(editor) + frame(editor));
+        });
+        editor.settle();
+    }
+    let taken = report("two frames of an edit of the client", taken);
+    for time in [without, busy] {
+        assert!(time < BUDGET, "{time:?}");
+    }
+    assert!(dropped < alone + BUDGET, "{dropped:?}");
+    // One frame of a display with 60 Hz.
+    assert!(taken < Duration::from_millis(16), "{taken:?}");
 }
 
 fn drag_of_a_wire(editor: &mut Editor) {
