@@ -29,6 +29,7 @@ pub mod failure;
 pub mod restart;
 pub mod serial;
 pub mod show;
+pub mod state;
 pub mod values;
 
 pub use build::Build;

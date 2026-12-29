@@ -16,12 +16,13 @@
 
 //! `nfdevice info`.
 
+use std::fmt::Display;
 use std::path::Path;
 
 use nf_core::model::Manifest;
 use nf_device::build;
 use nf_device::connect::{Connector, Port};
-use nfcp::identity::{Configuration, Identity};
+use nf_device::state::{Compared, Comparison, Digests, State};
 use nfcp::state::{LoadStatus, Schedule, Spans, Timing};
 
 use crate::cli::InfoArgs;
@@ -37,28 +38,25 @@ pub fn run<C: Connector>(
 ) -> Result<Status, Failure> {
     let manifest = arguments.build.as_deref().map(read_manifest).transpose()?;
     connect::session(port, |session| {
-        let target = session.capabilities()?.target;
-        let load = session.load_status()?;
-        let identity = session.identity()?;
-        let health = session.health()?;
-        let schedules = session.schedules()?;
-
-        let (config, parameters) = match identity.configuration {
-            Configuration::Loading => (None, None),
-            Configuration::Loaded {
-                config_digest,
-                param_digest,
-                ..
-            } => (Some(config_digest), param_digest),
-        };
+        let State {
+            target,
+            load,
+            identity,
+            health,
+            schedules,
+        } = State::read(session)?;
+        let digests = Digests::of(&identity);
+        let parameters = digests.and_then(|digests| digests.parameters);
+        let build = identity.build_id.to_string();
+        let commit = identity.commit.map(|commit| commit.to_string());
         let or_none = |text: Option<String>| text.unwrap_or_else(|| "-".to_owned());
         let used = format!("{} of {} bytes", health.heap_used, health.heap_size);
         for (name, value) in [
             ("target", target),
-            ("build", identity.build_id.to_string()),
-            ("commit", or_none(identity.commit.map(|c| c.to_string()))),
+            ("build", build),
+            ("commit", or_none(commit)),
             ("load", show::load(&load)),
-            ("config", or_none(config.map(|d| d.to_string()))),
+            ("config", or_none(digests.map(|d| d.config.to_string()))),
             ("parameters", or_none(parameters.map(|d| d.to_string()))),
             ("uptime", show::seconds(health.uptime)),
             ("reset", health.reset_cause.to_string()),
@@ -72,7 +70,11 @@ pub fn run<C: Connector>(
             }
         }
         let is_equal = match &manifest {
-            Some(manifest) => compare(manifest, &identity, console)?,
+            Some(manifest) => {
+                let comparison = Comparison::new(manifest, &identity);
+                print(&comparison, console)?;
+                comparison.is_equal()
+            }
             None => true,
         };
         let is_loaded = matches!(load, LoadStatus::Complete | LoadStatus::Loading);
@@ -94,43 +96,19 @@ fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
     Ok(manifest?)
 }
 
-/// Prints what differs from a build. Returns whether nothing does.
-fn compare(
-    manifest: &Manifest,
-    identity: &Identity,
-    console: &mut Console<'_>,
-) -> Result<bool, Failure> {
-    let (config, parameters) = match identity.configuration {
-        Configuration::Loading => (None, None),
-        Configuration::Loaded {
-            config_digest,
-            param_digest,
-            ..
-        } => (Some(config_digest), param_digest),
-    };
-    let text = |digest: Option<nfcp::identity::Digest>| digest.map(|digest| digest.to_string());
-    let mut is_equal = true;
-    for (name, expected, found) in [
-        (
-            "firmware",
-            manifest.firmware.build_id.to_string(),
-            Some(identity.build_id.to_string()),
-        ),
-        ("config", manifest.config_digest.to_string(), text(config)),
-        (
-            "parameters",
-            manifest.param_digest.to_string(),
-            text(parameters),
-        ),
-    ] {
-        if found.as_ref() == Some(&expected) {
-            console.line(format!("{name} of build: equal"))?;
-        } else {
-            console.line(format!("{name} of build: differs, {expected}"))?;
-            is_equal = false;
-        }
+/// Prints what differs from a build.
+fn print(comparison: &Comparison, console: &mut Console<'_>) -> Result<(), Failure> {
+    let configuration = &comparison.configuration;
+    console.line(compared("firmware", &comparison.firmware))?;
+    console.line(compared("config", &configuration.config))?;
+    console.line(compared("parameters", &configuration.parameters))
+}
+
+fn compared<E: Display, F>(name: &str, compared: &Compared<E, F>) -> String {
+    match compared {
+        Compared::Equal => format!("{name} of build: equal"),
+        Compared::Differs { expected, .. } => format!("{name} of build: differs, {expected}"),
     }
-    Ok(is_equal)
 }
 
 /// Returns a table with the times in microseconds; `-` for a time that does
