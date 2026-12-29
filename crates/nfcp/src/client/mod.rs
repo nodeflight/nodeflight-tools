@@ -21,7 +21,7 @@ mod files;
 mod requests;
 mod restart;
 
-pub use files::{Comparison, StagedFile};
+pub use files::{Comparison, FileRead, StagedFile};
 pub use restart::{BootLoaderStart, UptimeSample};
 
 use std::collections::VecDeque;
@@ -62,11 +62,21 @@ pub struct Client<T, C> {
     decoder: Decoder,
     /// Replies that arrived and are not yet matched with a request.
     replies: VecDeque<Reply>,
-    logs: VecDeque<LogMessage>,
+    logs: VecDeque<Logged>,
+    /// Number of the first ones in `logs` from before the last abort sequence.
+    ended_logs: usize,
     log_source: LogSource,
     /// Sequence number of the last request.
     sequence: u8,
     session_ids: fastrand::Rng,
+}
+
+/// Log message with the time of its arrival.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logged {
+    /// Time of the clock of the client.
+    pub at: Duration,
+    pub message: LogMessage,
 }
 
 /// Session that the received log messages belong to.
@@ -96,6 +106,7 @@ impl<T: Transport, C: Clock> Client<T, C> {
             decoder: Decoder::new(),
             replies: VecDeque::new(),
             logs: VecDeque::new(),
+            ended_logs: 0,
             log_source: LogSource::Own,
             sequence: session_ids.u8(..),
             session_ids,
@@ -104,7 +115,14 @@ impl<T: Transport, C: Clock> Client<T, C> {
 
     /// Returns the received log messages, the oldest first, and removes them.
     pub fn take_logs(&mut self) -> Vec<LogMessage> {
-        self.logs.drain(..).collect()
+        let logs = self.drain_logs(self.logs.len());
+        logs.into_iter().map(|logged| logged.message).collect()
+    }
+
+    /// Removes the first `count` log messages.
+    fn drain_logs(&mut self, count: usize) -> Vec<Logged> {
+        self.ended_logs = self.ended_logs.saturating_sub(count);
+        self.logs.drain(..count).collect()
     }
 
     /// Returns the transport.
@@ -218,6 +236,7 @@ impl<T: Transport, C: Clock> Client<T, C> {
                     if let LogSource::Earlier { kept } = self.log_source {
                         self.logs.truncate(kept);
                     }
+                    self.ended_logs = self.logs.len();
                 }
                 Some(Received::Dropped(_)) | None => {}
             }
@@ -237,7 +256,10 @@ impl<T: Transport, C: Clock> Client<T, C> {
                 op,
                 payload,
             }) => match Information::decode(op, payload) {
-                Ok(Information::Log(message)) => self.logs.push_back(message),
+                Ok(Information::Log(message)) => {
+                    let at = self.clock.now();
+                    self.logs.push_back(Logged { at, message });
+                }
                 Ok(Information::Rejection(rejection)) => {
                     self.replies.push_back(Reply::Rejection(rejection));
                 }
@@ -275,13 +297,27 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
         self.client.take_logs()
     }
 
+    /// Returns the received log messages with the times of their arrival, the oldest
+    /// first, and removes them.
+    pub fn take_timed_logs(&mut self) -> Vec<Logged> {
+        self.client.drain_logs(self.client.logs.len())
+    }
+
+    /// Returns the log messages from before the last abort sequence of the device, and
+    /// removes them. After [`Error::SessionRestarted`], these are the ones of the old
+    /// session, and the others belong to the new one.
+    pub fn take_ended_logs(&mut self) -> Vec<Logged> {
+        self.client.drain_logs(self.client.ended_logs)
+    }
+
     /// Returns the oldest log message, or waits for one until `timeout`. A
     /// `timeout` of zero returns only messages that earlier calls received.
     pub fn wait_log(&mut self, timeout: Duration) -> Result<Option<LogMessage>, Error> {
         let deadline = self.client.clock.now().saturating_add(timeout);
         loop {
-            if let Some(message) = self.client.logs.pop_front() {
-                return Ok(Some(message));
+            if !self.client.logs.is_empty() {
+                let first = self.client.drain_logs(1).pop();
+                return Ok(first.map(|logged| logged.message));
             }
             self.keep_alive()?;
             // A refresh receives log messages as well.
@@ -352,8 +388,9 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
         Ok(true)
     }
 
-    /// Waits for `duration` and keeps the session alive.
-    fn pause(&mut self, duration: Duration) -> Result<(), Error> {
+    /// Waits for `duration` and keeps the session alive. The log messages that arrive stay
+    /// in the client.
+    pub fn pause(&mut self, duration: Duration) -> Result<(), Error> {
         let deadline = self.client.clock.now() + duration;
         while self.receive_until(deadline)? {
             self.keep_alive()?;

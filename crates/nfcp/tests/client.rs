@@ -22,6 +22,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use common::{client, content, name, path, setup};
+use nfcp::Clock as _;
 use nfcp::cap::{
     Argument, ArgumentMode, ArgumentType, LinkType, Module, Output, Peripheral, PeripheralType,
     Resource, ResourceOption, VectorSize,
@@ -424,6 +425,60 @@ fn export() {
     assert_eq!(session.read_file(&path("/ext/a")).unwrap(), b"a");
     let error = session.export(&VolumeName::new("int").unwrap());
     assert_eq!(error.unwrap_err().failure(), Some(Failure::NotFound));
+}
+
+#[test]
+fn reading_in_parts() {
+    let simulator = Simulator::new(setup());
+    let data = content(20_000);
+    simulator.put("/ext/a", &data);
+    simulator.put("/ext/b", b"");
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let mut file = session.open_file(&path("/ext/a")).unwrap();
+    assert_eq!((file.size(), file.position()), (20_000, 0));
+    let mut read = Vec::new();
+    while !file.is_complete() {
+        // Requests that leave the file open.
+        session.identity().unwrap();
+        session.list(Directory::Root).unwrap();
+        session.compare_file(&path("/ext/a"), &data).unwrap();
+        let part = session.read_part(&mut file).unwrap();
+        assert!(!part.is_empty());
+        read.extend(part);
+        assert_eq!(file.position() as usize, read.len());
+    }
+    assert_eq!(read, data);
+    assert_eq!(session.read_part(&mut file).unwrap(), b"");
+    // An open file refuses the removal, and a closed one does not.
+    let error = session.remove(&path("/ext/a")).unwrap_err();
+    assert_eq!(error.failure(), Some(Failure::Busy));
+    session.close_file(file).unwrap();
+    session.remove(&path("/ext/a")).unwrap();
+
+    let file = session.open_file(&path("/ext/b")).unwrap();
+    assert!(file.is_complete());
+    session.close_file(file).unwrap();
+}
+
+#[test]
+fn log_messages_have_the_time_of_their_arrival() {
+    let simulator = Simulator::new(setup());
+    let clock = simulator.clock();
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let start = clock.now();
+    simulator.log_every(SECOND);
+    session.pause(3 * SECOND + SECOND / 2).unwrap();
+    let logs = session.take_timed_logs();
+    let messages: Vec<LogMessage> = logs.iter().map(|log| log.message.clone()).collect();
+    assert_eq!(messages, [tick(0), tick(1), tick(2)]);
+    for (log, number) in logs.iter().zip(1..) {
+        let late = log.at - (start + number * SECOND);
+        assert!(late < Duration::from_millis(20), "{late:?}");
+    }
+    assert_eq!(session.take_timed_logs(), []);
+    session.identity().unwrap();
 }
 
 #[test]

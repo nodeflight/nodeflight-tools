@@ -57,16 +57,42 @@ All operations are methods of the session. `Session::call` sends any single
 
 - A request is sent up to 3 times, 1 s apart, with the same sequence number.
 - Each call first refreshes the session if the last refresh is 500 ms old. A
-  caller without requests calls `wait_log`, which refreshes as well. The device
+  caller without requests calls `wait_log` or `pause`, which refresh as well. The device
   ends a session after 5 s without a refresh.
 - `Error::SessionRestarted` reports that the device opened the session anew,
   after a restart or a timeout. The open file of the old session is gone. The
   session is usable again.
 - Log messages arrive during any call. The client keeps them until `take_logs` or
   `wait_log`, without a limit, also after the end of a session.
+- `take_timed_logs` returns them as `Logged`, with the time of the clock of the client at the
+  arrival. The protocol has no time of the device for a line. After `SessionRestarted`,
+  `take_ended_logs` returns the lines of the old session alone.
 - Dropping a session sends nothing. `close` ends it on the device.
 
 ### Files
+
+`read_file` reads a whole file. `open_file`, `read_part` and `close_file` read it in parts, one
+request each, with other work of the caller in between:
+
+```rust
+let mut file = session.open_file(&path)?;
+while !file.is_complete() {
+    data.extend(session.read_part(&mut file)?);
+    println!("{} of {} bytes", file.position(), file.size());
+}
+session.close_file(file)?;
+```
+
+A session has one open file on the device. These requests are possible while it is open:
+
+| Request | Effect on the open file |
+| - | - |
+| Listing, `STAT`, `CHECKSUM`, classes `MGMT`, `CAP`, `STATE` and `PARAM` | None |
+| Any operation that opens a file, `read_file` included | Closes it. The next `read_part` reads the other file or fails |
+| `RENAME`, `REMOVE`, `EXPORT` | None: the device refuses them |
+
+A `FileRead` that is dropped leaves the file open until the next open or the end of the
+session.
 
 `write_file` compares the stored file with the data by `FILE CHECKSUM`, as a
 `FILE CLOSE` also succeeds after a restart that lost the data. A failure leaves a

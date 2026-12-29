@@ -21,7 +21,7 @@ mod common;
 use std::time::Duration;
 
 use common::{client, content, name, path, setup};
-use nfcp::client::BootLoaderStart;
+use nfcp::client::{BootLoaderStart, Logged};
 use nfcp::error::{DecodeError, Error, Failure, ReplaceOutcome};
 use nfcp::file::{DevicePath, Existing};
 use nfcp::mgmt::{LogMessage, RejectionKind};
@@ -549,6 +549,31 @@ fn log_messages_survive_a_restart() {
         })
         .collect();
     assert_eq!(texts, ["before", "after"]);
+}
+
+/// The port stays, so lines of both sessions arrive before the client knows of the restart.
+#[test]
+fn log_messages_of_an_ended_session() {
+    let text = |logs: Vec<Logged>| {
+        let texts = logs.into_iter().map(|log| match log.message {
+            LogMessage::Task { text, .. } => text,
+            other => panic!("{other:?}"),
+        });
+        texts.collect::<Vec<_>>()
+    };
+    let simulator = Simulator::new(setup());
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    assert_eq!(session.take_ended_logs(), []);
+    simulator.log("main", "before");
+    simulator.restart();
+    let error = session.pause(10 * SECOND).unwrap_err();
+    assert!(matches!(error, Error::SessionRestarted), "{error}");
+    simulator.log("main", "after");
+    session.identity().unwrap();
+    assert_eq!(text(session.take_ended_logs()), ["before"]);
+    assert_eq!(session.take_ended_logs(), []);
+    assert_eq!(text(session.take_timed_logs()), ["after"]);
 }
 
 /// A transfer over a link with random faults succeeds with the right content or

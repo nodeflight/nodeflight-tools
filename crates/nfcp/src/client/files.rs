@@ -72,6 +72,34 @@ impl StagedFile {
     }
 }
 
+/// Open file of the session, which [`Session::read_part`] reads from its start to its end.
+///
+/// A session has one open file on the device. Any other operation that opens a file, such as
+/// [`Session::read_file`] and [`Session::write_file`], closes this one, and the next part
+/// would come from another file or fail. Listings, checksums and the requests of the other
+/// classes leave it open.
+#[derive(Debug)]
+pub struct FileRead {
+    size: u32,
+    position: u32,
+}
+
+impl FileRead {
+    /// Returns the size of the file when it was opened.
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    /// Returns the number of bytes that were read.
+    pub fn position(&self) -> u32 {
+        self.position
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.position >= self.size
+    }
+}
+
 /// Failure of an upload.
 enum UploadError {
     /// The device refused to open the file and changed nothing.
@@ -109,27 +137,48 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
 
     /// Reads a whole file. The CRC-32 of every chunk is checked.
     pub fn read_file(&mut self, path: &DevicePath) -> Result<Vec<u8>, Error> {
-        let mode = Mode::Read;
-        let size = self.call(&Open { mode, path })?;
-        let data = self.read_open_file(size);
+        let mut file = self.open_file(path)?;
+        let data = self.read_rest(&mut file);
         self.close_after(data)
     }
 
-    fn read_open_file(&mut self, size: u32) -> Result<Vec<u8>, Error> {
+    fn read_rest(&mut self, file: &mut FileRead) -> Result<Vec<u8>, Error> {
         let mut data = Vec::new();
-        let mut offset = 0;
-        while offset < size {
-            let chunk = (self.information.max_packet - READ_OVERHEAD).min(MAX_CHUNK);
-            let length = u16::try_from(size - offset).map_or(chunk, |rest| rest.min(chunk));
-            let read = self.call(&Read { offset, length })?;
-            if read.is_empty() {
-                return Err(Error::FileEnded { offset });
-            }
-            // The reply is at most `length`, so the sum is at most `size`.
-            offset += read.len() as u32;
-            data.extend(read);
+        while !file.is_complete() {
+            data.extend(self.read_part(file)?);
         }
         Ok(data)
+    }
+
+    /// Opens a file to read it in parts, between which the caller can do other work in the
+    /// session. [`close_file`](Self::close_file) closes it, also before its end.
+    pub fn open_file(&mut self, path: &DevicePath) -> Result<FileRead, Error> {
+        let mode = Mode::Read;
+        let size = self.call(&Open { mode, path })?;
+        Ok(FileRead { size, position: 0 })
+    }
+
+    /// Reads the next part of a file with one request, and checks its CRC-32. Returns no
+    /// bytes at the end of the file only.
+    pub fn read_part(&mut self, file: &mut FileRead) -> Result<Vec<u8>, Error> {
+        if file.is_complete() {
+            return Ok(Vec::new());
+        }
+        let offset = file.position;
+        let chunk = (self.information.max_packet - READ_OVERHEAD).min(MAX_CHUNK);
+        let length = u16::try_from(file.size - offset).map_or(chunk, |rest| rest.min(chunk));
+        let read = self.call(&Read { offset, length })?;
+        if read.is_empty() {
+            return Err(Error::FileEnded { offset });
+        }
+        // The reply is at most `length`, so the sum is at most `size`.
+        file.position += read.len() as u32;
+        Ok(read)
+    }
+
+    /// Closes a file on the device.
+    pub fn close_file(&mut self, _file: FileRead) -> Result<(), Error> {
+        self.call(&Close)
     }
 
     /// Closes the open file and returns `result`, or the failure of the close.
