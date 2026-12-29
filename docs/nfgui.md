@@ -911,9 +911,9 @@ Those of USB devices come first. `List again` reads the list anew.
 
 The editor opens no port before the press of `Connect` in the dialog. The device that was
 connected last while the project was open is selected and marked with `last used with this
-project`. The editor knows it by its USB serial number, also at another path, and a port
-without one by the path. The device belongs to the project that is open when it answers for the
-first time. Without a project, nothing is remembered.
+project`. The editor knows it by its USB serial number and the number of its USB interface, also
+at another path, and a port without a serial number by the path. The device belongs to the
+project that is open when it answers for the first time. Without a project, nothing is remembered.
 
 A port has one user. While the editor is connected, `nfdevice` cannot use the port, and a port
 that another program has open gives an error in the panel.
@@ -941,10 +941,15 @@ The editor reads the state once per second. The panel has the values of
 
 | Event | Effect |
 | - | - |
-| The device is silent, or the port is gone | The panel shows `Link to device lost` with the reason and the last state. The editor tries the same port each second until `Disconnect` |
-| The device comes back | The connection goes on. A restart counts in `Restarts` |
-| Another chip answers at the port | `[device error]: Connection ended, other device at <port>: expected chip ID <id>, found <id>`. The editor asks the other device for nothing but the ID |
+| The device is silent, or the port is gone | The panel shows `Link to device lost` with the reason and the last state. The editor looks for the device each second until `Disconnect` |
+| The device comes back | The connection goes on, also at another path. A restart counts in `Restarts` |
+| Another chip answers at the port, such as another board at the same debug probe | `[device error]: Connection ended, other chip at <port>: expected ID <id>, found <id>`. The editor asks the other device for nothing but the ID |
 | The port does not open, or nothing answers at the first attempt | The connection ends, and the panel has the reason |
+
+A USB device that restarts can get another path. The editor therefore looks for a lost device at
+the port with its USB serial number and interface number, and opens no port of another device.
+Where the system does not give the interface, it tries the ports with the serial number, the last
+path first. A port without a serial number is tried at its path only.
 
 ### Comparison with the project
 

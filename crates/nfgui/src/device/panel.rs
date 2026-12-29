@@ -54,8 +54,8 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
         revealing(ui, |ui| match &device.link {
             Link::Disconnected(cause) => {
                 ui.label("Not connected");
-                if let Cause::Ended { port, end } = cause {
-                    error(ui, ended(port, end));
+                if let Cause::Ended(end) = cause {
+                    error(ui, ended(end));
                 }
                 ui.add_space(4.0);
                 let button = ui.button("Connect...");
@@ -91,8 +91,11 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
             Link::Lost {
                 port, board, error, ..
             } => {
-                let path = port.path.display();
-                self::error(ui, format!("Link to device lost, next attempts at {path}"));
+                let place = match port.usb_serial() {
+                    Some(serial) => format!("USB device with serial {serial}"),
+                    None => port.path.display().to_string(),
+                };
+                self::error(ui, format!("Link to device lost, next attempts at {place}"));
                 ui.add(Label::new(RichText::new(error).weak()).wrap());
                 disconnect(ui, requests);
                 ui.separator();
@@ -117,15 +120,19 @@ fn disconnect(ui: &mut Ui, requests: &mut Vec<Request>) {
 }
 
 /// Returns why a connection has ended.
-fn ended(port: &PortInfo, end: &End) -> String {
+fn ended(end: &End) -> String {
     match end {
         End::Failed(error) => error.clone(),
-        End::OtherChip { expected, found } => {
+        End::OtherChip {
+            path,
+            expected,
+            found,
+        } => {
             let [expected, found] = [expected, found].map(chip);
-            let path = port.path.display();
+            let path = path.display();
             format!(
-                "[device error]: Connection ended, other device at {path}: expected chip ID \
-                 {expected}, found {found}"
+                "[device error]: Connection ended, other chip at {path}: expected ID {expected}, \
+                 found {found}"
             )
         }
     }
@@ -260,7 +267,7 @@ pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect 
     let (error, warning) = (visuals.error_fg_color, visuals.warn_fg_color);
     let (text, color) = match &device.link {
         Link::Disconnected(Cause::User) => ("Not connected".to_owned(), None),
-        Link::Disconnected(Cause::Ended { .. }) => ("Connection ended".to_owned(), Some(error)),
+        Link::Disconnected(Cause::Ended(_)) => ("Connection ended".to_owned(), Some(error)),
         Link::Opening { .. } => ("Connecting".to_owned(), None),
         Link::Connected { board, .. } => {
             let relation = verdict.map(|verdict| &verdict.relation);

@@ -26,6 +26,7 @@ pub mod common;
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -48,20 +49,27 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct State {
     device: Device,
     ports: Mutex<Vec<PortInfo>>,
+    /// Path at which the device answers. Every other USB port of the list is silent.
+    path: Mutex<PathBuf>,
     /// Paths that were opened.
     opened: Mutex<Vec<PathBuf>>,
     /// Time of the simulation that the thread can use; `None` lets it run on.
     limit: Mutex<Option<Duration>>,
     /// The device answers nothing.
     is_silent: Mutex<bool>,
+    open_ports: AtomicUsize,
 }
 
 /// Computer with a simulated device. Clones refer to the same one.
 #[derive(Clone)]
 pub struct Bench(Arc<State>);
 
-/// Returns a port of a USB device.
+/// Returns a port of a USB device, whose interface is not known.
 pub fn usb(path: &str, product: &str, serial: &str) -> PortInfo {
+    usb_port(path, product, serial, None)
+}
+
+pub fn usb_port(path: &str, product: &str, serial: &str, interface: Option<u8>) -> PortInfo {
     PortInfo {
         path: path.into(),
         kind: PortKind::Usb(UsbDevice {
@@ -70,6 +78,7 @@ pub fn usb(path: &str, product: &str, serial: &str) -> PortInfo {
             manufacturer: Some("Maker".to_owned()),
             product: Some(product.to_owned()),
             serial: Some(serial.to_owned()),
+            interface,
         }),
     }
 }
@@ -93,8 +102,10 @@ impl Bench {
             limit: Mutex::new(Some(device.simulator().clock().now())),
             device,
             ports: Mutex::new(vec![uart("ttyS0"), usb(PORT, "Probe", "77")]),
+            path: Mutex::new(PORT.into()),
             opened: Mutex::default(),
             is_silent: Mutex::default(),
+            open_ports: AtomicUsize::default(),
         }))
     }
 
@@ -110,6 +121,16 @@ impl Bench {
 
     pub fn set_ports(&self, ports: Vec<PortInfo>) {
         *self.0.ports.lock().unwrap() = ports;
+    }
+
+    /// Puts the device at a path. A connection that is open keeps the wire of the old one.
+    pub fn move_to(&self, path: &str) {
+        *self.0.path.lock().unwrap() = path.into();
+    }
+
+    /// Returns the number of connections that are open.
+    pub fn open_ports(&self) -> usize {
+        self.0.open_ports.load(Ordering::Relaxed)
     }
 
     /// Returns the paths of the ports that were opened, in this order.
@@ -237,6 +258,14 @@ impl Editor {
 pub struct Wire {
     inner: common::Wire,
     bench: Bench,
+    /// The port has something else than the device behind it.
+    is_silent: bool,
+}
+
+impl Drop for Wire {
+    fn drop(&mut self) {
+        self.bench.0.open_ports.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl Transport for Wire {
@@ -250,7 +279,7 @@ impl Transport for Wire {
     }
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        if *self.bench.0.is_silent.lock().unwrap() {
+        if self.is_silent || *self.bench.0.is_silent.lock().unwrap() {
             return Ok(());
         }
         self.inner.write(bytes)
@@ -288,9 +317,17 @@ impl Connector for Bench {
 
     fn open(&self, port: &Path) -> Result<Wire, ConnectError> {
         self.0.opened.lock().unwrap().push(port.to_owned());
+        let is_device = *self.0.path.lock().unwrap() == port;
+        if !is_device && self.usb_serial(port).is_none() {
+            let error = format!("Missing port {}", port.display());
+            return Err(ConnectError::new(error));
+        }
+        let inner = self.0.device.open(Path::new(PORT))?;
+        self.0.open_ports.fetch_add(1, Ordering::Relaxed);
         Ok(Wire {
-            inner: self.0.device.open(port)?,
+            inner,
             bench: self.clone(),
+            is_silent: !is_device,
         })
     }
 
@@ -309,11 +346,15 @@ impl Connector for Bench {
         common::EmptyBus
     }
 
-    fn usb_serial(&self, _: &Path) -> Option<String> {
-        None
+    fn usb_serial(&self, port: &Path) -> Option<String> {
+        let ports = self.0.ports.lock().unwrap();
+        let port = ports.iter().find(|own| own.path == port)?;
+        port.usb_serial().map(str::to_owned)
     }
 
-    fn ports_of(&self, _: &str) -> Vec<PathBuf> {
-        Vec::new()
+    fn ports_of(&self, serial: &str) -> Vec<PathBuf> {
+        let ports = self.0.ports.lock().unwrap();
+        let ports = ports.iter().filter(|own| own.usb_serial() == Some(serial));
+        ports.map(|own| own.path.clone()).collect()
     }
 }

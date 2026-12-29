@@ -91,6 +91,7 @@ fn described(port: SerialPortInfo) -> PortInfo {
             manufacturer: usb.manufacturer,
             product: usb.product,
             serial: usb.serial_number,
+            interface: usb.interface,
         }),
         SerialPortType::PciPort | SerialPortType::BluetoothPort | SerialPortType::Unknown => {
             PortKind::Other
@@ -265,12 +266,16 @@ mod tests {
                     serial_number: serial.map(str::to_owned),
                     manufacturer: manufacturer.map(str::to_owned),
                     product: product.map(str::to_owned),
+                    interface: Some(2),
                 }),
             });
             assert_eq!(port.path, Path::new("/dev/ttyACM0"));
             assert_eq!(port.usb_serial(), serial);
             match port.kind {
-                PortKind::Usb(device) => device.to_string(),
+                PortKind::Usb(device) => {
+                    assert_eq!(device.interface, Some(2));
+                    device.to_string()
+                }
                 PortKind::Other => panic!("port has a USB device"),
             }
         };

@@ -31,7 +31,7 @@ use nfcp::Clock;
 use nfcp::param::Setting;
 use nfgui::{PanelKind, Start, ViewCommand};
 
-use device::{Bench, Device, PORT, ask, uart, usb};
+use device::{Bench, Device, PORT, ask, uart, usb, usb_port};
 use support::{Editor, PROJECT, Place};
 
 const PROBE: &str = "sim, Maker Probe, serial 77";
@@ -469,15 +469,15 @@ fn a_silent_device_does_not_hold_the_window() {
     assert!(start.elapsed() < Duration::from_secs(10));
 
     bench.pass_until(&mut editor, |editor| {
-        editor.has("Link to device lost, next attempts at sim")
+        editor.has("Link to device lost, next attempts at USB device with serial 77")
     });
     assert!(has_status(&editor, &target("link lost")));
     assert!(editor.has("Last state") && editor.has("a1b2"));
     bench.silence(false);
     bench.pass_until(&mut editor, |editor| editor.has(RUNS));
     assert!(!editor.has_part("restart since"), "the device ran on");
-    // The transport opens again, and never the port of another choice.
-    assert_eq!(bench.opened().len(), 1);
+    // The port of another choice never opens.
+    assert!(bench.opened().iter().all(|port| port == Path::new(PORT)));
 }
 
 #[test]
@@ -510,7 +510,7 @@ fn a_port_that_vanishes_comes_back() {
 }
 
 #[test]
-fn another_board_at_the_port_ends_the_connection() {
+fn another_board_at_the_same_probe_ends_the_connection() {
     let place = Place::new();
     let bench = Bench::running("gui_other", &place);
     let mut editor = bench.connected(&place);
@@ -520,8 +520,7 @@ fn another_board_at_the_port_ends_the_connection() {
     simulator.configure(|setup| setup.chip_id = vec![0xc3, 0xd4]);
     let count = simulator.requests().len();
     bench.device().unplug(None);
-    let text = "[device error]: Connection ended, other device at sim: expected chip ID a1b2, \
-                found c3d4";
+    let text = "[device error]: Connection ended, other chip at sim: expected ID a1b2, found c3d4";
     bench.pass_until(&mut editor, |editor| editor.has(text));
     assert!(has_status(&editor, "Connection ended"));
     assert!(editor.has("Connect...") && !editor.has("Target"));
@@ -536,6 +535,146 @@ fn another_board_at_the_port_ends_the_connection() {
     bench.pass(Duration::from_secs(5));
     editor.steps(20);
     assert_eq!(simulator.clock().now(), now, "no thread is left");
+}
+
+/// Removes the device from its port, and waits until the window has noticed.
+fn unplug(bench: &Bench, editor: &mut Editor) {
+    bench.device().unplug(Some(0));
+    bench.pass_until(editor, |editor| editor.has_part("Link to device lost"));
+}
+
+#[test]
+fn a_usb_device_comes_back_at_another_path() {
+    let place = Place::new();
+    let bench = Bench::running("gui_moved", &place);
+    let mut editor = bench.connected(&place);
+    assert_eq!(bench.open_ports(), 1);
+    unplug(&bench, &mut editor);
+    assert!(editor.has("Link to device lost, next attempts at USB device with serial 77"));
+    // The port closes before the first attempt, for which the time has not come.
+    editor.until(|_| bench.open_ports() == 0);
+
+    // Another device has the path of the first one.
+    bench.set_ports(vec![usb(PORT, "Other", "78"), uart("ttyS0")]);
+    bench.move_to("new");
+    bench.device().simulator().restart();
+    bench.device().unplug(None);
+    let missing = "[port error]: Missing port with USB serial number 77";
+    bench.pass_until(&mut editor, |editor| editor.has(missing));
+    bench.pass(Duration::from_secs(5));
+    editor.steps(20);
+    assert_eq!(bench.opened(), [Path::new(PORT)]);
+
+    let ports = vec![usb(PORT, "Other", "78"), usb("new", "Probe", "77")];
+    bench.set_ports(ports);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    assert_eq!(bench.opened(), [PORT, "new"].map(Path::new));
+    assert!(editor.has("new\nMaker Probe, serial 77"));
+    assert!(editor.has("1 restart since the connection"));
+    editor.close();
+    drop(editor);
+
+    // Of two ports of the device, the project has the last one.
+    bench.set_ports(vec![usb(PORT, "Probe", "77"), usb("new", "Probe", "77")]);
+    let mut editor = bench.open(&place);
+    ask(&mut editor);
+    let last = format!("new, Maker Probe, serial 77{LAST}");
+    assert!(is_chosen(&editor, &last));
+}
+
+#[test]
+fn a_new_path_belongs_to_the_project_of_the_board() {
+    let place = Place::new();
+    let other = Place::new();
+    let bench = Bench::running("gui_moved_other", &place);
+    let mut editor = bench.connected(&place);
+    editor.choice.replace(Some(other.path(PROJECT)));
+    editor.key(Modifiers::COMMAND, Key::O);
+    editor.until(|editor| editor.has(RUNS));
+    unplug(&bench, &mut editor);
+    bench.set_ports(vec![usb("new", "Probe", "77")]);
+    bench.move_to("new");
+    bench.device().unplug(None);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    editor.press("Disconnect");
+    ask(&mut editor);
+    assert!(!is_chosen(&editor, "new, Maker Probe, serial 77"));
+}
+
+/// A board has a port for its log beside the one of the connection.
+#[test]
+fn the_interface_tells_two_ports_of_a_device_apart() {
+    let place = Place::new();
+    let bench = Bench::running("gui_interface", &place);
+    let port = |path: &str, interface| usb_port(path, "Probe", "77", Some(interface));
+    bench.set_ports(vec![port(PORT, 0), port("log", 2)]);
+    let mut editor = bench.connected(&place);
+    unplug(&bench, &mut editor);
+
+    // The log is back first, at the old path of the other port.
+    bench.set_ports(vec![port(PORT, 2)]);
+    bench.move_to("new");
+    bench.device().unplug(None);
+    let missing = "[port error]: Missing port with USB serial number 77, interface 0";
+    bench.pass_until(&mut editor, |editor| editor.has(missing));
+    bench.set_ports(vec![port(PORT, 2), port("new", 0)]);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    assert_eq!(bench.opened(), [PORT, "new"].map(Path::new));
+    editor.close();
+    drop(editor);
+
+    bench.set_ports(vec![port("new", 2), port("other", 0)]);
+    let mut editor = bench.open(&place);
+    ask(&mut editor);
+    let last = format!("other, Maker Probe, serial 77{LAST}");
+    assert!(is_chosen(&editor, &last));
+}
+
+#[test]
+fn a_usb_device_without_interfaces_is_tried_at_each_port() {
+    let place = Place::new();
+    let bench = Bench::running("gui_two", &place);
+    let two = |a, b| {
+        vec![
+            usb("0", "Other", "78"),
+            usb(a, "Probe", "77"),
+            usb(b, "Probe", "77"),
+        ]
+    };
+    bench.set_ports(two("a", PORT));
+    let mut editor = bench.connected(&place);
+    unplug(&bench, &mut editor);
+    bench.device().unplug(None);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    // The last path is the first one.
+    assert_eq!(bench.opened(), [PORT, PORT].map(Path::new));
+
+    unplug(&bench, &mut editor);
+    bench.set_ports(two("b", "c"));
+    bench.move_to("c");
+    bench.device().unplug(None);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    let opened = bench.opened();
+    assert_eq!(opened[2..], ["b", "c"].map(Path::new));
+    assert_eq!(bench.open_ports(), 1);
+}
+
+#[test]
+fn a_port_without_a_serial_number_keeps_its_path() {
+    let place = Place::new();
+    let bench = Bench::running("gui_uart", &place);
+    bench.set_ports(vec![uart(PORT)]);
+    let mut editor = bench.connected(&place);
+    unplug(&bench, &mut editor);
+    assert!(editor.has("Link to device lost, next attempts at sim"));
+    bench.set_ports(vec![uart("new")]);
+    bench.move_to("new");
+    bench.device().unplug(None);
+    let missing = "[port error]: Missing port sim";
+    bench.pass_until(&mut editor, |editor| editor.has(missing));
+    bench.move_to(PORT);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    assert!(bench.opened().iter().all(|port| port == Path::new(PORT)));
 }
 
 #[test]

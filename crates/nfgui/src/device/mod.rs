@@ -25,6 +25,7 @@ mod panel;
 mod worker;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -85,10 +86,7 @@ enum Link {
 enum Cause {
     /// The user has not asked for one, or has ended it.
     User,
-    Ended {
-        port: PortInfo,
-        end: End,
-    },
+    Ended(End),
 }
 
 /// Device with its last state.
@@ -109,6 +107,14 @@ enum DeviceFile {
     Asked,
     Read(Digest),
     Unreadable(String),
+}
+
+/// Port at which the device of the connection answers.
+pub enum Found {
+    /// For the first time.
+    First(PortInfo),
+    /// At another path than before.
+    Moved(PortInfo),
 }
 
 impl Device {
@@ -142,7 +148,7 @@ impl Device {
         self.disconnect();
         let last = self.leaving.take();
         let (access, wake) = (self.access.clone(), self.wake.clone());
-        let worker = Worker::start(access, port.path.clone(), last, wake);
+        let worker = Worker::start(access, port.clone(), last, wake);
         self.link = Link::Opening { port, worker };
     }
 
@@ -165,17 +171,21 @@ impl Device {
         }
     }
 
-    /// Takes the messages of the thread. Returns the port of a device that has answered for
-    /// the first time.
-    pub fn poll(&mut self) -> Option<PortInfo> {
-        let mut found = None;
+    /// Takes the messages of the thread. Returns the ports at which the device has turned up.
+    pub fn poll(&mut self) -> Vec<Found> {
+        let mut found = Vec::new();
         while let Some(message) = self.link.worker().and_then(Worker::next) {
-            if let (Message::Connected { .. }, Link::Opening { port, .. }) = (&message, &self.link)
-            {
-                found = Some(port.clone());
-            }
             let link = std::mem::replace(&mut self.link, Link::Disconnected(Cause::User));
+            let last = link.path().map(Path::to_owned);
+            let is_first = matches!(message, Message::Connected { .. });
             self.link = link.after(message);
+            if let Link::Connected { port, .. } = &self.link {
+                if is_first {
+                    found.push(Found::First(port.clone()));
+                } else if last.as_ref() != Some(&port.path) {
+                    found.push(Found::Moved(port.clone()));
+                }
+            }
         }
         found
     }
@@ -210,6 +220,15 @@ impl Device {
 }
 
 impl Link {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Disconnected(_) => None,
+            Self::Opening { port, .. } | Self::Connected { port, .. } | Self::Lost { port, .. } => {
+                Some(&port.path)
+            }
+        }
+    }
+
     fn worker(&self) -> Option<&Worker> {
         match self {
             Self::Disconnected(_) => None,
@@ -239,9 +258,9 @@ impl Link {
                 refusal: None,
             },
             (
-                Self::Opening { port, .. } | Self::Connected { port, .. } | Self::Lost { port, .. },
+                Self::Opening { .. } | Self::Connected { .. } | Self::Lost { .. },
                 Message::Ended(end),
-            ) => Self::Disconnected(Cause::Ended { port, end }),
+            ) => Self::Disconnected(Cause::Ended(end)),
             (
                 Self::Connected {
                     port,
@@ -251,6 +270,7 @@ impl Link {
                     ..
                 },
                 Message::State {
+                    path,
                     reading,
                     has_restarted,
                 },
@@ -261,7 +281,7 @@ impl Link {
                 }
                 board.take(reading, has_restarted);
                 Self::Connected {
-                    port,
+                    port: PortInfo { path, ..port },
                     worker,
                     board,
                     files,
@@ -276,13 +296,14 @@ impl Link {
                     ..
                 },
                 Message::State {
+                    path,
                     reading,
                     has_restarted,
                 },
             ) => {
                 board.take(reading, has_restarted);
                 Self::Connected {
-                    port,
+                    port: PortInfo { path, ..port },
                     worker,
                     board,
                     files: DeviceFiles::new(),

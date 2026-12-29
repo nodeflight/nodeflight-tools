@@ -19,7 +19,7 @@
 
 use std::convert::Infallible;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +37,7 @@ use nfcp::state::ChipId;
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use crate::host::Wake;
+use crate::kept::LastBoard;
 
 /// Time between two readings of the state.
 pub const INTERVAL: Duration = Duration::from_secs(1);
@@ -75,9 +76,10 @@ pub enum Message {
         chip: Option<ChipId>,
         reading: Reading,
     },
-    /// The same device again, also after a lost link. `has_restarted` tells that it has
-    /// started anew since the last state.
+    /// The same device again, also after a lost link and then possibly at another path.
+    /// `has_restarted` tells that it has started anew since the last state.
     State {
+        path: PathBuf,
         reading: Reading,
         has_restarted: bool,
     },
@@ -104,6 +106,7 @@ pub enum End {
     Failed(String),
     /// The port leads to another chip than before.
     OtherChip {
+        path: PathBuf,
         expected: Option<ChipId>,
         found: Option<ChipId>,
     },
@@ -114,8 +117,9 @@ pub trait DeviceAccess: Send + Sync {
     /// Returns the ports of the host. Opens none of them.
     fn ports(&self) -> Result<Vec<PortInfo>, ConnectError>;
 
-    /// Serves the device at a port until the connection ends.
-    fn serve(&self, port: &Path, line: Line);
+    /// Serves the device at a port until the connection ends. The device of a USB port with a
+    /// serial number can come back at another path.
+    fn serve(&self, port: &PortInfo, line: Line);
 }
 
 impl<C: Connector + Send + Sync> DeviceAccess for C {
@@ -123,7 +127,7 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
         Connector::ports(self)
     }
 
-    fn serve(&self, port: &Path, line: Line) {
+    fn serve(&self, port: &PortInfo, line: Line) {
         let Line {
             requests,
             outbox,
@@ -134,12 +138,13 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
                 clock: self.clock(),
                 is_ended,
             }),
+            port: port.clone(),
             requests,
             outbox,
             known: None,
             unanswered: None,
         };
-        if let Some(end) = server.run(self, port) {
+        if let Some(end) = server.run(self) {
             server.outbox.send(Message::Ended(end));
         }
     }
@@ -199,7 +204,7 @@ impl Worker {
     /// one that can still have it.
     pub fn start(
         access: Arc<dyn DeviceAccess>,
-        port: PathBuf,
+        port: PortInfo,
         last: Option<Leaving>,
         wake: Wake,
     ) -> Self {
@@ -270,6 +275,18 @@ impl<K: Clock> Patience<K> {
             self.clock.sleep(rest.min(SLICE));
         }
         false
+    }
+}
+
+/// Clock of every client of a connection. The uptimes of a device tell of a restart only with
+/// the time of one clock.
+impl<K: Clock> Clock for &Patience<K> {
+    fn now(&self) -> Duration {
+        self.clock.now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        self.clock.sleep(duration);
     }
 }
 
@@ -353,6 +370,8 @@ enum Next {
 /// The thread in its connection.
 struct Server<K> {
     patience: Rc<Patience<K>>,
+    /// Port at which the device was last.
+    port: PortInfo,
     requests: Receiver<Request>,
     outbox: Outbox,
     /// `None` until the first state.
@@ -363,23 +382,15 @@ struct Server<K> {
 
 impl<K: Clock> Server<K> {
     /// Works until the connection ends. Returns the reason, unless the user has ended it.
-    fn run<C: Connector<Clock = K>>(&mut self, connector: &C, port: &Path) -> Option<End> {
+    fn run<C: Connector<Clock = K>>(&mut self, connector: &C) -> Option<End> {
         if self.patience.is_ended() {
             return None;
         }
-        let port = match connector.open(port) {
-            Ok(port) => port,
-            Err(error) => return Some(End::Failed(error.to_string())),
-        };
-        let port = Interruptible {
-            port,
-            patience: self.patience.clone(),
-            noticed: None,
-        };
-        let mut client = Client::new(port, connector.clock());
-        let mut next = match client.open() {
-            Ok(session) => self.talk(session),
-            Err(error) => self.broken(&error),
+        let chosen = self.port.path.clone();
+        let mut next = match self.attempt(connector, chosen) {
+            Ok(next) => next,
+            Err(_) if self.patience.is_ended() => return None,
+            Err(error) => return Some(End::Failed(error)),
         };
         // The same text comes again with each attempt.
         let mut last: Option<String> = None;
@@ -390,17 +401,16 @@ impl<K: Clock> Server<K> {
             if !self.patience.rest(RETRY) {
                 return None;
             }
-            next = match client.reconnect(Duration::ZERO) {
-                Ok(session) => {
+            next = match self.search(connector) {
+                Ok(next) => {
                     last = None;
-                    self.talk(session)
+                    next
                 }
-                Err(_) if self.patience.is_ended() => Next::End(None),
+                Err(_) if self.patience.is_ended() => return None,
                 Err(error) => {
-                    let text = error.to_string();
-                    if last.as_ref() != Some(&text) {
-                        self.outbox.send(Message::Lost(text.clone()));
-                        last = Some(text);
+                    if last.as_ref() != Some(&error) {
+                        self.outbox.send(Message::Lost(error.clone()));
+                        last = Some(error);
                     }
                     Next::Reconnect
                 }
@@ -408,8 +418,68 @@ impl<K: Clock> Server<K> {
         }
     }
 
+    /// Looks once for the device whose link is lost. Returns the error of its first port when no
+    /// port has a session.
+    fn search<C: Connector<Clock = K>>(&mut self, connector: &C) -> Result<Next, String> {
+        let last = LastBoard::of(&self.port);
+        let paths = match &last {
+            LastBoard::Path(path) => vec![path.clone()],
+            // The system gives a device that comes back any free path, and its old one to
+            // another device.
+            LastBoard::Usb {
+                serial, interface, ..
+            } => {
+                let ports = connector.ports().map_err(|error| error.to_string())?;
+                let ports = last.candidates(&ports).into_iter();
+                let paths: Vec<PathBuf> = ports.map(|port| port.path.clone()).collect();
+                if paths.is_empty() {
+                    let interface = interface.map(|number| format!(", interface {number}"));
+                    let error = format!(
+                        "Missing port with USB serial number {serial}{}",
+                        interface.unwrap_or_default()
+                    );
+                    return Err(ConnectError::new(error).to_string());
+                }
+                paths
+            }
+        };
+        let mut errors = Vec::new();
+        for path in paths {
+            match self.attempt(connector, path) {
+                Ok(next) => return Ok(next),
+                Err(error) => errors.push(error),
+            }
+            if self.patience.is_ended() {
+                break;
+            }
+        }
+        Err(errors.swap_remove(0))
+    }
+
+    /// Opens a port and works in a session there. Fails without a session.
+    ///
+    /// The port is closed on return: the system gives the path of a port that is still open to
+    /// no device that comes back.
+    fn attempt<C: Connector<Clock = K>>(
+        &mut self,
+        connector: &C,
+        path: PathBuf,
+    ) -> Result<Next, String> {
+        let port = connector.open(&path).map_err(|error| error.to_string())?;
+        let port = Interruptible {
+            port,
+            patience: self.patience.clone(),
+            noticed: None,
+        };
+        let patience = self.patience.clone();
+        let mut client = Client::new(port, &*patience);
+        let session = client.open().map_err(|error| error.to_string())?;
+        self.port.path = path;
+        Ok(self.talk(session))
+    }
+
     /// Works in a session until it breaks, and ends it on a device that answers.
-    fn talk<T: Transport>(&mut self, mut session: Session<'_, T, K>) -> Next {
+    fn talk<T: Transport, C: Clock>(&mut self, mut session: Session<'_, T, C>) -> Next {
         let Err(reason) = self.converse(&mut session);
         if self.patience.is_ended() {
             // The port has given up a request for the end of the connection, and gives the
@@ -447,9 +517,9 @@ impl<K: Clock> Server<K> {
     }
 
     /// Reads the state again and again, and does what the window asks for.
-    fn converse<T: Transport>(
+    fn converse<T: Transport, C: Clock>(
         &mut self,
-        session: &mut Session<'_, T, K>,
+        session: &mut Session<'_, T, C>,
     ) -> Result<Infallible, Break> {
         loop {
             // The device behind the port can be another one after each start of a session.
@@ -461,6 +531,7 @@ impl<K: Clock> Server<K> {
                 && known.chip != chip
             {
                 return Err(Break::OtherChip(End::OtherChip {
+                    path: self.port.path.clone(),
                     expected: known.chip.clone(),
                     found: chip,
                 }));
@@ -473,9 +544,9 @@ impl<K: Clock> Server<K> {
     }
 
     /// Reads the state of a chip until the session restarts or fails.
-    fn watch<T: Transport>(
+    fn watch<T: Transport, C: Clock>(
         &mut self,
-        session: &mut Session<'_, T, K>,
+        session: &mut Session<'_, T, C>,
         chip: &Option<ChipId>,
     ) -> Result<Infallible, Error> {
         let mut last_refusal = None;
@@ -491,6 +562,7 @@ impl<K: Clock> Server<K> {
                             reading,
                         },
                         Some(known) => Message::State {
+                            path: self.port.path.clone(),
                             has_restarted: known.uptime.is_before_restart(&uptime),
                             reading,
                         },
@@ -510,7 +582,10 @@ impl<K: Clock> Server<K> {
     }
 
     /// Carries out requests until the next reading is due, and keeps the session alive.
-    fn pause<T: Transport>(&mut self, session: &mut Session<'_, T, K>) -> Result<(), Error> {
+    fn pause<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<(), Error> {
         let end = self.patience.clock.now() + INTERVAL;
         loop {
             while let Some(request) = self
@@ -529,9 +604,9 @@ impl<K: Clock> Server<K> {
         }
     }
 
-    fn carry_out<T: Transport>(
+    fn carry_out<T: Transport, C: Clock>(
         &mut self,
-        session: &mut Session<'_, T, K>,
+        session: &mut Session<'_, T, C>,
         request: Request,
     ) -> Result<(), Error> {
         let answer = match &request {
@@ -556,8 +631,8 @@ fn ends_session(error: &Error) -> bool {
     is_silent(error) || matches!(error, Error::SessionRestarted)
 }
 
-fn read<T: Transport, K: Clock>(
-    session: &mut Session<'_, T, K>,
+fn read<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
 ) -> Result<(UptimeSample, Reading), Error> {
     let uptime = session.sample_uptime()?;
     let state = Box::new(State::read(session)?);

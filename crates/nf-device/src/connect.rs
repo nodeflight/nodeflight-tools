@@ -73,6 +73,9 @@ pub struct UsbDevice {
     pub manufacturer: Option<String>,
     pub product: Option<String>,
     pub serial: Option<String>,
+    /// Number of the interface that the port belongs to, which tells the ports of a device
+    /// apart. `None` when the operating system does not give it.
+    pub interface: Option<u8>,
 }
 
 impl PortInfo {

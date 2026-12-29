@@ -24,7 +24,7 @@ use eframe::egui::ThemePreference;
 use nf_app::{Recovery, Storage as _};
 use nf_core::digest::Digest;
 use nf_core::netlist::Directory;
-use nf_device::connect::PortInfo;
+use nf_device::connect::{PortInfo, PortKind, UsbDevice};
 use nf_mcp::http::Token;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -140,8 +140,13 @@ struct BuildFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LastBoard {
-    /// USB device with a serial number, at any port. The path tells its ports apart.
-    Usb { serial: String, path: PathBuf },
+    /// Port of a USB device with a serial number, at any path.
+    Usb {
+        serial: String,
+        /// Tells the ports of the device apart, where the operating system gives it.
+        interface: Option<u8>,
+        path: PathBuf,
+    },
     /// Whatever is at the port.
     Path(PathBuf),
 }
@@ -149,12 +154,17 @@ pub enum LastBoard {
 impl LastBoard {
     pub fn of(port: &PortInfo) -> Self {
         let path = port.path.clone();
-        match port.usb_serial() {
-            Some(serial) => Self::Usb {
-                serial: serial.to_owned(),
+        match &port.kind {
+            PortKind::Usb(UsbDevice {
+                serial: Some(serial),
+                interface,
+                ..
+            }) => Self::Usb {
+                serial: serial.clone(),
+                interface: *interface,
                 path,
             },
-            None => Self::Path(path),
+            PortKind::Usb(_) | PortKind::Other => Self::Path(path),
         }
     }
 
@@ -164,16 +174,31 @@ impl LastBoard {
         }
     }
 
+    /// Returns the ports that the board can be at, the last path first. There are several when
+    /// the operating system gives no interfaces.
+    pub fn candidates<'a>(&self, ports: &'a [PortInfo]) -> Vec<&'a PortInfo> {
+        let is_board = |port: &&PortInfo| match (self, &port.kind) {
+            (
+                Self::Usb {
+                    serial, interface, ..
+                },
+                PortKind::Usb(device),
+            ) => {
+                let interfaces = interface.zip(device.interface);
+                device.serial.as_ref() == Some(serial) && interfaces.is_none_or(|(a, b)| a == b)
+            }
+            (Self::Usb { .. }, PortKind::Other) => false,
+            // Another device can have the path by now.
+            (Self::Path(path), _) => port.path == *path && port.usb_serial().is_none(),
+        };
+        let mut found: Vec<_> = ports.iter().filter(is_board).collect();
+        found.sort_by_key(|port| port.path != self.path());
+        found
+    }
+
     /// Returns the port of the board; `None` when it is not there.
     pub fn find<'a>(&self, ports: &'a [PortInfo]) -> Option<&'a PortInfo> {
-        let is_board = |port: &&PortInfo| match self {
-            Self::Usb { serial, .. } => port.usb_serial() == Some(serial),
-            // Another device can have the path by now.
-            Self::Path(path) => port.path == *path && port.usb_serial().is_none(),
-        };
-        let mut found = ports.iter().filter(is_board);
-        let same = found.clone().find(|port| port.path == self.path());
-        same.or_else(|| found.next())
+        self.candidates(ports).first().copied()
     }
 }
 
@@ -500,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_board_is_found_by_its_serial_number() {
-        let port = |path: &str, serial: Option<&str>| PortInfo {
+        let port_at = |path: &str, serial: Option<&str>, interface| PortInfo {
             path: PathBuf::from(path),
             kind: serial.map_or(PortKind::Other, |serial| {
                 PortKind::Usb(UsbDevice {
@@ -509,9 +534,11 @@ mod tests {
                     manufacturer: None,
                     product: None,
                     serial: Some(serial.to_owned()),
+                    interface,
                 })
             }),
         };
+        let port = |path: &str, serial: Option<&str>| port_at(path, serial, None);
         let find = |last: &PortInfo, ports: &[PortInfo]| {
             let found = LastBoard::of(last).find(ports).cloned();
             found.map(|port| port.path.display().to_string())
@@ -524,6 +551,11 @@ mod tests {
         // A device with two ports.
         let both = [port("/dev/0", Some("1")), port("/dev/a", Some("1"))];
         assert_eq!(find(&board, &both), found("/dev/a"));
+        let [zero, two] = [0, 2].map(|interface| port_at("/dev/a", Some("1"), Some(interface)));
+        assert_eq!(find(&zero, std::slice::from_ref(&two)), None);
+        let swapped = [two, port_at("/dev/b", Some("1"), Some(0))];
+        assert_eq!(find(&zero, &swapped), found("/dev/b"));
+        assert_eq!(find(&zero, &both), found("/dev/a"));
         let uart = port("/dev/s", None);
         assert_eq!(find(&uart, &[port("/dev/t", None)]), None);
         assert_eq!(find(&uart, &[port("/dev/s", Some("1"))]), None);
@@ -538,6 +570,7 @@ mod tests {
         assert_eq!(kept.last_board(&a), None);
         let usb = LastBoard::Usb {
             serial: "1".to_owned(),
+            interface: Some(2),
             path: "/dev/a".into(),
         };
         for board in [LastBoard::Path("/dev/s".into()), usb] {

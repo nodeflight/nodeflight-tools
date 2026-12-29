@@ -81,8 +81,8 @@ impl DeviceAccess for NoPorts {
         Ok(Vec::new())
     }
 
-    fn serve(&self, port: &Path, _line: Line) {
-        panic!("{} is no port", port.display());
+    fn serve(&self, port: &PortInfo, _line: Line) {
+        panic!("{} is no port", port.path.display());
     }
 }
 

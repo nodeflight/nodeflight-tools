@@ -17,6 +17,7 @@
 //! State of the window.
 
 use std::path::PathBuf;
+use std::slice;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::task::{Context as TaskContext, Poll, Wake as TaskWake, Waker};
@@ -46,7 +47,7 @@ use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::consent::{Consent, ConsentAnswer};
-use crate::device::{self, Chooser, Device, Verdict};
+use crate::device::{self, Chooser, Device, Found, Verdict};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
@@ -1508,15 +1509,28 @@ impl App {
         }
     }
 
-    /// Takes the messages of the device. The open project remembers the board that answers.
+    /// Takes the messages of the device. The open project remembers the board that answers, and
+    /// the new path of its board.
     fn poll_device(&mut self) {
-        if let Some(port) = self.device.poll()
-            && let Some(document) = &self.document
-            && let Err(error) = self
-                .kept
-                .write_last_board(document.key(), LastBoard::of(&port))
-        {
-            self.toasts.error(error);
+        for found in self.device.poll() {
+            let Some(document) = &self.document else {
+                continue;
+            };
+            let port = match found {
+                Found::First(port) => port,
+                Found::Moved(port) => {
+                    let last = self.kept.last_board(document.key());
+                    // The board can be the one of a project that was open before.
+                    if last.is_none_or(|last| last.find(slice::from_ref(&port)).is_none()) {
+                        continue;
+                    }
+                    port
+                }
+            };
+            let board = LastBoard::of(&port);
+            if let Err(error) = self.kept.write_last_board(document.key(), board) {
+                self.toasts.error(error);
+            }
         }
     }
 
