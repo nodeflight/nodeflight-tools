@@ -17,6 +17,7 @@
 //! Files of a new project, and the directory that takes them.
 
 pub mod catalog;
+mod new;
 pub mod project;
 
 use std::collections::BTreeMap;
@@ -28,6 +29,7 @@ use std::path::{Path, PathBuf};
 use nf_core::Shown;
 
 use crate::error::IO;
+pub use new::{NewProjectError, new_project};
 
 const OUTPUT: &str = "output error";
 

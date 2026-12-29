@@ -14,15 +14,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Start files and directories of a load.
+//! Start files and directories of a load, and the name of a new project.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
-use nf_core::Position;
+use nf_app::create::project::name_rule;
 use nf_core::diagnostic::{Detail, Diagnostic, Severity};
 use nf_core::netlist::{Directory, PathMap, SourceFile};
+use nf_core::{Position, Shown};
 
 use crate::Failure;
 use crate::cli::Map;
@@ -82,4 +83,14 @@ pub fn path_map(maps: &[Map]) -> Result<PathMap<'static>, Failure> {
         result.insert(map.device.clone(), Directory(map.local.clone()));
     }
     Ok(result)
+}
+
+/// Returns the error for a `--name` that a project cannot have.
+pub fn invalid_name(text: &str) -> Failure {
+    let headline = format!(
+        "Invalid value {} of --name, expected {}",
+        Shown(text),
+        name_rule()
+    );
+    Failure::Usage(headline)
 }

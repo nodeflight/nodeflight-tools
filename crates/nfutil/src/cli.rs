@@ -55,6 +55,8 @@ pub enum Command {
     Import(ImportArgs),
     /// Accepts the present content of files in the `lock` nodes of a project.
     Lock(LockArgs),
+    /// Creates a project without blocks.
+    New(NewArgs),
     /// Describes a project as JSON.
     Query(QueryArgs),
     /// Describes and converts records of samples, `.nfrec`.
@@ -172,6 +174,19 @@ pub struct ImportArgs {
     pub name: Option<String>,
     #[command(flatten)]
     pub maps: MapArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct NewArgs {
+    /// Name of the project.
+    #[arg(long, value_name = "PROJECT")]
+    pub name: String,
+    /// Catalog directory, which is copied into the project.
+    #[arg(long, value_name = "CATALOG_DIR")]
+    pub catalog: PathBuf,
+    /// Directory of the new project, missing or empty.
+    #[arg(long, value_name = "DIR")]
+    pub out: PathBuf,
 }
 
 #[derive(Debug, Args)]

@@ -16,9 +16,12 @@
 
 //! Files of a new project.
 
+use std::path::Path;
+
+use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{
-    At, CatalogEntry, DevicePath, Graph, Hardware, Items, Name, Output, Place, Project,
-    ProjectPath, Variables,
+    At, CatalogEntry, DevicePath, Graph, Hardware, Items, LoadedProject, Name, Output, Place,
+    Project, ProjectPath, SourceFile, Variables,
 };
 
 use super::Files;
@@ -41,6 +44,16 @@ pub fn is_stage_name(name: &Name) -> bool {
     name.len() <= MAX_STAGE_BYTES && !is_reserved
 }
 
+/// Converts `text` into the name of a project, unless [`is_stage_name`] refuses it.
+pub fn parse_name(text: &str) -> Option<Name> {
+    Name::new(text).filter(is_stage_name)
+}
+
+/// Returns the condition of [`parse_name`] as the end of a message.
+pub fn name_rule() -> String {
+    format!("identifier of at most {MAX_STAGE_BYTES} bytes other than main and vars")
+}
+
 /// Returns the files of a project, with a copy of the files of `catalog`.
 pub fn files(project_name: &Name, graph: &Graph, hardware: &Hardware, catalog: &Files) -> Files {
     let texts = texts(project_name, graph, hardware).into_iter();
@@ -48,6 +61,24 @@ pub fn files(project_name: &Name, graph: &Graph, hardware: &Hardware, catalog: &
     let catalog = catalog.iter();
     let catalog = catalog.map(|(path, bytes)| (format!("{CATALOG}/{path}"), bytes.clone()));
     texts.chain(catalog).collect()
+}
+
+/// Loads a project from its files in memory.
+pub fn load(project_name: &Name, files: &Files) -> Result<LoadedProject, Vec<Diagnostic>> {
+    let path = project_path(project_name);
+    let bytes = files[&path].clone();
+    LoadedProject::load(SourceFile { name: path, bytes }, files)
+}
+
+/// Changes the paths of errors into those that the files have in `directory`.
+pub fn locate_errors(
+    directory: &Path,
+    errors: Vec<Diagnostic>,
+) -> impl Iterator<Item = Diagnostic> {
+    errors.into_iter().map(|error| Diagnostic {
+        path: directory.join(&error.path).display().to_string(),
+        ..error
+    })
 }
 
 /// Returns the project file.

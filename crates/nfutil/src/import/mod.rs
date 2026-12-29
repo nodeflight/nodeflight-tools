@@ -25,14 +25,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use nf_app::create::catalog::{self, Copy, Source};
-use nf_app::create::project::{MAX_STAGE_BYTES, is_stage_name};
+use nf_app::create::project::{MAX_STAGE_BYTES, is_stage_name, locate_errors, parse_name};
 use nf_app::create::{self, Files};
 use nf_core::Shown;
 use nf_core::catalog::Export;
 use nf_core::compile::{compile, execution_order, param_quantities};
 use nf_core::diagnostic::{self, Detail, Diagnostic, Severity};
 use nf_core::format::{FileKind, unknown_suffix, unsupported_suffix};
-use nf_core::model::{Block, BlockKind, Graph, LoadedProject, Name, SourceFile};
+use nf_core::model::{Block, BlockKind, Graph, Name, SourceFile};
 use nf_core::netlist::{self, DeviceDirectory, Instruction, Load, Loaded, PathMap};
 use nf_layout::Interface;
 
@@ -161,14 +161,7 @@ fn missing(loaded: &Loaded, path: &str) -> Diagnostic {
 
 /// Checks the argument of `--name`.
 fn given_name(text: &str) -> Result<Name, Failure> {
-    let name = Name::new(text).filter(is_stage_name);
-    name.ok_or_else(|| {
-        let headline = format!(
-            "Invalid value {} of --name, expected identifier of at most {MAX_STAGE_BYTES} bytes other than main and vars",
-            Shown(text)
-        );
-        Failure::Usage(headline)
-    })
+    parse_name(text).ok_or_else(|| input::invalid_name(text))
 }
 
 /// Names the project after its stage, or after the file when no stage has
@@ -228,16 +221,9 @@ fn build(
 
     let files = |graph: &Graph| create::project::files(name, graph, &hardware, &source.files);
     let mut fail = |errors: Vec<Diagnostic>| {
-        diagnostics.extend(errors.into_iter().map(|error| Diagnostic {
-            path: out.join(&error.path).display().to_string(),
-            ..error
-        }));
+        diagnostics.extend(locate_errors(out, errors));
     };
-    let load = |files: &Files| {
-        let path = create::project::project_path(name);
-        let bytes = files[&path].clone();
-        LoadedProject::load(SourceFile { name: path, bytes }, files)
-    };
+    let load = |files: &Files| create::project::load(name, files);
 
     // The compiler finds the quantities in a project that has none yet.
     let draft = project::graph(content, &names, &BTreeMap::new());

@@ -1,8 +1,8 @@
 # nfutil
 
 Tools for netlists, `.nfnet`, and for the [project files](formats/README.md).
-The commands need no device. `edit`, `fmt`, `import`, `catalog import`, `lock`,
-`record from-csv`, `record to-csv` and `render --out` write files.
+The commands need no device. `edit`, `fmt`, `import`, `new`, `catalog import`,
+`lock`, `record from-csv`, `record to-csv` and `render --out` write files.
 
 ```sh
 nfutil check <file.nfnet>... [--map <device directory>=<directory>]... [--catalog <path>]... [--target <target>] [--format text|json]
@@ -11,6 +11,7 @@ nfutil fmt [--check] <file or directory>...
 nfutil diff [--layout] <old> <new>
 nfutil digest [--stream | --params] [--outcome] [--map <device directory>=<directory>]... <file.nfnet>
 nfutil import <file.nfnet> --catalog <catalog directory> --out <directory> [--name <project>] [--map <device directory>=<directory>]...
+nfutil new --name <project> --catalog <catalog directory> --out <directory>
 nfutil catalog import <source> <catalog directory>
 nfutil edit [--dry-run] <project file> <commands.json>
 nfutil lock [--dry-run] [--add <path>]... <project file> [<path>... | --all]
@@ -530,6 +531,32 @@ warnings of the compiler; `nfutil check` on the project does. It prints the
 | `[order warning]: <block> starts after <block>, before it in netlist` | warning | Blocks without a schedule |
 | `[name info]: Renamed <kind> <name> to <name>` | info | Changed name |
 | `[import info]: Dropped peripheral <tag>, replaced before use` | info | Tag defined again |
+
+## new
+
+Creates a project without blocks.
+
+```sh
+nfutil new --name bench --catalog out/nucleo-f746zg/catalog --out bench
+```
+
+The directory gets the files of [`import`](#import) for an empty netlist: the
+project file, a top graph, a hardware file and a variables file without content,
+and a copy of the catalog. `--name` has the rules of [`import`](#names). `--out`
+is missing or empty; a directory with files is an error and stays as it is.
+
+The catalog gets the checks of [`catalog import`](#catalog-import), and the
+project those of the compiler. A catalog without errors can still conflict with
+the project, which is an error with the exit code 1:
+
+- `[stage error]: Duplicate stage <project>`: a netlist of `/int` defines a stage
+  with the name of the project.
+- `[output error]: Missing file <path>, included by <path>`: a netlist of `/int`
+  includes a file that neither the catalog nor the output of the project has.
+
+After an error, nothing is written. The paths of errors of the project are those
+that the files would have. The command prints no warnings; `nfutil check` on the
+project does.
 
 ## catalog import
 

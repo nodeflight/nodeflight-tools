@@ -53,7 +53,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> NF_SIM_CATALOG=<its c
 | Binary | Purpose | State |
 | - | - | - |
 | `nfbuild` | Compiles a project to netlists and a manifest | Every node of the project files; see [nfbuild](docs/nfbuild.md) |
-| `nfutil` | Formats, checks, converts and inspects netlists and project files | `check` and `digest` for netlists; `check` for project files, with the rules of `nfbuild`, and for [scenarios](docs/formats/nfscen.md); `fmt`; `diff` of two versions of a file; `import` of a netlist as a project; `catalog import`; `render` of a graph as SVG; `edit` with a batch of [edit commands](docs/commands.md); `lock` of accepted files; `query` of a project [as JSON](docs/queries.md); `record` describes records and converts them from and to CSV; see [nfutil](docs/nfutil.md) |
+| `nfutil` | Formats, checks, converts and inspects netlists and project files | `check` and `digest` for netlists; `check` for project files, with the rules of `nfbuild`, and for [scenarios](docs/formats/nfscen.md); `fmt`; `diff` of two versions of a file; `import` of a netlist as a project; `new` project without blocks; `catalog import`; `render` of a graph as SVG; `edit` with a batch of [edit commands](docs/commands.md); `lock` of accepted files; `query` of a project [as JSON](docs/queries.md); `record` describes records and converts them from and to CSV; see [nfutil](docs/nfutil.md) |
 | `nflsp` | Language server for every file kind | Diagnostics, inlay hints, hover, navigation, completion, rename, formatting, semantic tokens; see [nflsp](docs/nflsp.md) |
 | `nfmcp` | MCP server on stdio | Queries, edit commands, undo, drawings and build check for one project; the `ai` node limits the edits; see [nfmcp](docs/nfmcp.md) |
 | `nfdevice` | Deploys to and reads from a device | `deploy`, `pull`, `info`, `log`, `vars`, `reset`, `ls`, `get`, `put` over a serial port, `update` of the firmware over USB; see [nfdevice](docs/nfdevice.md) |
@@ -66,7 +66,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> NF_SIM_CATALOG=<its c
 | - | - | - |
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
 | `nf-dfu` | Client of the USB boot loader in the ROM of STM32 chips, with a simulated boot loader for tests | Not run on a chip yet |
-| `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients; files of a new project for `nfutil import` | Without background tasks; a program connects a file watcher by itself |
+| `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients; files of a new project for `nfutil import` and `new` | Without background tasks; a program connects a file watcher by itself |
 | `nf-record` | Reader and writer of [records](docs/formats/README.md), `.nfrec`, and of their CSV tables | Format version 1 |
 | `nf-sim` | Host of the simulation with the native firmware: disk image of a compiled project, sampled stimuli, the process with a time limit, check of build ID and digests, limits on the recorded values | The process needs Unix, tested on Linux |
 | `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |

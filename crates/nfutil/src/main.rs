@@ -27,6 +27,7 @@ mod fmt;
 mod import;
 mod input;
 mod lock;
+mod new;
 mod query;
 mod record;
 mod render;
@@ -125,6 +126,7 @@ fn main() -> ExitCode {
         Command::Fmt(arguments) => fmt::run(arguments),
         Command::Import(arguments) => import::run(arguments),
         Command::Lock(arguments) => lock::run(arguments),
+        Command::New(arguments) => new::run(arguments),
         Command::Query(arguments) => query::run(arguments),
         Command::Record(command) => record::run(command),
         Command::Render(arguments) => render::run(arguments),
