@@ -41,7 +41,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 | Module | Contents |
 | - | - |
-| `connect`, `serial` | `Connector`, the trait that opens ports, and `SerialPorts` for those of the host; `Port`; `close` for a session |
+| `connect`, `serial` | `Connector`, the trait that lists and opens ports, and `SerialPorts` for those of the host; `PortInfo` with the names of a USB device; `Port`; `close` for a session |
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
 | `deploy` | `deploy`, its events and its outcome |
@@ -50,7 +50,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
 | `restart` | Restart, and the wait for the end of a load |
-| `values`, `show` | Syntax, type and range of a value; texts of a load, a log line and a value |
+| `values`, `show` | Syntax, type and range of a value; texts of a load, a log line, a value, the heap and a schedule |
 | `load` | `StoppedLoad`: place, reason, item of the project and log |
 | `local` | `create`: a new file of the host, never in place of another one |
 | `observer` | `Observer` and `Reason`, for work that reports its progress |

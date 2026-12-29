@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use nf_device::connect::PortInfo;
 use nf_dfu::simulator::{self as dfu, Command, Presence, SimulatedDevice};
 use nf_dfu::{Bus, Port as UsbPort, UsbError};
 use nf_sim::Image;
@@ -483,6 +484,10 @@ impl Connector for Board {
 
     fn bus(&self) -> Self {
         self.clone()
+    }
+
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
+        Ok(Vec::new())
     }
 
     fn usb_serial(&self, _: &Path) -> Option<String> {

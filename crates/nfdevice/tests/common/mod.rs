@@ -23,13 +23,12 @@ pub mod board;
 #[path = "../../../nf-core/tests/common/mod.rs"]
 pub mod core;
 
-use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nf_core::catalog::{Catalog, Descriptions};
@@ -41,6 +40,7 @@ use nf_core::netlist::{
     DeviceDirectory, Files, Instruction, Load, Netlist, PathMap, ReadError, SourceFile, VarValue,
     inspect, load,
 };
+use nf_device::connect::PortInfo;
 use nf_dfu::UsbError;
 use nfcp::Transport;
 use nfcp::identity::{self, BuildId, Commit};
@@ -206,22 +206,22 @@ struct Stop {
 struct State {
     simulator: Simulator,
     /// Restarts of the simulator whose load is computed.
-    loads: Cell<u32>,
+    loads: Mutex<u32>,
     /// Lines of the log that wait for a session.
-    logs: RefCell<Vec<(String, String)>>,
-    stop: RefCell<Option<Stop>>,
+    logs: Mutex<Vec<(String, String)>>,
+    stop: Mutex<Option<Stop>>,
     /// Files of the card at each restart.
-    cards: RefCell<Vec<Held>>,
+    cards: Mutex<Vec<Held>>,
     /// Descriptions of the modules in the running program.
     modules: Vec<SourceFile>,
     /// Number of writes of the host until the port is gone.
-    unplug: Cell<Option<u32>>,
+    unplug: Mutex<Option<u32>>,
 }
 
 /// Device that loads the netlists that it holds at each restart. Clones refer
-/// to the same device.
+/// to the same device, also in other threads.
 #[derive(Clone)]
-pub struct Device(Rc<State>);
+pub struct Device(Arc<State>);
 
 impl Device {
     /// Starts a device with the firmware of a catalog and an empty card.
@@ -276,14 +276,14 @@ impl Device {
             volumes: vec![internal, Volume::writable("ext")],
             ..Setup::default()
         });
-        let device = Self(Rc::new(State {
+        let device = Self(Arc::new(State {
             simulator,
-            loads: Cell::new(0),
-            logs: RefCell::default(),
-            stop: RefCell::default(),
-            cards: RefCell::default(),
+            loads: Mutex::default(),
+            logs: Mutex::default(),
+            stop: Mutex::default(),
+            cards: Mutex::default(),
             modules,
-            unplug: Cell::default(),
+            unplug: Mutex::default(),
         }));
         device.restart();
         device.simulator().advance(Duration::from_secs(1));
@@ -341,20 +341,20 @@ impl Device {
 
     /// Stops every load that includes `path` at a line.
     pub fn stop_at(&self, path: &str, line: u32, reason: &str) {
-        self.0.stop.replace(Some(Stop {
+        *self.0.stop.lock().unwrap() = Some(Stop {
             path: path.to_owned(),
             line: NonZeroU32::new(line).unwrap(),
             reason: reason.to_owned(),
-        }));
+        });
     }
 
     pub fn stop_no_more(&self) {
-        self.0.stop.replace(None);
+        *self.0.stop.lock().unwrap() = None;
     }
 
     /// Removes the port after `writes` further packets, or plugs it in.
     pub fn unplug(&self, writes: Option<u32>) {
-        self.0.unplug.set(writes);
+        *self.0.unplug.lock().unwrap() = writes;
     }
 
     pub fn run(&self, arguments: &[&str]) -> Output {
@@ -400,10 +400,11 @@ impl Device {
     /// Computes the load after a restart, and sends the log lines that wait.
     fn update(&self) {
         let restarts = self.simulator().restarts();
-        if self.0.loads.replace(restarts) != restarts {
+        let last = std::mem::replace(&mut *self.0.loads.lock().unwrap(), restarts);
+        if last != restarts {
             self.load();
         }
-        self.0.logs.borrow_mut().retain(|(task, text)| {
+        self.0.logs.lock().unwrap().retain(|(task, text)| {
             let sent = self.simulator().logs_sent();
             self.simulator().log(task, text);
             self.simulator().logs_sent() == sent
@@ -412,13 +413,14 @@ impl Device {
 
     /// Returns the files of the card at each restart, the oldest first.
     pub fn cards(&self) -> Vec<Held> {
-        self.0.cards.borrow().clone()
+        self.0.cards.lock().unwrap().clone()
     }
 
     fn load(&self) {
-        self.0.cards.borrow_mut().push(self.card());
+        let card = self.card();
+        self.0.cards.lock().unwrap().push(card);
         let mut end = self.outcome();
-        if let Some(stop) = &*self.0.stop.borrow()
+        if let Some(stop) = &*self.0.stop.lock().unwrap()
             && let Some(at) = end.files.iter().position(|(path, _)| *path == stop.path)
         {
             end = Outcome::stopped_at_line(end.files, at, stop.line, stop.reason.clone());
@@ -427,7 +429,7 @@ impl Device {
         if let LoadStatus::StoppedAtLine { path, line, reason } = &end.status {
             logs.push(("loader".to_owned(), format!("{path}:{line}: {reason}")));
         }
-        self.0.logs.replace(logs);
+        *self.0.logs.lock().unwrap() = logs;
         let stream: String = end
             .files
             .iter()
@@ -585,7 +587,7 @@ pub struct Wire {
 
 impl Wire {
     fn check(&self) -> io::Result<()> {
-        if self.device.0.unplug.get() == Some(0) {
+        if *self.device.0.unplug.lock().unwrap() == Some(0) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Port removed"));
         }
         Ok(())
@@ -600,8 +602,9 @@ impl Transport for Wire {
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.check()?;
-        let unplug = &self.device.0.unplug;
-        unplug.set(unplug.get().map(|writes| writes - 1));
+        if let Some(writes) = &mut *self.device.0.unplug.lock().unwrap() {
+            *writes -= 1;
+        }
         self.inner.write(bytes)?;
         self.device.update();
         Ok(())
@@ -648,6 +651,10 @@ impl Connector for Device {
 
     fn bus(&self) -> EmptyBus {
         EmptyBus
+    }
+
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
+        Ok(Vec::new())
     }
 
     fn usb_serial(&self, _: &Path) -> Option<String> {

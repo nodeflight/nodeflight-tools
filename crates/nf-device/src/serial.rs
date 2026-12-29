@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nfcp::{SystemClock, Transport};
-use serialport::{SerialPort, SerialPortType};
+use serialport::{SerialPort, SerialPortInfo, SerialPortType};
 
-use crate::connect::{ConnectError, Connector};
+use crate::connect::{ConnectError, Connector, PortInfo, PortKind, UsbDevice};
 
 /// Rate of a UART of the device. A USB port ignores it.
 const BAUD_RATE: u32 = 230_400;
@@ -53,6 +53,14 @@ impl Connector for SerialPorts {
         })
     }
 
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
+        let ports = serialport::available_ports();
+        let ports = ports.map_err(|e| ConnectError::new(format!("Cannot list ports, {e}")))?;
+        let mut ports: Vec<PortInfo> = ports.into_iter().map(described).collect();
+        ports.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(ports)
+    }
+
     fn clock(&self) -> SystemClock {
         SystemClock::new()
     }
@@ -75,15 +83,34 @@ impl Connector for SerialPorts {
     }
 }
 
+fn described(port: SerialPortInfo) -> PortInfo {
+    let kind = match port.port_type {
+        SerialPortType::UsbPort(usb) => PortKind::Usb(UsbDevice {
+            vendor_id: usb.vid,
+            product_id: usb.pid,
+            manufacturer: usb.manufacturer,
+            product: usb.product,
+            serial: usb.serial_number,
+        }),
+        SerialPortType::PciPort | SerialPortType::BluetoothPort | SerialPortType::Unknown => {
+            PortKind::Other
+        }
+    };
+    PortInfo {
+        path: port.port_name.into(),
+        kind,
+    }
+}
+
 /// Returns the USB ports with a serial number. A list that cannot be read is
 /// empty: the user can confirm the port by an option.
 fn usb_ports() -> Vec<(PathBuf, String)> {
-    let ports = serialport::available_ports().unwrap_or_default();
-    let serial = |port: serialport::SerialPortInfo| match port.port_type {
-        SerialPortType::UsbPort(usb) => Some((port.port_name.into(), usb.serial_number?)),
-        _ => None,
-    };
-    ports.into_iter().filter_map(serial).collect()
+    let ports = SerialPorts.ports().unwrap_or_default().into_iter();
+    let ports = ports.filter_map(|port| {
+        let serial = port.usb_serial()?.to_owned();
+        Some((port.path, serial))
+    });
+    ports.collect()
 }
 
 fn is_same_file(a: &Path, b: &Path) -> bool {
@@ -153,10 +180,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use nfcp::Transport;
-    use serialport::{SerialPort, TTYPort};
+    use serialport::{SerialPort, SerialPortInfo, SerialPortType, TTYPort, UsbPortInfo};
 
-    use super::{Serial, SerialPorts};
-    use crate::connect::Connector;
+    use super::{Serial, SerialPorts, described};
+    use crate::connect::{Connector, PortKind};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -225,5 +252,43 @@ mod tests {
         let text = error.expect("port is missing").to_string();
         let expected = "[port error]: Cannot open /nonexistent/port, ";
         assert!(text.starts_with(expected), "{text}");
+    }
+
+    #[test]
+    fn a_usb_port_has_the_names_of_its_device() {
+        let port = |manufacturer: Option<&str>, product: Option<&str>, serial: Option<&str>| {
+            let port = described(SerialPortInfo {
+                port_name: "/dev/ttyACM0".to_owned(),
+                port_type: SerialPortType::UsbPort(UsbPortInfo {
+                    vid: 0x483,
+                    pid: 0x374b,
+                    serial_number: serial.map(str::to_owned),
+                    manufacturer: manufacturer.map(str::to_owned),
+                    product: product.map(str::to_owned),
+                }),
+            });
+            assert_eq!(port.path, Path::new("/dev/ttyACM0"));
+            assert_eq!(port.usb_serial(), serial);
+            match port.kind {
+                PortKind::Usb(device) => device.to_string(),
+                PortKind::Other => panic!("port has a USB device"),
+            }
+        };
+        let all = port(Some("Maker"), Some("Probe"), Some("0D0C"));
+        assert_eq!(all, "Maker Probe, serial 0D0C");
+        assert_eq!(port(None, Some("Probe"), None), "Probe");
+        assert_eq!(port(None, None, Some("1")), "USB 0483:374b, serial 1");
+    }
+
+    #[test]
+    fn another_port_has_no_serial_number() {
+        for port_type in [SerialPortType::PciPort, SerialPortType::Unknown] {
+            let port = described(SerialPortInfo {
+                port_name: "/dev/ttyS0".to_owned(),
+                port_type,
+            });
+            assert_eq!(port.usb_serial(), None);
+            assert_eq!(port.kind, PortKind::Other);
+        }
     }
 }

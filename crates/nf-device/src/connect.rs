@@ -32,6 +32,9 @@ pub trait Connector {
     /// Opens the port at `port`.
     fn open(&self, port: &Path) -> Result<Self::Transport, ConnectError>;
 
+    /// Returns the ports of the host. Opens none of them.
+    fn ports(&self) -> Result<Vec<PortInfo>, ConnectError>;
+
     /// Returns the clock for the timeouts of the transport.
     fn clock(&self) -> Self::Clock;
 
@@ -46,7 +49,61 @@ pub trait Connector {
     fn ports_of(&self, serial: &str) -> Vec<PathBuf>;
 }
 
-/// Reason why a port cannot be opened. `Display` writes
+/// Port of the host, as the operating system describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortInfo {
+    /// Path that opens the port.
+    pub path: PathBuf,
+    pub kind: PortKind,
+}
+
+/// Hardware behind a port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortKind {
+    Usb(UsbDevice),
+    /// UART of the computer, a Bluetooth port, or one that the system does not describe.
+    Other,
+}
+
+/// USB device of a port, by its descriptors. A device can have several ports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbDevice {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub manufacturer: Option<String>,
+    pub product: Option<String>,
+    pub serial: Option<String>,
+}
+
+impl PortInfo {
+    /// Returns the serial number of the USB device; `None` for a port of another kind.
+    pub fn usb_serial(&self) -> Option<&str> {
+        match &self.kind {
+            PortKind::Usb(device) => device.serial.as_deref(),
+            PortKind::Other => None,
+        }
+    }
+}
+
+/// Writes manufacturer, product and serial number, or the USB IDs of a device without
+/// names.
+impl fmt::Display for UsbDevice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = [&self.manufacturer, &self.product].into_iter().flatten();
+        let names: Vec<&str> = names.map(String::as_str).collect();
+        if names.is_empty() {
+            write!(f, "USB {:04x}:{:04x}", self.vendor_id, self.product_id)?;
+        } else {
+            f.write_str(&names.join(" "))?;
+        }
+        match &self.serial {
+            Some(serial) => write!(f, ", serial {serial}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Reason why a port cannot be opened, or the ports cannot be listed. `Display` writes
 /// `[port error]: <headline>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectError(String);
