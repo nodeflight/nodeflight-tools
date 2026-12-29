@@ -20,7 +20,7 @@ use std::fmt;
 
 use nf_core::digest::Digest as Sha256;
 use nfcp::identity::Digest;
-use nfcp::param::{Parameter, ParameterName, Value};
+use nfcp::param::{List, Parameter, ParameterName, Setting, Value};
 use nfcp::state::ChipId;
 use nfcp::{Clock, Error, Session, Transport};
 
@@ -39,6 +39,19 @@ impl Parameters {
     /// Returns the parameters in the order of the load.
     pub fn iter(&self) -> impl Iterator<Item = &Parameter> {
         self.0.iter()
+    }
+
+    /// Returns a parameter by its name.
+    pub fn get(&self, name: &str) -> Option<&Parameter> {
+        self.0
+            .iter()
+            .find(|parameter| parameter.name.as_str() == name)
+    }
+
+    /// Takes over a value that the device has reported since. A name that is not there, and
+    /// a value of another type, change nothing.
+    pub fn update(&mut self, name: &ParameterName, new: Value) {
+        update(&mut self.0, name, new);
     }
 
     /// Computes the digest that a device with these names, types and values reports.
@@ -66,6 +79,60 @@ impl Parameters {
         session: &mut Session<'_, T, C>,
     ) -> Result<bool, Error> {
         Ok(session.parameter_summary()?.digest == self.digest())
+    }
+}
+
+/// Parameters that are read one by one, so that a caller can send other requests between
+/// them. A value that changes meanwhile can be the one from before, which
+/// [`Parameters::is_current`] tells afterwards.
+#[derive(Debug)]
+pub struct PartialParameters {
+    count: u16,
+    read: Vec<Parameter>,
+}
+
+impl PartialParameters {
+    /// Requests the number of parameters.
+    pub fn begin<T: Transport, C: Clock>(session: &mut Session<'_, T, C>) -> Result<Self, Error> {
+        Ok(Self {
+            count: session.parameter_summary()?.count,
+            read: Vec::new(),
+        })
+    }
+
+    /// Requests the next parameter. Returns all of them after the last one.
+    pub fn advance<T: Transport, C: Clock>(
+        mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<Progress, Error> {
+        let index = u16::try_from(self.read.len()).unwrap_or(u16::MAX);
+        if index >= self.count {
+            return Ok(Progress::Complete(Parameters(self.read)));
+        }
+        self.read.push(session.call(&List { index })?);
+        Ok(Progress::Partial(self))
+    }
+
+    /// Takes over a value as [`Parameters::update`] does.
+    pub fn update(&mut self, name: &ParameterName, new: Value) {
+        update(&mut self.read, name, new);
+    }
+}
+
+/// State of a read after a step.
+#[derive(Debug)]
+pub enum Progress {
+    Partial(PartialParameters),
+    Complete(Parameters),
+}
+
+fn update(parameters: &mut [Parameter], name: &ParameterName, new: Value) {
+    let own = parameters.iter_mut().find(|own| own.name == *name);
+    match (own.map(|own| &mut own.setting), new) {
+        (Some(Setting::Float { value, .. }), Value::Float(new)) => *value = new,
+        (Some(Setting::Bool { value }), Value::Bool(new)) => *value = new,
+        (Some(Setting::Int { value, .. }), Value::Int(new)) => *value = new,
+        _ => {}
     }
 }
 

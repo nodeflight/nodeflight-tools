@@ -264,7 +264,7 @@ apart from the values of its parameters. For another one,
 device runs; the deployed build helps.
 
 Each value that differs from the project has `SinceStart`: `Changed` was set on the
-running device, `Unchanged` is the value from its start, so the project moved on.
+running device and has the value from the start, `Unchanged` is the value from its start, so the project moved on.
 `firmware` has the changed parameters that belong to the firmware. The crate writes
 no project file.
 
@@ -318,6 +318,8 @@ fn compare(known: &Known, project: &Build) -> Result<Difference, Failure> {
   deployed build as well.
 - `Parameters::digest` is computed from names, types and values. A value that changes
   during `Parameters::read` gives another digest at the next `is_current`.
+- `PartialParameters` reads one parameter per call of `advance`, so that a caller with a
+  window can send other requests in between.
 - `RunningConfiguration::compare` fails with `Failure::OtherConfiguration` as
   `difference::compare` does.
 

@@ -68,10 +68,13 @@ pub struct ProjectChange {
 }
 
 /// Value of a device, compared with the one from its start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SinceStart {
-    /// The value was set on the running device.
-    Changed,
+    /// The value was set on the running device, which has started with another one.
+    Changed {
+        /// Value from the start.
+        start: Value,
+    },
     /// The device has the value from its start, so the project changed since the
     /// deployment.
     Unchanged,
@@ -289,7 +292,7 @@ fn values(ours: &Loaded, running: &Loaded, parameters: &Parameters) -> Differenc
                 since_start: if values::is_same(start, new) {
                     SinceStart::Unchanged
                 } else {
-                    SinceStart::Changed
+                    SinceStart::Changed { start }
                 },
             });
         }

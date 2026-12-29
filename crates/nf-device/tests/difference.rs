@@ -25,7 +25,7 @@ use std::time::Duration;
 use common::{Device, Project};
 use nf_device::build::OriginItem;
 use nf_device::difference::{self, Change, Difference, OtherConfiguration, Reference, SinceStart};
-use nf_device::parameters::{self, Parameters, SetError, WriteError};
+use nf_device::parameters::{self, Parameters, PartialParameters, Progress, SetError, WriteError};
 use nf_device::running::RunningConfiguration;
 use nf_device::state::{Compared, Comparison, State};
 use nf_device::{Build, Failure, Port};
@@ -68,7 +68,12 @@ fn values_are_told_apart_by_the_side_that_moved() {
     assert_eq!(
         project,
         [
-            (change("gen_amp", 1.0, 2.0), SinceStart::Changed),
+            (
+                change("gen_amp", 1.0, 2.0),
+                SinceStart::Changed {
+                    start: Value::Float(1.0)
+                }
+            ),
             (change("lp_gain", 20.0, 10.0), SinceStart::Unchanged),
         ]
     );
@@ -240,6 +245,37 @@ fn the_digest_tells_of_changed_parameters() {
     assert!(!parameters.is_current(&mut session).unwrap());
     session.set_parameter(&name, Value::Float(1.0)).unwrap();
     assert!(parameters.is_current(&mut session).unwrap());
+}
+
+#[test]
+fn parameters_are_read_one_by_one() {
+    let project = Project::new("device_partial");
+    let device = Device::running(&project);
+    let (_, expected) = read(&device);
+    let port = Port::new(Path::new("sim"), &device);
+    let mut client = port.client().unwrap();
+    let mut session = client.open().unwrap();
+    let mut partial = PartialParameters::begin(&mut session).unwrap();
+    let mut steps = 0;
+    let mut all = loop {
+        let count = device.simulator().requests().len();
+        match partial.advance(&mut session).unwrap() {
+            Progress::Partial(next) => partial = next,
+            Progress::Complete(all) => break all,
+        }
+        assert_eq!(device.simulator().requests().len(), count + 1);
+        steps += 1;
+    };
+    assert_eq!((steps, &all), (expected.iter().count(), &expected));
+
+    let name = ParameterName::new("gen_amp").unwrap();
+    session.set_parameter(&name, Value::Float(2.0)).unwrap();
+    all.update(&name, Value::Int(3));
+    assert_eq!(all, expected);
+    all.update(&name, Value::Float(2.0));
+    assert!(all.is_current(&mut session).unwrap());
+    let value = all.get("gen_amp").map(|own| own.setting.value());
+    assert_eq!((value, all.get("none")), (Some(Value::Float(2.0)), None));
 }
 
 #[test]

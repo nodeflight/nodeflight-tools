@@ -101,7 +101,7 @@ fn select(
         since_start,
     } in difference.project
     {
-        if since_start == SinceStart::Changed || all {
+        if all || since_start != SinceStart::Unchanged {
             changes.push(change);
             continue;
         }
