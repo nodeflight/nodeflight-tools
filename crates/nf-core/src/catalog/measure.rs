@@ -108,6 +108,12 @@ impl DisplayUnit {
             .unwrap_or_else(|| exact.to_string())
     }
 
+    /// Returns a value in rad/s as a number of the unit. A plot shows it; [`text`](Self::text)
+    /// writes the number that gives the value again.
+    pub fn number(self, value: f64) -> f64 {
+        value / self.factor()
+    }
+
     /// Returns the number of `digits` digits nearest to `exact` that gives `value`.
     fn nearest(self, value: f32, exact: f64, digits: usize) -> Option<f64> {
         let text = format!("{exact:.*e}", digits - 1);
