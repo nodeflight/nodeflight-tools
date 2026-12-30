@@ -31,6 +31,7 @@ nfdevice --port <port> reset
 nfdevice --port <port> ls <device path>
 nfdevice --port <port> get <device path> [<local>] [--force]
 nfdevice --port <port> put <local> <device path>
+nfdevice --port <port> rm <device path> [--used]
 nfdevice --port <port> update <deployment directory> [--int] [--other-board] [--other-port] [--backup <file> | --no-backup]
 nfdevice --port <port> update --restore <backup> [--other-chip] [--other-port] [--backup <file> | --no-backup]
 nfdevice [--port <port>] update (<deployment directory> | --restore <backup>) --dfu [--target <target>] ...
@@ -40,6 +41,19 @@ nfdevice [--port <port>] update (<deployment directory> | --restore <backup>) --
 `nfdevice <command> --help` print the arguments. Results go to stdout, messages
 to stderr. Control characters in text of the device are escaped, apart from the
 content of `get` to stdout.
+
+`--wait <seconds>` is an option of every command, before or after its name. A port that cannot
+be opened is tried again every 100 ms, until it opens or the time is over. The command then ends
+with the error of the last attempt. A script needs the option right after a restart of the
+device, when its USB port is missing for about a second.
+
+```sh
+nfdevice --port <port> --wait 5 info
+```
+
+- With the option, the port opens before the command reads its local files.
+- `update --dfu` opens the port after the update only and waits for it there, with or without
+  the option. Without `--port`, the option is a usage error.
 
 One host at a time uses a port. `nfdevice` ends its session after each command.
 The device ends the session of a killed `nfdevice` after 5 s.
@@ -251,7 +265,8 @@ loads the build.
 ### Other files
 
 `[deploy info]: Unused file <path>` lists a file in the directory of the build that
-the build does not have, such as the netlist of a stage with an old name. It stays.
+the build does not have, such as the netlist of a stage with an old name. It stays;
+[`rm`](#rm) removes it.
 Temporary files of an earlier deployment are overwritten or removed.
 
 ## pull
@@ -493,6 +508,27 @@ directory. `-` is stdout. An existing file is an error; `--force` replaces it.
 `put` copies a local file, or stdin for `-`, to the device. It writes a temporary
 file, compares its checksum and renames it, and replaces an existing file. The
 directory has to exist. `put` does not check netlists.
+
+## rm
+
+Removes one file of the device.
+
+```console
+$ nfdevice --port <port> rm /ext/nf/old.nfnet
+/ext/nf/old.nfnet removed, 1447 bytes
+```
+
+The path names a file as `ls` lists it, in any case below the volume. There are no patterns, and
+a directory is an error.
+
+A file that the configuration uses stays, unless `--used` is given. These are the netlists that
+the device reads at its next start, from `/int/boot.nfnet` on, and a manifest `main.nfman` in the
+directory of one of them. The command loads the files of the device to find them. When this
+fails, such as with a missing or damaged netlist, the use of every file is unknown, and
+the removal needs `--used` as well. The option skips the load.
+
+The device refuses the removal of a file on a read-only volume such as `/int`, of a file that is
+open for writing, and of all files of a volume that the USB host has.
 
 ## update
 
@@ -799,6 +835,7 @@ Diagnostics of project files and netlists have the
 | `transport error`, `timeout error` | The device is gone or does not answer |
 | `device error`, `reset error` | The device refuses a request |
 | `protocol error` | The device sends a packet that does not follow the protocol. `Firmware too old for this program`: the firmware does not report the cause of its last start. Update the firmware with [`update`](#update) |
+| `remove error` | See [rm](#rm): the file is missing, is a directory, or needs `--used` |
 | `monitor error` | The configuration has no monitor, or none that is free and has enough channels |
 | `load error` | The load of the device stopped |
 | `digest error` | A local netlist is not the one of the manifest, or the device runs other digests than the build |
@@ -821,7 +858,7 @@ Diagnostics of project files and netlists have the
 - Files are compared by size and CRC-32. The digests after the restart cover the
   executed lines.
 - `deploy` creates the directory of the build, and removes no file but its own
-  temporary ones.
+  temporary ones. [`rm`](#rm) removes a file.
 - `pull` does not add or remove parameters of the graph.
 - `update` serves STM32 chips only.
 - A device without [descriptions of its running

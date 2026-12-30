@@ -14,18 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! `nfdevice ls`, `get` and `put`.
+//! `nfdevice ls`, `get`, `put` and `rm`.
 
 use std::path::PathBuf;
 
 use nf_device::connect::{Connector, Port};
+use nf_device::remove::{Accepted, RemoveError, remove};
 use nfcp::file::{self, EntryName, Kind};
 
 use crate::Status;
-use crate::cli::{Directory, GetArgs, LsArgs, PutArgs};
+use crate::cli::{Directory, GetArgs, LsArgs, PutArgs, RmArgs};
 use crate::connect;
 use crate::console::Console;
-use crate::failure::Failure;
+use crate::failure::{self, Failure};
 use crate::{local, show};
 
 /// Prints the entries of a directory with type, access and size.
@@ -128,4 +129,41 @@ pub fn put<C: Connector>(
     let source = arguments.local.display();
     console.line(format!("{source} -> {target}, {} bytes", bytes.len()))?;
     Ok(Status::Success)
+}
+
+/// Removes a file of the device.
+pub fn rm<C: Connector>(
+    arguments: &RmArgs,
+    port: &Port<'_, C>,
+    console: &mut Console<'_>,
+) -> Result<Status, Failure> {
+    let accepted = if arguments.used {
+        Accepted::Any
+    } else {
+        Accepted::Unused
+    };
+    let removed = connect::session(port, |session| {
+        remove(session, &arguments.path, accepted).map_err(not_removed)
+    })?;
+    console.line(format!("{} removed, {} bytes", removed.path, removed.size))?;
+    Ok(Status::Success)
+}
+
+fn not_removed(error: RemoveError) -> Failure {
+    let headline = match error {
+        RemoveError::Missing(path) => format!("Missing file {path} on device"),
+        RemoveError::Directory(path) => format!("Expected file, found directory {path}"),
+        RemoveError::Used(path) => {
+            format!("Configuration of device uses {path}, not removed without --used")
+        }
+        RemoveError::UnknownUse { path, reason } => {
+            let mut messages = failure::messages(&reason);
+            messages.push(format!(
+                "[remove error]: Unknown use of {path}, not removed without --used"
+            ));
+            return Failure::Refused(messages);
+        }
+        RemoveError::Device(error) => return error.into(),
+    };
+    Failure::refused(format!("[remove error]: {headline}"))
 }

@@ -34,6 +34,7 @@ pub mod observer;
 pub mod parameters;
 pub mod partial;
 pub mod port;
+pub mod remove;
 pub mod restart;
 pub mod running;
 pub mod serial;

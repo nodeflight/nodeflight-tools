@@ -86,6 +86,7 @@ fn execute<C: Connector>(
     connector: &C,
     console: &mut Console<'_>,
 ) -> Result<Status, Failure> {
+    connect::wait(cli, connector)?;
     if let Command::Update(arguments) = &cli.command {
         return update::run(arguments, cli.port.as_deref(), connector, console);
     }
@@ -101,6 +102,7 @@ fn execute<C: Connector>(
         Command::Put(arguments) => files::put(arguments, &port, console),
         Command::Record(arguments) => record::run(arguments, &port, console),
         Command::Reset => reset::run(&port, console),
+        Command::Rm(arguments) => files::rm(arguments, &port, console),
         Command::Update(_) => unreachable!("update opens its port itself"),
         Command::Vars(arguments) => vars::run(arguments, &port, console),
     }

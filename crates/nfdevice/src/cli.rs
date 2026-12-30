@@ -37,6 +37,9 @@ pub struct Cli {
     /// Serial port of the device, required except for `update --dfu`.
     #[arg(long, global = true, value_name = "PORT")]
     pub port: Option<PathBuf>,
+    /// Tries for this time to open a port that does not open yet, such as after a restart.
+    #[arg(long, global = true, value_name = "SECONDS", value_parser = seconds)]
+    pub wait: Option<Duration>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -63,6 +66,8 @@ pub enum Command {
     Record(RecordArgs),
     /// Restarts the device and waits for the load of its configuration.
     Reset,
+    /// Removes a file of the device.
+    Rm(RmArgs),
     /// Replaces the firmware over the USB port of the device.
     Update(UpdateArgs),
     /// Lists, reads and writes the parameters of the device.
@@ -192,6 +197,16 @@ pub struct PutArgs {
     /// File on the device.
     #[arg(value_name = "DEVICE_PATH", value_parser = device_path)]
     pub path: DevicePath,
+}
+
+#[derive(Debug, Args)]
+pub struct RmArgs {
+    /// File on the device.
+    #[arg(value_name = "DEVICE_PATH", value_parser = device_path)]
+    pub path: DevicePath,
+    /// Also removes a file that the configuration of the device uses.
+    #[arg(long)]
+    pub used: bool,
 }
 
 #[derive(Debug, Args)]

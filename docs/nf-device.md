@@ -49,6 +49,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `update` | `update`, the content that it writes, its events and its outcome; `look` at a board in the boot loader |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |
 | `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
+| `remove` | `remove`: removal of one file that the configuration of the device does not use |
 | `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `write` and `set` for one value |
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
