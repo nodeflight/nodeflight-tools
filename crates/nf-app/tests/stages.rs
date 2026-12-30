@@ -934,15 +934,14 @@ fn blocks_of_a_removed_stage_go_like_single_ones() {
     w.undo(Origin::User).expect("step can be undone");
     assert_eq!(texts(&w), first);
 
-    // A block that an outport reads stays, and all others with it.
+    // An outport that reads a block stays without a source.
     let mut files = levels();
     let port = "outport end from=\"view.x\" { at 0 0; }\nblock one ";
     projects::edit(&mut files, "top.nfgraph", "block one ", port);
-    assert_error(
-        &mut open(&files, flat::NAME),
-        r#"{"op": "remove_stage", "name": "second", "delete": ["view"]}"#,
-        "[edit error]: Cannot remove block view, read by outport end",
-    );
+    let mut w = open(&files, flat::NAME);
+    let json = r#"{"op": "remove_stage", "name": "second", "delete": ["view"]}"#;
+    apply(&mut w, Origin::User, json).expect("blocks can go");
+    assert!(text(&w, "top.nfgraph").contains("outport end { at 0 0; }"));
 }
 
 /// The blocks of a single node stay in the netlist under the name of the project,

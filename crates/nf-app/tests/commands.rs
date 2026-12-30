@@ -938,7 +938,7 @@ fn removals_take_what_belongs_to_the_item() {
             "top.nfgraph",
             "-block solo graph=\"inner\" { at 0 300; arg run=fast; input u from=\"sum.out\"; }",
             "-block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input b from=\"solo.y\"; input c from=\"two.two\"; }",
-            "+block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input c from=\"two.two\"; }",
+            "+block sum module=sum { at 500 0; arg s=fast; input a from=\"one.one\"; input b; input c from=\"two.two\"; }",
         ],
     );
 }
@@ -1048,7 +1048,7 @@ fn labels_and_blocks_share_their_names() {
     assert_error(
         &mut w,
         r#"{"op": "remove_inport", "in": "part.nfgraph", "name": "u"}"#,
-        "[edit error]: Cannot remove inport u, used by label u_label",
+        "[edit error]: Cannot remove inport u, used by block part in top.nfgraph",
     );
     assert_error(
         &mut w,
@@ -1255,10 +1255,6 @@ fn errors_name_the_cause() {
         (
             r#""op": "remove_block", "in": "outer", "name": "a""#,
             "Unknown block a",
-        ),
-        (
-            r#""op": "remove_block", "in": "outer", "name": "i""#,
-            "Cannot remove block i, read by outport one",
         ),
         (
             r#""op": "rename_param", "in": "outer", "name": "z", "to": "y""#,
@@ -1771,7 +1767,7 @@ fn placements(path: &str, graph: &Graph, catalog: &Export) -> Vec<Command> {
     commands.extend(graph.outports.iter().map(|port| Command::ChangeOutport {
         graph: path.to_owned(),
         name: port.name.value.clone(),
-        from: None,
+        from: Setting::Keep,
         at: Some(at(8)),
         doc: Setting::Keep,
         index: None,

@@ -316,6 +316,7 @@ impl Generator<'_> {
             ),
             32 => {
                 let port = self.name(&outports);
+                let wire = if self.is(20) { "null" } else { &wire };
                 format!(
                     "\"op\": \"change_outport\", {into}, \"name\": {port}, \"from\": {wire}, \"index\": {index}"
                 )

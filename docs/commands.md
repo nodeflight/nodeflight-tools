@@ -88,7 +88,7 @@ next one.
 | `op` | Effect |
 | - | - |
 | `add_block` | Adds a block of a `module` or a `graph` |
-| `remove_block` | Removes a block, the wires that start at it, the values of its params, and its name in `include`. A stage without another block goes as well. A [label](formats/nfgraph.md#labels) that reads the block stays without a source. Not for a block that an outport reads, directly or through a label |
+| `remove_block` | Removes a block, the values of its params, and its name in `include`. A stage without another block goes as well. What reads the block [stays without a source](#readers-of-a-removed-item) |
 | `move_block` | Sets the place |
 | `resize_block` | Sets the size, `[width, height]`; `null` leaves it to the editor. A block with a [symbol](formats/nfsym.md#in-a-diagram) accepts `null` only |
 | `orient_block` | Sets the orientation: `right`, `left`, `up` or `down` |
@@ -237,7 +237,11 @@ binding leads to, and set it in the same batch, for each instance of the graph:
 
 `param`, `schedule`, `inport` and `outport` each have `add_`, `change_`,
 `remove_` and `rename_`. An item that is used is not removed; the values of a
-param and the side of an outport on an instance go with it.
+param and the side of an outport on an instance go with it. The wires from an inport in its
+own graph are no use: what reads it
+[stays without a source](#readers-of-a-removed-item). An instance that has the input uses the
+inport, also when the input has no source. `add_outport` without `from`, and
+`change_outport` with `from` as `null`, leave the outport without a source.
 
 A name in the `show` of an instance is no use:
 
@@ -340,10 +344,10 @@ outport, and stands for the source of the label. Labels and blocks share their n
 | `add_label` | Adds a label with the source `from`, its bends `via`, and its tags `tag`. Without `from`, the label has no source yet |
 | `change_label` | Sets the source, the bends, the place, the direction or the description. `from` as `null` removes the source |
 | `rename_label` | Gives a label the name `to`, also in the wires that read it |
-| `remove_label` | Removes a label, its tags and the wires that read them. Not for a label that an outport reads |
+| `remove_label` | Removes a label with its tags. What reads them [stays without a source](#readers-of-a-removed-item) |
 | `add_tag` | Adds a tag to the label `label`, and wires every input and outport of `reader` to it |
 | `change_tag` | Sets the place or the direction of a tag |
-| `remove_tag` | Removes a tag and the wires that read it. Not for a tag that an outport reads |
+| `remove_tag` | Removes a tag. What reads it [stays without a source](#readers-of-a-removed-item) |
 | `wires_to_label` | Replaces the wires from `from` by the new label `name`, with a tag for each reader |
 | `label_to_wires` | Replaces a label by direct wires from its source |
 
@@ -401,12 +405,22 @@ outport, and stands for the source of the label. Labels and blocks share their n
 - `change_label` with `from` and without `via` removes the bends, which led to the old
   source. `via` alone sets the bends of the present source.
 - A label feeds no label: its `from` is no tag.
-- An outport always has a source. No command takes it away, neither directly nor through
-  a label: `remove_block`, `remove_label`, `remove_tag` and `change_label` with `from` as
-  `null` are refused while an outport reads the item. Connect the outport to another
-  source first, in the same batch if wanted.
-- Inputs that read a removed label or tag have no source afterwards. A
-  [query](queries.md#graph) lists the readers of each tag before.
+- `change_label` with `from` as `null` leaves the readers at their tags. The label is the
+  one error of the graph.
+
+## Readers of a removed item
+
+`remove_block`, `remove_inport`, `remove_label` and `remove_tag` are not refused because of
+a wire in the same graph. Neither is `remove_stage` with `delete`.
+
+- Each input, outport and label that read the item stays in its place, without a source, a
+  side and bends. An input of a list keeps its name and its place among the others.
+- Each of them is one [error of the graph](formats/nfgraph.md#wires), so there is no build
+  until it has a source again or is removed. `connect`, `bind_input`, `change_outport` and
+  `change_label` give it a source, and `disconnect` removes an input.
+- A label without a source keeps its readers, and is the one error for all of them.
+- A [query](queries.md#graph) lists the readers of an item before, and the items without a
+  source after.
 
 ## Notes and description
 
@@ -523,10 +537,9 @@ graph.
   the removed one creates no read of a later stage: a block that read an earlier
   stage or its own still does. A merge into a stage further away can create one with
   the stages in between.
-- `delete` removes each block as `remove_block` does, with its wires and values, and
-  is refused when an outport reads one. The list has exactly the blocks of the stage,
-  so that a block that was added since is not removed unseen. A name in `include`
-  that no block has is not listed.
+- `delete` removes each block as `remove_block` does, with its values. The list has
+  exactly the blocks of the stage, so that a block that was added since is not removed
+  unseen. A name in `include` that no block has is not listed.
 - For a stage without blocks, `into` and an empty `delete` have no further effect.
 - A single `stage` node stays in the file, also with the name of the project, which
   means the same as no node. `remove_stage` of the single node leaves the stage with
@@ -729,8 +742,6 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Expected suffix nfgraph, found <path>` | The new graph has another suffix |
 | `[edit error]: Invalid change of <path>, <reason>` | The file would break a rule of its format |
 | `[edit error]: Cannot remove <kind> <name>, used by <item>` | The item is in use, in another file with `in <path>` |
-| `[edit error]: Cannot remove block <name>, read by outport <outport>` | See `remove_block`. With `through label <label>` at the end when the outport reads a tag |
-| `[edit error]: Cannot remove label <label>, read by outport <outport>`, `Cannot remove tag <tag> of label <label>, read by outport <outport>`, `Cannot clear source of label <label>, read by outport <outport>` | See [Labels](#labels) |
 | `[edit error]: Cannot rename <kind> <name>, <to> used by <item>` | A reference that leads nowhere has the new name |
 | `[edit error]: Uncertain use of <kind> <name>, unknown module <module> of block <block>` | The arguments of the block are unknown |
 | `[edit error]: Cannot move block <name>, <reason>` | `hardware block`, `source of schedule` or `unknown module <module>` |

@@ -639,7 +639,7 @@ impl Target {
             Self::OutportDoc(port) => Command::ChangeOutport {
                 graph,
                 name: name(port)?,
-                from: None,
+                from: Setting::Keep,
                 at: None,
                 doc: doc(text),
                 index: None,

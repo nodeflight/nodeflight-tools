@@ -72,8 +72,8 @@ fn wire(source: Option<&NewInput>) -> String {
     match source {
         Some(NewInput::Wire { from, via, .. }) => format!("{from} {}", via.len()),
         Some(NewInput::Param(param)) => format!("param {param}"),
-        Some(NewInput::Open) => "no source".to_owned(),
-        None => "open".to_owned(),
+        Some(NewInput::Open) => "open".to_owned(),
+        None => "no node".to_owned(),
     }
 }
 

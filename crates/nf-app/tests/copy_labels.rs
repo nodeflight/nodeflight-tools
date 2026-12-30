@@ -20,6 +20,7 @@ mod support;
 
 use nf_app::command::Command;
 use nf_app::{Basis, GraphCopy, Origin, Paste, RestoredCut, Selection, Snapshot};
+use nf_core::diagnostic::Severity;
 use nf_core::model::{BlockKind, Graph, Name, Named, Point, Source};
 use support::{Files, Memory, apply, flat, nested, open, text, texts};
 
@@ -76,8 +77,8 @@ fn copy(workspace: &Memory, items: &Selection<'_>) -> String {
     text
 }
 
-/// Cuts items as one step and returns the text; `None` when an outport keeps one of them.
-fn cut(workspace: &mut Memory, path: &str, items: &Selection<'_>) -> Option<String> {
+/// Cuts items as one step and returns the text.
+fn cut(workspace: &mut Memory, path: &str, items: &Selection<'_>) -> String {
     let copying = snapshot(workspace).cut(path, items);
     let copy = copying.expect("items exist").copy;
     let text = copy.to_text();
@@ -100,8 +101,9 @@ fn cut(workspace: &mut Memory, path: &str, items: &Selection<'_>) -> Option<Stri
         name: name(block),
     });
     let commands: Vec<Command> = tags.chain(labels).chain(blocks).collect();
-    workspace.apply(Origin::User, "Cut", &commands).ok()?;
-    Some(text)
+    let applied = workspace.apply(Origin::User, "Cut", &commands);
+    applied.expect("items can go");
+    text
 }
 
 /// Pastes a text as one step, takes it back and applies it again.
@@ -309,14 +311,18 @@ fn another_project_gets_a_copy() {
     assert_eq!(paste.left_tags, ["far.t"]);
     assert_eq!(paste.open, ["gen.a"]);
     assert_eq!(source(&other, TOP, "view", "in"), "sum_2.a");
-    assert!(other.compile().is_ok());
+    assert!(other.compile().is_err());
+    let found = other.diagnostics();
+    let found = found.iter().filter(|own| own.severity == Severity::Error);
+    let found: Vec<&str> = found.map(|own| own.headline.as_str()).collect();
+    assert_eq!(found, ["Missing source of input a of gen"]);
 }
 
 #[test]
 fn a_cut_label_comes_back_with_its_name_and_readers() {
     let mut w = start();
     let before = graph(&w, TOP);
-    let text = cut(&mut w, TOP, &items(&[], &["sum"], &[])).expect("no outport");
+    let text = cut(&mut w, TOP, &items(&[], &["sum"], &[]));
     for wire in [
         "    wire from=\"sum.a\" to=\"add.a\" type=float quantity=\"x\"\n",
         "    wire from=\"sum.b\" to=\"gen.a\" type=float quantity=\"x\"\n",
@@ -364,7 +370,7 @@ fn unbend(graph: &mut Graph, label: &str) {
 fn a_cut_tag_comes_back_with_its_readers() {
     let mut w = start();
     let before = graph(&w, TOP);
-    let text = cut(&mut w, TOP, &items(&["add"], &[], &[("sum", "a")])).expect("no outport");
+    let text = cut(&mut w, TOP, &items(&["add"], &[], &[("sum", "a")]));
     assert!(
         text.contains("    wire from=\"sum.a\" to=\"view.in\" type=float quantity=\"x\"\n"),
         "{text}"
@@ -393,7 +399,7 @@ fn a_cut_source_feeds_its_labels_again() {
     let wires = ["gen.out to far (", "gen.out to sum ("];
     // In place, elsewhere, and into another graph.
     let mut w = start();
-    let text = cut(&mut w, TOP, &items(&["gen"], &[], &[])).expect("no outport");
+    let text = cut(&mut w, TOP, &items(&["gen"], &[], &[]));
     assert!(
         text.contains("    wire from=\"gen.out\" to=\"sum\"\n"),
         "{text}"
@@ -413,7 +419,7 @@ fn a_cut_source_feeds_its_labels_again() {
 
     let change = |json: &str, expected: [&str; 2]| {
         let mut w = start();
-        let text = cut(&mut w, TOP, &items(&["gen"], &[], &[])).expect("no outport");
+        let text = cut(&mut w, TOP, &items(&["gen"], &[], &[]));
         let batch = support::commands(&format!("[{json}]"));
         w.apply(Origin::User, "Test", &batch)
             .expect("batch applies");
@@ -462,7 +468,7 @@ fn a_cut_source_feeds_its_labels_again() {
 #[test]
 fn a_source_that_a_label_had_since_keeps_it_open() {
     let mut w = start();
-    let text = cut(&mut w, TOP, &items(&["gen"], &[], &[])).expect("no outport");
+    let text = cut(&mut w, TOP, &items(&["gen"], &[], &[]));
     for from in [r#""add.out""#, "null"] {
         let json = format!(
             r#"{{"op": "change_label", "in": "top.nfgraph", "name": "far", "from": {from}}}"#
@@ -592,9 +598,7 @@ fn every_item_with_labels_comes_back_in_place() {
             let blocks = blocks.filter(|b| matches!(b.kind, BlockKind::Module(_)));
             let blocks = blocks.map(|block| items(&[block.name()], &[], &[]));
             for chosen in labels.chain(tags).chain(blocks) {
-                let Some(text) = cut(&mut w, &path, &chosen) else {
-                    continue;
-                };
+                let text = cut(&mut w, &path, &chosen);
                 let (paste, restored) = paste_at(&mut w, &path, &text, PLACE);
                 assert_eq!(left(&restored), [""; 0], "{path} {chosen:?}");
                 assert_eq!(paste.open, [""; 0], "{path} {chosen:?}");

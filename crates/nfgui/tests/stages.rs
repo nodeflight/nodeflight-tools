@@ -486,15 +486,16 @@ fn cancel_is_the_default_of_a_removal() {
 }
 
 #[test]
-fn blocks_that_an_outport_reads_are_not_deleted() {
+fn an_outport_stays_without_the_blocks_of_its_stage() {
     let place = Place::with(&servo_wave());
     let port = "outport end from=\"gen.out\" {\n    at 700 600\n}\nblock ";
     place.edit(TOP, "block ", port);
     let mut editor = open(&place, SERVO);
     press(&mut editor, "Remove stage wave");
-    assert!(!editor.is_enabled("Delete 2 blocks"));
-    assert!(editor.has("Not available: Cannot remove block gen, read by outport end"));
-    assert!(editor.is_enabled("Merge into previous stage sensors"));
+    press(&mut editor, "Delete 2 blocks");
+    editor.save();
+    let top = place.read(TOP);
+    assert!(top.contains("outport end {") && !top.contains("block gen "));
 }
 
 /// The question keeps what the user has read. After a change, no choice applies.

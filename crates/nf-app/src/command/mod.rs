@@ -420,7 +420,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         index: Option<usize>,
     },
-    /// Removes an inport that nothing reads and no instance wires.
+    /// Removes an inport that no instance wires. Its readers stay without a source.
     RemoveInport {
         #[serde(rename = "in")]
         graph: String,
@@ -436,13 +436,18 @@ pub enum Command {
         to: Name,
     },
 
+    /// Adds an outport. Without `from` it has no source, which is an error of the graph.
     AddOutport {
         #[serde(rename = "in")]
         graph: String,
         #[serde(with = "json::one")]
         name: Name,
-        #[serde(with = "json::one")]
-        from: WireReference,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "json::optional"
+        )]
+        from: Option<WireReference>,
         #[serde(with = "json::one")]
         at: Point,
         #[serde(
@@ -461,10 +466,10 @@ pub enum Command {
         name: Name,
         #[serde(
             default,
-            skip_serializing_if = "Option::is_none",
-            with = "json::optional"
+            skip_serializing_if = "Setting::is_keep",
+            with = "json::setting"
         )]
-        from: Option<WireReference>,
+        from: Setting<WireReference>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",

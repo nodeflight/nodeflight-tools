@@ -54,14 +54,14 @@ fn copy(workspace: &Memory, path: &str, blocks: &[&str]) -> Copying {
     copying.expect("blocks exist")
 }
 
-/// Removes blocks. Returns whether the graph can do without them.
-fn remove(workspace: &mut Memory, path: &str, blocks: &[&str]) -> bool {
+fn remove(workspace: &mut Memory, path: &str, blocks: &[&str]) {
     let commands = blocks.iter().map(|name| Command::RemoveBlock {
         graph: path.to_owned(),
         name: Name::new(name).expect("name is valid"),
     });
     let commands: Vec<Command> = commands.collect();
-    workspace.apply(Origin::User, "Remove", &commands).is_ok()
+    let applied = workspace.apply(Origin::User, "Remove", &commands);
+    applied.expect("blocks can go");
 }
 
 fn paste(workspace: &mut Memory, path: &str, copy: &GraphCopy) -> Paste {
@@ -161,10 +161,7 @@ fn a_cut_and_paste_in_place_keeps_every_value() {
                     continue;
                 }
                 let copying = copy(&workspace, file.path, &blocks);
-                // An outport can read one of them.
-                if !remove(&mut workspace, file.path, &blocks) {
-                    continue;
-                }
+                remove(&mut workspace, file.path, &blocks);
                 let pasted = paste(&mut workspace, file.path, &copying.copy);
                 assert_eq!((unset(&pasted), kept(&pasted)), (vec![], vec![]));
                 let names: Vec<&str> = pasted.blocks.iter().map(|name| name.as_str()).collect();
@@ -184,7 +181,10 @@ fn a_cut_and_paste_in_place_keeps_every_value() {
                         own.unwrap_or(&param).to_owned()
                     })
                     .collect();
-                let omitted = omitted(&copying).into_iter().map(str::to_owned);
+                // The graph keeps its params with their values.
+                let omitted = omitted(&copying).into_iter();
+                let omitted = omitted.filter(|name| graph.params.get(name).is_none());
+                let omitted = omitted.map(str::to_owned);
                 let omitted: BTreeSet<String> = omitted.collect();
                 assert_eq!(changed, omitted, "{name} {} {blocks:?}", file.path);
                 workspace.undo(Origin::User).expect("step exists");
@@ -202,7 +202,7 @@ fn a_cut_and_paste_gives_the_file_its_lines_back() {
     let mut workspace = open(&tuned(), BENCH);
     let before = values(&workspace, "variables.nfvars");
     let items = copy(&workspace, TOP, &["gen", "lp"]).copy;
-    assert!(remove(&mut workspace, TOP, &["gen", "lp"]));
+    remove(&mut workspace, TOP, &["gen", "lp"]);
     assert_eq!(values(&workspace, "variables.nfvars"), [""; 0]);
     paste(&mut workspace, TOP, &items);
     workspace.save(Origin::User).expect("files are writable");
@@ -284,7 +284,7 @@ fn a_param_of_an_instance_gets_its_value_through_the_binding() {
 
     // The default of `level` counts, not the one of `gain`.
     let mut workspace = open(&levels(), flat::NAME);
-    assert!(remove(&mut workspace, "top.nfgraph", &["one"]));
+    remove(&mut workspace, "top.nfgraph", &["one"]);
     let text = copy(&workspace, "outer.nfgraph", &["i"]).copy.to_text();
     assert!(text.contains("value \"gain\" 2\n"), "{text}");
 }

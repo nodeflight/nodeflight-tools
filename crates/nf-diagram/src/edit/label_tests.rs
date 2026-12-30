@@ -276,7 +276,13 @@ fn a_label_takes_its_tags_and_their_wires_along() {
     assert_eq!(act(TEXT, &both).1, lines);
 
     let one = delete(&[tag("l", "t2")], &[]);
-    let expected = ["-tag t2 {", "-at 280 110", "-}", "-input in from=\"l.t2\""];
+    let expected = [
+        "-tag t2 {",
+        "-at 280 110",
+        "-}",
+        "-input in from=\"l.t2\"",
+        "+input in",
+    ];
     check(act(TEXT, &one), "Delete tag of label l", &expected);
     assert_eq!(lost(&one), ["b.in"]);
 }
@@ -314,28 +320,9 @@ fn an_outport_keeps_the_label_that_it_reads() {
     let text = TEXT.replace("outport y from=\"b.out\"", "outport y from=\"l.t2\"");
     let picture = draw(&open(&text));
     let inport = ItemId::Inport("u".into());
-    for (items, error) in [
-        (
-            label("l"),
-            "[edit error]: Cannot remove label l, read by outport y",
-        ),
-        (
-            tag("l", "t2"),
-            "[edit error]: Cannot remove tag t2 of label l, read by outport y",
-        ),
-        (
-            inport,
-            "[edit error]: Cannot clear source of label l, read by outport y",
-        ),
-    ] {
+    for items in [label("l"), tag("l", "t2"), inport] {
         let items = [items];
         assert_eq!(picture.dependent_outport(&items), Some("y"));
-        let edit = translate(&picture, &delete(&items, &[])).expect("action is possible");
-        let edit = edit.expect("action has an effect");
-        // Nothing to ask about an edit that does not apply.
-        assert_eq!(edit.lost, Vec::<String>::new());
-        let found = apply(&mut open(&text), &edit).expect_err("outport reads");
-        assert!(found.starts_with(error), "{found}");
     }
     assert_eq!(picture.dependent_outport(&[tag("l", "t1")]), None);
     let all = [label("l"), ItemId::Outport("y".into())];

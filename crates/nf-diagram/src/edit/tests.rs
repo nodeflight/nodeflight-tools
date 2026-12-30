@@ -863,14 +863,11 @@ fn a_copy_and_a_cut_leave_the_ports() {
     let text = support::text(&workspace);
     assert!(text.contains("block a module=gain") && text.contains("note \"One\""));
 
-    // An outport keeps the block that it reads.
-    let (edit, _) = cut(&draw(&workspace), &[block("b")]).expect("item is there");
-    let error = apply(&mut workspace, &edit).expect_err("outport reads the block");
-    assert_eq!(
-        error,
-        "[edit error]: Cannot remove block b, read by outport y"
-    );
-    assert_eq!(support::text(&workspace), text);
+    // An outport stays without the block that it reads, until the block is back.
+    let (edit, copied) = cut(&draw(&workspace), &[block("b")]).expect("item is there");
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert!(!support::text(&workspace).contains("from=\"b.out\""));
+    assert!(copied.text.contains("wire from=\"b.out\" outport=\"y\""));
 }
 
 #[test]

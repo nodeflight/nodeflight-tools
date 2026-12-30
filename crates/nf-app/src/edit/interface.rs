@@ -17,9 +17,12 @@
 //! Params, schedules, ports and notes of a graph.
 
 use nf_core::catalog::DisplayUnit;
-use nf_core::model::{Literal, Name, ParamKind, Point, ProjectPath, QuantityText, Real};
+use nf_core::model::{
+    Literal, Name, ParamKind, Point, ProjectPath, QuantityText, Real, WireReference,
+};
 use nf_kdl::{Node, Value};
 
+use super::label::open_readers;
 use super::names::{Item, Symbol};
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, block};
@@ -217,7 +220,8 @@ impl Draft<'_> {
     }
 
     /// Removes an item that nothing needs. The values of a param, the side of an
-    /// outport and the shown names go with it.
+    /// outport and the shown names go with it. What reads an inport in its graph stays
+    /// without a source.
     pub(super) fn remove_item(&mut self, graph: &str, symbol: Symbol, name: &Name) -> Outcome {
         let path = self.graph_path(graph)?;
         let item = Item {
@@ -234,6 +238,10 @@ impl Draft<'_> {
             let nodes = document.nodes_mut();
             if let Some(at) = tree::position(nodes, symbol.word(), name) {
                 nodes.remove(at);
+            }
+            if symbol == Symbol::Inport {
+                let is_read = |from: &WireReference| matches!(from, WireReference::Inport(port) if port == name);
+                open_readers(nodes, &is_read)?;
             }
             Ok(())
         })?;

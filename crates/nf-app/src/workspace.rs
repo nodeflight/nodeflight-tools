@@ -136,9 +136,12 @@ impl Cause {
     fn of(commands: &[Command], stages: BTreeMap<Name, Option<Name>>) -> Self {
         let names = commands.iter().filter_map(|command| match command {
             Command::AddBlock(block) => Some(&block.name),
-            Command::CreateSubsystem { name, .. } | Command::AddInport { name, .. } => Some(name),
+            Command::CreateSubsystem { name, .. }
+            | Command::AddInport { name, .. }
+            | Command::AddOutport { name, .. } => Some(name),
             Command::RenameBlock { to, .. }
             | Command::RenameInport { to, .. }
+            | Command::RenameOutport { to, .. }
             | Command::RenameLabel { to, .. } => Some(to),
             Command::AddLabel(label) => Some(&label.name),
             Command::WiresToLabel { name, .. } => Some(name),

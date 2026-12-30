@@ -360,7 +360,7 @@ const COMMANDS: &[Command] = &[
     },
     command(
         "remove_block",
-        "Removes a block, the wires that start at it, and the values of its params. Its labels stay without a source. Not for a block that an outport reads, also through a label.",
+        "Removes a block and the values of its params. What reads it stays without a source: an error each.",
         &[GRAPH, NAME],
     ),
     command(
@@ -576,7 +576,7 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "remove_inport",
-        "Removes an inport that nothing reads.",
+        "Removes an inport that no instance wires. What reads it stays without a source.",
         &[GRAPH, NAME],
     ),
     command(
@@ -586,11 +586,11 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "add_outport",
-        "Adds an outport to a graph.",
+        "Adds an outport to a graph. Without from it is an error of the graph.",
         &[
             GRAPH,
             NAME,
-            required("from", Kind::Wire, SOURCE),
+            optional("from", Kind::Wire, SOURCE),
             AT,
             DOC,
             optional("index", Kind::Index, LAST),
@@ -598,11 +598,11 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "change_outport",
-        "Changes the given fields of an outport; null removes the description.",
+        "Changes the given fields of an outport; null removes one.",
         &[
             GRAPH,
             NAME,
-            optional("from", Kind::Wire, SOURCE),
+            setting("from", Kind::Wire, SOURCE),
             optional("at", Kind::Point, PLACE),
             setting("doc", Kind::Text, ""),
             optional("index", Kind::Index, KEPT),
@@ -639,7 +639,7 @@ const COMMANDS: &[Command] = &[
     },
     command(
         "change_label",
-        "Changes the given fields of a label; null removes one. A new source without via has no bends. No null source while an outport reads the label.",
+        "Changes the given fields of a label; null removes one. A new source without via has no bends.",
         &[
             GRAPH,
             NAME,
@@ -657,7 +657,7 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "remove_label",
-        "Removes a label, its tags and the wires that read them. Not for a label that an outport reads.",
+        "Removes a label with its tags. What reads them stays without a source.",
         &[GRAPH, NAME],
     ),
     command(
@@ -689,7 +689,7 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "remove_tag",
-        "Removes a tag and the wires that read it. Not for a tag that an outport reads.",
+        "Removes a tag. What reads it stays without a source.",
         &[GRAPH, LABEL, NAME],
     ),
     command(

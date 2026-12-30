@@ -76,6 +76,9 @@ pub enum Role {
     Definition,
     /// Reference that needs the item.
     Reference,
+    /// Wire in the graph of its source, which goes with the source and leaves its reader
+    /// open.
+    Wire,
     /// Side of an output, which goes with the outport.
     Side,
     /// Value of a param, which goes with the param or the block.
@@ -173,6 +176,10 @@ impl Walk<'_> {
         let from = tree::text(node, "from").and_then(|from| wire_reference(&from));
         let name = self.item.name;
         let to = self.to;
+        let role = match self.item.symbol {
+            Symbol::Outport => Role::Reference,
+            _ => Role::Wire,
+        };
         let renamed = match (self.item.symbol, from) {
             (Symbol::Inport, Some(WireReference::Inport(port))) if is_own && *port == *name => {
                 to.map(ToString::to_string)
@@ -197,7 +204,7 @@ impl Walk<'_> {
             }
             _ => return Ok(()),
         };
-        self.found(Role::Reference, by);
+        self.found(role, by);
         match renamed {
             Some(from) => tree::respell_property(node, "from", &from),
             None => Ok(()),

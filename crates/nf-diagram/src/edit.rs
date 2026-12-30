@@ -944,7 +944,7 @@ impl Writer<'_> {
             ItemId::Outport(name) => Command::ChangeOutport {
                 graph,
                 name: Name::new(name)?,
-                from: None,
+                from: Setting::Keep,
                 at: Some(at),
                 doc: Setting::Keep,
                 index: None,
@@ -1236,7 +1236,7 @@ impl Writer<'_> {
             return Some(Command::ChangeOutport {
                 graph,
                 name: Name::new(name)?,
-                from: Some(from),
+                from: Setting::Set(from),
                 at: None,
                 doc: Setting::Keep,
                 index: None,
@@ -1480,7 +1480,7 @@ impl Writer<'_> {
         self.placed(format!("Add {name}"), id, near, |at| Command::AddOutport {
             graph: self.graph(),
             name: name.clone(),
-            from: from.clone(),
+            from: Some(from.clone()),
             at,
             doc: None,
             index: None,

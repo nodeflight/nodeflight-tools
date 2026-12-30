@@ -564,7 +564,7 @@ fn put(picture: &Picture, kind: Section, item: &str, index: usize) -> Outcome {
         Section::Outport => Command::ChangeOutport {
             graph,
             name,
-            from: None,
+            from: Setting::Keep,
             at: None,
             doc,
             index,

@@ -675,7 +675,7 @@ struct Pasting<'a> {
 
 impl Pasting<'_> {
     /// Returns the command for a block, and the inputs to add after it in their order.
-    /// Inputs and params without a source go to `open`.
+    /// Inputs and params that lose their source go to `open`; the inputs stay without one.
     fn block(&self, block: &Block, open: &mut Vec<String>) -> (NewBlock, Vec<(Name, NewInput)>) {
         let name = self.blocks.get(block.name());
         let name = name.unwrap_or(&block.name.value).clone();
@@ -697,17 +697,20 @@ impl Pasting<'_> {
                 Source::Param(param) => self.param(&param.value).map(NewInput::Param),
                 Source::Open => Some(NewInput::Open),
             };
-            match source {
-                Some(source) => {
-                    let name = input.name.value.clone();
-                    let is_sorted = inputs.last_key_value().is_none_or(|(last, _)| *last < name);
-                    if self.is_in_list(block, &name) && !(is_sorted && later.is_empty()) {
-                        later.push((name, source));
-                    } else {
-                        inputs.insert(name, source);
-                    }
+            if source.is_none() {
+                open.push(format!("{name}.{}", input.name()));
+                if !self.has_input(block, input.name()) {
+                    continue;
                 }
-                None => open.push(format!("{name}.{}", input.name())),
+            }
+            // Without the input, a list would compute something else and have no error.
+            let source = source.unwrap_or(NewInput::Open);
+            let name = input.name.value.clone();
+            let is_sorted = inputs.last_key_value().is_none_or(|(last, _)| *last < name);
+            if self.is_in_list(block, &name) && !(is_sorted && later.is_empty()) {
+                later.push((name, source));
+            } else {
+                inputs.insert(name, source);
             }
         }
         let kind = match &block.kind {
@@ -763,6 +766,21 @@ impl Pasting<'_> {
             name,
         };
         (block, later)
+    }
+
+    /// Returns whether the project has an input of a block. It can have another version
+    /// of the module or the graph than the one of the copy.
+    fn has_input(&self, block: &Block, input: &str) -> bool {
+        match &block.kind {
+            BlockKind::Module(module) => {
+                let module = self.project.module(&module.value);
+                module.is_some_and(|module| module.input(input).is_some())
+            }
+            BlockKind::Graph { reference, .. } => {
+                let graph = self.project.referenced(self.path, &reference.value);
+                graph.is_some_and(|graph| graph.inports.get(input).is_some())
+            }
+        }
     }
 
     /// Returns whether an input of a block is one of a list.

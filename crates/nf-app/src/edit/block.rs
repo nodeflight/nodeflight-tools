@@ -26,11 +26,11 @@ use nf_core::model::{
 };
 use nf_kdl::Node;
 
-use super::label::disconnect_readers;
+use super::label::open_readers;
 use super::names::{Symbol, expect_no_label};
 use super::tree::{self, Slot};
 use super::{Draft, Interface, Outcome, Pending};
-use crate::command::{NewBlock, NewBlockKind, NewInput, wire_reference};
+use crate::command::{NewBlock, NewBlockKind, NewInput};
 use crate::error::Error;
 
 /// Returns a block at the origin without arguments, bindings and wires.
@@ -136,7 +136,7 @@ fn set_source(node: &mut Node, input: &NewInput) -> Outcome {
     }
 }
 
-/// Takes the wire from an `input` or `outport` node, with what belongs to it alone.
+/// Takes the wire from an `input`, `outport` or `label` node, with what belongs to it alone.
 pub fn open(reader: &mut Node) -> Outcome {
     reader.remove_prop("from");
     reader.remove_prop("side");
@@ -369,22 +369,11 @@ impl Draft<'_> {
 
     pub(super) fn remove_block(&mut self, graph: &str, name: &Name) -> Outcome {
         let path = self.graph_path(graph)?;
-        let content = self.graph(&path)?;
-        self.block(content, name)?;
+        self.block(self.graph(&path)?, name)?;
         let is_read = |from: &WireReference| match from {
             WireReference::Output { block, .. } => block == name,
             WireReference::Inport(_) => false,
         };
-        let outports = content.outports.iter();
-        let mut wired = outports.filter_map(|port| Some((port, &port.from.as_ref()?.value)));
-        if let Some((port, from)) = wired.find(|(_, from)| is_read(content.direct(from))) {
-            let label = content.label_of(from);
-            let label = label.map(|label| format!(" through label {}", label.name.value));
-            let label = label.unwrap_or_default();
-            let port = &port.name.value;
-            let headline = format!("Cannot remove block {name}, read by outport {port}{label}");
-            return Err(Error::edit(headline));
-        }
         self.remove_values(&path, Symbol::Block, name)?;
         if self.is_top(&path) {
             self.leave_stage(name)?;
@@ -394,16 +383,7 @@ impl Draft<'_> {
             nodes.retain(|node| {
                 tree::kind(node) != "block" || tree::label(node).as_deref() != Some(name)
             });
-            disconnect_readers(nodes, &is_read);
-            // A label stays with its readers, and gets its new source from the user.
-            for node in nodes.iter_mut().filter(|node| tree::kind(node) == "label") {
-                let from = tree::text(node, "from").and_then(|from| wire_reference(&from));
-                if from.is_some_and(|from| is_read(&from)) {
-                    node.remove_prop("from");
-                    tree::set_via(node, &[])?;
-                }
-            }
-            Ok(())
+            open_readers(nodes, &is_read)
         })
     }
 

@@ -56,9 +56,8 @@ fn graph(workspace: &Memory, path: &str) -> Graph {
     project.graph(path).expect("graph exists").1.clone()
 }
 
-/// Cuts blocks and returns the text for the clipboard; `None` when an outport keeps one
-/// of them.
-fn cut(workspace: &mut Memory, path: &str, blocks: &[&str]) -> Option<String> {
+/// Cuts blocks and returns the text for the clipboard.
+fn cut(workspace: &mut Memory, path: &str, blocks: &[&str]) -> String {
     let copying = snapshot(workspace).cut(path, &selection(blocks.iter().copied(), []));
     let text = copying.expect("blocks exist").copy.to_text();
     let commands = blocks.iter().map(|name| Command::RemoveBlock {
@@ -66,8 +65,9 @@ fn cut(workspace: &mut Memory, path: &str, blocks: &[&str]) -> Option<String> {
         name: Name::new(name).expect("name is valid"),
     });
     let commands: Vec<Command> = commands.collect();
-    workspace.apply(Origin::User, "Cut", &commands).ok()?;
-    Some(text)
+    let applied = workspace.apply(Origin::User, "Cut", &commands);
+    applied.expect("items can go");
+    text
 }
 
 /// Pastes a text as one step and returns the wires that stay away.
@@ -111,7 +111,7 @@ fn source(workspace: &Memory, block: &str, input: &str) -> String {
 /// paste names about it.
 fn between(change: impl FnOnce(&mut Memory)) -> (String, Vec<String>) {
     let mut workspace = open(&files(), flat::NAME);
-    let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen"]);
     change(&mut workspace);
     let left = paste(&mut workspace, &text);
     let left = left.into_iter().filter(|wire| wire.contains(" to view."));
@@ -122,6 +122,13 @@ fn between(change: impl FnOnce(&mut Memory)) -> (String, Vec<String>) {
         None => "gone".to_owned(),
     };
     (state, left)
+}
+
+/// Returns the outports of a graph with their sources.
+fn fed(graph: &Graph) -> Vec<(&str, Option<&WireReference>)> {
+    let ports = graph.outports.iter();
+    let ports = ports.map(|port| (port.name(), port.from.as_ref().map(|from| &from.value)));
+    ports.collect()
 }
 
 /// Block without the parts whose order has no meaning, by its inputs.
@@ -176,9 +183,7 @@ fn a_cut_and_a_paste_in_place_give_the_same_graph() {
             }
             for blocks in selections.iter().filter(|blocks| !blocks.is_empty()) {
                 let before = texts(&workspace);
-                let Some(text) = cut(&mut workspace, path, blocks) else {
-                    continue;
-                };
+                let text = cut(&mut workspace, path, blocks);
                 let after_cut = texts(&workspace);
                 assert_eq!(
                     GraphCopy::parse(&text).map(|copy| copy.to_text()),
@@ -213,6 +218,7 @@ fn a_cut_and_a_paste_in_place_give_the_same_graph() {
                     }
                     let found = contents(&pasted, |_, _| false);
                     assert_eq!(found, expected, "{name} {path} {blocks:?}");
+                    assert_eq!(fed(&pasted), fed(&graph), "{name} {path} {blocks:?}");
                     workspace.undo(Origin::User).expect("step exists");
                     assert_eq!(texts(&workspace), after_cut);
                 }
@@ -232,7 +238,7 @@ fn the_text_of_a_cut_names_the_wires() {
     let revision = snapshot(&workspace).revision(TOP).expect("file exists");
     let copy = snapshot(&workspace).copy(TOP, &selection(["gen"], []));
     let copy = copy.expect("block exists").copy.to_text();
-    let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen"]);
     let nodes = format!(
         r#" cut="{revision}" {{
     wire from="gen.out" to="add.a" type=float quantity="x"
@@ -248,7 +254,7 @@ fn the_text_of_a_cut_names_the_wires() {
     assert_eq!(paste(&mut workspace, &copy), [""; 0]);
     assert_eq!(source(&workspace, "view", "in"), "open");
     // Without a reader, a cut has the revision only.
-    let text = cut(&mut workspace, TOP, &["view"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["view"]);
     let first = text.lines().next().expect("text has a node");
     assert!(
         first.contains(" cut=\"") && !first.ends_with('{'),
@@ -259,7 +265,7 @@ fn the_text_of_a_cut_names_the_wires() {
 #[test]
 fn damaged_wires_are_refused_with_a_reason() {
     let mut workspace = open(&files(), flat::NAME);
-    let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen"]);
     let start = text.find(" cut=\"").expect("text has the revision");
     let revision = &text[start..start + " cut=\"\"".len() + 12];
     let wire = "    wire from=\"gen.out\" to=\"view.in\" type=float quantity=\"x\"\n";
@@ -323,7 +329,7 @@ fn bends_come_back_between_ends_at_their_places() {
     });
     assert_eq!((state.as_str(), left), ("gen.out top 0", Vec::new()));
     let mut workspace = open(&files(), flat::NAME);
-    let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen"]);
     assert_eq!(paste_at(&mut workspace, TOP, &text, ASIDE), [""; 0]);
     assert_eq!(source(&workspace, "view", "in"), "gen.out top 0");
 }
@@ -393,7 +399,7 @@ fn an_input_in_use_keeps_its_source() {
 #[test]
 fn a_second_paste_restores_nothing() {
     let mut workspace = open(&files(), flat::NAME);
-    let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen"]);
     assert_eq!(paste(&mut workspace, &text), [""; 0]);
     let all = ["add.a", "part.in", "view.in"];
     let left = |reason| all.map(|input| format!("gen.out to {input} ({reason})"));
@@ -449,7 +455,7 @@ fn an_input_that_can_be_another_one_stays_open() {
 #[test]
 fn a_text_cannot_connect_an_input_that_had_no_such_wire() {
     let mut workspace = open(&files(), flat::NAME);
-    let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen"]);
     let forged = text.replacen("to=\"add.a\"", "to=\"add.c\"", 1);
     assert_ne!(forged, text);
     let left = paste(&mut workspace, &forged);
@@ -458,7 +464,7 @@ fn a_text_cannot_connect_an_input_that_had_no_such_wire() {
     assert_eq!(source(&workspace, "add", "a"), "open");
 
     let mut workspace = open(&files(), flat::NAME);
-    let text = cut(&mut workspace, TOP, &["gen", "time"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["gen", "time"]);
     let (own, other) = (
         "from=\"time.t\" to=\"add.b\"",
         "from=\"gen.out\" to=\"add.b\"",
@@ -487,7 +493,12 @@ fn an_inport_that_can_be_another_one_stays_open() {
     ];
     for (batch, expected) in cases {
         let mut workspace = open(&files(), flat::NAME);
-        let text = cut(&mut workspace, TOP, &["gen"]).expect("no outport");
+        let text = cut(&mut workspace, TOP, &["gen"]);
+        // The open input uses the inport.
+        edit(
+            &mut workspace,
+            r#"{"op": "disconnect", "in": "top.nfgraph", "block": "part", "input": "in"}"#,
+        );
         for commands in batch {
             edit(&mut workspace, commands);
         }
@@ -499,7 +510,7 @@ fn an_inport_that_can_be_another_one_stays_open() {
 #[test]
 fn a_text_from_another_state_restores_nothing() {
     let mut first = open(&files(), flat::NAME);
-    let text = cut(&mut first, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut first, TOP, &["gen"]);
     first.save(Origin::User).expect("storage is writable");
     // The program was started again.
     let saved: Files = texts(&first)
@@ -519,7 +530,7 @@ fn a_text_from_another_state_restores_nothing() {
         &nested::project(NODES, &[("part", PART), ("mine", NODES)]),
         flat::NAME,
     );
-    let text = cut(&mut other, TOP, &["gen"]).expect("no outport");
+    let text = cut(&mut other, TOP, &["gen"]);
     edit(
         &mut other,
         r#"{"op": "disconnect", "in": "mine", "block": "view", "input": "in"}"#,
@@ -556,7 +567,7 @@ block p graph=part { at 0 0; arg run=fast; input permit from="gate.out"; }
     for blocks in [&["gate"][..], &["m"], &["switch"], &["m", "s", "p"]] {
         let mut workspace = open(&files, flat::NAME);
         let before = graph(&workspace, TOP);
-        let text = cut(&mut workspace, TOP, blocks).expect("no outport");
+        let text = cut(&mut workspace, TOP, blocks);
         if blocks == ["gate"] {
             let wire = "wire from=\"gate.out\" to=\"m.armed\" type=arming";
             assert!(text.contains(wire), "{text}");
@@ -582,7 +593,7 @@ fn the_wire_of_a_vector_has_its_size() {
     .concat();
     let files = filters::project(&nodes, &[]);
     let mut workspace = open(&files, flat::NAME);
-    let text = cut(&mut workspace, TOP, &["nc"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["nc"]);
     let wire = "wire from=\"nc.coef\" to=\"n.coef\" type=float size=4 quantity=\"notch_coef\"\n";
     assert!(text.contains(wire), "{text}");
     for (from, to, reason) in [
@@ -607,7 +618,7 @@ fn the_wire_of_a_vector_has_its_size() {
     assert_eq!(paste(&mut workspace, &text), [""; 0]);
     assert_eq!(source(&workspace, "n", "coef"), "nc.coef left 0");
     // The history has the wire, and the text another declaration.
-    let text = cut(&mut workspace, TOP, &["nc"]).expect("no outport");
+    let text = cut(&mut workspace, TOP, &["nc"]);
     let other = text.replacen("size=4", "size=3", 1);
     let left = paste(&mut workspace, &other);
     assert_eq!(left, ["nc.coef to n.coef (input changed since cut)"]);

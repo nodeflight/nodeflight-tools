@@ -21,7 +21,7 @@
 //! names prove nothing: a block of the same name can be another one by now. A wire
 //! comes back only when the undo history leads from the present state to the cut and
 //! shows the same input without a source in every state between. The same applies to a
-//! label.
+//! label and to an outport.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -29,7 +29,7 @@ use std::fmt;
 use nf_core::Shown;
 use nf_core::catalog::{ArgumentKind, LinkType, VectorSize};
 use nf_core::model::{
-    Block, BlockKind, Graph, GraphReference, Inport, Label, Name, Named, Point, Project,
+    Block, BlockKind, Graph, GraphReference, Inport, Label, Name, Named, Outport, Point, Project,
     QuantityText, Source, WireReference,
 };
 use nf_kdl::{Node, Value};
@@ -49,7 +49,7 @@ const NODE: &str = "wire";
 pub(super) struct Cut {
     /// Graph file before the cut.
     revision: Revision,
-    /// Wires that the cut has removed from blocks and labels outside the copy.
+    /// Wires that the cut has removed from blocks, labels and outports outside the copy.
     wires: Vec<Wire>,
 }
 
@@ -64,6 +64,7 @@ pub(super) struct Wire {
 enum End {
     Input { port: Port, signature: Signature },
     Label(Name),
+    Outport(Name),
 }
 
 /// Output or input of a block, or tag of a label.
@@ -87,7 +88,7 @@ struct Signature {
 pub struct LeftWire {
     /// Output as `<block>.<output>` or tag as `<label>.<tag>`, with the names in the copy.
     pub from: String,
-    /// Input as `<block>.<input>`, or name of a label.
+    /// Input as `<block>.<input>`, or name of a label or an outport.
     pub to: String,
     pub reason: LeftReason,
 }
@@ -100,9 +101,12 @@ pub enum LeftReason {
     InUse,
     /// The label has a source.
     LabelInUse,
+    /// The outport has a source.
+    OutportInUse,
     /// The graph has no such block, or the block no such input.
     UnknownInput,
     UnknownLabel,
+    UnknownOutport,
     /// The new block has no such output, or the graph no such label for the tag.
     UnknownOutput,
     /// The block or the input can be another one than at the cut, or the input had a
@@ -110,6 +114,8 @@ pub enum LeftReason {
     Changed,
     /// The label can be another one than at the cut, or had a source since.
     LabelChanged,
+    /// The outport can be another one than at the cut, or had a source since.
+    OutportChanged,
     /// The undo history does not have the cut.
     UnknownCut,
 }
@@ -120,11 +126,14 @@ impl fmt::Display for LeftReason {
             Self::OtherGraph => "other graph",
             Self::InUse => "input in use",
             Self::LabelInUse => "label in use",
+            Self::OutportInUse => "outport in use",
             Self::UnknownInput => "unknown input",
             Self::UnknownLabel => "unknown label",
+            Self::UnknownOutport => "unknown outport",
             Self::UnknownOutput => "unknown output",
             Self::Changed => "input changed since cut",
             Self::LabelChanged => "label changed since cut",
+            Self::OutportChanged => "outport changed since cut",
             Self::UnknownCut => "cut not in history",
         })
     }
@@ -146,7 +155,7 @@ impl fmt::Display for End {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Input { port, .. } => port.fmt(f),
-            Self::Label(name) => name.fmt(f),
+            Self::Label(name) | Self::Outport(name) => name.fmt(f),
         }
     }
 }
@@ -175,7 +184,7 @@ impl Wire {
         content: &Graph,
         has: impl Fn(&WireReference) -> bool,
     ) -> Result<Self, String> {
-        let known = ["from", "to", "type", "size", "quantity"];
+        let known = ["from", "to", "outport", "type", "size", "quantity"];
         let mut keys = node.props().map(|(key, _)| key.value.to_string());
         if let Some(key) = keys.find(|key| !known.contains(&key.as_str())) {
             return Err(format!("Unknown property {} of wire", Shown(&key)));
@@ -205,6 +214,15 @@ impl Wire {
             block: block.clone(),
             port: output.clone(),
         };
+        if let Some(outport) = text("outport")? {
+            let mut keys = ["to", "type", "size", "quantity"].into_iter();
+            if let Some(key) = keys.find(|key| node.prop(key).is_some()) {
+                return Err(format!("Unexpected property {key} of wire to outport"));
+            }
+            let invalid = || format!("Invalid outport {} of wire", Shown(&outport));
+            let to = End::Outport(Name::new(&outport).ok_or_else(invalid)?);
+            return Ok(Self { from, to });
+        }
         let to = match end("to")? {
             WireReference::Output { block, output } => Port {
                 block,
@@ -315,7 +333,12 @@ impl Cut {
             let from = port(from).filter(|_| graph.label_of(from).is_none())?;
             Some(Wire { from, to })
         });
-        let wires: Vec<Wire> = wires.chain(labels).collect();
+        let outports = graph.outports.iter().filter_map(|outport| {
+            let from = port(&outport.from.as_ref()?.value)?;
+            let to = End::Outport(outport.name.value.clone());
+            Some(Wire { from, to })
+        });
+        let wires: Vec<Wire> = wires.chain(labels).chain(outports).collect();
         let revision = project.revision(path)?;
         Some(Self { revision, wires })
     }
@@ -329,8 +352,12 @@ impl Cut {
     pub(super) fn to_text(&self) -> String {
         let lines = self.wires.iter().map(|wire| {
             let (from, to) = (&wire.from, &wire.to);
-            let End::Input { signature, .. } = to else {
-                return format!("    {NODE} from=\"{from}\" to=\"{to}\"\n");
+            let signature = match to {
+                End::Input { signature, .. } => signature,
+                End::Label(name) => return format!("    {NODE} from=\"{from}\" to=\"{name}\"\n"),
+                End::Outport(name) => {
+                    return format!("    {NODE} from=\"{from}\" outport=\"{name}\"\n");
+                }
             };
             let Signature { kind, quantity } = signature;
             let kind = kind.map(|kind| {
@@ -362,7 +389,9 @@ impl Cut {
             .map(|node| Wire::read(node, content, &has));
         let wires = wires.collect::<Result<Vec<Wire>, String>>()?;
         let mut ends = BTreeSet::new();
-        if let Some(wire) = wires.iter().find(|wire| !ends.insert(wire.to.to_string())) {
+        // A label and an outport can have one name.
+        let mut is_new = |to: &End| ends.insert((matches!(to, End::Outport(_)), to.to_string()));
+        if let Some(wire) = wires.iter().find(|wire| !is_new(&wire.to)) {
             return Err(format!("Duplicate wire to {}", wire.to));
         }
         match revision {
@@ -435,6 +464,12 @@ impl Snapshot {
     }
 }
 
+/// Returns whether an input has no source, with or without a node in the file.
+fn is_open(block: &Block, input: &Name) -> bool {
+    let input = block.inputs.get(input);
+    input.is_none_or(|input| matches!(input.source, Source::Open))
+}
+
 /// Returns the entry that a reference of a graph of the project leads to.
 fn entry(project: &Project, reference: &GraphReference) -> Option<String> {
     match reference {
@@ -488,7 +523,7 @@ impl History<'_> {
             block,
             reader,
             |graph| graph.blocks.get(block),
-            |block| block.inputs.get(input).is_none(),
+            |block| is_open(block, input),
             has_wire,
         )?;
         let is_kept = match &reader.kind {
@@ -533,10 +568,10 @@ impl History<'_> {
     }
 }
 
-/// Returns the command that leads a wire of a cut from its new source `from` to the input
-/// or the label that it had.
+/// Returns the command that leads a wire of a cut from its new source `from` to the input,
+/// the label or the outport that it had.
 ///
-/// An input or a label that has a source keeps it. Its bends come back when both ends are at the
+/// An end that has a source keeps it. Its bends come back when both ends are at the
 /// places that they had.
 pub(super) fn connect(
     cut: &CutOrigin,
@@ -553,10 +588,15 @@ pub(super) fn connect(
             let label = label.ok_or(LeftReason::UnknownLabel)?;
             return connect_label(cut, wire, from, label, history);
         }
+        End::Outport(name) => {
+            let outport = graph.and_then(|graph| graph.outports.get(name));
+            let outport = outport.ok_or(LeftReason::UnknownOutport)?;
+            return connect_outport(cut, wire, from, outport, history);
+        }
     };
     let reader = graph.and_then(|graph| graph.blocks.get(&to.block));
     let reader = reader.ok_or(LeftReason::UnknownInput)?;
-    if reader.inputs.get(&to.port).is_some() {
+    if !is_open(reader, &to.port) {
         return Err(LeftReason::InUse);
     }
     let declared = present.signature(&cut.path, reader, &to.port);
@@ -620,4 +660,38 @@ fn connect_label(
         orient: None,
         doc: Setting::Keep,
     }))
+}
+
+fn connect_outport(
+    cut: &CutOrigin,
+    wire: &Wire,
+    from: &WireReference,
+    outport: &Outport,
+    history: Option<&History<'_>>,
+) -> Result<Command, LeftReason> {
+    if outport.from.is_some() {
+        return Err(LeftReason::OutportInUse);
+    }
+    let history = history.ok_or(LeftReason::UnknownCut)?;
+    let name = &outport.name.value;
+    let has_wire = |outport: &Outport| {
+        let source = outport.from.as_ref();
+        source.is_some_and(|source| source.value == wire.from.reference())
+    };
+    let origin = history.before_cut(
+        name,
+        outport,
+        |graph| graph.outports.get(name),
+        |outport| outport.from.is_none(),
+        has_wire,
+    );
+    origin.ok_or(LeftReason::OutportChanged)?;
+    Ok(Command::ChangeOutport {
+        graph: cut.path.clone(),
+        name: name.clone(),
+        from: Setting::Set(from.clone()),
+        at: None,
+        doc: Setting::Keep,
+        index: None,
+    })
 }

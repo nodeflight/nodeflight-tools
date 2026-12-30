@@ -302,7 +302,7 @@ fn a_read_only_graph_gives_copies_only() {
 }
 
 #[test]
-fn a_refused_cut_leaves_the_clipboard() {
+fn a_cut_block_feeds_its_outport_again() {
     let place = Place::new();
     let graph = "nodeflight-graph version=1\nschedule s\nblock a module=int_f { at 0 0; arg schedule=s; }\noutport out from=\"a.out\" { at 200 0; }\n";
     std::fs::write(place.path("mine.nfgraph"), graph).expect("file is writable");
@@ -317,9 +317,15 @@ fn a_refused_cut_leaves_the_clipboard() {
     editor.settle();
     editor.select("a");
     let text = editor.clipboard(|harness| harness.event(Event::Cut));
-    assert_eq!(text, None);
-    assert!(editor.has("[edit error]: Cannot remove block a, read by outport out"));
-    assert!(editor.has("a") && !editor.is_enabled("Undo"));
+    let text = text.expect("block is cut");
+    assert!(!editor.has("a") && editor.has("out"));
+    editor.save();
+    assert!(!place.read("mine.nfgraph").contains("from="));
+    editor.pointer(editor.center("out") - vec2(200.0, 0.0));
+    editor.paste(&text);
+    editor.save();
+    let mine = place.read("mine.nfgraph");
+    assert!(mine.contains("outport out from=\"a.out\""), "{mine}");
     // A port is no item for the clipboard.
     editor.select("out");
     assert_eq!(editor.copy(), None);

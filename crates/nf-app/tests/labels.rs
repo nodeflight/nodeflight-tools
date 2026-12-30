@@ -141,12 +141,15 @@ fn each_command_is_one_step_with_exact_lines() {
             "-    }",
             "-    input in from=\"both.t1\"",
             "-    input neg from=\"both.t1\"",
+            "+    input in",
+            "+    input neg",
         ],
     );
     assert_step(
         &mut w,
         r#""op": "connect", "block": "filt", "input": "in", "from": "both.view", "via": [[5, 6]]"#,
         &[
+            "-    input in",
             "+    input in from=\"both.view\" {",
             "+        via 5 6",
             "+    }",
@@ -180,6 +183,7 @@ fn each_command_is_one_step_with_exact_lines() {
             "-    input in from=\"both.view\" {",
             "-        via 5 6",
             "-    }",
+            "+    input in",
         ],
     );
 }
@@ -263,36 +267,43 @@ fn part() -> Memory {
 }
 
 #[test]
-fn no_command_takes_the_source_from_an_outport() {
+fn an_outport_stays_without_the_source_that_a_command_takes() {
     let g = r#""in": "part""#;
-    for (fields, expected) in [
-        (
-            r#""op": "remove_block", "name": "s""#,
-            "Cannot remove block s, read by outport y through label out",
-        ),
+    for (fields, y, z) in [
+        (r#""op": "remove_block", "name": "s""#, Some("out.t"), None),
         (
             r#""op": "remove_label", "name": "out""#,
-            "Cannot remove label out, read by outport y",
+            None,
+            Some("s.out"),
         ),
         (
             r#""op": "remove_tag", "label": "out", "name": "t""#,
-            "Cannot remove tag t of label out, read by outport y",
+            None,
+            Some("s.out"),
         ),
         (
             r#""op": "change_label", "name": "out", "from": null"#,
-            "Cannot clear source of label out, read by outport y",
+            Some("out.t"),
+            Some("s.out"),
         ),
     ] {
         let mut w = part();
+        let before = texts(&w);
         let json = format!("{{{g}, {fields}}}");
-        assert_error(&mut w, &json, &format!("[edit error]: {expected}"));
-        // The outports get another source first.
-        let batch = format!(
-            r#"[{{"op": "change_outport", {g}, "name": "y", "from": "u"}},
-                {{"op": "change_outport", {g}, "name": "z", "from": "u"}}, {json}]"#
-        );
-        w.apply(Origin::User, "Test", &commands(&batch))
-            .unwrap_or_else(|error| panic!("{error}: {json}"));
+        apply(&mut w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+        let after = texts(&w);
+        let project = w.snapshot().expect("project loads");
+        let (_, graph) = project.graph("part.nfgraph").expect("graph exists");
+        let sources = graph.outports.iter().map(|port| {
+            let from = port.from.as_ref();
+            from.map(|from| from.value.to_string())
+        });
+        let expected = [y, z].map(|from| from.map(str::to_owned));
+        assert_eq!(sources.collect::<Vec<_>>(), expected, "{json}");
+        w.undo(Origin::User).expect("step can be undone");
+        assert_eq!(texts(&w), before);
+        w.redo(Origin::User).expect("step can be redone");
+        assert_eq!(texts(&w), after);
     }
 }
 

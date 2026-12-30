@@ -16,19 +16,18 @@
 
 //! Labels and their tags.
 //!
-//! An outport always needs a source. No command takes the source from an outport,
-//! neither directly nor by a label.
+//! What reads a removed label or tag stays in its place without a source.
 
 use std::collections::BTreeMap;
 
 use nf_core::compile::WireTarget;
 use nf_core::model::{
-    At, Block, Graph, Label, Name, Orientation, Point, ProjectPath, Side, WireReference,
+    Block, Graph, Label, Name, Orientation, Point, ProjectPath, Side, WireReference,
 };
 use nf_kdl::{Document, Node};
 use nf_layout::{Port, Shape};
 
-use super::block::orient;
+use super::block::{open, orient};
 use super::names::Symbol;
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, Pending, Target};
@@ -123,24 +122,6 @@ pub fn expect_free(graph: &Graph, name: &Name) -> Outcome {
     Ok(())
 }
 
-/// Refuses to take the source from an outport.
-fn expect_no_outport(
-    graph: &Graph,
-    is_read: impl Fn(&WireReference) -> bool,
-    action: &str,
-) -> Outcome {
-    let is_reader = |from: &At<WireReference>| is_read(&from.value);
-    let mut outports = graph.outports.iter();
-    match outports.find(|port| port.from.as_ref().is_some_and(is_reader)) {
-        Some(port) => {
-            let port = &port.name.value;
-            let headline = format!("Cannot {action}, read by outport {port}");
-            Err(Error::edit(headline))
-        }
-        None => Ok(()),
-    }
-}
-
 /// Visits each node of a wire to an input or an outport, with the reader.
 fn visit_readers(
     document: &mut Document,
@@ -173,17 +154,29 @@ fn set_reader(node: &mut Node, from: &WireReference) -> Outcome {
     tree::set_via(node, &[])
 }
 
-/// Removes the inputs whose wires come from a source for which `is_read` holds.
-pub fn disconnect_readers(nodes: &mut [Node], is_read: &dyn Fn(&WireReference) -> bool) {
+/// Takes the wire from each input, outport and label whose source is one for which
+/// `is_read` holds. The reader stays, so that the lost wire is an error of the graph: a
+/// list without the input would compile and compute something else.
+pub fn open_readers(nodes: &mut [Node], is_read: &dyn Fn(&WireReference) -> bool) -> Outcome {
     let is_fed = |node: &Node| {
         let from = tree::text(node, "from").and_then(|from| wire_reference(&from));
-        tree::kind(node) == "input" && from.is_some_and(|from| is_read(&from))
+        from.is_some_and(|from| is_read(&from))
     };
     for node in nodes {
-        if tree::kind(node) == "block" && node.children().iter().any(is_fed) {
-            node.children_mut().retain(|child| !is_fed(child));
+        match tree::kind(node) {
+            "outport" | "label" if is_fed(node) => open(node)?,
+            // `children_mut` adds an empty list of children to a node without one.
+            "block" if !node.children().is_empty() => {
+                for child in node.children_mut() {
+                    if tree::kind(child) == "input" && is_fed(child) {
+                        open(child)?;
+                    }
+                }
+            }
+            _ => {}
         }
     }
+    Ok(())
 }
 
 /// Sets the source of a `label` node with its bends.
@@ -264,15 +257,11 @@ impl Draft<'_> {
         let name = &change.name;
         let label = self.label(graph, name)?;
         match &change.wire {
-            WireChange::Keep => {}
+            WireChange::Keep | WireChange::Clear => {}
             WireChange::Route(_) if label.source.is_some() => {}
             WireChange::Route(_) => {
                 let headline = format!("Unexpected via on label {name}, missing source");
                 return Err(Error::edit(headline));
-            }
-            WireChange::Clear => {
-                let is_read = |from: &WireReference| names_label(graph, name, from);
-                expect_no_outport(graph, is_read, &format!("clear source of label {name}"))?;
             }
             WireChange::Replace(wire) => {
                 let from = wire.from.clone();
@@ -300,14 +289,12 @@ impl Draft<'_> {
         let graph = self.graph(&path)?.clone();
         self.label(&graph, name)?;
         let is_read = |from: &WireReference| names_label(&graph, name, from);
-        expect_no_outport(&graph, is_read, &format!("remove label {name}"))?;
         self.edit(&path, |document| {
             let nodes = document.nodes_mut();
             if let Some(at) = tree::position(nodes, "label", name) {
                 nodes.remove(at);
             }
-            disconnect_readers(nodes, &is_read);
-            Ok(())
+            open_readers(nodes, &is_read)
         })
     }
 
@@ -389,8 +376,6 @@ impl Draft<'_> {
         self.expect_tag(graph, label, name)?;
         let tag = reference(label, name);
         let is_read = |from: &WireReference| *from == tag;
-        let action = format!("remove tag {name} of label {label}");
-        expect_no_outport(graph, is_read, &action)?;
         self.edit(&path, |document| {
             let nodes = document.nodes_mut();
             if let Some(node) = tree::find(nodes, "label", label) {
@@ -399,8 +384,7 @@ impl Draft<'_> {
                     children.remove(at);
                 }
             }
-            disconnect_readers(nodes, &is_read);
-            Ok(())
+            open_readers(nodes, &is_read)
         })
     }
 

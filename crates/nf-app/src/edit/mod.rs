@@ -24,7 +24,8 @@
 //!
 //! - A name in a command is one that exists, as far as the project tells: the
 //!   source of a wire, at the end of the batch, a param, an input of a module.
-//! - An item that is used is not removed.
+//! - An item that is used is not removed, apart from the source of wires in its graph:
+//!   their readers stay without a source.
 //! - A rename and a new subsystem leave the netlist the same, apart from names
 //!   and order, when the project compiles.
 
@@ -234,7 +235,7 @@ fn placements(commands: &[Command]) -> usize {
         }
         | Command::ChangeOutport {
             graph,
-            from: None,
+            from: Setting::Keep,
             doc: Setting::Keep,
             index: None,
             ..
@@ -621,9 +622,13 @@ impl<'w> Draft<'w> {
                 doc,
                 index,
             } => {
-                self.expect_source(graph, from)?;
+                if let Some(from) = from {
+                    self.expect_source(graph, from)?;
+                }
                 self.add_item(graph, S::Outport, name, doc.as_deref(), *index, |node| {
-                    node.set_prop(tree::word("from")?, tree::quoted(&from.to_string()));
+                    if let Some(from) = from {
+                        node.set_prop(tree::word("from")?, tree::quoted(&from.to_string()));
+                    }
                     tree::set_at(node, *at)
                 })
             }
@@ -635,12 +640,16 @@ impl<'w> Draft<'w> {
                 doc,
                 index,
             } => {
-                if let Some(from) = from {
+                if let Setting::Set(from) = from {
                     self.expect_source(graph, from)?;
                 }
                 self.change_item(graph, S::Outport, name, doc, *index, |node| {
-                    if let Some(from) = from {
-                        node.set_prop(tree::word("from")?, tree::quoted(&from.to_string()));
+                    match from {
+                        Setting::Keep => {}
+                        Setting::Clear => block::open(node)?,
+                        Setting::Set(from) => {
+                            node.set_prop(tree::word("from")?, tree::quoted(&from.to_string()));
+                        }
                     }
                     at.map_or(Ok(()), |at| tree::set_at(node, at))
                 })
