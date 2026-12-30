@@ -191,6 +191,31 @@ fn a_sine_has_its_values_at_the_exact_times() {
     }
 }
 
+/// The functions of the standard library can give other last bits on another machine.
+#[test]
+fn a_sine_and_a_chirp_have_the_same_bits_everywhere() {
+    let digest = |signal| {
+        let samples = sampled(clock(1000), signal, 1_000_000).into_iter();
+        samples.fold(0_u64, |digest, (_, value)| {
+            (digest ^ u64::from(value.to_bits())).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    let sine = FloatSignal::Sine {
+        frequency: hertz(7.3),
+        swing: swing(1.0, 0.0),
+    };
+    let chirp = FloatSignal::Chirp(Chirp {
+        from: hertz(1.0),
+        to: hertz(90.0),
+        duration: microseconds(1_000_000),
+        swing: swing(1.0, 0.0),
+    });
+    assert_eq!(
+        [digest(sine), digest(chirp)],
+        [0x7035_84cc_8fca_0a05, 0xe728_0209_0baa_0565]
+    );
+}
+
 #[test]
 fn a_chirp_has_a_logarithmic_frequency() {
     for (from, to) in [(1.0, 100.0), (100.0, 1.0), (10.0, 10.0), (10.0, 10.000_001)] {

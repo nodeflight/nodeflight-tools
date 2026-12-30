@@ -52,6 +52,7 @@ egui_kittest = { version = "0.38.0", features = ["eframe", "snapshot", "wgpu"] }
 egui_tiles = { version = "0.19.0", features = ["serde"] }
 fastrand = "2.5.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+libm = { version = "0.2.16", default-features = false }
 nf-app = { path = "crates/nf-app" }
 nf-core = { path = "crates/nf-core" }
 nf-device = { path = "crates/nf-device" }

@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+libm.workspace = true
 nf-core.workspace = true
 nf-record.workspace = true
 tempfile.workspace = true

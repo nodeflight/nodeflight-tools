@@ -16,12 +16,9 @@
 
 //! Signals: values as functions of the simulated time, computed in `f64`.
 //!
-//! [`FloatSignal::Constant`], [`FloatSignal::Step`], [`FloatSignal::Ramp`] and
-//! [`FloatSignal::Playback`] use the operations of IEEE 754 alone, so they have
-//! the same values on every machine. [`FloatSignal::Sine`] and
-//! [`FloatSignal::Chirp`] use `sin`, `ln` and `exp_m1`, whose last bits the
-//! standard library leaves to the platform: after the rounding to `f32`, a sample
-//! can differ in its last bit between two platforms or versions of Rust.
+//! The values are the same on every machine. The basic operations of IEEE 754 have one
+//! result each, and `libm` computes `sin`, `ln` and `exp_m1` with them alone. The standard library leaves
+//! the last bits of these three to the platform.
 
 use std::f64::consts::TAU;
 
@@ -121,7 +118,7 @@ impl Swing {
     /// Returns the value after a number of periods.
     fn at(&self, periods: f64) -> f64 {
         // The angle stays small, where `sin` is exact to the last bits.
-        self.offset + self.amplitude * (TAU * periods.fract()).sin()
+        self.offset + self.amplitude * libm::sin(TAU * periods.fract())
     }
 }
 
@@ -143,13 +140,13 @@ impl Chirp {
         let (from, to) = (self.from.hertz(), self.to.hertz());
         let duration = self.duration.seconds();
         let sweep = seconds.min(duration);
-        let growth = to.ln() - from.ln();
+        let growth = libm::log(to) - libm::log(from);
         let exponent = growth * (sweep / duration);
         // `exp_m1(x) / x` tends to 1 for a small x, where the division fails.
         let mean = if exponent == 0.0 {
             1.0
         } else {
-            exponent.exp_m1() / exponent
+            libm::expm1(exponent) / exponent
         };
         from * sweep * mean + to * (seconds - sweep)
     }

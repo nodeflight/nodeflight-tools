@@ -261,8 +261,7 @@ whatever the results are.
 
 The files depend on the contents of the scenario, its project, catalog and records
 to play back, and on the firmware. They have no date and no path. The same input
-gives the same bytes; the samples of `sine` and `chirp` can differ in their last
-bit between platforms.
+gives the same bytes on every machine, as far as the firmware computes the same values.
 
 ### JSON
 
