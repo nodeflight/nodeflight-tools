@@ -46,11 +46,11 @@ fn changes(program: &std::path::Path, source: &str) -> Vec<(u64, bool)> {
     // The schedule of a higher priority runs first at a common time.
     let netlist = format!(
         "begin first 0.1\n{CONTROL}\
-         sch slow 4\nsch fast 3\n\
-         mod - sch_sim slow 2\nmod - sch_sim fast 1000\n\
+         sch slow 4\nmod - sch_sim slow 2\n\
          {source}\n\
          end first\n\
          begin second 0.1\n\
+         sch fast 3\nmod - sch_sim fast 1000\n\
          mod ok heartbeat_monitor fast beat.out 0.2\n\
          end second\n"
     );
