@@ -44,6 +44,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `connect`, `serial` | `Connector`, the trait that lists and opens ports, and `SerialPorts` for those of the host; `PortInfo` with the names of a USB device; `Port`; `close` for a session |
 | `port` | `PortIdentity`: what a port is known by over restarts, and the paths that lead to its device; `Tracked`: the transport of `Port::client`, which looks for the device when it opens again |
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
+| `cancel` | `Cancel`: requests of another thread to stop work or to end its connection; `Cancellable`, the observer, and `Interruptible`, the port, that obey them |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
 | `deploy` | `deploy`, its events and its outcome; `look` at a device before a deployment |
 | `update` | `update`, the content that it writes, its events and its outcome; `look` at a board in the boot loader |
@@ -163,6 +164,48 @@ after the last one: the device would load old and new files together. After
 | `Unchanged` | No file written, no restart requested |
 | `Known` | Answers of the device: content of every file, temporary files, restart, configuration |
 | `Unreachable` | The device did not answer, or another chip answers in its place. The last known step of every file |
+
+### Cancel and end of the connection
+
+`Cancel` is shared between the thread that owns the client and the one of the user. Clones
+have one state. `Cancellable` wraps the observer of the work, and `Interruptible` the port
+below the client:
+
+```rust
+let port = Interruptible::new(port, clock.clone(), cancel.clone());
+let mut client = Client::new(port, clock);
+let mut observer = Cancellable::new(&cancel, observer);
+let result = deploy(&mut client, &build, options, &mut observer);
+```
+
+| Request | In time | Too late |
+| - | - | - |
+| `cancel` | The work stops at its next event with `Stopped::Cancelled`. The connection goes on | No effect |
+| `end` | The port gives up the request that runs, and the work ends | The port goes on until the end of a critical part, and then gives up the next request |
+
+Both return `Request::InTime` or `Request::TooLate`. In time is before the point of no return
+of the work:
+
+| Work | Point of no return | Critical part |
+| - | - | - |
+| Deployment with files to write | `Renaming` | Up to the event after the last rename, or the failure |
+| Deployment without a file to write | `Restarting` | None |
+| Update | `Writing` | Up to `FlashVerified`, or the failure |
+| Update of a flash with the content | `FlashUnchanged` | None |
+
+- The step over the point and a request are one atomic exchange each of the same state. After
+  `InTime`, no rename begins. After the step, the port does not fail before the answer to the
+  last rename, so the device has no mixture of files by the request.
+- A stop of the inner observer within the renames leaves the work without a further event. The
+  critical part then ends when the `Cancellable` is dropped, after the return of `deploy`.
+- `renew` prepares a `Cancel` for the next work in the connection. The thread of the user calls
+  it after the last work has ended, before it asks for the next one.
+- After `end`, one call of the port fails. The next ones work for 300 ms, for the end of the
+  session on the device, and fail after that. An `Interruptible` looks at the state every
+  50 ms while it waits.
+- After an `end`, `deploy` still asks for `left`, and tries for up to 90 s when the farewell
+  is too short for the answers.
+- `update` opens its ports itself, so only `cancel` applies to it.
 
 ## Restart
 

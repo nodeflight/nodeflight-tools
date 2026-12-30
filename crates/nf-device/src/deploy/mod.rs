@@ -27,7 +27,7 @@ use nfcp::error::{Failure as Refusal, ReplaceError, ReplaceOutcome};
 use nfcp::file::{DevicePath, EntryName};
 use nfcp::mgmt::LogMessage;
 use nfcp::state::LoadStatus;
-use nfcp::{Client, Clock, Session, Transport};
+use nfcp::{Client, Clock, Error, Session, Transport};
 
 pub use changed::Changed;
 pub use left::{Content, Known, KnownFile, LastFile, Left, Running, Step, Unreachable};
@@ -243,11 +243,15 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
     });
     tell(observer, Event::Stored(files.collect()))?;
 
-    if let Ok(summary) = session.parameter_summary()
-        && summary.changes > 0
-    {
-        let writes = summary.changes;
-        tell(observer, Event::WritesDropped { writes })?;
+    match session.parameter_summary() {
+        Ok(summary) if summary.changes > 0 => {
+            let writes = summary.changes;
+            tell(observer, Event::WritesDropped { writes })?;
+        }
+        // The port is gone, or the user has ended the connection. A port of the second kind
+        // works again for a moment, in which the device must not restart.
+        Err(error @ Error::Transport(_)) => return Err(error.into()),
+        Ok(_) | Err(_) => {}
     }
     tell(observer, Event::Restarting)?;
     // After the event, whose observer can take any time.

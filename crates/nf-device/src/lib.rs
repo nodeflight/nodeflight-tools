@@ -21,6 +21,7 @@
 //! command line.
 
 pub mod build;
+pub mod cancel;
 pub mod compatibility;
 pub mod configuration;
 pub mod connect;
