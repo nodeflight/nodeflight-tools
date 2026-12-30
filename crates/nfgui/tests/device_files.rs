@@ -86,25 +86,11 @@ fn has_button(editor: &Editor, name: &str) -> bool {
     buttons.next().is_some()
 }
 
-/// Lets the window read the files that the comparison with the project needs.
-fn pass_comparison(bench: &Bench, editor: &mut Editor) {
-    bench.pass_until(editor, |editor| {
-        editor.has("Device has the values of the project")
-    });
-}
-
-/// Clicks a button of the tree, and waits for a text of the window.
-fn act(bench: &Bench, editor: &mut Editor, button: &str, text: &str) {
-    editor.reveal(button);
-    editor.press(button);
-    bench.pass_until(editor, |editor| editor.has(text) || editor.has_part(text));
-}
-
 /// Opens the directories down to `/ext/log`.
 fn open_log(bench: &Bench, editor: &mut Editor) {
-    act(bench, editor, "Open files", "Open /ext");
-    act(bench, editor, "Open /ext", "Open /ext/log");
-    act(bench, editor, "Open /ext/log", "Show /ext/log/a.txt");
+    bench.act(editor, "Open files", "Open /ext");
+    bench.act(editor, "Open /ext", "Open /ext/log");
+    bench.act(editor, "Open /ext/log", "Show /ext/log/a.txt");
 }
 
 /// Stores a file that takes `parts` requests.
@@ -132,7 +118,7 @@ fn the_device_gets_no_request_before_the_user_opens_a_directory() {
     let place = Place::new();
     let bench = bench("files_quiet", &place);
     let mut editor = bench.connected(&place);
-    pass_comparison(&bench, &mut editor);
+    bench.pass_comparison(&mut editor);
     let start = count(&bench);
     let shown = editor.texts();
     for _ in 0..10 {
@@ -142,7 +128,7 @@ fn the_device_gets_no_request_before_the_user_opens_a_directory() {
     assert!(files(&bench, start).is_empty(), "{shown}");
     assert!(has_button(&editor, "Open files"));
 
-    act(&bench, &mut editor, "Open files", "Open /ext");
+    bench.act(&mut editor, "Open files", "Open /ext");
     // Two volumes, and the end.
     assert_eq!(files(&bench, start), [LIST; 3]);
     let start = count(&bench);
@@ -188,28 +174,18 @@ fn the_tree_has_names_sizes_and_access() {
     bench.pass(Duration::from_secs(2));
     editor.wait(0.5);
     assert!(!has_button(&editor, "Show /ext/log/new"));
-    act(
-        &bench,
-        &mut editor,
-        "Read /ext/log again",
-        "Show /ext/log/new",
-    );
+    bench.act(&mut editor, "Read /ext/log again", "Show /ext/log/new");
 
     // The error stands at the directory, and the others stay.
     editor.press("Close /ext/log");
     simulator.inject(Fault::Fail(11), Trigger::on(FILE, LIST));
     let error = "[device error]: FILE LIST: Storage error";
-    act(&bench, &mut editor, "Open /ext/log", error);
+    bench.act(&mut editor, "Open /ext/log", error);
     assert!(has_button(&editor, "Open /int"));
     let row = |name: &str| editor.harness.get_by_label(name).rect();
     let (own, error) = (row("Close /ext/log"), row(error));
     assert!(error.top() >= own.bottom() - 2.0 && error.top() < own.bottom() + 20.0);
-    act(
-        &bench,
-        &mut editor,
-        "Read /ext/log again",
-        "Show /ext/log/new",
-    );
+    bench.act(&mut editor, "Read /ext/log again", "Show /ext/log/new");
     assert_only_reads(&bench);
 }
 
@@ -221,16 +197,15 @@ fn a_file_shows_as_text_or_as_bytes() {
     bench.device().simulator().put("/ext/log/large", &large);
     let mut editor = bench.connected(&place);
     open_log(&bench, &mut editor);
-    act(&bench, &mut editor, "Show /ext/log/a.txt", "second line");
+    bench.act(&mut editor, "Show /ext/log/a.txt", "second line");
     assert!(editor.has("/ext/log/a.txt") && editor.has("18 bytes"));
     assert!(editor.has_part("first") && editor.has("2 ") && !editor.has("3 "));
-    act(&bench, &mut editor, "Show /ext/log/b.bin", "Not a text:");
+    bench.act(&mut editor, "Show /ext/log/b.bin", "Not a text:");
     let dump = "00000000  00 01 02 41 ff ";
     assert!(editor.has_part(dump) && editor.has_part("...A."));
-    act(&bench, &mut editor, "Show /ext/log/empty", "File is empty");
+    bench.act(&mut editor, "Show /ext/log/empty", "File is empty");
     assert!(editor.has("0 bytes"));
-    act(
-        &bench,
+    bench.act(
         &mut editor,
         "Show /ext/log/large",
         "Not a text, first 64 KiB:",
@@ -241,7 +216,7 @@ fn a_file_shows_as_text_or_as_bytes() {
     let simulator = bench.device().simulator();
     simulator.inject(Fault::Fail(2), Trigger::on(FILE, OPEN));
     let error = "[device error]: FILE OPEN: Not found";
-    act(&bench, &mut editor, "Show /ext/log/a.txt", error);
+    bench.act(&mut editor, "Show /ext/log/a.txt", error);
     assert_eq!(editor.harness.query_all_by_label(error).count(), 2);
     editor.key(Modifiers::NONE, Key::Escape);
     assert!(!editor.has(error) && !editor.has("File of the device"));
@@ -268,7 +243,7 @@ fn a_read_goes_on_beside_the_log_and_the_state() {
     });
     assert!(editor.has_part("Read ") && editor.has("Cancel"));
     // A listing works beside the open file.
-    act(&bench, &mut editor, "Open /int", "Open /int/modules");
+    bench.act(&mut editor, "Open /int", "Open /int/modules");
     assert!(editor.has("Cancel"));
     assert!(!files(&bench, start).contains(&OPEN));
     bench.pass_until(&mut editor, |editor| editor.has_part("Not a text"));
@@ -303,7 +278,7 @@ fn a_cancel_closes_the_file_of_the_device() {
 
     // Another file takes the place of the one that is read.
     begin_slow(&bench, &mut editor);
-    act(&bench, &mut editor, "Show /ext/log/a.txt", "second line");
+    bench.act(&mut editor, "Show /ext/log/a.txt", "second line");
     assert!(editor.has("/ext/log/a.txt") && !editor.has("Cancel"));
     assert_only_reads(&bench);
 }
@@ -324,13 +299,13 @@ fn a_lost_link_ends_a_read() {
     bench.pass_until(&mut editor, |editor| editor.has("Device runs this project"));
     // The tree is closed, and nothing is read by itself.
     assert!(has_button(&editor, "Open files"));
-    pass_comparison(&bench, &mut editor);
+    bench.pass_comparison(&mut editor);
     let start = count(&bench);
     bench.pass(Duration::from_secs(2));
     editor.wait(0.5);
     assert!(files(&bench, start).is_empty());
     open_log(&bench, &mut editor);
-    act(&bench, &mut editor, "Show /ext/log/a.txt", "second line");
+    bench.act(&mut editor, "Show /ext/log/a.txt", "second line");
     assert_only_reads(&bench);
 }
 
@@ -363,7 +338,7 @@ fn a_restart_ends_a_read_and_marks_a_file_as_old() {
         let old = "Read before the last restart, load or loss of the link";
         bench.pass_until(&mut editor, |editor| editor.has("complete"));
         open_log(&bench, &mut editor);
-        act(&bench, &mut editor, "Show /ext/log/a.txt", "second line");
+        bench.act(&mut editor, "Show /ext/log/a.txt", "second line");
         assert!(!editor.has(old));
         bench.device().restart();
         bench.pass_until(&mut editor, |editor| editor.has(old));
@@ -408,7 +383,7 @@ fn a_restart_between_two_reads_ends_the_second_one() {
 
     bench.pass_until(&mut editor, |editor| editor.has("complete"));
     open_log(&bench, &mut editor);
-    act(&bench, &mut editor, "Show /ext/log/a.txt", "second line");
+    bench.act(&mut editor, "Show /ext/log/a.txt", "second line");
     assert_only_reads(&bench);
 }
 
@@ -422,14 +397,14 @@ fn a_file_above_the_limit_is_refused_before_the_read() {
     open_log(&bench, &mut editor);
     let start = count(&bench);
     let error = "[file error]: File too large, 16777217 bytes, limit 16 MiB";
-    act(&bench, &mut editor, "Show /ext/log/huge", error);
+    bench.act(&mut editor, "Show /ext/log/huge", error);
     assert_eq!(files(&bench, start), [OPEN, CLOSE]);
 
     // The largest one that is read, with lines of 64 bytes.
     let line = format!("{}\n", "b".repeat(63));
     simulator.put("/ext/log/huge", line.repeat(16 * MIB / 64).as_bytes());
     let start = Instant::now();
-    act(&bench, &mut editor, "Show /ext/log/huge", "bbbb");
+    bench.act(&mut editor, "Show /ext/log/huge", "bbbb");
     println!("16 MiB in {:?}", start.elapsed());
     let start = Instant::now();
     editor.steps(10);
@@ -445,7 +420,7 @@ fn a_copy_has_the_bytes_of_the_file() {
     let bytes = slow_file(&bench, 100);
     let mut editor = bench.connected(&place);
     open_log(&bench, &mut editor);
-    act(&bench, &mut editor, "Show /ext/log/slow", "Not a text");
+    bench.act(&mut editor, "Show /ext/log/slow", "Not a text");
     editor.settle();
     // A cancelled dialog writes nothing.
     editor.press("Save copy...");
@@ -460,13 +435,13 @@ fn a_copy_has_the_bytes_of_the_file() {
     assert_eq!(fs::read(&target).expect("copy is there"), bytes);
 
     // The dialog has asked about the file that is there, which is longer.
-    act(&bench, &mut editor, "Show /ext/log/a.txt", "second line");
+    bench.act(&mut editor, "Show /ext/log/a.txt", "second line");
     editor.settle();
     editor.choice.replace(Some(target.clone()));
     // The content of the moment of the press counts.
     editor.is_choosing.set(true);
     editor.press("Save copy...");
-    act(&bench, &mut editor, "Show /ext/log/b.bin", "Not a text:");
+    bench.act(&mut editor, "Show /ext/log/b.bin", "Not a text:");
     editor.is_choosing.set(false);
     editor.steps(5);
     assert_eq!(

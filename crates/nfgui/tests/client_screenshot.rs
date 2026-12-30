@@ -271,6 +271,7 @@ fn a_picture_has_neither_the_log_nor_a_file_of_the_device() {
     bench.pass_until(&mut editor, |editor| editor.has_part("secret of the log"));
     covers(&mut editor, &["secret of the log", "-- Connected --"]);
 
+    bench.pass_comparison(&mut editor);
     for (button, next) in [
         ("Open files", "Open /ext"),
         ("Open /ext", "Open /ext/log"),
@@ -278,11 +279,7 @@ fn a_picture_has_neither_the_log_nor_a_file_of_the_device() {
         ("Show /ext/log/a.txt", "second line"),
     ] {
         editor.click("Device");
-        editor.reveal(button);
-        editor.press(button);
-        bench.pass_until(&mut editor, |editor| {
-            editor.has_part(next) || button_place(editor, next).is_some()
-        });
+        bench.act(&mut editor, button, next);
     }
     covers(&mut editor, &["second line", "/ext/log/a.txt", "19 bytes"]);
     editor.key(Modifiers::NONE, Key::Escape);
@@ -319,14 +316,13 @@ fn a_picture_has_no_tooltip_of_the_device() {
     let status = "nodeflight-stm32f746xg: runs the project";
     covers(&mut editor, status, status);
 
+    bench.pass_comparison(&mut editor);
     for (button, next) in [
         ("Open files", "Open /ext".to_owned()),
         ("Open /ext", format!("Show /ext/{NAME}")),
     ] {
         editor.click("Device");
-        editor.reveal(button);
-        editor.press(button);
-        bench.pass_until(&mut editor, |editor| button_place(editor, &next).is_some());
+        bench.act(&mut editor, button, &next);
     }
     let file = format!("Show /ext/{NAME}");
     editor.reveal(&file);

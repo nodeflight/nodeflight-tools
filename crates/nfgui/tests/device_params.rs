@@ -661,27 +661,15 @@ fn a_write_does_not_wait_for_a_file() {
     simulator.put("/ext/long.bin", &vec![7; 2_000_000]);
     let mut editor = bench.connected(&place);
     editor.harness.set_size(vec2(1900.0, 900.0));
-    for (button, next) in [
-        ("Open files", "Open /ext"),
-        ("Open /ext", "Show /ext/long.bin"),
-    ] {
-        editor.reveal(button);
-        editor.press(button);
-        bench.pass_until(&mut editor, |editor| {
-            let mut found = editor
-                .harness
-                .query_all_by_role_and_label(Role::Button, next);
-            found.next().is_some()
-        });
-    }
+    bench.pass_comparison(&mut editor);
+    bench.act(&mut editor, "Open files", "Open /ext");
+    bench.act(&mut editor, "Open /ext", "Show /ext/long.bin");
     show(&mut editor, PanelKind::Variables);
     bench.pass_until(&mut editor, |editor| editor.has(DEVICE_GAIN));
     show(&mut editor, PanelKind::Device);
     // Each request needs a time from here on.
     simulator.configure(|setup| setup.latency = Duration::from_millis(10));
-    editor.reveal("Show /ext/long.bin");
-    editor.press("Show /ext/long.bin");
-    bench.pass_until(&mut editor, |editor| editor.has_part("of 2000000 bytes"));
+    bench.act(&mut editor, "Show /ext/long.bin", "of 2000000 bytes");
     show(&mut editor, PanelKind::Variables);
     // The window with the file can lie over the field.
     editor.harness.get_by_label(DEVICE_GAIN).focus();

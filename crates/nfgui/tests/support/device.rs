@@ -194,17 +194,59 @@ impl Bench {
     /// Lets the time of a reading pass, until the window shows what is asked for.
     #[track_caller]
     pub fn pass_until(&self, editor: &mut Editor, is_shown: impl Fn(&Editor) -> bool) {
+        let is_in_time = self.try_pass(editor, is_shown);
+        assert!(is_in_time, "not in the window:\n{}", self.report(editor));
+    }
+
+    /// Clicks a button of the panel Device, and waits for a text or a button.
+    ///
+    /// The comparison with the project has lines above the buttons. A click just before a change
+    /// of their number misses its button, see [`Bench::pass_comparison`].
+    #[track_caller]
+    pub fn act(&self, editor: &mut Editor, button: &str, next: &str) {
+        editor.reveal(button);
+        editor.press(button);
+        let is_in_time = self.try_pass(editor, |editor| editor.has(next) || editor.has_part(next));
+        assert!(
+            is_in_time,
+            "after a click on {button}, {next} is not in the window:\n{}",
+            self.report(editor)
+        );
+    }
+
+    /// Lets the window read what the comparison with the project needs.
+    #[track_caller]
+    pub fn pass_comparison(&self, editor: &mut Editor) {
+        self.pass_until(editor, |editor| {
+            editor.has("Device has the values of the project")
+        });
+    }
+
+    /// Lets the time of a reading pass. Returns whether the condition holds in time.
+    fn try_pass(&self, editor: &mut Editor, is_shown: impl Fn(&Editor) -> bool) -> bool {
         let end = Instant::now() + PATIENCE;
         while !is_shown(editor) {
-            assert!(
-                Instant::now() < end,
-                "not in the window:\n{}",
-                editor.texts()
-            );
+            if Instant::now() >= end {
+                return false;
+            }
             self.pass(Duration::from_millis(200));
             thread::sleep(Duration::from_millis(1));
             editor.steps(1);
         }
+        true
+    }
+
+    /// Returns what the window shows, and what the thread with the port has done last.
+    fn report(&self, editor: &Editor) -> String {
+        let operations = self.device().operations(0);
+        let last = &operations[operations.len().saturating_sub(8)..];
+        format!(
+            "{}\nopen ports: {}, requests to the device: {}, the last ones by class and \
+             operation: {last:?}",
+            editor.report(),
+            self.open_ports(),
+            operations.len()
+        )
     }
 }
 
@@ -239,6 +281,14 @@ impl Editor {
         texts.collect::<Vec<_>>().join("\n")
     }
 
+    /// Returns the texts of the window and the names of its buttons, one per line.
+    pub fn report(&self) -> String {
+        let buttons = self.harness.query_all_by_role(Role::Button);
+        let names = buttons.filter_map(|node| node.accesskit_node().label());
+        let names: Vec<_> = names.collect();
+        format!("{}\nbuttons:\n{}", self.texts(), names.join("\n"))
+    }
+
     /// Waits for another thread until the window shows something.
     #[track_caller]
     pub fn until(&mut self, is_shown: impl Fn(&Self) -> bool) {
@@ -248,7 +298,11 @@ impl Editor {
             if is_shown(self) {
                 return;
             }
-            assert!(Instant::now() < end, "not in the window:\n{}", self.texts());
+            assert!(
+                Instant::now() < end,
+                "not in the window:\n{}",
+                self.report()
+            );
             thread::sleep(Duration::from_millis(1));
         }
     }
