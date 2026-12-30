@@ -346,7 +346,8 @@ impl Monitors {
                     decimation,
                     channels: vec![None; setup.channels.into()],
                 });
-                let seconds = period.map_or(0.0, |period| period.as_secs_f32());
+                let nominal = period.map(|last| context.setup.nominal_period.unwrap_or(last));
+                let seconds = nominal.map_or(0.0, |period| period.as_secs_f32());
                 Ok(seconds.to_be_bytes().to_vec())
             }
             2 => {

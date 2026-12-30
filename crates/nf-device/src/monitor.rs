@@ -120,3 +120,20 @@ pub fn choose_live<'m>(
     // The first of equal ones.
     usable.min_by_key(|monitor| Reverse((monitor.channels, monitor.buffer)))
 }
+
+/// Returns the monitor for a stream of `channels` sources beside the live values: the free
+/// one with the largest buffer, or without one the monitor `live`, which the live values
+/// leave then.
+///
+/// The live values work with any monitor, so the stream does not take theirs without need.
+pub fn choose_beside(
+    monitors: &[Monitor],
+    channels: usize,
+    live: Option<u8>,
+) -> Result<&Monitor, MonitorError> {
+    choose(monitors, None, channels).or_else(|error| {
+        let mut monitors = monitors.iter().filter(|own| live == Some(own.index));
+        let own = monitors.find(|own| usize::from(own.channels) >= channels);
+        own.ok_or(error)
+    })
+}

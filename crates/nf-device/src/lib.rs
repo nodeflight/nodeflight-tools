@@ -42,6 +42,7 @@ pub mod restart;
 pub mod running;
 pub mod serial;
 pub mod show;
+pub mod signals;
 pub mod since_start;
 pub mod state;
 pub mod update;

@@ -53,8 +53,9 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `since_start` | `Changes`: the parameters that were set on the running device, and whether a project of any wiring can keep their values |
 | `remove` | `remove`: removal of one file that the configuration of the device does not use |
 | `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `Listing`: these, or the refusal to tell them; `write` and `set` for one value |
-| `monitor` | Choice of a monitor: `choose` for one stream, `choose_live` for live values, and `MonitorError` |
+| `monitor` | Choice of a monitor: `choose` for one stream, `choose_live` for live values, `choose_beside` for a stream beside them, and `MonitorError` |
 | `live` | `LiveValues`: the present values of many sources, and its events |
+| `signals` | `SignalStream`: the samples of chosen signals of one schedule, for a plot, and its events |
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
 | `restart` | Restart, also with a comparison before it, and the wait for the end of a load |
@@ -545,6 +546,52 @@ A schedule with a longer period gives one sample per run.
 channel, `START`, and a refresh of the session. A lost reply adds 1 s per attempt, as in every
 call of the session. On a link that is lost during a start, the error comes after about 6 s: three
 attempts of the request, and three of the `STOP` that the client sends after it.
+
+## Samples of chosen signals
+
+`SignalStream` streams every sample of up to one monitor of sources, for a plot. It lives in one
+session of a device, beside `LiveValues`:
+
+```rust
+let mut signals = SignalStream::new(port.clock());
+signals.select(&mut session, Some(Selection { schedules, sources, rate: DEFAULT_RATE }))?;
+loop {
+    for event in signals.advance(&mut session, live.monitor(), Duration::ZERO)? {
+        println!("{event:?}");
+    }
+    let claimed = signals.monitor().into_iter().collect();
+    live.advance(&mut session, &claimed, Duration::from_millis(50))?;
+}
+```
+
+- `select` sets the signals, or none. An equal selection changes nothing; another one stops the
+  stream.
+- `advance` starts the stream when that is due, or returns the samples that have arrived.
+  Without a selection, it returns at once and sends nothing.
+- `stop` ends the stream and frees the monitor. The next `advance` starts another one.
+- `schedules` has the names of the schedules that write the signals. The fastest running one
+  takes the samples, and without a name the fastest running one of the device.
+
+| Event | Meaning |
+| - | - |
+| `Started` | A stream has its first sample: schedule, channels, nominal period, decimation and time. The numbers and times of the samples begin again |
+| `Samples` | Samples in order, each with the gap before it |
+| `Refused` | The device refuses the source with `TYPE` or `NOT_FOUND`. Comes once per selection; the stream has the other sources |
+| `Silent` | The schedule gives no samples for 1 s (`SILENCE`), or for two sample intervals if they are longer. Comes once until the next sample |
+| `Blocked` | No stream runs: no monitor, no running schedule, or no source with a value. Comes once per reason |
+
+`advance` tries a blocked stream again after 1 s (`RETRY_INTERVAL`). An error of a method ends
+the use of the value, as for `LiveValues`.
+
+The stream takes the free monitor with the largest buffer that has enough channels. Without one,
+it takes the monitor of the live values, which leave it at their next `advance` and go on with
+another monitor, or report `NoMonitor`. A monitor that answers `BUSY` is passed over.
+
+`rate` is the largest number of samples per second, 500 (`DEFAULT_RATE`) without a choice of the
+user. The stream has the smallest decimation for it, from the nominal period of the schedule. Only the reply to `OPEN` has this
+period, so a start with a measured period that gives another decimation is followed by a second
+one. A schedule without a period source uses the measured period. The device takes every n-th
+sample without a filter: a vibration above half of the sample rate appears as a slower one.
 
 ## Rules for a caller
 

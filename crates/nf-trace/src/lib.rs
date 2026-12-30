@@ -27,7 +27,6 @@ mod file;
 mod history;
 mod live;
 mod outline;
-mod rate;
 mod run;
 mod sample;
 
@@ -36,7 +35,6 @@ pub use file::{Ending, File};
 pub use history::History;
 pub use live::Live;
 pub use outline::{Piece, Point};
-pub use rate::{DEFAULT_RATE, default_decimation};
 pub use run::{Run, SampleRef};
 pub use sample::{Blank, Cause, Gap, Reason, Sample};
 

@@ -18,12 +18,11 @@
 
 mod common;
 
-use std::num::NonZeroU16;
 use std::time::Duration;
 
 use common::{ALL, after, columns, device, float, floats, header, limit, ms, numbers, push};
 use nf_record::{Type, Value};
-use nf_trace::{Blank, Live, PushError, Reason, Sample, Trace, default_decimation};
+use nf_trace::{Blank, Live, PushError, Reason, Sample, Trace};
 
 const BLOCK: usize = 1024;
 
@@ -254,29 +253,4 @@ fn the_nearest_sample_is_found() {
     assert_eq!(sample.value("a"), Some(Value::Float(3.0)));
     assert_eq!(sample.values().collect::<Vec<_>>(), [Value::Float(3.0)]);
     assert_eq!(sample.run().start(), Duration::ZERO);
-}
-
-#[test]
-fn the_default_decimation_limits_the_rate() {
-    let decimation = |period| default_decimation(period).get();
-    let nanos = Duration::from_nanos;
-    assert_eq!(decimation(Duration::from_secs_f32(1.0 / 2000.0)), 4);
-    assert_eq!(decimation(Duration::from_secs_f32(1.0 / 8000.0)), 16);
-    assert_eq!(decimation(nanos(125_000)), 16);
-    assert_eq!(decimation(ms(10)), 1);
-    assert_eq!(decimation(ms(2)), 1);
-    assert_eq!(decimation(Duration::MAX), 1);
-    assert_eq!(decimation(nanos(1_999_000)), 2);
-    // Rates whose period is no whole number of nanoseconds, rounded both ways.
-    for rate in 1..=64_u16 {
-        let period = Duration::from_secs(1) / (u32::from(rate) * 500);
-        assert_eq!(decimation(period), rate);
-        assert_eq!(decimation(period + nanos(1)), rate);
-        let period = Duration::from_secs_f32(1.0 / (f32::from(rate) * 500.0));
-        assert_eq!(decimation(period), rate);
-    }
-    assert_eq!(decimation(Duration::from_micros(300)), 7);
-    assert_eq!(decimation(nanos(1000)), 2000);
-    assert_eq!(default_decimation(nanos(1)), NonZeroU16::MAX);
-    assert_eq!(default_decimation(Duration::ZERO), NonZeroU16::MAX);
 }

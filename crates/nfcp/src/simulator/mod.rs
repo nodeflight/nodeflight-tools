@@ -91,6 +91,9 @@ pub struct Setup {
     ///
     /// [`Timing::Running`]: crate::state::Timing::Running
     pub schedules: Vec<Schedule>,
+    /// Period of every schedule in the reply to the `OPEN` of a monitor. Without it, the
+    /// last measured one, as from a schedule without jitter.
+    pub nominal_period: Option<Duration>,
     pub chip_id: Vec<u8>,
     pub heap_size: u32,
     pub heap_used: u32,
@@ -130,6 +133,7 @@ impl Default for Setup {
             peripherals: Vec::new(),
             modules: Vec::new(),
             schedules: Vec::new(),
+            nominal_period: None,
             chip_id: Vec::new(),
             heap_size: 65536,
             heap_used: 1024,
