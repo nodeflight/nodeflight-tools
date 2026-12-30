@@ -42,6 +42,23 @@ pub struct Restarted {
     pub logs: Vec<Logged>,
 }
 
+/// Restart that has not succeeded.
+#[derive(Debug)]
+pub enum Unrestarted {
+    /// The device was not asked, or has refused.
+    Refused(Failure),
+    /// The request was possibly sent. The end is not known.
+    Unknown(Failure),
+}
+
+impl Unrestarted {
+    pub fn failure(&self) -> &Failure {
+        match self {
+            Self::Refused(failure) | Self::Unknown(failure) => failure,
+        }
+    }
+}
+
 /// Waits for the end of a load in progress. A load without an end is no error.
 pub fn wait_loaded<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
@@ -69,18 +86,31 @@ pub fn restart<T: Transport, C: Clock>(
 /// `parameters` its answer from then, whose values the restart drops.
 ///
 /// Waits up to 10 s for the end of a load in progress. Another chip or another answer is
-/// [`Failure::Changed`], and the device is not restarted. The protocol has no restart with a
+/// [`Failure::Changed`], and the device is not asked. The protocol has no restart with a
 /// condition: a write between the comparison and the restart is lost.
 pub fn restart_seen<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
     chip: Option<&ChipId>,
     parameters: &Listing,
-) -> Result<Restarted, Failure> {
+) -> Result<Restarted, Unrestarted> {
+    check_seen(session, chip, parameters).map_err(Unrestarted::Refused)?;
+    restart(session).map_err(|error| match error {
+        Error::Reset(_) => Unrestarted::Refused(error.into()),
+        error => Unrestarted::Unknown(error.into()),
+    })
+}
+
+/// Fails unless the device is as the user has seen it and can restart.
+fn check_seen<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+    chip: Option<&ChipId>,
+    parameters: &Listing,
+) -> Result<(), Failure> {
     Changed::check_chip(chip, session.chip_id()?.as_ref())?;
     // The device refuses to tell its parameters and to restart before.
     if wait_loaded(session)? == LoadStatus::Loading {
         return Err(Error::LoadTimeout.into());
     }
     parameters.check(session)?;
-    Ok(restart(session)?)
+    Ok(())
 }

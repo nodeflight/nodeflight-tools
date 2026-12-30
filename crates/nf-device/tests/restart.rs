@@ -20,12 +20,13 @@
 mod common;
 
 use std::path::Path;
+use std::time::Duration;
 
 use common::{Device, Project};
 use nf_device::connect::SessionOf;
 use nf_device::deploy::Changed;
 use nf_device::parameters::Listing;
-use nf_device::restart::{Restarted, restart_seen};
+use nf_device::restart::{Restarted, Unrestarted, restart_seen};
 use nf_device::{Failure, Port};
 use nfcp::Error;
 use nfcp::param::Value;
@@ -61,7 +62,7 @@ fn seen(device: &Device) -> (Option<ChipId>, Listing) {
     })
 }
 
-fn restart(device: &Device, seen: &(Option<ChipId>, Listing)) -> Result<Restarted, Failure> {
+fn restart(device: &Device, seen: &(Option<ChipId>, Listing)) -> Result<Restarted, Unrestarted> {
     session(device, |session| {
         restart_seen(session, seen.0.as_ref(), &seen.1)
     })
@@ -77,7 +78,7 @@ fn refusal(device: &Device, seen: &(Option<ChipId>, Listing)) -> Changed {
     assert_eq!(simulator.restarts(), restarts);
     assert!(!device.operations(start).contains(&RESET));
     match result {
-        Err(Failure::Changed(changed)) => *changed,
+        Err(Unrestarted::Refused(Failure::Changed(changed))) => *changed,
         result => panic!("{result:?}"),
     }
 }
@@ -144,4 +145,40 @@ fn a_refusal_to_tell_the_parameters_is_compared_as_well() {
     let restarts = device.simulator().restarts();
     restart(&device, &refused).unwrap();
     assert_eq!(device.simulator().restarts(), restarts + 1);
+}
+
+#[test]
+fn a_device_that_still_loads_is_not_asked() {
+    let device = device("restart_loading");
+    let seen = seen(&device);
+    let simulator = device.simulator();
+    simulator.configure(|setup| setup.load_time = Duration::from_secs(60));
+    device.restart();
+    // The port is back, and the load goes on.
+    simulator.advance(Duration::from_secs(1));
+    let (start, restarts) = (simulator.requests().len(), simulator.restarts());
+    let result = restart(&device, &seen);
+    assert_eq!(simulator.restarts(), restarts);
+    assert!(!device.operations(start).contains(&RESET));
+    let is_expected = matches!(
+        result,
+        Err(Unrestarted::Refused(Failure::Device(Error::LoadTimeout)))
+    );
+    assert!(is_expected, "{result:?}");
+}
+
+/// The end of the load comes after the longest wait.
+#[test]
+fn a_restart_without_an_end_is_unknown() {
+    let device = device("restart_unknown");
+    let seen = seen(&device);
+    let simulator = device.simulator();
+    let restarts = simulator.restarts();
+    simulator.configure(|setup| setup.load_time = Duration::from_secs(60));
+    let result = restart(&device, &seen);
+    assert!(
+        matches!(result, Err(Unrestarted::Unknown(Failure::Device(_)))),
+        "{result:?}"
+    );
+    assert_eq!(simulator.restarts(), restarts + 1);
 }

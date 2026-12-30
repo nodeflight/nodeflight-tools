@@ -219,9 +219,13 @@ does not tell them. `Listing::read` returns either.
 | Another chip ID, or an ID on one side only | `Failure::Changed` with `Changed::Chip` |
 | Other values, or parameters that the device tells at one of both times only | `Failure::Changed` with `Changed::Parameters` |
 
-After a difference, the device is not restarted. A restart since then is no difference by
-itself. The function waits up to 10 s for a load in progress. NFCP has no restart with a
-condition: a write between the comparison and the restart is lost.
+A restart since the user has seen the device is no difference by itself. The function waits up
+to 10 s for a load in progress. NFCP has no restart with a condition: a write between the
+comparison and the restart is lost.
+
+A failure is an `Unrestarted`. After `Refused`, the device was not asked or has refused: a
+difference, a load without an end, or a link that was lost before. After `Unknown`, the request
+was possibly sent, and the device can have restarted.
 
 ## Update
 
