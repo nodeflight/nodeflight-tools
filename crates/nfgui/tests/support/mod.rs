@@ -279,6 +279,17 @@ impl Editor {
         }
     }
 
+    /// Runs frames until the window shows the text `name`, which a thread beside it gives.
+    #[track_caller]
+    pub fn wait_for(&mut self, name: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !self.has(name) {
+            assert!(Instant::now() < end, "the window does not show {name}");
+            std::thread::sleep(Duration::from_millis(2));
+            self.steps(1);
+        }
+    }
+
     /// Returns whether the numbers of errors in the status bar are those of an earlier state.
     pub fn is_checking(&self) -> bool {
         let is_busy = By::new().predicate(|node| node.is_busy());

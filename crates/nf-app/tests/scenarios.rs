@@ -84,8 +84,8 @@ fn apply<S: Storage>(workspace: &mut Workspace<S>, batch: &[String]) -> Applied 
 }
 
 /// Returns the paths of the scenarios with `!` for an outdated and `?` for an unchecked one.
-fn shown(applied: &Applied) -> Vec<String> {
-    let scenarios = applied.scenarios.iter();
+fn shown<S: Storage>(workspace: &Workspace<S>, applied: &Applied) -> Vec<String> {
+    let scenarios = applied.scenarios(workspace.storage()).into_iter();
     let scenarios = scenarios.map(|scenario| match scenario.state {
         ScenarioState::Outdated => format!("!{}", scenario.path),
         ScenarioState::Unchecked => format!("?{}", scenario.path),
@@ -93,10 +93,16 @@ fn shown(applied: &Applied) -> Vec<String> {
     scenarios.collect()
 }
 
+/// Applies a batch, and returns the scenarios.
+fn names_after<S: Storage>(workspace: &mut Workspace<S>, batch: &[String]) -> Vec<String> {
+    let applied = apply(workspace, batch);
+    shown(workspace, &applied)
+}
+
 /// Renames one item of a project, and returns the scenarios.
 fn left(files: &Files, kind: &str, graph: &str, name: &str) -> Vec<String> {
     let rename = rename(kind, graph, name, "renamed");
-    shown(&apply(&mut open(files), &[rename]))
+    names_after(&mut open(files), &[rename])
 }
 
 fn outdated(paths: &[&str]) -> Vec<String> {
@@ -197,12 +203,12 @@ fn unsaved_changes_of_the_project_count() {
     let first = rename("block", "system.nfgraph", "probe", "sensor_probe");
     apply(&mut workspace, &[first]);
     let swap = rename("block", "system.nfgraph", "plant", "motor");
-    assert_eq!(shown(&apply(&mut workspace, &[swap])), outdated(&[STEP]));
+    assert_eq!(names_after(&mut workspace, &[swap]), outdated(&[STEP]));
     // Nothing uses the name since then, also not in the scenario that still has it.
     let back = rename("block", "system.nfgraph", "motor", "plant");
-    assert_eq!(shown(&apply(&mut workspace, &[back])), [""; 0]);
+    assert_eq!(names_after(&mut workspace, &[back]), [""; 0]);
     let again = rename("block", "system.nfgraph", "plant", "motor");
-    assert_eq!(shown(&apply(&mut workspace, &[again])), outdated(&[STEP]));
+    assert_eq!(names_after(&mut workspace, &[again]), outdated(&[STEP]));
 }
 
 #[test]
@@ -215,18 +221,18 @@ fn a_batch_with_several_renames_names_each_scenario_once() {
         rename("param", "pi", "ki", "integral"),
     ];
     let applied = apply(&mut workspace, &batch);
-    assert_eq!(shown(&applied), outdated(&[PI, LOOP, STEP]));
+    assert_eq!(shown(&workspace, &applied), outdated(&[PI, LOOP, STEP]));
     let undone = workspace.undo(Origin::User).expect("step can be undone");
-    assert_eq!((undone.files.len(), undone.scenarios.len()), (3, 0));
+    assert_eq!((undone.files.len(), undone.search), (3, None));
     let redone = workspace.redo(Origin::User).expect("step can be redone");
-    assert_eq!(redone.scenarios, []);
+    assert_eq!(redone.search, None);
     // A name that comes back within the batch is no other name.
     let mut workspace = open(&files);
     let batch = [
         rename("block", "system.nfgraph", "plant", "motor"),
         rename("block", "system.nfgraph", "motor", "plant"),
     ];
-    assert_eq!(shown(&apply(&mut workspace, &batch)), [""; 0]);
+    assert_eq!(names_after(&mut workspace, &batch), [""; 0]);
 }
 
 #[test]
@@ -236,7 +242,7 @@ fn no_scenario_changes_or_belongs_to_the_project() {
     let inputs = workspace.dependencies();
     let batch = [rename("outport", "pi", "u", "command")];
     let applied = apply(&mut workspace, &batch);
-    assert_eq!(applied.scenarios.len(), 3);
+    assert_eq!(applied.scenarios(workspace.storage()).len(), 3);
     assert_eq!(workspace.dependencies(), inputs);
     let is_scenario = |path: &str| path.ends_with(".nfscen");
     assert!(!applied.files.iter().any(|path| is_scenario(path)));
@@ -267,7 +273,7 @@ fn a_save_leaves_the_scenarios_on_the_disk() {
     let directory = Directory(root.clone());
     let mut workspace = Workspace::open(directory, NAME).expect("project file is readable");
     let applied = apply(&mut workspace, &[rename("outport", "pi", "u", "command")]);
-    assert_eq!(shown(&applied), outdated(&[PI, LOOP, STEP]));
+    assert_eq!(shown(&workspace, &applied), outdated(&[PI, LOOP, STEP]));
     let saved = workspace.save(Origin::User).expect("project can be saved");
     assert_eq!(saved, applied.files);
     for path in [STEP, LOOP, PI] {
@@ -289,7 +295,7 @@ fn links_lead_to_the_project_and_not_to_more_scenarios() {
     let directory = Directory(root);
     let mut workspace = Workspace::open(directory, NAME).expect("project file is readable");
     let applied = apply(&mut workspace, &[rename("outport", "pi", "u", "command")]);
-    assert_eq!(shown(&applied), outdated(&[PI, LOOP, STEP]));
+    assert_eq!(shown(&workspace, &applied), outdated(&[PI, LOOP, STEP]));
 }
 
 /// Files that count the searches.
@@ -373,11 +379,11 @@ fn only_a_rename_searches() {
     workspace.redo(Origin::User).expect("step can be redone");
     workspace.save(Origin::User).expect("project can be saved");
     workspace.reload().expect("project can be read");
+    let batch = [rename("block", "system.nfgraph", "plant", "motor")];
+    let applied = apply(&mut workspace, &batch);
+    // The batch itself does not wait for the search.
     assert_eq!(directories.get(), 0);
-    apply(
-        &mut workspace,
-        &[rename("block", "system.nfgraph", "plant", "motor")],
-    );
+    assert_eq!(shown(&workspace, &applied), outdated(&[STEP]));
     assert!(directories.get() > 0);
 }
 
@@ -386,6 +392,7 @@ fn a_search_that_fails_refuses_nothing() {
     let (mut workspace, directories) = counted(true);
     let batch = [rename("block", "system.nfgraph", "plant", "motor")];
     let applied = apply(&mut workspace, &batch);
-    assert_eq!((applied.files.len(), directories.get()), (2, 1));
-    assert_eq!(applied.scenarios, []);
+    assert_eq!((applied.files.len(), directories.get()), (2, 0));
+    assert_eq!(applied.scenarios(workspace.storage()), []);
+    assert_eq!(directories.get(), 1);
 }

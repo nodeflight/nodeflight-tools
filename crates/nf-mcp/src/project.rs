@@ -57,7 +57,7 @@ impl<H: Host> Project<H> {
 
     /// Applies a batch as one step.
     pub(crate) fn apply(&self, edit: &Edit) -> Result<EditAnswer, Failure> {
-        self.edit(|workspace| {
+        let (answer, applied, storage) = self.edit(|workspace| {
             let applied = apply(workspace, edit.label.as_str(), &edit.batch)?;
             let view = workspace.view(Origin::Ai)?;
             let query = view.query();
@@ -68,13 +68,11 @@ impl<H: Host> Project<H> {
             let known = edit.batch.revision.keys();
             let known = known.filter_map(|path| Some((path.clone(), view.revision(path).ok()?)));
             let revisions = known.collect();
-            Ok(EditAnswer::new(
-                step.flatten(),
-                revisions,
-                applied.scenarios,
-                &query,
-            ))
-        })
+            let answer = EditAnswer::new(step.flatten(), revisions, &query);
+            Ok((answer, applied, workspace.storage().clone()))
+        })?;
+        // The search can take a second, in which the host is free for other calls.
+        Ok(answer.with_scenarios(applied.scenarios(&storage)))
     }
 
     pub(crate) fn undo(&self, step: &StepArguments) -> Result<EditAnswer, Failure> {
@@ -83,7 +81,7 @@ impl<H: Host> Project<H> {
             let view = workspace.view(Origin::Ai)?;
             let query = view.query();
             let undone = query.steps().redo.into_iter().next();
-            Ok(EditAnswer::new(undone, [].into(), Vec::new(), &query))
+            Ok(EditAnswer::new(undone, [].into(), &query))
         })
     }
 
@@ -93,7 +91,7 @@ impl<H: Host> Project<H> {
             let view = workspace.view(Origin::Ai)?;
             let query = view.query();
             let redone = query.steps().undo.into_iter().next();
-            Ok(EditAnswer::new(redone, [].into(), Vec::new(), &query))
+            Ok(EditAnswer::new(redone, [].into(), &query))
         })
     }
 

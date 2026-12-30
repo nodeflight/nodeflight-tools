@@ -782,6 +782,9 @@ impl App {
         }
         if let Some(document) = &mut self.document {
             document.poll();
+            for renamed in document.renamed() {
+                self.toasts.renamed(&renamed);
+            }
             let document = &*document;
             self.toasts.update(
                 |step| document.undo_steps().any(|undoable| undoable == step),
@@ -1314,8 +1317,8 @@ impl App {
         shown.map(Snapshot::version)
     }
 
-    /// Applies an edit, and tells what it does to the stages beside its purpose, and which
-    /// scenarios have an old name since. Returns `None` without a project.
+    /// Applies an edit, and tells what it does to the stages beside its purpose. Returns
+    /// `None` without a project.
     fn commit(
         &mut self,
         edit: &Edit,
@@ -1325,14 +1328,10 @@ impl App {
         let document = self.document.as_mut()?;
         let before = document.shown()?.clone();
         let known = stages::late_reads(document.problems().list);
-        let edited = match document.edit(edit, confirmation, now) {
-            Ok(edited) => edited,
+        let step = match document.edit(edit, confirmation, now) {
+            Ok(step) => step,
             Err(error) => return Some(Err(error)),
         };
-        let step = edited.as_ref().map(|edited| edited.step);
-        if let Some(edited) = &edited {
-            self.toasts.renamed(&edit.label, edited);
-        }
         if let Some(after) = document.shown() {
             for stage in stages::gone(&before, after, &edit.commands) {
                 let text = format!("Stage {stage} removed with its last block");

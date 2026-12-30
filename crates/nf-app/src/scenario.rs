@@ -30,7 +30,7 @@ use nf_kdl::Position;
 
 use crate::command::Command;
 use crate::storage::Storage;
-use crate::workspace::{OpenFile, Overlay, Workspace};
+use crate::workspace::{OpenFile, Overlay};
 use search::join;
 
 /// Scenario that a rename leaves as it is, although it has the old name.
@@ -52,57 +52,72 @@ pub enum ScenarioState {
 }
 
 /// Returns the names that a batch takes from items which a scenario can name.
-fn old_names(commands: &[Command]) -> BTreeSet<&str> {
+fn old_names(commands: &[Command]) -> BTreeSet<String> {
     let names = commands.iter().filter_map(|command| match command {
         Command::RenameBlock { name, .. }
         | Command::RenameParam { name, .. }
         | Command::RenameSchedule { name, .. }
         | Command::RenameInport { name, .. }
-        | Command::RenameOutport { name, .. } => Some(name.as_str()),
+        | Command::RenameOutport { name, .. } => Some(name.as_str().to_owned()),
         _ => None,
     });
     names.collect()
 }
 
-impl<S: Storage> Workspace<S> {
-    /// Returns the scenarios that `commands` leave with an old name, sorted. `texts` are
-    /// the contents of the changed files after the commands, which are not the present ones
-    /// yet. Without a rename, nothing is read.
-    pub(crate) fn scenarios_left(
-        &self,
+/// Search for the scenarios that a batch leaves with an old name.
+///
+/// It reads every directory of the project, and loads the scenarios that have the name.
+/// It owns what it compares, so it can run in a thread of its own while the project goes on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioSearch {
+    /// Path of the project file.
+    project: ProjectPath,
+    /// Old names, at least one.
+    names: BTreeSet<String>,
+    /// Own files before the batch.
+    files: BTreeMap<ProjectPath, OpenFile>,
+    /// Contents of the changed files after the batch.
+    texts: BTreeMap<ProjectPath, Option<Vec<u8>>>,
+}
+
+impl ScenarioSearch {
+    /// Returns the search after `commands`, which change `files` to `texts`; `None` without
+    /// a rename.
+    pub(crate) fn of(
+        project: &ProjectPath,
         commands: &[Command],
+        files: &BTreeMap<ProjectPath, OpenFile>,
         texts: &BTreeMap<ProjectPath, Option<Vec<u8>>>,
-    ) -> Vec<ScenarioUse> {
+    ) -> Option<Self> {
         let names = old_names(commands);
-        if names.is_empty() {
-            return Vec::new();
-        }
-        let scenarios = search::scenarios(&self.storage).into_iter();
-        let scenarios = scenarios.filter_map(|path| {
-            let bytes = self.storage.read(&path).ok()?;
-            has_word(&bytes, &names).then_some((path, bytes))
-        });
-        let scenarios: Vec<_> = scenarios.collect();
-        if scenarios.is_empty() {
-            return Vec::new();
-        }
-        let mut files = self.files.clone();
-        for (path, text) in texts {
-            files
-                .entry(path.clone())
-                .or_default()
-                .present
-                .clone_from(text);
+        (!names.is_empty()).then(|| Self {
+            project: project.clone(),
+            names,
+            files: files.clone(),
+            texts: texts.clone(),
+        })
+    }
+
+    /// Returns the scenarios with an old name, sorted by path. `storage` is the one of the
+    /// project.
+    pub fn run(&self, storage: &impl Storage) -> Vec<ScenarioUse> {
+        let mut after = self.files.clone();
+        for (path, text) in &self.texts {
+            let file = after.entry(path.clone()).or_default();
+            file.present.clone_from(text);
         }
         let comparison = Comparison {
-            storage: &self.storage,
+            storage,
             project: &self.project,
             before: &self.files,
-            after: &files,
-            places: places(&self.storage, files.keys()),
+            after: &after,
+            places: places(storage, after.keys()),
         };
-        let left = scenarios.into_iter().filter_map(|(path, bytes)| {
-            let state = comparison.state(&path, &bytes)?;
+        let scenarios = search::scenarios(storage).into_iter();
+        let left = scenarios.filter_map(|path| {
+            let bytes = storage.read(&path).ok()?;
+            let state =
+                has_word(&bytes, &self.names).then(|| comparison.state(&path, &bytes))??;
             Some(ScenarioUse { path, state })
         });
         left.collect()
@@ -118,7 +133,7 @@ fn places<'a>(
     places.collect()
 }
 
-fn has_word(bytes: &[u8], names: &BTreeSet<&str>) -> bool {
+fn has_word(bytes: &[u8], names: &BTreeSet<String>) -> bool {
     // The text can have bytes that are not UTF-8.
     let text = String::from_utf8_lossy(bytes);
     let mut words = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');

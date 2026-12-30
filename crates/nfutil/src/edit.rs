@@ -79,7 +79,7 @@ pub fn run(arguments: &EditArgs) -> Result<Status, Failure> {
         }
     }
     io::stdout().write_all(text.as_bytes())?;
-    print_scenarios(&applied.scenarios)?;
+    print_scenarios(&applied.scenarios(workspace.storage()))?;
     let diagnostics = workspace.diagnostics();
     print_text(&diagnostics)?;
     Ok(workspace::status(&diagnostics))

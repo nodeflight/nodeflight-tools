@@ -94,9 +94,10 @@
 //! # Scenarios
 //!
 //! A scenario names its project, and the project does not know it. A batch that renames a
-//! block, a param, a schedule, an inport or an outport therefore searches the directory of
-//! the project file and those below it, and [`Applied::scenarios`] names the scenarios that
-//! have the old name. It changes none of them, and no failure of the search refuses the batch.
+//! block, a param, a schedule, an inport or an outport therefore gives a [`ScenarioSearch`],
+//! which looks for the scenarios that have the old name in the directory of the project file
+//! and those below it. The caller runs it with [`Applied::scenarios`], or in a thread of its
+//! own. It changes no scenario, and its failure takes nothing back.
 //! Hidden directories, output, ignored directories, other repositories, exported catalogs and
 //! symbolic links are left out, as in the language server.
 //!
@@ -196,7 +197,7 @@ pub use policy::Origin;
 pub use problem::{Fault, Faults, GraphItem, Problem, Site, Unplaced};
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
-pub use scenario::{ScenarioState, ScenarioUse};
+pub use scenario::{ScenarioSearch, ScenarioState, ScenarioUse};
 pub use shown::Scope;
 pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;

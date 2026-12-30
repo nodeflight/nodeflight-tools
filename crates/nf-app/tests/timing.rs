@@ -250,7 +250,8 @@ record "sum5_3.out"
             let mut w = w.expect("project file is readable");
             measure(&format!("{blocks} blocks, {count} scenarios"), 20, |_| {
                 let applied = w.apply(Origin::User, "Rename", &batch);
-                assert_eq!(applied.expect("batch applies").scenarios.len(), count);
+                let scenarios = applied.expect("batch applies").scenarios(w.storage());
+                assert_eq!(scenarios.len(), count);
                 w.undo(Origin::User).expect("step exists");
             });
         }

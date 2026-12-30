@@ -351,7 +351,8 @@ fn a_rename_names_the_scenarios_with_the_old_name() {
     editor.write("speed");
     editor.key(Modifiers::NONE, Key::Enter);
     editor.settle();
-    assert!(editor.has(&message("Rename rate to speed")));
+    // The search runs beside the window.
+    editor.wait_for(&message("Rename rate to speed"));
     assert_eq!(count(&editor), 1);
     // The message stays with other edits, and goes with its step.
     editor.wait(10.0);
@@ -367,7 +368,8 @@ fn a_rename_names_the_scenarios_with_the_old_name() {
     editor.select("err");
     editor.enter("Name", "error");
     editor.settle();
-    assert!(editor.has(&message("Rename err to error")));
+    // The search runs beside the window.
+    editor.wait_for(&message("Rename err to error"));
     assert_eq!(count(&editor), 1);
     // No scenario has the name.
     editor.undo();

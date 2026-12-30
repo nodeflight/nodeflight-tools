@@ -27,7 +27,7 @@ use nf_core::model::HierarchicalName;
 use nf_diagram::{Copied, Edit, Pasted};
 
 use crate::bars::counted;
-use crate::document::Edited;
+use crate::renames::Renamed;
 
 /// Seconds for which a result stays.
 const LIFETIME: f64 = 4.0;
@@ -137,10 +137,10 @@ impl Toasts {
         self.push(text, End::of_loss(step));
     }
 
-    /// Names the scenarios that have an old name since an edit, if any.
-    pub fn renamed(&mut self, label: &str, edited: &Edited) {
+    /// Names the scenarios that have an old name since a step.
+    pub fn renamed(&mut self, renamed: &Renamed) {
         let line = |title: &str, state: ScenarioState| {
-            let scenarios = edited.scenarios.iter();
+            let scenarios = renamed.scenarios.iter();
             let scenarios = scenarios.filter(|scenario| scenario.state == state);
             let paths: Vec<&str> = scenarios.map(|scenario| scenario.path.as_str()).collect();
             (!paths.is_empty()).then(|| format!("{title}: {}", paths.join(", ")))
@@ -156,9 +156,8 @@ impl Toasts {
             ),
         ];
         let lines: Vec<String> = lines.into_iter().flatten().collect();
-        if !lines.is_empty() {
-            self.loss(format!("{label}\n{}", lines.join("\n")), Some(edited.step));
-        }
+        let text = format!("{}\n{}", renamed.label, lines.join("\n"));
+        self.loss(text, Some(renamed.step));
     }
 
     /// Tells about reads of a later stage. The message takes over what is left of an

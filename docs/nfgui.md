@@ -274,7 +274,9 @@ Scenarios with old name, not changed: scenarios/lowpass.nfscen
 Scenarios not checked, errors in file: scenarios/draft.nfscen
 ```
 
-It stays until it is dismissed or the rename is undone. Scenarios outside the directory of
+The search runs beside the window, so in a directory with many others the message comes
+later than the new name, and not at all when the rename is undone by then. It stays until it
+is dismissed or the rename is undone. Scenarios outside the directory of
 the project are [not found](commands.md#scenarios-after-a-rename). The rename of the
 [language server](nflsp.md#rename) changes the scenarios as well. A rename by an AI client
 shows no message: the client gets the paths.

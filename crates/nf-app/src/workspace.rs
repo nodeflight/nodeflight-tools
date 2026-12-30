@@ -36,7 +36,7 @@ use crate::policy::{Origin, Policy};
 use crate::problem::{Problem, Unplaced};
 use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revision, Revisions, StepId};
-use crate::scenario::ScenarioUse;
+use crate::scenario::{ScenarioSearch, ScenarioUse};
 use crate::snapshot::{Snapshot, Version};
 use crate::storage::Storage;
 use crate::unsaved::{FileVersions, UnsavedFiles};
@@ -261,17 +261,24 @@ impl<S: Storage> Listing for Overlay<'_, S> {
 pub struct Applied {
     /// Files with another content than before, sorted.
     pub files: Vec<ProjectPath>,
-    /// Scenarios that have the old name of an item that the batch renames, sorted by path.
-    /// No scenario changes with a project. Empty for an undo, a redo and a reload.
-    pub scenarios: Vec<ScenarioUse>,
+    /// Search for the scenarios with the old name of an item, since no scenario changes
+    /// with a project. `None` without a rename, and for an undo, a redo and a reload.
+    pub search: Option<ScenarioSearch>,
 }
 
 impl Applied {
     fn of(files: Vec<ProjectPath>) -> Self {
         Self {
             files,
-            scenarios: Vec::new(),
+            search: None,
         }
+    }
+
+    /// Runs the search, if there is one. It takes about a second in a directory with some
+    /// ten thousand others.
+    pub fn scenarios(&self, storage: &impl Storage) -> Vec<ScenarioUse> {
+        let search = self.search.as_ref();
+        search.map(|search| search.run(storage)).unwrap_or_default()
     }
 }
 
@@ -439,6 +446,11 @@ impl<S: Storage> Workspace<S> {
         }
     }
 
+    /// Returns the storage with the files of the project.
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
     /// Returns the own files whose content in the storage is no longer the one
     /// that the workspace has read or written.
     pub fn changed_in_storage(&self) -> Vec<ProjectPath> {
@@ -561,7 +573,7 @@ impl<S: Storage> Workspace<S> {
         let change = self.change_to(&texts);
         let mut applied = Applied::of(change.paths().cloned().collect());
         if !change.is_empty() {
-            applied.scenarios = self.scenarios_left(commands, &texts);
+            applied.search = ScenarioSearch::of(&self.project, commands, &self.files, &texts);
             self.set_present(texts);
             self.foreign.extend(reads);
             self.version.advance();

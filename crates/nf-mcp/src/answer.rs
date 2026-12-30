@@ -336,15 +336,20 @@ impl EditAnswer {
     pub(crate) fn new<S: Storage>(
         step: Option<StepAnswer>,
         revision: Revisions,
-        scenarios: Vec<ScenarioUse>,
         query: &Query<'_, '_, S>,
     ) -> Self {
         Self {
             step,
             revision,
-            scenarios: ScenarioPaths::of(scenarios),
+            scenarios: None,
             report: query.diagnostics().into(),
         }
+    }
+
+    /// Adds the scenarios that have an old name since the edit.
+    pub(crate) fn with_scenarios(mut self, scenarios: Vec<ScenarioUse>) -> Self {
+        self.scenarios = ScenarioPaths::of(scenarios);
+        self
     }
 }
 

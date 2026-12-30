@@ -60,6 +60,7 @@ mod press;
 mod problems;
 mod raise;
 mod reason;
+mod renames;
 mod settings;
 mod shortcuts;
 mod sight;

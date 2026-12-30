@@ -25,8 +25,7 @@ use std::sync::Arc;
 use nf_app::command::Command;
 use nf_app::{
     Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut, Problem,
-    Recovery, RestoredCut, ScenarioUse, Scope, Snapshot, Step, StepId, StorageChanges, Version,
-    Workspace,
+    Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version, Workspace,
 };
 use nf_core::compile::Computed;
 use nf_core::format::FileKind;
@@ -45,6 +44,7 @@ use crate::consent::Consent;
 use crate::host::{Host, Wake};
 use crate::kept::{KeepError, Kept, LeftTexts, ProjectKey};
 use crate::picture::DueShot;
+use crate::renames::{Renamed, Searches};
 
 /// Time between a change and the recovery file that has it, in seconds.
 const BACKUP_DELAY: f64 = 3.0;
@@ -71,6 +71,7 @@ pub struct Document {
     /// Finding of a connected device about an item of the project.
     mark: Option<Problem>,
     comparison: Comparison,
+    searches: Searches,
     watcher: Box<dyn Watch>,
     disk: Disk,
     backup: Backup,
@@ -204,14 +205,6 @@ pub enum Compiled<'a> {
     Built(&'a Build),
 }
 
-/// Edit that has changed the project.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Edited {
-    pub step: StepId,
-    /// Scenarios that have the old name of an item that the edit renames.
-    pub scenarios: Vec<ScenarioUse>,
-}
-
 /// Reason why a save does not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveError {
@@ -258,6 +251,7 @@ impl Document {
             analyst: Analyst::new(wake.clone()),
             mark: None,
             comparison: Comparison::new(wake.clone()),
+            searches: Searches::new(wake.clone()),
             watcher: host.watcher(wake),
             disk: Disk::Unchanged,
             backup,
@@ -444,7 +438,7 @@ impl Document {
 
     /// Applies an edit that the user made in a picture. Fails when one of its files
     /// has another revision by now. The user made one change, so the error does not
-    /// name one of its commands. Returns `None` when the edit changes no file.
+    /// name one of its commands. Returns the step, `None` when the edit changes no file.
     ///
     /// Without `confirmation`, an edit that adds blocks of modules with a warning is
     /// refused with the list that a confirmation has to have.
@@ -453,7 +447,7 @@ impl Document {
         edit: &Edit,
         confirmation: Option<&Confirmation>,
         now: f64,
-    ) -> Result<Option<Edited>, BatchError> {
+    ) -> Result<Option<StepId>, BatchError> {
         let basis = Basis::Complete(&edit.revisions);
         let (label, commands) = (&edit.label, &edit.commands);
         let workspace = self.workspace_mut();
@@ -465,9 +459,19 @@ impl Document {
         if applied.files.is_empty() {
             return Ok(None);
         }
-        let scenarios = applied.scenarios;
         let step = self.undo_steps().next();
-        Ok(step.map(|step| Edited { step, scenarios }))
+        if let (Some(step), Some(search)) = (step, applied.search) {
+            let storage = Directory(self.directory.clone());
+            self.searches.start(step, label, search, storage);
+        }
+        Ok(step)
+    }
+
+    /// Takes the results of the searches for scenarios with an old name.
+    pub fn renamed(&mut self) -> Vec<Renamed> {
+        let workspace = &*self.workspace;
+        let is_undoable = |step| workspace.undo_steps().any(|other| other.id() == step);
+        self.searches.finished(is_undoable)
     }
 
     /// Finds the wires and the stages of a cut that come back with a paste.
