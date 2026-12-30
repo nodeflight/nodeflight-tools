@@ -252,7 +252,7 @@ impl<'p> Stage<'_, 'p> {
                 [name] => format!("schedule {name}"),
                 [names @ .., last] => format!("schedules {} and {last}", names.join(", ")),
             };
-            output.comment(&format!("Joins the {names} of stage {}", stage.value));
+            output.comment(&format!("Uses the {names} of stage {}", stage.value));
         }
     }
 

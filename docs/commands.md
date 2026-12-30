@@ -558,7 +558,8 @@ graph.
 - A stage of the board can have the name as well, which the compiler reports. A
   [rename](#renames) to such a name is refused.
 - A read of an output or a schedule of a later stage is an error of the compiler,
-  not of the command.
+  not of the command. So is a block in a schedule of an
+  [earlier stage](formats/nfproj.md#schedules-of-earlier-stages).
 - The netlist file has the name of the stage. After a rename or a removal, the old
   file stays on the device, where no `inc` line of the new build loads it.
   [`nfdevice deploy`](nfdevice.md#other-files) reports it as unused.

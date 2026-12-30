@@ -112,9 +112,9 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         &mut w,
         r#"{"op": "add_stage", "name": "view", "blocks": ["servo_2"], "before": "wave"}"#,
         &[
-            "sensors: accel_map decim motion",
+            "sensors: accel_map motion",
             "view: servo_2",
-            "wave: gen servo_1",
+            "wave: decim gen servo_1",
         ],
     );
     let expected = "output dir=\"/ext/nf\" {
@@ -123,7 +123,7 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         include servo_2
     }
     stage wave {
-        include gen servo_1
+        include decim gen servo_1
     }
 }
 ";
@@ -132,8 +132,8 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         &mut w,
         r#"{"op": "move_stage", "name": "view", "before": null}"#,
         &[
-            "sensors: accel_map decim motion",
-            "wave: gen servo_1",
+            "sensors: accel_map motion",
+            "wave: decim gen servo_1",
             "view: servo_2",
         ],
     );
@@ -141,8 +141,8 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         &mut w,
         r#"{"op": "rename_stage", "name": "view", "to": "Display"}"#,
         &[
-            "sensors: accel_map decim motion",
-            "wave: gen servo_1",
+            "sensors: accel_map motion",
+            "wave: decim gen servo_1",
             "Display: servo_2",
         ],
     );
@@ -151,8 +151,8 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         &mut w,
         r#"{"op": "rename_stage", "name": "Display", "to": "display"}"#,
         &[
-            "sensors: accel_map decim motion",
-            "wave: gen servo_1",
+            "sensors: accel_map motion",
+            "wave: decim gen servo_1",
             "display: servo_2",
         ],
     );
@@ -160,8 +160,8 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         &mut w,
         r#"{"op": "set_block_stage", "blocks": ["accel_map", "servo_1"], "stage": "display"}"#,
         &[
-            "sensors: decim motion",
-            "wave: gen",
+            "sensors: motion",
+            "wave: decim gen",
             "display: accel_map servo_1 servo_2",
         ],
     );
@@ -169,8 +169,8 @@ fn each_command_keeps_the_stage_of_the_other_blocks() {
         &mut w,
         r#"{"op": "remove_stage", "name": "display", "into": "sensors"}"#,
         &[
-            "sensors: accel_map decim motion servo_1 servo_2",
-            "wave: gen",
+            "sensors: accel_map motion servo_1 servo_2",
+            "wave: decim gen",
         ],
     );
 }
@@ -182,14 +182,14 @@ fn another_first_stage_gives_the_former_one_an_include() {
         &mut w,
         r#"{"op": "move_stage", "name": "wave", "before": "sensors"}"#,
         &[
-            "wave: gen servo_1",
-            "sensors: accel_map decim motion servo_2",
+            "wave: decim gen servo_1",
+            "sensors: accel_map motion servo_2",
         ],
     );
     let expected = "output dir=\"/ext/nf\" {
     stage wave
     stage sensors {
-        include accel_map decim motion servo_2
+        include accel_map motion servo_2
     }
 }
 ";
@@ -199,8 +199,8 @@ fn another_first_stage_gives_the_former_one_an_include() {
         &mut w,
         r#"{"op": "move_stage", "name": "wave", "before": null}"#,
         &[
-            "sensors: accel_map decim motion servo_2",
-            "wave: gen servo_1",
+            "sensors: accel_map motion servo_2",
+            "wave: decim gen servo_1",
         ],
     );
     assert_eq!(text(&w, SERVO), text(&servo(), SERVO));
@@ -248,20 +248,20 @@ fn a_stage_goes_with_its_last_block() {
     let mut w = servo();
     assert_stages(
         &mut w,
-        r#"{"op": "set_block_stage", "blocks": ["gen", "servo_1"], "stage": "sensors"}"#,
+        r#"{"op": "set_block_stage", "blocks": ["decim", "gen", "servo_1"], "stage": "sensors"}"#,
         &["sensors: accel_map decim gen motion servo_1 servo_2"],
     );
     let mut w = servo();
     assert_stages(
         &mut w,
-        r#"{"op": "add_stage", "name": "other", "blocks": ["gen", "servo_1"], "before": "wave"}"#,
+        r#"{"op": "add_stage", "name": "other", "blocks": ["decim", "gen", "servo_1"], "before": "wave"}"#,
         &[
-            "sensors: accel_map decim motion servo_2",
-            "other: gen servo_1",
+            "sensors: accel_map motion servo_2",
+            "other: decim gen servo_1",
         ],
     );
     // The first stage stays without blocks, but not in another place.
-    let all = r#"["accel_map", "decim", "motion", "servo_2"]"#;
+    let all = r#"["accel_map", "motion", "servo_2"]"#;
     assert_stages(
         &mut w,
         &format!(r#"{{"op": "set_block_stage", "blocks": {all}, "stage": "other"}}"#),
@@ -282,7 +282,7 @@ fn a_stage_goes_with_its_last_block() {
     assert_stages(
         &mut servo(),
         &format!(r#"{{"op": "add_stage", "name": "new", "blocks": {all}, "before": "sensors"}}"#),
-        &["new: accel_map decim motion servo_2", "wave: gen servo_1"],
+        &["new: accel_map motion servo_2", "wave: decim gen servo_1"],
     );
 }
 
@@ -552,7 +552,7 @@ const COMMENTED: &str = "output dir=\"/ext/nf\" {
     // Wave
     stage wave { // open
         // Both
-        include gen servo_1 // pair
+        include decim gen servo_1 // pair
     }
     // End
 }
@@ -570,8 +570,8 @@ fn comments_stay_with_their_stage() {
         &mut w,
         r#"{"op": "move_stage", "name": "wave", "before": "sensors"}"#,
         &[
-            "wave: gen servo_1",
-            "sensors: accel_map decim motion servo_2",
+            "wave: decim gen servo_1",
+            "sensors: accel_map motion servo_2",
         ],
     );
     let expected = "output dir=\"/ext/nf\" {
@@ -582,7 +582,7 @@ fn comments_stay_with_their_stage() {
     }
     // Sensors
     stage sensors {
-        include accel_map decim motion servo_2
+        include accel_map motion servo_2
     } // first
     // End
 }
@@ -591,7 +591,7 @@ fn comments_stay_with_their_stage() {
     assert_stages(
         &mut w,
         r#"{"op": "rename_stage", "name": "sensors", "to": "base"}"#,
-        &["wave: gen servo_1", "base: accel_map decim motion servo_2"],
+        &["wave: decim gen servo_1", "base: accel_map motion servo_2"],
     );
     assert!(output(&w, SERVO).contains("    // Sensors\n    stage base {\n"));
 }
@@ -631,8 +631,8 @@ fn a_batch_adds_a_block_to_a_stage_in_one_step() {
     w.apply(Origin::User, "Test", &batch)
         .expect("batch applies");
     let expected = [
-        "sensors: accel_map decim motion",
-        "wave: gen servo_1",
+        "sensors: accel_map motion",
+        "wave: decim gen servo_1",
         "trace: divide servo_2",
     ];
     assert_eq!(shown(&stages(&w)), expected);
@@ -692,11 +692,11 @@ fn the_netlist_has_the_stages() {
     };
     assert_compiled(&w);
     for json in [
-        r#"{"op": "add_stage", "name": "view", "blocks": ["accel_map", "servo_2"], "before": "wave"}"#,
+        r#"{"op": "add_stage", "name": "view", "blocks": ["servo_2"], "before": "wave"}"#,
         r#"{"op": "move_stage", "name": "wave", "before": "view"}"#,
         r#"{"op": "rename_stage", "name": "sensors", "to": "base"}"#,
         r#"{"op": "add_stage", "name": "source", "blocks": ["motion"], "before": "base"}"#,
-        r#"{"op": "set_block_stage", "blocks": ["accel_map"], "stage": "source"}"#,
+        r#"{"op": "set_block_stage", "blocks": ["decim"], "stage": "source"}"#,
         r#"{"op": "remove_stage", "name": "source", "into": "base"}"#,
         r#"{"op": "remove_stage", "name": "wave", "into": "base"}"#,
     ] {
@@ -743,7 +743,7 @@ const EACH: [(&str, bool); 8] = [
         true,
     ),
     (
-        r#"{"op": "remove_stage", "name": "wave", "delete": ["gen", "servo_1"]}"#,
+        r#"{"op": "remove_stage", "name": "wave", "delete": ["decim", "gen", "servo_1"]}"#,
         true,
     ),
     (
@@ -841,15 +841,15 @@ fn a_stage_with_blocks_is_not_removed_without_a_choice() {
         ),
         // A block that another client has put into the stage since.
         (
-            r#""name": "wave", "delete": ["gen"]"#,
+            r#""name": "wave", "delete": ["decim", "gen"]"#,
             "Missing block servo_1 in delete, in stage wave",
         ),
         (
             r#""name": "wave", "delete": []"#,
-            "Missing block gen in delete, in stage wave",
+            "Missing block decim in delete, in stage wave",
         ),
         (
-            r#""name": "wave", "delete": ["gen", "servo_1", "motion"]"#,
+            r#""name": "wave", "delete": ["decim", "gen", "servo_1", "motion"]"#,
             "Unexpected block motion in delete, not in stage wave",
         ),
         (
@@ -886,16 +886,16 @@ fn a_stage_without_blocks_needs_no_choice() {
             r#"{"op": "add_stage", "name": "base", "before": "sensors"}"#,
             &[
                 "base: ",
-                "sensors: accel_map decim motion servo_2",
-                "wave: gen servo_1",
+                "sensors: accel_map motion servo_2",
+                "wave: decim gen servo_1",
             ],
         );
         assert_stages(
             &mut w,
             &format!(r#"{{"op": "remove_stage", "name": "base"{choice}}}"#),
             &[
-                "sensors: accel_map decim motion servo_2",
-                "wave: gen servo_1",
+                "sensors: accel_map motion servo_2",
+                "wave: decim gen servo_1",
             ],
         );
         assert_eq!(text(&w, SERVO), text(&servo(), SERVO));
@@ -905,10 +905,10 @@ fn a_stage_without_blocks_needs_no_choice() {
 #[test]
 fn blocks_of_a_removed_stage_go_like_single_ones() {
     let mut w = servo();
-    let json = r#"{"op": "remove_stage", "name": "sensors", "delete": ["servo_2", "motion", "decim", "accel_map"]}"#;
-    assert_stages(&mut w, json, &["wave: gen servo_1"]);
+    let json = r#"{"op": "remove_stage", "name": "sensors", "delete": ["servo_2", "motion", "accel_map"]}"#;
+    assert_stages(&mut w, json, &["wave: decim gen servo_1"]);
     let mut single = servo();
-    for block in ["servo_2", "motion", "decim", "accel_map"] {
+    for block in ["servo_2", "motion", "accel_map"] {
         let json =
             format!(r#"{{"op": "remove_block", "in": "system.nfgraph", "name": "{block}"}}"#);
         apply(&mut single, Origin::User, &json).expect("block can go");
@@ -1074,8 +1074,8 @@ fn a_preview_tells_whether_a_choice_applies() {
             Some(6),
         ),
         (
-            r#"{"op": "remove_stage", "name": "wave", "delete": ["gen", "servo_1"]}"#,
-            Some(4),
+            r#"{"op": "remove_stage", "name": "wave", "delete": ["decim", "gen", "servo_1"]}"#,
+            Some(3),
         ),
         (r#"{"op": "remove_stage", "name": "wave"}"#, None),
     ] {

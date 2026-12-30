@@ -61,8 +61,20 @@ Groups of the canonical form: `nodeflight-project`, `name`, `doc`; `catalog`,
   case. Stage names differ also when case is ignored, since each names a file
   on a FAT file system. There are at most 13 stages, the limit of the `inc` queue of
   the firmware.
-- A block reads outputs of its own stage and of earlier ones, and uses
-  schedules whose source is in its own stage or in an earlier one.
+- A block reads outputs of its own stage and of earlier ones. It runs in schedules of its
+  own stage, which are those whose source is in the stage.
+
+#### Schedules of earlier stages
+
+A schedule runs its blocks with access to the memory of one stage, so a block of a later stage
+cannot run in it. A stage that needs the rate of an earlier schedule has a schedule of its own,
+which `sch_decim` drives from the earlier one. With `decimation_factor=1`, it runs once after each
+run of the earlier schedule.
+
+The argument `schedule_in` of `sch_decim` has the mark
+[`any_stage`](descriptions.md#schedules-of-any-stage) in its description. An argument with it can
+name a schedule of an earlier stage. A catalog without any mark comes from an older firmware, which
+runs each block in a schedule of its own or an earlier stage. With such a catalog, both are valid.
 
 ### AI access
 
@@ -125,7 +137,7 @@ where `<project file>` is the file name without directory. The lines after it:
   `variables` nodes joined by a comma and a space. Then a blank line,
   `begin vars <format>`, the `var` lines, `end vars`.
 - `<stage>.nfnet`: for each earlier stage whose schedules the stage uses, `#
-  Joins the schedule <name> of stage <stage>`, or `schedules` and the names
+  Uses the schedule <name> of stage <stage>`, or `schedules` and the names
   joined as `a and b` or `a, b and c`, in the order of the top graph. Then,
   each after a blank line and left out when empty:
   1. `begin <stage> <format>`
@@ -166,6 +178,7 @@ double quotes.
 | `[stage error]: Duplicate block <name>` | E | Two `include` nodes, or one twice, name the block |
 | `[stage error]: Invalid read of <reference> in stage <stage>, defined in later stage <stage>` | E | An input reads an output of a later stage; at the `input` of the top graph that the wire passes first, with its `from` as `<reference>` |
 | `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in later stage <stage>` | E | A block, or one in the instance, is run by it or uses it; at the property of `arg` in the top graph |
+| `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in earlier stage <stage>` | E | The same for an argument without the mark `any_stage`, when the catalog [has marks](#schedules-of-earlier-stages) |
 | `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of an `/int` file of the load names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |
 | `[output error]: Invalid line of <item>, expected at most 509 bytes and 32 words` | E | The line of a block, param, peripheral, schedule, stage or `inc` path exceeds a limit of the loader; at the node of the item, for a path at `dir` |
 | `[output warning]: Missing inc <path> in int/boot.nfnet` | W | The boot file does not load `<out>/main.nfnet`, directly or not; at `dir`. Not reported with a `Missing file` error |
@@ -197,7 +210,7 @@ library wave path="lib/nf-wave" version="0.1"
 output dir="/ext/nf" {
     stage sensors
     stage wave {
-        include gen servo_1
+        include decim gen servo_1
     }
 }
 ```

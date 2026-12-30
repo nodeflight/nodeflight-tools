@@ -15,6 +15,6 @@ library wave path="lib/nf-wave" version="0.1"
 output dir="/ext/nf" {
     stage sensors
     stage wave {
-        include gen servo_1
+        include decim gen servo_1
     }
 }

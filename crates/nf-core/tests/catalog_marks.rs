@@ -269,14 +269,15 @@ fn a_schedule_of_any_stage_has_a_mark() {
             &format!("arg by kind=scheduler dir=in {property} {{"),
         )
     };
-    for (property, mark) in [
-        ("", "by: in"),
-        ("any_stage=#false", "by: in"),
-        ("any_stage=#true", "by: in, any stage"),
-        ("any_stage=#true optional=#true", "by: in, any stage"),
+    for (property, mark, confines) in [
+        ("", "by: in", false),
+        ("any_stage=#false", "by: in", false),
+        ("any_stage=#true", "by: in, any stage", true),
+        ("any_stage=#true optional=#true", "by: in, any stage", true),
     ] {
         let catalog = read(&with(property));
         assert_eq!(marks(&catalog, "m")[2], mark, "{property}");
+        assert_eq!(modules(&catalog).confines_stages(), confines, "{property}");
     }
     let cases: &[Case<'_>] = &[
         (

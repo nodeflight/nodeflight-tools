@@ -447,12 +447,12 @@ fn an_instance_in_a_stage_can_change() {
     let before = build(&memory, "servo-wave.nfproj", "gen");
     for (path, pattern) in [
         ("/w/system.nfgraph", "from=\"ge|n.out"),
-        (project, "include ge|n"),
+        (project, "include decim ge|n"),
         ("/w/variables.nfvars", "\"ge|n/omega"),
     ] {
         let at = cursor(&memory, path, pattern);
         let after = renamed(&memory, path, at, "source").expect("name can change");
-        assert!(text(&after, project).contains("include source servo_1"));
+        assert!(text(&after, project).contains("include decim source servo_1"));
         assert_eq!(build(&after, "servo-wave.nfproj", "source"), before);
     }
 }

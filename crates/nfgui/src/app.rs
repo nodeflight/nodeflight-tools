@@ -93,7 +93,7 @@ pub struct App {
     stages: StagePanel,
     pins: PinPanel,
     variables: VariablePanel,
-    /// Reads of a later stage before a change of the stages, whose result of the
+    /// Uses of another stage against the order before a change of the stages, whose result of the
     /// compiler is not there yet.
     late_reads: Option<Vec<String>>,
     /// Belongs to the window, whatever project is open.
@@ -985,7 +985,7 @@ impl App {
         }
     }
 
-    /// Leads the user to the reads of a later stage that a change of the stages has
+    /// Leads the user to the uses of another stage that a change of the stages has
     /// caused, once the compiler has found them.
     fn report_late_reads(&mut self) {
         let problems = self.document.as_ref().map(Document::problems);

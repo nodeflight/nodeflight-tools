@@ -162,7 +162,7 @@ pub fn gone(before: &Snapshot, after: &Snapshot, commands: &[Command]) -> Vec<St
     gone.map(|stage| stage.name.to_string()).collect()
 }
 
-/// Returns whether commands can make a block read a later stage.
+/// Returns whether commands can make a block use another stage against the order.
 pub fn changes_order(commands: &[Command]) -> bool {
     commands.iter().any(|command| {
         matches!(
@@ -175,11 +175,11 @@ pub fn changes_order(commands: &[Command]) -> bool {
     })
 }
 
-/// Returns the findings about reads of a later stage, each with its item in place of the
+/// Returns the findings about uses of another stage against the order, each with its item in place of the
 /// line in the file, which other edits move.
 pub fn late_reads(found: &[Problem]) -> Vec<String> {
     let found = found.iter();
-    let late = found.filter(|problem| problem.diagnostic.detail == Detail::LaterStage);
+    let late = found.filter(|problem| problem.diagnostic.detail == Detail::StageOrder);
     let late = late.map(|problem| match &problem.site {
         Ok(site) => format!("{}: {}", description(site), problem.diagnostic.headline),
         Err(_) => problem.diagnostic.to_string(),

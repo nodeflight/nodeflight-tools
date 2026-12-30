@@ -46,7 +46,7 @@ enum Toast {
         text: String,
         end: End,
     },
-    /// Reads of a later stage that changes of the stages have caused, at least one. The
+    /// Uses of another stage against the order that changes of the stages have caused, at least one. The
     /// message stays until the user has read it, or until none of them is left.
     LateReads(Vec<String>),
 }
@@ -56,9 +56,9 @@ impl Toast {
         match self {
             Self::Text { text, .. } => text.into(),
             Self::LateReads(reads) => {
-                let count = counted(reads.len(), "read");
+                let count = counted(reads.len(), "use");
                 format!(
-                    "[stage error]: Invalid order of stages, {count} of a later stage, see Problems"
+                    "[stage error]: Invalid order of stages, {count} of another stage, see Problems"
                 )
                 .into()
             }
@@ -160,7 +160,7 @@ impl Toasts {
         self.loss(text, Some(renamed.step));
     }
 
-    /// Tells about reads of a later stage. The message takes over what is left of an
+    /// Tells about uses of another stage against the order. The message takes over what is left of an
     /// earlier one.
     pub fn late_reads(&mut self, mut reads: Vec<String>) {
         self.0.retain_mut(|toast| match toast {
@@ -511,18 +511,18 @@ mod tests {
     fn late_reads_leave_their_message() {
         let text = |count| {
             format!(
-                "[stage error]: Invalid order of stages, {count} of a later stage, see Problems"
+                "[stage error]: Invalid order of stages, {count} of another stage, see Problems"
             )
         };
         let mut toasts = Toasts::default();
         toasts.late_reads(reads(&["a", "b"]));
         toasts.update(|_| true, || None);
-        assert_eq!(texts(&toasts), [text("2 reads")]);
+        assert_eq!(texts(&toasts), [text("2 uses")]);
         // A read of another cause does not join.
         toasts.update(|_| true, || Some(reads(&["b", "c"])));
-        assert_eq!(texts(&toasts), [text("1 read")]);
+        assert_eq!(texts(&toasts), [text("1 use")]);
         toasts.late_reads(reads(&["d", "e"]));
-        assert_eq!(texts(&toasts), [text("3 reads")]);
+        assert_eq!(texts(&toasts), [text("3 uses")]);
         toasts.update(|_| true, || Some(Vec::new()));
         assert!(toasts.0.is_empty());
 

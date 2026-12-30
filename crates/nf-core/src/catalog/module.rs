@@ -918,6 +918,14 @@ impl Modules {
         self.modules.is_empty()
     }
 
+    /// Returns whether the firmware refuses a module in a schedule of an earlier stage, except by
+    /// an argument with a mark. Every such firmware has the module `sch_decim`, whose argument has
+    /// one. A firmware without any mark is older and takes each schedule.
+    pub fn confines_stages(&self) -> bool {
+        let mut arguments = self.iter().flat_map(|module| &module.arguments);
+        arguments.any(|argument| argument.kind.takes_any_stage())
+    }
+
     /// Adds a module type. Returns the one that has its name already.
     pub(crate) fn insert(&mut self, module: Module) -> Result<(), &Module> {
         use std::collections::btree_map::Entry;

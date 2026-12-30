@@ -16,6 +16,7 @@
 
 //! Stages of the netlist and the blocks of each.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use super::design::{Design, Link, ScheduleId, Slot};
@@ -131,11 +132,12 @@ impl<'p> Stages<'p> {
         }
         let draft = &flat.draft;
         let schedules = self.of_schedules(draft);
+        let confines = project.catalog().modules.confines_stages();
         // Stages divide the blocks of the top graph, so a wire between two of
         // them passes through it.
         let mut error = |span, headline| {
             diagnostics.push(Diagnostic {
-                detail: Detail::LaterStage,
+                detail: Detail::StageOrder,
                 ..project.top().error(span, STAGE, headline)
             });
         };
@@ -159,17 +161,22 @@ impl<'p> Stages<'p> {
                 }
             }
             for (argument, schedule) in block.schedules(Direction::In) {
-                if let Some(stage) = schedules[schedule.0]
-                    && stage > own
-                {
-                    let headline = format!(
-                        "Invalid use of schedule {} in stage {}, defined in later stage {}",
-                        draft.schedule(schedule).name.value,
-                        self.name(own),
-                        self.name(stage)
-                    );
-                    error(flat.top_schedule(block, argument), headline);
-                }
+                let Some(stage) = schedules[schedule.0] else {
+                    continue;
+                };
+                let place = match stage.cmp(&own) {
+                    Ordering::Greater => "later",
+                    // The task of a schedule reaches only the memory of its own stage.
+                    Ordering::Less if confines && !argument.kind.takes_any_stage() => "earlier",
+                    Ordering::Less | Ordering::Equal => continue,
+                };
+                let headline = format!(
+                    "Invalid use of schedule {} in stage {}, defined in {place} stage {}",
+                    draft.schedule(schedule).name.value,
+                    self.name(own),
+                    self.name(stage)
+                );
+                error(flat.top_schedule(block, argument), headline);
             }
         }
     }

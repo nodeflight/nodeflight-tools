@@ -76,8 +76,7 @@ fn examples_give_their_golden_output() {
 
     let output = compiled(&servo_wave(), "servo-wave.nfproj");
     assert_golden(&output, "servo-wave", &SERVO);
-    let found = texts(&output.diagnostics);
-    assert_eq!(found, listed("servo-wave/servo-wave.nfproj"));
+    assert_eq!(texts(&output.diagnostics), [""; 0]);
 }
 
 #[test]
@@ -159,7 +158,8 @@ fn servo_wave_has_the_function_of_its_card() {
         .replace("servo_1.out", "gen/amp.out")
         .replace("mod servo_2 ", "mod accel_map ")
         .replace("servo_2.out", "accel_map.out")
-        .replace("mod - servo pwm1", "mod servo_1 servo pwm1")
+        // The stage of the example runs the servo in its own schedule.
+        .replace("mod - servo pwm1 gyro", "mod servo_1 servo pwm1 pid")
         .replace("mod - servo pwm2", "mod servo_2 servo pwm2");
     let names = [
         ("gen_amp", "gen/amp"),
@@ -319,9 +319,9 @@ fn a_schedule_counts_its_blocks_over_all_stages() {
             found.places[block].place,
         )
     };
-    // `sensors` has accel_map, servo_2 and decim on gyro.
+    // `sensors` has accel_map and servo_2 on gyro, and `wave` has decim.
     assert_eq!(place("decim"), ("gyro".to_owned(), 3));
-    assert_eq!(place("servo_1"), ("gyro".to_owned(), 4));
+    assert_eq!(place("servo_1"), ("pid".to_owned(), 5));
     let order = execution_order(&project).expect("every block is known");
     assert_eq!(order.first().map(|name| &**name), Some("motion"));
     assert_eq!(order.last().map(|name| &**name), Some("servo_1"));
@@ -412,7 +412,7 @@ fn transfers_match_the_diagnostics() {
     for (files, name, count) in [
         (project("bench"), "bench.nfproj", 3),
         (project("bench-lib"), "bench-lib.nfproj", 3),
-        (servo_wave(), "servo-wave.nfproj", 1),
+        (servo_wave(), "servo-wave.nfproj", 0),
     ] {
         let project = load(&files, name).expect("project loads");
         let compiled = compile(&project).expect("project compiles");

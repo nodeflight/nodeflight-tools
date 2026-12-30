@@ -549,13 +549,13 @@ fn a_paste_after_a_cut_keeps_the_stage() {
 fn a_paste_after_a_cut_names_a_stage_that_is_gone() {
     let (_place, mut editor) = open_servo();
     let free = editor.center("gen");
-    editor.select_all(&["gen", "servo_1"]);
+    editor.select_all(&["decim", "gen", "servo_1"]);
     let text = cut(&mut editor);
     assert!(editor.has("Stage wave removed with its last block"));
     editor.pointer(free);
     editor.paste(&text);
     editor.settle();
-    assert!(editor.has("gen") && editor.has("servo_1"));
+    assert!(editor.has("gen") && editor.has("servo_1") && editor.has("decim"));
     let line = "Stages not restored, blocks in first stage: wave (removed since cut)";
     assert!(editor.has_part(line));
 }

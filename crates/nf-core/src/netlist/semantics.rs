@@ -26,7 +26,7 @@ use super::instruction::{Instruction, Keyword, bool, float, int};
 use super::parser::{Statement, Word};
 use crate::catalog::{
     ArgumentKind, Bounds, Catalog, Constant, Demand, Direction, Instance, LinkType, Mismatch,
-    Module, Number, PeripheralFilter, Resource, Usage, ValueType,
+    Module, Modules, Number, PeripheralFilter, Resource, Usage, ValueType,
 };
 
 /// Names that the lines of a load define, with the first definition.
@@ -59,6 +59,8 @@ impl Names {
 #[derive(Debug)]
 pub(super) struct Semantics<'c> {
     catalog: &'c Catalog,
+    /// Whether the firmware refuses a module in a schedule of an earlier stage.
+    confines_stages: bool,
     /// Peripherals by tag.
     peripherals: BTreeMap<String, Peripheral<'c>>,
     /// Instances with outputs, by name.
@@ -144,6 +146,7 @@ impl<'c> Semantics<'c> {
     pub(super) fn new(catalog: &'c Catalog) -> Self {
         Self {
             catalog,
+            confines_stages: catalog.modules().is_some_and(Modules::confines_stages),
             peripherals: BTreeMap::new(),
             sources: BTreeMap::new(),
             claims: Claims::default(),
@@ -376,6 +379,11 @@ impl<'c> Semantics<'c> {
                     let is_known = names.schedules.contains(&word.value);
                     if !is_known && !self.may_exist(Namespace::Schedule, &word.value) {
                         return Err(word.fault(FaultKind::UnknownSchedule));
+                    }
+                    let is_own = self.schedules.iter().any(|(name, _)| *name == word.value);
+                    let is_confined = self.confines_stages && !argument.kind.takes_any_stage();
+                    if is_confined && is_known && !is_own {
+                        return Err(word.fault(FaultKind::ScheduleOfOtherStage));
                     }
                 }
                 ArgumentKind::Const(constant) => {

@@ -3,7 +3,6 @@
 begin sensors 0.1
 
 sch gyro 4
-sch pid 3
 
 #@ origin servo-wave.nfhw peripheral=motion_cs
 per motion_cs gpio_d04 pin_d04
@@ -23,7 +22,5 @@ mod motion motion_mpu6500 motion_spi motion_cs motion_int gyro
 mod accel_map map_f gyro motion.accel_z -9.80665 9.80665 -1 1
 #@ origin system.nfgraph block=servo_2
 mod servo_2 servo pwm2 gyro accel_map.out
-#@ origin system.nfgraph block=decim
-mod decim sch_decim gyro pid 2 4000
 
 end sensors

@@ -280,7 +280,7 @@ block b module=elapsed { at 0 0; arg s=fast; }\n",
         sites(&found),
         [(headline.to_owned(), "top.nfgraph input in of a".to_owned())]
     );
-    assert_eq!(found[0].diagnostic.detail, Detail::LaterStage);
+    assert_eq!(found[0].diagnostic.detail, Detail::StageOrder);
 }
 
 #[test]

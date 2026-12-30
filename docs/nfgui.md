@@ -598,9 +598,10 @@ question for a name are refused then. A change of the files on disk waits, as fo
 edit, for the [choice](#files) that follows.
 
 A read of an output or a schedule of a later stage is an error of the compiler, not of the
-action. When a change of the stages causes one, a message tells the number, and the panel
+action. So is a block in a schedule of an earlier stage, with a firmware that
+[refuses it](formats/nfproj.md#schedules-of-earlier-stages). When a change of the stages causes one, a message tells the number, and the panel
 Problems opens with the errors. The message stays until it is dismissed or the order is right
-again, and its number follows the reads that are left.
+again, and its number follows the errors that are left.
 
 After a click on an arrow, the arrows are dimmed until the pointer leaves the place of the
 click, since another stage is there now. A key moves the stage on: the focus stays on its

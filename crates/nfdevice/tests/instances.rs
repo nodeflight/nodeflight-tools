@@ -292,12 +292,12 @@ fn a_renamed_stage_leaves_its_old_file() {
 fn a_stopped_stage_names_the_block_of_the_library() {
     let project = servo("instances_stopped", |_| {});
     let device = Device::new(&project.root.join("catalog"));
-    device.stop_at("/ext/nf/wave.nfnet", 14, "No memory");
+    device.stop_at("/ext/nf/wave.nfnet", 21, "No memory");
     let output = device.run(&["deploy", &project.out()]).expect(1);
     let expected = "\
-[load error]: Load stopped at /ext/nf/wave.nfnet:14: No memory
+[load error]: Load stopped at /ext/nf/wave.nfnet:21: No memory
 origin: nf-wave/sine_gen.nfgraph block=sin instance=gen
-log: loader: /ext/nf/wave.nfnet:14: No memory
+log: loader: /ext/nf/wave.nfnet:21: No memory
 device: /ext/nf/main.nfman: new
 device: /ext/nf/vars.nfnet: new
 device: /ext/nf/sensors.nfnet: new

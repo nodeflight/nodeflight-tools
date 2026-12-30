@@ -74,10 +74,17 @@ fn staged(stages: &str, top: &str, pair: &str) -> Files {
 }
 
 fn errors(files: &Files) -> Vec<String> {
-    let (compiles, found) = report(files);
-    assert!(!compiles, "{found:#?}");
-    let is_error = |line: &&String| line.contains(" error: ");
-    found.iter().filter(is_error).cloned().collect()
+    let errors = errors_of(files);
+    assert!(!errors.is_empty());
+    errors
+}
+
+/// Returns the errors, of which a project that compiles has none.
+fn errors_of(files: &Files) -> Vec<String> {
+    let (compiles, mut found) = report(files);
+    found.retain(|line| line.contains(" error: "));
+    assert_eq!(compiles, found.is_empty(), "{found:#?}");
+    found
 }
 
 /// Returns the lines of a stage without origins and blank lines.
@@ -117,7 +124,7 @@ fn stages_divide_the_blocks_of_the_top_graph() {
     assert_eq!(
         stage(&files, "middle"),
         [
-            "# Joins the schedule fast of stage base",
+            "# Uses the schedule fast of stage base",
             "begin middle 0.1",
             "sch slow 1",
             "per spare uart4 pin_a00 dma_1_2",
@@ -135,8 +142,8 @@ fn stages_divide_the_blocks_of_the_top_graph() {
     assert_eq!(
         stage(&files, "last"),
         [
-            "# Joins the schedule fast of stage base",
-            "# Joins the schedule slow of stage middle",
+            "# Uses the schedule fast of stage base",
+            "# Uses the schedule slow of stage middle",
             "begin last 0.1",
             "sch ext 7",
             "per ser uart2 pin_a02 dma_none",
@@ -172,11 +179,11 @@ block c module=sum { at 0 0; arg s=y; }
     let files = staged(stages, top, PAIR);
     assert_eq!(
         stage(&files, "two")[0],
-        "# Joins the schedules z and x of stage base"
+        "# Uses the schedules z and x of stage base"
     );
     assert_eq!(
         stage(&files, "three")[0],
-        "# Joins the schedules z, y and x of stage base"
+        "# Uses the schedules z, y and x of stage base"
     );
 }
 
@@ -253,5 +260,51 @@ fn names_of_stages_are_checked() {
             "flat.nfproj:7:7: error: [stage error]: Duplicate stage boot",
             "flat.nfproj:7:24: error: [stage error]: Unknown block nothing",
         ]
+    );
+}
+
+/// Gives the catalog of a firmware that runs a module only in the schedules of its stage. Its
+/// `divide` can follow a schedule of any stage.
+fn confined(mut files: Files) -> Files {
+    const MODULES: &str = "catalog/modules/m.nfmod";
+    edit(&mut files, MODULES, "version=1", "version=2");
+    let argument = "arg in kind=scheduler dir=in";
+    edit(
+        &mut files,
+        MODULES,
+        argument,
+        &format!("{argument} any_stage=#true"),
+    );
+    files
+}
+
+#[test]
+fn a_block_runs_in_a_schedule_of_its_own_stage() {
+    let files = staged(STAGES, TOP, PAIR);
+    assert_eq!(errors_of(&files), [""; 0]);
+    // `divide` follows `fast` from the stage `middle`.
+    assert_eq!(
+        errors(&confined(files)),
+        [
+            "top.nfgraph:9:43: error: [stage error]: Invalid use of schedule fast in stage middle, defined in earlier stage base",
+            "top.nfgraph:10:34: error: [stage error]: Invalid use of schedule slow in stage last, defined in earlier stage middle",
+            "top.nfgraph:11:34: error: [stage error]: Invalid use of schedule fast in stage last, defined in earlier stage base",
+        ]
+    );
+
+    // Reads of an earlier stage stay possible.
+    let top = "schedule fast priority=2
+schedule slow priority=1
+block clock module=clock { at 0 0; arg s=fast f=1000; }
+block divide module=divide { at 0 0; arg in=fast out=slow f=100; }
+block a module=sum { at 0 0; arg s=fast; }
+block b module=sum { at 0 0; arg s=slow; input a from=\"a.out\"; }
+";
+    let stages = "stage one\nstage two { include divide b; }";
+    let files = confined(staged(stages, top, PAIR));
+    assert_eq!(errors_of(&files), [""; 0]);
+    assert_eq!(
+        stage(&files, "two")[0],
+        "# Uses the schedule fast of stage one"
     );
 }

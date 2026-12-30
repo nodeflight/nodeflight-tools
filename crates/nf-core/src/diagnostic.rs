@@ -53,8 +53,9 @@ impl fmt::Display for Severity {
 pub enum Detail {
     /// Nothing more.
     None,
-    /// A block reads a value or uses a schedule that a later stage defines.
-    LaterStage,
+    /// A block reads a value or uses a schedule of another stage, which the order of the stages
+    /// does not allow.
+    StageOrder,
     /// The warning that the description of a module gives for each of its blocks.
     ModuleWarning,
 }

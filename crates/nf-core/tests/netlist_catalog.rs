@@ -523,3 +523,38 @@ end e
     ];
     assert_eq!(errors_with(text, &[], &catalog), expected);
 }
+
+#[test]
+fn a_module_runs_in_a_schedule_of_its_own_stage() {
+    let argument = "arg from kind=scheduler dir=in";
+    let modules = MODULES.replacen("version=1", "version=2", 1);
+    let modules = modules.replacen(argument, &format!("{argument} any_stage=#true"), 1);
+    let files = [&HARDWARE[..], &[("m.nfmod", &modules)]].concat();
+    let confined = descriptions(&files, Some("big"));
+    let first = "begin a 0.1\nsch fast 1\nmod - timer fast 1000\nmod x sum fast x.out -\nend a\n";
+    let second = |line: &str| {
+        format!("{first}begin b 0.1\nsch slow 1\nmod - decim fast slow -\n{line}\nend b\n")
+    };
+    for (line, expected) in [
+        ("mod y sum slow x.out -", None),
+        (
+            "mod y sum fast x.out -",
+            Some("9:11: [config error]: Sch fast of other stage"),
+        ),
+        // The loader checks the stage before the source.
+        (
+            "mod - timer fast 1000",
+            Some("9:13: [config error]: Sch fast of other stage"),
+        ),
+        (
+            "mod y sum none x.out -",
+            Some("9:11: [config error]: Unknown sch none"),
+        ),
+    ] {
+        let found = errors_with(&second(line), &[], &confined);
+        assert_eq!(found, Vec::from_iter(expected), "{line}");
+    }
+    // A firmware without the mark takes each schedule.
+    let found = errors_with(&second("mod y sum fast x.out -"), &[], &catalog());
+    assert_eq!(found, NONE);
+}

@@ -25,13 +25,22 @@ use support::common::projects::servo_wave;
 use support::{Editor, Place, TOP, changes};
 
 const SERVO: &str = "servo-wave.nfproj";
-const SENSORS: &str = "accel_map, decim, motion, servo_2";
-const WAVE: &str = "gen, servo_1";
+const SENSORS: &str = "accel_map, motion, servo_2";
+const WAVE: &str = "decim, gen, servo_1";
 /// Commands that another part of the program applies in between.
 const OTHER: &str = r#"[{"op": "set_block_stage", "blocks": ["servo_2"], "stage": "wave"}]"#;
 
 fn servo() -> (Place, Editor) {
     let place = Place::with(&servo_wave());
+    let editor = open(&place, SERVO);
+    (place, editor)
+}
+
+/// Returns the project with `decim` in the first stage. The blocks of `wave` then use a schedule
+/// of an earlier stage, which the firmware of its catalog permits.
+fn crossing() -> (Place, Editor) {
+    let place = Place::with(&servo_wave());
+    place.edit(SERVO, "include decim gen servo_1", "include gen servo_1");
     let editor = open(&place, SERVO);
     (place, editor)
 }
@@ -114,8 +123,8 @@ fn a_stage_is_added_from_the_selected_blocks() {
     assert_stages(
         &editor,
         &[
-            ("sensors", "accel_map, decim, motion"),
-            ("wave", "servo_1"),
+            ("sensors", "accel_map, motion"),
+            ("wave", "decim, servo_1"),
             ("view", "gen, servo_2"),
         ],
     );
@@ -124,8 +133,8 @@ fn a_stage_is_added_from_the_selected_blocks() {
     assert_eq!(
         lines,
         [
-            "-include gen servo_1",
-            "+include servo_1",
+            "-include decim gen servo_1",
+            "+include decim servo_1",
             "+stage view {",
             "+include gen servo_2",
             "+}"
@@ -179,7 +188,7 @@ fn a_stage_is_renamed_and_moved() {
 /// A move that makes a block read a later stage opens the panel with the errors.
 #[test]
 fn a_wrong_order_leads_to_the_problems() {
-    let (_place, mut editor) = servo();
+    let (_place, mut editor) = crossing();
     let close = ViewCommand::ClosePanel(PanelKind::Problems);
     editor
         .harness
@@ -189,7 +198,7 @@ fn a_wrong_order_leads_to_the_problems() {
     editor.settle();
     let late = "defined in later stage";
     press(&mut editor, "Move stage wave up");
-    let message = "[stage error]: Invalid order of stages, 2 reads of a later stage, see Problems";
+    let message = "[stage error]: Invalid order of stages, 2 uses of another stage, see Problems";
     assert!(editor.has(message));
     assert!(editor.has_part(late), "panel shows the error");
     editor.press("Dismiss");
@@ -210,14 +219,32 @@ fn a_wrong_order_leads_to_the_problems() {
     assert!(!editor.has_part("Invalid order of stages"));
 }
 
+/// The catalog of a newer firmware marks the argument that can cross the border of a stage.
+#[test]
+fn a_schedule_of_an_earlier_stage_leads_to_the_problems() {
+    let place = Place::with(&servo_wave());
+    let argument = "arg schedule_in kind=scheduler dir=in";
+    let marked = format!("{argument} any_stage=#true");
+    let module = "catalog/modules/sch_decim.nfmod";
+    place.edit(module, "version=1", "version=2");
+    place.edit(module, argument, &marked);
+    let mut editor = open(&place, SERVO);
+    assert!(editor.has_part("No problems"));
+    editor.select("servo_2");
+    editor.pick("Stage", "wave");
+    assert!(editor.has(ONE_READ));
+    let error = "Invalid use of schedule gyro in stage wave, defined in earlier stage sensors";
+    assert!(editor.has_part(error));
+}
+
 const TWO_READS: &str =
-    "[stage error]: Invalid order of stages, 2 reads of a later stage, see Problems";
+    "[stage error]: Invalid order of stages, 2 uses of another stage, see Problems";
 const ONE_READ: &str =
-    "[stage error]: Invalid order of stages, 1 read of a later stage, see Problems";
+    "[stage error]: Invalid order of stages, 1 use of another stage, see Problems";
 
 #[test]
 fn the_message_about_a_wrong_order_goes_with_an_undo() {
-    let (_place, mut editor) = servo();
+    let (_place, mut editor) = crossing();
     press(&mut editor, "Move stage wave up");
     assert!(editor.has(TWO_READS));
     editor.undo();
@@ -227,7 +254,7 @@ fn the_message_about_a_wrong_order_goes_with_an_undo() {
 
 #[test]
 fn the_message_about_a_wrong_order_follows_the_reads() {
-    let (_place, mut editor) = servo();
+    let (_place, mut editor) = crossing();
     press(&mut editor, "Move stage wave up");
     // A block before the others moves their lines in the file, and mends nothing.
     editor.apply(&format!(
@@ -247,7 +274,7 @@ fn the_message_about_a_wrong_order_follows_the_reads() {
 /// The state of a project says nothing about the next one.
 #[test]
 fn the_message_about_a_wrong_order_goes_with_its_project() {
-    let (_place, mut editor) = servo();
+    let (_place, mut editor) = crossing();
     press(&mut editor, "Move stage wave up");
     assert!(editor.has(TWO_READS));
     let other = Place::new();
@@ -270,11 +297,13 @@ fn the_stage_of_blocks_is_chosen_in_the_inspector() {
     assert_stages(
         &editor,
         &[
-            ("sensors", "accel_map, decim, gen, motion, servo_2"),
-            ("wave", "servo_1"),
+            ("sensors", "accel_map, gen, motion, servo_2"),
+            ("wave", "decim, servo_1"),
         ],
     );
     // The last block takes its stage along, and the user can read it before.
+    editor.select("decim");
+    editor.pick("Stage", "sensors");
     editor.select("servo_1");
     assert!(editor.has("Another choice removes stage wave, which has no other block"));
     editor.pick("Stage", "sensors");
@@ -282,6 +311,7 @@ fn the_stage_of_blocks_is_chosen_in_the_inspector() {
     assert!(editor.has("Stage wave removed with its last block"));
     assert!(editor.has("The only stage. The panel Stages adds others."));
     editor.press("Dismiss");
+    editor.undo();
     editor.undo();
     assert_step(&mut editor, &first);
 
@@ -293,8 +323,8 @@ fn the_stage_of_blocks_is_chosen_in_the_inspector() {
     assert_stages(
         &editor,
         &[
-            ("sensors", "accel_map, decim, servo_2"),
-            ("wave", "gen, motion, servo_1"),
+            ("sensors", "accel_map, servo_2"),
+            ("wave", "decim, gen, motion, servo_1"),
         ],
     );
     assert_step(&mut editor, &first);
@@ -304,7 +334,7 @@ fn the_stage_of_blocks_is_chosen_in_the_inspector() {
 #[test]
 fn a_stage_that_goes_with_a_deleted_block_is_named() {
     let (_place, mut editor) = servo();
-    editor.select_all(&["gen", "servo_1"]);
+    editor.select_all(&["decim", "gen", "servo_1"]);
     editor.key(Modifiers::NONE, Key::Delete);
     editor.settle();
     assert_stages(&editor, &[("sensors", SENSORS)]);
@@ -426,8 +456,8 @@ fn a_removed_stage_merges_into_a_neighbour() {
     let all = "accel_map, decim, gen, motion, servo_1, servo_2";
     press(&mut editor, "Remove stage wave");
     assert!(editor.has("Remove stage wave?"));
-    assert!(editor.has("The stage has 2 blocks: gen, servo_1."));
-    assert!(editor.has("sensors takes 2 blocks. The graph stays the same."));
+    assert!(editor.has("The stage has 3 blocks: decim, gen, servo_1."));
+    assert!(editor.has("sensors takes 3 blocks. The graph stays the same."));
     assert!(!editor.is_enabled("Merge into next stage"));
     assert!(editor.has("Not available: wave is the last stage"));
     press(&mut editor, "Merge into previous stage sensors");
@@ -451,8 +481,8 @@ fn the_content_of_a_stage_is_deleted_with_its_wires_and_values() {
     let (place, mut editor) = servo();
     let before = [SERVO, TOP, "variables.nfvars"].map(|path| place.read(path));
     press(&mut editor, "Remove stage wave");
-    assert!(editor.has("Removes 2 blocks, 1 wire, 2 values."));
-    press(&mut editor, "Delete 2 blocks");
+    assert!(editor.has("Removes 3 blocks, 1 wire, 2 values."));
+    press(&mut editor, "Delete 3 blocks");
     assert_stages(&editor, &[("sensors", SENSORS)]);
     assert!(!editor.has("gen"));
     editor.save();
@@ -493,7 +523,7 @@ fn an_outport_stays_without_the_blocks_of_its_stage() {
     let mut editor = open(&place, SERVO);
     press(&mut editor, "Remove stage wave");
     assert!(editor.has_part("Without a source then: end."));
-    press(&mut editor, "Delete 2 blocks");
+    press(&mut editor, "Delete 3 blocks");
     editor.save();
     let top = place.read(TOP);
     assert!(top.contains("outport end {") && !top.contains("block gen "));
@@ -504,13 +534,13 @@ fn an_outport_stays_without_the_blocks_of_its_stage() {
 fn a_removal_belongs_to_the_project_that_it_shows() {
     let (_place, mut editor) = servo();
     let after = [
-        ("sensors", "accel_map, decim, motion"),
-        ("wave", "gen, servo_1, servo_2"),
+        ("sensors", "accel_map, motion"),
+        ("wave", "decim, gen, servo_1, servo_2"),
     ];
-    let choices = ["Merge into previous stage sensors", "Delete 2 blocks"];
+    let choices = ["Merge into previous stage sensors", "Delete 3 blocks"];
     press(&mut editor, "Remove stage wave");
     editor.apply(OTHER);
-    assert!(editor.has("The stage has 2 blocks: gen, servo_1."));
+    assert!(editor.has("The stage has 3 blocks: decim, gen, servo_1."));
     assert!(editor.has_part("The project has changed since this question."));
     for choice in choices {
         assert!(!editor.is_enabled(choice), "{choice}");
@@ -520,7 +550,7 @@ fn a_removal_belongs_to_the_project_that_it_shows() {
     assert_stages(&editor, &after);
     // The next question shows the present state.
     press(&mut editor, "Remove stage wave");
-    assert!(editor.has("The stage has 3 blocks: gen, servo_1, servo_2."));
+    assert!(editor.has("The stage has 4 blocks: decim, gen, servo_1, servo_2."));
     press(&mut editor, "Cancel");
     editor.undo();
     editor.settle();
@@ -540,7 +570,7 @@ fn a_removal_belongs_to_the_project_that_it_shows() {
     // So does a value that the question counts.
     press(&mut editor, "Remove stage wave");
     editor.apply(r#"[{"op": "set_value", "name": "gen/amp", "value": 0.125}]"#);
-    assert!(!editor.is_enabled("Delete 2 blocks"));
+    assert!(!editor.is_enabled("Delete 3 blocks"));
 }
 
 /// A choice applies to the open state, and the save asks before it overwrites others.
@@ -548,10 +578,14 @@ fn a_removal_belongs_to_the_project_that_it_shows() {
 fn a_change_on_the_disk_during_a_removal_is_not_lost() {
     let (place, mut editor) = servo();
     press(&mut editor, "Remove stage wave");
-    place.edit(SERVO, "include gen servo_1", "include gen servo_1 servo_2");
+    place.edit(
+        SERVO,
+        "include decim gen servo_1",
+        "include decim gen servo_1 servo_2",
+    );
     let disk = place.read(SERVO);
     editor.signal();
-    assert!(editor.has("The stage has 2 blocks: gen, servo_1."));
+    assert!(editor.has("The stage has 3 blocks: decim, gen, servo_1."));
     press(&mut editor, "Merge into previous stage sensors");
     assert!(editor.has("Files changed on disk"));
     assert_eq!(place.read(SERVO), disk);
@@ -559,8 +593,8 @@ fn a_change_on_the_disk_during_a_removal_is_not_lost() {
     assert_stages(
         &editor,
         &[
-            ("sensors", "accel_map, decim, motion"),
-            ("wave", "gen, servo_1, servo_2"),
+            ("sensors", "accel_map, motion"),
+            ("wave", "decim, gen, servo_1, servo_2"),
         ],
     );
 }
@@ -607,7 +641,11 @@ fn a_change_between_press_and_release_stops_a_button() {
         );
         assert!(!editor.has("Cancel"), "{button} asks nothing");
         editor.press("Dismiss");
-        assert_eq!(stages(&editor)[1].1, "gen, servo_1, servo_2", "{button}");
+        assert_eq!(
+            stages(&editor)[1].1,
+            "decim, gen, servo_1, servo_2",
+            "{button}"
+        );
         editor.undo();
         editor.settle();
         assert!(!editor.is_enabled("Undo"), "{button}");
@@ -624,7 +662,7 @@ fn a_change_behind_the_open_list_refuses_the_choice() {
     editor.apply(OTHER);
     press(&mut editor, "sensors");
     assert!(editor.has_part("[conflict error]: Changed file"));
-    assert_eq!(stages(&editor)[1].1, "gen, servo_1, servo_2");
+    assert_eq!(stages(&editor)[1].1, "decim, gen, servo_1, servo_2");
 }
 
 /// The press ends the entry of a text, which is no change by others.
@@ -638,7 +676,11 @@ fn a_press_applies_the_text_of_a_field_first() {
     press(&mut editor, "Create");
     assert_stages(
         &editor,
-        &[("sensors", SENSORS), ("wave", "servo_1"), ("stage", "tone")],
+        &[
+            ("sensors", SENSORS),
+            ("wave", "decim, servo_1"),
+            ("stage", "tone"),
+        ],
     );
 }
 

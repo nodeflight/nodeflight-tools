@@ -39,8 +39,8 @@ format of `nodeflight-fw` defines.
 - No example has a `label`: a graph can name a source with one, in place of long
   wires, without a change of its netlist
   ([Labels](../../../docs/formats/nfgraph.md#labels)).
-- `servo-wave/build/wave.nfnet`: a later stage joins the schedules of an
-  earlier one; if it fails to load, `sensors` keeps running.
+- `servo-wave/build/wave.nfnet`: `decim` triggers the schedule of a later stage from one
+  of an earlier stage; if `wave` fails to load, `sensors` keeps running.
 - `nf-wave/lowpass1.nfgraph` and `loop-sim/system.nfgraph`: `via` lines
   route feedback wires right to left below the forward path; `side=bottom`
   takes the one of `lowpass1` into the block from below; `orient=left` turns a
@@ -66,11 +66,7 @@ system.nfgraph:15:5: info: [heartbeat info]: filt.in on slow reads lp/int.out on
 system.nfgraph:15:5: info: [rate info]: filt.in reads lp/int.out at 100 Hz from 1000 Hz
 ```
 
-`nfutil check servo-wave/servo-wave.nfproj`:
-
-```
-system.nfgraph:28:5: info: [rate info]: servo_1.value reads gen/add.out at unknown rate from 4000 Hz
-```
+`nfutil check servo-wave/servo-wave.nfproj` prints nothing.
 
 `nfutil check loop-sim/loop-sim.nfproj`:
 

@@ -94,6 +94,8 @@ pub enum FaultKind {
     SharedHardware(String),
     UnknownSchedule(String),
     ScheduleHasSource(String),
+    /// The module runs only in schedules of its own stage.
+    ScheduleOfOtherStage(String),
     /// No module drives the schedule when its stage ends.
     NoPeriod(String),
     DuplicateSource(String),
@@ -187,6 +189,9 @@ impl fmt::Display for FaultKind {
             Self::ResourceBusy(name) => write!(f, "Resource busy {}", Shown(name)),
             Self::UnknownSchedule(name) => write!(f, "Unknown sch {}", Shown(name)),
             Self::ScheduleHasSource(name) => write!(f, "Sch {} has source", Shown(name)),
+            Self::ScheduleOfOtherStage(name) => {
+                write!(f, "Sch {} of other stage", Shown(name))
+            }
             Self::NoPeriod(name) => write!(f, "No period {}", Shown(name)),
             Self::DuplicateSource(name) => write!(f, "Dup source {}", Shown(name)),
             Self::BadLinkName(link) => write!(f, "Bad name {}", Shown(link)),

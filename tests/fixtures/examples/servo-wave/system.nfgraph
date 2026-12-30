@@ -1,6 +1,6 @@
 // Top graph of servo_wave: the hardware patch of the F722 test bed and one instance of wave/sine_gen
 nodeflight-graph version=1
-doc "Gyro schedule at 8 kHz from the MPU-6500, pid at 4 kHz decimated from it; servos on gyro."
+doc "Gyro schedule at 8 kHz from the MPU-6500, pid at 4 kHz decimated from it; a servo on each."
 
 schedule gyro priority=4
 schedule pid priority=3
@@ -24,7 +24,7 @@ block motion module=motion_mpu6500 {
 }
 block servo_1 module=servo {
     at 340 280
-    arg pwm_out=pwm1 schedule=gyro
+    arg pwm_out=pwm1 schedule=pid
     input value from="gen.out"
 }
 block servo_2 module=servo {

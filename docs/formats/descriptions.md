@@ -128,15 +128,17 @@ arg in kind=link type=float quantity="x" downsample=#true { doc "Value to log.";
 ## Schedules of any stage
 
 `any_stage=#true` marks an argument that can name a schedule of an
-[earlier stage](nfproj.md#stages). The module has no code of its own stage in
+[earlier stage](nfproj.md#schedules-of-earlier-stages). The module has no code of its own stage in
 the run of that schedule.
 
 ```kdl
 arg schedule_in kind=scheduler dir=in any_stage=#true { doc "Schedule whose runs are counted."; }
 ```
 
-The property is a bool, valid with `kind=scheduler dir=in` in version 2. The default is
-`#false`.
+- The property is a bool, valid with `kind=scheduler dir=in` in version 2. The default is
+  `#false`.
+- A catalog in which no argument has the mark is one of an older firmware. The tools then accept a
+  schedule of an earlier stage for each argument.
 
 ## Shared hardware
 
