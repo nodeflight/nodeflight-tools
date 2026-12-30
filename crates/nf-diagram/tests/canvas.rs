@@ -722,6 +722,48 @@ fn stripes_follow_the_theme() {
     }
 }
 
+/// Graph with every kind of end that has no wire.
+const OPEN: &str = "schedule a
+outport away { at 700 0; }
+outport kept from=\"g.out\" { at 700 100; }
+label idle { at 0 300; }
+label bare { at 200 300; tag t { at 400 300; }; }
+block g module=gain { at 200 0; arg s=a; input in from=\"bare.t\"; }
+block list module=all { at 200 100; arg s=a; }
+block more module=all { at 400 100; arg s=a; input a param=on; input b; }
+block free module=total { at 400 200; arg s=a; }
+param on type=bool default=#true
+";
+
+/// Lines of a port are its arrow, and dots of its stub.
+#[test]
+fn a_missing_wire_is_red_at_once() {
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut test = Test::of(open_with_lists(OPEN), Mode::Edit);
+        test.0.ctx.set_theme(theme);
+        test.0.run();
+        let red = test.0.ctx.global_style().visuals.error_fg_color;
+        let shapes = test.0.output().shapes.iter();
+        let lines: Vec<Vec<Pos2>> = shapes
+            .filter_map(|shape| match &shape.shape {
+                Shape::Path(path) if path.stroke.color == ColorMode::Solid(red) => {
+                    Some(path.points.clone())
+                }
+                Shape::LineSegment { points, stroke } if stroke.color == red => {
+                    Some(points.to_vec())
+                }
+                _ => None,
+            })
+            .collect();
+        // The outport, the label with a reader, the needed input of `g`, the first input of a
+        // list that needs one, and the input that the file has without a source.
+        let arrows = lines.iter().filter(|points| points.len() == 3).count();
+        assert_eq!(arrows, 5, "{theme:?}");
+        let dots = lines.len() - arrows;
+        assert!(dots >= 5 * 3, "{theme:?} {dots}");
+    }
+}
+
 /// A default has the weak colour of `nf-layout` for the background, and a value of the
 /// file the one of the name.
 #[test]
@@ -1507,6 +1549,27 @@ fn a_block_with_an_error_has_a_mark() {
     assert!(moved.center().distance(block.center()) > 20.0);
     let offset = marks(&test)[0].0 - center;
     assert!((offset - (moved.right_top() - block.right_top())).length() < 0.5);
+}
+
+#[test]
+fn an_outport_with_an_error_has_a_mark() {
+    let mut test = Test::new("outport away {\n    at 100 0\n}\n");
+    let window = test.window();
+    let project = window.workspace.snapshot().expect("project loads");
+    let faults = project.analyse().faults;
+    let picture = Picture::new(&project, support::PATH, &Default::default());
+    let picture = picture.expect("graph exists").with_faults(&faults);
+    window.picture = Arc::new(picture);
+    test.0.run();
+    let red = Color32::from_rgb(0xd3, 0x2f, 0x2f);
+    let mut shapes = test.0.output().shapes.iter();
+    let center = shapes.find_map(|shape| match &shape.shape {
+        Shape::Circle(circle) if circle.fill == red => Some(circle.center),
+        _ => None,
+    });
+    test.pointer(center.expect("outport has a mark"));
+    test.0.run_steps(60);
+    assert!(test.has_part("error: Missing source of outport away"));
 }
 
 #[test]

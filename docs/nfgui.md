@@ -393,6 +393,11 @@ stages and marks of errors do not change a route.
 
 The route of a wire to an outport is always automatic.
 
+A port without a wire has a small arrow. The arrow is red and has a short dotted red line
+where the missing wire is an error: at an outport, at an input that the block needs or that
+the file has without a source, and at a label that something reads. It is there at once and
+does not wait for the check. The arrow of a port that can stay free is grey.
+
 A reader of an item in the same graph never keeps the item from being deleted or cut. An
 input, an outport or a label that read it stays in its place without a source, also an input
 of a list, and also when the wire between them is selected. It is an error until it gets a
@@ -701,10 +706,10 @@ the reason:
 `[conflict error]: Changed project, item not shown` tells that the project has changed
 since the click.
 
-A block with an error has a red disc with a cross at a corner, and one with a warning but no
+A block or an outport with an error has a red disc with a cross at a corner, and a block with a warning but no
 error an orange disc with an exclamation mark. An instance has the mark for a problem inside
 its graph as well, at any depth. The mark has a least size at a small zoom. The text under
-the pointer, on the mark or the block, lists the problems, with the file for one inside. An
+the pointer, on the mark or the item, lists the problems, with the file for one inside. An
 info gives no mark, and neither does the [warning](#blocks-with-a-warning) of a module, which
 lasts as long as the block. A problem of a peripheral marks the blocks that use it, and one of a
 value the instance in the top graph.
@@ -719,8 +724,8 @@ Problems:
 | `Does not build: 2 errors, 1 warning` | The project has errors, or its files do not load. The text is red, is never cut, and stays while the next check runs |
 | `Checking` | The first check runs, or the one after a state without an error |
 
-After an edit, the marks of blocks and wires are those of the last check until the next one
-is done. While the files have errors, they are those of the last state that loaded.
+After an edit, the marks of blocks, outports and wires are those of the last check until the
+next one is done. While the files have errors, they are those of the last state that loaded.
 `nfutil render` draws no marks.
 
 ## Inspector

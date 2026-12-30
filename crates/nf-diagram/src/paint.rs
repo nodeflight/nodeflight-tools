@@ -27,13 +27,16 @@ use egui_flowgraph::egui::{
     Shape, Stroke, StrokeKind, Ui, UiBuilder, Visuals, vec2,
 };
 use egui_flowgraph::geom::WireOf;
-use egui_flowgraph::geom::{Anchor, Diagram, Point, Rect, TextAlign, TextDirection, Vec2};
-use egui_flowgraph::{Appearance, BlockPainter, Transform, WirePainter, WireStyle};
+use egui_flowgraph::geom::{
+    Anchor, Diagram, Point, PortRefOf, Rect, TextAlign, TextDirection, Vec2,
+};
+use egui_flowgraph::{Appearance, BlockPainter, OpenPortStyle, Transform, WirePainter, WireStyle};
 use nf_layout::{
     Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure, Flag,
     LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks,
 };
 
+use crate::canvas::GRID;
 use crate::picture::{Block, ItemId, Picture, PortId, Schedules};
 
 /// Lengths of the dashes and gaps of the outline of an unknown block.
@@ -56,6 +59,9 @@ const RELATION: f32 = 3.0;
 
 /// Width of a wire with an error, the one of a permit.
 const FAULTY_WIRE: f32 = ArmingWire::WIDTH;
+
+/// Length of the dotted line at a port whose missing wire is an error.
+const MISSING_WIRE: f32 = 2.0 * GRID;
 
 /// Sample of the legend: its size, and the size of a stripe in it.
 const SAMPLE: egui::Vec2 = vec2(36.0, 14.0);
@@ -133,6 +139,17 @@ impl Appearance<Picture> for Look<'_> {
             color: visuals.error_fg_color,
             width: style.width.max(FAULTY_WIRE),
             ..style
+        }
+    }
+
+    fn open_port_style(&self, port: &PortRefOf<'_, Picture>, visuals: &Visuals) -> OpenPortStyle {
+        if self.picture.lacks_source(&port.endpoint()) {
+            OpenPortStyle {
+                color: visuals.error_fg_color,
+                stub: MISSING_WIRE,
+            }
+        } else {
+            OpenPortStyle::new(visuals)
         }
     }
 

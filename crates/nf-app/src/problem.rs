@@ -93,8 +93,8 @@ pub enum Unplaced {
     Param,
 }
 
-/// Errors and warnings of a block, or errors of a wire, at least one. Those inside the graph
-/// of a block count, at any depth, and the warning of its module does not.
+/// Errors and warnings of a block, or errors at the end of a wire, at least one. Those inside
+/// the graph of a block count, at any depth, and the warning of its module does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     findings: Vec<Finding>,

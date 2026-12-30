@@ -21,11 +21,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use nf_core::catalog::symbol::ParamLinks;
-use nf_core::catalog::{Direction, Units};
+use nf_core::catalog::{Direction, Least, Presence, Units};
 use nf_core::compile::{Allocation, Compiled, Computed, WireTarget, Wiring, compile, computed};
 use nf_core::model::{
     ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, LoadedProject,
-    Name, Named, Orientation, ParamValue, Point, Size,
+    Name, Named, Orientation, ParamValue, Point, Size, Source,
 };
 use nf_layout::{Annotations, Caution, Connections, GraphDiagram, Interface};
 
@@ -282,6 +282,33 @@ impl Snapshot {
         };
         let shown = block.shown.iter().map(|name| name.value.as_str());
         shown.filter(|name| !known.contains(name)).collect()
+    }
+
+    /// Returns whether it is an error that an input of a block has no source: the file has
+    /// the input without one, or does not have an input that the block needs. A list needs
+    /// its first input only.
+    pub fn lacks_source(&self, path: &str, block: &str, input: &str) -> bool {
+        let block = self.graph(path).and_then(|(_, own)| own.blocks.get(block));
+        let Some(block) = block else {
+            return false;
+        };
+        if let Some(input) = block.inputs.get(input) {
+            return input.source == Source::Open;
+        }
+        match self.content(path, block) {
+            Some(Content::Module(module, _)) => {
+                let presence = |name| Some(module.input(name)?.kind.presence());
+                match presence(input) {
+                    Some(Presence::Required) => true,
+                    Some(list @ Presence::List(Least::One)) => {
+                        !block.input_names().any(|own| presence(own) == Some(list))
+                    }
+                    Some(Presence::List(Least::Zero) | Presence::Optional) | None => false,
+                }
+            }
+            Some(Content::Graph(_, graph)) => graph.inports.get(input).is_some(),
+            None => false,
+        }
     }
 
     /// Returns the diagram of the graph at `path`. A block whose module or graph

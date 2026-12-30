@@ -151,7 +151,7 @@ pub(crate) struct Block {
     pub(crate) sign: Option<DangerSign>,
     /// Stage of a block of the top graph; `None` when the project has one stage only.
     pub(crate) stage: Option<String>,
-    /// Mark of a block with errors or warnings.
+    /// Mark of a block with errors or warnings, or of an outport with errors.
     pub(crate) fault: Option<FaultMark>,
 }
 
@@ -430,14 +430,22 @@ impl Picture {
         }
     }
 
-    /// Marks the blocks that have errors or warnings, and the wires that have errors.
+    /// Marks the blocks that have errors or warnings, and the outports and the wires that
+    /// have errors.
     #[must_use]
     pub fn with_faults(mut self, faults: &Faults) -> Self {
+        let of_outport = |name: &str| {
+            let mut ends = faults.ends(&self.path).iter();
+            let is_own =
+                |item: &GraphItem| matches!(item, GraphItem::Outport(own) if own.as_str() == name);
+            ends.find(|(item, _)| is_own(item)).map(|(_, fault)| fault)
+        };
         for block in &mut self.blocks {
-            let ItemId::Block(name) = &block.id else {
-                continue;
+            let fault = match &block.id {
+                ItemId::Block(name) => faults.of(&self.path, name),
+                ItemId::Outport(name) => of_outport(name),
+                ItemId::Note(_) | ItemId::Inport(_) | ItemId::Label(_) | ItemId::Tag { .. } => None,
             };
-            let fault = faults.of(&self.path, name);
             block.fault = fault.map(|fault| {
                 let others = block.surroundings();
                 FaultMark::place(fault.severity(), fault.text(), block.rect, &others)
@@ -574,6 +582,30 @@ impl Picture {
         let block = self.graph().and_then(|graph| graph.blocks.get(block));
         let input = block.and_then(|block| block.inputs.get(input));
         input.is_some_and(|input| input.source == model::Source::Open)
+    }
+
+    /// Returns whether it is an error that an end has no wire. It follows from the files of
+    /// the picture, so it is known before the next check. A label without a reader needs no
+    /// source.
+    pub(crate) fn lacks_source(&self, end: &WireId) -> bool {
+        match (&end.block, &end.port) {
+            (ItemId::Block(block), PortId::Input(input)) => {
+                self.project.lacks_source(&self.path, block, input)
+            }
+            (ItemId::Outport(name), PortId::Input(_)) => {
+                let port = self.graph().and_then(|graph| graph.outports.get(name));
+                port.is_some_and(|port| port.from.is_none())
+            }
+            (ItemId::Label(name), PortId::Input(_)) => {
+                let label = self.graph().and_then(|graph| graph.labels.get(name));
+                label.is_some_and(|label| label.source.is_none()) && !self.readers(name).is_empty()
+            }
+            (
+                ItemId::Note(_) | ItemId::Inport(_) | ItemId::Tag { .. },
+                PortId::Input(_) | PortId::Output(_),
+            )
+            | (_, PortId::Output(_)) => false,
+        }
     }
 
     /// Returns whether the graph has an item.
