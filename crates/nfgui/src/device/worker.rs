@@ -310,7 +310,7 @@ pub enum Message {
     /// News of the signals of a [`Request::Plot`], or the reason for no samples. The same reason
     /// comes once until there are samples again.
     Plot {
-        run: Run,
+        ticket: Ticket,
         news: Result<News, String>,
     },
     /// A job of this kind has the port. The thread looks for the device after it.

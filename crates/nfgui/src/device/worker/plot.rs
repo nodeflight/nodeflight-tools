@@ -22,11 +22,14 @@ use nf_device::signals::{Event, Selection, SignalStream};
 use nfcp::state::ChipId;
 use nfcp::{Clock, Error, Session, Transport};
 
-use super::{Message, Run, Server, SharedClock, ends_session};
+use super::{Message, Run, Server, SharedClock, Ticket, ends_session};
 
 /// Signals that the window plots.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Plotted {
+    /// The thread starts another stream for another one, also for the same signals: the window
+    /// can have dropped the begin of the stream before.
+    pub ticket: Ticket,
     /// Any other run gives no samples: its signals can be other ones with the same names.
     pub run: Run,
     pub selection: Selection,
@@ -53,7 +56,10 @@ enum Stage<K> {
     /// No complete load of the session is known.
     Unloaded,
     Ready,
-    Running(Box<SignalStream<SharedClock<K>>>),
+    Running {
+        ticket: Ticket,
+        stream: Box<SignalStream<SharedClock<K>>>,
+    },
     /// The device has refused a request. Another attempt follows the next state.
     Failed,
 }
@@ -71,7 +77,7 @@ impl<K: Clock> Plot<K> {
     /// Returns the index of the monitor in use, which the live values have to leave.
     pub fn monitor(&self) -> Option<u8> {
         match &self.stage {
-            Stage::Running(stream) => stream.monitor(),
+            Stage::Running { stream, .. } => stream.monitor(),
             Stage::Unloaded | Stage::Ready | Stage::Failed => None,
         }
     }
@@ -103,7 +109,7 @@ impl<K: Clock> Plot<K> {
             return Ok(());
         }
         match std::mem::replace(&mut self.stage, Stage::Ready) {
-            Stage::Running(mut stream) => match stream.stop(session) {
+            Stage::Running { mut stream, .. } => match stream.stop(session) {
                 Err(error) if ends_session(&error) => Err(error),
                 // The device has refused it, so nothing is left to stop.
                 _ => Ok(()),
@@ -129,11 +135,18 @@ impl<K: Clock> Server<K> {
             plot.end(session)?;
             return Ok(false);
         };
+        let ticket = plotted.ticket;
+        if let Stage::Running { ticket: last, .. } = &plot.stage
+            && *last != ticket
+        {
+            plot.end(session)?;
+        }
         if let Stage::Ready = plot.stage {
             let stream = SignalStream::new(SharedClock(self.patience.clone()));
-            plot.stage = Stage::Running(Box::new(stream));
+            let stream = Box::new(stream);
+            plot.stage = Stage::Running { ticket, stream };
         }
-        let Stage::Running(stream) = &mut plot.stage else {
+        let Stage::Running { stream, .. } = &mut plot.stage else {
             return Ok(false);
         };
         let selected = stream.select(session, Some(plotted.selection.clone()));
@@ -148,7 +161,7 @@ impl<K: Clock> Server<K> {
                         at: Instant::now(),
                         clock: self.patience.clock.now(),
                     });
-                    self.outbox.send(Message::Plot { run, news });
+                    self.outbox.send(Message::Plot { ticket, news });
                 }
                 Ok(true)
             }
@@ -161,7 +174,7 @@ impl<K: Clock> Server<K> {
                 plot.told = Some(reason.clone());
                 if !is_known {
                     let news = Err(reason);
-                    self.outbox.send(Message::Plot { run, news });
+                    self.outbox.send(Message::Plot { ticket, news });
                 }
                 Ok(false)
             }

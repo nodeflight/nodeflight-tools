@@ -437,7 +437,11 @@ impl Device {
     ) -> Vec<Arrival> {
         let run = self.run_of_project(document);
         let run = run.as_ref().map_err(|own| *own);
-        let asked = self.plotting.follow(document, wanted, run);
+        let last = &mut self.last_ticket;
+        let asked = self.plotting.follow(document, wanted, run, || {
+            *last += 1;
+            Ticket(*last)
+        });
         if let (Some(plotted), Some(worker)) = (asked, self.link.worker()) {
             worker.ask(Request::Plot(plotted));
         }
@@ -671,10 +675,10 @@ impl Device {
                     self.live.take(&run, at, news);
                     continue;
                 }
-                Message::Plot { run, news } => {
+                Message::Plot { ticket, news } => {
                     if let Link::Connected { board, .. } = &self.link {
                         let identity = &board.state().identity;
-                        self.plotting.take(&run, news, identity);
+                        self.plotting.take(ticket, news, identity);
                     }
                     continue;
                 }

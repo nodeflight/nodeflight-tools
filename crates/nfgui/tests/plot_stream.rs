@@ -31,8 +31,9 @@ use device::Bench;
 use support::{Editor, Place};
 
 const LIVE: &str = "Live values";
-/// Class of the requests to a monitor, and its operation that stops a stream.
+/// Class of the requests to a monitor, and its operations that start and stop a stream.
 const MONITOR: u8 = 3;
+const START: u8 = 3;
 const STOP: u8 = 4;
 
 const SINE: &str = "gen/add.out";
@@ -278,4 +279,23 @@ fn a_higher_rate_starts_another_stream() {
     editor.pick("Largest rate of samples", "2000 samples/s");
     bench.pass_until(&mut editor, |editor| editor.has("2000 of 8000 Hz"));
     assert!(editor.has_part(VALUE));
+}
+
+/// The thread gets the end of the stream and the next request for the same signals at once. The
+/// samples from between are lost to the window, so the next ones need a run of their own.
+#[test]
+fn a_panel_that_opens_again_at_once_begins_another_run() {
+    let place = Place::new();
+    let (bench, mut editor) = plotted("gui_plot_again", &place, &[16, 16]);
+    let start = bench.device().operations(0).len();
+    // The time of the device stands still, so the thread waits for samples.
+    view(&mut editor, ViewCommand::ClosePanel(PanelKind::Plot));
+    view(&mut editor, ViewCommand::OpenPanel(PanelKind::Plot));
+    assert!(monitor_operations(&bench, start).is_empty());
+    bench.pass_until(&mut editor, |_| {
+        monitor_operations(&bench, start).contains(&START)
+    });
+    bench.pass_until(&mut editor, |editor| editor.has("2 runs in 2 files"));
+    let operations = monitor_operations(&bench, start);
+    assert_eq!(operations.iter().filter(|own| **own == STOP).count(), 1);
 }

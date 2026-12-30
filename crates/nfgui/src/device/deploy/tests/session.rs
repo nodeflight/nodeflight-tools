@@ -281,6 +281,7 @@ fn show(window: &Window) {
 fn plot(window: &Window) {
     let worker = window.device.link.worker().unwrap();
     worker.ask(Request::Plot(Some(Plotted {
+        ticket: Ticket(1_000_000),
         run: window.run(),
         selection: Selection {
             schedules: Vec::new(),

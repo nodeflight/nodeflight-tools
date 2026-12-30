@@ -32,7 +32,7 @@ use nfcp::param;
 
 use super::NO_DEVICE;
 use super::live::Barrier;
-use super::worker::{News, Plotted, Run};
+use super::worker::{News, Plotted, Run, Ticket};
 use crate::document::Document;
 
 /// What the panel wants to plot.
@@ -73,7 +73,10 @@ enum State {
 
 /// Signals that the thread has to stream.
 struct Flow {
-    plotted: Plotted,
+    /// Number of the request. News of another one can belong to other channels.
+    ticket: Ticket,
+    run: Run,
+    selection: Selection,
     /// Signals without a value, with the reason of the device.
     refused: BTreeMap<String, String>,
     last: Last,
@@ -82,22 +85,30 @@ struct Flow {
 /// What the device has told last.
 enum Last {
     Nothing,
-    Samples,
-    Silent,
-    /// No stream runs, for this reason.
+    /// No run has begun, for this reason. Samples have no place.
     Obstacle(String),
+    /// The stream has no first sample.
+    Silent,
+    /// A run has begun, which the samples belong to.
+    Run {
+        is_silent: bool,
+    },
 }
 
 impl Plotting {
     /// Adapts the stream to the panel, the project and the device. Returns what the thread has to
-    /// know: other signals, or `None` for the end of the stream.
+    /// know: other signals, or `None` for the end of the stream. `next` gives the number of a
+    /// request.
     pub(super) fn follow(
         &mut self,
         document: Option<&Document>,
         wanted: Option<Wanted>,
         run: Result<&Run, Barrier>,
+        next: impl FnOnce() -> Ticket,
     ) -> Option<Option<Plotted>> {
         let Some(wanted) = wanted else {
+            // The panel can have another project by now.
+            self.arrivals.clear();
             return self.end(State::Off);
         };
         let found = run.and_then(|run| {
@@ -115,17 +126,23 @@ impl Plotting {
             }
             Err(Barrier::Other(reason)) => return self.end(State::Waiting(reason)),
         };
-        let plotted = Plotted {
-            run: run.clone(),
-            selection: selection(computed, &wanted),
-        };
+        let selection = selection(computed, &wanted);
         if let State::Asked(flow) = &self.state
-            && flow.plotted == plotted
+            && flow.run == *run
+            && flow.selection == selection
         {
             return None;
         }
+        let ticket = next();
+        let plotted = Plotted {
+            ticket,
+            run: run.clone(),
+            selection: selection.clone(),
+        };
         self.state = State::Asked(Flow {
-            plotted: plotted.clone(),
+            ticket,
+            run: run.clone(),
+            selection,
             refused: BTreeMap::new(),
             last: Last::Nothing,
         });
@@ -144,13 +161,13 @@ impl Plotting {
         }
     }
 
-    /// Takes news of the thread, unless they are about another run. `identity` is the one of the
-    /// device.
-    pub(super) fn take(&mut self, run: &Run, news: Result<News, String>, identity: &Identity) {
+    /// Takes news of the thread, unless they are about an earlier request. `identity` is the one
+    /// of the device.
+    pub(super) fn take(&mut self, ticket: Ticket, news: Result<News, String>, identity: &Identity) {
         let State::Asked(flow) = &mut self.state else {
             return;
         };
-        if flow.plotted.run != *run {
+        if flow.ticket != ticket {
             return;
         }
         let News { events, at, clock } = match news {
@@ -167,21 +184,31 @@ impl Plotting {
                     flow.refused.insert(source, reason);
                 }
                 Event::Blocked(obstacle) => flow.last = Last::Obstacle(obstacle.to_string()),
-                Event::Silent => flow.last = Last::Silent,
+                Event::Silent => {
+                    flow.last = match flow.last {
+                        Last::Run { .. } => Last::Run { is_silent: true },
+                        _ => Last::Silent,
+                    }
+                }
                 Event::Started(started) => {
                     let age = clock.saturating_sub(started.start);
                     let start = at.checked_sub(age).unwrap_or(at);
                     match header(started, identity) {
-                        Some(header) => self.arrivals.push(Arrival::Run { header, start }),
+                        Some(header) => {
+                            flow.last = Last::Run { is_silent: false };
+                            self.arrivals.push(Arrival::Run { header, start });
+                        }
                         None => {
                             let error = "[stream error]: Name of signal too long for record";
                             flow.last = Last::Obstacle(error.to_owned());
-                            return;
                         }
                     }
                 }
                 Event::Samples(samples) => {
-                    flow.last = Last::Samples;
+                    let Last::Run { is_silent } = &mut flow.last else {
+                        continue;
+                    };
+                    *is_silent = false;
                     let samples = samples.into_iter().map(sample).collect();
                     self.arrivals.push(Arrival::Samples(samples));
                 }
@@ -200,8 +227,10 @@ impl Plotting {
             State::Waiting(reason) => Some(reason),
             State::Asked(flow) => match &flow.last {
                 Last::Nothing => Some("Waiting for the first samples"),
-                Last::Samples => None,
-                Last::Silent => Some("No samples: the schedule of the signals does not run"),
+                Last::Run { is_silent: false } => None,
+                Last::Silent | Last::Run { is_silent: true } => {
+                    Some("No samples: the schedule of the signals does not run")
+                }
                 Last::Obstacle(reason) => Some(reason),
             },
         }
@@ -285,5 +314,115 @@ fn sample(own: StreamSample) -> Sample {
         time: own.at,
         values: own.values.into_iter().map(value).collect(),
         gap,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU16;
+    use std::time::Duration;
+
+    use nf_device::signals::DEFAULT_RATE;
+    use nfcp::client::Channel;
+    use nfcp::identity::BuildId;
+
+    use super::*;
+
+    const NOW: Ticket = Ticket(2);
+
+    fn plotting() -> Plotting {
+        let run = Run {
+            chip: None,
+            restarts: 0,
+            losses: 0,
+        };
+        let selection = Selection {
+            schedules: Vec::new(),
+            sources: Vec::new(),
+            rate: DEFAULT_RATE,
+        };
+        Plotting {
+            state: State::Asked(Flow {
+                ticket: NOW,
+                run,
+                selection,
+                refused: BTreeMap::new(),
+                last: Last::Nothing,
+            }),
+            arrivals: Vec::new(),
+        }
+    }
+
+    fn started(source: &str) -> Event {
+        Event::Started(Started {
+            schedule: "fast".to_owned(),
+            channels: vec![Channel {
+                source: Source::new(source).unwrap(),
+                value_type: param::ValueType::Float,
+            }],
+            period: None,
+            decimation: NonZeroU16::MIN,
+            start: Duration::ZERO,
+        })
+    }
+
+    fn samples() -> Event {
+        Event::Samples(vec![StreamSample {
+            number: 0,
+            at: Duration::ZERO,
+            values: vec![param::Value::Float(1.0)],
+            gap: None,
+        }])
+    }
+
+    /// Returns the kinds of what arrives of some events.
+    fn arrived(plotting: &mut Plotting, ticket: Ticket, events: Vec<Event>) -> String {
+        let identity = Identity {
+            build_id: BuildId::new(&[1]).unwrap(),
+            commit: None,
+            configuration: Configuration::Loading,
+        };
+        let news = News {
+            events,
+            at: Instant::now(),
+            clock: Duration::ZERO,
+        };
+        plotting.take(ticket, Ok(news), &identity);
+        let arrivals = plotting.take_arrivals().into_iter();
+        let kinds = arrivals.map(|own| match own {
+            Arrival::Run { .. } => 'R',
+            Arrival::Samples(_) => 's',
+        });
+        kinds.collect()
+    }
+
+    #[test]
+    fn samples_arrive_only_in_a_run_of_the_present_request() {
+        let mut plotting = plotting();
+        let old = vec![started("a.out"), samples()];
+        assert_eq!(arrived(&mut plotting, Ticket(1), old), "");
+        assert_eq!(arrived(&mut plotting, NOW, vec![samples()]), "");
+        assert_eq!(plotting.reason(), Some("Waiting for the first samples"));
+        let new = vec![started("a.out"), samples(), samples()];
+        assert_eq!(arrived(&mut plotting, NOW, new), "Rss");
+        assert_eq!(plotting.reason(), None);
+        // The schedule goes on, in the same run.
+        assert_eq!(arrived(&mut plotting, NOW, vec![Event::Silent]), "");
+        assert!(plotting.reason().is_some());
+        assert_eq!(arrived(&mut plotting, NOW, vec![samples()]), "s");
+        assert_eq!(plotting.reason(), None);
+    }
+
+    #[test]
+    fn a_run_without_a_header_takes_no_samples() {
+        let mut plotting = plotting();
+        let long = format!("{}.out", "a".repeat(nf_record::MAX_NAME_BYTES));
+        assert_eq!(
+            arrived(&mut plotting, NOW, vec![started(&long), samples()]),
+            ""
+        );
+        assert!(plotting.reason().unwrap().starts_with("[stream error]"));
+        let next = vec![started("a.out"), samples()];
+        assert_eq!(arrived(&mut plotting, NOW, next), "Rs");
     }
 }
