@@ -32,7 +32,7 @@ use nf_core::model::BuildId;
 use nf_record::Reader;
 use nf_sim::{
     Batch, Clock, Configuration, End, FloatSignal, Identity, Image, Playback, Report,
-    SimulatedTime, Stimulus, Window,
+    SimulatedTime, Stimulus, Stop, Window,
 };
 use tempfile::TempDir;
 
@@ -45,11 +45,14 @@ fn run(
 ) -> Report {
     let batch = Batch {
         program,
+        #[cfg(target_os = "linux")]
+        launcher: None,
         image,
         duration,
         inputs,
         output,
         limit: Duration::from_secs(30),
+        stop: &Stop::default(),
     };
     let running = batch.start().expect("firmware starts");
     running.wait().expect("run ends")
@@ -246,11 +249,14 @@ fn a_long_simulation_ends_at_the_limit() {
     let limit = Duration::from_millis(300);
     let batch = Batch {
         program: &program,
+        #[cfg(target_os = "linux")]
+        launcher: None,
         image: &image,
         duration: microseconds(u64::MAX),
         inputs: &[],
         output: &scratch.path().join("result"),
         limit,
+        stop: &Stop::default(),
     };
     let running = batch.start().expect("firmware starts");
     let report = running.wait().expect("run ends");

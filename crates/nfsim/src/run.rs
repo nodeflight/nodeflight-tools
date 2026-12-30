@@ -34,7 +34,7 @@ use nf_core::output::OutputDirectory;
 use nf_record::Reader;
 use nf_sim::{
     Clock, Configuration, ConfigurationError, RecordError, Recording, SimulatedTime, Stimulus,
-    evaluate, evaluate_bool, signal,
+    Stop, evaluate, evaluate_bool, signal,
 };
 
 use crate::cli::RunArgs;
@@ -53,9 +53,9 @@ pub struct Checked {
 }
 
 /// Runs the only scenario of the command line.
-pub fn run(arguments: &RunArgs, scenario: &Path) -> Result<Status, Failure> {
+pub fn run(arguments: &RunArgs, scenario: &Path, stop: &Stop) -> Result<Status, Failure> {
     let output = OutputDirectory::check(&arguments.out).map_err(Failure::Run)?;
-    let checked = simulate(arguments, scenario, &output, &mut io::stderr())?;
+    let checked = simulate(arguments, scenario, &output, stop, &mut io::stderr())?;
     let written = io::stdout().write_all(checked.text.as_bytes());
     written.map_err(Failure::output)?;
     Ok(match checked.verdict {
@@ -70,6 +70,7 @@ pub fn simulate(
     arguments: &RunArgs,
     path: &Path,
     output: &OutputDirectory,
+    stop: &Stop,
     log: &mut dyn Write,
 ) -> Result<Checked, Failure> {
     let loaded = load(path)?;
@@ -100,12 +101,12 @@ pub fn simulate(
         ))
     })?;
     let records = firmware::run(
-        &arguments.firmware,
+        arguments,
         &configuration.image,
         duration,
         &inputs,
         scratch.path(),
-        arguments.time_limit,
+        stop,
         log,
     )?;
     let checked = configuration.identity.check(&records);
@@ -134,6 +135,9 @@ pub fn simulate(
     for path in &records {
         let bytes = fs::read(path).map_err(|error| unreadable(path, &error))?;
         files.push(file(&file_name(path), bytes));
+    }
+    if stop.is_requested() {
+        return Err(Failure::Stopped);
     }
     output.write(&files).map_err(Failure::Run)?;
     Ok(Checked {

@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use common::{clock, level, microseconds, samples, stimulus};
 use nf_sim::{
-    Batch, End, FloatSignal, Image, MAX_CAPTURED_BYTES, Report, RunError, Running, Stimulus,
+    Batch, End, FloatSignal, Image, MAX_CAPTURED_BYTES, Report, RunError, Running, Stimulus, Stop,
 };
 use tempfile::TempDir;
 
@@ -76,11 +76,14 @@ impl Bench {
     fn start(&self, limit: Duration) -> Result<Running, RunError> {
         let batch = Batch {
             program: stand_in(),
+            #[cfg(target_os = "linux")]
+            launcher: None,
             image: &self.image,
             duration: microseconds(2500),
             inputs: &self.inputs,
             output: &self.output(),
             limit,
+            stop: &Stop::default(),
         };
         batch.start()
     }
@@ -315,11 +318,14 @@ fn a_program_that_does_not_start_is_an_error() {
     for program in ["missing/program", "true"] {
         let batch = Batch {
             program: Path::new(program),
+            #[cfg(target_os = "linux")]
+            launcher: None,
             image: &bench.image,
             duration: microseconds(1),
             inputs: &[],
             output: &output,
             limit: LONG,
+            stop: &Stop::default(),
         };
         let error = batch.start().expect_err("program is missing");
         assert!(matches!(error, RunError::Start { .. }), "{error}");

@@ -21,6 +21,8 @@ mod firmware;
 mod report;
 mod run;
 mod several;
+#[cfg(target_os = "linux")]
+mod signals;
 mod summary;
 
 use std::fmt::{Display, Formatter, Result as FmtResult};
@@ -29,8 +31,9 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use nf_core::diagnostic::Diagnostic;
+use nf_sim::Stop;
 
-use cli::{Cli, Command};
+use cli::{Cli, Command, RunArgs};
 
 /// Result of the command whose output is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,8 @@ enum Status {
 enum Failure {
     /// The files of the scenario have errors: at least one, sorted.
     Files(Vec<Diagnostic>),
+    /// A signal ended the program.
+    Stopped,
     /// Text of any other error, with its code.
     Run(String),
 }
@@ -64,6 +69,7 @@ impl Display for Failure {
                 let lines: Vec<_> = diagnostics.iter().map(Diagnostic::to_string).collect();
                 f.write_str(&lines.join("\n"))
             }
+            Self::Stopped => f.write_str("[run error]: Stopped by signal"),
             Self::Run(error) => f.write_str(error),
         }
     }
@@ -74,12 +80,39 @@ fn main() -> ExitCode {
         Ok(cli) => cli.command,
         Err(error) => return cli::report(&error),
     };
-    let result = match &command {
-        Command::Run(arguments) => match arguments.scenarios.as_slice() {
-            [scenario] => run::run(arguments, scenario),
-            _ => several::run(arguments),
-        },
+    match &command {
+        Command::Run(arguments) => run(arguments),
+        #[cfg(target_os = "linux")]
+        Command::Launch { parent, firmware } => exit_code(Err(Failure::Run(
+            nf_sim::become_firmware(*parent, firmware).to_string(),
+        ))),
+    }
+}
+
+fn run(arguments: &RunArgs) -> ExitCode {
+    let stop = Stop::default();
+    #[cfg(target_os = "linux")]
+    let signals = match signals::Signals::watch(&stop) {
+        Ok(signals) => signals,
+        Err(error) => {
+            let error = format!("[io error]: Cannot watch signals: {error}");
+            return exit_code(Err(Failure::Run(error)));
+        }
     };
+    let result = match arguments.scenarios.as_slice() {
+        [scenario] => run::run(arguments, scenario, &stop),
+        _ => several::run(arguments, &stop),
+    };
+    #[cfg(target_os = "linux")]
+    if matches!(result, Err(Failure::Stopped)) {
+        let _ = exit_code(result);
+        return signals.exit_code();
+    }
+    exit_code(result)
+}
+
+/// Prints an error, and returns the exit code.
+fn exit_code(result: Result<Status, Failure>) -> ExitCode {
     match result {
         Ok(Status::Success) => ExitCode::SUCCESS,
         Ok(Status::Failed) => ExitCode::from(1),

@@ -18,38 +18,50 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use nf_sim::{Image, SimulatedTime, Stimulus};
+use nf_sim::{Image, SimulatedTime, Stimulus, Stop};
 
 use crate::Failure;
+use crate::cli::RunArgs;
 
 /// Runs a simulation. Returns the paths of the records, which are in the empty
 /// directory `output`. Without them, the log of the firmware goes to `log`.
 #[cfg(target_os = "linux")]
 pub fn run(
-    program: &Path,
+    arguments: &RunArgs,
     image: &Image,
     duration: SimulatedTime,
     inputs: &[Stimulus],
     output: &Path,
-    limit: Duration,
+    stop: &Stop,
     log: &mut dyn Write,
 ) -> Result<Vec<PathBuf>, Failure> {
-    use nf_sim::{Batch, End};
+    use nf_sim::{Batch, End, Launcher, RunError};
 
+    use crate::cli::LAUNCH;
+
+    // This program, also after its file is replaced.
+    let launcher = Launcher {
+        program: Path::new("/proc/self/exe"),
+        arguments: &[LAUNCH],
+    };
     let batch = Batch {
-        program,
+        program: &arguments.firmware,
+        launcher: Some(launcher),
         image,
         duration,
         inputs,
         output,
-        limit,
+        limit: arguments.time_limit,
+        stop,
     };
     let running = batch.start();
     let report = running
         .and_then(|running| running.wait())
-        .map_err(|error| Failure::Run(error.to_string()))?;
+        .map_err(|error| match error {
+            RunError::Stopped => Failure::Stopped,
+            error => Failure::Run(error.to_string()),
+        })?;
     if let End::Finished { records } = report.end {
         return Ok(records);
     }
@@ -62,12 +74,12 @@ pub fn run(
 /// Reports that the platform cannot run the firmware.
 #[cfg(not(target_os = "linux"))]
 pub fn run(
-    _program: &Path,
+    _arguments: &RunArgs,
     _image: &Image,
     _duration: SimulatedTime,
     _inputs: &[Stimulus],
     _output: &Path,
-    _limit: Duration,
+    _stop: &Stop,
     _log: &mut dyn Write,
 ) -> Result<Vec<PathBuf>, Failure> {
     let error = "[platform error]: Unsupported platform, expected Linux";

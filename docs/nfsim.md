@@ -216,12 +216,21 @@ without `.nfscen`. The numbers have the same count of digits, such as `01-loop` 
 12 scenarios. Equal file names in different directories thus have different names,
 and a scenario can be given twice.
 
+## Signals
+
 The program ends each firmware process that it started before it ends itself, also
-after an error. A signal that ends the program, such as SIGTERM or SIGKILL, takes
-this away: the firmware processes run on to the end of their simulation, without a
-time limit, and temporary directories `nfsim-*` stay. Ctrl+C in a terminal reaches
-the firmware processes too. In a CI job, `--time-limit` below the limit of the job
-prevents this case.
+after an error.
+
+| Signal | Effect |
+| - | - |
+| SIGINT (Ctrl+C), SIGTERM, SIGHUP | Ends the firmware processes, removes the temporary files, and ends with `[run error]: Stopped by signal` and the exit code 128 + the number of the signal. A second signal, or 5 s, ends the program at once |
+| SIGKILL, or another signal | The kernel ends the firmware processes with the program. Temporary directories `nfsim-*` and `nf-sim-*` stay |
+
+A signal that the program ignores from its start on, such as SIGHUP after `nohup`, has no
+effect.
+
+A run that is stopped writes nothing. Of [several scenarios](#several-scenarios), the
+files of those that ended before stay, and there is no summary.
 
 ## Output
 
@@ -300,6 +309,7 @@ in seconds.
 | 0 | Every check passed, or there is none |
 | 1 | A check failed, and no scenario has an error |
 | 2 | An error. One scenario: no statement about the checks. Several: the summary has the results of the others |
+| 129, 130, 143 | SIGHUP, SIGINT or SIGTERM [stopped](#signals) the program |
 
 ## CI
 
@@ -357,6 +367,7 @@ directory of the scenario.
 | `[check error]: Missing sample from time <time> on: <limit>` | No run of the schedule is at or after a time of `changes`, or a pause skips all of them |
 | `[check error]: Overlapping samples of times <time> and <time>: <limit>` | One run can have both changes: the schedule is too slow for the times, a pause has both, or `within` is too long |
 | `[run error]: Firmware not finished within <limit> s` | The process was ended after `--time-limit` |
+| `[run error]: Stopped by signal` | A [signal](#signals) ended the program |
 | `[run error]: <headline>` | The firmware ended with an error; its log precedes the message |
 | `[identity error]: Expected <value> <expected>, found <found> in <path>` | The record is of another firmware, configuration or set of params |
 | `[record error]: <headline>` | A record is missing or incomplete |

@@ -28,6 +28,7 @@ use std::thread;
 
 use nf_core::compile::OutputFile;
 use nf_core::output::OutputDirectory;
+use nf_sim::Stop;
 
 use crate::cli::RunArgs;
 use crate::report::Verdict;
@@ -46,7 +47,7 @@ struct Ended {
 
 /// Runs the scenarios of the command line, and writes the output of each one
 /// into a directory of its own.
-pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
+pub fn run(arguments: &RunArgs, stop: &Stop) -> Result<Status, Failure> {
     let output = OutputDirectory::check(&arguments.out).map_err(Failure::Run)?;
     let output = output.create().map_err(Failure::Run)?;
     let scenarios = &arguments.scenarios;
@@ -68,7 +69,10 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
                     };
                     let output = output.subdirectory(&names[index]);
                     let mut log = Vec::new();
-                    let result = simulate(arguments, scenario, &output, &mut log);
+                    let result = simulate(arguments, scenario, &output, stop, &mut log);
+                    if stop.is_requested() {
+                        break;
+                    }
                     // The receiver is there until every sender is gone.
                     let _ = sender.send((index, Ended { log, result }));
                 }
@@ -93,6 +97,9 @@ pub fn run(arguments: &RunArgs) -> Result<Status, Failure> {
         }
     });
 
+    if stop.is_requested() {
+        return Err(Failure::Stopped);
+    }
     let entries = names.iter().zip(scenarios).zip(results);
     let entries = entries.map(|((name, scenario), result)| Entry {
         name,

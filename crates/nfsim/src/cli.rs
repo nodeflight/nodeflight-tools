@@ -34,11 +34,19 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// Name of the command for `nfsim` itself.
+#[cfg(target_os = "linux")]
+pub const LAUNCH: &str = "launch-firmware";
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Runs scenarios in simulated time, and checks their signals against their
     /// limits.
     Run(RunArgs),
+    /// Becomes the firmware. `run` starts it this way.
+    #[cfg(target_os = "linux")]
+    #[command(name = LAUNCH, hide = true)]
+    Launch { parent: u32, firmware: PathBuf },
 }
 
 #[derive(Debug, Args)]

@@ -22,15 +22,18 @@
 //! paths relative to that directory, so no message has a path of the machine.
 //!
 //! The process ends with its [`Running`]. When the program that uses this crate
-//! is killed itself, the process runs on until the end of the simulation.
+//! is killed itself, nothing drops the [`Running`]: the process then ends only with a
+//! `Launcher`, and the temporary directory stays.
 
 mod capture;
+#[cfg(target_os = "linux")]
+mod launch;
 
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{self, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
@@ -41,9 +44,12 @@ use tempfile::TempDir;
 
 use crate::image::Image;
 use crate::stimulus::Stimulus;
+use crate::stop::Stop;
 use crate::value::SimulatedTime;
 use capture::Capture;
 pub use capture::{Captured, MAX_CAPTURED_BYTES};
+#[cfg(target_os = "linux")]
+pub use launch::{Launcher, become_firmware};
 
 /// Names in the temporary directory.
 const IMAGE: &str = "l1conf.img";
@@ -60,6 +66,10 @@ pub struct Batch<'a> {
     /// The native program. A relative path starts at the current directory, also
     /// one without a separator.
     pub program: &'a Path,
+    /// Program that starts the firmware; without one, it runs on when this program is
+    /// killed. The thread that starts the run then has to outlast it.
+    #[cfg(target_os = "linux")]
+    pub launcher: Option<Launcher<'a>>,
     pub image: &'a Image,
     pub duration: SimulatedTime,
     pub inputs: &'a [Stimulus],
@@ -68,6 +78,8 @@ pub struct Batch<'a> {
     pub output: &'a Path,
     /// Wall-clock time after which the process is ended.
     pub limit: Duration,
+    /// Ends the run before its time.
+    pub stop: &'a Stop,
 }
 
 /// Process that runs. Dropping it ends the process and removes its files.
@@ -81,6 +93,7 @@ pub struct Running {
     output: PathBuf,
     start: Instant,
     limit: Duration,
+    stop: Stop,
 }
 
 /// Ended run.
@@ -120,6 +133,8 @@ pub enum End {
 pub enum RunError {
     /// The output directory has files.
     OutputNotEmpty(PathBuf),
+    /// [`Stop`] ended the run.
+    Stopped,
     /// The program did not start.
     Start { program: PathBuf, error: io::Error },
     /// Another operation of the host failed.
@@ -140,6 +155,9 @@ impl RunError {
 impl Batch<'_> {
     /// Writes the files of the run and starts the process.
     pub fn start(&self) -> Result<Running, RunError> {
+        if self.stop.is_requested() {
+            return Err(RunError::Stopped);
+        }
         check_output(self.output)?;
         let directory = tempfile::Builder::new().prefix("nf-sim-").tempdir();
         let directory = directory.map_err(RunError::host("create temporary directory"))?;
@@ -147,8 +165,10 @@ impl Batch<'_> {
 
         let program =
             path::absolute(self.program).map_err(RunError::host("read current directory"))?;
-        let mut command = Command::new(&program);
+        let mut command = self.command(&program);
         command
+            // Ctrl+C in a terminal ends this program, which then ends the process.
+            .process_group(0)
             .current_dir(directory.path())
             .env_clear()
             .env("NODEFLIGHT_L1CONF", IMAGE)
@@ -179,7 +199,21 @@ impl Batch<'_> {
             output: self.output.to_owned(),
             start,
             limit: self.limit,
+            stop: self.stop.clone(),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn command(&self, program: &Path) -> Command {
+        match &self.launcher {
+            Some(launcher) => launcher.command(program),
+            None => Command::new(program),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn command(&self, program: &Path) -> Command {
+        Command::new(program)
     }
 
     fn write_files(&self, directory: &Path) -> Result<(), RunError> {
@@ -246,6 +280,9 @@ impl Running {
         loop {
             if let Some(status) = self.process.0.try_wait().map_err(failed())? {
                 return Ok(Ended::Itself(status));
+            }
+            if self.stop.is_requested() {
+                return Err(RunError::Stopped);
             }
             let Some(rest) = self.limit.checked_sub(self.start.elapsed()) else {
                 break;
@@ -388,6 +425,7 @@ impl fmt::Display for RunError {
                 "[output error]: Expected empty directory, found files in {}",
                 path.display()
             ),
+            Self::Stopped => f.write_str("[run error]: Stopped"),
             Self::Start { program, error } => {
                 write!(f, "[io error]: Cannot start {}: {error}", program.display())
             }

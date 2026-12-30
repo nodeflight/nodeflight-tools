@@ -43,6 +43,7 @@ mod process;
 mod recording;
 mod signal;
 mod stimulus;
+mod stop;
 mod value;
 mod waveform;
 
@@ -57,8 +58,11 @@ pub use limit::{Bounds, EmptyWindow, Outcome, Point, bounds, evaluate};
 pub use playback::{Playback, PlaybackError};
 #[cfg(unix)]
 pub use process::{Batch, Captured, End, MAX_CAPTURED_BYTES, Report, RunError, Running};
+#[cfg(target_os = "linux")]
+pub use process::{Launcher, become_firmware};
 pub use recording::{Recording, RecordingError};
 pub use signal::{BoolSignal, Chirp, FloatSignal, Signal, Swing, Window};
 pub use stimulus::Stimulus;
+pub use stop::Stop;
 pub use value::{Frequency, Level, SimulatedTime, Time, ValueError};
 pub use waveform::{WaveformError, signal};
