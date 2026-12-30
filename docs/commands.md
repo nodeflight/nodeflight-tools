@@ -629,7 +629,7 @@ outport, the answer names the scenarios of the project that have the old name:
 | State | Condition |
 | - | - |
 | Outdated | The scenario has an error after the batch that it does not have before |
-| Unchecked | The scenario has the old name as a word, and only errors that it has before the batch as well, such as a syntax error or a missing catalog |
+| Unchecked | The scenario, or a graph that only it lists, has the old name as a word, and only errors that it has before the batch as well, such as a syntax error or a missing catalog |
 
 - A scenario that has the name for something else, such as a block of another graph, is not
   named.
@@ -641,9 +641,9 @@ outport, the answer names the scenarios of the project that have the old name:
   symbolic links to directories, other repositories, exported catalogs, and directories
   that a `.gitignore` of the repository names without a pattern. It ends after 20000
   directories, and skips a directory that cannot be read.
-- The graphs that only a scenario lists are not compiled. One that wires an input or sets an
-  argument of an instance by the old name fails when the scenario runs, and the scenario is
-  not named for it.
+- The comparison compiles the scenario with the graphs that only it lists. The scenario is
+  named also when only such a graph has the old name, as for an input or an argument of an
+  instance.
 - A scenario whose names have another meaning without an error, as after two blocks exchange
   their names, is not named.
 - The rename of the [language server](nflsp.md#rename) changes the scenarios as well.

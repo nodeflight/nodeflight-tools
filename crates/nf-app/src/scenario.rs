@@ -21,8 +21,8 @@ mod search;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nf_core::catalog::Listing;
-use nf_core::compile::scenario;
-use nf_core::diagnostic::Diagnostic;
+use nf_core::compile::{bench, compile, scenario};
+use nf_core::diagnostic::{Diagnostic, Severity};
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{LoadedScenario, ProjectPath, SourceFile};
 use nf_core::netlist::{Files, ReadError};
@@ -46,8 +46,8 @@ pub struct ScenarioUse {
 pub enum ScenarioState {
     /// The scenario uses the old name, and has an error since the rename.
     Outdated,
-    /// The scenario has the old name as a word, and errors before and after the rename
-    /// that do not tell whether it uses the name.
+    /// The scenario or a graph that only it lists has the old name as a word, and errors
+    /// before and after the rename that do not tell whether it uses the name.
     Unchecked,
 }
 
@@ -66,7 +66,7 @@ fn old_names(commands: &[Command]) -> BTreeSet<String> {
 
 /// Search for the scenarios that a batch leaves with an old name.
 ///
-/// It reads every directory of the project, and loads the scenarios that have the name.
+/// It reads every directory of the project, and compiles the scenarios that have the name.
 /// It owns what it compares, so it can run in a thread of its own while the project goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioSearch {
@@ -116,8 +116,9 @@ impl ScenarioSearch {
         let scenarios = search::scenarios(storage).into_iter();
         let left = scenarios.filter_map(|path| {
             let bytes = storage.read(&path).ok()?;
-            let state =
-                has_word(&bytes, &self.names).then(|| comparison.state(&path, &bytes))??;
+            let is_candidate =
+                has_word(&bytes, &self.names) || comparison.has_graph(&path, &bytes, &self.names);
+            let state = is_candidate.then(|| comparison.state(&path, &bytes))??;
             Some(ScenarioUse { path, state })
         });
         left.collect()
@@ -140,6 +141,20 @@ fn has_word(bytes: &[u8], names: &BTreeSet<String>) -> bool {
     words.any(|word| names.contains(word))
 }
 
+/// Returns the paths of the graphs that a scenario lists, also in a file with an error
+/// elsewhere.
+fn graphs_of(scenario: &[u8]) -> Vec<ProjectPath> {
+    let Ok(text) = nf_kdl::decode(scenario) else {
+        return Vec::new();
+    };
+    let parsed = nf_kdl::parse(text);
+    let nodes = parsed.document.nodes().iter();
+    let graphs = nodes.filter(|node| node.name().value.as_str() == "graph");
+    // The name of the graph comes first.
+    let paths = graphs.filter_map(|node| ProjectPath::new(&node.args().nth(1)?.value.as_text()?));
+    paths.collect()
+}
+
 /// Returns the path that the node `project` has, also in a file with an error elsewhere.
 fn project_of(scenario: &[u8]) -> Option<ProjectPath> {
     let parsed = nf_kdl::parse(nf_kdl::decode(scenario).ok()?);
@@ -160,6 +175,20 @@ struct Comparison<'a, S> {
 }
 
 impl<S: Storage> Comparison<'_, S> {
+    /// Returns whether a graph that only the scenario at `path` lists has one of `names`.
+    fn has_graph(&self, path: &str, bytes: &[u8], names: &BTreeSet<String>) -> bool {
+        let (directory, _) = path.rsplit_once('/').unwrap_or(("", path));
+        graphs_of(bytes).iter().any(|graph| {
+            let graph = join(directory, graph);
+            // The batch itself takes care of an own file.
+            self.own(&graph).is_none()
+                && self
+                    .storage
+                    .read(&graph)
+                    .is_ok_and(|bytes| has_word(&bytes, names))
+        })
+    }
+
     /// Returns what the batch does to the scenario at `path`; `None` when it belongs to
     /// another project or does not use an old name.
     fn state(&self, path: &str, bytes: &[u8]) -> Option<ScenarioState> {
@@ -208,9 +237,11 @@ impl<S: Storage> Comparison<'_, S> {
             texts: Overlay::new(self.storage, files, None),
             directory,
         };
-        let loaded = LoadedScenario::load(scenario.clone(), &view);
-        let resolved = loaded.and_then(|loaded| scenario::resolve(&loaded).map(drop));
-        resolved.err().unwrap_or_default()
+        let Err(mut errors) = runnable(scenario.clone(), &view) else {
+            return Vec::new();
+        };
+        errors.retain(|error| error.severity == Severity::Error);
+        errors
     }
 
     /// Returns the own file that a path relative to the directory of the project leads to,
@@ -229,6 +260,15 @@ impl<S: Storage> Comparison<'_, S> {
             .or_else(|| self.places.get(&self.storage.resolve(path).ok()?))
             .copied()
     }
+}
+
+/// Fails with the diagnostics of a scenario that does not run. Only its bench has the wires
+/// and arguments of the graphs that no project lists.
+fn runnable(scenario: SourceFile, files: &impl Listing) -> Result<(), Vec<Diagnostic>> {
+    let loaded = LoadedScenario::load(scenario, files)?;
+    let resolved = scenario::resolve(&loaded)?;
+    let bench = bench::build(&loaded, &resolved)?;
+    compile(&bench.project).map(drop)
 }
 
 /// Returns what tells an error from another one. A rename can move the lines of a graph, but

@@ -117,8 +117,8 @@ fn a_rename_names_the_scenarios_that_use_the_name() {
     // The instances of the graph have the param, and an output of the name.
     assert_eq!(pi("param", "ki"), outdated(&[PI, LOOP]));
     assert_eq!(pi("outport", "u"), outdated(&[PI, LOOP, STEP]));
-    assert_eq!(pi("inport", "e"), outdated(&[PI]));
-    assert_eq!(pi("schedule", "loop"), outdated(&[PI]));
+    assert_eq!(pi("inport", "e"), outdated(&[PI, LOOP]));
+    assert_eq!(pi("schedule", "loop"), outdated(&[PI, LOOP]));
 }
 
 #[test]
@@ -132,6 +132,23 @@ fn a_name_with_another_meaning_does_not_count() {
     assert_eq!(top("block", "setpoint"), [""; 0]);
     assert_eq!(top("schedule", "loop"), [""; 0]);
     assert_eq!(top("block", "clock"), [""; 0]);
+}
+
+#[test]
+fn an_error_in_a_graph_of_a_scenario_hides_what_it_uses() {
+    let mut files = files();
+    projects::edit(
+        &mut files,
+        "scenarios/loop.nfgraph",
+        "input e ",
+        "input { e ",
+    );
+    // Only the graph has the word.
+    assert_eq!(
+        left(&files, "inport", "pi", "e"),
+        [format!("!{PI}"), format!("?{LOOP}")]
+    );
+    assert_eq!(left(&files, "block", "pi", "i"), outdated(&[PI]));
 }
 
 #[test]
