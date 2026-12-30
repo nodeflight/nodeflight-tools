@@ -1070,7 +1070,7 @@ The editor reads the state once per second. The panel has the values of
 | `Restarts` | Number of restarts since the connection, when there was one |
 | Table | Schedules with the number of runs, the last and the longest period and execution time in microseconds |
 
-`State is <n> s old` appears when the last state is older than 3 s.
+`State is <n> s old` appears beside `Disconnect` when the last state is older than 3 s.
 
 | Event | Effect |
 | - | - |

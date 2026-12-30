@@ -20,6 +20,7 @@ mod device;
 mod support;
 
 use std::fs;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
@@ -488,4 +489,32 @@ fn a_comparison_waits_for_the_end_of_a_read() {
         close.map(|at| at + 1)
     );
     assert_only_reads(&bench);
+}
+
+/// Real time after which the window tells that a state is old.
+const OLD: Duration = Duration::from_millis(3100);
+
+/// The age of the state grows without a message of the device, also between the press and the
+/// release of a button.
+#[test]
+fn the_age_of_the_state_moves_no_button() {
+    let place = Place::new();
+    let bench = Bench::running("gui_files_age", &place);
+    let mut editor = bench.connected(&place);
+    bench.pass_comparison(&mut editor);
+    editor.reveal("Open files");
+    let before = editor.harness.get_by_label("Open files").rect();
+    editor.harness.get_by_label("Open files").click();
+    thread::sleep(OLD);
+    editor.steps(3);
+    assert!(editor.has_part("s old"));
+    assert!(!editor.has("Open files"), "the click has missed the button");
+    let after = editor.harness.get_by_label("Close files").rect();
+    assert_eq!(before.min, after.min);
+
+    // A reading makes the state fresh again.
+    bench.pass(Duration::from_secs(2));
+    editor.until(|editor| !editor.has_part("s old"));
+    let fresh = editor.harness.get_by_label("Close files").rect();
+    assert_eq!(before.min, fresh.min);
 }

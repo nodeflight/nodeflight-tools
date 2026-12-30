@@ -81,6 +81,7 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
             }
             Link::Opening { port, .. } => {
                 ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
+                ui.add_space(4.0);
                 disconnect(ui, requests);
             }
             Link::Connected {
@@ -96,7 +97,11 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 if let Some(reason) = refusal {
                     error(ui, format!("Device gives no state: {reason}"));
                 }
-                disconnect(ui, requests);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    disconnect(ui, requests);
+                    age(ui, board);
+                });
                 ui.separator();
                 state(ui, port, board);
                 if let Some(place) = verdict.and_then(|verdict| verdict.place.as_ref()) {
@@ -121,7 +126,11 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 };
                 self::error(ui, format!("Link to device lost, next attempts at {place}"));
                 ui.add(Label::new(RichText::new(error).weak()).wrap());
-                disconnect(ui, requests);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    disconnect(ui, requests);
+                    age(ui, board);
+                });
                 ui.separator();
                 ui.weak("Last state");
                 state(ui, port, board);
@@ -137,10 +146,24 @@ fn error(ui: &mut Ui, text: String) {
 }
 
 fn disconnect(ui: &mut Ui, requests: &mut Vec<Request>) {
-    ui.add_space(4.0);
     if ui.button("Disconnect").clicked() {
         requests.push(Request::Disconnect);
     }
+}
+
+/// Shows the age of an old state in a line that is there in any case. It comes and goes with the
+/// time alone: in a line of its own, it would move the buttons below between the look of the user
+/// and the click.
+fn age(ui: &mut Ui, board: &Board) {
+    let Some(age) = board.age() else {
+        ui.ctx().request_repaint_after(super::FRESH);
+        return;
+    };
+    // A silent device wakes the window no more.
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    let text = format!("State is {} s old", age.as_secs());
+    let text = RichText::new(text).color(ui.visuals().warn_fg_color);
+    ui.add(Label::new(text).truncate());
 }
 
 /// Returns why a connection has ended.
@@ -216,14 +239,6 @@ fn compared(ui: &mut Ui, verdict: &Verdict) {
 /// Shows the values of the state with the words of `nfdevice info`.
 fn state(ui: &mut Ui, port: &PortInfo, board: &Board) {
     let state = board.state();
-    if let Some(age) = board.age() {
-        // A silent device wakes the window no more.
-        ui.ctx().request_repaint_after(Duration::from_secs(1));
-        let text = format!("State is {} s old", age.as_secs());
-        ui.colored_label(ui.visuals().warn_fg_color, text);
-    } else {
-        ui.ctx().request_repaint_after(super::FRESH);
-    }
     let port = match &port.kind {
         PortKind::Usb(device) => {
             let mut device = device.clone();
