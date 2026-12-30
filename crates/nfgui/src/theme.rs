@@ -80,6 +80,39 @@ pub fn install(ctx: &Context) {
     }
 }
 
+/// Colours of the signals of a row of a plot, by place. Their order keeps neighbors apart also
+/// for eyes that do not tell every hue.
+const SIGNALS_LIGHT: [Color32; 8] = [
+    Color32::from_rgb(0x25, 0x7d, 0xe0),
+    Color32::from_rgb(0xf4, 0x72, 0x30),
+    Color32::from_rgb(0x00, 0xb8, 0x94),
+    Color32::from_rgb(0xf2, 0xa6, 0x00),
+    Color32::from_rgb(0xee, 0x7f, 0xac),
+    Color32::from_rgb(0x00, 0x8a, 0x17),
+    Color32::from_rgb(0x6a, 0x4c, 0xe2),
+    Color32::from_rgb(0xec, 0x46, 0x47),
+];
+const SIGNALS_DARK: [Color32; 8] = [
+    Color32::from_rgb(0x33, 0x8c, 0xed),
+    Color32::from_rgb(0xe7, 0x66, 0x24),
+    Color32::from_rgb(0x00, 0xa8, 0x88),
+    Color32::from_rgb(0xd2, 0x8e, 0x05),
+    Color32::from_rgb(0xe2, 0x4d, 0x8b),
+    Color32::from_rgb(0x0a, 0xac, 0x23),
+    Color32::from_rgb(0x98, 0x87, 0xef),
+    Color32::from_rgb(0xeb, 0x62, 0x63),
+];
+
+/// Returns the colours of the signals of a row of a plot, by place. They are for lines, not
+/// for texts.
+pub fn signals(visuals: &Visuals) -> &'static [Color32; 8] {
+    if visuals.dark_mode {
+        &SIGNALS_DARK
+    } else {
+        &SIGNALS_LIGHT
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +207,23 @@ mod tests {
             assert!(edge.width >= 1.0);
             let contrast = contrast(edge.color, visuals.panel_fill);
             assert!(contrast >= 2.0, "{theme:?}: {contrast}");
+        }
+    }
+
+    /// The name and the value of a signal are beside its line, so that a light colour is not
+    /// the only sign.
+    #[test]
+    fn signals_differ_from_the_ground_and_from_each_other() {
+        let ctx = Context::default();
+        install(&ctx);
+        for (theme, least) in [(Theme::Light, 2.0), (Theme::Dark, 4.5)] {
+            let style = ctx.style_of(theme);
+            let colors = signals(&style.visuals);
+            for (place, color) in colors.iter().enumerate() {
+                let contrast = contrast(*color, style.visuals.extreme_bg_color);
+                assert!(contrast >= least, "{theme:?}: {place}: {contrast}");
+                assert!(!colors[..place].contains(color), "{theme:?}: {place}");
+            }
         }
     }
 }

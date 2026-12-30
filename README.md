@@ -72,7 +72,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> NF_SIM_CATALOG=<its c
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients; files of a new project for `nfutil import` and `new` | Without background tasks; a program connects a file watcher by itself |
 | `nf-record` | Reader and writer of [records](docs/formats/README.md), `.nfrec`, and of their CSV tables | Format version 1 |
 | `nf-sim` | Host of the simulation with the native firmware: disk image of a compiled project, sampled stimuli, the process with a time limit, check of build ID and digests, limits on the recorded values | The process needs Unix, tested on Linux |
-| `nf-trace` | Samples for a plot, from a live stream or a [record](docs/formats/README.md): storage with a limit, lines reduced to the columns of a drawing, gaps, export of a range | No window; no program uses it yet |
+| `nf-trace` | Samples for a plot, from a live stream or a [record](docs/formats/README.md): storage with a limit, lines reduced to the columns of a drawing, gaps, export of a range | No window; the [plot](docs/nfgui.md#plot) of `nfgui` uses it |
 | `nf-mcp` | Tools of `nfmcp`, for a host with an open project of its own as well | Without HTTP transport |
 | `nf-diagram` | Diagrams of graphs in the window of the GUI | Draws graphs as `nfutil render` does; turns the actions of the user into edit commands |
 | `nf-watch` | Signals when files of an open project may have changed on disk, for the GUI | Tested on Linux |

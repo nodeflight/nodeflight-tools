@@ -56,6 +56,7 @@ mod new_project;
 mod panels;
 mod picture;
 mod pins;
+pub mod plot;
 mod press;
 mod problems;
 mod raise;

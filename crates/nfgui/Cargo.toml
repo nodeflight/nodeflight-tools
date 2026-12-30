@@ -13,6 +13,7 @@ workspace = true
 directories.workspace = true
 eframe.workspace = true
 egui-phosphor.workspace = true
+egui_plot.workspace = true
 egui_tiles.workspace = true
 image.workspace = true
 nf-app.workspace = true
@@ -21,6 +22,8 @@ nf-device.workspace = true
 nf-diagram.workspace = true
 nf-layout.workspace = true
 nf-mcp = { workspace = true, features = ["http"] }
+nf-record.workspace = true
+nf-trace.workspace = true
 nf-watch.workspace = true
 nfcp.workspace = true
 rfd.workspace = true

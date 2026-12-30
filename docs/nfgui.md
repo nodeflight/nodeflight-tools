@@ -1233,6 +1233,56 @@ before the device has given both, these lines are dropped.
   new connection adds its lines below.
 - Control characters appear as an escape, such as `\u{1b}`.
 
+### Plot
+
+The window does not open a plot yet, and the streams of a device do not reach it. This section
+describes the panel.
+
+A plot shows up to 16 signals of a device or of a [record](formats/README.md) over time. Signals
+with the same unit share a row with one axis, up to 8 in a row. Values of the type bool have rows
+of their own. The colour belongs to the place in the row, so the other signals keep theirs when
+one goes. The axis of a row fits the values in view.
+
+| Element | Effect |
+| - | - |
+| `Pause`, `Resume` | Holds the samples and the view. The samples of the device still arrive, and `Resume` shows the last ones with the width from before |
+| `1 s` to `60 s` | Width of the view |
+| `Fit`, double click on a row | Shows every sample. A plot that is not paused goes on with the new ones |
+| Wheel over a row | Changes the width around the pointer. The right edge stays when the plot is not paused |
+| Drag in a row | Moves the view in time, and pauses the plot |
+| Pointer over a row | A line at the nearest sample in every row. The lists have the values of that sample, and otherwise those of the last one in view |
+| `✕` in a list | Removes the signal from the plot |
+| `Save...` | Saves the visible samples as a record, with every channel of the stream |
+
+The rate at the right is that of the samples. `500 of 8000 Hz` stands for a schedule with 8000 Hz
+of which the device sends every 16th sample. The device uses no filter: a vibration above half of
+the rate of the samples, here 250 Hz, appears as a slower one.
+
+A shade marks a time without samples, and a line with a head one below the width of a pixel. A
+value there is `–`, and the line above the rows has the cause and the number of missing
+samples.
+
+| Word | Condition |
+| - | - |
+| `device` | The buffer of the device was full |
+| `link` | Frames were lost on the link |
+| `gap` | Samples of a record are missing. It has no cause |
+| `new run` | A stream has ended and another one has begun, which can have other signals |
+| `gaps` | Several of these are too close to each other to appear apart |
+
+- A plot of many samples has the lowest and the highest value of each pixel column, so a single
+  spike stays visible.
+- With many samples in view, new ones appear less often: computing the lines takes at most a
+  fifth of the time of the editor, besides drawing them.
+- A record has one run. When the view has several, `<n> runs in <n> files` is beside `Save...`,
+  and the files are `<name>-1.nfrec`, `<name>-2.nfrec` and so on.
+
+| Text | Condition |
+| - | - |
+| `[limit error]: Too many signals, limit 16` | The plot takes no further signal |
+| `[file error]: Cannot write record, file -<n> exists` | One of several files exists. None is written |
+| `[io error]: Cannot write record, <reason>` | No new file is left, and an existing one stays as it was |
+
 ### Files of the device
 
 The section `Files` of the panel Device shows the files of the connected device as a tree with
