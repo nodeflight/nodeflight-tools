@@ -44,6 +44,7 @@ pub fn run<C: Connector>(
     let mut client = port.client()?;
     let options = Options {
         catalog: arguments.catalog.as_deref(),
+        ..Options::default()
     };
     let mut printer = Printer {
         manifest: &build.manifest,

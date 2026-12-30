@@ -45,7 +45,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `port` | `PortIdentity`: what a port is known by over restarts, and the paths that lead to its device; `Tracked`: the transport of `Port::client`, which looks for the device when it opens again |
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
-| `deploy` | `deploy`, its events and its outcome |
+| `deploy` | `deploy`, its events and its outcome; `look` at a device before a deployment |
 | `update` | `update`, the content that it writes, its events and its outcome; `look` at a board in the boot loader |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |
 | `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
@@ -87,6 +87,42 @@ with `Session::check_chip` before it writes.
 `deploy` takes an open client, a `Build`, `Options` and an observer. It opens a
 session, and does the steps of [`nfdevice deploy`](nfdevice.md#deploy).
 
+### Look before a deployment
+
+`deploy::look` takes a session, a `Build` and the catalog of `Options`, and returns a `Look`.
+It sends no request that changes the device: temporary files of an earlier deployment stay. It
+waits up to 10 s for the end of a load, and fails as `deploy` does for a build that does not
+fit the device. The caller keeps its session.
+
+| Getter | Result |
+| - | - |
+| `chip` | Chip ID; `None` for a device without one |
+| `firmware` | `Same` as the build, or `Other` with compatible modules |
+| `load` | End of the load of the configuration |
+| `files` | Path of every file of the build: `New`, `Differs` or `Unchanged` |
+| `unused_files` | Other files in the directory of the build |
+| `parameters` | `Complete`; `BeforeStop`: those that a stopped load created, possibly none; `Refused`: the device does not tell them |
+| `is_running` | The device runs the build, so a deployment ends without a restart |
+
+`Options::basis` is `Basis::Any` for a deployment to any device, or `Basis::Seen` with the
+`Look` that the user has confirmed. With `Seen`, the deployment compares twice:
+
+- Before the first write: build, chip ID, load, firmware, files, unused files, and the digests
+  of the configuration and of the parameters. The removal of a temporary file counts as a
+  write. After a difference, `left` is `Unchanged`. A file that differed from the build and
+  now differs in another way is no difference, unless the device runs it.
+- After `Restarting`, before the request: the digest of the parameters. After a difference, the
+  new files are on the device, no restart is requested, and the next restart loads them.
+
+A difference is `Failure::Changed`. A restart of the device is no difference by itself:
+
+- Before the first write, only its effects count, such as other values.
+- After the first write, it has dropped the seen values, and can have loaded old and new files
+  together. The deployment goes on, unless a parameter was written since that restart.
+
+NFCP has no write and no restart with a condition. A change between a comparison and the next
+request is overwritten or lost. Two devices without a chip ID are not told apart.
+
 ### Events
 
 | Event | Meaning |
@@ -101,7 +137,7 @@ session, and does the steps of [`nfdevice deploy`](nfdevice.md#deploy).
 | `RenameUnconfirmed`, `RestartedMeanwhile` | The device did not confirm a rename; it restarted by itself |
 | `Stored` | Every file is on the device; which of them were written |
 | `WritesDropped` | Number of writes of parameters that the restart drops |
-| `Restarting` | The restart is requested next |
+| `Restarting` | The restart is requested next, with `Basis::Seen` after the last comparison |
 | `Verified` | The device runs the build |
 
 An observer stops the deployment by an error. A stop within the renames takes effect
@@ -114,7 +150,8 @@ after the last one: the device would load old and new files together. After
 
 - `reason`: a `Failure`, or the error of the observer. `Failure::StoppedLoad` has
   the line of the netlist and the item of the project that it comes from.
-  `Failure::OtherDigests` has the expected and the found digests.
+  `Failure::OtherDigests` has the expected and the found digests. `Failure::Changed` has
+  the difference from the look.
 - `left`: what the device has now.
 
 | `left` | Meaning |
@@ -349,6 +386,8 @@ condition, so a change between the comparison and the write is lost.
 - A caller that shows a board in the boot loader passes its `Looked` in
   `Reach::BootLoader`, and after a failed update its `Repair`: another board can be there
   since then. `LoaderBoard::Any` writes to whichever board is there.
+- A caller that shows a device before a deployment passes its `Look` in `Options::basis`.
+  After `Failure::Changed`, it looks again and asks the user again.
 - `Failed::repair` is `None` when a repair fails before its first change. The caller keeps
   the value that it passed.
 - `deploy` opens a session of its own and ends it. A session does not outlast

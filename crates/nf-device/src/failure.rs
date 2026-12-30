@@ -29,6 +29,7 @@ use nfcp::state::LoadStatus;
 use crate::build::BuildError;
 use crate::compatibility::Incompatible;
 use crate::connect::ConnectError;
+use crate::deploy::Changed;
 use crate::difference::{OtherConfiguration, Reference};
 use crate::load::StoppedLoad;
 use crate::show;
@@ -64,6 +65,9 @@ pub enum Failure {
     Incompatible(Incompatible),
     /// The device has no volume for the files of the build, such as `/ext`.
     MissingVolume(String),
+    /// The device is another one, or in another state, than the look has shown that the
+    /// deployment is based on.
+    Changed(Box<Changed>),
     /// The device did not complete the load of the build.
     StoppedLoad(Box<StoppedLoad>),
     /// The device started another load after the one of the build.
@@ -121,6 +125,7 @@ impl Failure {
             Self::MissingVolume(volume) => {
                 vec![format!("[device error]: Missing volume {volume}")]
             }
+            Self::Changed(changed) => changed.messages(),
             Self::StoppedLoad(load) => load.messages(),
             Self::LoadRestarted => vec!["[load error]: Load restarted".to_owned()],
             Self::OtherDigests(comparison) => other_digests(comparison),

@@ -20,7 +20,7 @@ use std::fmt;
 
 use nf_core::digest::Digest as Sha256;
 use nfcp::identity::Digest;
-use nfcp::param::{List, Parameter, ParameterName, Setting, Value};
+use nfcp::param::{List, Parameter, ParameterName, Setting, Summary, Value};
 use nfcp::state::ChipId;
 use nfcp::{Clock, Error, Session, Transport};
 
@@ -79,7 +79,12 @@ impl Parameters {
         &self,
         session: &mut Session<'_, T, C>,
     ) -> Result<bool, Error> {
-        Ok(session.parameter_summary()?.digest == self.digest())
+        Ok(self.is_same(&session.parameter_summary()?))
+    }
+
+    /// Reports whether a device that answered `summary` has these values.
+    pub(crate) fn is_same(&self, summary: &Summary) -> bool {
+        summary.digest == self.digest()
     }
 }
 

@@ -16,20 +16,24 @@
 
 //! Deployment of a build: files, restart and check of what the device then runs.
 
+mod changed;
 mod left;
+mod look;
 
 use std::path::Path;
 
-use nfcp::client::{Comparison, StagedFile};
+use nfcp::client::StagedFile;
 use nfcp::error::{Failure as Refusal, ReplaceError, ReplaceOutcome};
-use nfcp::file::{DevicePath, Directory, EntryName, Kind};
+use nfcp::file::{DevicePath, EntryName};
 use nfcp::state::LoadStatus;
-use nfcp::{Client, Clock, Error, Session, Transport};
+use nfcp::{Client, Clock, Session, Transport};
 
+pub use changed::Changed;
 pub use left::{Content, Known, KnownFile, LastFile, Left, Running, Step, Unreachable};
+pub use look::{Basis, FileState, Look, LookedFile, LookedParameters, look};
 
 use crate::build::Build;
-use crate::compatibility::{self, Firmware};
+use crate::compatibility::Firmware;
 use crate::connect;
 use crate::failure::Failure;
 use crate::load::{Stop, StoppedLoad};
@@ -37,6 +41,7 @@ use crate::observer::{Observer, Reason};
 use crate::restart::{self, Restarted};
 use crate::state::{self, ConfigurationComparison, Digests};
 use left::Progress;
+use look::Other;
 
 /// Choices of the user for a deployment.
 #[derive(Debug, Clone, Copy, Default)]
@@ -44,6 +49,8 @@ pub struct Options<'a> {
     /// Catalog of the build, to compare modules whose description differs on a
     /// device with another firmware.
     pub catalog: Option<&'a Path>,
+    /// What the user has seen of the device.
+    pub basis: Basis<'a>,
 }
 
 /// Progress of a deployment, in the order of the variants. `UnusedFile`,
@@ -80,7 +87,7 @@ pub enum Event {
     Stored(Vec<StoredFile>),
     /// The restart drops writes of parameters.
     WritesDropped { writes: u32 },
-    /// The restart is requested next.
+    /// The restart is requested next, with [`Basis::Seen`] after the last comparison.
     Restarting,
     /// The device runs the build after the restart.
     Verified,
@@ -128,6 +135,15 @@ pub struct Failed<S> {
 ///
 /// Opens a session of its own and ends it. After a failure, asks the device what
 /// it has, for which it opens the port again; `client` stays usable.
+///
+/// With [`Basis::Seen`], compares the device with the look before the first write, and the
+/// parameters once more before the restart. A difference is [`Failure::Changed`]: the first
+/// comparison leaves the device as it is, the second one leaves the new files without a
+/// restart. When the device has restarted by itself between both, the seen values are gone,
+/// and only a value that was written since is a difference.
+///
+/// The protocol has no write and no restart with a condition: a change between a comparison
+/// and the next request is overwritten or lost.
 pub fn deploy<T: Transport, C: Clock, O: Observer<Event>>(
     client: &mut Client<T, C>,
     build: &Build,
@@ -170,35 +186,36 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
     progress: &mut Option<Progress>,
     observer: &mut O,
 ) -> Result<Deployed, Reason<O::Stop>> {
-    let start = session.sample_uptime()?;
-    let load = restart::wait_loaded(session)?;
-    if load == LoadStatus::Loading {
-        return Err(Error::LoadTimeout.into());
+    let Options { catalog, basis } = options;
+    basis.check_build(build)?;
+    let observed = look::observe(session, build, catalog, basis, observer)?;
+    if let Basis::Seen(look) = basis {
+        look.check(session, &observed)?;
     }
-    tell(observer, Event::DeviceLoad(load))?;
-    let chip = session.chip_id()?;
-    let identity = session.identity()?;
-    let firmware = compatibility::check(session, &identity, build, options.catalog)?;
-    tell(observer, Event::Firmware(firmware))?;
-
-    let (has_directory, steps) = compare(session, build)?;
+    let is_running = observed.is_running(&build.manifest);
+    let steps = observed.files.iter().map(|file| match file.state {
+        FileState::New => Step::Old { exists: false },
+        FileState::Differs => Step::Old { exists: true },
+        FileState::Unchanged => Step::Current,
+    });
     let progress = progress.insert(Progress {
-        chip,
-        start,
-        steps,
+        chip: observed.chip,
+        start: observed.start,
+        steps: steps.collect(),
         restart_sent: false,
     });
-    let steps = progress.steps.iter();
-    let different = steps.filter(|step| **step != Step::Current).count();
-    tell(observer, Event::Compared { different })?;
-    if has_directory {
-        unused(session, build, progress, observer)?;
-    }
-    if different == 0 && state::runs(&identity, &build.manifest) {
+    let has_directory = observed.others.is_some();
+    tidy(
+        session,
+        build,
+        observed.others.unwrap_or_default(),
+        observer,
+    )?;
+    if is_running {
         tell(observer, Event::AlreadyRunning)?;
         return Ok(Deployed::AlreadyRunning);
     }
-    if different > 0 {
+    if progress.steps.iter().any(|step| *step != Step::Current) {
         if !has_directory {
             make_directory(session, build)?;
         }
@@ -228,6 +245,10 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
         tell(observer, Event::WritesDropped { writes })?;
     }
     tell(observer, Event::Restarting)?;
+    // After the event, whose observer can take any time.
+    if let Basis::Seen(look) = basis {
+        look.check_before_restart(session, &progress.start)?;
+    }
     progress.restart_sent = true;
     let restarted = restart::restart(session)?;
     verify(session, build, restarted)?;
@@ -235,70 +256,26 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
     Ok(Deployed::Restarted)
 }
 
-/// Compares every file of the build with the device. Returns whether the
-/// directory exists, and the steps of the files.
-fn compare<T: Transport, C: Clock>(
+/// Reports the unused files of the directory, and removes the temporary files that an
+/// earlier deployment left of unchanged files.
+fn tidy<T: Transport, C: Clock, O: Observer<Event>>(
     session: &mut Session<'_, T, C>,
     build: &Build,
-) -> Result<(bool, Vec<Step>), Failure> {
-    let volume = build.volume();
-    let volumes = session.list(Directory::Root)?;
-    let is_volume = |name: &EntryName| matches!(name, EntryName::Whole(n) if *n == volume[1..]);
-    if !volumes.iter().any(|entry| is_volume(&entry.name)) {
-        return Err(Failure::MissingVolume(volume.to_owned()));
-    }
-    let has_directory = match session.stat(&build.directory) {
-        Ok(_) => true,
-        Err(error) if error.failure() == Some(Refusal::NotFound) => false,
-        Err(error) => return Err(error.into()),
-    };
-    let mut steps = Vec::new();
-    for file in build.files() {
-        steps.push(match session.compare_file(&file.path, &file.bytes) {
-            Ok(Comparison::Same) => Step::Current,
-            Ok(Comparison::Differs { .. }) => Step::Old { exists: true },
-            Err(error) if error.failure() == Some(Refusal::NotFound) => Step::Old { exists: false },
-            Err(error) => return Err(error.into()),
-        });
-    }
-    Ok((has_directory, steps))
-}
-
-/// Reports the files of the directory that the build does not have, and removes
-/// the temporary files that an earlier deployment left of unchanged files. Those
-/// of the other files are overwritten.
-fn unused<T: Transport, C: Clock, O: Observer<Event>>(
-    session: &mut Session<'_, T, C>,
-    build: &Build,
-    progress: &Progress,
+    others: Vec<Other>,
     observer: &mut O,
 ) -> Result<(), Reason<O::Stop>> {
-    let is = |path: &DevicePath, name: &str| {
-        let own = path.as_str().rsplit('/').next().unwrap_or_default();
-        own.eq_ignore_ascii_case(name)
-    };
-    for entry in session.list(&build.directory)? {
-        let (EntryName::Whole(name) | EntryName::Cut(name)) = &entry.name;
-        if entry.attributes.kind == Kind::Directory
-            || build.files().any(|file| is(&file.path, name))
-        {
-            continue;
-        }
-        let mut files = build.files().zip(&progress.steps);
-        match files.find(|(file, _)| is(&file.temporary, name)) {
-            Some((file, Step::Current)) => {
-                session.remove(&file.temporary)?;
-                tell(observer, Event::TemporaryRemoved(file.temporary.clone()))?;
+    for other in others {
+        let event = match other {
+            Other::Leftover(path) => {
+                session.remove(&path)?;
+                Event::TemporaryRemoved(path)
             }
-            Some(_) => {}
-            None => {
-                let event = Event::UnusedFile {
-                    directory: build.directory.clone(),
-                    name: entry.name,
-                };
-                tell(observer, event)?;
-            }
-        }
+            Other::Unused(name) => Event::UnusedFile {
+                directory: build.directory.clone(),
+                name,
+            },
+        };
+        tell(observer, event)?;
     }
     Ok(())
 }
