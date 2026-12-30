@@ -1,0 +1,96 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Scenarios over the open texts of their project.
+
+use std::collections::BTreeMap;
+
+use nf_core::diagnostic::Diagnostic;
+use nf_core::model::{LoadedScenario, ProjectPath, SourceFile};
+
+use super::search::scenarios;
+use super::{OwnFiles, ScenarioView};
+use crate::snapshot::Version;
+use crate::storage::Storage;
+use crate::workspace::{OpenFile, Overlay, Workspace};
+
+/// Search and load of the scenarios of a project.
+///
+/// It owns the open texts of one [`Version`], so it can work in a thread of its own while the
+/// project goes on. For the user only: it has the content of every own file.
+#[derive(Debug, Clone)]
+pub struct ProjectScenarios {
+    version: Version,
+    /// Path of the project file.
+    project: ProjectPath,
+    files: BTreeMap<ProjectPath, OpenFile>,
+}
+
+impl<S: Storage> Workspace<S> {
+    /// Returns the access to the scenarios with the present texts, also when these do not load.
+    pub fn project_scenarios(&self) -> ProjectScenarios {
+        ProjectScenarios {
+            version: self.version(),
+            project: self.project.clone(),
+            files: self.files.clone(),
+        }
+    }
+}
+
+impl ProjectScenarios {
+    /// Returns the version of the texts.
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// Returns the scenarios in the directory of the project file and below it,
+    /// sorted by path, without those of other projects. A scenario with an error in its text can be one
+    /// of this project. `storage` is the one of the project.
+    pub fn list(&self, storage: &impl Storage) -> Vec<SourceFile> {
+        let own = OwnFiles::new(storage, self.files.keys());
+        let files = scenarios(storage).into_iter().filter_map(|name| {
+            let bytes = storage.read(&name).ok()?;
+            let (directory, _) = name.rsplit_once('/').unwrap_or(("", &name));
+            let is_own = own.is_of(&self.project, directory, &bytes);
+            is_own.then_some(SourceFile { name, bytes })
+        });
+        files.collect()
+    }
+
+    /// Loads a scenario, `file` with a path as [`list`](Self::list) gives it, with the open
+    /// texts in place of the saved ones.
+    ///
+    /// The paths of the result and of the diagnostics are relative to the directory of the
+    /// scenario, as [`LoadedScenario::load`] gives them.
+    pub fn load(
+        &self,
+        storage: &impl Storage,
+        file: SourceFile,
+    ) -> Result<LoadedScenario, Vec<Diagnostic>> {
+        let (directory, name) = file.name.rsplit_once('/').unwrap_or(("", &file.name));
+        let own = OwnFiles::new(storage, self.files.keys());
+        let view = ScenarioView {
+            own: &own,
+            texts: Overlay::new(storage, &self.files, None),
+            directory,
+        };
+        let scenario = SourceFile {
+            name: name.to_owned(),
+            bytes: file.bytes,
+        };
+        LoadedScenario::load(scenario, &view)
+    }
+}

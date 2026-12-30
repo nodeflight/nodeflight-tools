@@ -14,8 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Scenarios that use the old name of a renamed item.
+//! Scenarios of a project: those that use the old name of a renamed item, and the load of one
+//! over the open texts.
 
+mod open;
 mod search;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +34,8 @@ use crate::command::Command;
 use crate::storage::Storage;
 use crate::workspace::{OpenFile, Overlay};
 use search::join;
+
+pub use open::ProjectScenarios;
 
 /// Scenario that a rename leaves as it is, although it has the old name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -107,11 +111,10 @@ impl ScenarioSearch {
             file.present.clone_from(text);
         }
         let comparison = Comparison {
-            storage,
+            own: OwnFiles::new(storage, after.keys()),
             project: &self.project,
             before: &self.files,
             after: &after,
-            places: places(storage, after.keys()),
         };
         let scenarios = search::scenarios(storage).into_iter();
         let left = scenarios.filter_map(|path| {
@@ -123,15 +126,6 @@ impl ScenarioSearch {
         });
         left.collect()
     }
-}
-
-/// Returns the own files by the paths that the storage resolves them to.
-fn places<'a>(
-    storage: &impl Storage,
-    paths: impl Iterator<Item = &'a ProjectPath>,
-) -> BTreeMap<String, &'a ProjectPath> {
-    let places = paths.filter_map(|path| Some((storage.resolve(path).ok()?, path)));
-    places.collect()
 }
 
 fn has_word(bytes: &[u8], names: &BTreeSet<String>) -> bool {
@@ -165,13 +159,11 @@ fn project_of(scenario: &[u8]) -> Option<ProjectPath> {
 
 /// Own files of a project before and after a batch.
 struct Comparison<'a, S> {
-    storage: &'a S,
+    own: OwnFiles<'a, S>,
     /// Path of the project file.
     project: &'a ProjectPath,
     before: &'a BTreeMap<ProjectPath, OpenFile>,
     after: &'a BTreeMap<ProjectPath, OpenFile>,
-    /// Paths of the own files by resolved path.
-    places: BTreeMap<String, &'a ProjectPath>,
 }
 
 impl<S: Storage> Comparison<'_, S> {
@@ -181,8 +173,9 @@ impl<S: Storage> Comparison<'_, S> {
         graphs_of(bytes).iter().any(|graph| {
             let graph = join(directory, graph);
             // The batch itself takes care of an own file.
-            self.own(&graph).is_none()
+            self.own.find(&graph).is_none()
                 && self
+                    .own
                     .storage
                     .read(&graph)
                     .is_ok_and(|bytes| has_word(&bytes, names))
@@ -193,10 +186,7 @@ impl<S: Storage> Comparison<'_, S> {
     /// another project or does not use an old name.
     fn state(&self, path: &str, bytes: &[u8]) -> Option<ScenarioState> {
         let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
-        // A scenario whose project is not known can be one of this project.
-        if let Some(project) = project_of(bytes)
-            && self.own(&join(directory, &project)) != Some(self.project)
-        {
+        if !self.own.is_of(self.project, directory, bytes) {
             return None;
         }
         let file = SourceFile {
@@ -212,7 +202,7 @@ impl<S: Storage> Comparison<'_, S> {
         let is_new = |error: &&Diagnostic| {
             // An error of an own file can quote the renamed item, which makes it another
             // text and no other error.
-            self.own(&join(directory, &error.path)).is_none()
+            self.own.find(&join(directory, &error.path)).is_none()
                 && !known.contains(&finding(error, name))
         };
         let is_outdated = before.is_empty() || after.iter().any(|error| is_new(&error));
@@ -232,9 +222,9 @@ impl<S: Storage> Comparison<'_, S> {
         files: &BTreeMap<ProjectPath, OpenFile>,
     ) -> Vec<Diagnostic> {
         let view = ScenarioView {
-            comparison: self,
+            own: &self.own,
             // What it records is dropped: a scenario is no input of the project.
-            texts: Overlay::new(self.storage, files, None),
+            texts: Overlay::new(self.own.storage, files, None),
             directory,
         };
         let Err(mut errors) = runnable(scenario.clone(), &view) else {
@@ -243,10 +233,31 @@ impl<S: Storage> Comparison<'_, S> {
         errors.retain(|error| error.severity == Severity::Error);
         errors
     }
+}
+
+/// Own files of a project by their places in the storage.
+struct OwnFiles<'a, S> {
+    storage: &'a S,
+    /// Paths of the files by resolved path.
+    places: BTreeMap<String, &'a ProjectPath>,
+}
+
+impl<'a, S: Storage> OwnFiles<'a, S> {
+    fn new(storage: &'a S, paths: impl Iterator<Item = &'a ProjectPath>) -> Self {
+        let places = paths.filter_map(|path| Some((storage.resolve(path).ok()?, path)));
+        let places = places.collect();
+        Self { storage, places }
+    }
+
+    /// Returns whether a scenario of `directory` belongs to `project`. One whose project is
+    /// not known can be one of it.
+    fn is_of(&self, project: &ProjectPath, directory: &str, scenario: &[u8]) -> bool {
+        project_of(scenario).is_none_or(|path| self.find(&join(directory, &path)) == Some(project))
+    }
 
     /// Returns the own file that a path relative to the directory of the project leads to,
     /// also through a symbolic link or by another spelling.
-    fn own(&self, path: &str) -> Option<&ProjectPath> {
+    fn find(&self, path: &str) -> Option<&'a ProjectPath> {
         // The other files, most of them of a catalog, are not worth the look-up.
         let is_known = matches!(
             FileKind::of_path(path)?,
@@ -280,7 +291,7 @@ fn finding<'d>(error: &'d Diagnostic, name: &str) -> (&'d str, Option<Position>,
 
 /// Files by their paths relative to the directory of a scenario.
 struct ScenarioView<'a, S> {
-    comparison: &'a Comparison<'a, S>,
+    own: &'a OwnFiles<'a, S>,
     texts: Overlay<'a, S>,
     directory: &'a str,
 }
@@ -292,7 +303,7 @@ impl<S: Storage> Files for ScenarioView<'_, S> {
 
     fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
         let path = join(self.directory, path);
-        let own = self.comparison.own(&path);
+        let own = self.own.find(&path);
         self.texts.read(own.map_or(&path, |own| own.as_str()))
     }
 }

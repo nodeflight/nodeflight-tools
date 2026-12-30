@@ -101,6 +101,9 @@
 //! Hidden directories, output, ignored directories, other repositories, exported catalogs and
 //! symbolic links are left out, as in the language server.
 //!
+//! [`Workspace::project_scenarios`] lists the scenarios of the project, and loads one over the
+//! open texts for a run.
+//!
 //! # Copies
 //!
 //! [`Snapshot::copy`] gives a [`Selection`] of blocks, labels and notes of a graph as
@@ -197,7 +200,7 @@ pub use policy::Origin;
 pub use problem::{Fault, Faults, GraphItem, Problem, Site, Unplaced};
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
-pub use scenario::{ScenarioSearch, ScenarioState, ScenarioUse};
+pub use scenario::{ProjectScenarios, ScenarioSearch, ScenarioState, ScenarioUse};
 pub use shown::Scope;
 pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;

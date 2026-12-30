@@ -26,6 +26,7 @@ use std::rc::Rc;
 
 use nf_app::{Applied, Origin, ScenarioState, Storage, Workspace};
 use nf_core::catalog::Listing;
+use nf_core::model::{LoadedScenario, SourceFile};
 use nf_core::netlist::{Directory, Files as Read, ReadError};
 use support::{Files, Memory, commands, projects};
 
@@ -412,4 +413,62 @@ fn a_search_that_fails_refuses_nothing() {
     assert_eq!((applied.files.len(), directories.get()), (2, 0));
     assert_eq!(applied.scenarios(workspace.storage()), []);
     assert_eq!(directories.get(), 1);
+}
+
+/// Loads a scenario over the open texts, with the bytes that the storage has.
+fn load(workspace: &Memory, path: &str) -> Result<LoadedScenario, Vec<String>> {
+    let storage = workspace.storage();
+    let file = SourceFile {
+        name: path.to_owned(),
+        bytes: storage.read(path).expect("scenario is readable"),
+    };
+    let loaded = workspace.project_scenarios().load(storage, file);
+    loaded.map_err(|errors| errors.iter().map(ToString::to_string).collect())
+}
+
+#[test]
+fn the_list_has_the_scenarios_of_the_project() {
+    let mut files = files();
+    let other = PI_TEXT.replace("loop-sim.nfproj", "other.nfproj");
+    files.insert("scenarios/graphs/other.nfscen".to_owned(), other.into());
+    files.insert("broken.nfscen".to_owned(), "nodeflight-scenario {".into());
+    let workspace = open(&files);
+    let scenarios = workspace.project_scenarios();
+    assert_eq!(scenarios.version(), workspace.version());
+    let expected = ["broken.nfscen", PI, LOOP, STEP];
+    let list = scenarios.list(workspace.storage());
+    let paths: Vec<_> = list.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(paths, expected);
+    assert_eq!(list[1].bytes, files[PI]);
+}
+
+#[test]
+fn a_scenario_loads_over_the_open_texts() {
+    let files = files();
+    let mut workspace = open(&files);
+    let before = workspace.project_scenarios();
+    assert!(load(&workspace, PI).is_ok());
+    apply(&mut workspace, &[rename("outport", "pi", "u", "command")]);
+    let loaded = load(&workspace, PI).expect("scenario loads");
+    let text = |loaded: &LoadedScenario| {
+        let mut files = loaded.project().files();
+        let file = files.find(|file| file.name == "../../pi.nfgraph");
+        String::from_utf8(file.expect("graph is an input").bytes.clone()).expect("text is UTF-8")
+    };
+    assert!(text(&loaded).contains("command"));
+    // The access keeps the texts that it was made with.
+    let file = SourceFile {
+        name: PI.to_owned(),
+        bytes: files[PI].clone(),
+    };
+    let loaded = before.load(workspace.storage(), file);
+    assert!(!text(&loaded.expect("scenario loads")).contains("command"));
+}
+
+#[test]
+fn errors_of_a_scenario_have_its_directory() {
+    let mut files = files();
+    projects::edit(&mut files, LOOP, "loop.nfgraph", "gone.nfgraph");
+    let errors = load(&open(&files), LOOP).expect_err("graph is missing");
+    assert!(errors[0].starts_with("loop.nfscen:"), "{errors:?}");
 }
