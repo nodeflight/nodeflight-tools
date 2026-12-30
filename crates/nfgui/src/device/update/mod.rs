@@ -38,7 +38,8 @@ pub use updates::{Demand, Updates};
 
 #[cfg(test)]
 use {
-    job::{Cancel, Job, run},
+    job::{Job, run},
+    nf_device::cancel::Cancel,
     state::Update,
     view::show,
 };

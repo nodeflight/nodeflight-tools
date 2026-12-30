@@ -1030,7 +1030,7 @@ impl App {
                 Some(_) => ProjectState::ReadOnly,
             },
             has_device: self.device.is_on(),
-            is_updating: self.device.updates().is_working(),
+            job: self.device.job(),
             has_live_values: self.device.live().is_on(),
             // A save takes the text of a field along.
             has_unsaved: self.inspector.is_typing()

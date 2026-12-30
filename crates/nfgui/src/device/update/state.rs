@@ -22,13 +22,14 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use nf_device::Failure;
+use nf_device::cancel::{Cancel, Request};
 use nf_device::observer::{Progress, Reason};
 use nf_device::update::{Event, InternalFiles, Left, LoaderChip, Refused, Updated};
 use nfcp::state::LoadStatus;
 
 use super::job::{
-    self, Board, Cancel, Cancelled, Chip, Connected, Ended, Exception, Interrupted, Job, Report,
-    Source, Summary, Unfinished, UpdateJob,
+    self, Board, Cancelled, Chip, Connected, Ended, Exception, Interrupted, Job, Report, Source,
+    Summary, Unfinished, UpdateJob,
 };
 use crate::guard::Guard;
 use crate::host::Wake;
@@ -190,7 +191,7 @@ impl Update {
     /// Asks a job to stop. Returns `false` when one goes on to its end.
     pub fn stop(&self) -> bool {
         match &self.phase {
-            Phase::Working(working) => working.cancel.request(),
+            Phase::Working(working) => working.cancel.cancel() == Request::InTime,
             Phase::Question(_) | Phase::End(_) => true,
         }
     }
@@ -432,7 +433,7 @@ impl Update {
     }
 
     fn work(&mut self, question: Question, task: Task) -> Cancel {
-        let cancel = Cancel::default();
+        let cancel = Cancel::new();
         self.go(Phase::Working(Working {
             task,
             question,
@@ -759,7 +760,7 @@ impl Working {
 
     /// Returns whether the user has asked for a stop in time.
     pub fn is_stopping(&self) -> bool {
-        self.cancel.is_requested()
+        self.cancel.is_due()
     }
 }
 

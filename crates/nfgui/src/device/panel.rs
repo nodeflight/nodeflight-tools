@@ -113,9 +113,11 @@ fn content(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: &
         Link::Opening { port, .. } => {
             ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
         }
-        Link::Working { port, board, .. } => {
+        Link::Working {
+            kind, port, board, ..
+        } => {
             let path = port.path.display();
-            let text = format!("Firmware update in place of connection at {path}");
+            let text = format!("{} in place of connection at {path}", kind.title());
             ui.add(Label::new(text).wrap());
             ui.separator();
             ui.weak("Last state");
@@ -199,10 +201,12 @@ fn error(ui: &mut Ui, text: String) {
 }
 
 fn connect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
-    let can_connect = !device.updates.is_working();
-    let button = ui.add_enabled(can_connect, Button::new("Connect..."));
-    let button = button.on_hover_text("Choose the port of a device");
-    let button = button.on_disabled_hover_text("Firmware update runs");
+    let job = device.job();
+    let button = ui.add_enabled(job.is_none(), Button::new("Connect..."));
+    let mut button = button.on_hover_text("Choose the port of a device");
+    if let Some(job) = job {
+        button = button.on_disabled_hover_text(job.barrier());
+    }
     if button.clicked() {
         requests.push(Request::ChooseDevice);
     }
@@ -418,9 +422,11 @@ pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect 
     let visuals = ui.visuals();
     let (error, warning) = (visuals.error_fg_color, visuals.warn_fg_color);
     let (text, color) = match &device.link {
-        Link::Disconnected(_) if device.updates.is_working() => ("Firmware update".into(), None),
-        Link::Disconnected(Cause::User) => ("Not connected".to_owned(), None),
-        Link::Disconnected(Cause::Ended(_)) => ("Connection ended".to_owned(), Some(error)),
+        Link::Disconnected(cause) => match (device.job(), cause) {
+            (Some(job), _) => (job.title().to_owned(), None),
+            (None, Cause::User) => ("Not connected".to_owned(), None),
+            (None, Cause::Ended(_)) => ("Connection ended".to_owned(), Some(error)),
+        },
         Link::Opening { .. } => ("Connecting".to_owned(), None),
         Link::Connected { board, .. } => {
             let relation = verdict.map(|verdict| &verdict.relation);
@@ -436,8 +442,8 @@ pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect 
             let short = relation.map_or("connected".into(), Relation::short);
             (format!("{}: {short}", board.state().target), color)
         }
-        Link::Working { board, .. } => {
-            let text = format!("{}: firmware update", board.state().target);
+        Link::Working { kind, board, .. } => {
+            let text = format!("{}: {}", board.state().target, kind.name());
             (text, None)
         }
         Link::Lost { board, .. } => (format!("{}: link lost", board.state().target), Some(error)),

@@ -23,6 +23,7 @@ mod chooser;
 mod compare;
 mod content;
 mod files;
+mod job;
 mod live;
 mod log;
 mod panel;
@@ -58,6 +59,7 @@ use worker::{Answer, End, Job, Leaving, Message, Reading, Request, Sought, Task,
 pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
+pub use job::Kind as JobKind;
 pub use live::{Live, Scene};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
@@ -102,12 +104,9 @@ const VALUE_LINK_LOST: &str =
     "[device error]: Link to device lost before end of change, value on device not known";
 const VALUE_CONNECTION_ENDED: &str =
     "[device error]: Connection ended before end of change, value on device not known";
-const VALUE_UPDATE: &str =
-    "[device error]: Firmware update before end of change, value on device not known";
 const NO_DEVICE: &str = "No connected device";
 const NOT_MATCHED: &str = "[device error]: No device with configuration of project";
 const LINK_LOST: &str = "[file error]: Read ended, link to device lost";
-const READ_UPDATE: &str = "[file error]: Read ended by firmware update";
 const CONNECTION_ENDED: &str = "[file error]: Read ended with connection";
 
 /// Condition for work after which a board starts. The editor cannot know whether a vehicle is
@@ -165,6 +164,7 @@ enum Link {
     },
     /// A job has the port of the device in place of a session.
     Working {
+        kind: JobKind,
         port: PortInfo,
         worker: Worker,
         board: Board,
@@ -278,6 +278,11 @@ impl Device {
         !matches!(self.link, Link::Disconnected(Cause::User)) || !self.updates.is_idle()
     }
 
+    /// Returns the kind of the job that runs, with or without a connection.
+    pub fn job(&self) -> Option<JobKind> {
+        self.updates.is_working().then_some(JobKind::Update)
+    }
+
     pub fn updates(&self) -> &Updates {
         &self.updates
     }
@@ -318,7 +323,7 @@ impl Device {
             Link::Connected { worker, .. }
             | Link::Working { worker, .. }
             | Link::Lost { worker, .. } => {
-                worker.ask(Request::Update(Box::new(assignment)));
+                worker.ask(Request::Job(job::Assignment::Update(Box::new(assignment))));
                 Vec::new()
             }
             // A thread without a device can end at any time.
@@ -405,7 +410,7 @@ impl Device {
             return Some(Barrier::Other(match self.link {
                 Link::Opening { .. } => "Connecting to the device",
                 Link::Lost { .. } => "Link to the device lost",
-                Link::Working { .. } => "Firmware update runs",
+                Link::Working { kind, .. } => kind.barrier(),
                 Link::Disconnected(_) | Link::Connected { .. } => NO_DEVICE,
             }));
         };
@@ -606,10 +611,13 @@ impl Device {
                 self.expire_file();
             }
             match message {
-                Message::Working => {
+                Message::Working(kind) => {
                     self.live.interrupt();
-                    self.stop_read(READ_UPDATE);
-                    found.extend(self.end_tasks(VALUE_UPDATE));
+                    self.stop_read(&format!("[file error]: Read ended by {}", kind.name()));
+                    found.extend(self.end_tasks(&format!(
+                        "[device error]: {} before end of change, value on device not known",
+                        kind.title()
+                    )));
                 }
                 Message::Lost(_) => {
                     self.live.interrupt();
@@ -862,7 +870,7 @@ impl Link {
             (Self::Connected { board, .. }, Message::State { run, reading, .. }) => {
                 board.run != *run || board.state().load != reading.state.load
             }
-            (_, Message::Working | Message::Lost(_) | Message::Ended(_)) => true,
+            (_, Message::Working(_) | Message::Lost(_) | Message::Ended(_)) => true,
             _ => false,
         }
     }
@@ -935,8 +943,9 @@ impl Link {
                     board,
                     ..
                 },
-                Message::Working,
+                Message::Working(kind),
             ) => Self::Working {
+                kind,
                 port,
                 worker,
                 board,
@@ -1007,6 +1016,7 @@ impl Link {
                     port,
                     worker,
                     board,
+                    ..
                 }
                 | Self::Lost {
                     port,

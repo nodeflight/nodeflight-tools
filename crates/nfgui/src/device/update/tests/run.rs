@@ -274,7 +274,7 @@ fn a_cancel_at_every_event() {
         let mut update = case.question();
         let events = case.work(&mut update, Act::Start, |event, cancel| {
             if event_name(event) == *name {
-                cancel.request();
+                cancel.cancel();
             }
         });
         assert!(events.contains(&(*name).to_owned()));
@@ -305,7 +305,7 @@ fn a_cancel_during_the_check_leaves_the_firmware_running() {
     let files = InternalFiles::Keep;
     update.question_mut().unwrap().set_internal(files);
     let events = case.work(&mut update, Act::Start, |_, cancel| {
-        cancel.request();
+        cancel.cancel();
     });
     assert_eq!(events, ["KeptModules", "Device"]);
     assert!(is_cancelled(&update));
@@ -321,7 +321,7 @@ fn a_cancel_before_the_first_event_asks_the_board_nothing() {
         panic!("a job begins");
     };
     update.act(Act::Cancel, &case.backups);
-    assert!(cancel.is_requested());
+    assert!(cancel.is_due());
     let requests = case.board.nfcp().requests().len();
     run_job(&case.board, &job, &cancel, &mut |report| {
         update.take(report)
@@ -505,7 +505,7 @@ fn a_cancelled_look() {
     case.board.press_button();
     let mut update = case.unconnected();
     let events = case.work(&mut update, Act::Look, |_, cancel| {
-        cancel.request();
+        cancel.cancel();
     });
     assert_eq!(events, ["BootLoaderFound", "Reading"]);
     let outcome = &end(&update).outcome;
@@ -621,13 +621,13 @@ fn jobs_and_reports_can_go_to_a_thread() {
     let work = std::thread::spawn({
         let cancel = cancel.clone();
         move || {
-            while !cancel.is_requested() {
+            while !cancel.is_due() {
                 std::thread::yield_now();
             }
             Task::Look
         }
     });
-    cancel.request();
+    cancel.cancel();
     assert_eq!(work.join().unwrap(), Task::Look);
 }
 
@@ -646,7 +646,7 @@ fn a_cancel_at_every_event_with_the_content_on_the_board() {
         let mut update = case.question();
         let told = case.work(&mut update, Act::Start, |event, cancel| {
             if event_name(event) == *name {
-                cancel.request();
+                cancel.cancel();
             }
         });
         if number < last {

@@ -26,7 +26,7 @@ use nf_diagram::{
 };
 
 use crate::catalog::CatalogView;
-use crate::device;
+use crate::device::{self, JobKind};
 use crate::dock::PanelKind;
 use crate::focus::Step;
 use crate::stages::StageAct;
@@ -250,8 +250,8 @@ pub struct Situation {
     pub project: ProjectState,
     /// The window has a device, or tries to reach one.
     pub has_device: bool,
-    /// A firmware update runs, with or without a device of the window.
-    pub is_updating: bool,
+    /// Kind of the job on a device that runs, with or without a device of the window.
+    pub job: Option<JobKind>,
     /// The wires have the values of the device.
     pub has_live_values: bool,
     pub has_unsaved: bool,
@@ -478,8 +478,10 @@ impl Action {
             Self::ShowChanges if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
             Self::Connect if situation.has_device => return Err("Device is connected"),
-            Self::Connect if situation.is_updating => return Err("Firmware update runs"),
-            Self::Connect => Request::ChooseDevice,
+            Self::Connect => match situation.job {
+                Some(job) => return Err(job.barrier()),
+                None => Request::ChooseDevice,
+            },
             Self::LiveValues => Request::View(ViewCommand::ShowLiveValues(!self.is_on(situation))),
             Self::Client => Request::ShowClient,
             Self::Undo => match &situation.undo {

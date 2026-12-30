@@ -19,11 +19,9 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::convert::Infallible;
-use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,6 +30,7 @@ use nf_core::catalog::read_board;
 use nf_core::digest::Digest;
 use nf_core::netlist::SourceFile;
 use nf_device::build::Build;
+use nf_device::cancel::{Cancel, Interruptible};
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
 use nf_device::failure::{Failure, is_silent};
 use nf_device::live::{Event, LiveError, LiveValues};
@@ -49,8 +48,9 @@ use nfcp::{Client, Clock, Error, Session, Transport};
 
 use super::content::Content;
 use super::files::Folder;
+use super::job::{Assignment, Kind};
 use super::log::{self, Gap};
-use super::update::{Aftermath, Assignment};
+use super::update::{self, Aftermath};
 use crate::host::Wake;
 
 /// Time between two readings of the state.
@@ -59,10 +59,9 @@ pub const INTERVAL: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_secs(1);
 /// Longest wait on the port before the thread looks for requests and for its end.
 const SLICE: Duration = Duration::from_millis(50);
-/// Time for a device to confirm the end of its session.
-const FAREWELL: Duration = Duration::from_millis(300);
-/// Longest wait of the program for the end of the thread: the farewell with some time for
-/// the port. An operation of the system that takes longer ends with the program.
+/// Longest wait of the program for the end of the thread: the 300 ms in which an
+/// [`Interruptible`] ends the session, with some time for the port. An operation of the system
+/// that takes longer ends with the program.
 const LAST_WAIT: Duration = Duration::from_millis(600);
 
 /// Time between two messages about the progress of a file.
@@ -79,7 +78,7 @@ const BOARD: &str = "/int/board.nfboard";
 pub struct Ticket(pub u64);
 
 /// Work of the thread for the window. Each one except [`Request::Cancel`],
-/// [`Request::Show`] and [`Request::Update`] has its [`Answer`].
+/// [`Request::Show`] and [`Request::Job`] has its [`Answer`].
 /// Only a [`Job::Set`] and an update write on the device.
 #[derive(Debug)]
 pub enum Request {
@@ -108,9 +107,9 @@ pub enum Request {
     /// Reads the present values of these sources from now on, in place of the last ones. The
     /// thread sends [`Message::Live`].
     Show(Sought),
-    /// Gives up the port for a job of the window for updates, and looks for the device again
-    /// after it. The job has its own way for reports.
-    Update(Box<Assignment>),
+    /// Gives up the port for a job, and looks for the device again after it. The job has its own
+    /// way for reports.
+    Job(Assignment),
 }
 
 /// Sources whose present values the window shows.
@@ -130,7 +129,7 @@ pub struct Run {
     pub chip: Option<ChipId>,
     /// Restarts since the connection.
     pub restarts: usize,
-    /// Number of times that the link was lost.
+    /// Number of times that the link was lost or given to a job.
     pub losses: usize,
 }
 
@@ -141,7 +140,7 @@ impl Run {
         if self.chip != earlier.chip {
             Some("[device error]: Other device since display of value")
         } else if self.losses != earlier.losses {
-            Some("[device error]: Link to device lost since display of value")
+            Some("[device error]: Connection interrupted since display of value")
         } else if self.restarts != earlier.restarts {
             Some("[device error]: Device restarted since display of value")
         } else {
@@ -256,8 +255,8 @@ pub enum Message {
         at: Instant,
         news: Result<Vec<Event>, String>,
     },
-    /// A job has the port. The thread looks for the device after it.
-    Working,
+    /// A job of this kind has the port. The thread looks for the device after it.
+    Working(Kind),
     /// The device is out of reach. The thread tries again.
     Lost(String),
     /// The last message: the thread ends.
@@ -302,7 +301,7 @@ pub trait DeviceAccess: Send + Sync {
     fn serve(&self, port: &PortInfo, line: Line);
 
     /// Does a job of the window for updates without a connection.
-    fn work(&self, assignment: Assignment);
+    fn work(&self, assignment: update::Assignment);
 }
 
 impl<C: Connector + Send + Sync> DeviceAccess for C {
@@ -314,12 +313,12 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
         let Line {
             requests,
             outbox,
-            is_ended,
+            cancel,
         } = line;
         let clock = self.clock();
         let mut server = Server {
             start: clock.now(),
-            patience: Rc::new(Patience { clock, is_ended }),
+            patience: Rc::new(Patience { clock, cancel }),
             port: port.clone(),
             requests,
             outbox,
@@ -335,7 +334,7 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
         }
     }
 
-    fn work(&self, assignment: Assignment) {
+    fn work(&self, assignment: update::Assignment) {
         assignment.run(self);
     }
 }
@@ -344,7 +343,7 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
 /// its port.
 pub fn work(
     access: Arc<dyn DeviceAccess>,
-    assignment: Assignment,
+    assignment: update::Assignment,
     last: Option<Leaving>,
 ) -> Leaving {
     let (done, end) = channel();
@@ -360,7 +359,7 @@ pub fn work(
 pub struct Line {
     requests: Receiver<Request>,
     outbox: Outbox,
-    is_ended: Arc<AtomicBool>,
+    cancel: Cancel,
 }
 
 struct Outbox {
@@ -386,11 +385,11 @@ pub struct Worker {
 }
 
 /// Lets the connection go on for as long as it lives.
-struct Hold(Arc<AtomicBool>);
+struct Hold(Cancel);
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.end();
     }
 }
 
@@ -423,14 +422,14 @@ impl Worker {
         let (requests, waiting) = channel();
         let (sender, messages) = channel();
         let (done, end) = channel();
-        let is_ended = Arc::new(AtomicBool::new(false));
+        let cancel = Cancel::new();
         let line = Line {
             requests: waiting,
             outbox: Outbox {
                 messages: sender,
                 wake,
             },
-            is_ended: is_ended.clone(),
+            cancel: cancel.clone(),
         };
         thread::spawn(move || {
             let _done: Sender<Infallible> = done;
@@ -441,7 +440,7 @@ impl Worker {
             requests,
             messages,
             done: Leaving(end),
-            _hold: Hold(is_ended),
+            _hold: Hold(cancel),
         }
     }
 
@@ -465,12 +464,12 @@ impl Worker {
 /// Bounds the waits of the thread once the window has ended the connection.
 struct Patience<K> {
     clock: K,
-    is_ended: Arc<AtomicBool>,
+    cancel: Cancel,
 }
 
 impl<K: Clock> Patience<K> {
     fn is_ended(&self) -> bool {
-        self.is_ended.load(Ordering::Acquire)
+        self.cancel.is_ended()
     }
 
     /// Waits. Returns whether the connection goes on.
@@ -512,58 +511,6 @@ impl<K: Clock> Clock for SharedClock<K> {
     }
 }
 
-/// Port whose waits end soon after the end of the connection.
-struct Interruptible<T, K> {
-    port: T,
-    patience: Rc<Patience<K>>,
-    /// Time at which the port has noticed the end of the connection.
-    noticed: Option<Duration>,
-}
-
-impl<T, K: Clock> Interruptible<T, K> {
-    /// Fails once after the end of the connection, which gives up the request that runs, and
-    /// again after the time for the farewell.
-    fn check(&mut self) -> io::Result<()> {
-        if !self.patience.is_ended() {
-            return Ok(());
-        }
-        let now = self.patience.clock.now();
-        match self.noticed {
-            None => {
-                self.noticed = Some(now);
-                let error = "Connection ended by user";
-                Err(io::Error::new(ErrorKind::ConnectionAborted, error))
-            }
-            Some(since) if now >= since + FAREWELL => Err(ErrorKind::TimedOut.into()),
-            Some(_) => Ok(()),
-        }
-    }
-}
-
-impl<T: Transport, K: Clock> Transport for Interruptible<T, K> {
-    fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> io::Result<usize> {
-        let end = self.patience.clock.now().saturating_add(timeout);
-        loop {
-            self.check()?;
-            let rest = end.saturating_sub(self.patience.clock.now());
-            let count = self.port.read(buffer, rest.min(SLICE))?;
-            if count > 0 || self.patience.clock.now() >= end {
-                return Ok(count);
-            }
-        }
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.check()?;
-        self.port.write(bytes)
-    }
-
-    fn reopen(&mut self) -> io::Result<()> {
-        self.check()?;
-        self.port.reopen()
-    }
-}
-
 /// Device of the connection.
 struct Known {
     chip: Option<ChipId>,
@@ -574,14 +521,14 @@ struct Known {
 enum Break {
     Error(Error),
     OtherChip(End),
-    Job(Box<Assignment>),
+    Job(Assignment),
 }
 
 /// Why the thread leaves a session on a chip.
 enum Halt {
     Error(Error),
     /// A job needs the port.
-    Job(Box<Assignment>),
+    Job(Assignment),
 }
 
 impl From<Error> for Halt {
@@ -596,7 +543,7 @@ enum Next {
     End(Option<End>),
     Reconnect,
     /// The port is closed, and this job comes before the next session.
-    Job(Box<Assignment>),
+    Job(Assignment),
 }
 
 /// Reason why an attempt has no session.
@@ -771,7 +718,7 @@ impl<K: Clock> Server<K> {
                 }
                 Next::Job(assignment) => {
                     last = None;
-                    let answered = match self.work(connector, *assignment) {
+                    let answered = match self.work(connector, assignment) {
                         Ok(answered) => answered,
                         Err(end) => return Some(end),
                     };
@@ -802,9 +749,9 @@ impl<K: Clock> Server<K> {
 
     /// Takes the job that the window has given while there is no session. The window asks for
     /// everything else again when the device is back.
-    fn next_job(&self) -> Option<Box<Assignment>> {
+    fn next_job(&self) -> Option<Assignment> {
         self.requests.try_iter().find_map(|request| match request {
-            Request::Update(assignment) => Some(assignment),
+            Request::Job(assignment) => Some(assignment),
             _ => None,
         })
     }
@@ -816,9 +763,13 @@ impl<K: Clock> Server<K> {
         connector: &C,
         assignment: Assignment,
     ) -> Result<Option<PathBuf>, End> {
-        self.lose(Gap::Update);
-        self.outbox.send(Message::Working);
-        match assignment.run(connector) {
+        let kind = assignment.kind();
+        self.lose(Gap::Job(kind));
+        self.outbox.send(Message::Working(kind));
+        let aftermath = match assignment {
+            Assignment::Update(assignment) => assignment.run(connector),
+        };
+        match aftermath {
             Aftermath::Search => Ok(None),
             Aftermath::Answered(path) => Ok(Some(path)),
             Aftermath::BootLoader => Err(End::BootLoader),
@@ -831,7 +782,7 @@ impl<K: Clock> Server<K> {
         self.sought = None;
         self.requests.try_iter().for_each(drop);
         // A session that ends before its first state was no return of the device.
-        if self.held.replace(Held::Lost).is_none() || gap == Gap::Update {
+        if self.held.replace(Held::Lost).is_none() || matches!(gap, Gap::Job(_)) {
             self.tell_log(&[gap], Vec::new());
         }
         self.losses += 1;
@@ -879,11 +830,8 @@ impl<K: Clock> Server<K> {
     ) -> Result<Next, Miss> {
         let port = connector.open(&path);
         let port = port.map_err(|error| Miss::Failed(error.to_string()))?;
-        let port = Interruptible {
-            port,
-            patience: self.patience.clone(),
-            noticed: None,
-        };
+        let clock = SharedClock(self.patience.clone());
+        let port = Interruptible::new(port, clock, self.patience.cancel.clone());
         let patience = self.patience.clone();
         let mut client = Client::new(port, &*patience);
         let session = client.open().map_err(|error| match error {
@@ -987,7 +935,12 @@ impl<K: Clock> Server<K> {
             told: None,
             stage: Stage::Unloaded,
         };
-        let result = self.serve(session, chip, &mut work, &mut live);
+        let mut result = self.serve(session, chip, &mut work, &mut live);
+        if let Err(Halt::Job(assignment)) = result {
+            // The end of the session ends the streams of a device that has not answered.
+            let _ = end_streams(session, &mut live);
+            result = Err(Halt::Job(assignment));
+        }
         if let Err(halt) = &result {
             // The open file is gone with the session.
             match work.background.take() {
@@ -1006,7 +959,10 @@ impl<K: Clock> Server<K> {
                 &self.outbox,
                 &match halt {
                     Halt::Error(error) => error.to_string(),
-                    Halt::Job(_) => "[device error]: Request ended by firmware update".to_owned(),
+                    Halt::Job(assignment) => {
+                        let job = assignment.kind().name();
+                        format!("[device error]: Request ended by {job}")
+                    }
                 },
             );
         }
@@ -1198,7 +1154,7 @@ impl<K: Clock> Server<K> {
                     Ok(path) => self.waiting.push_back(Waiting::File(path, Purpose::Name)),
                     Err(_) => self.outbox.send(Message::Answer(Answer::Name(None))),
                 },
-                Request::Update(assignment) => return Err(Halt::Job(assignment)),
+                Request::Job(assignment) => return Err(Halt::Job(assignment)),
                 Request::Running { ticket, deployed } => {
                     let read = Waiting::Running { ticket, deployed };
                     self.waiting.push_back(read);
@@ -1753,6 +1709,14 @@ fn board_name(bytes: Vec<u8>) -> Option<String> {
     let name = BOARD.to_owned();
     let board = read_board(&SourceFile { name, bytes });
     board.ok().map(|board| board.name)
+}
+
+/// Ends every stream of a session on the device, before the session closes for a job.
+fn end_streams<T: Transport, C: Clock, K: Clock>(
+    session: &mut Session<'_, T, C>,
+    live: &mut Live<K>,
+) -> Result<(), Error> {
+    live.end(session)
 }
 
 /// Returns whether nothing more can be asked in the session as it was.

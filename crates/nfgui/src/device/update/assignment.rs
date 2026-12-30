@@ -20,10 +20,11 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
+use nf_device::cancel::Cancel;
 use nf_device::connect::Connector;
 use nf_device::update::{Event, Left};
 
-use super::job::{Board, Cancel, Ended, Job, Report, Unfinished, Unstarted, run};
+use super::job::{Board, Ended, Job, Report, Unfinished, Unstarted, run};
 use crate::host::Wake;
 
 /// Job with the way for its reports. An update that no thread begins ends with a report of

@@ -233,7 +233,7 @@ fn reports_lead_from_the_question_to_the_end() {
     assert!(update.is_writing());
     let updated = Updated::Running(LoadStatus::Complete);
     update.take(Report::Ended(Ended::Update(Ok(updated))));
-    assert!(!update.is_working() && !cancel.is_requested());
+    assert!(!update.is_working() && !cancel.is_due());
     assert_eq!(end(&update).events().len(), 4);
     update.act(Act::Close, &case.backups);
     assert!(question(&update).board().is_none());
@@ -248,7 +248,7 @@ fn a_closed_window_asks_for_a_stop() {
         update.act(Act::Close, &case.backups),
         Some(Order::Close)
     ));
-    assert!(cancel.is_requested() && update.is_working());
+    assert!(cancel.is_due() && update.is_working());
     update.take(failed(Reason::Stopped(Cancelled), Left::Restarted));
     assert_eq!(end(&update).ways(), [Way::TryAgain]);
 }

@@ -28,6 +28,7 @@ use nf_core::Shown;
 use nf_device::show;
 use nfcp::mgmt::LogMessage;
 
+use super::job::Kind as Job;
 use super::{Act, Device};
 use crate::bars::{self, counted, keyed};
 use crate::command::Request;
@@ -60,8 +61,8 @@ pub enum Gap {
     /// A connection begins.
     Connected,
     Lost,
-    /// An update of the firmware takes the port.
-    Update,
+    /// A job takes the port.
+    Job(Job),
     Reconnected,
     Restarted,
 }
@@ -71,7 +72,7 @@ impl Gap {
         match self {
             Self::Connected => "-- Connected --",
             Self::Lost => "-- Link lost --",
-            Self::Update => "-- Firmware update --",
+            Self::Job(Job::Update) => "-- Firmware update --",
             Self::Reconnected => "-- Connected again, log lines missed --",
             Self::Restarted => "-- Device restarted, first log lines missed --",
         }
@@ -418,7 +419,7 @@ fn job(ui: &Ui, entry: &Entry, needle: Option<&Needle>) -> LayoutJob {
     let color = match &entry.kind {
         Kind::Line(_) => visuals.text_color(),
         Kind::Gap(Gap::Connected) => visuals.weak_text_color(),
-        Kind::Gap(Gap::Lost | Gap::Update | Gap::Reconnected | Gap::Restarted) => {
+        Kind::Gap(Gap::Lost | Gap::Job(_) | Gap::Reconnected | Gap::Restarted) => {
             visuals.warn_fg_color
         }
     };

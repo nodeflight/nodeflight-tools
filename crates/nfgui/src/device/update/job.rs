@@ -17,15 +17,16 @@
 //! Work of an update, as a value that the window gives to the thread with the port, and what
 //! that thread reports back.
 
+use std::convert::Infallible;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::SystemTime;
 
 use nf_core::digest::Digest;
 use nf_device::Failure;
+use nf_device::cancel::{Cancel, Cancellable, Moment, WorkEvent};
 use nf_device::connect::Connector;
 use nf_device::observer::{Observer, Progress, Reason, Step};
 use nf_device::state::State;
@@ -335,44 +336,6 @@ pub struct UpdateJob {
     pub backups: Option<PathBuf>,
 }
 
-/// Request to stop a job. Clones are of the same job.
-///
-/// The step to the new content and the request exclude each other, so a request is either in
-/// time or has no effect.
-#[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<AtomicU8>);
-
-/// Neither a request nor the new content yet.
-const OPEN: u8 = 0;
-const REQUESTED: u8 = 1;
-/// The write has begun, or the board has the content already.
-const CLOSED: u8 = 2;
-
-impl Cancel {
-    /// Asks the job to stop at its next event. Returns `false` without any effect once the write
-    /// has begun or was found to be needless: the board then has to start its content.
-    pub fn request(&self) -> bool {
-        self.exchange(REQUESTED) != Err(CLOSED)
-    }
-
-    pub fn is_requested(&self) -> bool {
-        self.0.load(Ordering::Acquire) == REQUESTED
-    }
-
-    /// Returns whether the job stops at an event.
-    fn is_due_at(&self, event: &Event) -> bool {
-        match event {
-            Event::Writing { .. } | Event::FlashUnchanged => self.exchange(CLOSED).is_err(),
-            _ => self.is_requested(),
-        }
-    }
-
-    fn exchange(&self, next: u8) -> Result<u8, u8> {
-        self.0
-            .compare_exchange(OPEN, next, Ordering::AcqRel, Ordering::Acquire)
-    }
-}
-
 /// Stop of a job by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cancelled;
@@ -443,14 +406,16 @@ pub fn run<C: Connector>(
 ) {
     let mut reporter = Reporter {
         cancel,
+        gate: Cancellable::new(cancel, |_| Ok(())),
         report,
         told: None,
     };
     let ended = match job {
-        Job::Look if cancel.is_requested() => Ended::Look(Err(Reason::Stopped(Cancelled))),
+        Job::Look if cancel.is_due() => Ended::Look(Err(Reason::Stopped(Cancelled))),
         Job::Look => Ended::Look(look(connector, &mut reporter).map(Box::new)),
         Job::Update(job) => Ended::Update(job.run(connector, &mut reporter)),
     };
+    drop(reporter);
     report(Report::Ended(ended));
 }
 
@@ -490,15 +455,27 @@ impl UpdateJob {
                 Some(free_path(directory, board, self.board.build(), now))
             }
         };
-        if cancel.is_requested() {
+        if cancel.is_due() {
             return Err(Unstarted::Cancelled);
         }
         Ok((content, path))
     }
 }
 
+/// Place in the work, without the content of its event.
+struct Place(Moment);
+
+impl WorkEvent for Place {
+    fn moment(&self) -> Moment {
+        self.0
+    }
+}
+
 struct Reporter<'a> {
     cancel: &'a Cancel,
+    /// Decides on each event before its report: a request that comes with the report stops the
+    /// job at the next event.
+    gate: Cancellable<'a, fn(Place) -> Result<(), Infallible>>,
     report: &'a mut dyn FnMut(Report),
     /// Step and percentage of the last report of a progress.
     told: Option<(Step, usize)>,
@@ -508,12 +485,12 @@ impl Observer<Event> for Reporter<'_> {
     type Stop = Cancelled;
 
     fn event(&mut self, event: Event) -> Result<(), Cancelled> {
-        let is_due = self.cancel.is_due_at(&event);
+        let decision = self.gate.event(Place(event.moment()));
         // A write that does not begin is no event for the window.
-        if !(is_due && matches!(event, Event::Writing { .. })) {
+        if decision.is_ok() || !matches!(event, Event::Writing { .. }) {
             (self.report)(Report::Event(event));
         }
-        if is_due { Err(Cancelled) } else { Ok(()) }
+        decision.map_err(|_| Cancelled)
     }
 
     fn progress(&mut self, progress: Progress) {
