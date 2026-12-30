@@ -185,14 +185,16 @@ fn a_restart_on_a_uart_divides_the_lines() {
     log(&bench, "crash");
     bench.device().restart();
     simulator.log_every(Duration::from_millis(10));
-    bench.pass_until(&mut editor, |editor| has_row(editor, RESTARTED));
+    // The first line of the new session can come after the mark.
+    let is_tick = |row: &String| row.starts_with("timer: tick ");
+    bench.pass_until(&mut editor, |editor| rows(editor).iter().any(is_tick));
     let shown = rows(&editor);
     assert_eq!(
         shown[..3],
         [CONNECTED, "main: crash", RESTARTED],
         "{shown:?}"
     );
-    assert!(shown[3].starts_with("timer: tick "), "{shown:?}");
+    assert!(is_tick(&shown[3]), "{shown:?}");
 }
 
 /// The thread learns of the new session at different times after the last line of the old one,
