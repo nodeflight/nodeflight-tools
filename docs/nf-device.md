@@ -587,11 +587,12 @@ The stream takes the free monitor with the largest buffer that has enough channe
 it takes the monitor of the live values, which leave it at their next `advance` and go on with
 another monitor, or report `NoMonitor`. A monitor that answers `BUSY` is passed over.
 
-`rate` is the largest number of samples per second, 500 (`DEFAULT_RATE`) without a choice of the
-user. The stream has the smallest decimation for it, from the nominal period of the schedule. Only the reply to `OPEN` has this
-period, so a start with a measured period that gives another decimation is followed by a second
-one. A schedule without a period source uses the measured period. The device takes every n-th
-sample without a filter: a vibration above half of the sample rate appears as a slower one.
+`rate` is the largest number of samples per second, 500 (`DEFAULT_RATE`) without a choice of
+the user. The stream has the smallest decimation for it, from the nominal period of the
+schedule. Only the reply to `OPEN` has this period, so a start with a measured period that
+gives another decimation is followed by a second one. A schedule without a period source uses
+the measured period. The device takes every n-th sample without a filter: a vibration above
+half of the sample rate appears as a slower one.
 
 ## Rules for a caller
 
