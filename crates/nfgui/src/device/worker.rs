@@ -28,7 +28,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nf_core::catalog::read_board;
 use nf_core::digest::Digest;
+use nf_core::netlist::SourceFile;
 use nf_device::build::Build;
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
 use nf_device::failure::{Failure, is_silent};
@@ -48,6 +50,7 @@ use nfcp::{Client, Clock, Error, Session, Transport};
 use super::content::Content;
 use super::files::Folder;
 use super::log::{self, Gap};
+use super::update::{Aftermath, Assignment};
 use crate::host::Wake;
 
 /// Time between two readings of the state.
@@ -67,18 +70,23 @@ const PROGRESS: Duration = Duration::from_millis(100);
 /// Largest file that the thread reads for the window, in bytes.
 pub const LARGEST: u32 = 16 * 1024 * 1024;
 
+/// Metadata of the board in the firmware image.
+const BOARD: &str = "/int/board.nfboard";
+
 /// Number of a request, which its answers have as well. The window can have asked for the same
 /// thing again in the meantime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ticket(pub u64);
 
-/// Work of the thread for the window. Each one except [`Request::Cancel`] and
-/// [`Request::Show`] has its [`Answer`].
-/// Only a [`Job::Set`] writes on the device.
+/// Work of the thread for the window. Each one except [`Request::Cancel`],
+/// [`Request::Show`] and [`Request::Update`] has its [`Answer`].
+/// Only a [`Job::Set`] and an update write on the device.
 #[derive(Debug)]
 pub enum Request {
     /// Reads a file of the device for its digest.
     Digest(DevicePath),
+    /// Reads the name of the board.
+    Name,
     List {
         ticket: Ticket,
         folder: Folder,
@@ -100,6 +108,9 @@ pub enum Request {
     /// Reads the present values of these sources from now on, in place of the last ones. The
     /// thread sends [`Message::Live`].
     Show(Sought),
+    /// Gives up the port for a job of the window for updates, and looks for the device again
+    /// after it. The job has its own way for reports.
+    Update(Box<Assignment>),
 }
 
 /// Sources whose present values the window shows.
@@ -204,6 +215,8 @@ pub enum Answer {
         path: DevicePath,
         digest: Result<Digest, String>,
     },
+    /// Name of the board; `None` without a valid file for it.
+    Name(Option<String>),
     Running {
         ticket: Ticket,
         running: Result<Arc<RunningConfiguration>, Unread>,
@@ -243,6 +256,8 @@ pub enum Message {
         at: Instant,
         news: Result<Vec<Event>, String>,
     },
+    /// A job has the port. The thread looks for the device after it.
+    Working,
     /// The device is out of reach. The thread tries again.
     Lost(String),
     /// The last message: the thread ends.
@@ -273,6 +288,8 @@ pub enum End {
         expected: Option<ChipId>,
         found: Option<ChipId>,
     },
+    /// An update has not brought the device back from its boot loader.
+    BootLoader,
 }
 
 /// Access to the devices of the host. Every [`Connector`] that threads can share gives it.
@@ -283,6 +300,9 @@ pub trait DeviceAccess: Send + Sync {
     /// Serves the device at a port until the connection ends. The device of a USB port with a
     /// serial number can come back at another path.
     fn serve(&self, port: &PortInfo, line: Line);
+
+    /// Does a job of the window for updates without a connection.
+    fn work(&self, assignment: Assignment);
 }
 
 impl<C: Connector + Send + Sync> DeviceAccess for C {
@@ -314,6 +334,26 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
             server.outbox.send(Message::Ended(end));
         }
     }
+
+    fn work(&self, assignment: Assignment) {
+        assignment.run(self);
+    }
+}
+
+/// Does a job of the window for updates in a thread of its own, once the last thread has left
+/// its port.
+pub fn work(
+    access: Arc<dyn DeviceAccess>,
+    assignment: Assignment,
+    last: Option<Leaving>,
+) -> Leaving {
+    let (done, end) = channel();
+    thread::spawn(move || {
+        let _done: Sender<Infallible> = done;
+        last.into_iter().for_each(Leaving::wait);
+        access.work(assignment);
+    });
+    Leaving(end)
 }
 
 /// Side of the thread in a connection.
@@ -358,6 +398,12 @@ impl Drop for Hold {
 pub struct Leaving(Receiver<Infallible>);
 
 impl Leaving {
+    /// Waits for the end of the thread.
+    fn wait(self) {
+        // Fails once the thread has ended.
+        let _ = self.0.recv();
+    }
+
     /// Waits a moment for the end of the thread, which ends its session on the device.
     pub fn finish(self) {
         let ended: Result<Infallible, RecvTimeoutError> = self.0.recv_timeout(LAST_WAIT);
@@ -388,10 +434,7 @@ impl Worker {
         };
         thread::spawn(move || {
             let _done: Sender<Infallible> = done;
-            if let Some(Leaving(last)) = last {
-                // Fails once the thread has ended.
-                let _ = last.recv();
-            }
+            last.into_iter().for_each(Leaving::wait);
             access.serve(&port, line);
         });
         Self {
@@ -531,9 +574,17 @@ struct Known {
 enum Break {
     Error(Error),
     OtherChip(End),
+    Job(Box<Assignment>),
 }
 
-impl From<Error> for Break {
+/// Why the thread leaves a session on a chip.
+enum Halt {
+    Error(Error),
+    /// A job needs the port.
+    Job(Box<Assignment>),
+}
+
+impl From<Error> for Halt {
     fn from(error: Error) -> Self {
         Self::Error(error)
     }
@@ -544,6 +595,8 @@ enum Next {
     /// The connection is over: the user has ended it, or for this reason.
     End(Option<End>),
     Reconnect,
+    /// The port is closed, and this job comes before the next session.
+    Job(Box<Assignment>),
 }
 
 /// Reason why an attempt has no session.
@@ -579,10 +632,17 @@ struct Work {
     background: Option<Background>,
 }
 
+/// What the thread takes from a file for the window itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Digest,
+    /// Name of the board, from [`BOARD`].
+    Name,
+}
+
 /// Read for the window itself.
 enum Background {
-    /// File for its digest.
-    Digest(PartialFile),
+    File(PartialFile, Purpose),
     Running {
         ticket: Ticket,
         partial: PartialConfiguration<Arc<Build>>,
@@ -592,7 +652,7 @@ enum Background {
 impl Background {
     fn has_open_file(&self) -> bool {
         match self {
-            Self::Digest(file) => file.is_open(),
+            Self::File(file, _) => file.is_open(),
             Self::Running { partial, .. } => partial.has_open_file(),
         }
     }
@@ -627,8 +687,7 @@ enum Stage<K> {
 
 /// Read for the window itself that has not begun.
 enum Waiting {
-    /// File for its digest.
-    Digest(DevicePath),
+    File(DevicePath, Purpose),
     Running {
         ticket: Ticket,
         deployed: Option<Arc<Build>>,
@@ -699,13 +758,32 @@ impl<K: Clock> Server<K> {
         // The same text comes again with each attempt.
         let mut last: Option<String> = None;
         loop {
-            if let Next::End(end) = next {
-                return end;
-            }
-            if !self.patience.rest(RETRY) {
-                return None;
-            }
-            next = match self.search(connector) {
+            let found = match next {
+                Next::End(end) => return end,
+                Next::Reconnect => {
+                    if !self.patience.rest(RETRY) {
+                        return None;
+                    }
+                    match self.next_job() {
+                        Some(assignment) => Ok(Next::Job(assignment)),
+                        None => self.search(connector),
+                    }
+                }
+                Next::Job(assignment) => {
+                    last = None;
+                    let answered = match self.work(connector, *assignment) {
+                        Ok(answered) => answered,
+                        Err(end) => return Some(end),
+                    };
+                    // Another firmware can give the device another path.
+                    match answered.map(|path| self.attempt(connector, path)) {
+                        Some(Ok(next)) => Ok(next),
+                        _ if self.patience.is_ended() => return None,
+                        None | Some(Err(_)) => self.search(connector),
+                    }
+                }
+            };
+            next = match found {
                 Ok(next) => {
                     last = None;
                     next
@@ -720,6 +798,43 @@ impl<K: Clock> Server<K> {
                 }
             };
         }
+    }
+
+    /// Takes the job that the window has given while there is no session. The window asks for
+    /// everything else again when the device is back.
+    fn next_job(&self) -> Option<Box<Assignment>> {
+        self.requests.try_iter().find_map(|request| match request {
+            Request::Update(assignment) => Some(assignment),
+            _ => None,
+        })
+    }
+
+    /// Does a job while the port is closed. Returns the port at which the device has answered
+    /// after it, or the end of the connection.
+    fn work<C: Connector>(
+        &mut self,
+        connector: &C,
+        assignment: Assignment,
+    ) -> Result<Option<PathBuf>, End> {
+        self.lose(Gap::Update);
+        self.outbox.send(Message::Working);
+        match assignment.run(connector) {
+            Aftermath::Search => Ok(None),
+            Aftermath::Answered(path) => Ok(Some(path)),
+            Aftermath::BootLoader => Err(End::BootLoader),
+        }
+    }
+
+    /// Forgets the session, whose requests the window makes again when the device is back.
+    fn lose(&mut self, gap: Gap) {
+        self.waiting.clear();
+        self.sought = None;
+        self.requests.try_iter().for_each(drop);
+        // A session that ends before its first state was no return of the device.
+        if self.held.replace(Held::Lost).is_none() || gap == Gap::Update {
+            self.tell_log(&[gap], Vec::new());
+        }
+        self.losses += 1;
     }
 
     /// Returns the paths of the other ports of the USB device.
@@ -799,6 +914,11 @@ impl<K: Clock> Server<K> {
                 close(session, None);
                 Next::End(Some(end))
             }
+            Break::Job(assignment) => {
+                self.pass_log(&mut session);
+                close(session, None);
+                Next::Job(assignment)
+            }
         }
     }
 
@@ -811,15 +931,7 @@ impl<K: Clock> Server<K> {
         if self.known.is_none() {
             return Next::End(Some(End::Failed(text)));
         }
-        // The window asks again when the device is back.
-        self.waiting.clear();
-        self.sought = None;
-        self.requests.try_iter().for_each(drop);
-        // A session that ends before its first state was no return of the device.
-        if self.held.replace(Held::Lost).is_none() {
-            self.tell_log(&[Gap::Lost], Vec::new());
-        }
-        self.losses += 1;
+        self.lose(Gap::Lost);
         self.outbox.send(Message::Lost(text));
         Next::Reconnect
     }
@@ -836,7 +948,7 @@ impl<K: Clock> Server<K> {
                     self.renewed(session);
                     continue;
                 }
-                chip => chip?,
+                chip => chip.map_err(Break::Error)?,
             };
             if let Some(known) = &self.known
                 && known.chip != chip
@@ -848,8 +960,9 @@ impl<K: Clock> Server<K> {
                 }));
             }
             match self.watch(session, &chip) {
-                Err(Error::SessionRestarted) => self.renewed(session),
-                Err(error) => return Err(error.into()),
+                Err(Halt::Error(Error::SessionRestarted)) => self.renewed(session),
+                Err(Halt::Error(error)) => return Err(Break::Error(error)),
+                Err(Halt::Job(assignment)) => return Err(Break::Job(assignment)),
             }
         }
     }
@@ -868,19 +981,19 @@ impl<K: Clock> Server<K> {
         &mut self,
         session: &mut Session<'_, T, C>,
         chip: &Option<ChipId>,
-    ) -> Result<Infallible, Error> {
+    ) -> Result<Infallible, Halt> {
         let mut work = Work::default();
         let mut live = Live {
             told: None,
             stage: Stage::Unloaded,
         };
         let result = self.serve(session, chip, &mut work, &mut live);
-        if let Err(error) = &result {
+        if let Err(halt) = &result {
             // The open file is gone with the session.
             match work.background.take() {
-                Some(Background::Digest(file)) => {
+                Some(Background::File(file, purpose)) => {
                     let path = file.path().clone();
-                    self.waiting.push_front(Waiting::Digest(path));
+                    self.waiting.push_front(Waiting::File(path, purpose));
                 }
                 Some(Background::Running { ticket, .. }) => {
                     let running = Err(Unread::Interrupted);
@@ -889,7 +1002,13 @@ impl<K: Clock> Server<K> {
                 }
                 None => {}
             }
-            work.fail(&self.outbox, error);
+            work.fail(
+                &self.outbox,
+                &match halt {
+                    Halt::Error(error) => error.to_string(),
+                    Halt::Job(_) => "[device error]: Request ended by firmware update".to_owned(),
+                },
+            );
         }
         result
     }
@@ -901,7 +1020,7 @@ impl<K: Clock> Server<K> {
         chip: &Option<ChipId>,
         work: &mut Work,
         live: &mut Live<K>,
-    ) -> Result<Infallible, Error> {
+    ) -> Result<Infallible, Halt> {
         let mut last_refusal = None;
         loop {
             match read(session) {
@@ -937,7 +1056,9 @@ impl<K: Clock> Server<K> {
                     }
                     live.follow_load(session, is_complete)?;
                 }
-                Err(error) if self.known.is_none() || ends_session(&error) => return Err(error),
+                Err(error) if self.known.is_none() || ends_session(&error) => {
+                    return Err(error.into());
+                }
                 Err(error) => {
                     self.release_log(session, false);
                     let refusal = error.to_string();
@@ -967,7 +1088,7 @@ impl<K: Clock> Server<K> {
         chip: &Option<ChipId>,
         work: &mut Work,
         live: &mut Live<K>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Halt> {
         let end = self.patience.clock.now() + INTERVAL;
         loop {
             self.accept(session, work)?;
@@ -1066,10 +1187,18 @@ impl<K: Clock> Server<K> {
         &mut self,
         session: &mut Session<'_, T, C>,
         work: &mut Work,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Halt> {
         while let Ok(request) = self.requests.try_recv() {
             match request {
-                Request::Digest(path) => self.waiting.push_back(Waiting::Digest(path)),
+                Request::Digest(path) => {
+                    let read = Waiting::File(path, Purpose::Digest);
+                    self.waiting.push_back(read);
+                }
+                Request::Name => match DevicePath::new(BOARD) {
+                    Ok(path) => self.waiting.push_back(Waiting::File(path, Purpose::Name)),
+                    Err(_) => self.outbox.send(Message::Answer(Answer::Name(None))),
+                },
+                Request::Update(assignment) => return Err(Halt::Job(assignment)),
                 Request::Running { ticket, deployed } => {
                     let read = Waiting::Running { ticket, deployed };
                     self.waiting.push_back(read);
@@ -1105,21 +1234,28 @@ impl<K: Clock> Server<K> {
         work: &mut Work,
     ) -> Result<(), Error> {
         let (answer, end) = match background {
-            Background::Digest(file) => {
+            Background::File(file, purpose) => {
                 let path = file.path().clone();
-                let digest = match file.advance(session) {
+                let content = match file.advance(session) {
                     Ok(Progress::Partial(file)) => {
-                        work.background = Some(Background::Digest(file));
+                        work.background = Some(Background::File(file, purpose));
                         return Ok(());
                     }
-                    Ok(Progress::Complete(content)) => Ok(Digest::of(content)),
+                    Ok(Progress::Complete(content)) => Ok(content),
                     Err(error) if ends_session(&error) => {
-                        self.waiting.push_front(Waiting::Digest(path));
+                        self.waiting.push_front(Waiting::File(path, purpose));
                         return Err(error);
                     }
                     Err(error) => Err(error.to_string()),
                 };
-                (Answer::Digest { path, digest }, None)
+                let answer = match purpose {
+                    Purpose::Digest => Answer::Digest {
+                        path,
+                        digest: content.map(Digest::of),
+                    },
+                    Purpose::Name => Answer::Name(content.ok().and_then(board_name)),
+                };
+                (answer, None)
             }
             Background::Running { ticket, partial } => {
                 let (running, end) = match partial.advance(session) {
@@ -1144,7 +1280,9 @@ impl<K: Clock> Server<K> {
     fn next_background(&mut self) -> Option<Background> {
         loop {
             match self.waiting.pop_front()? {
-                Waiting::Digest(path) => return Some(Background::Digest(PartialFile::new(path))),
+                Waiting::File(path, purpose) => {
+                    return Some(Background::File(PartialFile::new(path), purpose));
+                }
                 Waiting::Running { ticket, deployed } => {
                     match PartialConfiguration::new(deployed) {
                         Ok(partial) => return Some(Background::Running { ticket, partial }),
@@ -1521,20 +1659,19 @@ impl Work {
     }
 
     /// Answers what the end of the session leaves undone.
-    fn fail(self, outbox: &Outbox, error: &Error) {
-        let error = error.to_string();
+    fn fail(self, outbox: &Outbox, error: &str) {
         for Task { ticket, .. } in self.tasks {
-            let result = Err(error.clone());
+            let result = Err(error.to_owned());
             outbox.send(Message::Answer(Answer::Values { ticket, result }));
         }
         for listing in self.listings {
-            let answer = listing.answer(Err(error.clone()));
+            let answer = listing.answer(Err(error.to_owned()));
             outbox.send(Message::Answer(answer));
         }
         let transfer = self.transfer.map(|own| own.ticket);
         let next = self.next.map(|(ticket, _)| ticket);
         for ticket in transfer.into_iter().chain(next) {
-            let content = Err(error.clone());
+            let content = Err(error.to_owned());
             let answer = Answer::Content { ticket, content };
             outbox.send(Message::Answer(answer));
         }
@@ -1609,6 +1746,13 @@ fn open<T: Transport, C: Clock>(
         return Err(Refusal::TooLarge(size));
     }
     Ok(file)
+}
+
+/// Returns the name in the metadata of a board; `None` when they are not valid.
+fn board_name(bytes: Vec<u8>) -> Option<String> {
+    let name = BOARD.to_owned();
+    let board = read_board(&SourceFile { name, bytes });
+    board.ok().map(|board| board.name)
 }
 
 /// Returns whether nothing more can be asked in the session as it was.

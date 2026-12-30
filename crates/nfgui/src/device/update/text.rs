@@ -33,6 +33,9 @@ use crate::bars::counted;
 pub const NO_BACKUP: &str = "Present firmware cannot be restored from this computer";
 pub const NO_FIRMWARE: &str = "Flash has no whole firmware, and its backup cannot be restored";
 pub const KEEP_CABLE: &str = "Keep USB cable in";
+pub const NO_OFFER: &str = "Device without chip ID, so it cannot be recognised for an exception. \
+                            Use nfdevice update";
+pub const NEEDS_REPAIR: &str = "Interrupted update, board needs repair";
 pub const FIRST_INSTALLATION: &str =
     "First installation in place of another firmware: nfdevice update --dfu";
 const NEW_DEPLOYMENT: &str = "Configuration needs new deployment";

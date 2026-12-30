@@ -111,6 +111,7 @@ pub enum LeftTexts {
 
 /// Names of the settings in their file.
 mod setting {
+    pub const BACKUPS: &str = "backups";
     pub const CATALOG: &str = "catalog";
     pub const CLIENT_PORT: &str = "client_port";
     pub const PANELS: &str = "panels";
@@ -221,6 +222,20 @@ impl Kept {
 
     pub fn write_catalog_view(&self, catalog: CatalogView) -> Result<(), KeepError> {
         self.write_setting(setting::CATALOG, catalog)
+    }
+
+    /// Returns the directory for the backups of boards; `None` until the user chooses one.
+    pub fn backups(&self) -> Option<PathBuf> {
+        self.setting(setting::BACKUPS)
+            .filter(|path: &PathBuf| path.is_absolute())
+    }
+
+    /// A path that is no Unicode is not kept.
+    pub fn write_backups(&self, directory: &Path) -> Result<(), KeepError> {
+        match directory.to_str() {
+            Some(directory) => self.write_setting(setting::BACKUPS, directory),
+            None => Ok(()),
+        }
     }
 
     /// Returns the theme that the user has chosen, else the default.

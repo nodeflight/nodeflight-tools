@@ -31,6 +31,10 @@ macro_rules! env {
 #[allow(clippy::duplicate_mod)]
 #[path = "../../../../../nfdevice/tests/common/mod.rs"]
 mod common;
+mod connection;
+#[allow(clippy::duplicate_mod)]
+#[path = "../../../../tests/support/board.rs"]
+mod paced;
 mod run;
 mod state;
 mod text;

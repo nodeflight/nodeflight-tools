@@ -16,12 +16,11 @@
 
 //! Board whose firmware speaks NFCP and whose boot loader changes its flash.
 
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use nf_device::connect::{PortInfo, PortKind};
@@ -270,48 +269,88 @@ pub fn hex(origin: u32, data: &[u8]) -> String {
     text
 }
 
+/// Value that a test and the thread with the port change.
+#[derive(Default)]
+pub struct Shared<T>(Mutex<T>);
+
+impl<T> Shared<T> {
+    fn new(value: T) -> Self {
+        Self(Mutex::new(value))
+    }
+
+    pub fn borrow_mut(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn borrow(&self) -> MutexGuard<'_, T> {
+        self.borrow_mut()
+    }
+
+    pub fn replace(&self, value: T) -> T {
+        std::mem::replace(&mut self.borrow_mut(), value)
+    }
+
+    pub fn set(&self, value: T) {
+        self.replace(value);
+    }
+
+    pub fn get(&self) -> T
+    where
+        T: Copy,
+    {
+        *self.borrow()
+    }
+
+    pub fn take(&self) -> T
+    where
+        T: Default,
+    {
+        self.replace(T::default())
+    }
+}
+
 /// Things that go wrong around the update.
 pub struct Conditions {
     /// The boot loader never appears.
-    pub absent: Cell<bool>,
+    pub absent: Shared<bool>,
     /// Number of further devices in the boot loader.
-    pub others: Cell<usize>,
+    pub others: Shared<usize>,
     /// Number of further devices that appear with the boot loader of the board.
-    pub followers: Cell<usize>,
+    pub followers: Shared<usize>,
     /// Number of further devices that appear with a USB reset of the board.
-    pub successors: Cell<usize>,
+    pub successors: Shared<usize>,
     /// The system offers the USB reset.
-    pub can_reset: Cell<bool>,
+    pub can_reset: Shared<bool>,
     /// Errors of the next openings, the last one first.
-    pub open_errors: RefCell<Vec<UsbError>>,
+    pub open_errors: Shared<Vec<UsbError>>,
     /// Serial number of the USB device of the port.
-    pub serial: RefCell<Option<String>>,
+    pub serial: Shared<Option<String>>,
     /// Name of the port after the next start of the firmware.
-    pub next_port: RefCell<Option<String>>,
+    pub next_port: Shared<Option<String>>,
     /// Name of the port since the request for the boot loader.
-    pub port_at_request: RefCell<Option<String>>,
+    pub port_at_request: Shared<Option<String>>,
     /// Link that leads to the port of the board, whatever its name is.
-    pub link: RefCell<Option<String>>,
+    pub link: Shared<Option<String>>,
     /// Ports of other devices since the request for the boot loader.
-    pub strangers: RefCell<Vec<PortInfo>>,
+    pub strangers: Shared<Vec<PortInfo>>,
     /// The firmware does not start after the boot loader.
-    pub hangs: Cell<bool>,
+    pub hangs: Shared<bool>,
 }
 
 struct Parts {
     nfcp: Simulator,
     dfu: dfu::Simulator,
-    port: RefCell<String>,
+    port: Shared<String>,
     /// The boot loader runs, since the request or by the boot button.
-    is_loader: Cell<bool>,
+    is_loader: Shared<bool>,
     /// Contents of `/int` by their image. A flash with another one has none.
-    known: RefCell<Vec<(Vec<u8>, FileMap)>>,
+    known: Shared<Vec<(Vec<u8>, FileMap)>>,
     conditions: Conditions,
 }
 
 /// Simulated board. Clones refer to the same board.
 #[derive(Clone)]
-pub struct Board(Rc<Parts>);
+pub struct Board(Arc<Parts>);
 
 impl Board {
     /// Starts a board with the content of a build.
@@ -337,25 +376,25 @@ impl Board {
         let addresses = ID_ADDRESSES.iter();
         let own = addresses.filter(|(target, _)| *target == build.target);
         chip.outside = own.map(|(_, at)| (*at, CHIP_ID.to_vec())).collect();
-        let board = Self(Rc::new(Parts {
+        let board = Self(Arc::new(Parts {
             dfu: dfu::Simulator::new(chip, nfcp.clock()),
             nfcp,
-            port: RefCell::new("usb0".to_owned()),
-            is_loader: Cell::new(false),
-            known: RefCell::default(),
+            port: Shared::new("usb0".to_owned()),
+            is_loader: Shared::new(false),
+            known: Shared::default(),
             conditions: Conditions {
-                absent: Cell::new(false),
-                others: Cell::new(0),
-                followers: Cell::new(0),
-                successors: Cell::new(0),
-                can_reset: Cell::new(true),
-                open_errors: RefCell::default(),
-                serial: RefCell::new(Some(SERIAL.to_owned())),
-                next_port: RefCell::default(),
-                port_at_request: RefCell::default(),
-                link: RefCell::default(),
-                strangers: RefCell::default(),
-                hangs: Cell::new(false),
+                absent: Shared::new(false),
+                others: Shared::new(0),
+                followers: Shared::new(0),
+                successors: Shared::new(0),
+                can_reset: Shared::new(true),
+                open_errors: Shared::default(),
+                serial: Shared::new(Some(SERIAL.to_owned())),
+                next_port: Shared::default(),
+                port_at_request: Shared::default(),
+                link: Shared::default(),
+                strangers: Shared::default(),
+                hangs: Shared::new(false),
             },
         }));
         board.know(build);

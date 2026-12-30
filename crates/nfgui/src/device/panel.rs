@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Board, Cause, Device, Link, Live, files, params};
+use super::{Act, Board, Cause, Device, Link, Live, files, params};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -66,20 +66,38 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                     }
                 }
                 ui.add_space(4.0);
-                let button = ui.button("Connect...");
+                let can_connect = !device.updates.is_working();
+                let button = ui.add_enabled(can_connect, Button::new("Connect..."));
                 let button = button.on_hover_text("Choose the port of a device");
+                let button = button.on_disabled_hover_text("Firmware update runs");
                 if button.clicked() {
                     requests.push(Request::ChooseDevice);
                 }
+                updates(ui, device, requests);
                 ui.separator();
                 live(ui, &device.live, requests);
             }
             Link::Opening { port, .. } => {
                 ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
                 ui.add_space(4.0);
-                disconnect(ui, requests);
+                disconnect(ui, device, requests);
+                updates(ui, device, requests);
                 ui.separator();
                 live(ui, &device.live, requests);
+            }
+            Link::Working { port, board, .. } => {
+                let path = port.path.display();
+                ui.add(
+                    Label::new(format!("Firmware update in place of connection at {path}")).wrap(),
+                );
+                ui.add_space(4.0);
+                disconnect(ui, device, requests);
+                updates(ui, device, requests);
+                ui.separator();
+                live(ui, &device.live, requests);
+                ui.separator();
+                ui.weak("Last state");
+                state(ui, port, board);
             }
             Link::Connected {
                 port,
@@ -96,9 +114,10 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    disconnect(ui, requests);
+                    disconnect(ui, device, requests);
                     age(ui, board);
                 });
+                updates(ui, device, requests);
                 ui.separator();
                 live(ui, &device.live, requests);
                 ui.separator();
@@ -127,9 +146,10 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 ui.add(Label::new(RichText::new(error).weak()).wrap());
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    disconnect(ui, requests);
+                    disconnect(ui, device, requests);
                     age(ui, board);
                 });
+                updates(ui, device, requests);
                 ui.separator();
                 live(ui, &device.live, requests);
                 ui.separator();
@@ -176,10 +196,22 @@ fn error(ui: &mut Ui, text: String) {
     ui.add(Label::new(text).wrap());
 }
 
-fn disconnect(ui: &mut Ui, requests: &mut Vec<Request>) {
-    if ui.button("Disconnect").clicked() {
+fn disconnect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+    let button = ui.add_enabled(!device.updates.is_writing(), Button::new("Disconnect"));
+    let button = button.on_disabled_hover_text("Firmware is being written");
+    if button.clicked() {
         requests.push(Request::Disconnect);
     }
+}
+
+/// Shows the way to the window for updates, and what that window has while it is hidden.
+fn updates(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+    let button = ui.button("Update firmware...");
+    let button = button.on_hover_text("Write a firmware build or a backup to the board");
+    if button.clicked() {
+        requests.push(Request::Device(Act::OpenUpdate));
+    }
+    device.updates.summary(ui);
 }
 
 /// Shows the age of an old state in a line that is there in any case. It comes and goes with the
@@ -201,6 +233,7 @@ fn age(ui: &mut Ui, board: &Board) {
 fn ended(end: &End) -> String {
     match end {
         End::Failed(error) | End::Silent { error, .. } => error.clone(),
+        End::BootLoader => "[update error]: Connection ended, no firmware after update".to_owned(),
         End::OtherChip {
             path,
             expected,
@@ -364,6 +397,7 @@ pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect 
     let visuals = ui.visuals();
     let (error, warning) = (visuals.error_fg_color, visuals.warn_fg_color);
     let (text, color) = match &device.link {
+        Link::Disconnected(_) if device.updates.is_working() => ("Firmware update".into(), None),
         Link::Disconnected(Cause::User) => ("Not connected".to_owned(), None),
         Link::Disconnected(Cause::Ended(_)) => ("Connection ended".to_owned(), Some(error)),
         Link::Opening { .. } => ("Connecting".to_owned(), None),
@@ -380,6 +414,10 @@ pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect 
             };
             let short = relation.map_or("connected".into(), Relation::short);
             (format!("{}: {short}", board.state().target), color)
+        }
+        Link::Working { board, .. } => {
+            let text = format!("{}: firmware update", board.state().target);
+            (text, None)
         }
         Link::Lost { board, .. } => (format!("{}: link lost", board.state().target), Some(error)),
     };

@@ -60,6 +60,8 @@ pub enum Gap {
     /// A connection begins.
     Connected,
     Lost,
+    /// An update of the firmware takes the port.
+    Update,
     Reconnected,
     Restarted,
 }
@@ -69,6 +71,7 @@ impl Gap {
         match self {
             Self::Connected => "-- Connected --",
             Self::Lost => "-- Link lost --",
+            Self::Update => "-- Firmware update --",
             Self::Reconnected => "-- Connected again, log lines missed --",
             Self::Restarted => "-- Device restarted, first log lines missed --",
         }
@@ -116,6 +119,12 @@ impl Buffer {
         self.entries.drain(..surplus);
         self.first += surplus as u64;
         self.gone += surplus;
+    }
+
+    /// Returns the texts without their times.
+    #[cfg(test)]
+    pub fn texts(&self) -> impl Iterator<Item = String> {
+        self.entries.iter().map(|entry| entry.text().to_owned())
     }
 
     pub fn clear(&mut self) {
@@ -409,7 +418,9 @@ fn job(ui: &Ui, entry: &Entry, needle: Option<&Needle>) -> LayoutJob {
     let color = match &entry.kind {
         Kind::Line(_) => visuals.text_color(),
         Kind::Gap(Gap::Connected) => visuals.weak_text_color(),
-        Kind::Gap(Gap::Lost | Gap::Reconnected | Gap::Restarted) => visuals.warn_fg_color,
+        Kind::Gap(Gap::Lost | Gap::Update | Gap::Reconnected | Gap::Restarted) => {
+            visuals.warn_fg_color
+        }
     };
     let mut job = LayoutJob::default();
     let time = format!("{}  ", entry.time());

@@ -186,6 +186,14 @@ impl Update {
         matches!(self.phase, Phase::Working(_))
     }
 
+    /// Asks a job to stop. Returns `false` when one goes on to its end.
+    pub fn stop(&self) -> bool {
+        match &self.phase {
+            Phase::Working(working) => working.cancel.request(),
+            Phase::Question(_) | Phase::End(_) => true,
+        }
+    }
+
     /// Returns whether an end of the program can leave a board without a firmware that
     /// starts.
     pub fn is_writing(&self) -> bool {
@@ -265,9 +273,7 @@ impl Update {
             Act::Start => self.start(backups),
             Act::Look | Act::Go(Way::Look) => self.look(),
             Act::Cancel => {
-                if let Phase::Working(working) = &self.phase {
-                    working.cancel.request();
-                }
+                self.stop();
                 None
             }
             Act::LeaveBoard => {
@@ -311,7 +317,9 @@ impl Update {
     /// event, and every other one goes on. A board that needs a repair stays.
     pub fn close(&mut self) {
         match &self.phase {
-            Phase::Working(working) => working.cancel.request(),
+            Phase::Working(_) => {
+                self.stop();
+            }
             Phase::Question(question) if question.is_repair() => {}
             Phase::End(end) if end.needs_repair() => {}
             Phase::Question(_) | Phase::End(_) => self.go(Phase::Question(Question::new())),
@@ -777,9 +785,20 @@ impl End {
         }
     }
 
+    /// Returns whether the refusal has an exception that the window cannot offer: nothing tells
+    /// that the device after the gap of the connection is the one before it.
+    pub fn lacks_offer(&self) -> bool {
+        let has_exception = self.refused().and_then(Exception::of).is_some();
+        has_exception && self.is_unknown_after_gap()
+    }
+
+    fn is_unknown_after_gap(&self) -> bool {
+        matches!(self.board(), Some(Board::Connected(own)) if *own.chip() == Chip::WithoutId)
+    }
+
     /// Returns the exception from the refusal that the question can offer.
     pub fn offer(&self) -> Option<Offer> {
-        if self.question.is_repair() {
+        if self.question.is_repair() || self.is_unknown_after_gap() {
             return None;
         }
         let Contents::Read(summary) = &self.question.contents else {

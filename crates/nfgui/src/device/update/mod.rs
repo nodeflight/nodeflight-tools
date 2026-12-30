@@ -20,15 +20,25 @@
 //! The window makes a [`Job`]. The thread with the port gives it to [`run`], whose reports are
 //! all that the window learns of it.
 
+mod assignment;
 mod job;
 mod place;
 mod state;
 mod text;
+mod updates;
 mod view;
 
 #[cfg(test)]
 mod tests;
 
-pub use job::{Cancel, Connected, Job, Report, run};
-pub use state::{Act, Choice, Order, Update};
-pub use view::show;
+pub use assignment::{Aftermath, Assignment};
+pub use job::{Connected, Report};
+pub use state::{Act, Choice, Order};
+pub use updates::{Demand, Updates};
+
+#[cfg(test)]
+use {
+    job::{Cancel, Job, run},
+    state::Update,
+    view::show,
+};

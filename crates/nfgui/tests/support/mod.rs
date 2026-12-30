@@ -39,7 +39,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use nf_device::connect::{ConnectError, PortInfo};
 use nf_watch::{Change, ManualWatcher, Watch};
-use nfgui::{App, DeviceAccess, DirectoryUse, FileChoice, Host, Line, Start, Wake};
+use nfgui::{App, Assignment, DeviceAccess, DirectoryUse, FileChoice, Host, Line, Start, Wake};
 use tempfile::TempDir;
 
 pub use common::projects::Files;
@@ -84,6 +84,10 @@ impl DeviceAccess for NoPorts {
     fn serve(&self, port: &PortInfo, _line: Line) {
         panic!("{} is no port", port.path.display());
     }
+
+    fn work(&self, assignment: Assignment) {
+        panic!("{assignment:?} has no board");
+    }
 }
 
 struct TestHost {
@@ -119,6 +123,10 @@ impl Host for TestHost {
         self.choose_project(directory)
     }
 
+    fn choose_backup(&self, directory: Option<&Path>) -> FileChoice {
+        self.choose_project(directory)
+    }
+
     fn choose_copy(&self, name: &str) -> FileChoice {
         self.copy_name.replace(Some(name.to_owned()));
         self.choose_project(None)
@@ -130,6 +138,10 @@ impl Host for TestHost {
 
     fn state_directory(&self) -> Option<PathBuf> {
         Some(self.state.clone())
+    }
+
+    fn backup_directory(&self) -> Option<PathBuf> {
+        Some(self.state.join("backups"))
     }
 }
 

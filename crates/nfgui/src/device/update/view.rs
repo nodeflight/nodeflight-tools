@@ -260,12 +260,29 @@ fn field(
     is_changed.inner
 }
 
-fn working(ui: &mut Ui, working: &Working) -> Option<Act> {
-    let mut act = None;
-    if let Some(board) = working.board() {
-        ui.add(Label::new(RichText::new(text::board(board)).strong()).wrap());
+/// Shows what is known of an update outside of its window.
+pub fn summary(ui: &mut Ui, update: &Update) {
+    match update.phase() {
+        Phase::Working(working) => {
+            progress(ui, working);
+            if working.is_writing() {
+                let text = RichText::new(text::KEEP_CABLE).color(ui.visuals().warn_fg_color);
+                ui.add(Label::new(text.strong()).wrap());
+            }
+        }
+        Phase::End(end) => {
+            ui.add(Label::new(text::title(&end.outcome)).wrap());
+        }
+        Phase::Question(_) => {}
     }
-    let events = working.events();
+    if update.has_repair() && !update.is_working() {
+        let text = RichText::new(text::NEEDS_REPAIR).color(ui.visuals().warn_fg_color);
+        ui.add(Label::new(text).wrap());
+    }
+}
+
+/// Shows the present step of a job.
+fn progress(ui: &mut Ui, working: &Working) {
     match working.progress() {
         Some(progress) => {
             ui.label(text::progress(progress));
@@ -276,10 +293,19 @@ fn working(ui: &mut Ui, working: &Working) -> Option<Act> {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::waiting(working.task, events.last()));
+                ui.label(text::waiting(working.task, working.events().last()));
             });
         }
     }
+}
+
+fn working(ui: &mut Ui, working: &Working) -> Option<Act> {
+    let mut act = None;
+    if let Some(board) = working.board() {
+        ui.add(Label::new(RichText::new(text::board(board)).strong()).wrap());
+    }
+    let events = working.events();
+    progress(ui, working);
     ui.add_space(4.0);
     if working.is_writing() {
         let text = RichText::new(text::KEEP_CABLE).color(ui.visuals().warn_fg_color);
@@ -317,6 +343,9 @@ fn end(ui: &mut Ui, end: &End) -> Option<Act> {
     }
     if end.offer().is_some() {
         lines(ui, &[note("Try again offers to accept this")]);
+    }
+    if end.lacks_offer() {
+        lines(ui, &[note(text::NO_OFFER)]);
     }
     let events = end.events().iter();
     let events = events.filter(|event| !matches!(event, Event::BackupWritten { .. }));

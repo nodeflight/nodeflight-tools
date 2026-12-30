@@ -30,6 +30,8 @@ pub enum SideWindow {
     Settings,
     /// File of the device.
     File,
+    /// Update of the firmware of a board.
+    Firmware,
 }
 
 impl SideWindow {
@@ -38,6 +40,24 @@ impl SideWindow {
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Settings => "Settings",
             Self::File => "File of the device",
+            Self::Firmware => "Update firmware",
+        }
+    }
+
+    /// Returns whether the window shows a device, which AI clients do not see.
+    fn is_private(self) -> bool {
+        match self {
+            Self::Shortcuts | Self::Settings => false,
+            Self::File | Self::Firmware => true,
+        }
+    }
+
+    /// Returns what follows when the user closes the window.
+    fn end(self) -> Option<device::Act> {
+        match self {
+            Self::Shortcuts | Self::Settings => None,
+            Self::File => Some(device::Act::CloseFile),
+            Self::Firmware => Some(device::Act::Update(device::UpdateAct::Close)),
         }
     }
 
@@ -59,10 +79,9 @@ struct Open {
 }
 
 /// What the windows show.
-#[derive(Clone, Copy)]
 pub struct Shown<'a> {
     pub catalog: CatalogView,
-    pub device: &'a device::Device,
+    pub device: &'a mut device::Device,
 }
 
 /// Open windows.
@@ -85,6 +104,18 @@ impl SideWindows {
         focus.go(Part::Window(window));
     }
 
+    pub fn is_open(&self, window: SideWindow) -> bool {
+        self.open.iter().any(|own| own.window == window)
+    }
+
+    /// Closes a window for a button in it.
+    pub fn close(&mut self, ctx: &Context, window: SideWindow) {
+        if let Some(index) = self.open.iter().position(|own| own.window == window) {
+            let Open { before, .. } = self.open.remove(index);
+            focus::leave(ctx, window.layer(), before);
+        }
+    }
+
     /// Shows the open windows. The key Escape closes the front one, unless a dialog, a menu, a
     /// text field or a drag has the key, which `is_covered` tells of the first two. `private`
     /// gets the places that AI clients do not see.
@@ -92,7 +123,7 @@ impl SideWindows {
         &mut self,
         ctx: &Context,
         is_covered: bool,
-        shown: Shown<'_>,
+        mut shown: Shown<'_>,
         focus: &mut Focus,
         requests: &mut Vec<Request>,
         private: &mut Vec<Rect>,
@@ -116,9 +147,17 @@ impl SideWindows {
                 if focus.is_due(part) {
                     ctx.move_to_top(layer);
                 }
-                let has_focus = show(ctx, *window, before, &mut is_open, shown, focus, requests);
+                let has_focus = show(
+                    ctx,
+                    *window,
+                    before,
+                    &mut is_open,
+                    &mut shown,
+                    focus,
+                    requests,
+                );
                 let place = ctx.memory(|memory| memory.area_rect(window.id()));
-                if *window == SideWindow::File {
+                if window.is_private() {
                     private.extend(place);
                 }
                 focus.end_part(ctx, part);
@@ -127,9 +166,7 @@ impl SideWindows {
                 }
             }
             if !is_open {
-                if *window == SideWindow::File {
-                    requests.push(Request::Device(device::Act::CloseFile));
-                }
+                requests.extend(window.end().map(Request::Device));
                 focus::leave(ctx, layer, *before);
             }
             is_open
@@ -144,7 +181,7 @@ fn show(
     window: SideWindow,
     before: &mut Option<Id>,
     is_open: &mut bool,
-    shown: Shown<'_>,
+    shown: &mut Shown<'_>,
     focus: &mut Focus,
     requests: &mut Vec<Request>,
 ) -> bool {
@@ -181,6 +218,12 @@ fn show(
         SideWindow::File => frame.default_size([640.0, 480.0]).show(ctx, |ui| {
             let has_focus = place(ui);
             device::show_file(ui, shown.device.file(), requests);
+            has_focus
+        }),
+        SideWindow::Firmware => frame.default_size([460.0, 520.0]).show(ctx, |ui| {
+            let has_focus = place(ui);
+            let act = shown.device.updates_mut().show(ui);
+            requests.extend(act.map(device::Act::Update).map(Request::Device));
             has_focus
         }),
     };

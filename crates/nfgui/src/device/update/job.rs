@@ -349,10 +349,10 @@ const REQUESTED: u8 = 1;
 const CLOSED: u8 = 2;
 
 impl Cancel {
-    /// Asks the job to stop at its next event. Has no effect once the write has begun or was
-    /// found to be needless: the board then has to start its content.
-    pub fn request(&self) {
-        let _ = self.exchange(REQUESTED);
+    /// Asks the job to stop at its next event. Returns `false` without any effect once the write
+    /// has begun or was found to be needless: the board then has to start its content.
+    pub fn request(&self) -> bool {
+        self.exchange(REQUESTED) != Err(CLOSED)
     }
 
     pub fn is_requested(&self) -> bool {
@@ -403,6 +403,8 @@ pub enum Unfinished {
 #[derive(Debug)]
 pub enum Unstarted {
     Cancelled,
+    /// The connection has ended before the thread had the job.
+    Link,
     /// The source has no content to write.
     Unusable(Unusable),
     /// The source has another content than the user has confirmed.
@@ -418,6 +420,9 @@ impl Unstarted {
     pub fn messages(&self) -> Vec<String> {
         match self {
             Self::Cancelled => Vec::new(),
+            Self::Link => {
+                vec!["[update error]: Link to device lost before start of update".to_owned()]
+            }
             Self::Unusable(unusable) => unusable.messages(),
             Self::Changed(path) => vec![format!(
                 "[update error]: Changed content since question, {}",

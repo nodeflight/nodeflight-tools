@@ -250,6 +250,8 @@ pub struct Situation {
     pub project: ProjectState,
     /// The window has a device, or tries to reach one.
     pub has_device: bool,
+    /// A firmware update runs, with or without a device of the window.
+    pub is_updating: bool,
     /// The wires have the values of the device.
     pub has_live_values: bool,
     pub has_unsaved: bool,
@@ -476,6 +478,7 @@ impl Action {
             Self::ShowChanges if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
             Self::Connect if situation.has_device => return Err("Device is connected"),
+            Self::Connect if situation.is_updating => return Err("Firmware update runs"),
             Self::Connect => Request::ChooseDevice,
             Self::LiveValues => Request::View(ViewCommand::ShowLiveValues(!self.is_on(situation))),
             Self::Client => Request::ShowClient,

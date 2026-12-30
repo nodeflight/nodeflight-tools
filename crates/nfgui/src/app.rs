@@ -50,11 +50,11 @@ use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::consent::{Consent, ConsentAnswer};
-use crate::device::{self, Chooser, Device, NotDone, Verdict};
+use crate::device::{self, Chooser, Device, NotDone, UpdateStep, Verdict};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
-    RemovalQuestion, UnsavedAnswer,
+    RemovalQuestion, UnsavedAnswer, UpdateAnswer, UpdateBarrier,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
@@ -157,6 +157,8 @@ enum Purpose {
     },
     /// Place for a copy of a file of the device.
     Copy(Arc<device::Content>),
+    /// Path for the window for updates.
+    Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
     NewProject {
         dialog: NewProjectDialog,
@@ -205,6 +207,8 @@ enum Dialog {
     Client(ClientDialog),
     /// The user chooses the port of a device.
     Connect(Chooser),
+    /// An update of a board is in the way of the end of the program.
+    Update,
 }
 
 /// Edit that waits for the user to confirm which inputs lose their source.
@@ -344,8 +348,10 @@ impl App {
         ctx.set_theme(kept.theme());
         let (inbox, visits) = mpsc::channel();
         let wake: Wake = Arc::new(move || frame.request_repaint());
+        let backups = kept.backups().or_else(|| host.backup_directory());
+        let backups = backups.unwrap_or_default();
         let mut app = Self {
-            device: Device::new(host.devices(), wake.clone()),
+            device: Device::new(host.devices(), backups, wake.clone()),
             log: device::LogPanel::default(),
             private: Vec::new(),
             describes_value: false,
@@ -779,10 +785,41 @@ impl App {
     fn check_close(&mut self, ctx: &Context, now: f64) {
         if ctx.input(|input| input.viewport().close_requested()) && !self.is_closing {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            // The answers about unsaved changes would end the program.
+            if self.update_barrier().is_some() {
+                self.dialog = Some(Dialog::Update);
+                return;
+            }
             // The user has to see why a text is not taken before the window is gone.
             if self.finish_entry(ctx, now, &mut []) {
                 self.proceed(ctx, Next::Close);
             }
+        }
+    }
+
+    /// Returns why the program does not end because of an update.
+    fn update_barrier(&self) -> Option<UpdateBarrier> {
+        let updates = self.device.updates();
+        if updates.is_writing() {
+            Some(UpdateBarrier::Writing)
+        } else if updates.is_working() {
+            Some(UpdateBarrier::Working)
+        } else {
+            updates.has_repair().then_some(UpdateBarrier::Repair)
+        }
+    }
+
+    /// Tells why the program does not end. The reason follows the update.
+    fn ask_about_update(&mut self, ctx: &Context) {
+        let Some(barrier) = self.update_barrier() else {
+            return;
+        };
+        let (answer, place) = dialogs::updating(ctx, barrier);
+        self.private.push(place);
+        match answer {
+            None => self.dialog = Some(Dialog::Update),
+            Some(UpdateAnswer::Stay) => {}
+            Some(UpdateAnswer::End) => self.proceed(ctx, Next::Close),
         }
     }
 
@@ -854,6 +891,7 @@ impl App {
                     self.toasts.error(error);
                 }
             },
+            (Purpose::Update(choice), path) => self.device.updates_mut().chosen(choice, path),
             (Purpose::NewProject { mut dialog, target }, path) => {
                 dialog.chosen(target, path);
                 self.dialog = Some(Dialog::NewProject(dialog));
@@ -992,6 +1030,7 @@ impl App {
                 Some(_) => ProjectState::ReadOnly,
             },
             has_device: self.device.is_on(),
+            is_updating: self.device.updates().is_working(),
             has_live_values: self.device.live().is_on(),
             // A save takes the text of a field along.
             has_unsaved: self.inspector.is_typing()
@@ -1583,6 +1622,7 @@ impl App {
             Some(Dialog::NewProject(dialog)) => self.ask_new_project(ctx, dialog, now),
             Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
             Some(Dialog::Connect(chooser)) => self.ask_port(ctx, chooser, now),
+            Some(Dialog::Update) => self.ask_about_update(ctx),
             None if self.has_own_dialog() => self.ask_conflict(ctx, now),
             None => self.ask_consent(ctx, now),
         }
@@ -1629,6 +1669,8 @@ impl App {
                 self.toasts.result("Copied log", now);
             }
             device::Act::ClearLog => self.device.clear_log(),
+            device::Act::OpenUpdate => self.windows.open(SideWindow::Firmware, &mut self.focus),
+            device::Act::Update(act) => self.act_on_update(ctx, act, now),
             device::Act::Revert(rows) => {
                 if self.is_seen(&rows, NotDone::Revert) {
                     self.device.revert(rows);
@@ -1649,6 +1691,48 @@ impl App {
                     None => {}
                 }
             }
+        }
+    }
+
+    fn act_on_update(&mut self, ctx: &Context, act: device::UpdateAct, now: f64) {
+        // One dialog of the system at a time.
+        if matches!(act, device::UpdateAct::Choose(_)) && self.choice.is_some() {
+            return;
+        }
+        let (step, ended) = self.device.update(act);
+        self.follow_device(ctx, ended, now);
+        if matches!(act, device::UpdateAct::Start | device::UpdateAct::Close) {
+            self.keep_backups();
+        }
+        match step {
+            None => {}
+            Some(UpdateStep::Close) => self.windows.close(ctx, SideWindow::Firmware),
+            Some(UpdateStep::Choose(choice, start)) => {
+                let start = start.as_deref();
+                let answer = match choice {
+                    device::UpdateChoice::Deployment => {
+                        self.host.choose_directory(DirectoryUse::Firmware, start)
+                    }
+                    device::UpdateChoice::Backup => self.host.choose_backup(start),
+                    device::UpdateChoice::Backups => {
+                        self.host.choose_directory(DirectoryUse::Backups, start)
+                    }
+                };
+                let purpose = Purpose::Update(choice);
+                self.choice = Some(Choice { purpose, answer });
+            }
+        }
+    }
+
+    /// Writes the directory for backups after a change.
+    fn keep_backups(&mut self) {
+        let backups = self.device.updates().backups();
+        let last = self.kept.backups().or_else(|| self.host.backup_directory());
+        if backups.is_absolute()
+            && last.as_deref() != Some(backups)
+            && let Err(error) = self.kept.write_backups(backups)
+        {
+            self.toasts.error(error);
         }
     }
 
@@ -1674,6 +1758,9 @@ impl App {
     }
 
     fn poll_device(&mut self, ctx: &Context, now: f64) {
+        if self.windows.is_open(SideWindow::Firmware) {
+            self.device.prepare_update();
+        }
         let events = self.device.poll();
         self.follow_device(ctx, events, now);
     }
@@ -2499,7 +2586,7 @@ impl eframe::App for App {
         let has_dialog = self.has_dialog();
         let shown = windows::Shown {
             catalog: self.catalog.view(),
-            device: &self.device,
+            device: &mut self.device,
         };
         let is_covered = has_dialog || had_menu;
         let focus = &mut self.focus;

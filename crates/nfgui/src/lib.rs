@@ -88,7 +88,7 @@ pub use app::App;
 pub use catalog::CatalogView;
 pub use claim::Elsewhere;
 pub use command::{Action, Request, ViewCommand};
-pub use device::{DeviceAccess, Line};
+pub use device::{Assignment, DeviceAccess, Line};
 pub use dock::PanelKind;
 pub use host::{DirectoryUse, FileChoice, Host, System, Wake};
 pub use start::{Destination, Invalid, Start};

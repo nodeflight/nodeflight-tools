@@ -176,6 +176,7 @@ The settings are in the file `settings.json` of the [state directory](#recovery)
 | `catalog` | `list` or `blocks` |
 | `panels` | Arrangement of the panels |
 | `client_port` | Port for an [AI client](#ai-client), from its dialog |
+| `backups` | Directory for backups, from the window for a [firmware update](#firmware-update). Written when it differs from the last one |
 
 A setting without a field, or with an invalid value, has its default, and the others stay
 valid. In a file that is no JSON, every setting has its default. An arrangement is invalid
@@ -198,6 +199,7 @@ change of a setting counts.
 | Show the [present values](#live-values) of the device at the wires | `Live values` in the menu of the window or in the panel Device |
 | Read the [log](#log-of-the-device) of the device | The panel Log |
 | Show a [file of the device](#files-of-the-device), save a copy | `Files` in the panel Device |
+| [Update the firmware](#firmware-update) of a board, restore a backup | `Update firmware...` in the panel Device |
 | Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` |
 | Graph above | `Alt+Up` |
@@ -1032,9 +1034,10 @@ A build does not send anything to a device.
 ## Device
 
 The editor connects to a device over a serial port, shows its state, its log, its files and the
-[values at the wires](#live-values), and compares it with the open project. The only thing that
-it writes to the device is the [value of a param](#values-of-the-device) that the user enters or
-sends with a button. A window has one device at a time, with or without a project, and keeps it
+[values at the wires](#live-values), and compares it with the open project. It writes two things to
+the device: the [value of a param](#values-of-the-device) that the user enters or sends with a
+button, and the [firmware](#firmware-update) after a click on the button that names the board. A
+window has one device at a time, with or without a project, and keeps it
 when another project opens.
 
 ### Connect
@@ -1054,7 +1057,8 @@ A port has one user. While the editor is connected, `nfdevice` cannot use the po
 that another program has open gives an error in the panel.
 
 `Disconnect` ends the connection at once, also while the device is silent. So does the end of
-the program, which waits less than a second for the device to end its session.
+the program, which waits less than a second for the device to end its session. Neither is possible
+while a [firmware update](#firmware-update) changes the flash.
 
 ### State of the device
 
@@ -1384,6 +1388,90 @@ asks before it replaces a file.
 - The log and the state can be a little later during a read, since a device answers one request
   at a time.
 
+### Firmware update
+
+`Update firmware...` in the panel Device opens a window beside the graph. It replaces the firmware
+of the connected board over USB, restores a backup, and repairs a board after an interrupted write.
+The steps and the checks are those of [`nfdevice update`](nfdevice.md#update), and so are the tested
+boards. The work on the project goes on during an update.
+
+The first installation in place of another firmware needs
+[`nfdevice update --dfu`](nfdevice.md#update).
+
+| Part of the question | Meaning |
+| - | - |
+| Board | Name, target, chip ID, build and port of the connected device. The window asks the device for the name when it opens |
+| `Board in boot loader` | Without a connected device. Reads the flash of the only board in the boot loader, and changes nothing |
+| `Firmware build` | Output directory of a firmware build, with `flash.hex` and `catalog/` |
+| `Backup` | Backup file of an earlier update. It has its own files of `/int` |
+| `Files of /int` | `Keep`, the default, leaves the files of the board. `Replace` writes all files of the build |
+| `Write backup of present firmware` | On at first. Without a backup, the present firmware cannot be restored from this computer |
+| `Directory for backups` | At first `backups` in the data directory of the user. The editor stores another choice in the [settings](#settings) |
+| `Gets written` | Build and target of the content that was read from the source |
+
+Only a click on the start button, which has the name of the board, begins the update. No key does,
+and a click has no effect for a moment after a change of what the button does.
+
+A backup is a new file `nodeflight-<board>-<build>-<time>.nfbackup`, with the first 12 characters
+of the build ID and the time in UTC. A number follows when the name exists. The editor replaces and
+deletes no backup.
+
+#### During the update
+
+The update takes the port of the connection. The device gets no other request, reads end, and the
+log has the line `-- Firmware update --`. After the update, the editor connects to the device again,
+first at the port at which the new firmware has answered. Another chip at the port ends the
+connection.
+
+| Action | Before the write | During the write |
+| - | - | - |
+| `Cancel`, `Disconnect` | The update stops at the end of the present step, and the old firmware starts again | Not available |
+| Closing the window | Cancels the update | Hides the window. The panel Device shows the progress |
+| End of the program | Refused until the update is cancelled | Refused until the end of the update |
+
+The cable has to stay in from the start of the write on.
+
+#### Exceptions
+
+The check refuses some boards that the user can know to be right. After such a refusal,
+`Try again` shows its reason with a box that accepts it:
+
+- The board has another name than the build, or none.
+- The port is not known as the USB port of the chip, such as the one of a debug probe.
+- The backup is one of another chip.
+
+An exception holds for the same chip with the same content only. A device without a chip ID
+therefore has none: nothing tells after the update that the device at the port is the one before
+it. [`nfdevice update`](nfdevice.md#update) has options for these cases.
+
+#### After a failure
+
+The window tells the reason and what the board has now, and has buttons for the ways that can work.
+
+| Button | Effect |
+| - | - |
+| `Try again` | Back to the question. The source is read again |
+| `Restore backup` | Back to the question, with the backup of the failed update as the source |
+| `Board in boot loader` | Reads the board that is in the boot loader now |
+
+A board that stays in the boot loader ends the connection. After an interrupted write, no firmware
+starts. The window then keeps what it needs for a repair, also while it is closed, and the panel
+Device shows `Interrupted update, board needs repair`. The end of the program forgets this, and asks
+before. `Give up repair` forgets it as well. The board can then need
+[`nfdevice update --dfu`](nfdevice.md#update).
+
+Two boards with the same content cannot be told apart during a repair when their boot loader does
+not tell the chip ID, and both were at the same USB port.
+
+[AI clients](#ai-client) cannot start or stop an update, and see nothing of it.
+
+| Text | Condition |
+| - | - |
+| `[update error]: Changed content since question, <path>` | The source has other content than the window has shown. Nothing was written |
+| `[update error]: Link to device lost before start of update` | The connection has ended before the update could begin |
+| `[update error]: Connection ended, no firmware after update` | In the panel Device. The board is in the boot loader, or was not found there |
+| `[io error]: Cannot create <path>: <reason>` | The directory for backups cannot be created. Nothing was written |
+
 ## AI client
 
 An AI client on the same computer can work on the open project beside the user. It sees the
@@ -1540,8 +1628,9 @@ client, like everything that the client reads.
   do not limit it.
 - Other windows, the desktop and dialogs of the system, such as the one to choose a file, are
   not in it.
-- The [device](#device) is not in it: the panels Device and Log, the window with a file of the
-  device, its text in the status bar, their tooltips and the dialog with the ports are covered in
+- The [device](#device) is not in it: the panels Device and Log, the windows with a file of the
+  device and for a [firmware update](#firmware-update), its text in the status bar, their tooltips,
+  the dialog with the ports and the one about an update at the end of the program are covered in
   grey, and so are the [values of the device](#values-of-the-device) in the panels Inspector and
   Variables and the [live values](#live-values) at the wires and in their tooltips. The mark of a
   block at which a load has stopped or with another value on the device is there, without its

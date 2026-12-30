@@ -20,8 +20,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    Atom, Button, Context, Id, Key, Label, Modal, RadioButton, RichText, ScrollArea, TextEdit, Ui,
-    vec2,
+    Atom, Button, Context, Id, Key, Label, Modal, RadioButton, Rect, RichText, ScrollArea,
+    TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Addition, Additions, Site};
@@ -117,6 +117,17 @@ fn ask<T: Clone>(
     answers: &[(&str, &str, T)],
     escape: Option<T>,
 ) -> Option<T> {
+    ask_at(ctx, title, text, answers, escape).0
+}
+
+/// Shows a dialog as [`ask`] does. Returns its place as well.
+fn ask_at<T: Clone>(
+    ctx: &Context,
+    title: &str,
+    text: impl FnOnce(&mut Ui),
+    answers: &[(&str, &str, T)],
+    escape: Option<T>,
+) -> (Option<T>, Rect) {
     let modal = Modal::new(Id::unique("question")).show(ctx, |ui| {
         ui.set_width(WIDTH);
         ui.heading(title);
@@ -134,7 +145,56 @@ fn ask<T: Clone>(
         chosen
     });
     let closed = if modal.should_close() { escape } else { None };
-    modal.inner.or(closed)
+    (modal.inner.or(closed), modal.response.rect)
+}
+
+/// Reason why the program does not end without a word about an update of a board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateBarrier {
+    /// The flash of the board is being changed.
+    Writing,
+    /// A job runs that can still be cancelled.
+    Working,
+    /// The memory of the program has the only description of a board that needs a repair.
+    Repair,
+}
+
+/// Answer to the end of the program during an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateAnswer {
+    /// The program goes on.
+    Stay,
+    /// The program ends, and forgets the board.
+    End,
+}
+
+/// Tells why the program does not end. Returns the answer and the place of the dialog, which AI
+/// clients do not see.
+pub fn updating(ctx: &Context, barrier: UpdateBarrier) -> (Option<UpdateAnswer>, Rect) {
+    let stay = ("Back", "Escape", UpdateAnswer::Stay);
+    let end = ("End program", "Forget the update", UpdateAnswer::End);
+    let (title, text, answers) = match barrier {
+        UpdateBarrier::Writing => (
+            "Firmware is being written",
+            "The program can end after the update. An end now would leave a board without firmware.",
+            &[stay][..],
+        ),
+        UpdateBarrier::Working => (
+            "Firmware update runs",
+            "Cancel the update in its window before the end of the program.",
+            &[stay][..],
+        ),
+        UpdateBarrier::Repair => (
+            "End with a board that needs repair?",
+            "The program forgets the interrupted update. The board can then need nfdevice update \
+             --dfu.",
+            &[stay, end][..],
+        ),
+    };
+    let text = |ui: &mut Ui| {
+        ui.label(text);
+    };
+    ask_at(ctx, title, text, answers, Some(UpdateAnswer::Stay))
 }
 
 fn files(ui: &mut Ui, files: &[String]) {

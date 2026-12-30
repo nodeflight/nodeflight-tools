@@ -42,6 +42,10 @@ pub enum DirectoryUse {
     Project,
     /// Has the catalog for a new project.
     Catalog,
+    /// Has a firmware build for a board.
+    Firmware,
+    /// Takes the backups of boards.
+    Backups,
 }
 
 /// What the editor takes from its surroundings. Tests have an implementation with
@@ -56,6 +60,9 @@ pub trait Host {
     /// Shows a dialog for a directory that starts in `directory`.
     fn choose_directory(&self, purpose: DirectoryUse, directory: Option<&Path>) -> FileChoice;
 
+    /// Shows a dialog for the backup of a board that starts in `directory`.
+    fn choose_backup(&self, directory: Option<&Path>) -> FileChoice;
+
     /// Shows a dialog for the place of a copy of a file with this name. The dialog asks before
     /// it returns a file that exists.
     fn choose_copy(&self, name: &str) -> FileChoice;
@@ -66,6 +73,10 @@ pub trait Host {
     /// Returns the directory for the files that the program keeps between runs;
     /// `None` when the user has none.
     fn state_directory(&self) -> Option<PathBuf>;
+
+    /// Returns the directory for the backups of boards until the user chooses another one;
+    /// `None` when the user has none.
+    fn backup_directory(&self) -> Option<PathBuf>;
 }
 
 /// Disk, dialogs and directories of the operating system.
@@ -94,6 +105,8 @@ impl Host for System {
             DirectoryUse::Project => ("Directory of the project", true),
             // A new directory has no catalog.
             DirectoryUse::Catalog => ("Directory of the catalog", false),
+            DirectoryUse::Firmware => ("Output directory of firmware build", false),
+            DirectoryUse::Backups => ("Directory for backups", true),
         };
         let mut dialog = rfd::AsyncFileDialog::new()
             .set_title(title)
@@ -102,6 +115,17 @@ impl Host for System {
             dialog = dialog.set_directory(directory);
         }
         let choice = dialog.pick_folder();
+        Box::pin(async move { Some(choice.await?.path().to_owned()) })
+    }
+
+    fn choose_backup(&self, directory: Option<&Path>) -> FileChoice {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title("Backup of board")
+            .add_filter("NodeFlight backup", &["nfbackup"]);
+        if let Some(directory) = directory {
+            dialog = dialog.set_directory(directory);
+        }
+        let choice = dialog.pick_file();
         Box::pin(async move { Some(choice.await?.path().to_owned()) })
     }
 
@@ -123,5 +147,10 @@ impl Host for System {
         // Windows and macOS have no directory for the state of programs.
         let state = state.unwrap_or(directories.data_local_dir());
         Some(state.to_owned())
+    }
+
+    fn backup_directory(&self) -> Option<PathBuf> {
+        let directories = directories::ProjectDirs::from("", "", crate::APP_ID)?;
+        Some(directories.data_dir().join("backups"))
     }
 }

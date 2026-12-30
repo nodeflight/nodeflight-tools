@@ -206,18 +206,21 @@ fn an_unknown_port_needs_the_exception() {
     let without_id = Case::new("port_no_id");
     let nfcp = without_id.board.nfcp();
     nfcp.configure(|setup| setup.chip_id = Vec::new());
-    for (case, is_compared) in [(case, true), (without_id, false)] {
+    for (case, has_id) in [(case, true), (without_id, false)] {
         let mut update = case.question();
         case.start(&mut update);
         assert_refused(&update, &Refused::Port("usb0".into()));
         case.go(&mut update, Way::TryAgain);
+        if !has_id {
+            // Nothing tells that the device after the update is the one before it.
+            assert_eq!(offered(&update), []);
+            continue;
+        }
         assert_eq!(offered(&update), [(Exception::Port, false)]);
         let exception = Exception::Port;
         update.question_mut().unwrap().accept(exception, true);
-        let events = case.start(&mut update);
+        case.start(&mut update);
         assert_updated(&update);
-        let told = events.contains(&"ExpectedChipNotCompared".to_owned());
-        assert_eq!(told, !is_compared);
     }
 }
 
@@ -301,7 +304,9 @@ fn a_cancel_during_the_check_leaves_the_firmware_running() {
     let mut update = case.question();
     let files = InternalFiles::Keep;
     update.question_mut().unwrap().set_internal(files);
-    let events = case.work(&mut update, Act::Start, |_, cancel| cancel.request());
+    let events = case.work(&mut update, Act::Start, |_, cancel| {
+        cancel.request();
+    });
     assert_eq!(events, ["KeptModules", "Device"]);
     assert!(is_cancelled(&update));
     assert_eq!(end(&update).left(), Some(&Left::Running));
@@ -499,7 +504,9 @@ fn a_cancelled_look() {
     let case = Case::new("look_cancel");
     case.board.press_button();
     let mut update = case.unconnected();
-    let events = case.work(&mut update, Act::Look, |_, cancel| cancel.request());
+    let events = case.work(&mut update, Act::Look, |_, cancel| {
+        cancel.request();
+    });
     assert_eq!(events, ["BootLoaderFound", "Reading"]);
     let outcome = &end(&update).outcome;
     assert!(matches!(outcome, Outcome::Look(Reason::Stopped(Cancelled))));
