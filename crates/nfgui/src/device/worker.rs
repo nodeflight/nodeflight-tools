@@ -17,7 +17,7 @@
 //! Thread that owns the port of a device and does everything on it, one action after
 //! another.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
@@ -32,6 +32,7 @@ use nf_core::digest::Digest;
 use nf_device::build::Build;
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
 use nf_device::failure::{Failure, is_silent};
+use nf_device::live::{Event, LiveError, LiveValues};
 use nf_device::parameters::{self, Parameters, PartialParameters, SetError, WriteError};
 use nf_device::partial::{PartialFile, Progress};
 use nf_device::port::PortIdentity;
@@ -39,6 +40,7 @@ use nf_device::running::{PartialConfiguration, RunningConfiguration};
 use nf_device::state::State;
 use nfcp::client::{FileRead, Logged, UptimeSample};
 use nfcp::file::{DevicePath, Entry, EntryName, List};
+use nfcp::monitor::Source;
 use nfcp::param::{ParameterName, Value};
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
@@ -70,7 +72,8 @@ pub const LARGEST: u32 = 16 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ticket(pub u64);
 
-/// Work of the thread for the window. Each one except [`Request::Cancel`] has its [`Answer`].
+/// Work of the thread for the window. Each one except [`Request::Cancel`] and
+/// [`Request::Show`] has its [`Answer`].
 /// Only a [`Job::Set`] writes on the device.
 #[derive(Debug)]
 pub enum Request {
@@ -94,6 +97,22 @@ pub enum Request {
         deployed: Option<Arc<Build>>,
     },
     Values(Task),
+    /// Reads the present values of these sources from now on, in place of the last ones. The
+    /// thread sends [`Message::Live`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the window does not ask for live values yet")
+    )]
+    Show(Sought),
+}
+
+/// Sources whose present values the window shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sought {
+    /// Any other run shows nothing: its sources can be other ones with the same names.
+    pub run: Run,
+    /// None ends the values.
+    pub sources: Vec<Source>,
 }
 
 /// Start of a device, which its values belong to. The thread alone counts: it refuses the
@@ -221,6 +240,17 @@ pub enum Message {
     Parameters(DeviceParameters),
     /// Log of the device since the last message of this kind, in the order of its arrival.
     Log(Vec<log::Entry>),
+    /// News of the sources of a [`Request::Show`], or the reason for no values. The same
+    /// reason comes once until there are values again.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the window does not ask for live values yet")
+    )]
+    Live {
+        run: Run,
+        at: Instant,
+        news: Result<Vec<Event>, String>,
+    },
     /// The device is out of reach. The thread tries again.
     Lost(String),
     /// The last message: the thread ends.
@@ -284,6 +314,7 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
             known: None,
             held: Some(Held::First),
             waiting: VecDeque::new(),
+            sought: None,
             restarts: 0,
             losses: 0,
         };
@@ -433,6 +464,19 @@ impl<K: Clock> Clock for &Patience<K> {
     }
 }
 
+/// Clock of a [`Patience`] that a value can own.
+struct SharedClock<K>(Rc<Patience<K>>);
+
+impl<K: Clock> Clock for SharedClock<K> {
+    fn now(&self) -> Duration {
+        self.0.clock.now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        self.0.clock.sleep(duration);
+    }
+}
+
 /// Port whose waits end soon after the end of the connection.
 struct Interruptible<T, K> {
     port: T,
@@ -571,6 +615,24 @@ struct Values {
     next: Option<PartialParameters>,
 }
 
+/// Live values in a session.
+struct Live<K> {
+    /// Reason for no values that the window has.
+    told: Option<String>,
+    stage: Stage<K>,
+}
+
+enum Stage<K> {
+    /// No complete load of the session is known.
+    Unloaded,
+    Ready,
+    Running(Box<LiveValues<SharedClock<K>>>),
+    /// The device has refused a request. Another attempt follows the next state.
+    Failed,
+    /// The configuration has no monitor, which only another load changes.
+    Impossible,
+}
+
 /// Read for the window itself that has not begun.
 enum Waiting {
     /// File for its digest.
@@ -619,6 +681,8 @@ struct Server<K> {
     held: Option<Held>,
     /// Reads that wait for the end of another one. A new session interrupts a read.
     waiting: VecDeque<Waiting>,
+    /// Sources of the window, never empty. They outlive a session.
+    sought: Option<Sought>,
     /// Restarts of the device since the connection.
     restarts: usize,
     losses: usize,
@@ -757,6 +821,7 @@ impl<K: Clock> Server<K> {
         }
         // The window asks again when the device is back.
         self.waiting.clear();
+        self.sought = None;
         self.requests.try_iter().for_each(drop);
         // A session that ends before its first state was no return of the device.
         if self.held.replace(Held::Lost).is_none() {
@@ -813,7 +878,11 @@ impl<K: Clock> Server<K> {
         chip: &Option<ChipId>,
     ) -> Result<Infallible, Error> {
         let mut work = Work::default();
-        let result = self.serve(session, chip, &mut work);
+        let mut live = Live {
+            told: None,
+            stage: Stage::Unloaded,
+        };
+        let result = self.serve(session, chip, &mut work, &mut live);
         if let Err(error) = &result {
             // The open file is gone with the session.
             match work.background.take() {
@@ -839,6 +908,7 @@ impl<K: Clock> Server<K> {
         session: &mut Session<'_, T, C>,
         chip: &Option<ChipId>,
         work: &mut Work,
+        live: &mut Live<K>,
     ) -> Result<Infallible, Error> {
         let mut last_refusal = None;
         loop {
@@ -855,6 +925,7 @@ impl<K: Clock> Server<K> {
                     self.restarts += usize::from(has_restarted);
                     self.release_log(session, has_restarted);
                     let is_loading = reading.state.load == LoadStatus::Loading;
+                    let is_complete = reading.state.load == LoadStatus::Complete;
                     let run = self.run_of(chip);
                     self.outbox.send(match known {
                         None => Message::Connected { run, reading },
@@ -865,6 +936,14 @@ impl<K: Clock> Server<K> {
                         },
                     });
                     self.follow_values(session, &mut work.values, is_loading)?;
+                    if has_restarted {
+                        // The stream has ended with the start.
+                        *live = Live {
+                            told: None,
+                            stage: Stage::Unloaded,
+                        };
+                    }
+                    live.follow_load(session, is_complete)?;
                 }
                 Err(error) if self.known.is_none() || ends_session(&error) => return Err(error),
                 Err(error) => {
@@ -876,7 +955,7 @@ impl<K: Clock> Server<K> {
                     }
                 }
             }
-            self.pause(session, work)?;
+            self.pause(session, chip, work, live)?;
         }
     }
 
@@ -893,7 +972,9 @@ impl<K: Clock> Server<K> {
     fn pause<T: Transport, C: Clock>(
         &mut self,
         session: &mut Session<'_, T, C>,
+        chip: &Option<ChipId>,
         work: &mut Work,
+        live: &mut Live<K>,
     ) -> Result<(), Error> {
         let end = self.patience.clock.now() + INTERVAL;
         loop {
@@ -904,10 +985,87 @@ impl<K: Clock> Server<K> {
             if rest.is_zero() {
                 return Ok(());
             }
-            if !is_busy {
-                session.pause(rest.min(SLICE))?;
-                self.pass_log(session);
+            let wait = if is_busy {
+                Duration::ZERO
+            } else {
+                rest.min(SLICE)
+            };
+            // A start of a stream takes several requests, which would delay the next write.
+            let has_waited = work.tasks.is_empty() && self.show_live(session, chip, live, wait)?;
+            if !has_waited && !is_busy {
+                session.pause(wait)?;
             }
+            self.pass_log(session);
+        }
+    }
+
+    /// Reads present values for the window until `timeout`, or ends them. Returns `false`
+    /// without any wait when there is nothing to read.
+    fn show_live<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+        chip: &Option<ChipId>,
+        live: &mut Live<K>,
+        timeout: Duration,
+    ) -> Result<bool, Error> {
+        let run = self.run_of(chip);
+        let Some(sought) = self.sought.as_ref().filter(|own| own.run == run) else {
+            live.end(session)?;
+            return Ok(false);
+        };
+        let result = match &mut live.stage {
+            Stage::Unloaded | Stage::Failed | Stage::Impossible => return Ok(false),
+            Stage::Ready => match LiveValues::new(session, SharedClock(self.patience.clone())) {
+                Ok(values) => {
+                    live.stage = Stage::Running(Box::new(values));
+                    return Ok(true);
+                }
+                Err(LiveError::Device(error)) => Err(error),
+                Err(error) => {
+                    live.stage = match error {
+                        LiveError::MissingMonitor => Stage::Impossible,
+                        _ => Stage::Failed,
+                    };
+                    self.tell_failure(live, run, error.to_string());
+                    return Ok(false);
+                }
+            },
+            Stage::Running(values) => {
+                values.show(sought.sources.iter().cloned());
+                // This window opens no other stream.
+                values.advance(session, &BTreeSet::new(), timeout)
+            }
+        };
+        match result {
+            Ok(events) => {
+                if events
+                    .iter()
+                    .any(|own| matches!(own, Event::Reading { .. }))
+                {
+                    live.told = None;
+                }
+                if !events.is_empty() {
+                    let (at, news) = (Instant::now(), Ok(events));
+                    self.outbox.send(Message::Live { run, at, news });
+                }
+                Ok(true)
+            }
+            Err(error) if ends_session(&error) => Err(error),
+            Err(error) => {
+                live.stop(session)?;
+                live.stage = Stage::Failed;
+                self.tell_failure(live, run, error.to_string());
+                Ok(false)
+            }
+        }
+    }
+
+    /// Tells the window why there are no live values, unless it knows.
+    fn tell_failure(&self, live: &mut Live<K>, run: Run, reason: String) {
+        if live.told.as_ref() != Some(&reason) {
+            live.told = Some(reason.clone());
+            let (at, news) = (Instant::now(), Err(reason));
+            self.outbox.send(Message::Live { run, at, news });
         }
     }
 
@@ -925,6 +1083,9 @@ impl<K: Clock> Server<K> {
                     self.waiting.push_back(read);
                 }
                 Request::Values(task) => work.tasks.push_back(task),
+                Request::Show(sought) => {
+                    self.sought = Some(sought).filter(|own| !own.sources.is_empty());
+                }
                 Request::List { ticket, folder } => work.listings.push_back(Listing {
                     ticket,
                     folder,
@@ -1302,6 +1463,55 @@ impl<K: Clock> Server<K> {
     }
 }
 
+impl<K: Clock> Live<K> {
+    /// Adapts the values to the load of a state. Another load has other sources.
+    fn follow_load<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        is_complete: bool,
+    ) -> Result<(), Error> {
+        match &self.stage {
+            Stage::Unloaded | Stage::Failed if is_complete => self.stage = Stage::Ready,
+            _ if is_complete => {}
+            _ => {
+                self.stop(session)?;
+                self.told = None;
+                self.stage = Stage::Unloaded;
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the values that the window does not want any more. The next ones ask the device
+    /// anew.
+    fn end<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<(), Error> {
+        self.stop(session)?;
+        self.told = None;
+        if !matches!(self.stage, Stage::Unloaded) {
+            self.stage = Stage::Ready;
+        }
+        Ok(())
+    }
+
+    /// Stops the stream on the device, if there is one.
+    fn stop<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<(), Error> {
+        if let Stage::Running(values) = &mut self.stage {
+            match values.stop(session) {
+                Err(error) if ends_session(&error) => return Err(error),
+                // The device has refused it, so nothing is left to stop.
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Work {
     /// Ends the read of a file, and closes the file on the device.
     fn cancel<T: Transport, C: Clock>(
@@ -1422,3 +1632,6 @@ fn read<T: Transport, C: Clock>(
     let at = Instant::now();
     Ok((uptime, Reading { state, at }))
 }
+
+#[cfg(test)]
+mod tests;

@@ -34,7 +34,8 @@ use std::time::{Duration, Instant};
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use nf_device::connect::{ConnectError, Connector, PortInfo, PortKind, UsbDevice};
-use nfcp::simulator::SimulatedClock;
+use nfcp::simulator::{MonitorSetup, Signal, SignalOutput, SimulatedClock};
+use nfcp::state::{Spans, Timing};
 use nfcp::{Clock, Transport};
 use nfgui::Start;
 
@@ -117,6 +118,44 @@ impl Bench {
 
     pub fn device(&self) -> &Device {
         &self.0.device
+    }
+
+    /// Restarts the device with a monitor per number of channels and with values of module
+    /// outputs. Its schedules run.
+    pub fn monitor(&self, channels: &[u8], signals: &[(&str, SignalOutput)]) {
+        let monitors = channels.iter().map(|channels| MonitorSetup {
+            name: format!("mon{channels}"),
+            channels: *channels,
+            buffer: 4096,
+        });
+        let signals = signals.iter().map(|(source, output)| Signal {
+            source: (*source).to_owned(),
+            output: *output,
+        });
+        self.device().simulator().configure(|setup| {
+            setup.monitors = monitors.collect();
+            setup.signals = signals.collect();
+        });
+        self.device().restart();
+        self.run_schedules();
+        // The load ends some time after the restart.
+        let simulator = self.device().simulator();
+        simulator.advance(Duration::from_secs(1));
+        self.pass(Duration::ZERO);
+    }
+
+    /// Lets the schedules of the configuration run, which a restart ends.
+    pub fn run_schedules(&self) {
+        let spans = |last| Spans { last, max: last };
+        self.device().simulator().configure(|setup| {
+            for schedule in &mut setup.schedules {
+                schedule.timing = Timing::Running {
+                    runs: 2,
+                    period: spans(Duration::from_millis(2)),
+                    execution: spans(Duration::from_micros(20)),
+                };
+            }
+        });
     }
 
     pub fn set_ports(&self, ports: Vec<PortInfo>) {

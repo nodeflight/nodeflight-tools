@@ -30,6 +30,10 @@
 //! The port of a device belongs to a thread of its own, which the window never waits for. It
 //! sends the state of the device as messages.
 
+// The helpers of the tests name the library as the other test binaries do.
+#[cfg(test)]
+extern crate self as nfgui;
+
 mod analyst;
 mod app;
 mod arrangement;
