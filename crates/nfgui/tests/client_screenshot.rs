@@ -44,10 +44,18 @@ const HIDDEN: &str = "[view error]: Cannot take screenshot, window hidden";
 const MOVE: &str =
     r#"[{"op": "move_block", "in": "system.nfgraph", "name": "gen", "at": [40, 300]}]"#;
 
+/// Lets a client in. The harness starts its renderer with the first picture, which can take
+/// seconds. A window has its renderer before a client can call, so the time limit of a call
+/// does not include the start.
+fn admit(editor: &mut Editor, level: &str) -> Client {
+    shown(editor);
+    ai::admit(editor, level)
+}
+
 fn open(level: &str) -> (Place, Editor, Client) {
     let place = ai::place();
     let mut editor = place.open();
-    let client = ai::admit(&mut editor, level);
+    let client = admit(&mut editor, level);
     // The message about the copied configuration fades, which makes pictures differ.
     editor.wait(10.0);
     (place, editor, client)
@@ -129,7 +137,7 @@ fn a_picture_shows_dialogs_menus_and_texts() {
     let mut editor = place.start(Some(&place.path(items::PROJECT)));
     editor.harness.set_size(vec2(1500.0, 1300.0));
     editor.settle();
-    let client = ai::admit(&mut editor, "Read");
+    let client = admit(&mut editor, "Read");
     for state in items::busy() {
         println!("{}", state.name);
         editor.settle();
@@ -190,7 +198,7 @@ fn a_picture_has_nothing_of_the_device() {
     let place = ai::place();
     let bench = Bench::running("gui_picture", &place);
     let mut editor = bench.open(&place);
-    let client = ai::admit(&mut editor, "Read");
+    let client = admit(&mut editor, "Read");
     editor.wait(10.0);
     let button = |editor: &Editor, name: &str| {
         let node = editor.harness.get_by_role_and_label(Role::Button, name);
@@ -244,7 +252,7 @@ fn a_picture_has_neither_the_log_nor_a_file_of_the_device() {
     let simulator = bench.device().simulator();
     simulator.put("/ext/log/a.txt", b"secret\nsecond line\n");
     let mut editor = bench.open(&place);
-    let client = ai::admit(&mut editor, "Read");
+    let client = admit(&mut editor, "Read");
     editor.wait(10.0);
     let covers = |editor: &mut Editor, texts: &[&str]| {
         editor.pointer(eframe::egui::Pos2::ZERO);
@@ -293,7 +301,7 @@ fn a_picture_has_no_tooltip_of_the_device() {
     let simulator = bench.device().simulator();
     simulator.put(&format!("/ext/{NAME}"), b"");
     let mut editor = bench.open(&place);
-    let client = ai::admit(&mut editor, "Read");
+    let client = admit(&mut editor, "Read");
     editor.wait(10.0);
     bench.connect(&mut editor);
     let covers = |editor: &mut Editor, button: &str, text: &str| {
