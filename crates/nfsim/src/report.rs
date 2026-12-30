@@ -23,10 +23,9 @@ use std::fmt::{Display, Formatter, Result as FmtResult, Write};
 
 use nf_core::compile::bench::{Bench, BenchSchedule, Delay, FrequencyOrigin};
 use nf_core::compile::scenario::SchedulePriority;
-use nf_core::model::FloatLimit;
 use nf_sim::{
     BoolOutcome, Bounds, Change, ChangesOutcome, CheckedLimit, HoldsOutcome, Identity, LimitResult,
-    MissingChange, Outcome, Point, SimulatedTime, bounds,
+    Outcome, Point, SimulatedTime, bounds,
 };
 use serde::{Serialize, Serializer};
 
@@ -42,14 +41,6 @@ pub struct Report<'a, 's> {
     pub bench: &'a Bench<'s>,
     /// In the order of the scenario.
     pub checks: Vec<CheckedLimit<'s>>,
-}
-
-/// Returns the values that decide the result; `None` for a passed `holds`.
-fn details(result: &LimitResult<'_>) -> Option<String> {
-    match result {
-        LimitResult::Float { limit, outcome } => Some(float_text(limit, *outcome)),
-        LimitResult::Bool { outcome, .. } => bool_text(outcome),
-    }
 }
 
 /// Returns the JSON form of a result.
@@ -138,7 +129,7 @@ impl Report<'_, '_> {
         for check in &self.checks {
             let verdict = Verdict::of(check.result.is_passed()).as_str();
             writeln!(f, "  {}: {verdict}, {}", check.signal, check.result.limit())?;
-            if let Some(details) = details(&check.result) {
+            if let Some(details) = check.result.details() {
                 writeln!(f, "    {details}")?;
             }
         }
@@ -265,65 +256,6 @@ fn overrides(schedule: &BenchSchedule) -> impl Iterator<Item = Override<'_>> {
 /// Returns a time in seconds.
 fn seconds(time_us: u64) -> f64 {
     time_us as f64 / 1e6
-}
-
-fn float_text(limit: &FloatLimit, outcome: Outcome) -> String {
-    let bounds = bounds_text(bounds(limit));
-    match outcome {
-        Outcome::Passed { worst } => format!("worst {}, {bounds}", point_text(worst)),
-        Outcome::Failed { first, worst } => {
-            let (first, worst) = (point_text(first), point_text(worst));
-            format!("first {first}, worst {worst}, {bounds}")
-        }
-        Outcome::NotFinite { first } => format!("not finite: {}", point_text(first)),
-    }
-}
-
-fn bool_text(outcome: &BoolOutcome) -> Option<String> {
-    Some(match outcome {
-        BoolOutcome::Holds(HoldsOutcome::Passed) => return None,
-        BoolOutcome::Holds(HoldsOutcome::Failed { first }) => {
-            format!("first {}", change_text(*first))
-        }
-        BoolOutcome::Changes(ChangesOutcome::Passed { changes }) => {
-            let changes: Vec<_> = changes.iter().copied().map(change_text).collect();
-            format!("changes: {}", changes.join(", "))
-        }
-        BoolOutcome::Changes(ChangesOutcome::Unexpected(change)) => {
-            format!("first difference: unexpected {}", change_text(*change))
-        }
-        BoolOutcome::Changes(ChangesOutcome::Missing(missing)) => {
-            let MissingChange {
-                value,
-                start_us,
-                end_us,
-            } = *missing;
-            let start = seconds(start_us);
-            if start_us == end_us {
-                format!("first difference: missing {value} at {start} s")
-            } else {
-                let end = seconds(end_us);
-                format!("first difference: missing {value} from {start} s to {end} s")
-            }
-        }
-    })
-}
-
-fn change_text(change: Change) -> String {
-    format!("{} at {} s", change.value, seconds(change.time_us))
-}
-
-fn point_text(point: Point) -> String {
-    format!("{:?} at {} s", point.value, seconds(point.time_us))
-}
-
-fn bounds_text(Bounds { min, max }: Bounds) -> String {
-    match (min.is_finite(), max.is_finite()) {
-        (true, true) => format!("bounds {min:?} to {max:?}"),
-        (true, false) => format!("bound {min:?} below"),
-        (false, true) => format!("bound {max:?} above"),
-        (false, false) => "no bound".to_owned(),
-    }
 }
 
 /// Result of a limit or a scenario; the last one counts most.

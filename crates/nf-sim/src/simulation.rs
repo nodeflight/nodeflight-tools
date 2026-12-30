@@ -36,7 +36,7 @@ use tempfile::TempDir;
 use crate::bool_limit::{BoolOutcome, evaluate_bool};
 use crate::clock::Clock;
 use crate::configuration::{Configuration, ConfigurationError};
-use crate::identity::RecordError;
+use crate::identity::{IdentityValue, RecordError};
 use crate::image::Image;
 use crate::limit::{Outcome, evaluate};
 #[cfg(target_os = "linux")]
@@ -144,6 +144,9 @@ pub enum SimulationError {
         /// Log of the firmware, which tells how far it came.
         log: String,
     },
+    /// The firmware is of another build than the catalog of the scenario. The text has a line
+    /// with its code per value that differs.
+    OtherBuild(String),
     /// Text of any other error, with its code.
     Other(String),
 }
@@ -163,7 +166,9 @@ impl Display for SimulationError {
                 write!(f, "{}:{line}:{column}: error: {error}", Shown(path))
             }
             Self::Stopped => f.write_str("[run error]: Stopped by request"),
-            Self::Firmware { error, .. } | Self::Other(error) => f.write_str(error),
+            Self::Firmware { error, .. } | Self::OtherBuild(error) | Self::Other(error) => {
+                f.write_str(error)
+            }
         }
     }
 }
@@ -235,7 +240,15 @@ impl<'s> Simulation<'s> {
             {
                 *path = PathBuf::from(file_name(path));
             }
-            SimulationError::Other(error.to_string())
+            let text = error.to_string();
+            match error {
+                RecordError::Identity { mismatches, .. }
+                    if mismatches.iter().any(|m| m.value == IdentityValue::BuildId) =>
+                {
+                    SimulationError::OtherBuild(text)
+                }
+                _ => SimulationError::Other(text),
+            }
         })?;
         let recordings = read_records(bench, &clocks, duration, &paths)?;
         Ok(Simulated {

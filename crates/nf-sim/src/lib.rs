@@ -36,6 +36,7 @@
 mod bool_limit;
 mod clock;
 mod configuration;
+mod details;
 mod identity;
 mod image;
 mod limit;

@@ -144,9 +144,9 @@ fn failure(error: SimulationError, log: &mut dyn Write) -> Failure {
             let _ = log.write_all(text.as_bytes());
             Failure::Run(error)
         }
-        error @ (SimulationError::At { .. } | SimulationError::Other(_)) => {
-            Failure::Run(error.to_string())
-        }
+        error @ (SimulationError::At { .. }
+        | SimulationError::OtherBuild(_)
+        | SimulationError::Other(_)) => Failure::Run(error.to_string()),
     }
 }
 
