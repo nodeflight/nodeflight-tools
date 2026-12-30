@@ -49,6 +49,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `update` | `update`, the content that it writes, its events and its outcome; `look` at a board in the boot loader |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |
 | `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
+| `since_start` | `Changes`: the parameters that were set on the running device, and whether a project of any wiring can keep their values |
 | `remove` | `remove`: removal of one file that the configuration of the device does not use |
 | `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `write` and `set` for one value |
 | `monitor` | Choice of a monitor: `choose` for one stream, `choose_live` for live values, and `MonitorError` |
@@ -364,6 +365,38 @@ fn compare(known: &Known, project: &Build) -> Result<Difference, Failure> {
   `PartialConfiguration::has_open_file`, the caller opens no other one.
 - `RunningConfiguration::compare` fails with `Failure::OtherConfiguration` as
   `difference::compare` does.
+
+### Values set since the start
+
+A deployment drops the values that were set on the running device.
+`RunningConfiguration::changes_since_start` returns them for a project whose wiring differs
+from the one of the device, where `compare` fails. It needs no session and has no failure.
+
+| Field of `Changes` | Contents |
+| - | - |
+| `changed` | Per parameter: `name`, the value from the `start`, the one of the `device`, and `project` |
+| `missing` | Parameters that the device does not report. Whether they changed is not known |
+| `unknown` | Reported parameters that the configuration does not have. The parameters are of another configuration |
+
+`project` is an `InProject`. Only `Keepable` allows a caller to take the value of the device
+into the project. The first reason of the table counts:
+
+| `InProject` | Meaning |
+| - | - |
+| `Keepable` | Same name and type, the same inputs of the same modules, and a valid value. Has the value of the project |
+| `Firmware` | Parameter of `/int`, for which a project has no place |
+| `MissingParam` | The project has no param of this name |
+| `OtherType` | Another type. Has the value of the project |
+| `UnknownModule` | An instance without a name uses the parameter, or no module uses it on either side |
+| `OtherUse` | Other modules use it, or the same ones for another input. Has the uses of both sides |
+| `OutOfRange` | Outside of the range of the project, which it has |
+
+The uses of a parameter are the arguments `@<name>` of the `mod` lines, by instance name,
+module type and place of the argument. The digest of the configuration covers these lines. It does not cover the
+annotation `#@ origin`, so `Build::origin` does not take part. The comparison has these limits:
+
+- A renamed block is another module.
+- A text argument that starts with `@` counts as a use.
 
 ### Write of a value
 

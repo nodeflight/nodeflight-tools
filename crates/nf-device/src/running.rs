@@ -30,6 +30,7 @@ use crate::failure::Failure;
 use crate::parameters::Parameters;
 use crate::partial::{PartialFile, Progress};
 use crate::restart;
+use crate::since_start::{self, Changes};
 use crate::update::{Internal, PartialInternal};
 
 /// Configuration that a device runs, with the values from its start. Its digest is the one
@@ -80,6 +81,14 @@ impl RunningConfiguration {
     /// of `/int`.
     pub fn compare(&self, project: &Build, parameters: &Parameters) -> Result<Difference, Failure> {
         difference::between(project, &self.internal, &self.loaded, parameters)
+    }
+
+    /// Compares the values `parameters` of the device with those from its start, and tells
+    /// for each changed one whether `project` can keep it. Needs no session, and no project
+    /// with the same configuration. `parameters` are those of the device while it runs this
+    /// configuration.
+    pub fn changes_since_start(&self, project: &Build, parameters: &Parameters) -> Changes {
+        since_start::between(&self.loaded, project, parameters)
     }
 }
 

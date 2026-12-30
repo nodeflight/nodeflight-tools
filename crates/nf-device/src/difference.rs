@@ -195,16 +195,21 @@ pub(crate) fn between(
     Ok(values(&ours, running, parameters))
 }
 
-/// Returns the values of the `var` lines outside of `/int`, or of those in it.
-fn vars(loaded: &Loaded, is_internal: bool) -> impl Iterator<Item = (&str, Value)> {
-    let internal: BTreeSet<&str> = loaded
+/// Returns the names of the `var` lines in `/int`.
+pub(crate) fn firmware_vars(loaded: &Loaded) -> BTreeSet<&str> {
+    loaded
         .files()
         .iter()
         .filter(|file| is_in_firmware(file.device_path.as_deref()))
         .flat_map(|file| file.netlist.statements())
         .filter(|statement| statement.name.value == "var")
         .filter_map(|statement| Some(statement.arguments.first()?.value.as_str()))
-        .collect();
+        .collect()
+}
+
+/// Returns the values of the `var` lines outside of `/int`, or of those in it.
+fn vars(loaded: &Loaded, is_internal: bool) -> impl Iterator<Item = (&str, Value)> {
+    let internal = firmware_vars(loaded);
     let vars = loaded
         .vars()
         .filter(move |(name, _)| internal.contains(name) == is_internal);

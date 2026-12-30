@@ -126,6 +126,39 @@ pub fn of_var(value: VarValue) -> Value {
     }
 }
 
+/// Returns the value and the range of a `var` line as the device reports them.
+pub(crate) fn setting(value: VarValue) -> Setting {
+    match value {
+        VarValue::Float { value, range } => Setting::Float {
+            value,
+            min: range.map_or(f32::NEG_INFINITY, |range| range.min),
+            max: range.map_or(f32::INFINITY, |range| range.max),
+        },
+        VarValue::Int { value, range } => Setting::Int {
+            value,
+            min: range.map_or(i32::MIN, |range| range.min),
+            max: range.map_or(i32::MAX, |range| range.max),
+        },
+        VarValue::Bool(value) => Setting::Bool { value },
+    }
+}
+
+/// Reports whether a value can take the place of the one of a `var` line: it has the type,
+/// is inside the range, and has a spelling in a netlist.
+pub(crate) fn is_valid(value: Value, var: VarValue) -> bool {
+    match (value, setting(var)) {
+        (Value::Float(value), Setting::Float { min, max, .. }) => {
+            value.is_finite() && (min..=max).contains(&value)
+        }
+        // The loader reads the digits before the sign, so the smallest one does not fit.
+        (Value::Int(value), Setting::Int { min, max, .. }) => {
+            value != i32::MIN && (min..=max).contains(&value)
+        }
+        (Value::Bool(_), Setting::Bool { .. }) => true,
+        _ => false,
+    }
+}
+
 /// Reports whether two values have the same type and the same bits: 0 and -0
 /// differ in the parameter digest.
 pub fn is_same(a: Value, b: Value) -> bool {

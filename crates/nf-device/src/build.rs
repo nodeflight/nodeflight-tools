@@ -265,6 +265,14 @@ impl Build {
         self.others.iter().chain([&self.main])
     }
 
+    /// Returns the parsed netlists.
+    pub(crate) fn parsed(&self) -> Vec<Netlist> {
+        let files = self.netlists();
+        files
+            .map(|file| Netlist::parse(file.bytes.as_slice()))
+            .collect()
+    }
+
     /// Returns the start file of the netlist.
     pub(crate) fn main(&self) -> &BuildFile {
         &self.main
