@@ -16,18 +16,21 @@
 
 //! Configuration that a device runs, as a value that outlives the session.
 
+use std::borrow::Borrow;
+
 use nf_core::netlist::{Load, Loaded};
 use nfcp::identity::{Configuration, Digest, Identity, LoadEnd};
 use nfcp::state::LoadStatus;
 use nfcp::{Clock, Error, Session, Transport};
 
 use crate::build::Build;
-use crate::configuration::{self, External};
+use crate::configuration::{self, External, KnownFiles, KnownLoad};
 use crate::difference::{self, Difference, Reference};
 use crate::failure::Failure;
 use crate::parameters::Parameters;
+use crate::partial::{PartialFile, Progress};
 use crate::restart;
-use crate::update::Internal;
+use crate::update::{Internal, PartialInternal};
 
 /// Configuration that a device runs, with the values from its start. Its digest is the one
 /// that the device reported.
@@ -52,10 +55,16 @@ impl RunningConfiguration {
         session: &mut Session<'_, T, C>,
         deployed: Option<&Build>,
     ) -> Result<Self, Failure> {
-        let internal = Internal::from_device(session)?;
-        let digest = digest(session)?;
-        let loaded = load(session, &internal, digest, deployed)?;
-        Ok(Self { internal, loaded })
+        if restart::wait_loaded(session)? == LoadStatus::Loading {
+            return Err(Error::LoadTimeout.into());
+        }
+        let mut partial = PartialConfiguration::new(deployed)?;
+        loop {
+            match partial.advance(session)? {
+                Progress::Partial(next) => partial = next,
+                Progress::Complete(all) => return Ok(all),
+            }
+        }
     }
 
     /// Reports whether a device with this identity runs the configuration.
@@ -71,6 +80,126 @@ impl RunningConfiguration {
     /// of `/int`.
     pub fn compare(&self, project: &Build, parameters: &Parameters) -> Result<Difference, Failure> {
         difference::between(project, &self.internal, &self.loaded, parameters)
+    }
+}
+
+/// Configuration that is read as [`RunningConfiguration::read`] does, one request at a time.
+/// It does not wait for the end of a load.
+#[derive(Debug)]
+pub struct PartialConfiguration<B> {
+    deployed: Option<B>,
+    stage: Stage,
+}
+
+#[derive(Debug)]
+enum Stage {
+    Internal(PartialInternal),
+    Digest(Internal),
+    /// The volumes are not known yet.
+    Volumes {
+        internal: Internal,
+        digest: Digest,
+    },
+    Files {
+        internal: Internal,
+        digest: Digest,
+        known: KnownFiles,
+        next: Option<PartialFile>,
+    },
+}
+
+impl<B: Borrow<Build>> PartialConfiguration<B> {
+    /// Prepares the read, and sends nothing.
+    pub fn new(deployed: Option<B>) -> Result<Self, Failure> {
+        Ok(Self {
+            deployed,
+            stage: Stage::Internal(PartialInternal::new()?),
+        })
+    }
+
+    /// Returns whether a file is open on the device. Another one can be opened between two
+    /// steps only while there is none.
+    pub fn has_open_file(&self) -> bool {
+        match &self.stage {
+            Stage::Internal(partial) => partial.has_open_file(),
+            Stage::Files { next, .. } => next.as_ref().is_some_and(PartialFile::is_open),
+            Stage::Digest(_) | Stage::Volumes { .. } => false,
+        }
+    }
+
+    /// Does the next step: a request, or those for the list of the volumes.
+    pub fn advance<T: Transport, C: Clock>(
+        mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<Progress<Self, RunningConfiguration>, Failure> {
+        self.stage = match self.stage {
+            Stage::Internal(partial) => match partial.advance(session)? {
+                Progress::Partial(partial) => Stage::Internal(partial),
+                Progress::Complete(internal) => Stage::Digest(internal),
+            },
+            Stage::Digest(internal) => {
+                let Some(digest) = complete(&session.identity()?) else {
+                    return Err(Failure::NotLoaded(session.load_status()?));
+                };
+                if let Some(build) = &self.deployed {
+                    let load = configuration::load_build(&internal, build.borrow());
+                    let loaded = checked(load, digest, Reference::Deployed)?;
+                    let all = RunningConfiguration { internal, loaded };
+                    return Ok(Progress::Complete(all));
+                }
+                Stage::Volumes { internal, digest }
+            }
+            Stage::Volumes { internal, digest } => Stage::Files {
+                internal,
+                digest,
+                known: KnownFiles::of(session)?,
+                next: None,
+            },
+            Stage::Files {
+                internal,
+                digest,
+                mut known,
+                next: Some(file),
+            } => {
+                let path = file.path().clone();
+                let next = match file.advance(session) {
+                    Ok(Progress::Partial(file)) => Some(file),
+                    Ok(Progress::Complete(bytes)) => {
+                        known.insert(&path, Ok(bytes))?;
+                        None
+                    }
+                    Err(error) => {
+                        known.insert(&path, Err(error))?;
+                        None
+                    }
+                };
+                Stage::Files {
+                    internal,
+                    digest,
+                    known,
+                    next,
+                }
+            }
+            Stage::Files {
+                internal,
+                digest,
+                known,
+                next: None,
+            } => match configuration::load_known(&internal, &known)? {
+                KnownLoad::Needs(path) => Stage::Files {
+                    internal,
+                    digest,
+                    known,
+                    next: Some(PartialFile::new(path)),
+                },
+                KnownLoad::Done(load) => {
+                    let loaded = checked(Ok(load), digest, Reference::Device)?;
+                    let all = RunningConfiguration { internal, loaded };
+                    return Ok(Progress::Complete(all));
+                }
+            },
+        };
+        Ok(Progress::Partial(self))
     }
 }
 
@@ -118,6 +247,15 @@ pub(crate) fn load<T: Transport, C: Clock>(
             Reference::Device,
         ),
     };
+    checked(load, digest, reference)
+}
+
+/// Returns the configuration of a load when it has the digest of the device.
+fn checked(
+    load: Result<Load, Failure>,
+    digest: Digest,
+    reference: Reference,
+) -> Result<Loaded, Failure> {
     match load {
         Ok(Load::Complete(loaded)) if has_digest(&loaded, digest) => Ok(loaded),
         Ok(_) | Err(Failure::Incompatible(_)) => Err(Failure::UnknownConfiguration {

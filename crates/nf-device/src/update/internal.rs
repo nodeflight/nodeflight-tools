@@ -25,14 +25,15 @@ use nf_core::netlist::{
     DeviceDirectory, Files, Inspection, Instruction, PathMap, ReadError, SourceFile, inspect,
 };
 use nfcp::error::Failure as Refusal;
-use nfcp::file::{DevicePath, EntryName, Kind};
-use nfcp::{Clock, Session, Transport};
+use nfcp::file::{DevicePath, Directory, EntryName, Kind, List, PathError};
+use nfcp::{Clock, Error, Session, Transport};
 
 use super::disk;
 use super::refused::Refused;
 use crate::configuration::{self, Unreadable};
 use crate::descriptions::parse_build_id;
 use crate::failure::Failure;
+use crate::partial::{PartialFile, Progress};
 
 const BOARD: &str = "board.nfboard";
 const BUILD_ID: &str = "modules/build.id";
@@ -48,6 +49,24 @@ const NFCP: &str = "nfcp";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Internal(BTreeMap<String, Vec<u8>>);
 
+/// Files of `/int` that are read from a device with one request at a time, without the module
+/// descriptions.
+#[derive(Debug)]
+pub struct PartialInternal {
+    files: BTreeMap<String, Vec<u8>>,
+    /// Work that is left. The last entry comes first.
+    due: Vec<Due>,
+}
+
+#[derive(Debug)]
+enum Due {
+    /// Entries of a directory from an index on. Its path is one below `/int`, empty or with
+    /// a separator at its end.
+    List { directory: String, index: u16 },
+    /// File with its path below `/int`.
+    Read { name: String, file: PartialFile },
+}
+
 /// Reason why a firmware does not work with the files of a `/int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unusable {
@@ -57,6 +76,92 @@ pub enum Unusable {
     Errors(Vec<Diagnostic>),
     /// The device has no NFCP on its USB port, which the next update needs.
     MissingNfcp,
+}
+
+impl PartialInternal {
+    /// Prepares the read, and sends nothing.
+    pub fn new() -> Result<Self, PathError> {
+        let build_id = Due::Read {
+            name: BUILD_ID.to_owned(),
+            file: PartialFile::new(DevicePath::new(format!("/int/{BUILD_ID}"))?),
+        };
+        let top = Due::List {
+            directory: String::new(),
+            index: 0,
+        };
+        Ok(Self {
+            files: BTreeMap::new(),
+            due: vec![build_id, top],
+        })
+    }
+
+    /// Returns whether a file is open on the device.
+    pub fn has_open_file(&self) -> bool {
+        matches!(self.due.last(), Some(Due::Read { file, .. }) if file.is_open())
+    }
+
+    /// Sends the next request.
+    pub fn advance<T: Transport, C: Clock>(
+        mut self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<Progress<Self, Internal>, Failure> {
+        match self.due.pop() {
+            None => {}
+            Some(Due::List { directory, index }) => self.list(session, directory, index)?,
+            Some(Due::Read { name, file }) => match file.advance(session) {
+                Ok(Progress::Partial(file)) => self.due.push(Due::Read { name, file }),
+                Ok(Progress::Complete(bytes)) => {
+                    self.files.insert(name, bytes);
+                }
+                // Not every firmware has the file, which no list has named.
+                Err(error) if name == BUILD_ID && error.failure() == Some(Refusal::NotFound) => {}
+                Err(error) => return Err(error.into()),
+            },
+        }
+        Ok(if self.due.is_empty() {
+            Progress::Complete(Internal(self.files))
+        } else {
+            Progress::Partial(self)
+        })
+    }
+
+    fn list<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        directory: String,
+        index: u16,
+    ) -> Result<(), Failure> {
+        let place = DevicePath::new(format!("/int/{directory}").trim_end_matches('/'))?;
+        let list = List {
+            index,
+            directory: Directory::from(&place),
+        };
+        let Some(entry) = session.call(&list)? else {
+            return Ok(());
+        };
+        let index = index.checked_add(1).ok_or(Error::DirectoryTooLong)?;
+        self.due.push(Due::List {
+            directory: directory.clone(),
+            index,
+        });
+        // No line of a netlist can name a file whose name is cut.
+        let EntryName::Whole(name) = &entry.name else {
+            return Ok(());
+        };
+        let path = format!("{directory}{name}");
+        match entry.attributes.kind {
+            Kind::Directory if path.eq_ignore_ascii_case(MODULES) => {}
+            Kind::Directory => self.due.push(Due::List {
+                directory: format!("{path}/"),
+                index: 0,
+            }),
+            Kind::File { .. } => self.due.push(Due::Read {
+                name: path,
+                file: PartialFile::new(place.join(name)?),
+            }),
+        }
+        Ok(())
+    }
 }
 
 impl Unusable {
@@ -113,39 +218,17 @@ impl Internal {
         Ok(files.map(Self))
     }
 
-    /// Reads the files from a device, without the module descriptions.
+    /// Reads the files from a device, as [`PartialInternal`] does.
     pub fn from_device<T: Transport, C: Clock>(
         session: &mut Session<'_, T, C>,
     ) -> Result<Self, Failure> {
-        let mut files = BTreeMap::new();
-        let mut directories = vec![String::new()];
-        while let Some(directory) = directories.pop() {
-            let place = DevicePath::new(format!("/int/{directory}").trim_end_matches('/'))?;
-            for entry in session.list(&place)? {
-                // No line of a netlist can name a file whose name is cut.
-                let EntryName::Whole(name) = &entry.name else {
-                    continue;
-                };
-                let path = format!("{directory}{name}");
-                match entry.attributes.kind {
-                    Kind::Directory if path.eq_ignore_ascii_case(MODULES) => {}
-                    Kind::Directory => directories.push(format!("{path}/")),
-                    Kind::File { .. } => {
-                        let bytes = session.read_file(&place.join(name)?)?;
-                        files.insert(path, bytes);
-                    }
-                }
+        let mut partial = PartialInternal::new()?;
+        loop {
+            match partial.advance(session)? {
+                Progress::Partial(next) => partial = next,
+                Progress::Complete(all) => return Ok(all),
             }
         }
-        let build_id = DevicePath::new(format!("/int/{BUILD_ID}"))?;
-        match session.read_file(&build_id) {
-            Ok(bytes) => {
-                files.insert(BUILD_ID.to_owned(), bytes);
-            }
-            Err(error) if error.failure() == Some(Refusal::NotFound) => {}
-            Err(error) => return Err(error.into()),
-        }
-        Ok(Self(files))
     }
 
     pub fn file(&self, path: &str) -> Option<&Vec<u8>> {

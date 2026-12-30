@@ -264,9 +264,9 @@ apart from the values of its parameters. For another one,
 device runs; the deployed build helps.
 
 Each value that differs from the project has `SinceStart`: `Changed` was set on the
-running device and has the value from the start, `Unchanged` is the value from its start, so the project moved on.
-`firmware` has the changed parameters that belong to the firmware. The crate writes
-no project file.
+running device and has the value from the start, `Unchanged` is the value from its start,
+so the project moved on. `firmware` has the changed parameters that belong to the
+firmware. The crate writes no project file.
 
 ### Comparison without a session
 
@@ -318,14 +318,17 @@ fn compare(known: &Known, project: &Build) -> Result<Difference, Failure> {
   deployed build as well.
 - `Parameters::digest` is computed from names, types and values. A value that changes
   during `Parameters::read` gives another digest at the next `is_current`.
-- `PartialParameters` reads one parameter per call of `advance`, so that a caller with a
-  window can send other requests in between.
+- `PartialParameters` and `PartialConfiguration` read the same with one request per call of
+  `advance`, so that a caller with a window can send other requests in between. The list of
+  the volumes is the one step with several requests. A device has one open file: while
+  `PartialConfiguration::has_open_file`, the caller opens no other one.
 - `RunningConfiguration::compare` fails with `Failure::OtherConfiguration` as
   `difference::compare` does.
 
 ### Write of a value
 
-`parameters::set` takes the chip ID and the value that the user has seen, and returns the
+`parameters::check` compares the chip ID and the present value with those that the user has
+seen, and writes nothing. `parameters::set` does the same before its write, and returns the
 value that the device then has. `SetError` tells why nothing was written: another chip,
 an unknown parameter, or another present value. After `SetError::Write` with
 `WriteError::Device`, the device can have the new value. NFCP has no write with a

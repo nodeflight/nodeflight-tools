@@ -25,10 +25,12 @@ use std::time::Duration;
 use common::{Device, Project};
 use nf_device::build::OriginItem;
 use nf_device::difference::{self, Change, Difference, OtherConfiguration, Reference, SinceStart};
-use nf_device::parameters::{self, Parameters, PartialParameters, Progress, SetError, WriteError};
-use nf_device::running::RunningConfiguration;
+use nf_device::parameters::{self, Parameters, PartialParameters, SetError, WriteError};
+use nf_device::partial::Progress;
+use nf_device::running::{PartialConfiguration, RunningConfiguration};
 use nf_device::state::{Compared, Comparison, State};
 use nf_device::{Build, Failure, Port};
+use nfcp::file::DevicePath;
 use nfcp::param::{ParameterName, Value};
 use nfcp::state::ChipId;
 
@@ -276,6 +278,38 @@ fn parameters_are_read_one_by_one() {
     assert!(all.is_current(&mut session).unwrap());
     let value = all.get("gen_amp").map(|own| own.setting.value());
     assert_eq!((value, all.get("none")), (Some(Value::Float(2.0)), None));
+}
+
+/// Between two steps without an open file, the caller can read a file of its own.
+#[test]
+fn a_running_configuration_is_read_request_by_request() {
+    let project = Project::new("device_partial_configuration");
+    let device = Device::running(&project);
+    let (expected, _) = read(&device);
+    let deployed = build(&project);
+    let boot = DevicePath::new("/int/boot.nfnet").unwrap();
+    let port = Port::new(Path::new("sim"), &device);
+    let mut client = port.client().unwrap();
+    let mut session = client.open().unwrap();
+    for deployed in [None, Some(&deployed)] {
+        let mut partial = PartialConfiguration::new(deployed).unwrap();
+        let mut steps = 0;
+        let all = loop {
+            let count = device.simulator().requests().len();
+            match partial.advance(&mut session).unwrap() {
+                Progress::Partial(next) => partial = next,
+                Progress::Complete(all) => break all,
+            }
+            let sent = device.simulator().requests().len() - count;
+            assert!(sent <= 4, "{sent}");
+            steps += 1;
+            if !partial.has_open_file() {
+                session.read_file(&boot).unwrap();
+            }
+        };
+        assert!(steps > 10);
+        assert_eq!(all, expected);
+    }
 }
 
 #[test]

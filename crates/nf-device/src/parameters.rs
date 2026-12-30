@@ -24,6 +24,7 @@ use nfcp::param::{List, Parameter, ParameterName, Setting, Value};
 use nfcp::state::ChipId;
 use nfcp::{Clock, Error, Session, Transport};
 
+use crate::partial::Progress;
 use crate::{show, values};
 
 /// Parameters of a device at one time, in the order of the load.
@@ -104,7 +105,7 @@ impl PartialParameters {
     pub fn advance<T: Transport, C: Clock>(
         mut self,
         session: &mut Session<'_, T, C>,
-    ) -> Result<Progress, Error> {
+    ) -> Result<Progress<Self, Parameters>, Error> {
         let index = u16::try_from(self.read.len()).unwrap_or(u16::MAX);
         if index >= self.count {
             return Ok(Progress::Complete(Parameters(self.read)));
@@ -117,13 +118,6 @@ impl PartialParameters {
     pub fn update(&mut self, name: &ParameterName, new: Value) {
         update(&mut self.read, name, new);
     }
-}
-
-/// State of a read after a step.
-#[derive(Debug)]
-pub enum Progress {
-    Partial(PartialParameters),
-    Complete(Parameters),
 }
 
 fn update(parameters: &mut [Parameter], name: &ParameterName, new: Value) {
@@ -149,8 +143,8 @@ pub enum WriteError {
     },
 }
 
-/// Reason why [`check`] fails, or [`set`] does not change a value. `Display` writes the message with its error
-/// code.
+/// Reason why [`check`] fails, or [`set`] does not change a value. `Display` writes the
+/// message with its error code.
 #[derive(Debug)]
 pub enum SetError {
     /// A request before the write failed. Nothing is written.

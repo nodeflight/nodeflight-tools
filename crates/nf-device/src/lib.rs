@@ -32,6 +32,7 @@ pub mod load;
 pub mod local;
 pub mod observer;
 pub mod parameters;
+pub mod partial;
 pub mod port;
 pub mod restart;
 pub mod running;
