@@ -219,6 +219,14 @@ impl<'a, 'p> Flat<'a, 'p> {
         instances.map(|(index, _)| InstanceId(index))
     }
 
+    /// Returns every instance with its graph and its name, which is `None` for the root.
+    pub(super) fn named_instances(
+        &self,
+    ) -> impl Iterator<Item = (InstanceId, GraphId, Option<&HierarchicalName>)> {
+        let instances = self.tree.instances.iter().enumerate();
+        instances.map(|(index, instance)| (InstanceId(index), instance.graph, instance.name()))
+    }
+
     /// Returns the end that an input of a block of `instance` has; `None` when
     /// the block or its input is not known.
     pub(super) fn input_end(

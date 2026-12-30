@@ -50,6 +50,7 @@ mod order;
 mod quantity;
 mod resolve;
 pub mod scenario;
+mod signals;
 mod source;
 mod stages;
 mod timing;
@@ -76,6 +77,7 @@ use flatten::Flat;
 use graphs::Graphs;
 use hardware::Peripherals;
 use resolve::Unit;
+pub use signals::{Signal, Signals, signals};
 use stages::Stages;
 pub use wiring::{Difference, Mismatch, WireTarget, Wiring};
 
