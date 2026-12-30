@@ -344,6 +344,16 @@ fn labels(file: &File<Graph>, errors: &mut Vec<Diagnostic>) {
         } else if !is_known {
             let headline = format!("Unknown source {}", from.value);
             error(from.span, REFERENCE, headline);
+        } else if let Some(first) = graph.label_from(&from.value)
+            && first.name() != label.name()
+        {
+            let headline = format!(
+                "Duplicate label {} of {}, has label {}",
+                name.value,
+                from.value,
+                first.name()
+            );
+            error(name.span, GRAPH, headline);
         }
     }
 }

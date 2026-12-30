@@ -132,6 +132,7 @@ them. All of them are added, or none is.
 | - | - |
 | Name of a block | Stays when it is free in the graph. Else the block gets the next free number: `lp`, `lp_2`, `lp_3`. The wires between the new blocks follow |
 | Name of a label | As for a block. Blocks and labels share their names. The wires that read its tags follow, and the tags keep their names |
+| Label whose source has a label in the graph | Not added: the source keeps its label. The tags of the copied one become tags of that label. A tag keeps its name when that is free there, and else gets the next free name `t1`, `t2` and so on. The new blocks and, after a cut, the present ones that read them follow. A copied label without tags becomes one tag at its place. The paste names both labels |
 | Tag without its label | In the graph of the copy, one more tag of the label. It keeps its name when that is free, and else gets the next free name `t1`, `t2` and so on. The new blocks that read it follow. In every other graph, also in one with a label of the same name, the tag is left out and its inputs stay without a source |
 | Wire from another item | Stays when the copy comes from this graph, by the names of the project and the graph, and the graph still has the source under its name. It gets an automatic route. In every other case the input or the label stays without a source, which is an [error of the graph](formats/nfgraph.md#wires). This applies to optional inputs and to those of a list as well |
 | Param with the same declaration in the graph | Shared. The type, the quantity, the default and the limits count, and the unit and the description do not |
@@ -191,6 +192,7 @@ leaves out, with the reason:
 | `other graph` | The paste goes to another graph or project |
 | `input in use` | The input has a wire or a param, as after a first paste of the cut or an undo of the cut |
 | `label in use` | The label has a source |
+| `signal has label` | The output has another label among the new items |
 | `outport in use` | The outport has a source |
 | `unknown input` | The graph has no block of this name, or the block no such input |
 | `unknown label` | The graph has no label of this name |

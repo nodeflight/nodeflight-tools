@@ -24,6 +24,7 @@ pub(crate) mod values;
 mod wires;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::ops::Range;
 
 use nf_core::Shown;
@@ -48,7 +49,7 @@ use crate::command::{
     NewParam, NewTag,
 };
 use crate::error::{COPY, Error};
-use crate::labels::{free_tags, reference, taken_tags};
+use crate::labels::{reference, tags_beside, taken_tags};
 use crate::misplaced::Misplaced;
 use crate::revision::{Revision, Revisions};
 use crate::snapshot::{GraphOwner, Snapshot, target};
@@ -119,6 +120,8 @@ pub struct Paste {
     pub blocks: Vec<Name>,
     /// Names of the new labels, in the order of the copy.
     pub labels: Vec<Name>,
+    /// Labels of the copy that are not among the new ones, since their signal has a label.
+    pub merged: Vec<MergedLabel>,
     /// New tags as label and name, those of the new labels first.
     pub tags: Vec<(Name, Name)>,
     /// Places of the new notes among the notes of the graph.
@@ -149,6 +152,27 @@ pub struct PastedParam {
     /// Name in the graph: another one when the graph has a param of the original
     /// name with another declaration.
     pub name: Name,
+}
+
+/// Label of a copy whose tags a [`Paste`] adds to another label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedLabel {
+    /// Name in the copy.
+    pub original: Name,
+    /// Label that names the signal in the graph.
+    pub label: Name,
+}
+
+/// Writes `<original> to <label>`, or the one name that both have.
+impl fmt::Display for MergedLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { original, label } = self;
+        if original == label {
+            label.fmt(f)
+        } else {
+            write!(f, "{original} to {label}")
+        }
+    }
 }
 
 impl GraphCopy {
@@ -431,6 +455,9 @@ impl Snapshot {
     /// have a module or a graph that a block instantiates, when such a graph contains
     /// the one at `path`, and when a block is [misplaced](Self::misplaced).
     ///
+    /// A signal keeps the label that it has: the tags of a copied one become tags of that
+    /// label. A copied label without tags becomes one tag at its place.
+    ///
     /// A tag without its label becomes one more tag of the label in the graph of the copy,
     /// and is left out in every other one. Fails when nothing else is in the copy.
     pub fn paste(&self, path: &str, copy: &GraphCopy, offset: Point) -> Result<Paste, Error> {
@@ -457,8 +484,9 @@ impl Snapshot {
             graph: path.to_owned(),
         };
         let is_same = copy.origin == origin;
+        let mut names = TagNames::new(graph);
         let tags = if is_same {
-            lone_names(graph, &copy.tags)
+            names.of_lone(&copy.tags)
         } else {
             BTreeMap::new()
         };
@@ -473,20 +501,21 @@ impl Snapshot {
             };
             return Err(error(format!("Cannot paste tags, {reason}")));
         }
-        let (blocks, labels) = self.names_of(path, graph, &copy.content);
+        let (blocks, taken) = self.names_of(path, graph, &copy.content);
         let (params, added) = params_of(graph, &copy.content, self.valued_names(path).params);
-        let pasting = Pasting {
+        let mut pasting = Pasting {
             project: self,
             path,
             graph,
             copy: &copy.content,
             is_same,
             blocks,
-            labels,
+            labels: BTreeMap::new(),
             tags,
             params,
             offset,
         };
+        pasting.labels = pasting.places_of_labels(taken, names);
         let mut revisions = self.revisions(path);
         let mut open = Vec::new();
         let mut commands: Vec<Command> = added
@@ -511,28 +540,51 @@ impl Snapshot {
             commands.extend(inputs.map(|(input, source)| source.command(path, &name, input)));
         }
         let mut tags = Vec::new();
+        let (mut labels, mut merged) = (Vec::new(), Vec::new());
+        // Tags of labels that the graph or the paste has, as label, name and place.
+        let mut added_tags: Vec<(&Name, &Name, NewTag)> = Vec::new();
         for label in &copy.content.labels {
-            let label = pasting.label(label, &mut open);
-            tags.extend(
-                label
-                    .tags
-                    .keys()
-                    .map(|tag| (label.name.clone(), tag.clone())),
-            );
-            commands.push(Command::AddLabel(label));
-        }
-        for (key, tag) in &copy.tags {
-            if let Some(name) = pasting.tags.get(key) {
-                tags.push((key.0.clone(), name.clone()));
-                commands.push(Command::AddTag {
-                    graph: path.to_owned(),
-                    label: key.0.clone(),
-                    name: Some(name.clone()),
-                    at: Some(shifted(tag.at, offset)),
-                    orient: Some(tag.orient),
-                    reader: Vec::new(),
-                });
+            match pasting.labels.get(label.name()) {
+                Some(PastedLabel::New(name)) => {
+                    let new = pasting.label(label, name, &mut open);
+                    tags.extend(new.tags.keys().map(|tag| (name.clone(), tag.clone())));
+                    labels.push(name.clone());
+                    commands.push(Command::AddLabel(new));
+                }
+                Some(PastedLabel::Merged { label: to, tags }) => {
+                    merged.push(MergedLabel {
+                        original: label.name.value.clone(),
+                        label: to.clone(),
+                    });
+                    added_tags.extend(tags.iter().map(|(tag, name)| {
+                        let tag = tag.as_ref().and_then(|tag| label.tags.get(tag));
+                        let place = NewTag {
+                            at: tag.map_or(label.position, |tag| tag.position),
+                            orient: tag.map_or(label.orientation, |tag| tag.orientation),
+                        };
+                        (to, name, place)
+                    }));
+                }
+                None => {}
             }
+        }
+        added_tags.extend(copy.tags.iter().filter_map(|(key, tag)| {
+            let place = NewTag {
+                at: tag.at,
+                orient: tag.orient,
+            };
+            Some((&key.0, pasting.tags.get(key)?, place))
+        }));
+        for (label, name, tag) in added_tags {
+            tags.push((label.clone(), name.clone()));
+            commands.push(Command::AddTag {
+                graph: path.to_owned(),
+                label: label.clone(),
+                name: Some(name.clone()),
+                at: Some(shifted(tag.at, offset)),
+                orient: Some(tag.orient),
+                reader: Vec::new(),
+            });
         }
         commands.extend(copy.content.notes.iter().map(|note| Command::AddNote {
             graph: path.to_owned(),
@@ -547,14 +599,13 @@ impl Snapshot {
         let first = graph.notes.len();
         let names = copy.content.blocks.iter();
         let names = names.filter_map(|block| pasting.blocks.get(block.name()).cloned());
-        let labels = copy.content.labels.iter();
-        let labels = labels.filter_map(|label| pasting.labels.get(label.name()).cloned());
         let left_tags = left_tags.iter();
         Ok(Paste {
             commands,
             revisions,
             blocks: names.collect(),
-            labels: labels.collect(),
+            labels,
+            merged,
             tags,
             left_tags: left_tags
                 .map(|(l, t)| reference(l, t).to_string())
@@ -614,14 +665,14 @@ impl Snapshot {
         Some(target(self.project(), holder.owner, reference)?.1)
     }
 
-    /// Returns the names of the blocks and those of the labels of `content` in the graph
-    /// at `path`, by their names in the copy.
+    /// Returns the names of the blocks of `content` in the graph at `path`, by their names
+    /// in the copy, and the names that no new label can have.
     fn names_of<'c>(
         &self,
         path: &str,
         graph: &Graph,
         content: &'c Graph,
-    ) -> (BTreeMap<&'c str, Name>, BTreeMap<&'c str, Name>) {
+    ) -> (BTreeMap<&'c str, Name>, BTreeSet<String>) {
         let mut taken = self.taken_names(path, graph);
         // A wire without a source must not get one by chance.
         let read = graph.read_references().chain(graph.label_references());
@@ -632,9 +683,7 @@ impl Snapshot {
         let names = content.blocks.iter().map(|block| &block.name.value);
         let blocks = distinct(names, taken.clone(), "block");
         taken.extend(blocks.values().map(ToString::to_string));
-        let names = content.labels.iter().map(|label| &label.name.value);
-        let labels = distinct(names, taken, "label");
-        (blocks, labels)
+        (blocks, taken)
     }
 
     /// Returns whether a block of the graph at `path` has an output, as far as is
@@ -652,6 +701,55 @@ impl Snapshot {
     }
 }
 
+/// Place of a copied label in the graph.
+enum PastedLabel {
+    New(Name),
+    /// The signal has a label.
+    Merged {
+        label: Name,
+        /// New names of the tags by those in the copy. A label without tags has one for
+        /// itself, without a name in the copy.
+        tags: BTreeMap<Option<Name>, Name>,
+    },
+}
+
+/// Names of new tags on the labels that take them.
+struct TagNames<'a> {
+    graph: &'a Graph,
+    /// Names by label that no further tag can have.
+    taken: BTreeMap<Name, BTreeSet<Name>>,
+}
+
+impl<'a> TagNames<'a> {
+    fn new(graph: &'a Graph) -> Self {
+        let taken = BTreeMap::new();
+        Self { graph, taken }
+    }
+
+    /// Gives a tag a name on a label: the own one, else the next free one.
+    fn give(&mut self, label: &Name, own: Option<&Name>) -> Option<Name> {
+        let taken = self.taken.entry(label.clone());
+        let taken = taken.or_insert_with(|| taken_tags(self.graph, label));
+        let own = own.filter(|name| !taken.contains(*name)).cloned();
+        let name = own.or_else(|| tags_beside(taken.clone()).next())?;
+        taken.insert(name.clone());
+        Some(name)
+    }
+
+    /// Returns the names of tags that go to the labels of the graph. A tag whose label the
+    /// graph does not have gets none.
+    fn of_lone(&mut self, tags: &LoneTags) -> BTreeMap<(Name, Name), Name> {
+        let keys = tags.keys();
+        let keys = keys.filter(|(label, _)| self.graph.labels.get(label).is_some());
+        let keys: Vec<_> = keys.collect();
+        let given = keys.into_iter().filter_map(|key| {
+            let name = self.give(&key.0, Some(&key.1))?;
+            Some((key.clone(), name))
+        });
+        given.collect()
+    }
+}
+
 /// Copy on its way into a graph.
 struct Pasting<'a> {
     project: &'a Snapshot,
@@ -663,8 +761,7 @@ struct Pasting<'a> {
     is_same: bool,
     /// New names of the blocks.
     blocks: BTreeMap<&'a str, Name>,
-    /// New names of the labels.
-    labels: BTreeMap<&'a str, Name>,
+    labels: BTreeMap<&'a str, PastedLabel>,
     /// New names of the tags that go to a label of the graph, by label and name in the
     /// copy.
     tags: BTreeMap<(Name, Name), Name>,
@@ -673,7 +770,7 @@ struct Pasting<'a> {
     offset: Point,
 }
 
-impl Pasting<'_> {
+impl<'a> Pasting<'a> {
     /// Returns the command for a block, and the inputs to add after it in their order.
     /// Inputs and params that lose their source go to `open`; the inputs stay without one.
     fn block(&self, block: &Block, open: &mut Vec<String>) -> (NewBlock, Vec<(Name, NewInput)>) {
@@ -793,13 +890,74 @@ impl Pasting<'_> {
         argument.is_some_and(|argument| argument.kind.least().is_some())
     }
 
-    /// Returns the command for a label. Its name goes to `open` when it loses its source.
-    fn label(&self, label: &Label, open: &mut Vec<String>) -> NewLabel {
-        let name = self.labels.get(label.name());
-        let name = name.unwrap_or(&label.name.value).clone();
+    /// Decides which labels are new. `taken` has the names that they cannot have.
+    fn places_of_labels(
+        &self,
+        taken: BTreeSet<String>,
+        mut names: TagNames<'_>,
+    ) -> BTreeMap<&'a str, PastedLabel> {
+        // The first label of each source among the new ones.
+        let mut first: BTreeMap<WireReference, &'a Name> = BTreeMap::new();
+        let (mut new, mut present, mut later) = (Vec::new(), Vec::new(), Vec::new());
+        for label in &self.copy.labels {
+            let name = &label.name.value;
+            let source = label.source.as_ref();
+            let source = source.and_then(|source| self.label_source(&source.from.value));
+            let Some((from, _)) = source else {
+                new.push(label);
+                continue;
+            };
+            if let Some(holder) = self.graph.label_from(&from) {
+                present.push((label, holder.name.value.clone()));
+            } else if let Some(holder) = first.get(&from) {
+                later.push((label, *holder));
+            } else {
+                first.insert(from, name);
+                new.push(label);
+            }
+        }
+        let new_names = new.iter().map(|label| &label.name.value);
+        let new_names = distinct(new_names, taken, "label");
+        for label in new {
+            if let Some(name) = new_names.get(label.name()) {
+                let own = label.tags.iter().map(|tag| tag.name.value.clone());
+                names.taken.insert(name.clone(), own.collect());
+            }
+        }
+        let later = later.into_iter().filter_map(|(label, holder)| {
+            let holder = new_names.get(holder.as_str())?;
+            Some((label, holder.clone()))
+        });
+        let mut places = BTreeMap::new();
+        for (label, to) in present.into_iter().chain(later) {
+            let own = label.tags.iter().map(|tag| Some(tag.name.value.clone()));
+            let mut own: Vec<Option<Name>> = own.collect();
+            if own.is_empty() {
+                own.push(None);
+            }
+            let tags = own.into_iter().filter_map(|tag| {
+                let name = names.give(&to, tag.as_ref())?;
+                Some((tag, name))
+            });
+            let tags = tags.collect();
+            places.insert(label.name(), PastedLabel::Merged { label: to, tags });
+        }
+        let new = new_names.into_iter();
+        places.extend(new.map(|(own, name)| (own, PastedLabel::New(name))));
+        places
+    }
+
+    /// Returns the source of a label in the graph, as [`source`](Self::source) does. A tag
+    /// is none.
+    fn label_source(&self, from: &WireReference) -> Option<(WireReference, bool)> {
+        self.source(from).filter(|_| !self.is_tag(from))
+    }
+
+    /// Returns the command for a label that gets `name`. The name goes to `open` when it
+    /// loses its source.
+    fn label(&self, label: &Label, name: &Name, open: &mut Vec<String>) -> NewLabel {
         let source = label.source.as_ref().and_then(|source| {
-            let from = &source.from.value;
-            let moved = self.source(from).filter(|_| !self.is_tag(from));
+            let moved = self.label_source(&source.from.value);
             if moved.is_none() {
                 open.push(name.to_string());
             }
@@ -824,7 +982,7 @@ impl Pasting<'_> {
             orient: label.orientation,
             doc: label.doc.clone(),
             tags: tags.collect(),
-            name,
+            name: name.clone(),
         }
     }
 
@@ -848,8 +1006,13 @@ impl Pasting<'_> {
         match from {
             WireReference::Output { block, output } => {
                 if let Some(label) = self.copy.label_of(from) {
-                    let name = self.labels.get(label.name())?;
-                    return Some((reference(name, output), true));
+                    let from = match self.labels.get(label.name())? {
+                        PastedLabel::New(name) => reference(name, output),
+                        PastedLabel::Merged { label, tags } => {
+                            reference(label, tags.get(&Some(output.clone()))?)
+                        }
+                    };
+                    return Some((from, true));
                 }
                 if let Some(name) = self.tags.get(&(block.clone(), output.clone())) {
                     return Some((reference(block, name), true));
@@ -880,28 +1043,6 @@ impl Pasting<'_> {
     fn param(&self, name: &Name) -> Option<Name> {
         self.params.get(name.as_str()).cloned()
     }
-}
-
-/// Returns names for tags that go to the labels of `graph`: the own one, else the next
-/// free one of the label. A tag whose label the graph does not have gets none.
-fn lone_names(graph: &Graph, tags: &LoneTags) -> BTreeMap<(Name, Name), Name> {
-    let mut given: BTreeMap<(Name, Name), Name> = BTreeMap::new();
-    for (label, tag) in tags.keys() {
-        if graph.labels.get(label).is_none() {
-            continue;
-        }
-        let taken = taken_tags(graph, label);
-        // The next one can also be the name of another tag of the copy.
-        let is_free = |name: &Name| {
-            let mut others = given.iter().filter(|((own, _), _)| own == label);
-            !taken.contains(name) && !others.any(|(_, other)| other == name)
-        };
-        let names = [tag.clone()].into_iter().chain(free_tags(graph, label));
-        if let Some(name) = names.into_iter().find(is_free) {
-            given.insert((label.clone(), tag.clone()), name);
-        }
-    }
-    given
 }
 
 /// Returns the names of the params that a block reads.

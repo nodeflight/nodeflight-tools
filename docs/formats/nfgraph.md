@@ -207,6 +207,8 @@ block motor_1 module=motor {
 - An error of such a wire is at the `from` of the reader and names the source of the
   label. An error of the label itself is at the label, once.
 - `from` of a label is a block output or an inport, not a tag: a label feeds no label.
+- A source has at most one label in a graph: the label is the name of its signal. A second
+  label with the same `from` is an error.
 - `via` nodes are valid only with `from`.
 - A label may have no `from` as long as nothing reads it. Its readers give no error of
   their own.
@@ -435,6 +437,7 @@ nothing. A block that no such block reaches is furthest.
 | `[graph error]: Missing source of input <input> of <block>` | E | The `input` node has neither `from` nor `param`; as above |
 | `[graph error]: Missing source of label <label>` | E | The label has no `from`, and an input or an outport reads it; at the name of the label |
 | `[graph error]: Invalid source <reference> of label <label>, names label` | E | `from` of a label names a label; at `from` |
+| `[graph error]: Duplicate label <label> of <source>, has label <other>` | E | An earlier label of the file has the same `from`; at the name of each later label |
 | `[reference error]: Unknown module <module>` | E | Not in the catalog |
 | `[reference error]: Unknown graph <reference>` | E | Not in the project, the library, or the libraries that the library lists |
 | `[reference error]: Unknown source <reference>` | E | No block with that output, no label with that tag, or no inport of that name. For the source of a label, at its `from` only |

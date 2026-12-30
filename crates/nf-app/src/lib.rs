@@ -179,8 +179,8 @@ mod workspace;
 
 pub use additions::{Addition, Additions, Confirmation};
 pub use copy::{
-    Copying, GraphCopy, KeptValue, LeftReason, LeftWire, LostStage, Paste, PastedCut, PastedParam,
-    RestoredCut, Selection, UnsetReason, UnsetValue,
+    Copying, GraphCopy, KeptValue, LeftReason, LeftWire, LostStage, MergedLabel, Paste, PastedCut,
+    PastedParam, RestoredCut, Selection, UnsetReason, UnsetValue,
 };
 pub use edit::{LockChange, LockError, Locked, Relock};
 pub use error::{BatchError, Error};

@@ -453,10 +453,21 @@ fn errors_name_the_label() {
             r#""op": "wires_to_label", "from": "u", "name": "x", "reader": ["s.a", "s.a"]"#,
             "Duplicate reader s.a",
         ),
-        // It reads the source by a label.
         (
-            r#""op": "wires_to_label", "from": "s.out", "name": "x", "reader": ["y"]"#,
-            "Unexpected reader y, not wired to s.out",
+            r#""op": "wires_to_label", "from": "u", "name": "x", "reader": ["y"]"#,
+            "Unexpected reader y, not wired to u",
+        ),
+        (
+            r#""op": "wires_to_label", "from": "s.out", "name": "x""#,
+            "Duplicate label x of s.out, has label out",
+        ),
+        (
+            r#""op": "add_label", "name": "x", "from": "s.out", "at": [0, 0]"#,
+            "Duplicate label x of s.out, has label out",
+        ),
+        (
+            r#""op": "change_label", "name": "open", "from": "s.out""#,
+            "Duplicate label open of s.out, has label out",
         ),
         (
             r#""op": "label_to_wires", "name": "open""#,
@@ -526,6 +537,35 @@ fn direct_sources(graph: &Graph) -> BTreeSet<WireReference> {
         .collect()
 }
 
+/// Replaces the direct wires of a source by a label: by the one that it has, else by a new
+/// one with `name`. Returns the command.
+fn label_wires(w: &mut Memory, path: &str, from: &WireReference, name: &str) -> String {
+    let snapshot = w.snapshot().expect("project loads");
+    let (_, graph) = snapshot.graph(path).expect("graph exists");
+    let json = match graph.label_from(from) {
+        None => format!(
+            r#"{{"op": "wires_to_label", "in": "{path}", "from": "{from}", "name": "{name}"}}"#
+        ),
+        Some(label) => {
+            let inputs = graph.blocks.iter().flat_map(|block| {
+                let inputs = block.inputs.iter();
+                let inputs = inputs.filter(|i| i.source.wire().is_some_and(|w| w.value == *from));
+                inputs.map(|input| format!("{}.{}", block.name.value, input.name.value))
+            });
+            let outports = graph.outports.iter();
+            let outports = outports.filter(|p| p.from.as_ref().is_some_and(|f| f.value == *from));
+            let outports = outports.map(|port| port.name.value.to_string());
+            let readers: Vec<String> = inputs.chain(outports).collect();
+            let label = &label.name.value;
+            format!(
+                r#"{{"op": "add_tag", "in": "{path}", "label": "{label}", "reader": {readers:?}}}"#
+            )
+        }
+    };
+    apply(w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+    json
+}
+
 /// Replaces every wire of a project by labels and back, and compares the netlist after
 /// each command. Returns the number of the commands.
 fn there_and_back(name: &str, files: &Files) -> usize {
@@ -541,11 +581,7 @@ fn there_and_back(name: &str, files: &Files) -> usize {
             direct_sources(snapshot.graph(&path).expect("graph exists").1)
         };
         for from in sources {
-            let name = format!("new_{count}");
-            let json = format!(
-                r#"{{"op": "wires_to_label", "in": "{path}", "from": "{from}", "name": "{name}"}}"#
-            );
-            apply(&mut w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+            let json = label_wires(&mut w, &path, &from, &format!("new_{count}"));
             assert_eq!(output(&w), expected, "{json}");
             count += 1;
         }
@@ -581,18 +617,20 @@ fn labels_in_place_of_wires_keep_the_netlist() {
     assert!(counts.iter().sum::<usize>() > 60, "{counts:?}");
 }
 
-/// Blocks `p` and `q`, which move, with labels from each side to each side.
+/// Blocks `o`, `p` and `q`, which move, with labels from each side to each side.
 const CROSSING: &str = "// Read on both sides
 label both from=\"x.out\" { at 10 0 orient=up; via 1 2; tag a { at 0 0; }; tag b { at 0 1; }; tag spare { at 0 2; }; }
-label into from=\"x.out\" { at 20 0; tag t { at 5 5; }; }
-label inside from=\"p.out\" { at 30 0; via 3 4; tag t { at 6 6; }; tag spare { at 7 7; }; }
+label into from=\"y.out\" { at 20 0; tag t { at 5 5; }; }
+label inside from=\"q.out\" { at 30 0; via 3 4; tag t { at 6 6; }; tag spare { at 7 7; }; }
 label mid from=\"p.out\" { at 40 0; via 5 6; doc \"Middle.\"; tag in { at 8 8; }; tag out { at 9 9; }; }
 label open { at 50 0; tag t { at 0 0; }; }
-label unread from=\"p.out\" { at 60 0; }
+label unread from=\"o.out\" { at 60 0; }
+block o module=sum { at 100 300; arg s=fast; }
 block p module=sum { at 100 100; arg s=fast; input a from=\"both.a\"; input b from=\"into.t\"; input c from=\"x.out\"; }
 block q module=sum { at 100 200; arg s=fast; input a from=\"mid.in\"; input b from=\"inside.t\"; }
 block r module=sum { at 300 0; arg s=fast; input a from=\"both.b\"; input b from=\"mid.out\"; input c from=\"p.out\"; }
 block x module=sum { at 0 0; arg s=fast; }
+block y module=sum { at 0 200; arg s=fast; }
 ";
 
 #[test]
@@ -600,7 +638,7 @@ fn a_label_is_on_each_side_of_a_subsystem_that_reads_it() {
     let mut w = open(&nested::project(CROSSING, &[]), flat::NAME);
     let before = texts(&w);
     let steps = w.undo_steps().count();
-    let json = r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["p", "q"], "name": "pq", "graph": "pq"}"#;
+    let json = r#"{"op": "create_subsystem", "in": "top.nfgraph", "blocks": ["o", "p", "q"], "name": "pq", "graph": "pq"}"#;
     apply(&mut w, Origin::User, json).expect("blocks can move");
     assert_eq!(w.undo_steps().count(), steps + 1);
     let top = text(&w, "top.nfgraph");
@@ -615,21 +653,27 @@ fn a_label_is_on_each_side_of_a_subsystem_that_reads_it() {
 
 const TOP_AFTER: &str = "// Read on both sides
 label both from=\"x.out\" { at 10 0 orient=up; via 1 2; tag a { at 0 0; }; tag b { at 0 1; }; tag spare { at 0 2; }; }
+label into from=\"y.out\" { at 20 0; tag t { at 5 5; }; }
 label mid from=\"pq.mid\" { at 40 0; doc \"Middle.\"; tag out { at 9 9; }; }
 label open { at 50 0; tag t { at 0 0; }; }
 block pq graph=\"pq\" {
     at 100 100
     arg fast=fast
     input both from=\"both.a\"
+    input into from=\"into.t\"
 }
 block r module=sum { at 300 0; arg s=fast; input a from=\"both.b\"; input b from=\"mid.out\"; input c from=\"pq.mid\"; }
 block x module=sum { at 0 0; arg s=fast; }
+block y module=sum { at 0 200; arg s=fast; }
 ";
 const INNER: &str = "nodeflight-graph version=1
 
 schedule fast
 inport both {
     at -20 100
+}
+inport into {
+    at -20 140
 }
 outport mid from=\"p.out\" {
     at 340 100
@@ -641,7 +685,7 @@ label both from=\"both\" {
         at 0 0
     }
 }
-label inside from=\"p.out\" {
+label inside from=\"q.out\" {
     at 30 0
     via 3 4
     tag t {
@@ -651,8 +695,8 @@ label inside from=\"p.out\" {
         at 7 7
     }
 }
-label into from=\"both\" {
-    at 30 120
+label into from=\"into\" {
+    at 30 150
     tag t {
         at 5 5
     }
@@ -665,10 +709,14 @@ label mid from=\"p.out\" {
         at 8 8
     }
 }
-label unread from=\"p.out\" {
+label unread from=\"o.out\" {
     at 60 0
 }
 
+block o module=sum {
+    at 100 300
+    arg s=fast
+}
 block p module=sum {
     at 100 100
     arg s=fast
@@ -723,10 +771,7 @@ fn every_block_with_labels_can_move_into_a_subsystem() {
             snapshot.graph(&top).expect("graph exists").1.clone()
         };
         for (index, from) in direct_sources(&graph(&w)).into_iter().enumerate() {
-            let json = format!(
-                r#"{{"op": "wires_to_label", "in": "{top}", "from": "{from}", "name": "new_{index}"}}"#
-            );
-            apply(&mut w, Origin::User, &json).unwrap_or_else(|error| panic!("{error}: {json}"));
+            label_wires(&mut w, &top, &from, &format!("new_{index}"));
         }
         for block in &graph(&w).blocks {
             let block = &block.name.value;
@@ -825,6 +870,71 @@ fn the_error_of_a_taken_name_has_its_item() {
     let error = w.apply(Origin::User, "Test", &batch);
     let error = error.expect_err("label is unknown").into_error();
     assert_eq!(error.name_holder(), None);
+}
+
+#[test]
+fn a_second_label_is_refused_with_the_first_one() {
+    use nf_app::{GraphItem, Site};
+    let mut w = part();
+    for fields in [
+        r#""op": "add_label", "name": "x", "from": "s.out", "at": [0, 0]"#,
+        r#""op": "change_label", "name": "open", "from": "s.out""#,
+        r#""op": "wires_to_label", "name": "x", "from": "s.out""#,
+    ] {
+        let batch = commands(&format!(r#"[{{"in": "part", {fields}}}]"#));
+        let error = w.apply(Origin::User, "Test", &batch);
+        let error = error.expect_err("signal has a label").into_error();
+        let Some(Site::Graph { graph, item }) = error.name_holder() else {
+            panic!("{error}");
+        };
+        assert_eq!(graph, "part.nfgraph");
+        assert!(matches!(item, GraphItem::Label(name) if *name == *"out"));
+    }
+}
+
+/// The end of the batch counts, by the names that the labels have then.
+#[test]
+fn a_batch_can_give_a_signal_another_label() {
+    let g = r#""in": "part""#;
+    let add = format!(r#"{{{g}, "op": "add_label", "name": "x", "from": "s.out", "at": [0, 0]}}"#);
+    let clear = format!(r#"{{{g}, "op": "change_label", "name": "out", "from": null}}"#);
+    let rename = format!(r#"{{{g}, "op": "rename_label", "name": "x", "to": "y"}}"#);
+    let remove = format!(r#"{{{g}, "op": "remove_label", "name": "x"}}"#);
+    for list in [[&add, &clear], [&clear, &add], [&add, &remove]] {
+        let batch = format!("[{}, {}]", list[0], list[1]);
+        let applied = part().apply(Origin::User, "Test", &commands(&batch));
+        applied.unwrap_or_else(|error| panic!("{error}: {batch}"));
+    }
+    let batch = commands(&format!("[{add}, {rename}]"));
+    let error = part().apply(Origin::User, "Test", &batch);
+    assert_eq!(
+        error.expect_err("signal has a label").to_string(),
+        "[edit error]: Duplicate label y of s.out, has label out, command 0"
+    );
+}
+
+/// A file with two labels for one signal stays editable, and the user can correct it.
+#[test]
+fn a_file_with_two_labels_of_a_signal_can_be_changed() {
+    let second = "label second from=\"s.out\" { at 9 9; }\nblock w ";
+    let files = nested::project(
+        "block part graph=part { at 0 0; arg run=fast; }\n",
+        &[("part", &PART.replace("block w ", second))],
+    );
+    let mut w = open(&files, flat::NAME);
+    let duplicates = |w: &Memory| {
+        let found = w.diagnostics().into_iter();
+        let found = found.filter(|own| own.headline.starts_with("Duplicate label"));
+        found.map(|own| own.headline).collect::<Vec<_>>()
+    };
+    let expected = "Duplicate label second of s.out, has label out";
+    assert_eq!(duplicates(&w), [expected]);
+    let change = r#"{"in": "part", "op": "change_label", "name": "second", "at": [1, 1]}"#;
+    apply(&mut w, Origin::User, change).expect("place can change");
+    assert_eq!(duplicates(&w), [expected]);
+    let remove = r#"{"in": "part", "op": "remove_label", "name": "out"}"#;
+    apply(&mut w, Origin::User, remove).expect("label can go");
+    assert_eq!(duplicates(&w), [""; 0]);
 }
 
 /// Label `free` of the inner graph and block `part` of the top graph.

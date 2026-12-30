@@ -75,7 +75,11 @@ pub(crate) fn taken_tags(graph: &Graph, label: &Name) -> BTreeSet<Name> {
 
 /// Returns the names `t1`, `t2` and so on that are free for tags of a label.
 pub(crate) fn free_tags(graph: &Graph, label: &Name) -> impl Iterator<Item = Name> {
-    let taken = taken_tags(graph, label);
+    tags_beside(taken_tags(graph, label))
+}
+
+/// Returns the names `t1`, `t2` and so on without those in `taken`.
+pub(crate) fn tags_beside(taken: BTreeSet<Name>) -> impl Iterator<Item = Name> {
     let names = (1..).map_while(|number: usize| Name::new(&format!("t{number}")));
     names.filter(move |name| !taken.contains(name))
 }

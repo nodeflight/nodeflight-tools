@@ -311,6 +311,38 @@ block k module=gain { at 0 0; arg s=l; input in from=\"l\"; input k param=l; }
     assert_eq!(found(&top, &[("part", part)]), (true, vec![]));
 }
 
+/// Each later label has the error, whether something reads the labels or not.
+#[test]
+fn a_signal_has_one_label() {
+    let labels = "label a from=\"time.t\" { at 0 0; }
+label b from=\"time.t\" { at 0 0; tag t { at 0 0; }; }
+label c from=\"time.t\" { at 0 0; }
+";
+    let readers =
+        "block r module=sum { at 0 0; arg s=fast; input a from=\"b.t\"; input b from=\"b.t\"; }\n";
+    for readers in ["", readers] {
+        let (compiles, found) = found(&format!("{labels}{readers}{TIME}"), &[]);
+        assert!(!compiles);
+        let found: Vec<_> = { found.iter() }
+            .filter(|own| own.contains("error"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "top.nfgraph:7:7: error: [graph error]: Duplicate label b of time.t, has label a",
+                "top.nfgraph:8:7: error: [graph error]: Duplicate label c of time.t, has label a",
+            ]
+        );
+    }
+    // The label of each graph names its own signal.
+    let part = "inport in { at 0 0; }\nlabel a from=\"in\" { at 0 0; }\n";
+    let top = format!(
+        "label a from=\"time.t\" {{ at 0 0; }}
+block p graph=part {{ at 0 0; input in from=\"time.t\"; }}\n{TIME}"
+    );
+    assert!(found(&top, &[("part", part)]).0);
+}
+
 #[test]
 fn a_label_feeds_no_label() {
     let reader = "block r module=wait { at 0 0; arg s=fast; input t from=\"b.t\"; }\n";

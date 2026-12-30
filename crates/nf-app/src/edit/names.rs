@@ -91,16 +91,6 @@ pub fn reads(graph: &Graph, from: &WireReference) -> bool {
     wires.any(|wire| wire.value == *from)
 }
 
-/// Returns the name of a label that a source feeds.
-pub fn label_from<'g>(graph: &'g Graph, from: &WireReference) -> Option<&'g Name> {
-    let mut labels = graph.labels.iter();
-    let label = labels.find(|label| {
-        let source = label.source.as_ref();
-        source.is_some_and(|source| source.from.value == *from)
-    });
-    label.map(|label| &label.name.value)
-}
-
 /// Refuses the name of a block or of a label of the graph at `path`.
 pub fn expect_free(graph: &Graph, path: &ProjectPath, wanted: NameKind, name: &Name) -> Outcome {
     let holder = if graph.blocks.get(name).is_some() {
@@ -566,7 +556,13 @@ impl<'w> Draft<'w> {
         for (_, path, reference) in &mut pending {
             let is_own = path == item.scope;
             let reference = match reference {
-                Pending::Source(from) | Pending::LabelSource(from) => from,
+                Pending::Source(from) => from,
+                Pending::LabelSource { label, from } => {
+                    if item.symbol == Symbol::Label && is_own && **label == *item.name {
+                        *label = to.clone();
+                    }
+                    from
+                }
                 Pending::Param(param) => {
                     if item.symbol == Symbol::Param && is_own && **param == *item.name {
                         *param = to.clone();

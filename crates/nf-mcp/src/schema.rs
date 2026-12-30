@@ -620,7 +620,7 @@ const COMMANDS: &[Command] = &[
     ),
     Command {
         op: "add_label",
-        about: "Adds a label: a name for a source, read by its tags as <label>.<tag>. Blocks and labels share their names.",
+        about: "Adds a label: a name for a source, read by its tags as <label>.<tag>. A source has at most one label. Blocks and labels share their names.",
         fields: &[
             GRAPH,
             NAME,
@@ -694,7 +694,7 @@ const COMMANDS: &[Command] = &[
     ),
     command(
         "wires_to_label",
-        "Replaces the wires from a source by a new label with a tag for each reader.",
+        "Replaces the wires from a source without a label by a new label with a tag for each reader.",
         &[
             GRAPH,
             required("from", Kind::Wire, DIRECT),

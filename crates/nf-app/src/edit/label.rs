@@ -232,7 +232,8 @@ impl Draft<'_> {
         let path = self.graph_path(&new.graph)?;
         expect_free(self.graph(&path)?, &path, NameKind::Label, &new.name)?;
         if let Some(wire) = &new.source {
-            self.expect(path.clone(), Pending::LabelSource(wire.from.clone()));
+            let (label, from) = (new.name.clone(), wire.from.clone());
+            self.expect(path.clone(), Pending::LabelSource { label, from });
         }
         let node = label_node(new)?;
         self.edit(&path, |document| {
@@ -253,8 +254,8 @@ impl Draft<'_> {
                 return Err(Error::edit(headline));
             }
             WireChange::Replace(wire) => {
-                let from = wire.from.clone();
-                self.expect(path.clone(), Pending::LabelSource(from));
+                let (label, from) = (name.clone(), wire.from.clone());
+                self.expect(path.clone(), Pending::LabelSource { label, from });
             }
         }
         self.edit_label(&path, name, |node| {
@@ -384,6 +385,10 @@ impl Draft<'_> {
         expect_free(graph, &path, NameKind::Label, name)?;
         if graph.label_of(from).is_some() {
             return Err(names_a_label(from, name));
+        }
+        if let Some(holder) = graph.label_from(from) {
+            let holder = &holder.name.value;
+            return Err(Error::signal_named(name, from, &path, holder));
         }
         if !self.has_source(graph, from) {
             return Err(Error::edit(format!("Unknown source {from}")));
@@ -546,8 +551,29 @@ fn place(node: &mut Node, at: Option<Point>, to: Option<Orientation>) -> Outcome
     to.map_or(Ok(()), |to| orient(node, to))
 }
 
+/// Returns the error of a label that has the source `from` by a command: the source is a
+/// tag, or another label names its signal. A later command can have changed the label.
+pub fn misnamed(
+    graph: &Graph,
+    path: &ProjectPath,
+    label: &Name,
+    from: &WireReference,
+) -> Option<Error> {
+    let has_source = |own: &&Label| {
+        let source = own.source.as_ref();
+        source.is_some_and(|source| source.from.value == *from)
+    };
+    graph.labels.get(label).filter(has_source)?;
+    if graph.label_of(from).is_some() {
+        return Some(names_a_label(from, label));
+    }
+    let mut others = graph.labels.iter().filter(has_source);
+    let holder = others.find(|own| own.name.value != *label)?;
+    Some(Error::signal_named(label, from, path, &holder.name.value))
+}
+
 /// Refuses a tag as the source of a label.
-pub fn names_a_label(from: &WireReference, label: &Name) -> Error {
+fn names_a_label(from: &WireReference, label: &Name) -> Error {
     Error::edit(format!(
         "Invalid source {from} of label {label}, names label"
     ))

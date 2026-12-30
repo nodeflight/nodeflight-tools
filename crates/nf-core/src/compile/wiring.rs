@@ -71,6 +71,8 @@ pub enum Mismatch {
     LaterStage,
     /// A block reads a vector of another schedule.
     OtherSchedule,
+    /// The signal of the source has this label already.
+    Named(Name),
 }
 
 /// Types or quantities of the ends of a wire.
@@ -101,6 +103,7 @@ impl fmt::Display for Mismatch {
             Self::Undriven => f.write_str("Missing module as source, wire returns to itself"),
             Self::LaterStage => f.write_str("Invalid read of value from later stage"),
             Self::OtherSchedule => f.write_str("Invalid vector between schedules"),
+            Self::Named(label) => write!(f, "Signal has label {label}"),
         }
     }
 }
@@ -114,6 +117,8 @@ pub struct Wiring {
     targets: BTreeSet<WireTarget>,
     /// Readers of the tags of each label.
     labels: BTreeMap<Name, Vec<WireTarget>>,
+    /// Labels by the sources whose signals they name.
+    named: BTreeMap<WireReference, Name>,
     /// One per flat netlist that has instances of the graph.
     netlists: Vec<Netlist>,
 }
@@ -228,6 +233,14 @@ impl Wiring {
             sources.extend(label.tags.iter().filter(|_| has_source).map(tag));
         }
 
+        let mut named = BTreeMap::new();
+        for label in &content.labels {
+            if let Some(source) = &label.source {
+                let name = || label.name.value.clone();
+                named.entry(source.from.value.clone()).or_insert_with(name);
+            }
+        }
+
         let units = &project.catalog().units;
         let stages = Stages::read(project);
         // The compiler checks a graph without instances by itself.
@@ -244,6 +257,7 @@ impl Wiring {
         let netlists = netlists.collect();
         Some(Self {
             labels: label_readers(content),
+            named,
             netlists,
             sources,
             targets,
@@ -267,6 +281,11 @@ impl Wiring {
         self.labels.get(label).map(Vec::as_slice)
     }
 
+    /// Returns the label that names the signal of a source.
+    pub fn label_from(&self, source: &WireReference) -> Option<&Name> {
+        self.named.get(source)
+    }
+
     /// Returns the targets that a wire from `source` can have. The wire
     /// replaces the one that its target has now, and those of `replaced`.
     pub fn targets(&self, source: &WireReference, replaced: &[WireTarget]) -> BTreeSet<WireTarget> {
@@ -284,7 +303,8 @@ impl Wiring {
     }
 
     /// Returns the labels that a wire from `source` can feed: every reader of the label
-    /// can take the source, all at once. A tag feeds no label.
+    /// can take the source, all at once. A tag feeds no label. A source that
+    /// [has a label](Self::label_from) feeds no other one, which the result does not tell.
     pub fn labels(&self, source: &WireReference, replaced: &[WireTarget]) -> BTreeSet<Name> {
         if self.is_tag(source) {
             return BTreeSet::new();

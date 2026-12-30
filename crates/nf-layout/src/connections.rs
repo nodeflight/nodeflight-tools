@@ -81,7 +81,7 @@ impl Connections {
     /// format, whatever the compiler reports about it. A tag feeds no label.
     ///
     /// Every wire fits a port of a block whose module or graph is not known. A wire to a
-    /// label fits when all readers of the label can take it.
+    /// label fits when all readers of the label can take it and its signal has no other label.
     pub fn can_connect(
         &self,
         source: WireId<'_>,
@@ -103,6 +103,9 @@ impl Connections {
             Target::Label(_) if is_tag => return CanConnect::No,
             Target::Label(name) => wiring.label_readers(name).is_some(),
         };
+        if self.named(&source, &target, replaced.as_ref()).is_some() {
+            return CanConnect::Mismatch;
+        }
         if !wiring.all_sources().contains(&source) || !is_known {
             return CanConnect::Yes;
         }
@@ -156,7 +159,26 @@ impl Connections {
         let (source, target) = reference(source).zip(self::target(target))?;
         let replaced = replaced.and_then(self::target);
         let freed = replaced.as_ref().map_or(&[][..], |end| self.readers(end));
+        if let Some(label) = self.named(&source, &target, replaced.as_ref()) {
+            return Some(Mismatch::Named(label.clone()));
+        }
         self.wiring.mismatch(&source, self.readers(&target), freed)
+    }
+
+    /// Returns the label that keeps the signal of `source` from the label `target`. One
+    /// that loses its wire by the drag does not.
+    fn named(
+        &self,
+        source: &WireReference,
+        target: &Target,
+        replaced: Option<&Target>,
+    ) -> Option<&Name> {
+        let holder = match target {
+            Target::Label(_) => self.wiring.label_from(source)?,
+            Target::Reader(_) => return None,
+        };
+        let is_holder = |end: &Target| matches!(end, Target::Label(name) if name == holder);
+        (!is_holder(target) && !replaced.is_some_and(is_holder)).then_some(holder)
     }
 
     /// Returns the inputs and the outports that get their value by an end.

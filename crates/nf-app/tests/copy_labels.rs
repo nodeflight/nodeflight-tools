@@ -28,9 +28,10 @@ const TOP: &str = "top.nfgraph";
 const PLACE: Point = Point { x: 0, y: 0 };
 const ASIDE: Point = Point { x: 1000, y: 0 };
 
-const NODES: &str = r#"label far from="gen.out" { at 200 0; via 150 5; tag t { at 280 100; }; }
+const NODES: &str = r#"label far from="aux.out" { at 200 0; via 150 5; tag t { at 280 100; }; }
 label sum from="gen.out" { at 200 50 orient=up; via 150 10; via 150 20; doc "Sum."; tag a { at 280 0 orient=left; }; tag b { at 280 50; }; }
 block add module=sum { at 300 50; arg s=fast; input a from="sum.a"; input b from="sum.b"; input c from="far.t"; }
+block aux module=sum { at 100 200; arg s=fast; input a from="add.out"; }
 block gen module=sum { at 100 0; arg s=fast; input a from="sum.b"; }
 block view module=show { at 300 0; arg s=fast; input in from="sum.a" side=top { via 1 2; }; }
 "#;
@@ -285,15 +286,86 @@ fn a_label_gets_a_free_name_that_its_readers_follow() {
 }
 
 #[test]
-fn a_label_without_its_source_keeps_it_only_in_its_graph() {
+fn a_label_without_its_source_loses_it_in_another_graph() {
+    let mut w = start();
+    let text = copy(&w, &items(&[], &["sum"], &[]));
+    let (paste, _) = paste_at(&mut w, "other.nfgraph", &text, ASIDE);
+    assert_eq!(paste.open, ["sum_2"]);
+    assert_eq!(paste.merged, []);
+    assert_eq!(feed(&w, "other.nfgraph", "sum_2"), "open");
+}
+
+fn tags(paste: &Paste) -> Vec<String> {
+    let tags = paste.tags.iter();
+    tags.map(|(label, tag)| format!("{label}.{tag}")).collect()
+}
+
+#[test]
+fn a_signal_keeps_its_label_and_gets_the_tags_of_the_copy() {
+    let mut w = start();
+    let chosen = items(&["add", "view"], &["sum"], &[("sum", "a"), ("sum", "b")]);
+    let text = copy(&w, &chosen);
+    let json = r#"{"op": "rename_label", "in": "top.nfgraph", "name": "sum", "to": "total"}"#;
+    apply(&mut w, Origin::User, json).expect("label exists");
+    let json = r#"{"op": "remove_tag", "in": "top.nfgraph", "label": "total", "name": "b"}"#;
+    apply(&mut w, Origin::User, json).expect("tag exists");
+    let (paste, _) = paste_at(&mut w, TOP, &text, ASIDE);
+    assert_eq!(names(&paste.merged), ["sum to total"]);
+    assert_eq!(names(&paste.labels), [""; 0]);
+    assert_eq!(paste.open, [""; 0]);
+    // The wire of `gen` has lost `b`, whose name a new tag must not take.
+    assert_eq!(tags(&paste), ["total.t1", "total.b"]);
+    assert_eq!(source(&w, TOP, "view_2", "in"), "total.t1");
+    assert_eq!(source(&w, TOP, "add_2", "a"), "total.t1");
+    assert_eq!(source(&w, TOP, "add_2", "b"), "total.b");
+    assert_eq!(source(&w, TOP, "view", "in"), "total.a");
+    let top = graph(&w, TOP);
+    let tag = top.labels.get("total").expect("label exists");
+    let tag = tag.tags.get("t1").expect("tag exists");
+    assert_eq!((tag.position.x, tag.position.y), (1280, 0));
+    assert_eq!(tag.orientation.to_string(), "left");
+}
+
+#[test]
+fn a_label_without_tags_becomes_a_tag_of_the_present_one() {
     let mut w = start();
     let text = copy(&w, &items(&[], &["sum"], &[]));
     let (paste, _) = paste_at(&mut w, TOP, &text, ASIDE);
-    assert_eq!(paste.open, [""; 0]);
-    assert_eq!(feed(&w, TOP, "sum_2"), "gen.out 0");
-    let (paste, _) = paste_at(&mut w, "other.nfgraph", &text, ASIDE);
-    assert_eq!(paste.open, ["sum_2"]);
-    assert_eq!(feed(&w, "other.nfgraph", "sum_2"), "open");
+    assert_eq!(names(&paste.merged), ["sum"]);
+    assert_eq!(tags(&paste), ["sum.t1"]);
+    let top = graph(&w, TOP);
+    let label = top.labels.get("sum").expect("label exists");
+    let tag = label.tags.get("t1").expect("tag exists");
+    assert_eq!((tag.position.x, tag.position.y), (1200, 50));
+    assert_eq!(tag.orientation.to_string(), "up");
+    assert!(w.compile().is_ok());
+}
+
+/// A file with an error can have two labels for one signal, and so can its copy.
+#[test]
+fn two_copied_labels_of_a_signal_become_one() {
+    let mut w = start();
+    let text = r#"nodeflight-copy version=1 project="x" graph="x.nfgraph" cut="5b0c0f3e9a12" {
+    wire from="s.out" to="third"
+}
+nodeflight-graph version=1
+label first from="s.out" { at 0 0; tag a { at 1 1; }; tag t1 { at 2 2; }; }
+label second from="s.out" { at 0 50; tag a { at 3 3; }; tag b { at 4 4; }; }
+block s module=sum { at 0 0; arg s=fast; input a from="second.a"; input b from="second.b"; input c from="first.a"; }
+"#;
+    let (paste, _) = paste_at(&mut w, TOP, text, PLACE);
+    assert_eq!(names(&paste.labels), ["first"]);
+    assert_eq!(names(&paste.merged), ["second to first"]);
+    assert_eq!(tags(&paste), ["first.a", "first.t1", "first.t2", "first.b"]);
+    let wires = ["a", "b", "c"].map(|input| source(&w, TOP, "s", input));
+    assert_eq!(wires, ["first.t2", "first.b", "first.a"]);
+
+    let text = text.replace(
+        r#"project="x" graph="x.nfgraph""#,
+        r#"project="flat" graph="top.nfgraph""#,
+    );
+    let (_, restored) = paste_at(&mut w, TOP, &text, PLACE);
+    assert_eq!(left(&restored), ["s.out to third (signal has label)"]);
 }
 
 #[test]
@@ -338,9 +410,10 @@ fn a_cut_label_comes_back_with_its_name_and_readers() {
     unbend(&mut expected, "sum");
     assert_eq!(graph(&w, TOP), expected);
 
-    // The inputs have a source now.
+    // The inputs have a source now, and the signal has its label.
     let (paste, restored) = paste_at(&mut w, TOP, &text, ASIDE);
-    assert_eq!(names(&paste.labels), ["sum_2"]);
+    assert_eq!(names(&paste.merged), ["sum"]);
+    assert_eq!(tags(&paste), ["sum.t1", "sum.t2"]);
     assert_eq!(
         left(&restored),
         [
@@ -395,8 +468,8 @@ fn sorted(graph: &Graph) -> Graph {
 }
 
 #[test]
-fn a_cut_source_feeds_its_labels_again() {
-    let wires = ["gen.out to far (", "gen.out to sum ("];
+fn a_cut_source_feeds_its_label_again() {
+    let wire = "gen.out to sum (";
     // In place, elsewhere, and into another graph.
     let mut w = start();
     let text = cut(&mut w, TOP, &items(&["gen"], &[], &[]));
@@ -412,12 +485,9 @@ fn a_cut_source_feeds_its_labels_again() {
     paste_at(&mut w, TOP, &text, ASIDE);
     assert_eq!(feed(&w, TOP, "sum"), "gen.out 0");
     let (_, restored) = paste_at(&mut w, "other.nfgraph", &text, PLACE);
-    assert_eq!(
-        left(&restored),
-        wires.map(|wire| format!("{wire}other graph)"))
-    );
+    assert_eq!(left(&restored), [format!("{wire}other graph)")]);
 
-    let change = |json: &str, expected: [&str; 2]| {
+    let change = |json: &str, expected: Option<&str>| {
         let mut w = start();
         let text = cut(&mut w, TOP, &items(&["gen"], &[], &[]));
         let batch = support::commands(&format!("[{json}]"));
@@ -425,44 +495,40 @@ fn a_cut_source_feeds_its_labels_again() {
             .expect("batch applies");
         let (_, restored) = paste_at(&mut w, TOP, &text, PLACE);
         let left = left(&restored);
-        let expected = expected.iter().zip(wires);
-        let expected = expected.filter(|(reason, _)| !reason.is_empty());
-        let expected: Vec<_> = expected
-            .map(|(reason, wire)| format!("{wire}{reason})"))
-            .collect();
+        let expected = expected.map(|reason| format!("{wire}{reason})"));
+        let expected: Vec<_> = expected.into_iter().collect();
         assert_eq!(left, expected, "{json}");
         w
     };
     let g = r#""in": "top.nfgraph""#;
     change(
-        &format!(r#"{{"op": "remove_label", {g}, "name": "far"}}"#),
-        ["unknown label", ""],
+        &format!(r#"{{"op": "remove_label", {g}, "name": "sum"}}"#),
+        Some("unknown label"),
     );
     change(
-        &format!(r#"{{"op": "change_label", {g}, "name": "far", "from": "add.out"}}"#),
-        ["label in use", ""],
-    );
-    change(
-        &format!(
-            r#"{{"op": "remove_label", {g}, "name": "far"}},
-                {{"op": "add_label", {g}, "name": "far", "at": [200, 0]}}"#
-        ),
-        ["label changed since cut", ""],
+        &format!(r#"{{"op": "change_label", {g}, "name": "sum", "from": "add.out"}}"#),
+        Some("label in use"),
     );
     change(
         &format!(
-            r#"{{"op": "rename_label", {g}, "name": "far", "to": "x"}},
-                {{"op": "add_label", {g}, "name": "far", "at": [200, 0]}}"#
+            r#"{{"op": "remove_label", {g}, "name": "sum"}},
+                {{"op": "add_label", {g}, "name": "sum", "at": [200, 0]}}"#
         ),
-        ["label changed since cut", ""],
+        Some("label changed since cut"),
+    );
+    change(
+        &format!(
+            r#"{{"op": "rename_label", {g}, "name": "sum", "to": "x"}},
+                {{"op": "add_label", {g}, "name": "sum", "at": [200, 0]}}"#
+        ),
+        Some("label changed since cut"),
     );
     // The bends led to another place.
     let w = change(
-        &format!(r#"{{"op": "change_label", {g}, "name": "far", "at": [1, 1]}}"#),
-        ["", ""],
+        &format!(r#"{{"op": "change_label", {g}, "name": "sum", "at": [1, 1]}}"#),
+        None,
     );
-    assert_eq!(feed(&w, TOP, "far"), "gen.out 0");
-    assert_eq!(feed(&w, TOP, "sum"), "gen.out 2");
+    assert_eq!(feed(&w, TOP, "sum"), "gen.out 0");
 }
 
 #[test]
@@ -471,16 +537,16 @@ fn a_source_that_a_label_had_since_keeps_it_open() {
     let text = cut(&mut w, TOP, &items(&["gen"], &[], &[]));
     for from in [r#""add.out""#, "null"] {
         let json = format!(
-            r#"{{"op": "change_label", "in": "top.nfgraph", "name": "far", "from": {from}}}"#
+            r#"{{"op": "change_label", "in": "top.nfgraph", "name": "sum", "from": {from}}}"#
         );
         apply(&mut w, Origin::User, &json).expect("label exists");
     }
     let (_, restored) = paste_at(&mut w, TOP, &text, PLACE);
     assert_eq!(
         left(&restored),
-        ["gen.out to far (label changed since cut)"]
+        ["gen.out to sum (label changed since cut)"]
     );
-    assert_eq!(feed(&w, TOP, "far"), "open");
+    assert_eq!(feed(&w, TOP, "sum"), "open");
 }
 
 #[test]

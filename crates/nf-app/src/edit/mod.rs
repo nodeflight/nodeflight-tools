@@ -107,8 +107,11 @@ enum Reading {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
     Source(WireReference),
-    /// Source of a label, which is no tag.
-    LabelSource(WireReference),
+    /// Source of a label, which is no tag and has no other label.
+    LabelSource {
+        label: Name,
+        from: WireReference,
+    },
     Param(Name),
 }
 
@@ -1041,14 +1044,13 @@ impl<'w> Draft<'w> {
             let Ok(graph) = self.graph(&path) else {
                 continue;
             };
-            if let Pending::LabelSource(from) = &reference
-                && graph.label_of(from).is_some()
-                && let Some(label) = names::label_from(graph, from)
+            if let Pending::LabelSource { label, from } = &reference
+                && let Some(error) = label::misnamed(graph, &path, label, from)
             {
-                return Some((index, label::names_a_label(from, label)));
+                return Some((index, error));
             }
             let is_missing = match &reference {
-                Pending::Source(from) | Pending::LabelSource(from) => {
+                Pending::Source(from) | Pending::LabelSource { from, .. } => {
                     names::reads(graph, from) && !self.has_source(graph, from)
                 }
                 Pending::Param(param) => {
@@ -1092,7 +1094,9 @@ impl<'w> Draft<'w> {
 
 fn unknown_reference(reference: &Pending) -> Error {
     Error::edit(match reference {
-        Pending::Source(from) | Pending::LabelSource(from) => format!("Unknown source {from}"),
+        Pending::Source(from) | Pending::LabelSource { from, .. } => {
+            format!("Unknown source {from}")
+        }
         Pending::Param(param) => format!("Unknown param {param}"),
     })
 }

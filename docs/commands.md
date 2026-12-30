@@ -399,12 +399,16 @@ outport, and stands for the source of the label. Labels and blocks share their n
 - `wires_to_label` replaces the wires of every reader of the source, or of those in
   `reader`. The label is beside the source unless `at` is given, and each tag beside its
   reader. The tags are `t1`, `t2` and so on in the order of the blocks in the file, then of
-  the outports. Wires from other labels of the source stay.
+  the outports. It is refused for a source that has a label: `add_tag` with `reader` leads
+  the wires to a tag of that label.
 - `wires_to_label` and `label_to_wires` leave the netlist as it is. The wires lose their
   bends and keep their sides.
 - `change_label` with `from` and without `via` removes the bends, which led to the old
   source. `via` alone sets the bends of the present source.
 - A label feeds no label: its `from` is no tag.
+- A source has one label. `add_label`, `change_label` and `wires_to_label` that would give it
+  a second one are refused. The state at the end of the batch counts for the first two, so
+  a batch can take the source from one label and give it to another.
 - `change_label` with `from` as `null` leaves the readers at their tags. The label is the
   one error of the graph.
 
@@ -718,6 +722,7 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Duplicate tag <tag> of label <label>` | The label has a tag of the name |
 | `[edit error]: Unknown tag <tag> of label <label>` | The label has no such tag |
 | `[edit error]: Invalid source <reference> of label <label>, names label` | The source of a label is a tag |
+| `[edit error]: Duplicate label <label> of <source>, has label <other>` | The source has another label |
 | `[edit error]: Unexpected via on label <label>, missing source` | `via` without `from` for a label without a source |
 | `[edit error]: Missing place of tag in label <label>` | `add_tag` has neither `at` nor `reader` |
 | `[edit error]: Duplicate reader <reader>` | `reader` lists an input or an outport twice |

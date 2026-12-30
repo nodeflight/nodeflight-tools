@@ -126,6 +126,7 @@ fn kind(mismatch: &Mismatch) -> &'static str {
         Mismatch::Undriven => "undriven",
         Mismatch::LaterStage => "stage",
         Mismatch::OtherSchedule => "schedule",
+        Mismatch::Named(_) => "label",
     }
 }
 
@@ -286,6 +287,24 @@ fn compare(name: &str, files: &Files) -> (usize, BTreeMap<&'static str, usize>) 
             let is_source = wiring.label_sources(label, &[]).contains(source);
             assert_eq!(is_source, is_allowed, "{path}: {source} to label {label}");
             let end = WireId::new(NodeId::Label(label), PortId::Input(label));
+            let change = format!(
+                r#"{{"op":"change_label","in":"{path}","name":"{label}","from":"{source}"}}"#
+            );
+            let named = wiring.label_from(source).filter(|own| own != label);
+            if let Some(own) = named {
+                let answer = connections.can_connect(source_end(source), end, None);
+                assert_eq!(answer, CanConnect::Mismatch, "{path}: {source} to {label}");
+                let mismatch = connections.mismatch(source_end(source), end, None);
+                assert_eq!(mismatch, Some(Mismatch::Named(own.clone())));
+                let refused = commands(&format!("[{change}]"));
+                let error = workspace.apply(Origin::User, "Wire", &refused);
+                let error = error.expect_err("signal has a label").to_string();
+                let expected =
+                    format!("[edit error]: Duplicate label {label} of {source}, has label {own}");
+                assert_eq!(error, expected);
+                *mismatches.entry("label").or_default() += 1;
+                continue;
+            }
             assert_eq!(
                 connections.can_connect(source_end(source), end, None) == CanConnect::Yes,
                 is_allowed,
@@ -301,9 +320,6 @@ fn compare(name: &str, files: &Files) -> (usize, BTreeMap<&'static str, usize>) 
             }
             let mismatch = connections.mismatch(source_end(source), end, None);
             assert_eq!(mismatch.is_none(), is_allowed, "{source} to label {label}");
-            let change = format!(
-                r#"{{"op":"change_label","in":"{path}","name":"{label}","from":"{source}"}}"#
-            );
             with(&mut workspace, &[change], |workspace| {
                 let new: Vec<_> = errors(workspace).difference(&before).cloned().collect();
                 assert_eq!(
@@ -354,7 +370,7 @@ fn the_examples_accept_the_wires_that_compile() {
             }
         }
         assert!(total.0 > 200, "{total:?}");
-        for kind in ["type", "quantity", "undriven", "stage", "schedule"] {
+        for kind in ["type", "quantity", "undriven", "stage", "schedule", "label"] {
             assert!(total.1.contains_key(kind), "{kind} in {total:?}");
         }
     });
@@ -462,6 +478,33 @@ fn the_wire_of_an_outport_moves_to_another_end() {
     let moved = |from| connections.can_connect(inport, outport("x"), Some(outport(from)));
     assert_eq!(moved("x"), CanConnect::Yes);
     assert_eq!(moved("y"), CanConnect::Yes);
+}
+
+/// The label that loses the wire leaves the signal to the other one.
+#[test]
+fn the_wire_of_a_label_moves_to_another_label() {
+    let mut files = passes();
+    let labels = "label l from=\"t.t\" { at 0 0; }\nlabel free { at 0 0; }\nblock p ";
+    projects::edit(&mut files, "top.nfgraph", "block p ", labels);
+    let workspace = support::open(&files, support::flat::NAME);
+    let snapshot = workspace.snapshot().expect("project loads");
+    let connections = snapshot.connections("top.nfgraph").expect("graph exists");
+    let time = WireId::new(NodeId::Block("t"), PortId::Output("t"));
+    let label = |name| WireId::new(NodeId::Label(name), PortId::Input(name));
+    let answer = |replaced| connections.can_connect(time, label("free"), replaced);
+    assert_eq!(answer(None), CanConnect::Mismatch);
+    assert_eq!(answer(Some(label("l"))), CanConnect::Yes);
+    let mismatch = connections.mismatch(time, label("free"), None);
+    let text = mismatch.expect("signal has a label").to_string();
+    assert_eq!(text, "Signal has label l");
+    assert_eq!(
+        connections.mismatch(time, label("free"), Some(label("l"))),
+        None
+    );
+    assert_eq!(
+        connections.can_connect(time, label("l"), None),
+        CanConnect::Yes
+    );
 }
 
 #[test]

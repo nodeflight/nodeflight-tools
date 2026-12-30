@@ -101,6 +101,8 @@ pub enum LeftReason {
     InUse,
     /// The label has a source.
     LabelInUse,
+    /// The signal has another label.
+    SignalNamed,
     /// The outport has a source.
     OutportInUse,
     /// The graph has no such block, or the block no such input.
@@ -126,6 +128,7 @@ impl fmt::Display for LeftReason {
             Self::OtherGraph => "other graph",
             Self::InUse => "input in use",
             Self::LabelInUse => "label in use",
+            Self::SignalNamed => "signal has label",
             Self::OutportInUse => "outport in use",
             Self::UnknownInput => "unknown input",
             Self::UnknownLabel => "unknown label",
@@ -176,6 +179,10 @@ impl Wire {
             to: self.to.to_string(),
             reason,
         }
+    }
+
+    fn is_to_label(&self) -> bool {
+        matches!(self.to, End::Label(_))
     }
 
     /// Reads a node. `has` tells which sources the text has. The error is a headline.
@@ -410,10 +417,23 @@ impl Cut {
                 left: left.map(|wire| wire.left(LeftReason::OtherGraph)).collect(),
             };
         }
+        let labels = pasting.copy.labels.iter();
+        let sources = labels.filter_map(|label| label.source.as_ref());
+        let sources = sources.filter_map(|source| pasting.label_source(&source.from.value));
+        let mut named: BTreeSet<WireReference> = sources.map(|(from, _)| from).collect();
         let (mut wires, mut left) = (Vec::new(), Vec::new());
         for wire in &self.wires {
             match pasting.source(&wire.from.reference()) {
-                Some((from, true)) => wires.push((wire.clone(), from)),
+                // The text of a graph with an error can have two labels for one signal.
+                Some((from, true)) if wire.is_to_label() && named.contains(&from) => {
+                    left.push(wire.left(LeftReason::SignalNamed));
+                }
+                Some((from, true)) => {
+                    if wire.is_to_label() {
+                        named.insert(from.clone());
+                    }
+                    wires.push((wire.clone(), from));
+                }
                 _ => left.push(wire.left(LeftReason::UnknownOutput)),
             }
         }

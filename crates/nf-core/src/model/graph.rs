@@ -558,6 +558,15 @@ impl Graph {
         label.tags.get(output).map(|_| label)
     }
 
+    /// Returns the label that names the signal of a source. A graph with a second one for
+    /// the signal has an error there; the first one is the name.
+    pub fn label_from(&self, source: &WireReference) -> Option<&Label> {
+        self.labels.iter().find(|label| {
+            let own = label.source.as_ref();
+            own.is_some_and(|own| own.from.value == *source)
+        })
+    }
+
     /// Returns the reference of the direct wire: for a tag the source of its label,
     /// else `reference` itself.
     ///

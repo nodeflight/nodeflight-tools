@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use nf_core::model::{Name, ProjectPath};
+use nf_core::model::{Name, ProjectPath, WireReference};
 
 use crate::additions::Additions;
 use crate::problem::{GraphItem, Site};
@@ -57,6 +57,19 @@ enum Cause {
         /// What has the name.
         holder: NameKind,
     },
+    /// The signal of a source has a label already.
+    SignalNamed(Box<SecondLabel>),
+}
+
+/// Refused label of a signal. It is in a box, since every result of a command would have
+/// its size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SecondLabel {
+    wanted: Name,
+    source: WireReference,
+    graph: ProjectPath,
+    /// Label that the signal has.
+    holder: Name,
 }
 
 /// Items of a graph that share their names: a wire could mean either of them.
@@ -95,6 +108,21 @@ impl Error {
         })
     }
 
+    /// Builds the error of a second label for the signal of a source.
+    pub(crate) fn signal_named(
+        wanted: &Name,
+        source: &WireReference,
+        graph: &ProjectPath,
+        holder: &Name,
+    ) -> Self {
+        Self(Cause::SignalNamed(Box::new(SecondLabel {
+            wanted: wanted.clone(),
+            source: source.clone(),
+            graph: graph.clone(),
+            holder: holder.clone(),
+        })))
+    }
+
     /// Builds the error of a command that does not apply.
     pub(crate) fn edit(headline: String) -> Self {
         Self::new(EDIT, headline)
@@ -104,7 +132,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match &self.0 {
             Cause::Other { code, .. } => code,
-            Cause::NameTaken { .. } => EDIT,
+            Cause::NameTaken { .. } | Cause::SignalNamed(_) => EDIT,
         }
     }
 
@@ -125,23 +153,33 @@ impl Error {
                 let (wanted, holder) = (wanted.word(), holder.word());
                 format!("Duplicate {wanted} {name}, used by {holder} {name}").into()
             }
+            Cause::SignalNamed(second) => {
+                let SecondLabel {
+                    wanted,
+                    source,
+                    holder,
+                    ..
+                } = &**second;
+                format!("Duplicate label {wanted} of {source}, has label {holder}").into()
+            }
         }
     }
 
-    /// Returns the item that has the refused name; `None` for every other error.
+    /// Returns the item that has the refused name, or the label that the signal of a
+    /// refused label has; `None` for every other error.
     pub fn name_holder(&self) -> Option<Site> {
-        let Cause::NameTaken {
-            name,
-            graph,
-            holder,
-            ..
-        } = &self.0
-        else {
-            return None;
-        };
-        let item = match holder {
-            NameKind::Block => GraphItem::Block(name.clone()),
-            NameKind::Label => GraphItem::Label(name.clone()),
+        let (graph, item) = match &self.0 {
+            Cause::Other { .. } => return None,
+            Cause::NameTaken {
+                name,
+                graph,
+                holder,
+                ..
+            } => match holder {
+                NameKind::Block => (graph, GraphItem::Block(name.clone())),
+                NameKind::Label => (graph, GraphItem::Label(name.clone())),
+            },
+            Cause::SignalNamed(second) => (&second.graph, GraphItem::Label(second.holder.clone())),
         };
         Some(Site::Graph {
             graph: graph.to_string(),
