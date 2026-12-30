@@ -110,6 +110,15 @@ const LINK_LOST: &str = "[file error]: Read ended, link to device lost";
 const READ_UPDATE: &str = "[file error]: Read ended by firmware update";
 const CONNECTION_ENDED: &str = "[file error]: Read ended with connection";
 
+/// Returns the warning before work that restarts a board. `next` is what the board starts with.
+/// The editor cannot know whether a vehicle is armed.
+fn stop_warning(next: &str) -> String {
+    format!(
+        "Everything on the board stops, then it starts again with {next}. Vehicle has to be safe \
+         to approach: no propellers, or no motor power"
+    )
+}
+
 /// Connection of the window. One device at a time.
 pub struct Device {
     access: Arc<dyn DeviceAccess>,

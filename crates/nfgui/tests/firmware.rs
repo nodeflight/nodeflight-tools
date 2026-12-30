@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Modifiers, Rect, ViewportCommand, vec2};
+use eframe::egui::{Key, Modifiers, Rect, Shape, ViewportCommand, vec2};
 use egui_kittest::kittest::Queryable;
 use image::RgbImage;
 use nf_dfu::simulator::Fault;
@@ -123,6 +123,8 @@ impl Bench {
         self.editor.reveal(OPEN);
         self.editor.press(OPEN);
         self.until("board", |editor| has_button(editor, START));
+        // The window grows with the facts of the board, which moves its buttons.
+        self.editor.steps(10);
     }
 
     /// Chooses the deployment with the dialog of the system.
@@ -176,6 +178,34 @@ fn closes(editor: &mut Editor) -> bool {
     }
     editor.steps(2);
     is_closed
+}
+
+/// The window at its default size shows the warning and the start button without a scroll.
+#[test]
+fn the_question_warns_that_the_board_stops() {
+    const WARNING: &str = "Everything on the board stops, then it starts again with the new \
+                           firmware. Vehicle has to be safe to approach: no propellers, or no \
+                           motor power";
+    let mut bench = Bench::connected("warning");
+    assert!(!bench.editor.has(WARNING));
+    bench.open();
+    bench.choose();
+    bench.editor.click("Write backup of present firmware");
+    let shapes = bench.editor.harness.output().shapes.iter();
+    let mut shown = shapes.filter_map(|clipped| match &clipped.shape {
+        Shape::Text(text) if text.galley.text() == WARNING => {
+            Some((clipped.clip_rect, text.visual_bounding_rect()))
+        }
+        _ => None,
+    });
+    let (clip, place) = shown.next().expect("warning is painted");
+    assert!(clip.contains_rect(place), "{place} in {clip}");
+    let start = bench
+        .editor
+        .harness
+        .get_by_role_and_label(Role::Button, START);
+    assert!(place.bottom() < start.rect().top());
+    assert!(clip.contains_rect(start.rect()));
 }
 
 #[test]

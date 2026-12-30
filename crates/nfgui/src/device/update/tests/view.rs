@@ -358,3 +358,18 @@ fn a_content_that_the_board_has_leaves_nothing_to_cancel() {
     assert!(screen.query_by_label("Cancel").is_none());
     assert!(!has(&screen, "Keep USB cable in"));
 }
+
+/// Nothing runs on a board in the boot loader.
+#[test]
+fn only_a_running_board_has_the_warning_that_it_stops() {
+    let case = Case::new("view_stops");
+    let warning = "Everything on the board stops";
+    assert!(has(&screen(case.question(), &case.backups), warning));
+    assert!(!has(&screen(case.unconnected(), &case.backups), warning));
+    case.board.press_button();
+    let mut update = case.unconnected();
+    case.look(&mut update);
+    settle(&mut update);
+    assert!(question(&update).board().is_some());
+    assert!(!has(&screen(update, &case.backups), warning));
+}

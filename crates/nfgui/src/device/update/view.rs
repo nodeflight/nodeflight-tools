@@ -28,6 +28,7 @@ use super::job::{Board, Source};
 use super::state::{Act, Choice, Contents, End, Phase, Question, Update, Way, Working};
 use super::text::{self, Line, Tone};
 use crate::bars::{keyed, name};
+use crate::device::stop_warning;
 
 /// Width of the names of the facts.
 const NAMES: f32 = 64.0;
@@ -126,7 +127,14 @@ fn board(ui: &mut Ui, board: Option<&Board>) -> Option<Act> {
     }
     lines(ui, &text::condition(board));
     let (label, hint) = match board {
-        Board::Connected(_) => return act,
+        Board::Connected(_) => {
+            // Above the answers, where no length of the question hides it.
+            ui.add_space(4.0);
+            let warning = RichText::new(stop_warning("the new firmware"));
+            let warning = warning.color(ui.visuals().warn_fg_color);
+            ui.add(Label::new(warning).wrap());
+            return act;
+        }
         Board::Looked(_) => ("Other board", "Leave this board as it is"),
         Board::Interrupted(_) => (
             "Give up repair",

@@ -1409,6 +1409,13 @@ The first installation in place of another firmware needs
 | `Directory for backups` | At first `backups` in the data directory of the user. The editor stores another choice in the [settings](#settings) |
 | `Gets written` | Build and target of the content that was read from the source |
 
+The update stops everything that the board runs, and the board then starts again with the new
+firmware. The editor cannot know whether a vehicle is armed. The question for a connected board
+therefore has this warning above its answers:
+
+> Everything on the board stops, then it starts again with the new firmware. Vehicle has to be safe
+> to approach: no propellers, or no motor power
+
 Only a click on the start button, which has the name of the board, begins the update. No key does,
 and a click has no effect for a moment after a change of what the button does.
 
