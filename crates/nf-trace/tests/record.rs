@@ -163,6 +163,14 @@ fn reading_stops_at_the_limit() {
 }
 
 #[test]
+fn a_file_that_ends_within_a_sample_keeps_those_before_it() {
+    let bytes = record(&[4, 5, 6]);
+    let file = read(&bytes[..bytes.len() - 5], 10);
+    assert_eq!(numbers(file.history()), [4, 5]);
+    assert!(matches!(file.ending(), Ending::Cut));
+}
+
+#[test]
 fn damage_keeps_the_samples_before_it() {
     // The number of the last sample is not above the one before it.
     let mut bytes = record(&[4, 5, 6]);

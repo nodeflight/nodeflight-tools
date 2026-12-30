@@ -30,8 +30,9 @@ use crate::{
 /// Reads a record front to back. The samples are those of the iterator, which
 /// ends after the first error.
 ///
-/// A sample that the end of the file cuts is left out. [`missing`] tells the
-/// size of a gap between two samples.
+/// A sample that the end of the file cuts is left out, and
+/// [`is_cut`](Self::is_cut) tells of it. [`missing`] tells the size of a gap
+/// between two samples.
 ///
 /// [`missing`]: crate::missing
 #[derive(Debug)]
@@ -41,6 +42,8 @@ pub struct Reader<R> {
     /// Number of the last sample; `None` before the first one.
     last: Option<u32>,
     is_done: bool,
+    /// The file has ended within a sample.
+    is_cut: bool,
     /// Bytes of one sample.
     buffer: Vec<u8>,
 }
@@ -56,6 +59,7 @@ impl<R: Read> Reader<R> {
             header,
             last: None,
             is_done: false,
+            is_cut: false,
             buffer: vec![0; size],
         })
     }
@@ -64,10 +68,18 @@ impl<R: Read> Reader<R> {
         &self.header
     }
 
+    /// Returns whether the file has ended within a sample, as one does whose
+    /// writer was stopped. `false` until the iterator has ended.
+    pub fn is_cut(&self) -> bool {
+        self.is_cut
+    }
+
     /// Reads the next sample; `None` at the end of the file.
     fn sample(&mut self) -> Result<Option<Sample>, ReadError> {
         let start = self.input.offset;
-        if self.input.fill(&mut self.buffer)? < self.buffer.len() {
+        let count = self.input.fill(&mut self.buffer)?;
+        if count < self.buffer.len() {
+            self.is_cut = count > 0;
             return Ok(None);
         }
         let (fields, _) = self.buffer.as_chunks::<VALUE_BYTES>();

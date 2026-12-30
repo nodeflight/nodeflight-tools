@@ -40,6 +40,8 @@ pub enum Ending {
     Complete,
     /// The file has more samples than the limit.
     Limit,
+    /// The file ends within a sample, which is left out.
+    Cut,
     /// The file is damaged after the samples, or cannot be read further.
     Damaged(ReadError),
 }
@@ -81,7 +83,7 @@ impl File {
 
 fn fill(history: &mut History, reader: &mut Reader<impl Read>, limit: NonZeroUsize) -> Ending {
     let header = reader.header().clone();
-    let mut samples = reader.peekable();
+    let mut samples = reader.by_ref().peekable();
     // A record can start at any number.
     let first = match samples.peek() {
         Some(Ok(sample)) => sample.number,
@@ -110,5 +112,9 @@ fn fill(history: &mut History, reader: &mut Reader<impl Read>, limit: NonZeroUsi
         });
         debug_assert_eq!(result, Ok(()), "the reader checks the samples");
     }
-    Ending::Complete
+    if reader.is_cut() {
+        Ending::Cut
+    } else {
+        Ending::Complete
+    }
 }

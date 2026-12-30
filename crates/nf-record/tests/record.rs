@@ -486,3 +486,16 @@ fn changed_records_give_an_error_or_a_record() {
     }
     assert!((500..4500).contains(&valid), "{valid} valid records");
 }
+
+#[test]
+fn a_cut_sample_is_left_out() {
+    let bytes = example_bytes();
+    let count = example().1.len();
+    let ends = |bytes: &[u8]| {
+        let mut reader = Reader::new(bytes).expect("header is valid");
+        let samples = reader.by_ref().map(|own| own.expect("sample is valid"));
+        (samples.count(), reader.is_cut())
+    };
+    assert_eq!(ends(&bytes), (count, false));
+    assert_eq!(ends(&bytes[..bytes.len() - 1]), (count - 1, true));
+}
