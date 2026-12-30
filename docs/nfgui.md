@@ -1332,10 +1332,11 @@ one goes. The axis of a row fits the values in view.
 | Pointer over a row | A line at the nearest sample in every row. The lists have the values of that sample, and otherwise those of the last one in view |
 | `✕` in a list | Removes the signal from the plot |
 | `Save...` | Saves the visible samples as a record, with every channel of the stream |
+| `Open record...` | Shows a [record](#records-in-the-plot) in place of the samples of the device |
 
-The rate at the right of the line above the rows is that of the samples. `500 of 8000 Hz` stands for a schedule with 8000 Hz
-of which the device sends every 16th sample. The device uses no filter: a vibration above half of
-the rate of the samples, here 250 Hz, appears as a slower one.
+The rate at the right of the line above the rows is that of the samples. `500 of 8000 Hz` stands
+for a schedule with 8000 Hz of which the device sends every 16th sample. The device uses no
+filter: a vibration above half of the rate of the samples, here 250 Hz, appears as a slower one.
 
 The samples need a monitor in the configuration of the device, with a channel per signal:
 
@@ -1387,15 +1388,46 @@ samples. A signal that the project has no longer stays in the plot until the pro
 - A vector, a permit and a heartbeat have no single value, so their entry is dimmed.
 - A name that is too long for the list has `…` in place of its beginning. The tooltip has all of
   it.
-- Pictures for an [AI client](#ai-client) cover the panel while it has samples or the window has a
-  device.
+- Pictures for an [AI client](#ai-client) cover the panel while it has samples, the window has a
+  device, or a record is open, is read or could not be read.
 
 | Text | Condition |
 | - | - |
 | `[plot error]: Cannot plot <output>` | The next line has the reason, such as a wire without a source or a project with errors |
 | `[limit error]: Too many signals, limit 16` | The plot takes no further signal |
+| `[plot error]: Missing signal <name> in open record` | `Plot signal` looks for the signal in the open record |
 | `[file error]: Cannot write record, file -<n> exists` | One of several files exists. None is written |
 | `[io error]: Cannot write record, <reason>` | No new file is left, and an existing one stays as it was |
+
+#### Records in the plot
+
+`Open record...` shows a file `.nfrec`: from `Save...`, from [`nfdevice record`](nfdevice.md),
+from [`nfsim`](nfsim.md) or from a card. The samples of the device end while the record is open,
+and `Record <file> in place of device` stands above the rows. The time counts from the first
+sample of the record.
+
+| Element | Effect |
+| - | - |
+| `Signals` | List of the channels of the record. A tick shows a channel in the plot, up to 16 |
+| `Open record...` | Shows another record. The present one stays until the new one is read |
+| `Close record` | Returns to the samples of the device from before, and a connected device sends new ones |
+
+- The plot shows the signals of the project that the record has, or else its first 16 channels.
+  The choice belongs to the open record. The signals of the project stay as they are.
+- `Plot signal` at a wire shows the signal in the record.
+- Values have units while the record is of the configuration that the open project has. For any
+  other record, `No units, other configuration` stands above the rows. A record of `nfsim` has the
+  configuration of its scenario, so it has no units.
+- `1 s` to `60 s`, `Fit`, the wheel, a drag and `Save...` work as for a device. There is no
+  `Pause`.
+
+A file with a fault shows the samples before it:
+
+| Text | Condition |
+| - | - |
+| `Only first 300000 samples` | The record has more samples than the plot holds |
+| `[format error]: Truncated last sample` | The file ends within a sample, as after a loss of power |
+| `[format error]: <reason>, byte <offset>`, `[io error]: Cannot read record: <reason>` | The file is damaged or cannot be read further. With `file <name>` behind it, no part of the file could be shown, and `✕` hides the text |
 
 ### Files of the device
 

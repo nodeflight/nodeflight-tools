@@ -40,7 +40,7 @@ use eframe::egui::{
     WidgetInfo, WidgetText,
 };
 use nf_record::{Header, Name};
-use nf_trace::{History, PushError, Run, Sample, SampleRef, Trace};
+use nf_trace::{File, History, PushError, Run, Sample, SampleRef, Trace};
 
 use crate::bars::{self, counted, keyed};
 use draw::{Layout, RowView};
@@ -137,6 +137,14 @@ impl PlotPanel {
     /// Returns the samples that the panel shows.
     pub fn history(&self) -> &History {
         self.source.history()
+    }
+
+    /// Returns the record that the panel shows; `None` for samples of a device.
+    pub fn file(&self) -> Option<&File> {
+        match &self.source {
+            Source::Live(_) => None,
+            Source::File { file, .. } => Some(file),
+        }
     }
 
     /// Returns whether the samples are held, by the user or as those of a record.

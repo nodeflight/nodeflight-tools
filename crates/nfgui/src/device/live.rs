@@ -24,7 +24,7 @@ use eframe::egui::Context;
 use nf_app::Snapshot;
 use nf_core::catalog::{self, DisplayUnit, LinkType, Module, Quantity, ValueType};
 use nf_core::compile::{Computed, Signal, Signals};
-use nf_core::model::{BlockKind, HierarchicalName, WireReference};
+use nf_core::model::{self, BlockKind, HierarchicalName, WireReference};
 use nf_device::live::Event;
 use nf_diagram::{ItemId, Picture, WireId, WireValue, WireValues};
 use nfcp::monitor::Source;
@@ -369,6 +369,71 @@ pub fn plotted_again(project: &Snapshot, name: &str, unit: &str) -> Option<plot:
         false => reading,
     };
     reading.plotted()
+}
+
+/// Returns a signal of the present project by the name of its source, with the unit that the
+/// compiler has found at its readers when its declaration has none.
+pub fn plotted_by_name(document: &Document, name: &str) -> Option<plot::Signal> {
+    let project = document.shown()?;
+    let known = read_quantity(project, document, name);
+    let known = known.map(|own| project.project().catalog().units.symbol_of(own));
+    plotted_again(project, name, &known.unwrap_or_default())
+}
+
+/// Returns the quantity of an input or an outport that reads the source with this name.
+fn read_quantity<'a>(
+    project: &Snapshot,
+    document: &'a Document,
+    name: &str,
+) -> Option<&'a Quantity> {
+    let (computed, signals) = (document.computed()?, document.signals()?);
+    let top = (project.project().top().path(), None);
+    let below = computed.instances.iter().flat_map(|(path, instances)| {
+        let instances = instances.iter();
+        instances.map(move |instance| (path.as_str(), Some(&instance.name)))
+    });
+    let mut places = std::iter::once(top).chain(below);
+    places.find_map(|(path, instance)| {
+        // Most graphs do not have the source.
+        let mut starts = signals.iter(instance);
+        if !starts.any(|(_, signal)| signal.to_string() == name) {
+            return None;
+        }
+        let is_own = |start: &WireReference| {
+            let signal = signals.get(instance, start);
+            signal.is_some_and(|own| own.to_string() == name)
+        };
+        let (_, graph) = project.graph(path)?;
+        let mut inputs = graph.blocks.iter().flat_map(|block| {
+            let own = block.inputs.iter();
+            own.map(move |input| (block, input))
+        });
+        let input = inputs.find_map(|(block, input)| {
+            let model::Source::Wire { from, .. } = &input.source else {
+                return None;
+            };
+            if !is_own(&from.value) {
+                return None;
+            }
+            let block = block.name.value.as_str();
+            let block = match instance {
+                Some(instance) => HierarchicalName::new(&format!("{instance}/{block}")),
+                None => HierarchicalName::new(block),
+            };
+            computed
+                .quantities
+                .get(&(block?, input.name.value.to_string()))
+        });
+        let mut outports = graph.outports.iter();
+        input.or_else(|| {
+            outports.find_map(|outport| {
+                let from = outport.from.as_ref()?;
+                let key = (instance?.clone(), outport.name.value.to_string());
+                let quantity = computed.outport_quantities.get(&key)?;
+                is_own(&from.value).then_some(quantity)
+            })
+        })
+    })
 }
 
 impl<'a> Aim<'a> {

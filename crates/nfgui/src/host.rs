@@ -63,6 +63,9 @@ pub trait Host {
     /// Shows a dialog for the backup of a board that starts in `directory`.
     fn choose_backup(&self, directory: Option<&Path>) -> FileChoice;
 
+    /// Shows a dialog for a record of samples.
+    fn choose_record(&self) -> FileChoice;
+
     /// Shows a dialog for the place of a copy of a file with this name. The dialog asks before
     /// it returns a file that exists.
     fn choose_copy(&self, name: &str) -> FileChoice;
@@ -125,6 +128,14 @@ impl Host for System {
         if let Some(directory) = directory {
             dialog = dialog.set_directory(directory);
         }
+        let choice = dialog.pick_file();
+        Box::pin(async move { Some(choice.await?.path().to_owned()) })
+    }
+
+    fn choose_record(&self) -> FileChoice {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Open record")
+            .add_filter("NodeFlight record", &["nfrec"]);
         let choice = dialog.pick_file();
         Box::pin(async move { Some(choice.await?.path().to_owned()) })
     }

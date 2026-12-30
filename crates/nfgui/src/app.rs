@@ -166,6 +166,8 @@ enum Purpose {
     Copy(Arc<device::Content>),
     /// Place for samples of the plot.
     Record(Excerpt),
+    /// Record for the plot.
+    OpenRecord,
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -903,10 +905,11 @@ impl App {
                     self.toasts.error(error);
                 }
             },
-            (Purpose::Record(_), None) => {}
+            (Purpose::Record(_) | Purpose::OpenRecord, None) => {}
             (Purpose::Record(excerpt), Some(path)) => {
                 self.saves.start(excerpt, path, self.wake.clone());
             }
+            (Purpose::OpenRecord, Some(path)) => self.plotter.open(&path, self.wake.clone()),
             (Purpose::Update(choice), path) => self.device.updates_mut().chosen(choice, path),
             (Purpose::NewProject { mut dialog, target }, path) => {
                 dialog.chosen(target, path);

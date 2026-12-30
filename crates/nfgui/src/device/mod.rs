@@ -71,7 +71,7 @@ pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
 pub use job::Kind as JobKind;
-pub use live::{Live, Scene, plotted, plotted_again};
+pub use live::{Live, Scene, plotted, plotted_again, plotted_by_name};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
 pub use plot::{Arrival, Plotting, Wanted};

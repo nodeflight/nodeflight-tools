@@ -541,6 +541,45 @@ fn a_picture_has_no_value_of_the_device() {
     covered(&mut editor, "reason in the inspector", reason);
 }
 
+/// The file can come from a device. The list of its signals reaches out of the panel.
+#[test]
+fn a_picture_has_nothing_of_a_record() {
+    let (place, mut editor, client) = open("Read");
+    let path = place.state.path().join("secret.nfrec");
+    std::fs::write(&path, b"NFREC").expect("file is written");
+    editor.click("Plot");
+    editor.choice.replace(Some(path.clone()));
+    editor.press("Open record...");
+    editor.until(|editor| editor.has_part("file secret.nfrec"));
+    let covered = |editor: &mut Editor, part: &str| {
+        let place = place_of(editor, part);
+        let picture = shoot(editor, &client);
+        assert!(color_of(&picture, place).is_some(), "{part} is covered");
+    };
+    covered(&mut editor, "file secret.nfrec");
+
+    let channels = (0..40).map(|index| nf_record::Channel {
+        name: nf_record::Name::new(format!("secret_{index}")).expect("name is valid"),
+        value_type: nf_record::Type::Float,
+    });
+    let channels = nf_record::Channels::new(channels.collect()).expect("channels are valid");
+    let header = nf_record::Header::new(channels);
+    let record = nf_record::Writer::new(Vec::new(), &header).expect("header is written");
+    let bytes = record.finish().expect("record is flushed");
+    std::fs::write(&path, bytes).expect("file is written");
+    editor.choice.replace(Some(path));
+    editor.press("Open record...");
+    editor.until(|editor| editor.has_part("Record secret.nfrec"));
+    covered(&mut editor, "Record secret.nfrec");
+    editor.click("Signals");
+    editor.steps(3);
+    let role = eframe::egui::accesskit::Role::CheckBox;
+    let entry = editor.harness.get_by_role_and_label(role, "secret_2");
+    let entry = entry.rect();
+    let picture = shoot(&mut editor, &client);
+    assert!(color_of(&picture, entry).is_some(), "the list is covered");
+}
+
 fn button_place(editor: &Editor, name: &str) -> Option<Rect> {
     let mut found = editor
         .harness

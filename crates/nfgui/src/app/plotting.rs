@@ -22,7 +22,8 @@ use super::{App, Choice, Purpose};
 use crate::device;
 use crate::dock::PanelKind;
 use crate::document::{Document, ShownGraph};
-use crate::plot::Act;
+use crate::plot;
+use crate::plotter::Act;
 use crate::tabs::TabId;
 
 /// Name of the file that the dialog for a record suggests.
@@ -58,6 +59,8 @@ impl App {
         if let Some(project) = document.and_then(Document::shown) {
             self.plotter.follow(project);
         }
+        // Before the device, whose samples end with the open record.
+        self.plotter.follow_record(document);
         let is_open = self.dock.is_open(PanelKind::Plot);
         let wanted = self.plotter.wanted().filter(|_| is_open);
         let arrivals = self.device.follow_plot(document, wanted);
@@ -69,15 +72,21 @@ impl App {
     pub(super) fn finish_plot(&mut self, now: f64) {
         for act in self.plotter.take_acts() {
             match act {
-                Act::Removed(_) => self.keep_plot(),
+                Act::Plot(plot::Act::Removed(_)) => self.keep_plot(),
                 // One dialog of the system at a time.
-                Act::Save(excerpt) if self.choice.is_none() => {
+                Act::Plot(plot::Act::Save(excerpt)) if self.choice.is_none() => {
                     self.choice = Some(Choice {
                         purpose: Purpose::Record(excerpt),
                         answer: self.host.choose_copy(RECORD),
                     });
                 }
-                Act::Save(_) => {}
+                Act::OpenRecord if self.choice.is_none() => {
+                    self.choice = Some(Choice {
+                        purpose: Purpose::OpenRecord,
+                        answer: self.host.choose_record(),
+                    });
+                }
+                Act::Plot(plot::Act::Save(_)) | Act::OpenRecord => {}
             }
         }
         for saved in self.saves.poll() {

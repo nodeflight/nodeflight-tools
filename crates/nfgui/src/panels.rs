@@ -169,10 +169,11 @@ impl Panels<'_> {
             return;
         };
         if kind == PanelKind::Plot {
-            if self.device.device.is_private() || self.plotter.has_samples() {
+            if self.device.device.is_private() || self.plotter.is_private() {
                 self.private.push(ui.max_rect().expand(FRAME));
             }
-            return self.plotter.show(ui, self.device.device.plotting());
+            let list = self.plotter.show(ui, self.device.device.plotting());
+            return self.private.extend(list);
         }
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.catalog, self.requests);

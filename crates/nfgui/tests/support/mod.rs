@@ -127,6 +127,10 @@ impl Host for TestHost {
         self.choose_project(directory)
     }
 
+    fn choose_record(&self) -> FileChoice {
+        self.choose_project(None)
+    }
+
     fn choose_copy(&self, name: &str) -> FileChoice {
         self.copy_name.replace(Some(name.to_owned()));
         self.choose_project(None)

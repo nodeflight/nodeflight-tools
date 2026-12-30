@@ -16,22 +16,28 @@
 
 //! Plot of the signals that the user has chosen in the graphs of the project.
 
+mod record;
+
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Instant;
 
-use eframe::egui::{ComboBox, Label, RichText, Ui};
+use eframe::egui::{ComboBox, Label, Rect, RichText, Ui};
 use nf_app::{Snapshot, Version};
 use nf_device::signals::DEFAULT_RATE;
 use nf_trace::{Live, Trace};
 
 use crate::bars::{counted, name};
 use crate::device::{self, Arrival, Plotting, Wanted};
+use crate::document::Document;
 use crate::host::Wake;
 use crate::kept::PlottedSignal;
-use crate::plot::{Act, Excerpt, Full, PlotPanel, Signal};
+use crate::plot::{self, Excerpt, PlotPanel, Signal};
+use record::{Asked, Attempt, Record};
+
+pub use record::AddError;
 
 /// Samples that the plot holds. The oldest ones go first.
 const MAX_SAMPLES: NonZeroUsize = NonZeroUsize::new(300_000).expect("limit is above 0");
@@ -45,9 +51,22 @@ const RATES: [NonZeroU32; 5] = [
     NonZeroU32::new(8000).expect("rate is above 0"),
 ];
 
+/// What the user asks for in the panel.
+#[derive(Debug)]
+pub enum Act {
+    Plot(plot::Act),
+    /// The window asks for a record and [opens](Plotter::open) it.
+    OpenRecord,
+}
+
 /// Plot with the signals of one project.
 pub struct Plotter {
+    /// Samples of the device. They stay while a record is open.
     panel: PlotPanel,
+    /// Shown in place of the samples of the device.
+    record: Option<Record>,
+    /// Last file that the user has chosen, unless it is open.
+    attempt: Attempt,
     /// Signals of the last run of the program, until a state of the project has loaded.
     left: Vec<PlottedSignal>,
     /// State of the project that the units come from.
@@ -67,6 +86,8 @@ impl Plotter {
     pub fn new(left: Vec<PlottedSignal>) -> Self {
         Self {
             panel: PlotPanel::new(Trace::Live(Live::new(MAX_SAMPLES))),
+            record: None,
+            attempt: Attempt::None,
             left,
             version: None,
             acts: Vec::new(),
@@ -76,8 +97,28 @@ impl Plotter {
         }
     }
 
-    pub fn has_samples(&self) -> bool {
-        !self.panel.history().is_empty()
+    /// Returns whether the panel shows something of a device, or of a file that can come from
+    /// one.
+    pub fn is_private(&self) -> bool {
+        let has_file = self.record.is_some() || !matches!(self.attempt, Attempt::None);
+        has_file || !self.panel.history().is_empty()
+    }
+
+    /// Reads a record in a thread and shows it in place of the samples of the device. Until
+    /// then, and after an error, the panel shows what it has.
+    pub fn open(&mut self, path: &Path, wake: Wake) {
+        self.attempt = Attempt::start(path, MAX_SAMPLES, wake);
+    }
+
+    /// Takes a record that a thread has read, and lets the units of the open one follow the
+    /// project.
+    pub fn follow_record(&mut self, document: Option<&Document>) {
+        if let Some(file) = self.attempt.take() {
+            self.record = Some(Record::new(file, self.panel.signals()));
+        }
+        if let (Some(record), Some(document)) = (&mut self.record, document) {
+            record.follow(document);
+        }
     }
 
     /// Lets the units follow the declarations of the project. A signal that the project has no
@@ -106,9 +147,13 @@ impl Plotter {
         }
     }
 
-    /// Adds a signal. One that the plot has stays as it is.
-    pub fn add(&mut self, signal: Signal) -> Result<(), Full> {
-        self.panel.add(signal)
+    /// Adds a signal to the open record, or else to the plot of the device. One that the plot
+    /// has stays as it is.
+    pub fn add(&mut self, signal: Signal) -> Result<(), AddError> {
+        match &mut self.record {
+            Some(record) => record.add(&signal.name),
+            None => self.panel.add(signal).map_err(AddError::Full),
+        }
     }
 
     /// Returns the signals for the next run of the program.
@@ -120,10 +165,12 @@ impl Plotter {
         present.chain(self.left.iter().cloned()).collect()
     }
 
-    /// Returns what the panel wants of a device, once it was on the screen.
+    /// Returns what the panel wants of a device, once it was on the screen. An open record needs
+    /// none, so the plot has no samples of both.
     pub fn wanted(&self) -> Option<Wanted> {
         let signals = self.panel.signals();
-        (self.was_shown && !signals.is_empty()).then(|| Wanted {
+        let is_wanted = self.was_shown && self.record.is_none() && !signals.is_empty();
+        is_wanted.then(|| Wanted {
             signals: signals.iter().map(|own| own.name.to_string()).collect(),
             rate: self.rate,
         })
@@ -148,19 +195,46 @@ impl Plotter {
         }
     }
 
-    /// Shows the panel. `plotting` is the state of the samples.
-    pub fn show(&mut self, ui: &mut Ui, plotting: &Plotting) {
+    /// Shows the panel. `plotting` is the state of the samples. Returns the place of an open
+    /// list, which can lie outside of the panel.
+    pub fn show(&mut self, ui: &mut Ui, plotting: &Plotting) -> Option<Rect> {
         self.was_shown = true;
-        if self.panel.signals().is_empty() {
-            ui.weak("No signals to plot. The menu of a wire has the entry Plot signal");
-            return;
+        let (acts, asked) = match &mut self.record {
+            Some(record) => record.show(ui, &mut self.attempt),
+            None => self.show_device(ui, plotting),
+        };
+        self.acts.extend(acts.into_iter().map(Act::Plot));
+        if asked.opens {
+            self.acts.push(Act::OpenRecord);
         }
-        let rate = &mut self.rate;
-        let controls = |ui: &mut Ui| show_rates(ui, rate);
-        let acts = self
-            .panel
-            .show_with(ui, controls, |ui| show_notes(ui, plotting));
-        self.acts.extend(acts);
+        if asked.closes {
+            self.record = None;
+            self.attempt = Attempt::None;
+        }
+        asked.list
+    }
+
+    fn show_device(&mut self, ui: &mut Ui, plotting: &Plotting) -> (Vec<plot::Act>, Asked) {
+        let mut asked = Asked::default();
+        let (rate, attempt) = (&mut self.rate, &mut self.attempt);
+        if self.panel.signals().is_empty() {
+            ui.horizontal(|ui| {
+                asked.show_open(ui);
+                attempt.show(ui);
+            });
+            ui.weak("No signals to plot. The menu of a wire has the entry Plot signal");
+            return (Vec::new(), asked);
+        }
+        let controls = |ui: &mut Ui| {
+            show_rates(ui, rate);
+            asked.show_open(ui);
+        };
+        let notes = |ui: &mut Ui| {
+            attempt.show(ui);
+            show_notes(ui, plotting);
+        };
+        let acts = self.panel.show_with(ui, controls, notes);
+        (acts, asked)
     }
 
     /// Takes what the user has asked for in the last frame.
