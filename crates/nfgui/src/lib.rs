@@ -70,6 +70,7 @@ mod renames;
 mod settings;
 mod shortcuts;
 mod sight;
+mod simulation;
 mod stages;
 mod start;
 mod steady;
@@ -91,7 +92,7 @@ pub use claim::Elsewhere;
 pub use command::{Action, Request, ViewCommand};
 pub use device::{Assignment, DeviceAccess, Line};
 pub use dock::PanelKind;
-pub use host::{DirectoryUse, FileChoice, Host, System, Wake};
+pub use host::{DirectoryUse, FileChoice, FirmwareStart, Host, System, Wake};
 pub use start::{Destination, Invalid, Start};
 pub use tabs::TabId;
 
@@ -99,6 +100,10 @@ pub use tabs::TabId;
 const TITLE: &str = "NodeFlight";
 /// Name of the window class and of the directory with the state of the program.
 const APP_ID: &str = "nfgui";
+
+/// First argument of the program when it becomes the native firmware for a simulation. The
+/// process ID of the editor and the path of the firmware follow.
+pub const LAUNCH: &str = "launch-firmware";
 
 /// OpenGL on Linux, where virtual machines and X servers without graphics card
 /// have it in software. Windows and macOS have it in old versions only.

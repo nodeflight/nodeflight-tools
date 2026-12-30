@@ -580,6 +580,28 @@ fn a_picture_has_nothing_of_a_record() {
     assert!(color_of(&picture, entry).is_some(), "the list is covered");
 }
 
+/// The path of the native firmware belongs to the computer, and errors of a run can name it.
+#[test]
+fn a_picture_has_nothing_of_the_native_firmware() {
+    let (place, mut editor, client) = open("Read");
+    let program = place.state.path().join("secret");
+    editor.click("Menu");
+    editor.press("Settings");
+    editor.choice.replace(Some(program.clone()));
+    editor.press("Choose native firmware...");
+    editor.settle();
+    let path = place_of(&editor, &program.display().to_string());
+    let picture = shoot(&mut editor, &client);
+    assert!(color_of(&picture, path).is_some(), "the path is covered");
+    editor.key(Modifiers::NONE, Key::Escape);
+
+    editor.click("Simulation");
+    editor.wait_for("No scenarios in the directory of the project");
+    let text = place_of(&editor, "No scenarios");
+    let picture = shoot(&mut editor, &client);
+    assert!(color_of(&picture, text).is_some(), "the panel is covered");
+}
+
 fn button_place(editor: &Editor, name: &str) -> Option<Rect> {
     let mut found = editor
         .harness

@@ -39,7 +39,9 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use nf_device::connect::{ConnectError, PortInfo};
 use nf_watch::{Change, ManualWatcher, Watch};
-use nfgui::{App, Assignment, DeviceAccess, DirectoryUse, FileChoice, Host, Line, Start, Wake};
+use nfgui::{
+    App, Assignment, DeviceAccess, DirectoryUse, FileChoice, FirmwareStart, Host, Line, Start, Wake,
+};
 use tempfile::TempDir;
 
 pub use common::projects::Files;
@@ -129,6 +131,19 @@ impl Host for TestHost {
 
     fn choose_record(&self) -> FileChoice {
         self.choose_project(None)
+    }
+
+    fn choose_firmware(&self, _directory: Option<&Path>) -> FileChoice {
+        self.choose_project(None)
+    }
+
+    fn firmware_start(&self) -> FirmwareStart {
+        // The tests in the library have no program, and run no simulation.
+        let launcher = option_env!("CARGO_BIN_EXE_nfgui").unwrap_or_default();
+        FirmwareStart {
+            launcher: PathBuf::from(launcher),
+            limit: Duration::from_secs(5),
+        }
     }
 
     fn choose_copy(&self, name: &str) -> FileChoice {

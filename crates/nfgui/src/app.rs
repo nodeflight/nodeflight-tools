@@ -18,7 +18,7 @@
 
 mod plotting;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -75,6 +75,7 @@ use crate::plotter::{Plotter, Saves};
 use crate::raise::{self, Move, Raise, WindowState};
 use crate::reason::Reason;
 use crate::sight;
+use crate::simulation::SimulationPanel;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
 use crate::tabs::{Tab, TabId, Tabs};
@@ -101,8 +102,10 @@ pub struct App {
     log: device::LogPanel,
     /// Belongs to the open project.
     plotter: Plotter,
+    simulation: SimulationPanel,
     saves: Saves,
-    /// Places in the last frame that show the device. Pictures for AI clients leave them out.
+    /// Places in the last frame that show the device or can name the native firmware. Pictures
+    /// for AI clients leave them out.
     private: Vec<Rect>,
     /// Whether the tooltip of a wire has a value of the device in the last frame.
     describes_value: bool,
@@ -168,6 +171,8 @@ enum Purpose {
     Record(Excerpt),
     /// Record for the plot.
     OpenRecord,
+    /// Native firmware for simulations.
+    Firmware,
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -366,6 +371,7 @@ impl App {
             log: device::LogPanel::default(),
             plotter: Plotter::new(Vec::new()),
             saves: Saves::default(),
+            simulation: SimulationPanel::new(kept.firmware(), host.firmware_start(), wake.clone()),
             private: Vec::new(),
             describes_value: false,
             host,
@@ -640,6 +646,7 @@ impl App {
     /// Drops the open project and its recovery file.
     fn end_document(&mut self) {
         self.device.end_project();
+        self.simulation.end_project();
         self.toasts.end_project();
         if let Some(document) = self.document.take()
             && let Err(error) = document.discard(&self.kept)
@@ -788,6 +795,7 @@ impl App {
                     build.finish();
                 }
                 self.end_document();
+                self.simulation.finish();
                 self.device.finish();
                 self.is_closing = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -865,9 +873,11 @@ impl App {
             && let Some(document) = &mut self.document
         {
             document.compare_with_disk();
+            self.simulation.outdate();
         }
         self.had_focus = has_focus;
         self.poll_build();
+        self.simulation.poll();
         self.poll_choice(ctx, now);
     }
 
@@ -905,11 +915,17 @@ impl App {
                     self.toasts.error(error);
                 }
             },
-            (Purpose::Record(_) | Purpose::OpenRecord, None) => {}
+            (Purpose::Record(_) | Purpose::OpenRecord | Purpose::Firmware, None) => {}
             (Purpose::Record(excerpt), Some(path)) => {
                 self.saves.start(excerpt, path, self.wake.clone());
             }
             (Purpose::OpenRecord, Some(path)) => self.plotter.open(&path, self.wake.clone()),
+            (Purpose::Firmware, Some(program)) => {
+                if let Err(error) = self.kept.write_firmware(&program) {
+                    self.toasts.error(error);
+                }
+                self.simulation.set_program(program);
+            }
             (Purpose::Update(choice), path) => self.device.updates_mut().chosen(choice, path),
             (Purpose::NewProject { mut dialog, target }, path) => {
                 dialog.chosen(target, path);
@@ -1131,6 +1147,22 @@ impl App {
                 self.follow_device(ctx, ended, now);
             }
             Request::Device(act) => self.act_on_device(ctx, act, now),
+            Request::Simulate(path) => {
+                if let Some(document) = &self.document {
+                    self.simulation.run(document, &path);
+                }
+            }
+            Request::StopSimulation => self.simulation.stop(),
+            Request::ChooseFirmware => {
+                // One dialog of the system at a time.
+                if self.choice.is_none() {
+                    let directory = self.simulation.program().and_then(Path::parent);
+                    self.choice = Some(Choice {
+                        purpose: Purpose::Firmware,
+                        answer: self.host.choose_firmware(directory),
+                    });
+                }
+            }
             Request::ChooseTheme(theme) => {
                 ctx.set_theme(theme);
                 if let Err(error) = self.kept.write_theme(theme) {
@@ -2595,6 +2627,7 @@ impl eframe::App for App {
             device,
             log: &mut self.log,
             plotter: &mut self.plotter,
+            simulation: &mut self.simulation,
             private: &mut self.private,
             describes_value: &mut self.describes_value,
             focus: &mut self.focus,
@@ -2614,12 +2647,13 @@ impl eframe::App for App {
         let shown = windows::Shown {
             catalog: self.catalog.view(),
             device: &mut self.device,
+            firmware: self.simulation.program(),
+            private: &mut self.private,
         };
         let is_covered = has_dialog || had_menu;
         let focus = &mut self.focus;
-        let private = &mut self.private;
         self.windows
-            .show(&ctx, is_covered, shown, focus, &mut requests, private);
+            .show(&ctx, is_covered, shown, focus, &mut requests);
         self.focus.end();
         self.focus.cover(&ctx, has_dialog);
         self.show_dialog(&ctx, now);
@@ -2657,6 +2691,7 @@ impl eframe::App for App {
                 request,
                 Request::Save
                     | Request::Build
+                    | Request::Simulate(_)
                     | Request::OpenProject(_)
                     | Request::ChooseProject
                     | Request::NewProject

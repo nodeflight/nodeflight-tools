@@ -33,6 +33,7 @@ use crate::inspector::{Inspector, Side, VariablePanel, View};
 use crate::pins::{self, PinPanel};
 use crate::plotter::Plotter;
 use crate::problems;
+use crate::simulation::{self, SimulationPanel};
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
 
@@ -55,6 +56,7 @@ pub struct Panels<'a> {
     pub device: device::View<'a>,
     pub log: &'a mut device::LogPanel,
     pub plotter: &'a mut Plotter,
+    pub simulation: &'a mut SimulationPanel,
     /// Gets the places that AI clients do not see.
     pub private: &'a mut Vec<Rect>,
     /// Gets whether the tooltip of a wire has a value of the device.
@@ -174,6 +176,11 @@ impl Panels<'_> {
             }
             let list = self.plotter.show(ui, self.device.device.plotting());
             return self.private.extend(list);
+        }
+        if kind == PanelKind::Simulation {
+            // Errors can name the native firmware.
+            self.private.push(ui.max_rect().expand(FRAME));
+            return simulation::show(ui, document, self.simulation, self.requests);
         }
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.catalog, self.requests);

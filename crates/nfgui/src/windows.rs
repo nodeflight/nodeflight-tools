@@ -16,6 +16,8 @@
 
 //! Windows that stay open beside the work in the graph.
 
+use std::path::Path;
+
 use eframe::egui::{Align2, Context, Id, Key, LayerId, Order, Rect, ScrollArea, Ui, Window, vec2};
 
 use crate::catalog::CatalogView;
@@ -82,6 +84,10 @@ struct Open {
 pub struct Shown<'a> {
     pub catalog: CatalogView,
     pub device: &'a mut device::Device,
+    /// Native firmware for simulations.
+    pub firmware: Option<&'a Path>,
+    /// Gets the places that AI clients do not see.
+    pub private: &'a mut Vec<Rect>,
 }
 
 /// Open windows.
@@ -117,8 +123,7 @@ impl SideWindows {
     }
 
     /// Shows the open windows. The key Escape closes the front one, unless a dialog, a menu, a
-    /// text field or a drag has the key, which `is_covered` tells of the first two. `private`
-    /// gets the places that AI clients do not see.
+    /// text field or a drag has the key, which `is_covered` tells of the first two.
     pub fn show(
         &mut self,
         ctx: &Context,
@@ -126,7 +131,6 @@ impl SideWindows {
         mut shown: Shown<'_>,
         focus: &mut Focus,
         requests: &mut Vec<Request>,
-        private: &mut Vec<Rect>,
     ) {
         let was_typing = std::mem::replace(&mut self.was_typing, ctx.text_edit_focused());
         let is_free = !is_covered && !was_typing;
@@ -158,7 +162,7 @@ impl SideWindows {
                 );
                 let place = ctx.memory(|memory| memory.area_rect(window.id()));
                 if window.is_private() {
-                    private.extend(place);
+                    shown.private.extend(place);
                 }
                 focus.end_part(ctx, part);
                 if has_focus && let Some(rect) = place {
@@ -212,7 +216,8 @@ fn show(
         }),
         SideWindow::Settings => frame.resizable(false).show(ctx, |ui| {
             let has_focus = place(ui);
-            settings::content(ui, shown.catalog, requests);
+            let place = settings::content(ui, shown.catalog, shown.firmware, requests);
+            shown.private.push(place);
             has_focus
         }),
         SideWindow::File => frame.default_size([640.0, 480.0]).show(ctx, |ui| {

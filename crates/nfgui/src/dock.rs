@@ -62,11 +62,13 @@ pub enum PanelKind {
     Log,
     /// Signals of the device over time.
     Plot,
+    /// Scenarios and their results.
+    Simulation,
 }
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Project,
         Self::Catalog,
         Self::Stages,
@@ -78,6 +80,7 @@ impl PanelKind {
         Self::Changes,
         Self::Log,
         Self::Plot,
+        Self::Simulation,
     ];
 
     /// Returns the text of the tab.
@@ -94,6 +97,7 @@ impl PanelKind {
             Self::Changes => "Changes",
             Self::Log => "Log",
             Self::Plot => "Plot",
+            Self::Simulation => "Simulation",
         }
     }
 }
@@ -116,7 +120,11 @@ const BELOW: [PanelKind; 5] = [
 ];
 
 /// Panels of the group at the right of both.
-const RIGHT: [PanelKind; 2] = [PanelKind::Inspector, PanelKind::Device];
+const RIGHT: [PanelKind; 3] = [
+    PanelKind::Inspector,
+    PanelKind::Device,
+    PanelKind::Simulation,
+];
 
 /// Content of the window beside its bars.
 pub trait Content {
@@ -244,7 +252,7 @@ impl Dock {
     /// Adds a panel at its place in the default arrangement: the files, the catalog,
     /// the stages and the pins as tabs at the left of the window, the diagnostics, the
     /// variables, the unsaved changes, the log and the plot as tabs below the graphs, the
-    /// inspector and the device as tabs at the right of both. Its tab comes to the front.
+    /// inspector, the device and the simulation as tabs at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
@@ -306,7 +314,7 @@ impl Dock {
                     self.split(graphs, group, LinearDir::Vertical, 0.8);
                 }
             }
-            PanelKind::Inspector | PanelKind::Device => {
+            PanelKind::Inspector | PanelKind::Device | PanelKind::Simulation => {
                 let Some(graphs) = graphs_group(tiles) else {
                     return;
                 };
@@ -556,17 +564,17 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes Log Plot) Inspector Device)";
+    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes Log Plot) Inspector Device Simulation)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
         for order in [
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
-            [1, 2, 0, 3, 10, 4, 9, 8, 7, 6, 5],
-            [3, 0, 6, 4, 1, 5, 7, 9, 2, 8, 10],
-            [4, 10, 7, 2, 8, 9, 5, 0, 3, 6, 1],
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 10, 4, 9, 8, 11, 7, 6, 5],
+            [3, 0, 6, 11, 4, 1, 5, 7, 9, 2, 8, 10],
+            [4, 10, 7, 2, 8, 9, 5, 11, 0, 3, 6, 1],
         ] {
             let mut dock = Dock::default();
             for index in order {
@@ -600,6 +608,7 @@ mod tests {
         dock.close(PanelKind::Stages);
         dock.close(PanelKind::Inspector);
         dock.close(PanelKind::Device);
+        dock.close(PanelKind::Simulation);
         dock.open(PanelKind::Pins);
         dock.open(PanelKind::Problems);
         let change = dock.take_change().expect("panels have changed");
@@ -635,6 +644,7 @@ mod tests {
             "changes",
             "log",
             "plot",
+            "simulation",
         ];
         assert_eq!(names, expected);
     }

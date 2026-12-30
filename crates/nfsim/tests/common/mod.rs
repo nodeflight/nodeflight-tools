@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Scenarios in a directory of their own, and programs that run them.
+//! Scenarios in a directory of their own, and programs that run them. The tests of `nfgui`
+//! compile the module as well.
 
 // Every test binary compiles the module and uses a part of it.
 #![allow(dead_code)]
@@ -260,7 +261,9 @@ impl Bench {
 }
 
 pub fn nfsim(arguments: &[&str]) -> Ended {
-    let output = Command::new(env!("CARGO_BIN_EXE_nfsim"))
+    // The tests of another package have no path of the program.
+    let program = option_env!("CARGO_BIN_EXE_nfsim");
+    let output = Command::new(program.expect("program is of this package"))
         .args(arguments)
         .output()
         .expect("program starts");

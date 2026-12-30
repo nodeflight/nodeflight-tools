@@ -194,6 +194,12 @@ pub enum Request {
     Disconnect,
     /// Acts on the files or the log of the device.
     Device(device::Act),
+    /// Runs the scenario at a path relative to the directory of the project.
+    Simulate(String),
+    /// Ends the run of the scenario.
+    StopSimulation,
+    /// Shows the dialog for the native firmware.
+    ChooseFirmware,
     /// Shows the window in this theme, also in later runs.
     ChooseTheme(ThemePreference),
     /// Puts every panel at its default place.
@@ -275,7 +281,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
@@ -317,6 +323,7 @@ impl Action {
         Self::Panel(PanelKind::Changes),
         Self::Panel(PanelKind::Log),
         Self::Panel(PanelKind::Plot),
+        Self::Panel(PanelKind::Simulation),
         Self::Settings,
         Self::Shortcuts,
     ];
@@ -357,6 +364,7 @@ impl Action {
             Self::Panel(PanelKind::Changes) => "Panel Changes",
             Self::Panel(PanelKind::Log) => "Panel Log",
             Self::Panel(PanelKind::Plot) => "Panel Plot",
+            Self::Panel(PanelKind::Simulation) => "Panel Simulation",
             Self::Settings => "Settings",
             Self::Shortcuts => "Keyboard shortcuts",
         }
@@ -404,6 +412,7 @@ impl Action {
             Self::Panel(PanelKind::Variables) => icon::TABLE,
             Self::Panel(PanelKind::Log) => icon::SCROLL,
             Self::Panel(PanelKind::Plot) => icon::CHART_LINE,
+            Self::Panel(PanelKind::Simulation) => icon::FLASK,
             Self::Settings => icon::GEAR,
             Self::Shortcuts => icon::KEYBOARD,
         }

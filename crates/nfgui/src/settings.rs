@@ -16,7 +16,9 @@
 
 //! Content of the window with the settings.
 
-use eframe::egui::{RichText, Role, ThemePreference, Ui, WidgetInfo};
+use std::path::Path;
+
+use eframe::egui::{Label, Rect, RichText, Role, ThemePreference, Ui, WidgetInfo};
 
 use crate::catalog::CatalogView;
 use crate::command::{Request, ViewCommand};
@@ -27,8 +29,14 @@ const THEMES: [(ThemePreference, &str); 3] = [
     (ThemePreference::Dark, "Dark"),
 ];
 
-/// Shows the settings. Each one applies with the click.
-pub fn content(ui: &mut Ui, view: CatalogView, requests: &mut Vec<Request>) {
+/// Shows the settings. Each one applies with the click. `firmware` is the program for
+/// simulations. Returns the place that AI clients do not see.
+pub fn content(
+    ui: &mut Ui,
+    view: CatalogView,
+    firmware: Option<&Path>,
+    requests: &mut Vec<Request>,
+) -> Rect {
     let theme = ui.options(|options| options.theme_preference);
     if let Some(theme) = choice(ui, "Theme", THEMES, theme) {
         requests.push(Request::ChooseTheme(theme));
@@ -40,10 +48,20 @@ pub fn content(ui: &mut Ui, view: CatalogView, requests: &mut Vec<Request>) {
     if let Some(view) = choice(ui, "Catalog view", views, view) {
         requests.push(Request::View(ViewCommand::ShowCatalog(view)));
     }
+    heading(ui, "Native firmware for simulations");
+    let path = firmware.map(|path| path.display().to_string());
+    let path = ui.add(match &path {
+        Some(path) => Label::new(path).truncate(),
+        None => Label::new(RichText::new("None").weak()),
+    });
+    if ui.button("Choose native firmware...").clicked() {
+        requests.push(Request::ChooseFirmware);
+    }
     heading(ui, "Panels");
     if ui.button("Restore default places").clicked() {
         requests.push(Request::RestorePanels);
     }
+    path.rect
 }
 
 fn heading(ui: &mut Ui, title: &str) {

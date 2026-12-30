@@ -20,11 +20,15 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use nf_device::serial::SerialPorts;
 use nf_watch::{DiskWatcher, Watch};
 
 use crate::device::DeviceAccess;
+
+/// Limit of a simulation, the default of `nfsim`.
+const SIMULATION_LIMIT: Duration = Duration::from_secs(60);
 
 /// Asks for a frame of the window, from any thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -48,6 +52,16 @@ pub enum DirectoryUse {
     Backups,
 }
 
+/// How the editor starts the native firmware for a simulation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirmwareStart {
+    /// Program that becomes the firmware when its first argument is [`LAUNCH`](crate::LAUNCH):
+    /// the editor itself. Unused where the system cannot run the firmware.
+    pub launcher: PathBuf,
+    /// Time after which a run is ended.
+    pub limit: Duration,
+}
+
 /// What the editor takes from its surroundings. Tests have an implementation with
 /// temporary directories and prepared answers.
 pub trait Host {
@@ -65,6 +79,11 @@ pub trait Host {
 
     /// Shows a dialog for a record of samples.
     fn choose_record(&self) -> FileChoice;
+
+    /// Shows a dialog for the program of the native firmware that starts in `directory`.
+    fn choose_firmware(&self, directory: Option<&Path>) -> FileChoice;
+
+    fn firmware_start(&self) -> FirmwareStart;
 
     /// Shows a dialog for the place of a copy of a file with this name. The dialog asks before
     /// it returns a file that exists.
@@ -138,6 +157,23 @@ impl Host for System {
             .add_filter("NodeFlight record", &["nfrec"]);
         let choice = dialog.pick_file();
         Box::pin(async move { Some(choice.await?.path().to_owned()) })
+    }
+
+    fn choose_firmware(&self, directory: Option<&Path>) -> FileChoice {
+        let mut dialog = rfd::AsyncFileDialog::new().set_title("Native firmware");
+        if let Some(directory) = directory {
+            dialog = dialog.set_directory(directory);
+        }
+        let choice = dialog.pick_file();
+        Box::pin(async move { Some(choice.await?.path().to_owned()) })
+    }
+
+    fn firmware_start(&self) -> FirmwareStart {
+        FirmwareStart {
+            // This program, also after its file is replaced.
+            launcher: PathBuf::from("/proc/self/exe"),
+            limit: SIMULATION_LIMIT,
+        }
     }
 
     fn choose_copy(&self, name: &str) -> FileChoice {

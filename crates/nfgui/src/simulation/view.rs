@@ -1,0 +1,228 @@
+// NodeFlight - platform for embedded control systems
+// Copyright (C) Max Sikström
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Drawing of the panel Simulation.
+
+use eframe::egui::{Button, CollapsingHeader, Label, RichText, ScrollArea, Spinner, Ui};
+use egui_phosphor::regular as icon;
+use nf_core::diagnostic::Diagnostic;
+use nf_sim::SimulationError;
+
+use super::run::{Check, Failure, Finished, Results};
+use super::{Activity, Search, SimulationPanel};
+use crate::bars::{counted, keyed};
+use crate::command::{Request, ViewCommand};
+use crate::document::Document;
+use crate::focus::revealing;
+
+/// Part of the height that the list of the scenarios has at most.
+const LIST: f32 = 0.4;
+
+/// Shows the scenarios of the project and the last result.
+pub fn show(
+    ui: &mut Ui,
+    document: &Document,
+    panel: &mut SimulationPanel,
+    requests: &mut Vec<Request>,
+) {
+    panel.search(document);
+    keyed(ui, "buttons", |ui| buttons(ui, panel, requests));
+    if panel.program.is_none() {
+        keyed(ui, "program", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("No native firmware chosen on this computer.");
+                if ui.button("Open settings").clicked() {
+                    requests.push(Request::View(ViewCommand::ShowSettings));
+                }
+            });
+        });
+    }
+    keyed(ui, "scenarios", |ui| list(ui, panel));
+    ui.separator();
+    ScrollArea::vertical()
+        .id_salt("result")
+        .auto_shrink(false)
+        .show(ui, |ui| revealing(ui, |ui| result(ui, document, panel)));
+}
+
+fn buttons(ui: &mut Ui, panel: &mut SimulationPanel, requests: &mut Vec<Request>) {
+    ui.horizontal(|ui| {
+        let barrier = match (&panel.activity, &panel.program, &panel.chosen) {
+            (Activity::Running(_), ..) => Some("A scenario runs"),
+            (Activity::Leaving(_), ..) => Some("The run of the last project ends"),
+            (_, None, _) => Some("No native firmware chosen in settings"),
+            (_, _, None) => Some("No scenario selected"),
+            (Activity::Idle, Some(_), Some(_)) => None,
+        };
+        let run = ui.add_enabled(barrier.is_none(), Button::new("Run"));
+        let run = run.on_hover_text("Run the scenario with the project as it is on the screen");
+        let run = run.on_disabled_hover_text(barrier.unwrap_or_default());
+        if run.clicked() {
+            requests.extend(panel.chosen.clone().map(Request::Simulate));
+        }
+        let is_running = matches!(&panel.activity, Activity::Running(run) if !run.is_stopping());
+        let stop = ui.add_enabled(is_running, Button::new("Stop"));
+        if stop.on_disabled_hover_text("No scenario runs").clicked() {
+            requests.push(Request::StopSimulation);
+        }
+        let search = ui.button("Search again");
+        let search = search.on_hover_text("Search the directory of the project for scenarios");
+        if search.clicked() {
+            panel.outdate();
+        }
+    });
+}
+
+fn list(ui: &mut Ui, panel: &mut SimulationPanel) {
+    if panel.scenarios.is_empty() {
+        ui.weak(match panel.search {
+            Search::Done => "No scenarios in the directory of the project",
+            Search::Due | Search::Running(_) => "Searching scenarios",
+        });
+        return;
+    }
+    let height = ui.available_height() * LIST;
+    let area = ScrollArea::vertical().id_salt("list").max_height(height);
+    area.auto_shrink([false, true]).show(ui, |ui| {
+        revealing(ui, |ui| {
+            for scenario in &panel.scenarios {
+                let path = &scenario.name;
+                let is_chosen = panel.chosen.as_ref() == Some(path);
+                let entry = keyed(ui, path, |ui| {
+                    ui.add(Button::selectable(is_chosen, path).truncate())
+                });
+                if entry.clicked() {
+                    panel.chosen = Some(path.clone());
+                }
+            }
+        });
+    });
+}
+
+fn result(ui: &mut Ui, document: &Document, panel: &SimulationPanel) {
+    if let Activity::Running(run) = &panel.activity {
+        ui.horizontal(|ui| {
+            ui.add(Spinner::new());
+            let verb = if run.is_stopping() {
+                "Stopping"
+            } else {
+                "Running"
+            };
+            ui.label(format!("{verb} {}", run.subject.file.name));
+        });
+        return;
+    }
+    let Some(Finished { subject, outcome }) = &panel.last else {
+        ui.weak("No result");
+        return;
+    };
+    let path = &subject.file.name;
+    let verdict = match outcome {
+        Ok(results) if results.checks.iter().all(|check| check.is_passed) => "passed",
+        Ok(_) => "failed",
+        Err(Failure::Simulation(SimulationError::Stopped)) => "stopped",
+        Err(_) => "error",
+    };
+    ui.add(Label::new(RichText::new(format!("{path}: {verdict}")).strong()).wrap());
+    if panel.is_outdated(document, subject) {
+        let text = format!(
+            "{} Outdated: the project or the scenario has changed since the run",
+            icon::WARNING
+        );
+        let text = RichText::new(text).color(ui.visuals().warn_fg_color);
+        ui.add(Label::new(text).wrap());
+    }
+    match outcome {
+        Ok(results) => completed(ui, results),
+        Err(failure) => failed(ui, failure),
+    }
+}
+
+fn completed(ui: &mut Ui, results: &Results) {
+    let Results {
+        duration,
+        checks,
+        warnings,
+    } = results;
+    let passed = checks.iter().filter(|check| check.is_passed).count();
+    let count = counted(checks.len(), "check");
+    let seconds = duration.seconds();
+    ui.weak(format!("{passed} of {count} passed, {seconds} s simulated"));
+    ui.add_space(4.0);
+    for check in checks {
+        line(ui, check);
+    }
+    diagnostics(ui, warnings);
+}
+
+fn line(ui: &mut Ui, check: &Check) {
+    let Check {
+        signal,
+        limit,
+        is_passed,
+        details,
+    } = check;
+    let (icon, verdict, colour) = if *is_passed {
+        (icon::CHECK_CIRCLE, "passed", ui.visuals().text_color())
+    } else {
+        (icon::X_CIRCLE, "failed", ui.visuals().error_fg_color)
+    };
+    let text = RichText::new(format!("{icon} {signal}: {verdict}, {limit}"));
+    ui.add(Label::new(text.color(colour)).wrap());
+    if let Some(details) = details {
+        ui.indent(("details", ui.next_auto_id()), |ui| {
+            ui.add(Label::new(RichText::new(details).weak()).wrap());
+        });
+    }
+}
+
+fn failed(ui: &mut Ui, failure: &Failure) {
+    let error = match failure {
+        Failure::Simulation(SimulationError::Stopped) => return,
+        Failure::Simulation(SimulationError::Files(list)) => return diagnostics(ui, list),
+        Failure::Simulation(error) => error,
+        Failure::Lost => {
+            return error_line(ui, "[run error]: Simulation ended early");
+        }
+    };
+    error_line(ui, &error.to_string());
+    match error {
+        SimulationError::OtherBuild(_) => {
+            let text = "The native firmware in the settings is of another build than the catalog \
+                        of the scenario. Choose the program of the build that exported the \
+                        catalog.";
+            ui.add(Label::new(text).wrap());
+        }
+        SimulationError::Firmware { log, .. } if !log.is_empty() => {
+            CollapsingHeader::new("Log of the firmware").show(ui, |ui| {
+                ui.add(Label::new(RichText::new(log).monospace()).wrap());
+            });
+        }
+        _ => {}
+    }
+}
+
+fn error_line(ui: &mut Ui, text: &str) {
+    let text = RichText::new(text).color(ui.visuals().error_fg_color);
+    ui.add(Label::new(text).wrap());
+}
+
+/// Shows errors and warnings. Their paths start at the directory of the scenario.
+fn diagnostics(ui: &mut Ui, list: &[Diagnostic]) {
+    for diagnostic in list {
+        ui.add(Label::new(diagnostic.to_string()).wrap());
+    }
+}

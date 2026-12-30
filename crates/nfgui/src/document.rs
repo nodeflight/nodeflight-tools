@@ -25,7 +25,8 @@ use std::sync::Arc;
 use nf_app::command::Command;
 use nf_app::{
     Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut, Problem,
-    Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version, Workspace,
+    ProjectScenarios, Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges,
+    Version, Workspace,
 };
 use nf_core::compile::{Computed, Signals};
 use nf_core::format::FileKind;
@@ -273,6 +274,21 @@ impl Document {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Returns the directory of the project file.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Returns the version of the present texts, also when these do not load.
+    pub fn version(&self) -> Version {
+        self.workspace.version()
+    }
+
+    /// Returns the access to the scenarios with the present texts.
+    pub fn scenarios(&self) -> ProjectScenarios {
+        self.workspace.project_scenarios()
     }
 
     pub fn key(&self) -> &ProjectKey {

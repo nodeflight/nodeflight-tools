@@ -39,6 +39,11 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Command::Open(start)) => start,
+        #[cfg(target_os = "linux")]
+        Ok(Command::Launch { parent, firmware }) => {
+            eprintln!("{}", nf_sim::become_firmware(parent, &firmware));
+            return ExitCode::FAILURE;
+        }
         Err(headline) => {
             eprintln!("[usage error]: {headline}");
             return ExitCode::from(2);

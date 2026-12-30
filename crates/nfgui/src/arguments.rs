@@ -50,11 +50,24 @@ pub enum Command {
     Help,
     Version,
     Open(Option<Start>),
+    /// Becomes the native firmware. The editor starts itself this way for a simulation, and
+    /// the usage does not have it.
+    #[cfg(target_os = "linux")]
+    Launch {
+        /// Process ID of the editor.
+        parent: u32,
+        firmware: PathBuf,
+    },
 }
 
 /// Parses the arguments after the name of the program. The error is the headline of a usage
 /// error.
 pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
+    let arguments: Vec<OsString> = arguments.into_iter().collect();
+    #[cfg(target_os = "linux")]
+    if let Some(launch) = launch(&arguments) {
+        return Ok(launch);
+    }
     let mut arguments = arguments.into_iter();
     let mut project = None;
     let [mut graph, mut instance, mut block] = [const { None }; 3];
@@ -129,6 +142,18 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, S
     }
 }
 
+/// Returns the command that the editor gives itself. No other valid one has three arguments
+/// without an option.
+#[cfg(target_os = "linux")]
+fn launch(arguments: &[OsString]) -> Option<Command> {
+    let [command, parent, firmware] = arguments else {
+        return None;
+    };
+    let parent = parent.to_str()?.parse().ok()?;
+    let firmware = PathBuf::from(firmware);
+    (command == nfgui::LAUNCH).then_some(Command::Launch { parent, firmware })
+}
+
 fn invalid(value: &str, option: &str) -> String {
     format!("Invalid value `{}` of `{option}`", Shown(value))
 }
@@ -177,6 +202,23 @@ mod tests {
         ] {
             assert_eq!(parsed(&["a", option]), Ok(command));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_editor_starts_the_firmware_by_arguments_of_its_own() {
+        let launch = |firmware: &str| {
+            let firmware = firmware.into();
+            let parent = 12;
+            Ok(Command::Launch { parent, firmware })
+        };
+        assert_eq!(parsed(&[nfgui::LAUNCH, "12", "/a/b"]), launch("/a/b"));
+        assert_eq!(parsed(&[nfgui::LAUNCH, "12", "-a"]), launch("-a"));
+        // The name of a project can be the same.
+        assert_eq!(parsed(&[nfgui::LAUNCH]), open(nfgui::LAUNCH, None));
+        let error = Err("Unknown argument `x`".to_owned());
+        assert_eq!(parsed(&[nfgui::LAUNCH, "x", "/a/b"]), error);
+        assert!(!USAGE.contains(nfgui::LAUNCH));
     }
 
     #[test]

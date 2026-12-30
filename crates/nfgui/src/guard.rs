@@ -163,6 +163,7 @@ impl Guards {
             }
             Request::Inspect => ("Go to panel Inspector", SELECTION),
             Request::View(ViewCommand::Ascend { .. }) => (Action::Up.label(), SELECTION),
+            Request::Simulate(_) => ("Run scenario", PROJECT),
             Request::Device(device::Act::Keep(_)) => ("Keep in project", PROJECT),
             Request::Device(device::Act::Revert(_)) => ("Revert device", PROJECT),
             Request::NewProject
@@ -183,6 +184,8 @@ impl Guards {
             | Request::Device(_)
             // Their results do not depend on the state.
             | Request::Step(_)
+            | Request::StopSimulation
+            | Request::ChooseFirmware
             | Request::ChooseTheme(_)
             | Request::RestorePanels => return None,
         };

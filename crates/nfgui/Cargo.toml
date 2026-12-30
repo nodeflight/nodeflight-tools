@@ -23,6 +23,7 @@ nf-diagram.workspace = true
 nf-layout.workspace = true
 nf-mcp = { workspace = true, features = ["http"] }
 nf-record.workspace = true
+nf-sim.workspace = true
 nf-trace.workspace = true
 nf-watch.workspace = true
 nfcp.workspace = true
@@ -35,7 +36,6 @@ base64.workspace = true
 egui_kittest.workspace = true
 fastrand.workspace = true
 nf-dfu = { workspace = true, features = ["simulator"] }
-nf-sim.workspace = true
 nfcp = { workspace = true, features = ["simulator"] }
 # The tests share the simulated devices of nfdevice.
 nfdevice.workspace = true

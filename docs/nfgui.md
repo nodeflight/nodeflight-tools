@@ -84,6 +84,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
 | Panel Log | [Lines](#log-of-the-device) that the connected device logs. The panel is a tab behind the panel Problems at first |
 | Panel Plot | [Signals over time](#plot) that the user has chosen at the wires. The panel is a tab behind the panel Problems at first |
+| Panel Simulation | [Scenarios](#simulation) of the project, and the results of a run. The panel is a tab behind the panel Inspector at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, the [device](#device), and the [state of the check](#problems). A narrow bar has icons without their texts, which are then under the pointer |
 
 A drag of its tab moves a panel. A drop as a tab of the graph area, or of a whole row or
@@ -161,6 +162,7 @@ the work. Each choice applies at once and for all projects:
 | - | - |
 | `Theme` | `System`, the default, `Light` or `Dark`. On Linux the window system does not report a theme to the editor, and `System` is dark there. The window says so |
 | `Catalog view` | `List`, the default, or `Blocks`, as the buttons in the [panel Catalog](#views-of-the-catalog) |
+| `Native firmware for simulations` | Program that runs the scenarios in the [panel Simulation](#simulation). `Choose native firmware...` shows a dialog of the system. None is chosen at first |
 | `Panels` | `Restore default places` opens every panel at its default place |
 
 The editor stores the open panels, their places, their sizes and the active tabs after each
@@ -176,6 +178,7 @@ The settings are in the file `settings.json` of the [state directory](#recovery)
 | `theme` | `system`, `light` or `dark` |
 | `catalog` | `list` or `blocks` |
 | `panels` | Arrangement of the panels |
+| `firmware` | Path of the native firmware for [simulations](#simulation) |
 | `client_port` | Port for an [AI client](#ai-client), from its dialog |
 | `backups` | Directory for backups, from the window for a [firmware update](#firmware-update). Written when it differs from the last one |
 
@@ -1568,6 +1571,49 @@ not tell the chip ID, and both were at the same USB port.
 | `[update error]: Connection ended, no firmware after update` | In the panel Device. The board is in the boot loader, or was not found there |
 | `[io error]: Cannot create <path>: <reason>` | The directory for backups cannot be created. Nothing was written |
 
+## Simulation
+
+The panel Simulation lists the scenarios (`.nfscen`) of the open project and runs one with the
+native firmware, as [`nfsim`](nfsim.md) does. No device takes part. The run needs Linux.
+
+Before the first run, choose the native firmware in the [settings](#settings). It is the program
+of the build that exported the catalog of the scenario. The choice belongs to the computer: the
+project does not name the program.
+
+| Element | Effect |
+| - | - |
+| `Run` | Runs the selected scenario. One runs at a time |
+| `Stop` | Ends the run and the firmware |
+| `Search again` | Reads the list again. The editor also does so when its window gets the focus |
+
+- The list has the scenarios in the directory of the project file and below it that name the
+  project. It leaves out hidden and ignored directories, output, other repositories and exported
+  catalogs. A scenario with an error in its text can be in the list of a project that it does not
+  belong to.
+- The project runs as it is on the screen, also when it is not saved. The scenario and the files
+  that only it names come from the disk.
+- The run changes no file of the project. The firmware ends with the editor, also after a crash,
+  and after 60 s. A crash can leave temporary directories `nf-sim-*`.
+
+A run ends with one of these results behind the path of the scenario:
+
+| Result | Content |
+| - | - |
+| `passed`, `failed` | Each check with its limit, and the values that decide it with their times, as in the [report](nfsim.md) of `nfsim`. Warnings follow |
+| `error` | The errors of the files, with paths relative to the directory of the scenario, or the reason why the firmware has no results. `Log of the firmware` has its lines |
+| `stopped` | `Stop` has ended the run |
+
+`Outdated: the project or the scenario has changed since the run` stands above a result of an
+earlier state. The editor compares the open project and the file of the scenario. It does not
+notice a change of another file that only the scenario names, such as a graph, a record or its
+catalog.
+
+`[identity error]: Expected build ID ...` appears when the firmware is of another build than the
+catalog of the scenario.
+
+An [AI client](#ai-client) can neither run a scenario nor open the panel, and does not learn the
+path of the firmware. The panel is covered in a [picture](#picture-for-a-client).
+
 ## AI client
 
 An AI client on the same computer can work on the open project beside the user. It sees the
@@ -1689,7 +1735,8 @@ the project and no step of the undo history.
 
 - The window does not come to the front, and the keyboard stays where it is.
 - A client learns nothing of a connected [device](#device), does not know the panels Device,
-  Log and Plot, and cannot change a value on it.
+  Log and Plot, and cannot change a value on it. It does not know the panel
+  [Simulation](#simulation) either.
 - Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
   keys act on this selection, as on one of the user. See
   [Actions just after a change](#actions-just-after-a-change).
