@@ -1155,7 +1155,11 @@ fn a_refused_entry_can_be_repeated() {
 fn a_refused_text_keeps_the_focus() {
     for (field, text, reason) in [
         // The project refuses the first one, the field the second one.
-        ("Name", "time", "[edit error]: Duplicate block time"),
+        (
+            "Name",
+            "time",
+            "[edit error]: Duplicate block time, used by block time",
+        ),
         (
             "Argument count",
             "2.5",

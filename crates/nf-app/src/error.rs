@@ -16,9 +16,13 @@
 
 //! Errors.
 
+use std::borrow::Cow;
 use std::fmt;
 
+use nf_core::model::{Name, ProjectPath};
+
 use crate::additions::Additions;
+use crate::problem::{GraphItem, Site};
 
 /// Code of the compiler for the same findings.
 pub(crate) const AI: &str = "ai error";
@@ -36,14 +40,59 @@ pub(crate) const PROJECT: &str = "project error";
 
 /// Reason why nothing happened. `Display` writes `[<code>]: <headline>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error {
-    code: &'static str,
-    headline: String,
+pub struct Error(Cause);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cause {
+    Other {
+        code: &'static str,
+        headline: String,
+    },
+    /// A graph has the name already.
+    NameTaken {
+        /// What would get the name.
+        wanted: NameKind,
+        name: Name,
+        graph: ProjectPath,
+        /// What has the name.
+        holder: NameKind,
+    },
+}
+
+/// Items of a graph that share their names: a wire could mean either of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameKind {
+    Block,
+    Label,
+}
+
+impl NameKind {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Label => "label",
+        }
+    }
 }
 
 impl Error {
     pub(crate) fn new(code: &'static str, headline: String) -> Self {
-        Self { code, headline }
+        Self(Cause::Other { code, headline })
+    }
+
+    /// Builds the error of a name that a block or a label of the graph has.
+    pub(crate) fn name_taken(
+        wanted: NameKind,
+        name: &Name,
+        graph: &ProjectPath,
+        holder: NameKind,
+    ) -> Self {
+        Self(Cause::NameTaken {
+            wanted,
+            name: name.clone(),
+            graph: graph.clone(),
+            holder,
+        })
     }
 
     /// Builds the error of a command that does not apply.
@@ -53,22 +102,57 @@ impl Error {
 
     /// Returns the code without brackets, such as `edit error`.
     pub fn code(&self) -> &'static str {
-        self.code
+        match &self.0 {
+            Cause::Other { code, .. } => code,
+            Cause::NameTaken { .. } => EDIT,
+        }
     }
 
     /// Returns whether a query names something that the project does not have.
     pub fn is_unknown_name(&self) -> bool {
-        self.code == QUERY
+        self.code() == QUERY
     }
 
-    pub fn headline(&self) -> &str {
-        &self.headline
+    pub fn headline(&self) -> Cow<'_, str> {
+        match &self.0 {
+            Cause::Other { headline, .. } => headline.into(),
+            Cause::NameTaken {
+                wanted,
+                name,
+                holder,
+                ..
+            } => {
+                let (wanted, holder) = (wanted.word(), holder.word());
+                format!("Duplicate {wanted} {name}, used by {holder} {name}").into()
+            }
+        }
+    }
+
+    /// Returns the item that has the refused name; `None` for every other error.
+    pub fn name_holder(&self) -> Option<Site> {
+        let Cause::NameTaken {
+            name,
+            graph,
+            holder,
+            ..
+        } = &self.0
+        else {
+            return None;
+        };
+        let item = match holder {
+            NameKind::Block => GraphItem::Block(name.clone()),
+            NameKind::Label => GraphItem::Label(name.clone()),
+        };
+        Some(Site::Graph {
+            graph: graph.to_string(),
+            item,
+        })
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{}]: {}", self.code, self.headline)
+        write!(f, "[{}]: {}", self.code(), self.headline())
     }
 }
 

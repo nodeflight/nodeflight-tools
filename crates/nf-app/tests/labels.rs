@@ -353,11 +353,11 @@ fn errors_name_the_label() {
     for (fields, expected) in [
         (
             r#""op": "add_label", "name": "out", "at": [0, 0]"#,
-            "Duplicate label out",
+            "Duplicate label out, used by label out",
         ),
         (
             r#""op": "add_label", "name": "s", "at": [0, 0]"#,
-            "Duplicate label s, also block",
+            "Duplicate label s, used by block s",
         ),
         (
             r#""op": "add_label", "name": "x", "from": "s.none", "at": [0, 0]"#,
@@ -385,11 +385,11 @@ fn errors_name_the_label() {
         ),
         (
             r#""op": "rename_label", "name": "out", "to": "open""#,
-            "Duplicate label open",
+            "Duplicate label open, used by label open",
         ),
         (
             r#""op": "rename_label", "name": "out", "to": "s""#,
-            "Duplicate label s, also block",
+            "Duplicate label s, used by block s",
         ),
         (r#""op": "remove_label", "name": "s""#, "Unknown label s"),
         (r#""op": "add_tag", "label": "x""#, "Unknown label x"),
@@ -431,7 +431,7 @@ fn errors_name_the_label() {
         ),
         (
             r#""op": "wires_to_label", "from": "u", "name": "w""#,
-            "Duplicate label w, also block",
+            "Duplicate label w, used by block w",
         ),
         (
             r#""op": "wires_to_label", "from": "out.t", "name": "x""#,
@@ -494,13 +494,16 @@ fn a_batch_can_use_a_label_before_and_after_its_other_changes() {
     for (batch, expected) in [
         (
             format!("[{add}, {block}]"),
-            "Duplicate block x, also label, command 1",
+            "Duplicate block x, used by label x, command 1",
         ),
         (
             format!("[{block}, {add}]"),
-            "Duplicate label x, also block, command 1",
+            "Duplicate label x, used by block x, command 1",
         ),
-        (format!("[{add}, {add}]"), "Duplicate label x, command 1"),
+        (
+            format!("[{add}, {add}]"),
+            "Duplicate label x, used by label x, command 1",
+        ),
     ] {
         let error = w.apply(Origin::User, "Test", &commands(&batch));
         let error = error.expect_err("name is taken").to_string();
@@ -690,7 +693,7 @@ fn the_name_of_an_instance_can_be_the_one_of_a_label_that_leaves() {
     };
     let mut w = open(&nested::project(CROSSING, &[]), flat::NAME);
     for name in ["both", "mid", "open"] {
-        let expected = format!("[edit error]: Duplicate block {name}, also label");
+        let expected = format!("[edit error]: Duplicate block {name}, used by label {name}");
         assert_error(&mut w, &json(name), &expected);
     }
     apply(&mut w, Origin::User, &json("inside")).expect("label moves");
@@ -770,3 +773,111 @@ block w module=sum {
     input b from=\"out\"
 }
 ";
+
+#[test]
+fn the_error_of_a_taken_name_has_its_item() {
+    use nf_app::{GraphItem, Site};
+    let mut w = part();
+    for (fields, wanted, holder) in [
+        (
+            r#""op": "add_label", "name": "s", "at": [0, 0]"#,
+            "label",
+            "block",
+        ),
+        (
+            r#""op": "rename_label", "name": "open", "to": "out""#,
+            "label",
+            "label",
+        ),
+        (
+            r#""op": "rename_block", "name": "w", "to": "s""#,
+            "block",
+            "block",
+        ),
+        (
+            r#""op": "add_block", "name": "out", "module": "sum", "at": [0, 0]"#,
+            "block",
+            "label",
+        ),
+        (
+            r#""op": "create_subsystem", "blocks": ["w"], "name": "out", "graph": "x""#,
+            "block",
+            "label",
+        ),
+    ] {
+        let batch = commands(&format!(r#"[{{"in": "part", {fields}}}]"#));
+        let error = w.apply(Origin::User, "Test", &batch);
+        let error = error.expect_err("name is taken").into_error();
+        let Some(Site::Graph { graph, item }) = error.name_holder() else {
+            panic!("{error}");
+        };
+        assert_eq!(graph, "part.nfgraph");
+        let (kind, name) = match item {
+            GraphItem::Block(name) => ("block", name),
+            GraphItem::Label(name) => ("label", name),
+            item => panic!("{item:?}"),
+        };
+        assert_eq!(kind, holder);
+        let expected = format!("Duplicate {wanted} {name}, used by {holder} {name}");
+        assert_eq!(error.headline(), expected);
+    }
+    let batch = commands(r#"[{"op": "remove_label", "in": "part", "name": "gone"}]"#);
+    let error = w.apply(Origin::User, "Test", &batch);
+    let error = error.expect_err("label is unknown").into_error();
+    assert_eq!(error.name_holder(), None);
+}
+
+/// Label `free` of the inner graph and block `part` of the top graph.
+const FREE: &str = "schedule run
+outport y from=\"s.out\" { at 400 0; }
+label free from=\"s.out\" { at 200 100; }
+block s module=sum { at 100 0; arg s=run; }
+";
+
+#[test]
+fn a_label_and_a_block_of_different_graphs_can_have_one_name() {
+    let top = "schedule run
+label sum from=\"part.y\" { at 200 100; }
+block part graph=part { at 0 0; arg run=run; }
+";
+    let project = nested::project(top, &[("part", FREE)]);
+    let mut w = open(&project, flat::NAME);
+    let rename = r#"{"op": "rename_label", "in": "part", "name": "free", "to": "part"}"#;
+    apply(&mut w, Origin::User, rename).expect("block is in another graph");
+    let add = r#"{"op": "add_label", "in": "part", "name": "sum", "at": [0, 0]}"#;
+    apply(&mut w, Origin::User, add).expect("label is in another graph");
+    let add = r#"{"op": "add_label", "in": "top.nfgraph", "name": "s", "at": [0, 0]}"#;
+    apply(&mut w, Origin::User, add).expect("block is in another graph");
+    let found = w.diagnostics();
+    let is_duplicate = |headline: &str| headline.starts_with("Duplicate");
+    assert!(
+        !found.iter().any(|own| is_duplicate(&own.headline)),
+        "{found:?}"
+    );
+
+    let mut w = open(&project, flat::NAME);
+    let rename = r#"{"op": "rename_label", "in": "part", "name": "free", "to": "s"}"#;
+    let expected = "[edit error]: Duplicate label s, used by block s";
+    assert_error(&mut w, rename, expected);
+    let add = r#"{"op": "add_label", "in": "top.nfgraph", "name": "part", "at": [0, 0]}"#;
+    let expected = "[edit error]: Duplicate label part, used by block part";
+    assert_error(&mut w, add, expected);
+}
+
+#[test]
+fn a_tag_without_readers_adds_no_finding() {
+    let mut w = bench();
+    let g = r#""in": "system.nfgraph""#;
+    let label =
+        format!(r#"{{"op": "wires_to_label", {g}, "from": "gen.out", "name": "sine_gen"}}"#);
+    apply(&mut w, Origin::User, &label).expect("wires exist");
+    let findings = |w: &Memory| {
+        let found = w.diagnostics().into_iter();
+        found.map(|found| found.headline).collect::<Vec<_>>()
+    };
+    let (before, files) = (findings(&w), output(&w));
+    let tag = format!(r#"{{"op": "add_tag", {g}, "label": "sine_gen", "at": [0, 0]}}"#);
+    apply(&mut w, Origin::User, &tag).expect("label exists");
+    assert_eq!(findings(&w), before);
+    assert_eq!(output(&w), files);
+}

@@ -713,9 +713,8 @@ batch of one command, the text ends with the headline.
 | `[edit error]: Cannot show schedule <name>` | `set_shown` or `show` with a schedule |
 | `[edit error]: Cannot resize block <name>, size fixed by symbol` | `resize_block` with a size for a block with a symbol |
 | `[edit error]: Unexpected param on block <block>` | `bind_param` of a block with a module |
-| `[edit error]: Duplicate <kind> <name>` | The name is taken, for `stage` also in another case; for `file`, a file exists at the path |
-| `[edit error]: Duplicate block <name>, also label` | A [label](formats/nfgraph.md#labels) of the graph has the name |
-| `[edit error]: Duplicate label <name>, also block` | A block of the graph has the name |
+| `[edit error]: Duplicate <kind> <name>` | The name is taken, `<kind>` neither `block` nor `label`; for `stage` also in another case; for `file`, a file exists at the path |
+| `[edit error]: Duplicate <kind> <name>, used by <item> <name>` | A block or a [label](formats/nfgraph.md#labels) of the graph has the name. `<kind>` and `<item>` are `block` or `label` |
 | `[edit error]: Duplicate tag <tag> of label <label>` | The label has a tag of the name |
 | `[edit error]: Unknown tag <tag> of label <label>` | The label has no such tag |
 | `[edit error]: Invalid source <reference> of label <label>, names label` | The source of a label is a tag |

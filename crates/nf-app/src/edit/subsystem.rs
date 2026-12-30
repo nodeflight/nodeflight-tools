@@ -41,12 +41,12 @@ use nf_kdl::{Document, Node};
 use super::block::{include_position, orient};
 use super::function::Part;
 use super::label::{label_node, tag_node};
-use super::names::{Item, Symbol, expect_no_label};
+use super::names::{Item, Symbol};
 use super::source::Kind;
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, interface};
 use crate::command::{LabelWire, NewLabel, NewTag, wire_reference};
-use crate::error::Error;
+use crate::error::{Error, NameKind};
 use crate::labels::{readers, reference};
 
 /// Parts of the command.
@@ -352,8 +352,15 @@ impl Draft<'_> {
         let moved = self.moved_blocks(graph, request)?;
         let border = self.border(graph, &moved)?;
         let is_gone = |split: &Split| split.name == *request.name && split.outer.is_none();
-        if !border.labels.iter().any(is_gone) {
-            expect_no_label(graph, request.name)?;
+        let is_label = graph.labels.get(request.name).is_some();
+        if is_label && !border.labels.iter().any(is_gone) {
+            let (name, block) = (request.name, NameKind::Block);
+            return Err(Error::name_taken(
+                block,
+                name,
+                &request.graph,
+                NameKind::Label,
+            ));
         }
         let blocks = moved.iter().filter_map(|name| graph.blocks.get(name));
         let positions: Vec<Point> = blocks.map(|block| block.position).collect();
@@ -459,9 +466,9 @@ impl Draft<'_> {
         if moved.is_empty() {
             return Err(Error::edit("Missing block in blocks".to_owned()));
         }
-        let name = request.name;
-        if graph.blocks.get(name).is_some() && !moved.contains(name) {
-            return Err(Error::edit(format!("Duplicate block {name}")));
+        if graph.blocks.get(request.name).is_some() && !moved.contains(request.name) {
+            let (name, block) = (request.name, NameKind::Block);
+            return Err(Error::name_taken(block, name, &request.graph, block));
         }
         if self.is_top(&request.graph) {
             let stages: BTreeSet<_> = moved.iter().map(|block| self.stage_of(block)).collect();

@@ -23,7 +23,7 @@ use nf_kdl::{Document, Node};
 use super::source::Content;
 use super::{Draft, Outcome, block, tree};
 use crate::command::wire_reference;
-use crate::error::Error;
+use crate::error::{Error, NameKind};
 use crate::labels::names_label;
 
 /// Kind of a named item.
@@ -101,12 +101,16 @@ pub fn label_from<'g>(graph: &'g Graph, from: &WireReference) -> Option<&'g Name
     label.map(|label| &label.name.value)
 }
 
-/// Refuses the name of a label for a block: a wire could mean either of them.
-pub fn expect_no_label(graph: &Graph, block: &Name) -> Outcome {
-    match graph.labels.get(block) {
-        Some(_) => Err(Error::edit(format!("Duplicate block {block}, also label"))),
-        None => Ok(()),
-    }
+/// Refuses the name of a block or of a label of the graph at `path`.
+pub fn expect_free(graph: &Graph, path: &ProjectPath, wanted: NameKind, name: &Name) -> Outcome {
+    let holder = if graph.blocks.get(name).is_some() {
+        NameKind::Block
+    } else if graph.labels.get(name).is_some() {
+        NameKind::Label
+    } else {
+        return Ok(());
+    };
+    Err(Error::name_taken(wanted, name, path, holder))
 }
 
 /// Returns whether a block of a graph reads the param `name`.
@@ -515,14 +519,13 @@ impl<'w> Draft<'w> {
         }
         let word = symbol.word();
         let renamed = Item { name: to, ..item };
-        if self.is_defined(&renamed) {
-            return Err(Error::edit(format!("Duplicate {word} {to}")));
-        }
-        if symbol == Symbol::Block {
-            expect_no_label(self.graph(scope)?, to)?;
-        }
-        if symbol == Symbol::Label {
-            super::label::expect_free(self.graph(scope)?, to)?;
+        match symbol {
+            Symbol::Block => expect_free(self.graph(scope)?, scope, NameKind::Block, to)?,
+            Symbol::Label => expect_free(self.graph(scope)?, scope, NameKind::Label, to)?,
+            _ if self.is_defined(&renamed) => {
+                return Err(Error::edit(format!("Duplicate {word} {to}")));
+            }
+            _ => {}
         }
         // A reference to nothing would lead to the item.
         for path in self.own_paths() {

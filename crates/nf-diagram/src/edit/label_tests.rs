@@ -415,7 +415,7 @@ fn a_rename_reaches_every_reader() {
         .rename(&label("l"), "a")
         .expect("name is valid");
     let error = apply(&mut workspace, &edit.expect("name is new")).expect_err("name is taken");
-    assert_eq!(error, "[edit error]: Duplicate label a, also block");
+    assert_eq!(error, "[edit error]: Duplicate label a, used by block a");
 }
 
 #[test]

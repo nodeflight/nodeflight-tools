@@ -1042,7 +1042,7 @@ fn labels_and_blocks_share_their_names() {
         assert_error(
             &mut w,
             json,
-            "[edit error]: Duplicate block y_label, also label",
+            "[edit error]: Duplicate block y_label, used by label y_label",
         );
     }
     assert_error(
@@ -1262,11 +1262,11 @@ fn errors_name_the_cause() {
         ),
         (
             r#""op": "rename_block", "in": "outer", "name": "i", "to": "j""#,
-            "Duplicate block j",
+            "Duplicate block j, used by block j",
         ),
         (
             r#""op": "add_block", "in": "outer", "name": "i", "module": "sum", "at": [0, 0]"#,
-            "Duplicate block i",
+            "Duplicate block i, used by block i",
         ),
         (
             r#""op": "add_block", "in": "outer", "name": "x", "module": "none", "at": [0, 0]"#,
@@ -1419,7 +1419,7 @@ fn errors_name_the_cause() {
         ),
         (
             r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "j", "graph": "a""#,
-            "Duplicate block j",
+            "Duplicate block j, used by block j",
         ),
         (
             r#""op": "create_subsystem", "in": "outer", "blocks": ["i"], "name": "a", "graph": "inner""#,

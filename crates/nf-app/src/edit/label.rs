@@ -28,13 +28,13 @@ use nf_kdl::{Document, Node};
 use nf_layout::{Port, Shape};
 
 use super::block::{open, orient};
-use super::names::Symbol;
+use super::names::{Symbol, expect_free};
 use super::tree::{self, Slot};
 use super::{Draft, Outcome, Pending, Target};
 use crate::command::{
     ChangedLabel, LabelWire, NewLabel, NewTag, Setting, WireChange, wire_reference,
 };
-use crate::error::Error;
+use crate::error::{Error, NameKind};
 use crate::labels::{free_tags, names_label, readers, reference};
 
 /// Distance of a new label from its source, and of a new tag from its reader.
@@ -109,17 +109,6 @@ fn unknown_label(name: &Name) -> Error {
 
 fn duplicate_reader(reader: &WireTarget) -> Error {
     Error::edit(format!("Duplicate reader {reader}"))
-}
-
-/// Refuses the name of a block or of another label for a label.
-pub fn expect_free(graph: &Graph, name: &Name) -> Outcome {
-    if graph.labels.get(name).is_some() {
-        return Err(Error::edit(format!("Duplicate label {name}")));
-    }
-    if graph.blocks.get(name).is_some() {
-        return Err(Error::edit(format!("Duplicate label {name}, also block")));
-    }
-    Ok(())
 }
 
 /// Visits each node of a wire to an input or an outport, with the reader.
@@ -241,7 +230,7 @@ impl Draft<'_> {
 
     pub(super) fn add_label(&mut self, new: &NewLabel) -> Outcome {
         let path = self.graph_path(&new.graph)?;
-        expect_free(self.graph(&path)?, &new.name)?;
+        expect_free(self.graph(&path)?, &path, NameKind::Label, &new.name)?;
         if let Some(wire) = &new.source {
             self.expect(path.clone(), Pending::LabelSource(wire.from.clone()));
         }
@@ -392,7 +381,7 @@ impl Draft<'_> {
         let path = self.graph_path(request.graph)?;
         let graph = self.graph(&path)?;
         let LabelRequest { from, name, .. } = *request;
-        expect_free(graph, name)?;
+        expect_free(graph, &path, NameKind::Label, name)?;
         if graph.label_of(from).is_some() {
             return Err(names_a_label(from, name));
         }

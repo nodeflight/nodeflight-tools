@@ -285,7 +285,7 @@ impl Removal {
         };
         let command = removal.command(BlocksOfStage::Delete(removal.blocks()));
         if let Some(reason) = removal.project.refusal(&[command]) {
-            removal.deletion = Err(reason.headline().to_owned());
+            removal.deletion = Err(reason.headline().into_owned());
         }
         removal
     }

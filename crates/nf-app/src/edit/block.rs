@@ -27,11 +27,11 @@ use nf_core::model::{
 use nf_kdl::Node;
 
 use super::label::open_readers;
-use super::names::{Symbol, expect_no_label};
+use super::names::{Symbol, expect_free};
 use super::tree::{self, Slot};
 use super::{Draft, Interface, Outcome, Pending};
 use crate::command::{NewBlock, NewBlockKind, NewInput};
-use crate::error::Error;
+use crate::error::{Error, NameKind};
 
 /// Returns a block at the origin without arguments, bindings and wires.
 pub fn bare(name: &Name, kind: &NewBlockKind) -> Block {
@@ -259,10 +259,7 @@ impl Draft<'_> {
     pub(super) fn add_block(&mut self, new: &NewBlock) -> Outcome {
         let path = self.graph_path(&new.graph)?;
         let graph = self.graph(&path)?;
-        if graph.blocks.get(&new.name).is_some() {
-            return Err(Error::edit(format!("Duplicate block {}", new.name)));
-        }
-        expect_no_label(graph, &new.name)?;
+        expect_free(graph, &path, NameKind::Block, &new.name)?;
         let mut node = tree::named("block", &new.name)?;
         match &new.kind {
             NewBlockKind::Module(module) => {

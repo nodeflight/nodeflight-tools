@@ -175,7 +175,7 @@ fn a_refused_entry_stops_the_action() {
     button.click_accesskit();
     editor.settle();
     assert!(!editor.has("Name of the graph"));
-    assert!(editor.has("[edit error]: Duplicate block gen"));
+    assert!(editor.has("[edit error]: Duplicate block gen, used by block gen"));
     editor.type_into("Name", "gen_2");
     let button = editor
         .harness
