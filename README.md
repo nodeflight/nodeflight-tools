@@ -68,7 +68,7 @@ NF_SIM_REQUIRE_PROGRAMS=1 NF_SIM_FIRMWARE=<native program> NF_SIM_CATALOG=<its c
 | - | - | - |
 | `nfcp` | Host client of the NodeFlight Control Protocol, with a simulated device for tests | Without monitoring and simulation control; see [nfcp](docs/nfcp.md) |
 | `nf-device` | Work with a device for `nfdevice` and the GUI: serial ports, state, deployment and update of the firmware with typed events, comparison of values with a project | See [nf-device](docs/nf-device.md) |
-| `nf-dfu` | Client of the USB boot loader in the ROM of STM32 chips, with a simulated boot loader for tests | Not run on a chip yet |
+| `nf-dfu` | Client of the USB boot loader in the ROM of STM32 chips, with a simulated boot loader for tests | An update and a restore of the whole flash ran on a NUCLEO-F746ZG; no other chip yet |
 | `nf-app` | Open project for `nfutil edit` and `query`, the GUI and the MCP server: [edit commands](docs/commands.md), undo history, [queries](docs/queries.md), access of AI clients; files of a new project for `nfutil import` and `new` | Without background tasks; a program connects a file watcher by itself |
 | `nf-record` | Reader and writer of [records](docs/formats/README.md), `.nfrec`, and of their CSV tables | Format version 1 |
 | `nf-sim` | Host of the simulation with the native firmware: disk image of a compiled project, sampled stimuli, the process with a time limit, check of build ID and digests, limits on the recorded values | The process needs Unix, tested on Linux |
