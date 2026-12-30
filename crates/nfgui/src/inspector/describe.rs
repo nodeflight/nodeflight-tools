@@ -81,7 +81,7 @@ fn omission<T>(omission: &Omission<T>, text: impl Fn(&T) -> String) -> Option<St
 /// Returns what an argument takes.
 pub(super) fn argument(kind: &ArgumentKind) -> String {
     let word = match kind {
-        ArgumentKind::Peripheral { accepts, .. } => format!("peripheral, {accepts}"),
+        ArgumentKind::Peripheral { request, .. } => format!("peripheral, {}", request.filter()),
         ArgumentKind::Schedule { port, .. } => {
             let rate = match port {
                 SchedulePort::In => None,

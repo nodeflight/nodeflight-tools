@@ -49,6 +49,19 @@ per bench_tim tim4_ch1 pin_none dma_none
 The path of the annotation is the project path. A tag of `int/defaults.nfnet`
 gives no line.
 
+## Shared hardware
+
+The channels of one timer have one rate and one mode, and pins can share an edge
+interrupt. The compiler reports two blocks that ask for different things, which the
+firmware would refuse at the load.
+
+- It compares what the [descriptions](descriptions.md#shared-hardware) of the catalog
+  tell. A catalog or a module that tells nothing gives no error.
+- Equal rates are necessary, not sufficient. Whether the timer has a rate at all, and with
+  the resolution that each module needs, only the firmware knows.
+- Only peripherals in use count, with those of modules in the `/int` files of the catalog.
+  For these, `<block>` is the tag.
+
 ## Errors
 
 | Error | Severity | Condition |
@@ -60,6 +73,10 @@ gives no line.
 | `[hardware error]: Duplicate resource <resource>, also in <tag>` | E | Two tags in use have the resource; at the slot of the later one in this file, or at the `arg` when both tags are of `int/defaults.nfnet` |
 | `[hardware error]: Duplicate instance <instance>, also in <tag>` | E | Two tags in use have the instance, whatever its type; at the `instance` of the later one in this file, or at the `arg` when the later tag is of `int/defaults.nfnet`. The resources that both have are not reported beside it |
 | `[hardware error]: Duplicate use of <tag>, also in <block>` | E | Two block arguments use the tag; at the `arg` |
+| `[hardware error]: Different rates on one timer, <rate> Hz of <block> on <instance>, <rate> Hz of <block> on <instance>` | E | See [Shared hardware](#shared-hardware); at the `instance` of the later tag in this file, or at the `arg` when it is of `int/defaults.nfnet` |
+| `[hardware error]: Different modes on one timer, <mode> of <block> on <instance>, <mode> of <block> on <instance>` | E | One module captures the signal on its pin, the other only drives it; at the same place |
+| `[hardware error]: Duplicate edge interrupt of <block> on <instance>, also of <block> on <instance>` | E | Two pins that share an edge interrupt wait for an edge; at the same place |
+| `[hardware error]: Too many edge interrupts with <block> on <instance>, expected at most <n>` | E | More pins wait for an edge than the chip has interrupts for; at the same place |
 | `[hardware info]: Unused peripheral <tag>` | I | No block uses the tag. Only for a project without errors |
 
 ## Example

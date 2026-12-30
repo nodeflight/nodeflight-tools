@@ -26,7 +26,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Snapshot, Version, natural};
-use nf_core::compile::{AllocatedPeripheral, Allocation, Conflict, PeripheralOwner};
+use nf_core::compile::{AllocatedPeripheral, Allocation, Clash, Conflict, PeripheralOwner};
 use nf_core::model::Name;
 use nf_diagram::{Edit, ItemId};
 
@@ -249,7 +249,7 @@ fn claims(allocation: &Allocation) -> Vec<Claim> {
 
 fn users(peripheral: &AllocatedPeripheral) -> Vec<User> {
     match peripheral.owner {
-        PeripheralOwner::Device => vec![User::Device],
+        PeripheralOwner::Device { .. } => vec![User::Device],
         PeripheralOwner::Board { .. } | PeripheralOwner::Project { .. } => {
             let uses = peripheral.uses().iter();
             uses.map(|found| User::Block(found.block.clone())).collect()
@@ -307,6 +307,7 @@ fn problems(allocation: &Allocation) -> Vec<String> {
     let mut resources: BTreeSet<&str> = BTreeSet::new();
     let mut tags: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut instances: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut clashes = Vec::new();
     for conflict in allocation.conflicts() {
         match conflict {
             Conflict::Use {
@@ -331,6 +332,7 @@ fn problems(allocation: &Allocation) -> Vec<String> {
             Conflict::Resource { claim, .. } => {
                 resources.insert(claim.resource);
             }
+            Conflict::Shared { clash, .. } => clashes.push(clash.to_string()),
         }
     }
     let mut problems = Vec::new();
@@ -343,6 +345,7 @@ fn problems(allocation: &Allocation) -> Vec<String> {
     let shared = tags.into_iter().chain(instances);
     problems
         .extend(shared.map(|(name, users)| format!("{name} is used by {}", users.join(" and "))));
+    problems.extend(clashes);
     problems
 }
 
@@ -353,6 +356,15 @@ fn is_shared(conflicts: &[Conflict<'_>], own: &AllocatedPeripheral) -> bool {
         Conflict::Instance {
             peripheral, holder, ..
         } => *peripheral == own || *holder == own,
+        Conflict::Shared { peripheral, clash } => {
+            *peripheral == own
+                || match clash {
+                    Clash::Rate { holder, .. }
+                    | Clash::Mode { holder, .. }
+                    | Clash::Interrupt { holder, .. } => holder.peripheral == own,
+                    Clash::Interrupts { .. } => false,
+                }
+        }
         Conflict::Resource { .. } => false,
     })
 }

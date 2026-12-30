@@ -112,6 +112,32 @@ arg in kind=link type=float quantity="x" downsample=#true { doc "Value to log.";
 - The input of a low-pass filter is no such input: on a slower schedule, it reads
   single samples before it filters.
 
+## Shared hardware
+
+The instances of a peripheral type can share hardware that has one setting. An `.nfperiph`
+file tells what is shared, and an `arg` with `kind=peripheral` what the module asks of it.
+The compiler [compares both](nfhw.md#shared-hardware).
+
+```kdl
+unit storage=1 first=1 shared=#true          // Type of the channels of a timer
+edge shared=member                           // Type of the pins
+arg pwm kind=peripheral type=pwm rate=rate factor=1000 mode=capture { doc "Output."; }
+arg int kind=peripheral type=gpio edge=#true { doc "Interrupt pin."; }
+```
+
+| Property | Valid on | Value | Meaning |
+| - | - | - | - |
+| `shared` | `unit` of a type `pwm` | `#true` or `#false`, default `#false` | The instances of a unit have one rate and one mode |
+| `shared` | `edge` of a type `gpio` | `member` | The pins with one member in different units, such as `pin_a04` and `pin_c04`, share an edge interrupt. Only for a type with a pin group |
+| `max` | `edge` of a type `gpio` | Integer from 1 | Number of pins that can wait for an edge at a time |
+| `rate` | `kind=peripheral type=pwm` | Number above 0, in Hz, or name of an argument | Rate that the module sets. The argument is a constant of type `int`, not optional |
+| `factor` | Beside a `rate` that names an argument | Number above 0, default 1 | Multiplies the argument to give Hz |
+| `mode` | `kind=peripheral type=pwm` | `capture` | The module also captures the signal on its pin. Without it, the module only drives the pin |
+| `edge` | `kind=peripheral type=gpio` | `#true` or `#false`, default `#false` | The module waits for an edge on its pin |
+
+- `edge` has either `shared` or `max`. The node comes after `unit`, at most once.
+- The properties of an `arg` need version 2 of the file.
+
 ## Vectors
 
 `size` makes a link of floats a vector: an output writes all its values in one run,
@@ -308,8 +334,12 @@ module sim_in_f {
 | `[schema error]: Unexpected unit beside quantity <quantity> of <item>, expected angle/time` | E | The quantity has no choice of units, or has a variable |
 | `[schema error]: Invalid keyword <word>, expected Hz, rpm` | E | The unit is not known |
 | `[schema error]: Unexpected rate on dir=in <item>` | E | The schedule has its rate from its source |
-| `[range error]: Invalid value <value> of rate, expected above 0` | E | The rate is 0 or negative |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `list`, `unit` or `type arming` |
+| `[range error]: Invalid value <value> of <property>, expected above 0` | E | A `rate` or `factor` is 0 or negative |
+| `[schema error]: Unexpected <property> on type <type> of <item>` | E | Another type of peripheral has the `rate`, `factor`, `mode` or `edge` |
+| `[schema error]: Unexpected factor without rate from argument` | E | The rate is a number or missing |
+| `[schema error]: Invalid keyword <word>, expected capture` | E | The `mode` is not known |
+| `[reference error]: Invalid rate <name>, expected number or int constant` | E | The module has no such argument, or it is optional or of another kind |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `list`, `unit`, `type arming`, or `rate`, `factor`, `mode` or `edge` of a peripheral |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
 | `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |
@@ -322,10 +352,12 @@ module sim_in_f {
 
 | Error | Severity | Condition |
 | - | - | - |
+| `[schema error]: Unexpected <item> on type <type>` | E | `shared` of a `unit` is for the type `pwm`, and `edge` for the type `gpio` |
+| `[schema error]: Expected property shared or max of edge` | E | An `edge` has none of them, or both |
 | `[reference error]: Unknown <item> <name>` | E | No family, peripheral type, resource kind or resource has the name |
 | `[reference error]: Unknown <item> <name> of <owner>` | E | The kind, type or instance has no such unit, instance or variant |
 | `[name error]: Duplicate <item> <name>` | E | An instance, variant, unit, pin group or memory region is given twice. An instance also has a name other than those of the pin groups |
-| `[range error]: Invalid value <n> of <property>, range <min> to <max>` | E | An `af`, `channel`, `channels`, `members`, `storage` or `first` is out of range |
+| `[range error]: Invalid value <n> of <property>, range <min> to <max>` | E | An `af`, `channel`, `channels`, `members`, `storage`, `first` or `max` is out of range |
 | `[range error]: Invalid members <n>, expected 1 to <max>` | E | `members` of a `with` node is out of range. The code is `[schema error]` for a value that is no integer |
 | `[schema error]: Missing unit names after with <kind>` | E | A `with` node has `members` and names no unit |
 | `[hardware error]: Invalid pin group of <type>, <reason>` | E | The type has other slots than one pin, or named instances |

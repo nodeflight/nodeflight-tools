@@ -62,8 +62,8 @@ use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::LoadedProject;
 use crate::reader::{INTERNAL, NAME};
 pub use allocation::{
-    AllocatedPeripheral, Allocation, Availability, Claim, Conflict, PeripheralOwner,
-    PeripheralParts, PeripheralUse, SlotResource,
+    AllocatedPeripheral, Allocation, Availability, Claim, Clash, Conflict, Demand, Party,
+    PeripheralOwner, PeripheralParts, PeripheralUse, SlotResource,
 };
 pub use analysis::{
     Computed, InputName, Instance, Placement, Transfer, computed, execution_order, param_quantities,

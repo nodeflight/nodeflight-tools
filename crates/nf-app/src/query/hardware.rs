@@ -608,8 +608,8 @@ impl Module {
 impl ArgumentKind {
     fn new(kind: &catalog::ArgumentKind) -> Self {
         match kind {
-            catalog::ArgumentKind::Peripheral { accepts, optional } => Self::Peripheral {
-                accepts: accepts.to_string(),
+            catalog::ArgumentKind::Peripheral { request, optional } => Self::Peripheral {
+                accepts: request.filter().to_string(),
                 optional: *optional,
             },
             catalog::ArgumentKind::Schedule { port, optional } => Self::Scheduler {

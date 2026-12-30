@@ -24,7 +24,7 @@ use nf_kdl::Node;
 
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
-use crate::reader::{Location, ParsedFile, Reader};
+use crate::reader::{Location, ParsedFile, Reader, SCHEMA, property};
 
 /// Peripheral type: the driver of a kind of hardware unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +35,19 @@ pub struct PeripheralType {
     pub doc: String,
     /// In the order of the resource words of a `per` line.
     pub slots: Vec<Slot>,
+    pub(super) edges: Edges,
     pub location: Location,
+}
+
+/// Limit of the pins of a type that wait for an edge at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Edges {
+    /// None that the description tells.
+    Free,
+    /// One pin of those with the same member in different units.
+    PerMember,
+    /// This number of pins.
+    AtMost(u32),
 }
 
 /// Interface of a peripheral towards the modules.
@@ -98,6 +110,8 @@ pub(super) struct Numbering {
     pub(super) storage: usize,
     /// Lowest unit.
     pub(super) first: i64,
+    /// The instances of a unit are channels with one rate and one mode.
+    pub(super) is_shared: bool,
 }
 
 /// Peripheral types, by name.
@@ -140,7 +154,7 @@ pub(super) fn read(
 }
 
 fn peripheral(reader: &mut Reader<'_>, node: &Node) -> Option<Declaration> {
-    const CHILDREN: [&str; 3] = ["doc", "unit", "arg"];
+    const CHILDREN: [&str; 4] = ["doc", "unit", "edge", "arg"];
     let name = reader.arguments(node).map(|[value]| value);
     let identifier = name.and_then(|value| reader.identifier(value));
     reader.properties(node, &["type"]);
@@ -151,11 +165,14 @@ fn peripheral(reader: &mut Reader<'_>, node: &Node) -> Option<Declaration> {
     reader.order(node, &CHILDREN);
 
     let mut numbering = None;
+    let mut edges = None;
     let mut slots: Vec<Slot> = Vec::new();
     for child in node.children() {
         match child.name().value.as_str() {
             "unit" if numbering.is_some() => reader.duplicate_node(child),
-            "unit" => numbering = Some(unit(reader, child)),
+            "unit" => numbering = Some(unit(reader, child, interface)),
+            "edge" if edges.is_some() => reader.duplicate_node(child),
+            "edge" => edges = Some(edge(reader, child, interface)),
             "arg" => {
                 if let Some(slot) = slot(reader, child) {
                     if slots.iter().any(|s| s.name == slot.name) {
@@ -173,25 +190,65 @@ fn peripheral(reader: &mut Reader<'_>, node: &Node) -> Option<Declaration> {
             interface: interface?,
             doc: doc?,
             slots,
+            edges: edges.unwrap_or(Some(Edges::Free))?,
             location: reader.location(name?),
         }),
         numbering: numbering.flatten(),
     })
 }
 
-fn unit(reader: &mut Reader<'_>, node: &Node) -> Option<Numbering> {
+fn unit(
+    reader: &mut Reader<'_>,
+    node: &Node,
+    interface: Option<InterfaceType>,
+) -> Option<Numbering> {
     reader.arguments::<0>(node);
-    reader.properties(node, &["storage", "first"]);
+    reader.properties(node, &["storage", "first", "shared"]);
     reader.children(node, &[]);
     let mut integer = |key, min| {
         let value = reader.required(node, key)?;
         reader.integer_within(key, &value, min, i64::from(i32::MAX))
     };
     let (storage, first) = (integer("storage", 1), integer("first", 0));
+    let shared = property(node, "shared");
+    let is_shared = match &shared {
+        Some(value) => reader.bool(value),
+        None => Some(false),
+    };
+    if let (Some(value), Some(true), Some(interface)) = (shared, is_shared, interface)
+        && interface != InterfaceType::Pwm
+    {
+        let headline = format!("Unexpected shared on type {interface}");
+        reader.error(value.span, SCHEMA, headline);
+    }
     Some(Numbering {
         storage: usize::try_from(storage? - 1).ok()?,
         first: first?,
+        is_shared: is_shared?,
     })
+}
+
+fn edge(reader: &mut Reader<'_>, node: &Node, interface: Option<InterfaceType>) -> Option<Edges> {
+    reader.arguments::<0>(node);
+    reader.properties(node, &["shared", "max"]);
+    reader.children(node, &[]);
+    if let Some(interface) = interface.filter(|found| *found != InterfaceType::Gpio) {
+        let headline = format!("Unexpected edge on type {interface}");
+        reader.node_error(node, SCHEMA, headline);
+        return None;
+    }
+    match (property(node, "shared"), property(node, "max")) {
+        (Some(shared), None) => reader.keyword(&shared, &[("member", Edges::PerMember)]),
+        (None, Some(max)) => {
+            let max = reader.integer_within("max", &max, 1, i64::from(i32::MAX))?;
+            Some(Edges::AtMost(u32::try_from(max).ok()?))
+        }
+        (Some(_), Some(_)) | (None, None) => {
+            let headline = "Expected property shared or max of edge".to_owned();
+            reader.node_error(node, SCHEMA, headline);
+            None
+        }
+    }
 }
 
 fn slot(reader: &mut Reader<'_>, node: &Node) -> Option<Slot> {

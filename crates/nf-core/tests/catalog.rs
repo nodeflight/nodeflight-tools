@@ -28,7 +28,8 @@ use common::descriptions::{
 };
 use nf_core::catalog::{
     ArgumentKind, Bounds, Catalog, Constant, Descriptions, InterfaceType, Listing, Module, Modules,
-    Omission, PeripheralFilter, Quantity, Resource, ResourceKind, SchedulePort, Signal, read_board,
+    Omission, PeripheralRequest, Quantity, Resource, ResourceKind, SchedulePort, Signal,
+    read_board,
 };
 use nf_core::diagnostic::Diagnostic;
 use nf_core::netlist::{
@@ -116,7 +117,7 @@ fn modules_have_typed_arguments() {
     assert!(matches!(
         port.arguments[0].kind,
         ArgumentKind::Peripheral {
-            accepts: PeripheralFilter::Only(InterfaceType::Serial),
+            request: PeripheralRequest::Serial,
             optional: false
         }
     ));

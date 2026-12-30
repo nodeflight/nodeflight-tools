@@ -484,3 +484,35 @@ fn the_pins_of_a_block_are_under_the_pointer() {
         [spi, "cs: motion_cs, pin_d04", "int: motion_int, pin_c00"]
     );
 }
+
+#[test]
+fn a_timer_with_two_rates_is_in_the_panel() {
+    let place = place(|files| {
+        let servo = "catalog/modules/servo.nfmod";
+        let clock = "catalog/modules/sch_timer.nfmod";
+        projects::edit(files, servo, "version=1", "version=2");
+        projects::edit(files, clock, "version=1", "version=2");
+        projects::edit(files, servo, "type=pwm", "type=pwm rate=50");
+        projects::edit(files, clock, "type=pwm", "type=pwm rate=frequency");
+        let timer = "catalog/hw/timer.nfperiph";
+        projects::edit(files, timer, "first=1", "first=1 shared=#true");
+        let more = "peripheral clk instance=tim4_ch1\nperipheral motion_cs";
+        projects::edit(files, HARDWARE, "peripheral motion_cs", more);
+        let more = "schedule tick priority=1
+block tick module=sch_timer { at 500 0; arg timer=clk schedule=tick frequency=1000; }
+block accel_map";
+        projects::edit(files, TOP, "block accel_map", more);
+    });
+    let mut editor = open_with_panel(&place);
+    assert!(!editor.has_part("Different rates"));
+    editor.apply(r#"[{"op": "change_peripheral", "name": "clk", "instance": "tim3_ch1"}]"#);
+    editor.settle();
+    // The panel and the error of the compiler.
+    let text =
+        "Different rates on one timer, 50 Hz of servo_2 on tim3_ch3, 1000 Hz of tick on tim3_ch1";
+    let found = editor.harness.query_all_by_label_contains(text);
+    assert!(found.count() >= 2);
+    editor.apply(r#"[{"op": "change_peripheral", "name": "clk", "instance": "tim4_ch1"}]"#);
+    editor.settle();
+    assert!(!editor.has_part("Different rates"));
+}

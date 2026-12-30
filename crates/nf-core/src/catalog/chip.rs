@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_kdl::{Node, Span, Spanned, Value};
 
 use super::family::{self, Declared, Family, Options, resource_kind};
-use super::hardware::{Hardware, Instance, Resource};
+use super::hardware::{Hardware, Instance, Resource, Shared};
 use super::memory::{self, Flash};
-use super::peripheral::{Declarations, ResourceKind};
+use super::peripheral::{Declarations, Edges, ResourceKind};
 use super::resource::{self, Members, Place};
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
@@ -133,14 +133,21 @@ impl ChipFile {
         for (name, variant) in &chip.instances {
             let declared = &self.family.instances[name];
             let mut accepted = vec![Vec::new(); declared.peripheral.slots.len()];
-            for option in &declared.options.pick(variant.as_deref())?.options {
+            let options = declared.options.pick(variant.as_deref())?;
+            for option in &options.options {
                 let presence = chip.presence(&self.family, option.kind, option.place);
                 if presence == Presence::Present {
                     let resource = self.family.kinds[&option.kind].resource(option.place);
                     accepted[option.slot].push(resource);
                 }
             }
-            let instance = Instance::new(declared.peripheral.clone(), accepted);
+            let shared = match (options.timer, declared.peripheral.edges) {
+                (Some(timer), _) => Shared::Timer(timer),
+                (None, Edges::AtMost(count)) => Shared::EdgeInterrupts(count),
+                // Only the pin of a group is known.
+                (None, Edges::PerMember | Edges::Free) => Shared::None,
+            };
+            let instance = Instance::new(declared.peripheral.clone(), accepted, shared);
             instances.insert(name.clone(), instance);
         }
         for (name, units) in &chip.groups {
@@ -150,7 +157,12 @@ impl ChipFile {
                 let members = chip.units.get(&ResourceKind::Pin)?.get(unit)?;
                 for member in 0..members.count(&pins.units[*unit]) {
                     let pin = Resource::Claimed(pins.name(*unit, member));
-                    let instance = Instance::new(peripheral.clone(), vec![vec![pin]]);
+                    let shared = match peripheral.edges {
+                        Edges::Free => Shared::None,
+                        Edges::PerMember => Shared::EdgeInterrupt(member),
+                        Edges::AtMost(count) => Shared::EdgeInterrupts(count),
+                    };
+                    let instance = Instance::new(peripheral.clone(), vec![vec![pin]], shared);
                     instances.insert(name.clone() + &pins.suffix(*unit, member), instance);
                 }
             }

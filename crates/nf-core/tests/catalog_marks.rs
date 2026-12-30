@@ -169,12 +169,15 @@ fn only_the_source_of_a_schedule_has_a_rate() {
         ("kind=link type=bool", 32),
         ("kind=const type=bool", 33),
         ("kind=string", 24),
-        ("kind=peripheral type=any", 37),
     ] {
         let to = format!("arg by {kind} rate=100");
         let expected = format!("6:{column}: [schema error]: Unknown property rate");
         check(NAME, FULL, &[(by, &to, &[&expected])]);
     }
+    // A timer has a rate, and no other peripheral.
+    let to = "arg by kind=peripheral type=any rate=100";
+    let expected = "6:37: [schema error]: Unexpected rate on type any of arg by";
+    check(NAME, FULL, &[(by, to, &[expected])]);
     check(
         NAME,
         FULL,

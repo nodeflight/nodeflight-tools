@@ -37,6 +37,20 @@ pub struct Instance {
     peripheral: Arc<PeripheralType>,
     /// Per slot of the type the resources that it accepts.
     accepted: Vec<Vec<Resource>>,
+    shared: Shared,
+}
+
+/// Hardware with one setting that an instance shares with others of its type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// None that the descriptions tell.
+    None,
+    /// Timer with this number, whose channels have one rate and one mode.
+    Timer(i64),
+    /// Edge interrupt with this number, for one pin at a time.
+    EdgeInterrupt(u32),
+    /// Edge interrupts of all pins, for this number of them at a time.
+    EdgeInterrupts(u32),
 }
 
 /// Resource of a chip. `Display` writes its name: `pin_a00`, `dma_none`.
@@ -79,17 +93,27 @@ impl Hardware {
 
 impl Instance {
     /// Builds an instance with the resources of each slot of `peripheral`.
-    pub(super) fn new(peripheral: Arc<PeripheralType>, accepted: Vec<Vec<Resource>>) -> Self {
+    pub(super) fn new(
+        peripheral: Arc<PeripheralType>,
+        accepted: Vec<Vec<Resource>>,
+        shared: Shared,
+    ) -> Self {
         debug_assert_eq!(peripheral.slots.len(), accepted.len());
         Self {
             peripheral,
             accepted,
+            shared,
         }
     }
 
     /// Returns the type of the instance.
     pub fn peripheral_type(&self) -> &PeripheralType {
         &self.peripheral
+    }
+
+    /// Returns the hardware that the instance shares.
+    pub fn shared(&self) -> Shared {
+        self.shared
     }
 
     /// Returns the slots with the resources that they accept, in the order of

@@ -463,6 +463,13 @@ fn description_files_suggest_their_words() {
             "arg a kind=|",
             &["peripheral", "scheduler", "link", "const", "string"],
         ),
+        ("arg a kind=peripheral |", &["type", "optional"]),
+        (
+            "arg a kind=peripheral type=pwm |",
+            &["rate", "factor", "mode", "optional"],
+        ),
+        ("arg a kind=peripheral type=gpio |", &["edge", "optional"]),
+        ("arg a kind=peripheral type=pwm mode=|", &["capture"]),
         ("arg a kind=scheduler |", &["dir", "rate", "optional"]),
         ("arg a kind=scheduler dir=out |", &["rate", "optional"]),
         ("arg a kind=scheduler dir=in |", &["optional"]),

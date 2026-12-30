@@ -532,7 +532,7 @@ impl Context<'_> {
                 let module = module.and_then(|name| self.catalog.as_ref()?.module(&name));
                 let arguments = module.into_iter().flat_map(|module| &module.arguments);
                 for argument in arguments {
-                    let ArgumentKind::Peripheral { accepts, .. } = &argument.kind else {
+                    let ArgumentKind::Peripheral { request, .. } = &argument.kind else {
                         continue;
                     };
                     let mut lists = block.children().iter();
@@ -542,7 +542,7 @@ impl Context<'_> {
                             Form::Bare,
                             CompletionKind::Name,
                             &name,
-                            &accepts.to_string(),
+                            &request.filter().to_string(),
                         );
                     }
                 }
@@ -932,7 +932,9 @@ impl Context<'_> {
             .find(|argument| argument.name == key);
         match argument.map(|argument| &argument.kind) {
             Some(ArgumentKind::Schedule { .. }) => self.own_names(Item::Schedule, found),
-            Some(ArgumentKind::Peripheral { accepts, .. }) => self.peripherals(*accepts, found),
+            Some(ArgumentKind::Peripheral { request, .. }) => {
+                self.peripherals(request.filter(), found)
+            }
             Some(ArgumentKind::Const(constant)) => {
                 let value = match constant {
                     Constant::Bool { omission } => {

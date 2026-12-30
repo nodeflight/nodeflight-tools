@@ -67,7 +67,7 @@ pub use board::Board;
 pub(crate) use export::components;
 pub use export::{Export, INDEX_FILE, Listing};
 pub(crate) use export::{Origin, Sources};
-pub use hardware::{Hardware, Instance, Resource};
+pub use hardware::{Hardware, Instance, Resource, Shared};
 pub use index::Index;
 pub use loose::Descriptions;
 pub(crate) use measure::ANGULAR_VELOCITY;
@@ -75,8 +75,8 @@ pub use measure::{DisplayUnit, EntryError, Measure};
 pub use memory::Flash;
 pub use module::{
     Argument, ArgumentKind, Class, Constant, Direction, Least, LinkType, Module, Modules, Numeric,
-    Omission, Operand, Output, PeripheralFilter, Presence, Rate, RateSource, SchedulePort, Signal,
-    TopRole, ValueType, VectorSize,
+    Omission, Operand, Output, PeripheralFilter, PeripheralRequest, Presence, PulseMode, PulseRate,
+    PulseRequest, Rate, RateSource, SchedulePort, Signal, TopRole, ValueType, VectorSize,
 };
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};

@@ -172,6 +172,10 @@ pub(super) fn check_use(
                 };
                 owner_error(project, claim.peripheral, place, headline)
             }
+            Conflict::Shared { peripheral, clash } => {
+                let place = |item: &model::Peripheral| item.instance.span;
+                owner_error(project, peripheral, place, clash.to_string())
+            }
         });
     }
 }
@@ -193,7 +197,7 @@ fn owner_error(
     headline: String,
 ) -> Option<Diagnostic> {
     match &peripheral.owner {
-        PeripheralOwner::Device => None,
+        PeripheralOwner::Device { .. } => None,
         PeripheralOwner::Board { uses } => {
             let found = uses.first()?;
             Some(use_error(project, found, headline))

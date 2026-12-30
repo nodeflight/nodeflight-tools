@@ -73,6 +73,8 @@ pub(super) enum Options {
 #[derive(Debug)]
 pub(super) struct Declared {
     pub(super) options: Vec<SlotOption>,
+    /// Number of the timer that the instance is a channel of.
+    pub(super) timer: Option<i64>,
     /// Of the name of the node.
     pub(super) span: Option<Span>,
 }
@@ -239,15 +241,22 @@ impl<'n> Builder<'n> {
         let variant = property(node, "variant");
         let variant_name = variant.as_ref().and_then(|value| reader.identifier(value));
         let options = self.options(reader, node, peripheral, &show(&tag.value));
+        let mut timer = None;
         if let Some(numbering) = declaration.numbering
             && reader.error_count() == errors
         {
-            check_unit(reader, tag, storage, numbering);
+            let unit = unit_number(reader, tag, storage, numbering);
+            timer = unit.filter(|_| numbering.is_shared);
         }
         let Some(name) = name else { return };
         if variant.is_some() && variant_name.is_none() {
             return;
         }
+        let options = Declared {
+            options,
+            timer,
+            span: node.name().span,
+        };
         self.add(reader, node, peripheral, &name, variant_name, options);
     }
 
@@ -259,12 +268,8 @@ impl<'n> Builder<'n> {
         peripheral: &Arc<PeripheralType>,
         name: &str,
         variant: Option<String>,
-        options: Vec<SlotOption>,
+        options: Declared,
     ) {
-        let options = Declared {
-            options,
-            span: node.name().span,
-        };
         let Some((known, _)) = self.instances.get_mut(name) else {
             let options = match variant {
                 None => Options::Plain(options),
@@ -488,13 +493,13 @@ fn check_storage(reader: &mut Reader<'_>, storage: &[&Spanned<Value>]) {
     }
 }
 
-/// Checks the number of the hardware unit of an instance.
-fn check_unit(
+/// Reads the number of the hardware unit of an instance.
+fn unit_number(
     reader: &mut Reader<'_>,
     tag: &Spanned<Value>,
     storage: &[&Spanned<Value>],
     numbering: peripheral::Numbering,
-) {
+) -> Option<i64> {
     let name = show(&tag.value);
     let first = numbering.first;
     let Some(value) = storage.get(numbering.storage) else {
@@ -503,11 +508,13 @@ fn check_unit(
             numbering.storage + 1
         );
         reader.error(tag.span, HARDWARE, headline);
-        return;
+        return None;
     };
-    if integer(&value.value).is_none_or(|unit| unit < first) {
+    let unit = integer(&value.value).filter(|unit| *unit >= first);
+    if unit.is_none() {
         let shown = show(&value.value);
         let headline = format!("Invalid unit {shown} of {name}, expected int from {first}");
         reader.error(value.span, HARDWARE, headline);
     }
+    unit
 }

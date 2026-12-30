@@ -175,7 +175,8 @@ fn argument(
         })
     };
     match &argument.kind {
-        ArgumentKind::Peripheral { accepts, .. } => {
+        ArgumentKind::Peripheral { request, .. } => {
+            let accepts = request.filter();
             for (tag, instance) in names(Keyword::Per) {
                 let known = hardware.and_then(|hardware| hardware.instance(&instance));
                 if known.is_none_or(|i| accepts.accepts(i.peripheral_type().interface)) {

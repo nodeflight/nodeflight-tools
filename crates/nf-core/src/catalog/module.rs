@@ -107,7 +107,7 @@ pub enum Least {
 pub enum ArgumentKind {
     /// Tag of a `per` line.
     Peripheral {
-        accepts: PeripheralFilter,
+        request: PeripheralRequest,
         optional: bool,
     },
     /// Name of a schedule.
@@ -123,6 +123,48 @@ pub enum ArgumentKind {
     Const(Constant),
     /// Any word.
     Text { optional: bool },
+}
+
+/// Peripheral that an argument takes, with what the module asks of the hardware that the
+/// peripheral shares with others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeripheralRequest {
+    Any,
+    Gpio {
+        /// The module waits for an edge.
+        edge: bool,
+    },
+    Serial,
+    /// `None` for a module that tells neither the rate nor the mode.
+    Pwm(Option<PulseRequest>),
+    Spi,
+}
+
+/// Rate and mode that a module sets on a timer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PulseRequest {
+    /// `None` for a rate that the module does not tell.
+    pub rate: Option<PulseRate>,
+    pub mode: PulseMode,
+}
+
+/// Where the rate of a timer is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PulseRate {
+    Fixed(Rate),
+    /// Value of a constant of the module, an int, multiplied by the factor.
+    Argument {
+        name: String,
+        factor: Rate,
+    },
+}
+
+/// Use of the pin of a timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PulseMode {
+    Output,
+    /// Drives the pin and captures the signal on it.
+    Capture,
 }
 
 /// Peripherals that an argument accepts.
@@ -148,6 +190,9 @@ pub enum SchedulePort {
 /// a binary32 number as well. `Display` writes the number.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Rate(f32);
+
+// A rate is never NaN.
+impl Eq for Rate {}
 
 /// Where the rate of a schedule is, that a block of a module drives.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -549,6 +594,43 @@ impl fmt::Display for Rate {
     }
 }
 
+impl PeripheralRequest {
+    /// Returns the peripherals that the argument accepts.
+    pub fn filter(&self) -> PeripheralFilter {
+        PeripheralFilter::Only(match self {
+            Self::Any => return PeripheralFilter::Any,
+            Self::Gpio { .. } => InterfaceType::Gpio,
+            Self::Serial => InterfaceType::Serial,
+            Self::Pwm(_) => InterfaceType::Pwm,
+            Self::Spi => InterfaceType::Spi,
+        })
+    }
+}
+
+impl PulseRate {
+    /// Returns the rate of a block, whose int constants `value` gives by name; `None` for
+    /// a value that is missing or gives no rate.
+    pub(crate) fn of(&self, value: impl FnOnce(&str) -> Option<i32>) -> Option<Rate> {
+        match self {
+            Self::Fixed(rate) => Some(*rate),
+            Self::Argument { name, factor } => {
+                let product = f64::from(value(name)?) * f64::from(factor.0);
+                #[expect(clippy::cast_possible_truncation, reason = "rounds to the nearest")]
+                Rate::new(product as f32)
+            }
+        }
+    }
+}
+
+impl fmt::Display for PulseMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Output => "output",
+            Self::Capture => "capture",
+        })
+    }
+}
+
 impl PeripheralFilter {
     /// Returns whether the argument accepts a peripheral of the type.
     pub fn accepts(self, interface: InterfaceType) -> bool {
@@ -831,8 +913,8 @@ impl Modules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Version {
     One,
-    /// Adds the type `arming`, the properties `size`, `list` and `unit`, and the nodes
-    /// `class`, `warning` and `symbol`.
+    /// Adds the type `arming`, the properties `size`, `list` and `unit`, those of a
+    /// peripheral for shared hardware, and the nodes `class`, `warning` and `symbol`.
     Two,
 }
 
@@ -921,6 +1003,9 @@ fn module(
             }
             arguments.push(argument);
         }
+    }
+    if reader.error_count() == before_arguments {
+        check_rates(reader, has_kind("arg"), &arguments);
     }
     // An argument with an error may be the one that binds a variable.
     let is_bound_known = reader.error_count() == before_arguments;
@@ -1039,6 +1124,38 @@ fn symbols(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<S
     })
 }
 
+/// Checks that the rate of each timer is a number or the name of an int of the module.
+fn check_rates<'n>(
+    reader: &mut Reader<'_>,
+    nodes: impl Iterator<Item = &'n Node>,
+    arguments: &[Argument],
+) {
+    for (node, argument) in nodes.zip(arguments) {
+        let ArgumentKind::Peripheral {
+            request: PeripheralRequest::Pwm(Some(pulses)),
+            ..
+        } = &argument.kind
+        else {
+            continue;
+        };
+        let Some(PulseRate::Argument { name, .. }) = &pulses.rate else {
+            continue;
+        };
+        let is_given = |kind: &ArgumentKind| {
+            matches!(kind, ArgumentKind::Const(Constant::Int { omission, .. })
+                if !matches!(omission, Omission::Dash))
+        };
+        if !arguments
+            .iter()
+            .any(|a| a.name == *name && is_given(&a.kind))
+        {
+            let rate = property(node, "rate");
+            let headline = format!("Invalid rate {name}, expected number or int constant");
+            reader.error(rate.and_then(|value| value.span), REFERENCE, headline);
+        }
+    }
+}
+
 /// Reads the number of values of a vector.
 fn vector_size(reader: &mut Reader<'_>, value: &Spanned<Value>) -> Option<VectorSize> {
     let size = integer(&value.value).and_then(|size| u8::try_from(size).ok());
@@ -1075,6 +1192,17 @@ fn least(reader: &mut Reader<'_>, value: &Spanned<Value>) -> Option<Least> {
             None
         }
     }
+}
+
+/// Reads a number above 0.
+fn positive(reader: &mut Reader<'_>, value: &Spanned<Value>, key: &str) -> Option<Rate> {
+    let number = Rate::new(reader.number(value)?);
+    if number.is_none() {
+        let shown = crate::reader::show(&value.value);
+        let headline = format!("Invalid value {shown} of {key}, expected above 0");
+        reader.error(value.span, RANGE, headline);
+    }
+    number
 }
 
 /// `arg` or `output` node of a module.
@@ -1183,9 +1311,10 @@ impl<'n> Item<'n> {
         };
         Some(match kind {
             Kind::Peripheral => {
-                reader.properties(node, &["kind", "type", "optional"]);
+                let allowed = ["kind", "type", "optional", "rate", "factor", "mode", "edge"];
+                reader.properties(node, &allowed);
                 ArgumentKind::Peripheral {
-                    accepts: self.property(reader, "type", &FILTERS)?,
+                    request: self.request(reader)?,
                     optional: optional?,
                 }
             }
@@ -1244,6 +1373,82 @@ impl<'n> Item<'n> {
         })
     }
 
+    /// Reads the type of a peripheral and what the module asks of it.
+    fn request(&self, reader: &mut Reader<'_>) -> Option<PeripheralRequest> {
+        let filter = self.property(reader, "type", &FILTERS)?;
+        let own: &[&str] = match filter {
+            PeripheralFilter::Only(InterfaceType::Pwm) => &["rate", "factor", "mode"],
+            PeripheralFilter::Only(InterfaceType::Gpio) => &["edge"],
+            PeripheralFilter::Any
+            | PeripheralFilter::Only(InterfaceType::Serial | InterfaceType::Spi) => &[],
+        };
+        let mut is_valid = true;
+        for key in ["rate", "factor", "mode", "edge"] {
+            let Some(value) = property(self.node, key) else {
+                continue;
+            };
+            if !self.version.has(reader, value.span, key) {
+                is_valid = false;
+            } else if !own.contains(&key) {
+                let headline = format!("Unexpected {key} on type {filter} of {}", self.shown());
+                reader.error(value.span, SCHEMA, headline);
+                is_valid = false;
+            }
+        }
+        if !is_valid {
+            return None;
+        }
+        Some(match filter {
+            PeripheralFilter::Any => PeripheralRequest::Any,
+            PeripheralFilter::Only(InterfaceType::Serial) => PeripheralRequest::Serial,
+            PeripheralFilter::Only(InterfaceType::Spi) => PeripheralRequest::Spi,
+            PeripheralFilter::Only(InterfaceType::Gpio) => PeripheralRequest::Gpio {
+                edge: match property(self.node, "edge") {
+                    Some(value) => reader.bool(&value)?,
+                    None => false,
+                },
+            },
+            PeripheralFilter::Only(InterfaceType::Pwm) => {
+                PeripheralRequest::Pwm(self.pulses(reader)?)
+            }
+        })
+    }
+
+    /// Reads the rate and the mode of a timer. The outer `None` is an error.
+    #[expect(clippy::option_option, reason = "an error is no missing property")]
+    fn pulses(&self, reader: &mut Reader<'_>) -> Option<Option<PulseRequest>> {
+        let factor = property(self.node, "factor");
+        let rate = property(self.node, "rate");
+        let rate = match (rate, factor) {
+            (Some(rate), factor) if matches!(rate.value, Value::Text(_)) => {
+                let factor = match factor {
+                    Some(factor) => positive(reader, &factor, "factor")?,
+                    None => Rate(1.0),
+                };
+                Some(PulseRate::Argument {
+                    name: reader.identifier(&rate)?,
+                    factor,
+                })
+            }
+            (_, Some(factor)) => {
+                let headline = "Unexpected factor without rate from argument".to_owned();
+                reader.error(factor.span, SCHEMA, headline);
+                return None;
+            }
+            (Some(rate), None) => Some(PulseRate::Fixed(positive(reader, &rate, "rate")?)),
+            (None, None) => None,
+        };
+        let capture = match property(self.node, "mode") {
+            Some(value) => Some(reader.keyword(&value, &[("capture", PulseMode::Capture)])?),
+            None => None,
+        };
+        let is_told = rate.is_some() || capture.is_some();
+        Some(is_told.then_some(PulseRequest {
+            rate,
+            mode: capture.unwrap_or(PulseMode::Output),
+        }))
+    }
+
     /// Reads the number of links. `optional` is `None` for a property with an error.
     fn presence(&self, reader: &mut Reader<'_>, optional: Option<bool>) -> Option<Presence> {
         let Some(list) = property(self.node, "list") else {
@@ -1275,13 +1480,8 @@ impl<'n> Item<'n> {
             }
             (Direction::Out, None) => Some(SchedulePort::Out { rate: None }),
             (Direction::Out, Some(value)) => {
-                let rate = Rate::new(reader.number(&value)?);
-                if rate.is_none() {
-                    let shown = crate::reader::show(&value.value);
-                    let headline = format!("Invalid value {shown} of rate, expected above 0");
-                    reader.error(value.span, RANGE, headline);
-                }
-                rate.map(|rate| SchedulePort::Out { rate: Some(rate) })
+                let rate = positive(reader, &value, "rate")?;
+                Some(SchedulePort::Out { rate: Some(rate) })
             }
         }
     }

@@ -220,8 +220,8 @@ impl Snapshot {
         let Some(module) = self.project().catalog().modules.get(&module.value) else {
             return Vec::new();
         };
-        let peripherals = module.arguments.iter().filter_map(|a| match a.kind {
-            ArgumentKind::Peripheral { accepts, .. } => Some((a.name.as_str(), accepts)),
+        let peripherals = module.arguments.iter().filter_map(|a| match &a.kind {
+            ArgumentKind::Peripheral { request, .. } => Some((a.name.as_str(), request.filter())),
             _ => None,
         });
         let peripherals: Vec<_> = peripherals.collect();

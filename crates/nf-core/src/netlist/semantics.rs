@@ -365,8 +365,8 @@ impl<'c> Semantics<'c> {
         };
         for (argument, word) in given() {
             match &argument.kind {
-                ArgumentKind::Peripheral { accepts, .. } => {
-                    self.claim(word, *accepts, &mut effects.claims)?;
+                ArgumentKind::Peripheral { request, .. } => {
+                    self.claim(word, request.filter(), &mut effects.claims)?;
                 }
                 ArgumentKind::Schedule { .. } => {
                     let is_known = names.schedules.contains(&word.value);

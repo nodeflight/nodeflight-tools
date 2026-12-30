@@ -147,7 +147,9 @@ fn omission<T: ToString>(omission: &Omission<T>, unit: Option<DisplayUnit>) -> O
 /// Returns kind, type, quantity, range, marks and default of an argument in one line.
 pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
     let (word, mut parts, last) = match kind {
-        ArgumentKind::Peripheral { accepts, .. } => ("peripheral", vec![accepts.to_string()], None),
+        ArgumentKind::Peripheral { request, .. } => {
+            ("peripheral", vec![request.filter().to_string()], None)
+        }
         ArgumentKind::Schedule { port, .. } => {
             let mut parts = vec![port.direction().to_string()];
             if let SchedulePort::Out { rate: Some(rate) } = port {

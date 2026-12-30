@@ -883,9 +883,10 @@ impl<'p> Resolver<'_, 'p> {
                 }
                 Value::Schedule(given)
             }
-            ArgumentKind::Peripheral { accepts, .. } => {
+            ArgumentKind::Peripheral { request, .. } => {
+                let accepts = request.filter();
                 let tag = text("name")?;
-                match self.peripherals.check(tag, *accepts) {
+                match self.peripherals.check(tag, accepts) {
                     Ok(()) => Value::Peripheral(tag),
                     Err(TagError::Unknown) => return unknown("peripheral"),
                     Err(TagError::Type(found)) => {

@@ -59,9 +59,12 @@ pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String,
         (Format::Symbols, ["symbol", "path"]) => &[("line", REPEATED), ("curve", REPEATED)],
         (Format::Units, []) => &[("unit", REPEATED)],
         (Format::Peripherals, []) => &[("peripheral", REPEATED)],
-        (Format::Peripherals, ["peripheral"]) => {
-            &[("doc", ONCE), ("unit", ONCE), ("arg", REPEATED)]
-        }
+        (Format::Peripherals, ["peripheral"]) => &[
+            ("doc", ONCE),
+            ("unit", ONCE),
+            ("edge", ONCE),
+            ("arg", REPEATED),
+        ],
         (Format::Modules, ["module", "arg" | "output"])
         | (Format::Units, ["unit"])
         | (Format::Peripherals, ["peripheral", "arg"]) => &[("doc", ONCE)],
@@ -111,11 +114,21 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         && quantity.is_none_or(|own| own.is_some_and(|own| DisplayUnit::fits(&own)));
     let mut properties: Vec<Property> = match (format, parents, name) {
         (Format::Modules, ["module"], "arg") => match node.property("kind") {
-            Some("peripheral") => vec![
-                ("kind", KINDS),
-                ("type", &["gpio", "serial", "pwm", "spi", "any"]),
-                ("optional", BOOL),
-            ],
+            Some("peripheral") => {
+                let mut all: Vec<Property> = vec![
+                    ("kind", KINDS),
+                    ("type", &["gpio", "serial", "pwm", "spi", "any"]),
+                ];
+                match node.property("type") {
+                    Some("pwm") => {
+                        all.extend([("rate", &[][..]), ("factor", &[]), ("mode", &["capture"])]);
+                    }
+                    Some("gpio") => all.push(("edge", BOOL)),
+                    _ => {}
+                }
+                all.push(("optional", BOOL));
+                all
+            }
             Some("scheduler") => {
                 let mut all: Vec<Property> = vec![("kind", KINDS), ("dir", &["in", "out"])];
                 // An incomplete node without a direction can become a source.
@@ -163,7 +176,12 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
         }
         (Format::Units, [], "unit") => vec![("symbol", &[])],
         (Format::Peripherals, [], "peripheral") => vec![("type", INTERFACES)],
-        (Format::Peripherals, ["peripheral"], "unit") => vec![("storage", &[]), ("first", &[])],
+        (Format::Peripherals, ["peripheral"], "unit") => {
+            vec![("storage", &[]), ("first", &[]), ("shared", BOOL)]
+        }
+        (Format::Peripherals, ["peripheral"], "edge") => {
+            vec![("shared", &["member"]), ("max", &[])]
+        }
         (Format::Peripherals, ["peripheral"], "arg") => vec![("kind", &["pin", "dma"])],
         (Format::Chip, [], "family") => vec![("memory", &["flash", "host"])],
         (Format::Chip, [], "chip") => vec![("family", &[])],

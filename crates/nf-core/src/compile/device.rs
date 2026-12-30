@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 use nf_kdl::LineIndex;
 
+use super::allocation::Demand;
 use crate::catalog::{ArgumentKind, Catalog, Export, Instance, Resource, components};
 use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::model::LoadedProject;
@@ -145,9 +146,10 @@ impl<'p> Internal<'p> {
         result
     }
 
-    /// Returns the peripherals that the modules of the files use, each with its tag, in
-    /// the order of loading. One that two modules use is there twice.
-    pub(super) fn used_peripherals(&self) -> Vec<(String, Wiring<'p>)> {
+    /// Returns the peripherals that the modules of the files use, each with its tag and
+    /// what the module asks, in the order of loading. One that two modules use is there
+    /// twice.
+    pub(super) fn used_peripherals(&self) -> Vec<(String, Wiring<'p>, Demand)> {
         let mut peripherals = BTreeMap::new();
         let mut used = Vec::new();
         for instruction in self.files().flat_map(InternalFile::instructions) {
@@ -162,10 +164,16 @@ impl<'p> Internal<'p> {
                 continue;
             };
             for (argument, word) in module.arguments.iter().zip(arguments) {
-                if matches!(argument.kind, ArgumentKind::Peripheral { .. })
+                if let ArgumentKind::Peripheral { request, .. } = &argument.kind
                     && let Some(wiring) = peripherals.get(&word.value)
                 {
-                    used.push((word.value.clone(), wiring.clone()));
+                    let value = |name: &str| {
+                        let mut names = module.arguments.iter();
+                        let index = names.position(|argument| argument.name == name)?;
+                        arguments.get(index)?.value.parse().ok()
+                    };
+                    let demand = Demand::of(request, value);
+                    used.push((word.value.clone(), wiring.clone(), demand));
                 }
             }
         }

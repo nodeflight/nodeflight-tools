@@ -639,7 +639,7 @@ with the tag, the slot and the block:
 
 | Part | Content |
 | - | - |
-| Lines at the top | Conflicts: a pin or a DMA stream that peripherals of different instances have, a peripheral that two blocks use, and an instance under two tags. The lines of these pins and peripherals are red, with a mark that stays when the line is selected |
+| Lines at the top | Conflicts: a pin or a DMA stream that peripherals of different instances have, a peripheral that two blocks use, an instance under two tags, and channels of a timer or edge interrupts that [cannot be shared](formats/nfhw.md#shared-hardware). The lines of these pins and peripherals are red, with a mark that stays when the line is selected |
 | Unused peripherals | Nodes of the hardware file that no block uses, each with a button that removes it |
 | Pins, DMA streams | What is in use. `device` stands for a module in the files of the catalog. A click on another line opens the top graph, selects the block and brings it into view. The pins of the selected blocks are marked |
 | Without pins | Peripherals in use that need no pin, and those with an error in the hardware file |

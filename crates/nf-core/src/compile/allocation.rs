@@ -18,11 +18,15 @@
 //! compiler counts them.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use super::device::{Internal, Wiring};
 use super::hardware::Peripherals;
-use crate::catalog::{ArgumentKind, Export, Instance, InterfaceType, Resource};
-use crate::model::{ArgumentValue, BlockKind, Graph, LoadedProject, Named};
+use crate::catalog::{
+    ArgumentKind, Constant, Export, Instance, InterfaceType, Module, Omission, PeripheralRequest,
+    PulseMode, PulseRequest, Rate, Resource, Shared,
+};
+use crate::model::{ArgumentValue, Block, BlockKind, Graph, LoadedProject, Named};
 
 /// Peripherals of a project, which may have errors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,7 +51,7 @@ pub struct AllocatedPeripheral {
 pub enum PeripheralOwner {
     /// An `/int` file of the load, one of whose modules uses the peripheral. The blocks
     /// of the project do not have it.
-    Device,
+    Device { demand: Demand },
     /// Defaults of the board, for the blocks of the project.
     Board { uses: Vec<PeripheralUse> },
     /// Hardware file.
@@ -63,13 +67,30 @@ pub enum PeripheralOwner {
 pub struct PeripheralUse {
     pub block: String,
     pub argument: String,
+    pub demand: Demand,
+}
+
+/// What a module asks of the hardware that its peripheral shares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Demand {
+    /// Nothing that the description of the module tells.
+    Unknown,
+    Timer {
+        /// `None` for a rate that is not known.
+        rate: Option<Rate>,
+        mode: PulseMode,
+    },
+    Edge,
 }
 
 /// What a peripheral takes of the chip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeripheralParts {
     pub instance: String,
+    /// Name of the type.
+    pub kind: String,
     pub interface: InterfaceType,
+    pub shared: Shared,
     /// Slots with a resource, in the order of the type.
     pub resources: Vec<SlotResource>,
 }
@@ -109,6 +130,42 @@ pub enum Conflict<'a> {
         claim: Claim<'a>,
         holder: &'a AllocatedPeripheral,
     },
+    /// Hardware that the peripheral shares with others cannot do what both modules ask.
+    Shared {
+        peripheral: &'a AllocatedPeripheral,
+        clash: Clash<'a>,
+    },
+}
+
+/// Reason why peripherals cannot share hardware. `Display` writes the headline, which
+/// names what uses them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clash<'a> {
+    /// The channels of one timer have different rates.
+    Rate {
+        own: Party<'a>,
+        rate: Rate,
+        holder: Party<'a>,
+        held: Rate,
+    },
+    /// The channels of one timer have different modes.
+    Mode {
+        own: Party<'a>,
+        mode: PulseMode,
+        holder: Party<'a>,
+        held: PulseMode,
+    },
+    /// Two pins with one edge interrupt wait for an edge.
+    Interrupt { own: Party<'a>, holder: Party<'a> },
+    /// More pins wait for an edge than the chip has interrupts for.
+    Interrupts { own: Party<'a>, limit: u32 },
+}
+
+/// Instance with what uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Party<'a> {
+    pub instance: &'a str,
+    pub peripheral: &'a AllocatedPeripheral,
 }
 
 /// Whether a peripheral can take a resource or an instance.
@@ -137,10 +194,10 @@ impl Allocation {
         let mut uses = uses(project.top().content(), project.catalog(), peripherals);
         let mut take = |tag: &str| uses.remove(tag).unwrap_or_default();
         let mut found: Vec<AllocatedPeripheral> = Vec::new();
-        for (tag, wiring) in internal.used_peripherals() {
+        for (tag, wiring, demand) in internal.used_peripherals() {
             let peripheral = AllocatedPeripheral {
                 tag,
-                owner: PeripheralOwner::Device,
+                owner: PeripheralOwner::Device { demand },
                 parts: Some(PeripheralParts::new(&wiring)),
             };
             if !found.contains(&peripheral) {
@@ -186,7 +243,7 @@ impl Allocation {
     /// Returns the peripherals that a block of the top graph can name.
     pub fn of_blocks(&self) -> impl Iterator<Item = &AllocatedPeripheral> {
         let peripherals = self.peripherals.iter();
-        peripherals.filter(|peripheral| peripheral.owner != PeripheralOwner::Device)
+        peripherals.filter(|peripheral| !peripheral.is_of_device())
     }
 
     fn in_use(&self) -> impl Iterator<Item = &AllocatedPeripheral> {
@@ -199,7 +256,7 @@ impl Allocation {
     }
 
     /// Returns the conflicts of the peripherals in use: those of arguments, then those of
-    /// instances, then those of resources.
+    /// instances, those of resources, and those of shared hardware.
     ///
     /// Two peripherals with one instance have no conflict of their resources beside it,
     /// since most instances take the same ones under each tag.
@@ -242,7 +299,46 @@ impl Allocation {
                 conflicts.push(Conflict::Resource { claim, holder });
             }
         }
+        self.add_clashes(&mut conflicts);
         conflicts
+    }
+
+    /// Adds a conflict for each peripheral that does not fit one before it.
+    fn add_clashes<'a>(&'a self, conflicts: &mut Vec<Conflict<'a>>) {
+        let mut earlier: Vec<(&PeripheralParts, &AllocatedPeripheral)> = Vec::new();
+        for peripheral in self.in_use() {
+            let Some(parts) = &peripheral.parts else {
+                continue;
+            };
+            let own = Party::new(parts, peripheral);
+            // One instance twice is a conflict of its own.
+            let others = || {
+                let others = earlier.iter().filter(|(other, _)| {
+                    other.kind == parts.kind && other.instance != parts.instance
+                });
+                others.map(|(parts, other)| (parts.shared, Party::new(parts, other)))
+            };
+            let clash = match (parts.shared, peripheral.demand()) {
+                (Shared::Timer(_), Demand::Timer { rate, mode }) => {
+                    let mut same = others().filter(|(shared, _)| *shared == parts.shared);
+                    same.find_map(|(_, holder)| own.timer_clash(rate, mode, holder))
+                }
+                (Shared::EdgeInterrupt(_), Demand::Edge) => {
+                    let mut same = others().filter(|(shared, _)| *shared == parts.shared);
+                    let found = same.find(|(_, holder)| holder.peripheral.demand() == Demand::Edge);
+                    found.map(|(_, holder)| Clash::Interrupt { own, holder })
+                }
+                (Shared::EdgeInterrupts(limit), Demand::Edge) => {
+                    let waiting = others().filter(|(_, o)| o.peripheral.demand() == Demand::Edge);
+                    let count = waiting.count();
+                    let is_over = u32::try_from(count).is_ok_and(|count| count >= limit);
+                    is_over.then_some(Clash::Interrupts { own, limit })
+                }
+                _ => None,
+            };
+            conflicts.extend(clash.map(|clash| Conflict::Shared { peripheral, clash }));
+            earlier.push((parts, peripheral));
+        }
     }
 
     /// Returns whether the slot `slot` of the peripheral `tag` of a block can have a
@@ -324,20 +420,35 @@ impl Allocation {
 impl AllocatedPeripheral {
     /// Returns whether the peripheral is the one of the blocks under a tag.
     fn is(&self, tag: &str) -> bool {
-        self.owner != PeripheralOwner::Device && self.tag == tag
+        !self.is_of_device() && self.tag == tag
+    }
+
+    fn is_of_device(&self) -> bool {
+        matches!(self.owner, PeripheralOwner::Device { .. })
     }
 
     /// Returns whether its resources count.
     pub fn is_used(&self) -> bool {
-        self.owner == PeripheralOwner::Device || !self.uses().is_empty()
+        self.is_of_device() || !self.uses().is_empty()
     }
 
     /// Returns the arguments of blocks that name the peripheral, in the order of the
     /// graph file. More than one is an error.
     pub fn uses(&self) -> &[PeripheralUse] {
         match &self.owner {
-            PeripheralOwner::Device => &[],
+            PeripheralOwner::Device { .. } => &[],
             PeripheralOwner::Board { uses } | PeripheralOwner::Project { uses, .. } => uses,
+        }
+    }
+
+    /// Returns what the first module that uses the peripheral asks.
+    fn demand(&self) -> Demand {
+        match &self.owner {
+            PeripheralOwner::Device { demand } => *demand,
+            PeripheralOwner::Board { .. } | PeripheralOwner::Project { .. } => {
+                let first = self.uses().first();
+                first.map_or(Demand::Unknown, |first| first.demand)
+            }
         }
     }
 
@@ -369,8 +480,128 @@ impl PeripheralParts {
         });
         Self {
             instance: wiring.name.to_owned(),
+            kind: wiring.instance.peripheral_type().name.clone(),
+            shared: wiring.instance.shared(),
             interface: wiring.instance.peripheral_type().interface,
             resources: resources.collect(),
+        }
+    }
+}
+
+impl<'a> Party<'a> {
+    fn new(parts: &'a PeripheralParts, peripheral: &'a AllocatedPeripheral) -> Self {
+        Self {
+            instance: &parts.instance,
+            peripheral,
+        }
+    }
+
+    /// Returns why the channel cannot have a rate and a mode beside another one of the
+    /// timer.
+    fn timer_clash(self, rate: Option<Rate>, mode: PulseMode, holder: Self) -> Option<Clash<'a>> {
+        let Demand::Timer {
+            rate: held_rate,
+            mode: held,
+        } = holder.peripheral.demand()
+        else {
+            return None;
+        };
+        let own = self;
+        if mode != held {
+            return Some(Clash::Mode {
+                own,
+                mode,
+                holder,
+                held,
+            });
+        }
+        let (rate, held) = (rate?, held_rate?);
+        (rate != held).then_some(Clash::Rate {
+            own,
+            rate,
+            holder,
+            held,
+        })
+    }
+}
+
+impl fmt::Display for Party<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let user = match self.peripheral.uses().first() {
+            Some(found) => &found.block,
+            None => &self.peripheral.tag,
+        };
+        write!(f, "{user} on {}", self.instance)
+    }
+}
+
+impl fmt::Display for Clash<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rate {
+                own,
+                rate,
+                holder,
+                held,
+            } => write!(
+                f,
+                "Different rates on one timer, {rate} Hz of {own}, {held} Hz of {holder}"
+            ),
+            Self::Mode {
+                own,
+                mode,
+                holder,
+                held,
+            } => write!(
+                f,
+                "Different modes on one timer, {mode} of {own}, {held} of {holder}"
+            ),
+            Self::Interrupt { own, holder } => {
+                write!(f, "Duplicate edge interrupt of {own}, also of {holder}")
+            }
+            Self::Interrupts { own, limit } => {
+                write!(
+                    f,
+                    "Too many edge interrupts with {own}, expected at most {limit}"
+                )
+            }
+        }
+    }
+}
+
+impl Demand {
+    /// Reads what a module asks through an argument. `value` gives the ints of the block by
+    /// the names of the arguments.
+    pub(super) fn of(request: &PeripheralRequest, value: impl FnOnce(&str) -> Option<i32>) -> Self {
+        match request {
+            PeripheralRequest::Gpio { edge: true } => Self::Edge,
+            PeripheralRequest::Pwm(Some(PulseRequest { rate, mode })) => Self::Timer {
+                rate: rate.as_ref().and_then(|rate| rate.of(value)),
+                mode: *mode,
+            },
+            PeripheralRequest::Any
+            | PeripheralRequest::Gpio { edge: false }
+            | PeripheralRequest::Serial
+            | PeripheralRequest::Pwm(None)
+            | PeripheralRequest::Spi => Self::Unknown,
+        }
+    }
+}
+
+/// Returns the int of a constant of a block, given or by default.
+fn int_of(block: &Block, module: &Module, name: &str) -> Option<i32> {
+    match block.arguments.get(name).map(|given| &given.value.value) {
+        Some(ArgumentValue::Number(number)) => number.to_i32(),
+        Some(_) => None,
+        None => {
+            let argument = module.arguments.iter().find(|a| a.name == name)?;
+            match &argument.kind {
+                ArgumentKind::Const(Constant::Int {
+                    omission: Omission::Default(value),
+                    ..
+                }) => Some(*value),
+                _ => None,
+            }
         }
     }
 }
@@ -392,14 +623,15 @@ fn uses(
             continue;
         };
         for argument in &module.arguments {
-            if let ArgumentKind::Peripheral { accepts, .. } = argument.kind
+            if let ArgumentKind::Peripheral { request, .. } = &argument.kind
                 && let Some(given) = block.arguments.get(&argument.name)
                 && let ArgumentValue::Text(tag) = &given.value.value
-                && peripherals.check(tag, accepts).is_ok()
+                && peripherals.check(tag, request.filter()).is_ok()
             {
                 let usage = PeripheralUse {
                     block: block.name().to_owned(),
                     argument: argument.name.clone(),
+                    demand: Demand::of(request, |name| int_of(block, module, name)),
                 };
                 found.push((given.value.span.map(|span| span.start), tag, usage));
             }
