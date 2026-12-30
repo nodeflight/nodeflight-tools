@@ -84,11 +84,11 @@ pub(super) fn argument(kind: &ArgumentKind) -> String {
     let word = match kind {
         ArgumentKind::Peripheral { request, .. } => format!("peripheral, {}", request.filter()),
         ArgumentKind::Schedule { port, .. } => {
-            let rate = match port {
-                SchedulePort::In => None,
+            let more = match port {
+                SchedulePort::In { any_stage } => any_stage.then(|| "any stage".to_owned()),
                 SchedulePort::Out { rate } => rate.map(|rate| format!("{rate} Hz")),
             };
-            list([Some(format!("schedule, {}", port.direction())), rate])
+            list([Some(format!("schedule, {}", port.direction())), more])
         }
         ArgumentKind::Text { .. } => "text".to_owned(),
         ArgumentKind::Link {

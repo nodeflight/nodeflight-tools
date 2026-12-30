@@ -126,7 +126,7 @@ fn warning(ui: &mut Ui, caution: &Caution) {
 fn arguments(form: &mut Form<'_>, ui: &mut Ui, block: &Block, interface: &Interface<'_>) {
     /// A schedule port of a graph is an argument as well.
     const PORT: ArgumentKind = ArgumentKind::Schedule {
-        port: catalog::SchedulePort::In,
+        port: catalog::SchedulePort::In { any_stage: false },
         optional: false,
     };
     let known: Vec<(&str, &str, &ArgumentKind)> = match interface {

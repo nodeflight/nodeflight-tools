@@ -178,7 +178,10 @@ pub enum PeripheralFilter {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SchedulePort {
     /// The schedule runs the module.
-    In,
+    In {
+        /// The schedule can be one of an earlier stage.
+        any_stage: bool,
+    },
     /// The module is the source of the schedule.
     Out {
         /// `None` for a module that does not fix the rate.
@@ -503,6 +506,17 @@ impl ArgumentKind {
         }
     }
 
+    /// Returns whether the argument has the mark for a schedule of an earlier stage.
+    pub fn takes_any_stage(&self) -> bool {
+        matches!(
+            self,
+            Self::Schedule {
+                port: SchedulePort::In { any_stage: true },
+                ..
+            }
+        )
+    }
+
     /// Returns whether a `mod` line may give `-`.
     pub fn is_optional(&self) -> bool {
         self.presence() == Presence::Optional
@@ -573,7 +587,7 @@ impl SchedulePort {
     /// Returns the relation of the module to the schedule.
     pub fn direction(self) -> Direction {
         match self {
-            Self::In => Direction::In,
+            Self::In { .. } => Direction::In,
             Self::Out { .. } => Direction::Out,
         }
     }
@@ -922,8 +936,8 @@ impl Modules {
 enum Version {
     One,
     /// Adds the types `arming` and `heartbeat`, the properties `size`, `list` and `unit`, those of a
-    /// peripheral for shared hardware, `privileged` of a module, and the nodes `class`, `warning`
-    /// and `symbol`.
+    /// peripheral for shared hardware, `any_stage` of a schedule, `privileged` of a module, and
+    /// the nodes `class`, `warning` and `symbol`.
     Two,
 }
 
@@ -1339,7 +1353,7 @@ impl<'n> Item<'n> {
                 }
             }
             Kind::Scheduler => {
-                reader.properties(node, &["kind", "dir", "rate", "optional"]);
+                reader.properties(node, &["kind", "dir", "rate", "any_stage", "optional"]);
                 ArgumentKind::Schedule {
                     port: self.schedule_port(reader)?,
                     optional: optional?,
@@ -1487,12 +1501,27 @@ impl<'n> Item<'n> {
         least.map(Presence::List)
     }
 
-    /// Reads the direction of a schedule, and the rate that only a source has.
+    /// Reads the direction of a schedule, with the mark that only `dir=in` has and the rate
+    /// that only a source has.
     fn schedule_port(&self, reader: &mut Reader<'_>) -> Option<SchedulePort> {
         let direction = self.property(reader, "dir", &DIRECTIONS)?;
+        let any_stage = match (direction, property(self.node, "any_stage")) {
+            (_, None) => false,
+            (Direction::In, Some(value)) => {
+                if !self.version.has(reader, value.span, "any_stage") {
+                    return None;
+                }
+                reader.bool(&value)?
+            }
+            (Direction::Out, Some(value)) => {
+                let headline = format!("Unexpected any_stage on dir=out {}", self.shown());
+                reader.error(value.span, SCHEMA, headline);
+                return None;
+            }
+        };
         let rate = property(self.node, "rate");
         match (direction, rate) {
-            (Direction::In, None) => Some(SchedulePort::In),
+            (Direction::In, None) => Some(SchedulePort::In { any_stage }),
             (Direction::In, Some(value)) => {
                 let headline = format!("Unexpected rate on dir=in {}", self.shown());
                 reader.error(value.span, SCHEMA, headline);

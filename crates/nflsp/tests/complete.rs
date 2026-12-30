@@ -470,9 +470,12 @@ fn description_files_suggest_their_words() {
         ),
         ("arg a kind=peripheral type=gpio |", &["edge", "optional"]),
         ("arg a kind=peripheral type=pwm mode=|", &["capture"]),
-        ("arg a kind=scheduler |", &["dir", "rate", "optional"]),
+        (
+            "arg a kind=scheduler |",
+            &["dir", "rate", "any_stage", "optional"],
+        ),
         ("arg a kind=scheduler dir=out |", &["rate", "optional"]),
-        ("arg a kind=scheduler dir=in |", &["optional"]),
+        ("arg a kind=scheduler dir=in |", &["any_stage", "optional"]),
         ("arg a kind=scheduler dir=|", &["in", "out"]),
         ("arg a kind=const type=bool |", &["default", "optional"]),
         (

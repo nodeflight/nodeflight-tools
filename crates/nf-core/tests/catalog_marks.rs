@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Marks of module descriptions: `downsample` of a link and `rate` of a schedule.
+//! Marks of module descriptions: `downsample` of a link, `rate` and `any_stage` of a schedule.
 
 mod common;
 
@@ -66,7 +66,8 @@ fn marks(catalog: &Catalog, module: &str) -> Vec<String> {
         let mark = match &argument.kind {
             ArgumentKind::Link { downsample, .. } => downsample.to_string(),
             ArgumentKind::Schedule { port, .. } => match port {
-                SchedulePort::In => "in".to_owned(),
+                SchedulePort::In { any_stage: false } => "in".to_owned(),
+                SchedulePort::In { any_stage: true } => "in, any stage".to_owned(),
                 SchedulePort::Out { rate: Some(rate) } => format!("{rate} Hz"),
                 SchedulePort::Out { rate: None } => "out".to_owned(),
             },
@@ -256,4 +257,48 @@ fn the_marks_do_not_count_for_the_compatibility() {
     for (own, other) in [(&marked, &bare), (&bare, &marked)] {
         assert_eq!(modules(own).check_compatible(modules(other), ["m"]), []);
     }
+}
+
+#[test]
+fn a_schedule_of_any_stage_has_a_mark() {
+    let plain = "arg by kind=scheduler dir=in {";
+    let with = |property: &str| {
+        replace(
+            FULL,
+            plain,
+            &format!("arg by kind=scheduler dir=in {property} {{"),
+        )
+    };
+    for (property, mark) in [
+        ("", "by: in"),
+        ("any_stage=#false", "by: in"),
+        ("any_stage=#true", "by: in, any stage"),
+        ("any_stage=#true optional=#true", "by: in, any stage"),
+    ] {
+        let catalog = read(&with(property));
+        assert_eq!(marks(&catalog, "m")[2], mark, "{property}");
+    }
+    let cases: &[Case<'_>] = &[
+        (
+            plain,
+            "arg by kind=scheduler dir=in any_stage=1 {",
+            &["6:34: [schema error]: Invalid bool 1"],
+        ),
+        (
+            "dir=out rate=8000 {",
+            "dir=out any_stage=#true {",
+            &["4:37: [schema error]: Unexpected any_stage on dir=out arg fast"],
+        ),
+        (
+            "arg cut kind=const type=float quantity=\"1/time\" { doc \"C.\"; }\n    arg in kind=link type=float",
+            "arg cut kind=const type=float quantity=\"1/time\" { doc \"C.\"; }\n    arg in kind=link any_stage=#true type=float",
+            &["8:22: [schema error]: Unknown property any_stage"],
+        ),
+    ];
+    check(NAME, FULL, cases);
+    let first = replace(&with("any_stage=#true"), "version=2", "version=1");
+    assert_eq!(
+        errors(NAME, &first),
+        ["6:34: [schema error]: Unexpected any_stage in version 1, expected version 2"]
+    );
 }

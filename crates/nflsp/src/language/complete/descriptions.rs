@@ -135,6 +135,9 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
                 if node.property("dir") != Some("in") {
                     all.push(("rate", &[]));
                 }
+                if node.property("dir") != Some("out") {
+                    all.push(("any_stage", BOOL));
+                }
                 all.push(("optional", BOOL));
                 all
             }

@@ -88,7 +88,7 @@ fn modules_have_typed_arguments() {
     assert_eq!(
         module.arguments[0].kind,
         ArgumentKind::Schedule {
-            port: SchedulePort::In,
+            port: SchedulePort::In { any_stage: false },
             optional: false
         }
     );

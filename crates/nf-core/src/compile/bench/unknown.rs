@@ -74,7 +74,7 @@ impl Builder<'_, '_> {
                         let port = if is_source {
                             SchedulePort::Out { rate: None }
                         } else {
-                            SchedulePort::In
+                            SchedulePort::In { any_stage: false }
                         };
                         let optional = true;
                         argument(

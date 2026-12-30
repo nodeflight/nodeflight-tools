@@ -201,6 +201,9 @@ pub enum ArgumentKind {
         /// Nominal rate in Hz that the module fixes, of a schedule with `dir` out.
         #[serde(skip_serializing_if = "Option::is_none")]
         rate: Option<Scalar>,
+        /// The schedule can be one of an earlier stage.
+        #[serde(skip_serializing_if = "is_false")]
+        any_stage: bool,
         #[serde(skip_serializing_if = "is_false")]
         optional: bool,
     },
@@ -616,9 +619,10 @@ impl ArgumentKind {
             catalog::ArgumentKind::Schedule { port, optional } => Self::Scheduler {
                 dir: port.direction(),
                 rate: match port {
-                    SchedulePort::In => None,
+                    SchedulePort::In { .. } => None,
                     SchedulePort::Out { rate } => rate.and_then(|rate| number(&rate.to_string())),
                 },
+                any_stage: kind.takes_any_stage(),
                 optional: *optional,
             },
             catalog::ArgumentKind::Link {

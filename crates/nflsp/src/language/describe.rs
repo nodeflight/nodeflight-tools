@@ -153,8 +153,10 @@ pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
         }
         ArgumentKind::Schedule { port, .. } => {
             let mut parts = vec![port.direction().to_string()];
-            if let SchedulePort::Out { rate: Some(rate) } = port {
-                parts.push(format!("{rate} Hz"));
+            match port {
+                SchedulePort::In { any_stage: true } => parts.push("any stage".to_owned()),
+                SchedulePort::Out { rate: Some(rate) } => parts.push(format!("{rate} Hz")),
+                SchedulePort::In { any_stage: false } | SchedulePort::Out { rate: None } => {}
             }
             ("schedule", parts, None)
         }

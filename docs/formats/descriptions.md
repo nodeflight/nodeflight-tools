@@ -29,7 +29,8 @@ or `sectors`.
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
 format has version 1 only. Version 2 adds the types `arming` and `heartbeat`, the property
 [`size`](#vectors), the property [`list`](#lists-of-inputs), the property
-[`unit`](#units-of-angular-velocities), `privileged` of a `module` and the nodes
+[`unit`](#units-of-angular-velocities), the property
+[`any_stage`](#schedules-of-any-stage), `privileged` of a `module` and the nodes
 `class`, `warning` and `symbol`; they are errors in a file of version 1. A catalog can
 have files of both versions.
 
@@ -123,6 +124,19 @@ arg in kind=link type=float quantity="x" downsample=#true { doc "Value to log.";
 - `optional=#true` is valid beside both.
 - The input of a low-pass filter is no such input: on a slower schedule, it reads
   single samples before it filters.
+
+## Schedules of any stage
+
+`any_stage=#true` marks an argument that can name a schedule of an
+[earlier stage](nfproj.md#stages). The module has no code of its own stage in
+the run of that schedule.
+
+```kdl
+arg schedule_in kind=scheduler dir=in any_stage=#true { doc "Schedule whose runs are counted."; }
+```
+
+The property is a bool, valid with `kind=scheduler dir=in` in version 2. The default is
+`#false`.
 
 ## Shared hardware
 
