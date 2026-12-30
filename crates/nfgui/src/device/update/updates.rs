@@ -99,6 +99,12 @@ impl Updates {
         &self.backups
     }
 
+    /// Prepares the content of a window that opens. The panel has shown the good end of an update,
+    /// so the window needs no click for it.
+    pub fn open(&mut self) {
+        self.update.renew();
+    }
+
     /// Shows the content of the window. Returns what the user does with a button.
     pub fn show(&mut self, ui: &mut Ui) -> Option<Act> {
         view::show(ui, &mut self.update, &mut self.backups)

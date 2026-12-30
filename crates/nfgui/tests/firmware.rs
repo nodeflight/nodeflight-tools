@@ -304,6 +304,46 @@ fn the_program_does_not_end_during_an_update() {
     assert!(bench.editor.has("Save changes of bench-lib?"));
 }
 
+/// The height of the window follows its content, and its top stays.
+#[test]
+fn an_answer_moves_no_field_of_the_window() {
+    const BACKUP: &str = "Write backup of present firmware";
+    let mut bench = Bench::connected("fields");
+    bench.open();
+    bench.choose();
+    let places = |editor: &Editor| {
+        ["Firmware build", "Keep", BACKUP].map(|name| editor.harness.get_by_label(name).rect())
+    };
+    let start = |editor: &Editor| {
+        let button = editor.harness.get_by_role_and_label(Role::Button, START);
+        button.rect()
+    };
+    let (before, start_before) = (places(&bench.editor), start(&bench.editor));
+    bench.editor.click(BACKUP);
+    bench.editor.steps(10);
+    assert_ne!(start(&bench.editor), start_before);
+    assert_eq!(places(&bench.editor), before);
+}
+
+/// The panel has shown the end of an update whose window was closed.
+#[test]
+fn a_window_opens_with_a_new_question_after_an_update() {
+    let mut bench = Bench::connected("again");
+    bench.open();
+    bench.choose();
+    bench.paced.hold(Step::Write);
+    bench.editor.press(START);
+    bench.until("write", |editor| !editor.is_enabled("Disconnect"));
+    bench.editor.key(Modifiers::NONE, Key::Escape);
+    bench.paced.release();
+    bench.until("end", |editor| editor.has(UPDATED));
+    let id = bench.new.id();
+    bench.until("connection", |editor| editor.has(&id));
+    bench.open();
+    assert!(!bench.editor.has(UPDATED));
+    assert!(!bench.editor.is_enabled(START));
+}
+
 #[test]
 fn an_update_moves_no_button_of_the_panel() {
     let mut bench = Bench::connected("steady");

@@ -1669,7 +1669,12 @@ impl App {
                 self.toasts.result("Copied log", now);
             }
             device::Act::ClearLog => self.device.clear_log(),
-            device::Act::OpenUpdate => self.windows.open(SideWindow::Firmware, &mut self.focus),
+            device::Act::OpenUpdate => {
+                if !self.windows.is_open(SideWindow::Firmware) {
+                    self.device.updates_mut().open();
+                }
+                self.windows.open(SideWindow::Firmware, &mut self.focus);
+            }
             device::Act::Update(act) => self.act_on_update(ctx, act, now),
             device::Act::Revert(rows) => {
                 if self.is_seen(&rows, NotDone::Revert) {

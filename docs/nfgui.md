@@ -1450,6 +1450,10 @@ connection.
 
 The cable has to stay in from the start of the write on.
 
+The panel Device shows the end of an update whose window is closed. After an update that has ended
+well, with the configuration loaded, `Update firmware...` then opens the next question. Any other
+result stays in the window until the user leaves it.
+
 #### Exceptions
 
 The check refuses some boards that the user can know to be right. After such a refusal,

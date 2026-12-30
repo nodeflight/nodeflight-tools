@@ -314,11 +314,11 @@ fn facts_for_the_user_stand_out() {
         ),
         (
             Event::BackupLeftOut { is_complete: true },
-            "No backup. Present firmware cannot be restored from this computer",
+            "No backup. Former firmware cannot be restored from this computer",
         ),
         (
             Event::BackupLeftOut { is_complete: false },
-            "No backup, incomplete program in flash",
+            "No backup, former program in flash was incomplete",
         ),
         (
             Event::StartNotChecked(Unchecked::UnknownPort),

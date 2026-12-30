@@ -253,6 +253,30 @@ fn a_closed_window_asks_for_a_stop() {
     assert_eq!(end(&update).ways(), [Way::TryAgain]);
 }
 
+/// Only an end that needs nothing of the user gives way to the next question.
+#[test]
+fn a_new_question_replaces_a_good_end() {
+    let case = Case::new("state_renew");
+    let updated = |load| Report::Ended(Ended::Update(Ok(Updated::Running(load))));
+    let reason = "Bad".to_owned();
+    for (report, is_replaced) in [
+        (updated(LoadStatus::Complete), true),
+        (updated(LoadStatus::Loading), false),
+        (updated(LoadStatus::StoppedAtLink { reason }), false),
+        (failed(Reason::Stopped(Cancelled), Left::Restarted), false),
+        (refused(board_name()), false),
+    ] {
+        let mut update = case.question();
+        begin(&case, &mut update);
+        update.renew();
+        assert!(update.is_working());
+        update.take(report);
+        update.renew();
+        let is_question = matches!(update.phase(), Phase::Question(_));
+        assert_eq!(is_question, is_replaced);
+    }
+}
+
 #[test]
 fn a_thread_that_ends_early() {
     let case = Case::new("state_lost");

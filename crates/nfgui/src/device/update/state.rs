@@ -24,6 +24,7 @@ use std::thread;
 use nf_device::Failure;
 use nf_device::observer::{Progress, Reason};
 use nf_device::update::{Event, InternalFiles, Left, LoaderChip, Refused, Updated};
+use nfcp::state::LoadStatus;
 
 use super::job::{
     self, Board, Cancel, Cancelled, Chip, Connected, Ended, Exception, Interrupted, Job, Report,
@@ -323,6 +324,18 @@ impl Update {
             Phase::Question(question) if question.is_repair() => {}
             Phase::End(end) if end.needs_repair() => {}
             Phase::Question(_) | Phase::End(_) => self.go(Phase::Question(Question::new())),
+        }
+    }
+
+    /// Begins a new question in place of an update that has ended well. Any other end stays, as
+    /// the user can have to act on it.
+    pub fn renew(&mut self) {
+        if let Phase::End(End {
+            outcome: Outcome::Updated(Updated::Running(LoadStatus::Complete)),
+            ..
+        }) = &self.phase
+        {
+            self.go(Phase::Question(Question::new()));
         }
     }
 

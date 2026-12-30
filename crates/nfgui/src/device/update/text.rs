@@ -256,11 +256,14 @@ pub fn event(event: &Event) -> Vec<Line> {
             lines
         }
         Event::BackupLeftOut { is_complete: true } => {
-            one(Tone::Warning, &format!("No backup. {NO_BACKUP}"))
+            // The result still has this line when the new firmware is the present one.
+            let text = "No backup. Former firmware cannot be restored from this computer";
+            one(Tone::Warning, text)
         }
-        Event::BackupLeftOut { is_complete: false } => {
-            one(Tone::Warning, "No backup, incomplete program in flash")
-        }
+        Event::BackupLeftOut { is_complete: false } => one(
+            Tone::Warning,
+            "No backup, former program in flash was incomplete",
+        ),
         Event::FlashUnchanged => one(Tone::Plain, "Flash has the content already"),
         Event::Writing { sectors } => {
             let sectors = counted(*sectors, "sector");

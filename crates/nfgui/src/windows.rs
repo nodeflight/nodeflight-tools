@@ -220,12 +220,19 @@ fn show(
             device::show_file(ui, shown.device.file(), requests);
             has_focus
         }),
-        SideWindow::Firmware => frame.default_size([460.0, 520.0]).show(ctx, |ui| {
-            let has_focus = place(ui);
-            let act = shown.device.updates_mut().show(ui);
-            requests.extend(act.map(device::Act::Update).map(Request::Device));
-            has_focus
-        }),
+        SideWindow::Firmware => {
+            // The height follows the content. With the pivot in the center, each change would
+            // move the fields under the pointer.
+            let size = vec2(460.0, 520.0);
+            let frame = frame.pivot(Align2::LEFT_TOP).default_size(size);
+            let frame = frame.default_pos(ctx.content_rect().center() - size / 2.0);
+            frame.show(ctx, |ui| {
+                let has_focus = place(ui);
+                let act = shown.device.updates_mut().show(ui);
+                requests.extend(act.map(device::Act::Update).map(Request::Device));
+                has_focus
+            })
+        }
     };
     shown.and_then(|shown| shown.inner) == Some(true)
 }
