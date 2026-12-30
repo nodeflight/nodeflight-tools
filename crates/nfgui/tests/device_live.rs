@@ -24,6 +24,7 @@ use std::thread;
 use std::time::Duration;
 
 use eframe::egui::{Event, Rect, Shape, vec2};
+use egui_kittest::kittest::Queryable;
 use nfcp::simulator::SignalOutput;
 use nfgui::{PanelKind, ViewCommand};
 
@@ -101,6 +102,20 @@ fn appears(bench: &Bench, editor: &mut Editor, text: &str) -> bool {
         editor.steps(1);
         has(editor, text)
     })
+}
+
+/// Returns the places of the switch, of the first line below its section and of the last button
+/// of the panel.
+fn rows(editor: &Editor) -> [f32; 3] {
+    [LIVE, "Target", "Open files"].map(|name| editor.harness.get_by_label(name).rect().top())
+}
+
+/// Returns whether the pointer over the text beside the switch shows a text.
+fn tells(editor: &mut Editor, beside: &str, text: &str) -> bool {
+    let center = editor.center(beside);
+    editor.pointer(center);
+    editor.wait(1.0);
+    editor.has_part(text)
 }
 
 #[test]
@@ -210,11 +225,20 @@ fn a_changing_value_moves_nothing() {
 fn an_old_value_goes() {
     let place = Place::new();
     let (bench, mut editor) = live("gui_wires_old", &place);
+    bench.pass_comparison(&mut editor);
+    let before = rows(&editor);
     // The device sends nothing while its time stands still.
     thread::sleep(Duration::from_millis(2100));
     editor.steps(1);
     assert!(!has(&editor, "12.34"));
+    let silent = "Live values: No fresh values from the device";
+    assert!(editor.has_part(silent));
+    assert!(editor.has("No fresh values from the device"));
+    assert_eq!(rows(&editor), before);
     bench.pass_until(&mut editor, |editor| has(editor, "12.34"));
+    editor.steps(1);
+    assert!(!editor.has_part(silent));
+    assert_eq!(rows(&editor), before);
 }
 
 #[test]
@@ -267,22 +291,34 @@ fn another_chip_ends_the_values() {
 fn a_device_without_a_monitor_gives_the_reason() {
     let place = Place::new();
     let (bench, mut editor) = connected("gui_wires_none", &place, &[]);
+    bench.pass_comparison(&mut editor);
+    let before = rows(&editor);
     editor.click(LIVE);
+    editor.steps(1);
+    // The reason before the first answer of the device.
+    assert!(editor.has_part("Live values: "));
+    assert_eq!(rows(&editor), before);
     let missing = "Live values: [monitor error]: Missing monitor in configuration";
     bench.pass_until(&mut editor, |editor| editor.has_part(missing));
+    assert_eq!(rows(&editor), before);
 }
 
 #[test]
-fn a_refused_source_has_its_reason_in_the_panel() {
+fn a_refused_source_has_its_reason_beside_the_switch() {
     let place = Place::new();
     let bench = Bench::running("gui_wires_refused", &place);
     bench.monitor(&[16], &SIGNALS[..1]);
     let mut editor = bench.connected(&place);
     show_device(&mut editor);
+    bench.pass_comparison(&mut editor);
+    let before = rows(&editor);
     editor.click(LIVE);
+    let count = "1 source without a value";
     bench.pass_until(&mut editor, |editor| {
-        has(editor, "12.34") && editor.has_part("No value of lp/int.out: ")
+        has(editor, "12.34") && editor.has(count)
     });
+    assert_eq!(rows(&editor), before);
+    assert!(tells(&mut editor, count, "No value of lp/int.out: "));
 }
 
 /// A change that the configuration does not have keeps the values. Another one ends them.

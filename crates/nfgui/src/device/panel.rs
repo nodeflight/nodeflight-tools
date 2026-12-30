@@ -39,6 +39,8 @@ use crate::jump::description;
 const NAMES: f32 = 64.0;
 /// Least width of the text in the status bar. In less, the icon stands alone.
 const LEAST: f32 = 70.0;
+/// Greatest number of refused sources in a tooltip.
+const REFUSED: usize = 12;
 
 /// Device as the window shows it in a frame.
 #[derive(Clone, Copy)]
@@ -148,21 +150,34 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
     });
 }
 
-/// Shows the switch for the values at the wires, and what keeps them away.
+/// Shows the switch for the values at the wires, and what keeps them away. The text comes and goes
+/// without the user: in a line of its own, it would move the buttons below.
 fn live(ui: &mut Ui, live: &Live, requests: &mut Vec<Request>) {
-    let mut is_on = live.is_on();
-    let switch = ui.checkbox(&mut is_on, "Live values");
-    let switch = switch.on_hover_text("Show the present values of the device at the wires");
-    if switch.changed() {
-        requests.push(Request::View(ViewCommand::ShowLiveValues(is_on)));
-    }
-    if let Some(reason) = live.reason() {
-        ui.add(Label::new(RichText::new(reason).weak()).wrap());
-    }
-    for (source, reason) in live.refused() {
-        let text = format!("No value of {source}: {reason}");
-        ui.add(Label::new(RichText::new(text).weak()).wrap());
-    }
+    ui.horizontal(|ui| {
+        let mut is_on = live.is_on();
+        let switch = ui.checkbox(&mut is_on, "Live values");
+        let switch = switch.on_hover_text("Show the present values of the device at the wires");
+        if switch.changed() {
+            requests.push(Request::View(ViewCommand::ShowLiveValues(is_on)));
+        }
+        let refused = live.refused().count();
+        let text = match (live.reason(), refused) {
+            (Some(reason), _) => reason.to_owned(),
+            (None, 0) => return,
+            (None, _) => format!("{} without a value", counted(refused, "source")),
+        };
+        let label = Label::new(RichText::new(&text).weak()).truncate();
+        let label = ui.add(label.show_tooltip_when_elided(false));
+        label.on_hover_ui(|ui| {
+            ui.label(&text);
+            for (source, reason) in live.refused().take(REFUSED) {
+                ui.label(format!("No value of {source}: {reason}"));
+            }
+            if refused > REFUSED {
+                ui.label(format!("{} more", refused - REFUSED));
+            }
+        });
+    });
 }
 
 fn error(ui: &mut Ui, text: String) {

@@ -1228,12 +1228,15 @@ tell why there are no values:
 | `Several instances of the graph: open one from the graph above` | The tab began with a graph that has several instances |
 | `No wire of the graph has a value to show` | |
 | `Waiting for the first values` | |
+| `No fresh values from the device` | All values are older than 2 s, and the link does not count as lost yet |
 | `No values: a schedule of the device does not run` | |
 | `No values: every monitor of the device is in use` | |
 | `[monitor error]: Missing monitor in configuration` | The project has no block of a monitor module |
 | `[schedule error]: Missing running schedule` | No schedule has run twice |
 
-The panel Device names each source that the device refuses, with its reason.
+In the panel Device, the text stands beside the switch, cut to the width of the panel. The tooltip
+has the full text. When the device refuses sources, the number of them stands there, as in
+`2 sources without a value`, and the tooltip names up to 12 of them with their reasons.
 
 ### Stopped load
 

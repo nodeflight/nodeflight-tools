@@ -70,6 +70,14 @@ struct Sample {
     at: Instant,
 }
 
+impl Sample {
+    /// Returns for how long the value is still the present one; `None` when it is too old.
+    fn rest(&self, now: Instant) -> Option<Duration> {
+        let rest = EXPIRY.checked_sub(now.saturating_duration_since(self.at))?;
+        (!rest.is_zero()).then_some(rest)
+    }
+}
+
 /// What the device has told last.
 enum Flow {
     Nothing,
@@ -246,6 +254,9 @@ impl Live {
             Self::Waiting(reason) => Some(reason),
             Self::Held(_) => Some(CHECKING),
             Self::Shown(stream) => match &stream.flow {
+                // The link of a silent device counts as lost only some time after its values
+                // have gone.
+                Flow::Values if stream.is_silent() => Some("No fresh values from the device"),
                 Flow::Values => None,
                 Flow::Nothing => Some("Waiting for the first values"),
                 Flow::NoSamples => Some("No values: a schedule of the device does not run"),
@@ -278,8 +289,7 @@ impl Live {
         let readings = stream.wires.readings.iter();
         let values = readings.map(|(start, reading)| {
             let sample = stream.samples.get(&reading.source);
-            let rest = |own: &Sample| EXPIRY.checked_sub(now.saturating_duration_since(own.at));
-            let fresh = sample.and_then(|own| Some((own, rest(own).filter(|own| !own.is_zero())?)));
+            let fresh = sample.and_then(|own| Some((own, own.rest(now)?)));
             if let Some((_, rest)) = fresh {
                 ctx.request_repaint_after(rest);
             }
@@ -323,6 +333,13 @@ impl<'a> Aim<'a> {
 }
 
 impl Stream {
+    /// Returns whether it has had values, and all of them are too old.
+    fn is_silent(&self) -> bool {
+        let now = Instant::now();
+        let mut samples = self.samples.values();
+        !self.samples.is_empty() && samples.all(|own| own.rest(now).is_none())
+    }
+
     fn new(run: Run, wires: Wires) -> Self {
         Self {
             run,
