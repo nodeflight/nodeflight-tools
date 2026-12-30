@@ -35,7 +35,9 @@ use crate::paint;
 use crate::picture::{Block, ItemId, Picture, PortId, WireId};
 
 /// Distance of the grid. Positions that `nf-layout` computes are multiples of it.
-pub(crate) const GRID: f32 = 10.0;
+pub(crate) const GRID: f32 = GRID_STEP as f32;
+/// Distance of the lines in the units of the file.
+pub(crate) const GRID_STEP: i32 = 10;
 
 /// Accessible name of the button that takes a message away.
 pub const DISMISS: &str = "Dismiss";

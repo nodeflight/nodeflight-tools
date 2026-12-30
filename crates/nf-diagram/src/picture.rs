@@ -294,9 +294,15 @@ impl Block {
             ..*port
         });
         let (id, name) = (self.id.clone(), self.name.as_str());
-        egui_flowgraph::geom::Block::new(id, name, self.rect, self.orientation, ports)
+        let block = egui_flowgraph::geom::Block::new(id, name, self.rect, self.orientation, ports)
             .with_port_names(self.port_names)
-            .with_text_areas(self.text_areas())
+            .with_text_areas(self.text_areas());
+        // The only port of a flag is in the middle of its side, beside the grid when the
+        // corner is on it.
+        match (self.id.label(), self.ports.first()) {
+            (Some(_), Some(port)) => block.with_snap_port(port.id.clone()),
+            _ => block,
+        }
     }
 
     /// Returns the shape of the symbol; `None` for an item without one.

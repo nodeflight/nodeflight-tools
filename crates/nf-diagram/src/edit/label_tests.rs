@@ -222,18 +222,19 @@ fn a_move_writes_the_ends_of_the_wires() {
     check(act(TEXT, &one), "Move tap of label l", &lines);
 }
 
-/// The flags of the names have a length of 20 and more.
+/// A length of 30 has its centre beside the grid.
 #[test]
-fn a_turn_keeps_the_centre() {
-    let center = |workspace: &Memory, id: &ItemId| {
-        let rects = rects(workspace).into_iter();
-        let found = rects.filter(|(own, _)| own == id).map(|(_, rect)| rect);
-        found.map(|rect| rect.center()).next().expect("item exists")
+fn a_rotation_keeps_the_port_and_a_flip_the_area() {
+    let text = TEXT.replace("label free", "label abc");
+    let block = |workspace: &Memory, id: &ItemId| {
+        let picture = draw(workspace);
+        let block = picture.block(id).expect("item exists");
+        (block.position, block.rect)
     };
-    for id in [label("free"), label("l"), tag("l", "t2")] {
-        let mut workspace = open(TEXT);
+    for id in [label("abc"), label("l"), tag("l", "t2")] {
+        let mut workspace = open(&text);
         let before = support::text(&workspace);
-        let place = center(&workspace, &id);
+        let start = block(&workspace, &id);
         let blocks = vec![id.clone()];
         for _ in 0..4 {
             let action = Event::Rotate {
@@ -241,8 +242,9 @@ fn a_turn_keeps_the_centre() {
             };
             let edit = translate(&draw(&workspace), &action).expect("action is possible");
             apply(&mut workspace, &edit.expect("item turns")).expect("edit applies");
-            assert_eq!(center(&workspace, &id), place, "{id:?}");
+            assert_eq!(block(&workspace, &id).0, start.0, "{id:?}");
         }
+        assert_eq!(block(&workspace, &id), start);
         let without_bends = |text: &str| {
             let lines = text.lines().filter(|line| !line.contains("via "));
             lines.map(str::to_owned).collect::<Vec<_>>()
@@ -255,8 +257,207 @@ fn a_turn_keeps_the_centre() {
         let edit = edit.expect("item turns");
         assert!(edit.label.starts_with("Flip "), "{}", edit.label);
         apply(&mut workspace, &edit).expect("edit applies");
-        assert_eq!(center(&workspace, &id), place, "{id:?}");
+        let (position, rect) = block(&workspace, &id);
+        assert_eq!(rect, start.1, "{id:?}");
+        assert_eq!((position.x % 10, position.y % 10), (0, 0));
         assert!(support::text(&workspace).contains("orient=left"));
+    }
+}
+
+/// Block `a` at a place, with wires to and from `b`.
+fn with_sides(at: &str) -> String {
+    format!(
+        "schedule s
+block a module=gain {{
+    at {at}
+    arg s=s
+    input in from=\"b.out\" side=left
+    input k from=\"b.out\" side=top
+}}
+block b module=gain {{
+    at 600 600
+    arg s=s
+    input in from=\"a.out\"
+}}
+"
+    )
+}
+
+fn place_of(workspace: &Memory, id: &ItemId) -> model::Point {
+    let picture = draw(workspace);
+    picture.block(id).expect("item exists").position
+}
+
+fn anchor(workspace: &Memory, end: &WireId) -> (model::Point, geom::Side) {
+    let picture = draw(workspace);
+    let anchor = Scene::new(&*picture).anchor(end).expect("port exists");
+    (whole(anchor.position), anchor.side)
+}
+
+fn is_on_grid(place: model::Point) -> bool {
+    place.x % 10 == 0 && place.y % 10 == 0
+}
+
+/// The wire between the port and the flag is straight, and the end of the flag is on the
+/// grid along the wire, also when the block is beside it.
+#[test]
+fn a_new_flag_is_in_line_with_its_port_on_every_side() {
+    for at in ["0 0", "3 7", "-14 -26"] {
+        for side in Side::ALL {
+            let text = with_sides(at).replace("side=left", &format!("side={side}"));
+            let mut workspace = open(&text);
+            let edit = label_output(&draw(&workspace), &output("b", "out"), &name("l"));
+            apply(&mut workspace, &edit.expect("output exists")).expect("edit applies");
+            let edit = connect_label(&draw(&workspace), "l", &input("a", "in"));
+            apply(&mut workspace, &edit.expect("input exists")).expect("edit applies");
+            check_line(&workspace, &input("a", "in"), &tag("l", "t1"), side);
+
+            let mut workspace = open(&text);
+            let edit = set_side(&draw(&workspace), &output("a", "out"), side);
+            if let Some(edit) = edit.filter(|_| side != Side::OUTPUT) {
+                apply(&mut workspace, &edit).expect("edit applies");
+            }
+            let wires = Labelled::Wires(output("a", "out"));
+            let edit = named(&draw(&workspace), wires, "m").expect("wire exists");
+            apply(&mut workspace, &edit).expect("edit applies");
+            check_line(&workspace, &output("a", "out"), &label("m"), side);
+            assert!(is_on_grid(place_of(&workspace, &tag("m", "t1"))));
+        }
+    }
+}
+
+fn name(text: &str) -> Name {
+    Name::new(text).expect("name is valid")
+}
+
+fn shown_side(side: Side) -> geom::Side {
+    match side {
+        Side::Left => geom::Side::Left,
+        Side::Right => geom::Side::Right,
+        Side::Top => geom::Side::Top,
+        Side::Bottom => geom::Side::Bottom,
+    }
+}
+
+fn check_line(workspace: &Memory, port: &WireId, flag: &ItemId, side: Side) {
+    let (port, own) = anchor(workspace, port);
+    let place = place_of(workspace, flag);
+    let is_across = matches!(side, Side::Left | Side::Right);
+    let of = |point: model::Point| match is_across {
+        true => (point.x, point.y),
+        false => (point.y, point.x),
+    };
+    let ((along, across), (start, line)) = (of(place), of(port));
+    assert_eq!(own, shown_side(side), "{flag:?}");
+    assert_eq!(across, line, "{side} {port:?} {place:?}");
+    assert_eq!(along % 10, 0, "{side} {port:?} {place:?}");
+    assert!((20..30).contains(&(along - start).abs()), "{side} {along}");
+}
+
+#[test]
+fn a_flag_that_moves_away_gets_on_the_grid() {
+    for side in Side::ALL {
+        let port = output("a", "out");
+        let mut workspace = open(&with_sides("3 7"));
+        if side != Side::OUTPUT {
+            let edit = set_side(&draw(&workspace), &port, side).expect("block exists");
+            apply(&mut workspace, &edit).expect("edit applies");
+        }
+        // The second and the third one find the place of the first one taken.
+        for (index, text) in ["one", "two", "three"].into_iter().enumerate() {
+            let edit = label_output(&draw(&workspace), &port, &name(text));
+            apply(&mut workspace, &edit.expect("output exists")).expect("edit applies");
+            assert_apart(&workspace);
+            let place = place_of(&workspace, &label(text));
+            assert!(index == 0 || is_on_grid(place), "{side} {text} {place:?}");
+        }
+    }
+}
+
+/// One label for each direction, on the grid or beside it.
+fn four(at: [&str; 4]) -> String {
+    let directions = ["right", "left", "up", "down"];
+    let labels = directions.into_iter().zip(at);
+    let labels = labels.map(|(to, at)| format!("label {to} {{\n    at {at} orient={to}\n}}\n"));
+    labels.collect()
+}
+
+const FOUR: [&str; 4] = ["right", "left", "up", "down"];
+
+#[test]
+fn an_arrangement_puts_flags_on_the_grid() {
+    let block = "schedule s\nblock a module=gain {\n    at 0 0\n    arg s=s\n}\n";
+    let text = format!(
+        "{block}{}",
+        four(["203 7", "404 111", "511 318", "622 427"])
+    );
+    let labels = FOUR.map(label);
+    let all: Vec<ItemId> = { labels.iter().cloned() }
+        .chain([self::block("a")])
+        .collect();
+    for act in Act::ALL.into_iter().filter(|act| act.is_arrangement()) {
+        for items in [&labels[..], &all] {
+            let mut workspace = open(&text);
+            let edit = arrange(&draw(&workspace), items, act).expect("items move");
+            apply(&mut workspace, &edit).expect("edit applies");
+            assert_eq!(arrange(&draw(&workspace), items, act), None, "{act:?}");
+            // The block is the first item on both axes, so nothing takes it off the grid.
+            if matches!(act, Act::Align(Alignment::Left | Alignment::Top)) {
+                let place = place_of(&workspace, &self::block("a"));
+                assert_eq!(place, model::Point { x: 0, y: 0 }, "{act:?}");
+            }
+            let axis = match act {
+                Act::Align(Alignment::Left | Alignment::CenterX | Alignment::Right)
+                | Act::Distribute(Axis::X) => Axis::X,
+                _ => Axis::Y,
+            };
+            for command in &edit.commands {
+                let Command::ChangeLabel(change) = command else {
+                    continue;
+                };
+                let place = change.at.expect("label moves");
+                let moved = match axis {
+                    Axis::X => place.x,
+                    Axis::Y => place.y,
+                };
+                assert_eq!(moved % 10, 0, "{act:?} {command:?}");
+            }
+        }
+    }
+    let items = [label("right"), label("left")];
+    let mut workspace = open(&text);
+    let top = Act::Align(Alignment::Top);
+    let edit = arrange(&draw(&workspace), &items, top).expect("items move");
+    apply(&mut workspace, &edit).expect("edit applies");
+    let line = items.map(|id| place_of(&workspace, &id).y);
+    assert_eq!(line, [10, 10]);
+}
+
+#[test]
+fn a_paste_keeps_blocks_and_flags_on_the_grid() {
+    // The last label is beside the grid, at the left of and above all others.
+    let labels = four(["200 0", "200 40", "240 200", "-33 -17"]);
+    let block = "schedule s\nblock a module=gain {\n    at 0 0\n    arg s=s\n}\n";
+    let mut workspace = open(&format!("{block}{labels}"));
+    let near = Point::new(613.0, 408.0);
+    let selections = [
+        vec![label("right")],
+        vec![label("up"), label("left")],
+        vec![self::block("a"), label("up"), label("right")],
+        vec![label("down"), self::block("a"), label("left")],
+        vec![label("right"), label("down")],
+    ];
+    for items in selections {
+        let picture = draw(&workspace);
+        let copied = copy(&picture, &items).expect("items exist");
+        let (edit, _) = paste(&picture, &copied.text, near).expect("is a copy");
+        apply(&mut workspace, &edit).expect("edit applies");
+        assert_apart(&workspace);
+        for id in &edit.select {
+            let is_beside = format!("{id:?}").contains("down");
+            let place = place_of(&workspace, id);
+            assert_eq!(is_on_grid(place), !is_beside, "{items:?} {id:?} {place:?}");
+        }
     }
 }
 

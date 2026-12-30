@@ -24,7 +24,7 @@ use std::fmt;
 
 use egui_flowgraph::Event;
 use egui_flowgraph::geom::{
-    self, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
+    self, Alignment, Axis, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
 };
 use nf_app::command::{
     ChangedLabel, Command, LabelWire, NewBlockKind, NewLabel, Setting, WireChange,
@@ -40,7 +40,7 @@ use nf_core::model::{
 };
 
 use crate::act::{Act, Copied, Missing, Pasted, is_copied};
-use crate::canvas::GRID;
+use crate::canvas::{GRID, GRID_STEP};
 use crate::picture::{ItemId, Picture, PortId, WireId, label_end, outport_end, positions, start};
 
 /// Action of the user on the widget.
@@ -578,8 +578,9 @@ const CLEARANCE: f32 = 20.0;
 const BESIDE: f32 = 100.0;
 /// Distance of a new label or tag from its port.
 const FLAG_GAP: f32 = 20.0;
-/// Smallest distance of a flag that moves off another item.
-const FLAG_CLEARANCE: f32 = 8.0;
+/// Smallest distance of the [`grid_area`] of a flag that moves off another item. Two flags
+/// above each other are then 20 apart, two steps of the grid.
+const FLAG_CLEARANCE: f32 = 4.0;
 /// Text of a new note.
 const NEW_NOTE: &str = "Note";
 
@@ -590,19 +591,89 @@ fn below(last: model::Point) -> Point {
     Point::new(last.x as f32, last.y as f32 + 60.0)
 }
 
-/// Returns the area that a search on the grid keeps free for an item. A flag is lower
-/// than two steps of the grid, and its port is in the middle of the height. With the area
-/// on the grid, the port is on it too.
-fn grid_area(id: &ItemId, rect: Rect) -> Rect {
-    if id.label().is_none() {
-        return rect;
+/// Returns the area that a search on the grid keeps free for an item.
+fn searched_area(id: &ItemId, rect: Rect) -> Rect {
+    match id.label() {
+        Some(_) => grid_area(rect),
+        None => rect,
     }
+}
+
+/// Returns the area of a flag on the grid. A flag is lower than two steps of the grid, and
+/// its port is in the middle of the height. With the area on the grid, the port is on it
+/// too.
+fn grid_area(rect: Rect) -> Rect {
     let wide = |length: f32| match length % GRID == 0.0 {
         true => length,
         false => (length / (2.0 * GRID)).ceil() * 2.0 * GRID,
     };
     let size = Vec2::new(wide(rect.size().x), wide(rect.size().y));
     Rect::from_min_size(rect.center() + size * -0.5, size)
+}
+
+/// Returns the nearest place on the grid.
+fn on_grid(place: model::Point) -> model::Point {
+    let round = |value: i32| {
+        let below = value.rem_euclid(GRID_STEP);
+        let up = if 2 * below >= GRID_STEP { GRID_STEP } else { 0 };
+        value.saturating_sub(below).saturating_add(up)
+    };
+    model::Point {
+        x: round(place.x),
+        y: round(place.y),
+    }
+}
+
+/// Moves the place of a flag away from its port onto the grid. Across the signal it stays
+/// in line with the port, so that the wire is straight.
+fn away_on_grid(place: model::Point, away: geom::Orientation) -> model::Point {
+    let model::Point { x, y } = place;
+    let below = |value: i32| value.saturating_sub(value.rem_euclid(GRID_STEP));
+    let above = |value: i32| match value.rem_euclid(GRID_STEP) {
+        0 => value,
+        beyond => value.saturating_add(GRID_STEP - beyond),
+    };
+    match away {
+        geom::Orientation::Right => model::Point { x: above(x), y },
+        geom::Orientation::Left => model::Point { x: below(x), y },
+        geom::Orientation::Down => model::Point { x, y: above(y) },
+        geom::Orientation::Up => model::Point { x, y: below(y) },
+    }
+}
+
+/// Returns the part of an offset on an axis.
+fn along(axis: Axis, offset: model::Point) -> model::Point {
+    match axis {
+        Axis::X => model::Point { y: 0, ..offset },
+        Axis::Y => model::Point { x: 0, ..offset },
+    }
+}
+
+fn distance(from: model::Point, to: model::Point) -> model::Point {
+    model::Point {
+        x: to.x.saturating_sub(from.x),
+        y: to.y.saturating_sub(from.y),
+    }
+}
+
+/// Prepares the rectangles of a paste for the search on the grid. Returns the offset that
+/// puts the item `leading` on the grid, and the rectangles with it, extended to the grid at
+/// the left and the top. The search then moves all of them by whole steps, also when
+/// another item of the copy is beside the grid.
+fn led_onto_grid(rects: &[Rect], leading: usize) -> (Vec2, Vec<Rect>) {
+    let Some(leading) = rects.get(leading) else {
+        return (Vec2::default(), Vec::new());
+    };
+    let corner = leading.min();
+    let snapped = |place: f32| (place / GRID).round() * GRID;
+    let offset = Point::new(snapped(corner.x), snapped(corner.y)) - corner;
+    let extended = rects.iter().map(|rect| {
+        let rect = rect.translated(offset);
+        let below = |place: f32| (place / GRID).floor() * GRID;
+        let corner = Point::new(below(rect.min().x), below(rect.min().y));
+        Rect::from_corners(corner, rect.max())
+    });
+    (offset, extended.collect())
 }
 
 /// Step of the orientation of an item.
@@ -657,7 +728,18 @@ impl Writer<'_> {
         let new = blocks.filter_map(|(block, position)| {
             let id = ItemId::from(block.id);
             let is_new = id.label().is_some() && !self.0.has(&id);
-            is_new.then_some((block.id, id, block.rect, position))
+            if !is_new {
+                return None;
+            }
+            let away = match id {
+                ItemId::Label(_) => block.orientation,
+                _ => block.orientation.flipped(),
+            };
+            let place = away_on_grid(position, away);
+            let moved = distance(position, place);
+            let rect = block.rect;
+            let rect = rect.translated(Vec2::new(moved.x as f32, moved.y as f32));
+            Some((block.id, id, rect, position, place))
         });
         let new: Vec<_> = new.collect();
         for (node, ..) in &new {
@@ -672,18 +754,20 @@ impl Writer<'_> {
             if covered == Vec2::default() {
                 return model::Point { x: 0, y: 0 };
             }
-            let offset = scene.free_offset(&[rect], rect.center(), FLAG_CLEARANCE, Some(GRID));
+            // The port gets on the grid with the area.
+            let area = [grid_area(rect)];
+            let offset = scene.free_offset(&area, rect.center(), FLAG_CLEARANCE, Some(GRID));
             whole(Point::new(offset.x, offset.y))
         };
         let origin = model::Point { x: 0, y: 0 };
         let (free, covered): (Vec<_>, Vec<_>) = new
             .iter()
-            .partition(|(_, _, rect, _)| offset(&scene, *rect) == origin);
-        for (node, id, rect, position) in free.into_iter().chain(covered) {
+            .partition(|(_, _, rect, ..)| offset(&scene, *rect) == origin);
+        for (node, id, rect, position, place) in free.into_iter().chain(covered) {
             let offset = offset(&scene, *rect);
-            if offset != origin {
-                let place = self.place(id, "", shifted(*position, offset));
-                edit.commands.extend(place);
+            let place = shifted(*place, offset);
+            if place != *position {
+                edit.commands.extend(self.place(id, "", place));
             }
             let moved = Vec2::new(offset.x as f32, offset.y as f32);
             scene.set_rect(node, rect.translated(moved));
@@ -802,16 +886,53 @@ impl Writer<'_> {
     }
 
     /// Aligns or distributes items. `None` when they have their places already.
+    ///
+    /// The ports of flags go to the grid on the axis of the movement. Flags take part in an
+    /// alignment with their [`grid_area`] there, so that one beside the grid does not take
+    /// the others off it.
     fn arrange(&self, items: &[ItemId], act: Act) -> Option<Edit> {
-        let scene = Scene::new(self.0);
-        let moves = match act {
-            Act::Align(alignment) => scene.align(items, alignment),
-            Act::Distribute(axis) => scene.distribute(items, axis),
+        let mut scene = Scene::new(self.0);
+        let (axis, moves) = match act {
+            Act::Align(alignment) => {
+                let axis = match alignment {
+                    Alignment::Left | Alignment::CenterX | Alignment::Right => Axis::X,
+                    Alignment::Top | Alignment::CenterY | Alignment::Bottom => Axis::Y,
+                };
+                let flags = items.iter().filter(|item| item.label().is_some());
+                let flags: Vec<_> = flags.filter_map(|id| self.0.block(id)).collect();
+                let mut moves = BTreeMap::new();
+                for flag in flags {
+                    let onto_grid = along(axis, distance(flag.position, on_grid(flag.position)));
+                    let onto_grid = Vec2::new(onto_grid.x as f32, onto_grid.y as f32);
+                    let area = grid_area(flag.rect).translated(onto_grid);
+                    scene.set_rect(&flag.id, area);
+                    moves.insert(&flag.id, onto_grid);
+                }
+                let aligned = scene.align(items, alignment);
+                for moved in &aligned {
+                    let id = &self.0.block(&moved.block)?.id;
+                    let offset = moves.entry(id).or_default();
+                    *offset = *offset + moved.offset;
+                }
+                (axis, moves)
+            }
+            Act::Distribute(axis) => {
+                let moves = scene.distribute(items, axis);
+                let moves = moves
+                    .iter()
+                    .map(|moved| Some((&self.0.block(&moved.block)?.id, moved.offset)));
+                (axis, moves.collect::<Option<_>>()?)
+            }
             Act::Copy | Act::Cut | Act::Paste | Act::Duplicate | Act::Subsystem => return None,
         };
-        let moves = moves.iter().map(|moved| {
-            let offset = Point::new(moved.offset.x, moved.offset.y);
-            (&moved.block, whole(offset))
+        let moves = moves.into_iter().filter_map(|(id, offset)| {
+            let offset = whole(Point::new(offset.x, offset.y));
+            if id.label().is_none() {
+                return Some((id, offset));
+            }
+            let present = self.0.block(id)?.position;
+            let place = on_grid(shifted(present, offset));
+            Some((id, along(axis, distance(present, place))))
         });
         let moves: BTreeMap<&ItemId, model::Point> = moves
             .filter(|(_, offset)| *offset != model::Point { x: 0, y: 0 })
@@ -893,9 +1014,23 @@ impl Writer<'_> {
         let new: HashSet<&ItemId> = items.iter().collect();
         let blocks = diagram.iter().flat_map(|diagram| diagram.blocks());
         let rects = blocks.map(|block| (ItemId::from(block.id), block.rect));
-        let rects = rects.filter(|(id, _)| new.contains(id));
-        let rects: Vec<Rect> = rects.map(|(id, rect)| grid_area(&id, rect)).collect();
-        let offset = Scene::new(self.0).free_offset(&rects, near, CLEARANCE, Some(GRID));
+        let rects: Vec<_> = rects.filter(|(id, _)| new.contains(id)).collect();
+        let areas = rects.iter().map(|(id, rect)| searched_area(id, *rect));
+        let areas: Vec<Rect> = areas.collect();
+        // What is on the grid stays on it. Without such an item, a block gets on it.
+        let leading = (0..areas.len()).min_by_key(|&index| {
+            let corner = areas[index].min();
+            let is_beside = corner.x % GRID != 0.0 || corner.y % GRID != 0.0;
+            let rank = match rects[index].0 {
+                ItemId::Block(_) => 0,
+                ItemId::Label(_) | ItemId::Tag { .. } => 1,
+                ItemId::Note(_) | ItemId::Inport(_) | ItemId::Outport(_) => 2,
+            };
+            (is_beside, rank)
+        });
+        let (onto_grid, areas) = led_onto_grid(&areas, leading.unwrap_or_default());
+        let offset = Scene::new(self.0).free_offset(&areas, near, CLEARANCE, Some(GRID));
+        let offset = onto_grid + offset;
         let offset = whole(Point::new(offset.x, offset.y));
         let paste = project.paste(path, copy, offset)?;
         let pasted = Pasted {
@@ -1025,24 +1160,27 @@ impl Writer<'_> {
         ))
     }
 
-    /// Turns a label or a tag. Its place in the file is the end of its wires, which goes
-    /// round the centre.
+    /// Turns a label or a tag. A rotation goes round the end of its wires, which is its
+    /// place in the file, so that the port stays on the grid or in line with another port.
+    /// A flip keeps the area and moves the port to the opposite end.
     fn turn_flag(&self, id: &ItemId, turn: Turn) -> Option<Command> {
         let drawn = self.0.block(id)?;
-        let (rect, orientation) = match turn {
-            Turn::Rotate => (drawn.rect.rotated(), drawn.orientation.rotated()),
-            Turn::Flip => (drawn.rect, drawn.orientation.flipped()),
+        let (at, orientation) = match turn {
+            Turn::Rotate => (None, drawn.orientation.rotated()),
+            Turn::Flip => {
+                let orientation = drawn.orientation.flipped();
+                // The wire of a label enters at the tail, those of a tag leave at the point.
+                let side = match id {
+                    ItemId::Label(_) => orientation.canvas_side(geom::Side::Left),
+                    _ => orientation.canvas_side(geom::Side::Right),
+                };
+                (Some(whole(middle(drawn.rect, side))), orientation)
+            }
         };
-        // The wire of a label enters at the tail, those of a tag leave at the point.
-        let side = match id {
-            ItemId::Label(_) => orientation.canvas_side(geom::Side::Left),
-            _ => orientation.canvas_side(geom::Side::Right),
-        };
-        let at = whole(middle(rect, side));
         let orient = Some(model_orientation(orientation));
         Some(match id {
             ItemId::Label(name) => Command::ChangeLabel(ChangedLabel {
-                at: Some(at),
+                at,
                 orient,
                 ..self.kept_label(name)?
             }),
@@ -1050,7 +1188,7 @@ impl Writer<'_> {
                 graph: self.graph(),
                 label: Name::new(label)?,
                 name: Name::new(tag)?,
-                at: Some(at),
+                at,
                 orient,
             },
             _ => return None,
@@ -1473,7 +1611,7 @@ impl Writer<'_> {
         let rect = diagram.and_then(|diagram| {
             let mut blocks = diagram.blocks();
             let block = blocks.find(|block| ItemId::from(block.id) == id)?;
-            Some(grid_area(&id, block.rect))
+            Some(searched_area(&id, block.rect))
         });
         let command = match rect {
             Some(rect) => {

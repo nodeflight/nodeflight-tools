@@ -253,7 +253,10 @@ a port that shows a sign or nothing appears under the pointer.
 A port name that is longer than its block is smaller. One that is still too long ends with
 an ellipsis, and the whole name appears under the pointer on the port.
 
-Blocks move on a grid of 10 and align with their neighbours. Bends that a move
+Blocks move on a grid of 10 and align with their neighbours. A [label](#labels) or a tap
+moves by the end of its wires instead of its corner: this end aligns with the ports of other
+items, and otherwise is on the grid. In a selection, the item under the pointer decides.
+`Alt` during the drag turns this off. Bends that a move
 makes obsolete go in the same step. An edit of a graph that has changed since the
 window showed it fails and changes nothing, and a drag ends when the graph below
 it changes. An open menu, an open field for a name and a drag from the catalog belong
@@ -415,7 +418,8 @@ to inputs elsewhere in the graph without a wire across it. A tap is a `tag` in t
 the [commands](commands.md) and in the panel Changes. Label and tap are flags with the
 name, which point in the direction of the signal and have the colour of its type. Flags of
 the type `arming` have the dashed line of the arming wires. Flags are selected, moved,
-rotated, flipped, copied and deleted like blocks. All flags with the name of a selected one
+rotated, flipped, copied and deleted like blocks. A rotation goes round the end of the
+wires. All flags with the name of a selected one
 have a wide line around them.
 
 | Menu of | Entry | Effect |
@@ -437,6 +441,9 @@ have a wide line around them.
   with the reason, which names the item that has it: `used by block armed`. `Show block armed`
   closes the dialog and selects the item. A refused rename in the graph or in the panel
   Inspector has the same button.
+- A new flag beside a port is in line with it, so that the wire is straight. On another item,
+  it moves to the nearest free place on the grid. A flag that is beside the grid in the file
+  stays there until it is moved.
 - A tap without readers is no error. Wires are drawn from it as from an output.
 - The text under the pointer on a label has its source and the numbers of its taps and
   readers.
@@ -498,8 +505,9 @@ text. A later change of the graph does not change the copy.
 ### Alignment
 
 `Align` puts the edges or the centres of at least two blocks, notes or ports on one line,
-and `Distribute` makes the gaps between at least three of them equal. All places are on
-the grid.
+and `Distribute` makes the gaps between at least three of them equal. Labels and taps take
+part with an area that is 20 across the signal, and the end of their wires goes to the
+nearest place on the grid.
 
 ### New graphs
 

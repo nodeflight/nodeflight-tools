@@ -1298,6 +1298,42 @@ fn a_flag_is_selected_moved_and_deleted_as_a_block() {
     assert_eq!(edits[1].lost, ["g.in", "g.k", "h.in"]);
 }
 
+/// The end of the wires snaps, not the corner. Beside the grid before, it gets on it.
+#[test]
+fn a_dragged_flag_has_its_port_on_the_grid_in_every_direction() {
+    for to in ["right", "left", "up", "down"] {
+        for start in ["120 80", "117 84"] {
+            let text = format!(
+                "schedule a\nlabel l {{\n    at 0 0\n    tag t1 {{\n        at {start} orient={to}\n    \
+                 }}\n}}\nnote \"i\" {{\n    at 0 200\n}}\nnote \"j\" {{\n    at 200 200\n}}\n"
+            );
+            let mut test = Test::new(&text);
+            let (from, scale) = (flags(&test, "l")[1], test.scale());
+            let end = from + vec2(43.0, 38.0) * scale;
+            test.pointer(from);
+            test.press(from, true);
+            for part in [0.3, 0.6, 1.0] {
+                test.pointer(from + (end - from) * part);
+            }
+            test.press(end, false);
+            test.0.run();
+            assert_eq!(test.labels(), ["Move tap of label l"]);
+            let place = format!(
+                "at 160 120{}",
+                match to {
+                    "right" => String::new(),
+                    to => format!(" orient={to}"),
+                }
+            );
+            assert!(
+                test.text().contains(&place),
+                "{to} {start}: {}",
+                test.text()
+            );
+        }
+    }
+}
+
 #[test]
 fn a_frame_from_an_empty_place_selects_flags() {
     let mut test = Test::new(LABELS);
