@@ -374,9 +374,12 @@ impl Editor {
         !node.accesskit_node().is_disabled()
     }
 
+    /// Returns whether the user can type in a field. One that waits for something, such as the
+    /// end of a write, is a text that is read only, and is not disabled.
     pub fn is_enabled_field(&self, name: &str) -> bool {
         let node = self.harness.get_by_label(name);
-        !node.accesskit_node().is_disabled()
+        let node = node.accesskit_node();
+        !node.is_disabled() && !node.is_read_only()
     }
 
     pub fn key(&mut self, modifiers: Modifiers, key: Key) {

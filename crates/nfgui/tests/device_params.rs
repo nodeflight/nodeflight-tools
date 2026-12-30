@@ -27,6 +27,7 @@ use std::time::Duration;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, Pos2, ViewportId, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
+use nfcp::param::Value;
 use nfcp::simulator::{Fault, Trigger};
 use nfgui::{PanelKind, ViewCommand};
 
@@ -75,19 +76,30 @@ fn run_elsewhere(bench: &Bench, arguments: &[&str]) -> String {
     }
 }
 
-/// Returns the value that the device has, by another program.
+/// Returns the value that the device has. The session of the editor goes on.
 fn on_device(bench: &Bench, name: &str) -> String {
-    let text = run_elsewhere(bench, &["vars", "get", name]);
-    let value: f32 = text.trim().parse().expect("value is a number");
-    format!("{value:?}")
+    match bench.device().simulator().parameter(name) {
+        Some(Value::Float(value)) => format!("{value:?}"),
+        other => panic!("{name} is no number: {other:?}"),
+    }
 }
 
-/// Sets a value as another program does, in a session of its own. Returns the number of its
-/// writes, as one that loses its session after the write repeats it.
-fn set_elsewhere(bench: &Bench, assignment: &str) -> usize {
-    let start = executed(bench, SET);
+/// Sets a value as another program does, in a session of its own. The editor can lose its link
+/// by it, and has no field of the device until it has a new session.
+fn set_elsewhere(bench: &Bench, assignment: &str) {
     run_elsewhere(bench, &["vars", "set", assignment]);
-    executed(bench, SET) - start
+}
+
+/// Sets a value over a second link of the device. The session of the editor goes on, so that
+/// its fields and buttons stay.
+fn set_beside(bench: &Bench, name: &str, value: f32) {
+    let simulator = bench.device().simulator();
+    simulator.set_parameter(name, Value::Float(value));
+}
+
+/// Returns whether a field is on the window with a value.
+fn shows(editor: &Editor, field: &str, value: &str) -> bool {
+    editor.has(field) && editor.value(field) == value
 }
 
 /// Returns the number of requests of an operation that the device has executed.
@@ -155,7 +167,7 @@ fn a_value_goes_to_the_device_and_changes_no_file() {
     assert_eq!(executed(&bench, SET), 0);
 
     send(&mut editor, DEVICE_GAIN, "12.5");
-    bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == "12.5");
+    bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "12.5"));
     assert_eq!(executed(&bench, SET), 1);
     assert_eq!(editor.value(GAIN), "10.0");
     assert!(!editor.is_enabled("Undo") && !editor.has_part("Unsaved"));
@@ -246,7 +258,7 @@ fn a_reverted_value_changes_the_device_alone() {
     send(&mut editor, DEVICE_GAIN, "12.5");
     bench.pass_until(&mut editor, |editor| editor.has(REVERT_GAIN));
     editor.push(REVERT_GAIN);
-    bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == "10.0");
+    bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "10.0"));
     bench.pass_until(&mut editor, |editor| has_status(editor, "runs the project"));
     assert!(!editor.is_enabled("Undo"));
     assert_eq!(on_device(&bench, "lp/gain"), "10.0");
@@ -260,38 +272,35 @@ fn a_change_since_the_display_refuses_every_action() {
 
     // The text belongs to the value from before its first character.
     editor.type_into(DEVICE_GAIN, "20");
-    set_elsewhere(&bench, "lp/gain=12");
+    set_beside(&bench, "lp/gain", 12.0);
     bench.pass_until(&mut editor, |editor| has_status(editor, "1 value differs"));
     editor.key(Modifiers::NONE, Key::Enter);
     bench.pass_until(&mut editor, |editor| editor.has(changed));
     assert_eq!(on_device(&bench, "lp/gain"), "12.0");
     give_up(&mut editor);
-    bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == "12.0");
+    bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "12.0"));
 
     // The window does not know of the other change yet.
     let start = executed(&bench, SET);
-    let mut writes = 0;
     for button in [KEEP_GAIN, REVERT_GAIN] {
-        let value = if button == KEEP_GAIN { "13.0" } else { "14.0" };
+        let new = if button == KEEP_GAIN { 13.0 } else { 14.0 };
+        let value = format!("{new:?}");
+        let value = value.as_str();
         // The buttons stay dimmed while the pointer is at the last click.
         editor.pointer(Pos2::ZERO);
         bench.pass_until(&mut editor, |editor| can_click(editor, button));
         editor.reveal(button);
-        writes += set_elsewhere(&bench, &format!("lp/gain={value}"));
+        set_beside(&bench, "lp/gain", new);
         editor.click(button);
         let refused = "[device error]: Not confirmed";
         bench.pass_until(&mut editor, |editor| {
             editor.has_part(refused) || editor.value(DEVICE_GAIN) == value
         });
-        bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == value);
+        bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, value));
         assert_eq!(editor.value(GAIN), "10.0");
         assert_eq!(on_device(&bench, "lp/gain"), value);
     }
-    assert_eq!(
-        executed(&bench, SET),
-        start + writes,
-        "those of the other program"
-    );
+    assert_eq!(executed(&bench, SET), start);
     assert!(!editor.is_enabled("Undo"));
 }
 
@@ -308,11 +317,12 @@ fn a_foreign_change_holds_the_actions_for_a_moment() {
         assert!(can_click(&editor, name), "{name}");
     }
 
-    let mut last = "12.0";
-    for (button, new) in [(KEEP_GAIN, "13.0"), (REVERT_GAIN, "14.0")] {
+    let mut last = "12.0".to_owned();
+    for (button, new) in [(KEEP_GAIN, 13.0), (REVERT_GAIN, 14.0)] {
         editor.reveal(button);
         let place = editor.harness.get_by_label(button).rect().center();
-        set_elsewhere(&bench, &format!("lp/gain={new}"));
+        set_beside(&bench, "lp/gain", new);
+        let new = format!("{new:?}");
         let writes = executed(&bench, SET);
         bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) != last);
         assert_eq!(editor.value(DEVICE_GAIN), new);
@@ -339,7 +349,7 @@ fn a_foreign_change_holds_the_actions_for_a_moment() {
         last = new;
         if button == REVERT_GAIN {
             editor.click(button);
-            bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == "10.0");
+            bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "10.0"));
             assert_eq!(on_device(&bench, "lp/gain"), "10.0");
         }
     }
@@ -349,7 +359,7 @@ fn a_foreign_change_holds_the_actions_for_a_moment() {
     set_elsewhere(&bench, "lp/gain=15");
     bench.pass_until(&mut editor, |editor| can_click(editor, KEEP_GAIN));
     editor.push(KEEP_GAIN);
-    bench.pass_until(&mut editor, |editor| editor.value(GAIN) == "15.0");
+    bench.pass_until(&mut editor, |editor| shows(editor, GAIN, "15.0"));
 }
 
 /// A write of the window shows the value that the user has entered.
@@ -360,7 +370,8 @@ fn an_own_change_holds_no_action() {
     bench.pass(Duration::from_secs(1));
     editor.wait(0.6);
     send(&mut editor, DEVICE_GAIN, "12.5");
-    // The field is dimmed until the write has ended.
+    // The new value can come a frame before the end of the write, which makes the field one to
+    // type in again.
     bench.pass_until(&mut editor, |editor| {
         editor.has(KEEP_GAIN) && editor.is_enabled_field(DEVICE_GAIN)
     });
@@ -380,7 +391,7 @@ fn with_late_change(name: &str, place: &Place, button: &str) -> (Bench, Editor) 
     editor.reveal(button);
     // The thread of the editor could tell the window of the change before the click.
     bench.silence(true);
-    set_elsewhere(&bench, "lp/gain=13");
+    set_beside(&bench, "lp/gain", 13.0);
     editor.steps(2);
     assert!(editor.has("12.0 1/s"), "{}", editor.texts());
     editor.click(button);
@@ -459,7 +470,7 @@ fn outlives_no_change(name: &str, present: &str, change: impl Fn(&Bench, &mut Ed
         // The field takes an entry for the present value.
         bench.pass_until(&mut editor, |editor| editor.has(field));
         send(&mut editor, field, "30");
-        bench.pass_until(&mut editor, |editor| editor.value(field) == "30.0");
+        bench.pass_until(&mut editor, |editor| shows(editor, field, "30.0"));
         bench.pass_until(&mut editor, |_| executed(&bench, SET) == writes + 1);
         assert_eq!(on_device(&bench, "lp/gain"), "30.0");
     }
@@ -493,7 +504,7 @@ fn a_change_by_another_program_gives_up_a_text() {
     for (index, key) in [Key::Enter, Key::Tab].into_iter().enumerate() {
         let name = format!("gui_params_overtaken_{index}");
         outlives_no_change(&name, "12.0", |bench, editor, field| {
-            set_elsewhere(bench, "lp/gain=12");
+            set_beside(bench, "lp/gain", 12.0);
             bench.pass_until(editor, |editor| has_status(editor, "1 value differs"));
             assert_eq!(editor.value(field), "20");
             editor.key(Modifiers::NONE, key);
@@ -532,10 +543,7 @@ fn a_lost_link_ends_a_write_without_a_result() {
         is_refused(editor, "Device can have the new value")
     });
     // The window shows what the device has when it is back.
-    bench.pass_until(&mut editor, |editor| editor.has(DEVICE_GAIN));
-    give_up(&mut editor);
-    editor.settle();
-    assert_eq!(editor.value(DEVICE_GAIN), "20.0");
+    bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "20.0"));
     assert_eq!(on_device(&bench, "lp/gain"), "20.0");
 }
 
@@ -562,7 +570,7 @@ fn a_device_that_is_back_after_several_errors_takes_values() {
     });
     assert_eq!(executed(&bench, SET), 1);
     editor.push(KEEP_GAIN);
-    bench.pass_until(&mut editor, |editor| editor.value(GAIN) == "12.5");
+    bench.pass_until(&mut editor, |editor| shows(editor, GAIN, "12.5"));
     assert_eq!(on_device(&bench, "lp/gain"), "12.5");
 }
 
@@ -577,10 +585,9 @@ fn a_write_that_meets_a_new_session_has_an_end() {
         simulator.inject(fault, Trigger::on(SET.0, SET.1));
         editor.key(Modifiers::NONE, Key::Enter);
         bench.pass_until(&mut editor, |editor| is_refused(editor, "["));
-        bench.pass_until(&mut editor, |editor| editor.has(DEVICE_GAIN));
-        give_up(&mut editor);
+        bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "10.0"));
+        // The message of this round says nothing about the next one.
         editor.wait(10.0);
-        assert_eq!(editor.value(DEVICE_GAIN), "10.0");
     }
 }
 
@@ -682,7 +689,7 @@ fn a_write_does_not_wait_for_a_file() {
     editor.write("12.5");
     let start = simulator.requests().len();
     editor.key(Modifiers::NONE, Key::Enter);
-    bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == "12.5");
+    bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "12.5"));
     let operations = bench.device().operations(start);
     let set = operations.iter().position(|own| *own == SET);
     let set = set.expect("device has the request");
@@ -729,7 +736,7 @@ fn a_value_of_the_device_has_the_unit_of_the_project() {
     editor.settle();
     assert_eq!(executed(&bench, SET), 0);
     send(&mut editor, RATE, "1200 rpm");
-    bench.pass_until(&mut editor, |editor| editor.value(RATE) == "20");
+    bench.pass_until(&mut editor, |editor| shows(editor, RATE, "20"));
     assert_eq!(on_device(&bench, "rate"), "125.663704");
     show(&mut editor, PanelKind::Device);
     bench.pass_until(&mut editor, |editor| {
@@ -912,6 +919,6 @@ fn a_client_sends_nothing_to_the_device() {
     editor.wait(2.0);
     assert_eq!(executed(&bench, SET), 0);
     editor.key(Modifiers::NONE, Key::Enter);
-    bench.pass_until(&mut editor, |editor| editor.value(DEVICE_GAIN) == "20.0");
+    bench.pass_until(&mut editor, |editor| shows(editor, DEVICE_GAIN, "20.0"));
     assert_eq!(executed(&bench, SET), 1);
 }

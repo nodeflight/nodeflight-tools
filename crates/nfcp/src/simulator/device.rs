@@ -116,9 +116,9 @@ pub struct Device {
     phase: Phase,
     session: Option<Session>,
     last: Option<Exchange>,
-    parameters: Vec<Parameter>,
+    pub parameters: Vec<Parameter>,
     pub monitors: Monitors,
-    changes: u32,
+    pub changes: u32,
     restart_requested: Option<Restart>,
 }
 

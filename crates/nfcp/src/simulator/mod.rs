@@ -40,7 +40,7 @@ pub use monitor::{MonitorSetup, Run, Signal, SignalOutput};
 use crate::cap::{Module, Peripheral, Resource};
 use crate::clock::Clock;
 use crate::identity::{BuildId, Commit, Digest};
-use crate::param::Parameter;
+use crate::param::{Parameter, Setting, Value};
 use crate::state::{LoadStatus, Schedule};
 use crate::transport::Transport;
 use link::Link;
@@ -269,6 +269,37 @@ impl Simulator {
     /// Sets the prohibit-write input.
     pub fn set_prohibit_write(&self, prohibit: bool) {
         self.lock().device.prohibit_write = prohibit;
+    }
+
+    /// Returns the present value of a parameter.
+    pub fn parameter(&self, name: &str) -> Option<Value> {
+        let device = &self.lock().device;
+        let own = device
+            .parameters
+            .iter()
+            .find(|own| own.name.as_str() == name);
+        own.map(|own| own.setting.value())
+    }
+
+    /// Writes a parameter without a request, as a second link of the device does. The range is
+    /// not checked.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the parameter does not exist or has another type.
+    pub fn set_parameter(&self, name: &str, value: Value) {
+        let device = &mut self.lock().device;
+        let own = device
+            .parameters
+            .iter_mut()
+            .find(|own| own.name.as_str() == name);
+        match (&mut own.expect("parameter exists").setting, value) {
+            (Setting::Float { value, .. }, Value::Float(new)) => *value = new,
+            (Setting::Bool { value }, Value::Bool(new)) => *value = new,
+            (Setting::Int { value, .. }, Value::Int(new)) => *value = new,
+            (setting, new) => panic!("type of {setting:?} is not the one of {new:?}"),
+        }
+        device.changes += 1;
     }
 
     /// Returns the content of a stored file.
