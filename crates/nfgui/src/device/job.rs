@@ -16,18 +16,20 @@
 
 //! Jobs of the window that take the port of the device from the connection.
 
-use super::update;
+use super::{deploy, update};
 
 /// Job with the way for its reports.
 #[derive(Debug)]
 pub enum Assignment {
     Update(Box<update::Assignment>),
+    Deployment(Box<deploy::Assignment>),
 }
 
 impl Assignment {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Update(_) => Kind::Update,
+            Self::Deployment(_) => Kind::Deployment,
         }
     }
 }
@@ -36,6 +38,7 @@ impl Assignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Update,
+    Deployment,
 }
 
 impl Kind {
@@ -43,6 +46,7 @@ impl Kind {
     pub fn title(self) -> &'static str {
         match self {
             Self::Update => "Firmware update",
+            Self::Deployment => "Deployment",
         }
     }
 
@@ -50,6 +54,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Update => "firmware update",
+            Self::Deployment => "deployment",
         }
     }
 
@@ -57,6 +62,7 @@ impl Kind {
     pub fn barrier(self) -> &'static str {
         match self {
             Self::Update => "Firmware update runs",
+            Self::Deployment => "Deployment runs",
         }
     }
 }

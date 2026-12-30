@@ -73,6 +73,7 @@ impl Gap {
             Self::Connected => "-- Connected --",
             Self::Lost => "-- Link lost --",
             Self::Job(Job::Update) => "-- Firmware update --",
+            Self::Job(Job::Deployment) => "-- Deployment --",
             Self::Reconnected => "-- Connected again, log lines missed --",
             Self::Restarted => "-- Device restarted, first log lines missed --",
         }
@@ -126,6 +127,11 @@ impl Buffer {
     #[cfg(test)]
     pub fn texts(&self) -> impl Iterator<Item = String> {
         self.entries.iter().map(|entry| entry.text().to_owned())
+    }
+
+    #[cfg(test)]
+    pub fn times(&self) -> impl Iterator<Item = Duration> {
+        self.entries.iter().map(|entry| entry.at)
     }
 
     pub fn clear(&mut self) {

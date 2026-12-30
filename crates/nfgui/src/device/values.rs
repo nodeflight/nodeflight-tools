@@ -206,6 +206,16 @@ impl Values {
         self.compared = None;
     }
 
+    /// Returns the configuration of the device. Fails with the reasons in lines, or with `None`
+    /// while the read has not ended.
+    pub fn running(&self) -> Result<&RunningConfiguration, Option<&[String]>> {
+        match &self.running {
+            Running::Known(running) => Ok(running),
+            Running::Failed { reasons, .. } => Err(Some(reasons)),
+            Running::Unasked | Running::Asked { .. } => Err(None),
+        }
+    }
+
     /// Compares the values with a build of the project, unless that is done. `is_current`
     /// tells that it is the one of the present state.
     pub fn compare(&mut self, build: Option<&Arc<Build>>, is_current: bool) {

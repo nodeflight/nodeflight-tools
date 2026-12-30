@@ -22,6 +22,15 @@
 mod chooser;
 mod compare;
 mod content;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "the window has no dialog for a deployment yet"
+    )
+)]
+mod deploy;
 mod files;
 mod job;
 mod live;
@@ -50,6 +59,7 @@ use crate::document::{Compiled, Document};
 use crate::host::Wake;
 use crate::inspector::Entry;
 use content::{FileState, OpenFile, Progress};
+use deploy::Deployments;
 use files::{Folder, Folders};
 use live::Barrier;
 use update::{Connected, Demand, Updates};
@@ -143,6 +153,7 @@ pub struct Device {
     refusals: Vec<String>,
     /// A job can go on without a connection.
     updates: Updates,
+    deployments: Deployments,
     last_ticket: u64,
 }
 
@@ -253,6 +264,7 @@ impl Device {
     pub fn new(access: Arc<dyn DeviceAccess>, backups: PathBuf, wake: Wake) -> Self {
         Self {
             updates: Updates::new(backups, wake.clone()),
+            deployments: Deployments::default(),
             access,
             wake,
             link: Link::Disconnected(Cause::User),
@@ -275,12 +287,19 @@ impl Device {
     /// Returns whether the panel and the status bar show something of a device, which AI
     /// clients do not see.
     pub fn is_private(&self) -> bool {
-        !matches!(self.link, Link::Disconnected(Cause::User)) || !self.updates.is_idle()
+        !matches!(self.link, Link::Disconnected(Cause::User))
+            || !self.updates.is_idle()
+            || !self.deployments.is_idle()
     }
 
     /// Returns the kind of the job that runs, with or without a connection.
     pub fn job(&self) -> Option<JobKind> {
-        self.updates.is_working().then_some(JobKind::Update)
+        if self.updates.is_working() {
+            Some(JobKind::Update)
+        } else {
+            let has_port = self.deployments.has_port();
+            has_port.then_some(JobKind::Deployment)
+        }
     }
 
     pub fn updates(&self) -> &Updates {
@@ -305,8 +324,11 @@ impl Device {
     }
 
     /// Carries out a button of the window for updates. Returns what is left to do, and the
-    /// same as [`disconnect`](Self::disconnect).
+    /// same as [`disconnect`](Self::disconnect). Begins no job during a deployment or a restart.
     pub fn update(&mut self, act: UpdateAct) -> (Option<UpdateStep>, Vec<Event>) {
+        if act.begins_job() && self.deployments.is_working() {
+            return (None, Vec::new());
+        }
         match self.updates.act(act) {
             None => (None, Vec::new()),
             Some(Demand::Choose(choice, start)) => {
@@ -523,8 +545,8 @@ impl Device {
     }
 
     /// Ends the connection. The thread ends the session on the device by itself. Returns the
-    /// changes of values whose ends the window does not learn any more. Does nothing while an
-    /// update changes the flash.
+    /// changes of values whose ends the window does not learn any more. A deployment that renames
+    /// its files goes on to the last one. Does nothing while an update changes the flash.
     pub fn disconnect(&mut self) -> Vec<Event> {
         if !self.updates.stop() {
             return Vec::new();
@@ -537,6 +559,7 @@ impl Device {
         let ended = self.end_tasks(VALUE_CONNECTION_ENDED);
         self.expire_file();
         self.live.interrupt();
+        self.deployments.end_connection();
         // The last lines can have arrived since the last frame.
         for _ in 0..MESSAGES {
             match self.link.worker().and_then(Worker::next) {
@@ -601,6 +624,17 @@ impl Device {
                     found.extend(self.end_task(ticket, result));
                     continue;
                 }
+                Message::Answer(Answer::Looked { ticket, result }) => {
+                    self.deployments.take_look(ticket, result);
+                    continue;
+                }
+                Message::Answer(Answer::Restarted { ticket, result }) => {
+                    let changed = self.deployments.take_restart(ticket, result);
+                    if let Some((purpose, cause)) = changed {
+                        self.return_to_question(purpose, cause);
+                    }
+                    continue;
+                }
                 Message::Live { run, at, news } => {
                     self.live.take(&run, at, news);
                     continue;
@@ -612,6 +646,7 @@ impl Device {
             }
             match message {
                 Message::Working(kind) => {
+                    self.deployments.interrupt(kind.title());
                     self.live.interrupt();
                     self.stop_read(&format!("[file error]: Read ended by {}", kind.name()));
                     found.extend(self.end_tasks(&format!(
@@ -620,11 +655,13 @@ impl Device {
                     )));
                 }
                 Message::Lost(_) => {
+                    self.deployments.interrupt("Link to device lost");
                     self.live.interrupt();
                     self.stop_read(LINK_LOST);
                     found.extend(self.end_tasks(VALUE_LINK_LOST));
                 }
                 Message::Ended(_) => {
+                    self.deployments.end_connection();
                     self.live.interrupt();
                     self.stop_read(CONNECTION_ENDED);
                     found.extend(self.end_tasks(VALUE_CONNECTION_ENDED));
@@ -643,6 +680,7 @@ impl Device {
                 }
             }
         }
+        self.follow_deployment();
         let connected = self.connected();
         self.updates.poll(connected.as_ref());
         found

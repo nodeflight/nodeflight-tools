@@ -150,6 +150,20 @@ pub enum Act {
     Close,
 }
 
+impl Act {
+    /// Returns whether the button begins a job.
+    pub fn begins_job(self) -> bool {
+        match self {
+            Self::Start | Self::Look | Self::Go(Way::Look) => true,
+            Self::Cancel
+            | Self::LeaveBoard
+            | Self::Choose(_)
+            | Self::Go(Way::TryAgain | Way::RestoreBackup)
+            | Self::Close => false,
+        }
+    }
+}
+
 /// What the owner of the window does for an [`Act`].
 #[derive(Debug)]
 pub enum Order {

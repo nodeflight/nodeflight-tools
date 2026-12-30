@@ -32,21 +32,24 @@ use nf_core::netlist::SourceFile;
 use nf_device::build::Build;
 use nf_device::cancel::{Cancel, Interruptible};
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
+use nf_device::deploy::{Changed, Event as DeployEvent};
 use nf_device::failure::{Failure, is_silent};
 use nf_device::live::{Event, LiveError, LiveValues};
 use nf_device::parameters::{self, Parameters, PartialParameters, SetError, WriteError};
 use nf_device::partial::{PartialFile, Progress};
 use nf_device::port::PortIdentity;
+use nf_device::restart::{Restarted, Unrestarted, restart_seen};
 use nf_device::running::{PartialConfiguration, RunningConfiguration};
 use nf_device::state::State;
 use nfcp::client::{FileRead, Logged, UptimeSample};
-use nfcp::file::{DevicePath, Entry, EntryName, List};
+use nfcp::file::{Close, DevicePath, Entry, EntryName, List};
 use nfcp::monitor::Source;
 use nfcp::param::{ParameterName, Value};
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use super::content::Content;
+use super::deploy::{self, Errand, Fault, Looked, Seen, Unstarted};
 use super::files::Folder;
 use super::job::{Assignment, Kind};
 use super::log::{self, Gap};
@@ -66,6 +69,7 @@ const LAST_WAIT: Duration = Duration::from_millis(600);
 
 /// Time between two messages about the progress of a file.
 const PROGRESS: Duration = Duration::from_millis(100);
+const READ_LOOK: &str = "[file error]: Read ended by look before deployment";
 /// Largest file that the thread reads for the window, in bytes.
 pub const LARGEST: u32 = 16 * 1024 * 1024;
 
@@ -79,7 +83,7 @@ pub struct Ticket(pub u64);
 
 /// Work of the thread for the window. Each one except [`Request::Cancel`],
 /// [`Request::Show`] and [`Request::Job`] has its [`Answer`].
-/// Only a [`Job::Set`] and an update write on the device.
+/// Only a [`Job::Set`], a job and an [`Errand::Restart`] change the device.
 #[derive(Debug)]
 pub enum Request {
     /// Reads a file of the device for its digest.
@@ -107,8 +111,9 @@ pub enum Request {
     /// Reads the present values of these sources from now on, in place of the last ones. The
     /// thread sends [`Message::Live`].
     Show(Sought),
+    Errand(Errand),
     /// Gives up the port for a job, and looks for the device again after it. The job has its own
-    /// way for reports.
+    /// way for reports. A deployment that comes while there is no session ends without a start.
     Job(Assignment),
 }
 
@@ -137,14 +142,43 @@ impl Run {
     /// Returns why a value that the user has seen in an earlier run says nothing about this
     /// one; `None` for the same run.
     pub fn change_since(&self, earlier: &Self) -> Option<&'static str> {
+        Some(match self.change(earlier)? {
+            Change::Chip => "[device error]: Other device since display of value",
+            Change::Interrupted => "[device error]: Connection interrupted since display of value",
+            Change::Restarted => "[device error]: Device restarted since display of value",
+        })
+    }
+
+    /// Returns the difference from an earlier run; `None` for the same one.
+    pub fn change(&self, earlier: &Self) -> Option<Change> {
         if self.chip != earlier.chip {
-            Some("[device error]: Other device since display of value")
+            Some(Change::Chip)
         } else if self.losses != earlier.losses {
-            Some("[device error]: Connection interrupted since display of value")
+            Some(Change::Interrupted)
         } else if self.restarts != earlier.restarts {
-            Some("[device error]: Device restarted since display of value")
+            Some(Change::Restarted)
         } else {
             None
+        }
+    }
+}
+
+/// First difference between two runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Chip,
+    /// The link was lost, or a job had the port.
+    Interrupted,
+    Restarted,
+}
+
+impl Change {
+    /// Returns why an errand of the earlier run is not done.
+    fn since_request(self) -> &'static str {
+        match self {
+            Self::Chip => "[device error]: Other device since request",
+            Self::Interrupted => "[device error]: Connection interrupted since request",
+            Self::Restarted => "[device error]: Device restarted since request",
         }
     }
 }
@@ -224,6 +258,16 @@ pub enum Answer {
     Values {
         ticket: Ticket,
         result: Result<(), String>,
+    },
+    /// End of an [`Errand::Look`]. A failure has its lines.
+    Looked {
+        ticket: Ticket,
+        result: Result<Looked, Vec<String>>,
+    },
+    /// End of an [`Errand::Restart`], with the one of the load.
+    Restarted {
+        ticket: Ticket,
+        result: Result<LoadStatus, Fault>,
     },
 }
 
@@ -347,12 +391,13 @@ pub fn work(
     last: Option<Leaving>,
 ) -> Leaving {
     let (done, end) = channel();
+    let connections = last.as_ref().map(Leaving::connections).unwrap_or_default();
     thread::spawn(move || {
         let _done: Sender<Infallible> = done;
         last.into_iter().for_each(Leaving::wait);
         access.work(assignment);
     });
-    Leaving(end)
+    Leaving { end, connections }
 }
 
 /// Side of the thread in a connection.
@@ -381,7 +426,7 @@ pub struct Worker {
     requests: Sender<Request>,
     messages: Receiver<Message>,
     done: Leaving,
-    _hold: Hold,
+    hold: Hold,
 }
 
 /// Lets the connection go on for as long as it lives.
@@ -394,19 +439,36 @@ impl Drop for Hold {
 }
 
 /// Thread whose connection has ended, and which can still have the port.
-pub struct Leaving(Receiver<Infallible>);
+pub struct Leaving {
+    end: Receiver<Infallible>,
+    /// Connections of the thread and of those that it waits for.
+    connections: Vec<Cancel>,
+}
 
 impl Leaving {
     /// Waits for the end of the thread.
     fn wait(self) {
         // Fails once the thread has ended.
-        let _ = self.0.recv();
+        let _ = self.end.recv();
     }
 
-    /// Waits a moment for the end of the thread, which ends its session on the device.
+    /// Returns the connections that a deployment still needs to rename its files.
+    fn connections(&self) -> Vec<Cancel> {
+        let open = self.connections.iter().filter(|own| !own.is_ended());
+        open.cloned().collect()
+    }
+
+    /// Waits a moment for the end of the thread, which ends its session on the device. Waits
+    /// for the last rename of a deployment before that: the device would load old and new files
+    /// together. A device that does not answer ends the renames after some seconds.
     pub fn finish(self) {
-        let ended: Result<Infallible, RecvTimeoutError> = self.0.recv_timeout(LAST_WAIT);
-        let _ = ended;
+        let is_over = |ended| !matches!(ended, Err(RecvTimeoutError::Timeout));
+        while !self.connections().is_empty() {
+            if is_over(self.end.recv_timeout(SLICE)) {
+                return;
+            }
+        }
+        let _ = self.end.recv_timeout(LAST_WAIT);
     }
 }
 
@@ -423,6 +485,8 @@ impl Worker {
         let (sender, messages) = channel();
         let (done, end) = channel();
         let cancel = Cancel::new();
+        let mut connections = last.as_ref().map(Leaving::connections).unwrap_or_default();
+        connections.push(cancel.clone());
         let line = Line {
             requests: waiting,
             outbox: Outbox {
@@ -439,8 +503,8 @@ impl Worker {
         Self {
             requests,
             messages,
-            done: Leaving(end),
-            _hold: Hold(cancel),
+            done: Leaving { end, connections },
+            hold: Hold(cancel),
         }
     }
 
@@ -450,12 +514,18 @@ impl Worker {
         let _ = self.requests.send(request);
     }
 
+    /// Returns the state of the connection, for a job that the thread does in its place.
+    pub fn cancel(&self) -> Cancel {
+        self.hold.0.clone()
+    }
+
     /// Returns the next message.
     pub fn next(&self) -> Option<Message> {
         self.messages.try_recv().ok()
     }
 
-    /// Ends the connection. A request to the device that runs is given up.
+    /// Ends the connection. A request to the device that runs is given up, except for the
+    /// renames of a deployment.
     pub fn end(self) -> Leaving {
         self.done
     }
@@ -501,6 +571,12 @@ impl<K: Clock> Clock for &Patience<K> {
 /// Clock of a [`Patience`] that a value can own.
 struct SharedClock<K>(Rc<Patience<K>>);
 
+impl<K> Clone for SharedClock<K> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
 impl<K: Clock> Clock for SharedClock<K> {
     fn now(&self) -> Duration {
         self.0.clock.now()
@@ -514,7 +590,33 @@ impl<K: Clock> Clock for SharedClock<K> {
 /// Device of the connection.
 struct Known {
     chip: Option<ChipId>,
-    uptime: UptimeSample,
+    start: Start,
+}
+
+/// What tells whether the device has restarted since.
+#[derive(Clone, Copy)]
+enum Start {
+    Sampled(UptimeSample),
+    /// The device has started before this time. The log has its restart.
+    Before(Duration),
+}
+
+impl Start {
+    fn is_before_restart(&self, now: &Uptime) -> bool {
+        match self {
+            Self::Sampled(sample) => sample.is_before_restart(&now.sample),
+            Self::Before(time) => now.least < now.at.saturating_sub(*time),
+        }
+    }
+}
+
+/// Uptime at a reading of the state.
+struct Uptime {
+    sample: UptimeSample,
+    /// Time of the clock after the sample.
+    at: Duration,
+    /// Uptime at that time or a little later.
+    least: Duration,
 }
 
 /// End of the work in a session.
@@ -527,6 +629,8 @@ enum Break {
 /// Why the thread leaves a session on a chip.
 enum Halt {
     Error(Error),
+    /// The thread has restarted the device, and has told so.
+    Restarted,
     /// A job needs the port.
     Job(Assignment),
 }
@@ -570,6 +674,7 @@ enum Held {
 #[derive(Default)]
 struct Work {
     tasks: VecDeque<Task>,
+    errands: VecDeque<Errand>,
     values: Values,
     listings: VecDeque<Listing>,
     /// File for the user, which waits for the end of a file of `background`.
@@ -592,6 +697,8 @@ enum Background {
     File(PartialFile, Purpose),
     Running {
         ticket: Ticket,
+        /// For another begin of the read.
+        deployed: Option<Arc<Build>>,
         partial: PartialConfiguration<Arc<Build>>,
     },
 }
@@ -601,6 +708,16 @@ impl Background {
         match self {
             Self::File(file, _) => file.is_open(),
             Self::Running { partial, .. } => partial.has_open_file(),
+        }
+    }
+
+    /// Returns the read from its begin.
+    fn again(self) -> Waiting {
+        match self {
+            Self::File(file, purpose) => Waiting::File(file.path().clone(), purpose),
+            Self::Running {
+                ticket, deployed, ..
+            } => Waiting::Running { ticket, deployed },
         }
     }
 }
@@ -747,13 +864,30 @@ impl<K: Clock> Server<K> {
         }
     }
 
-    /// Takes the job that the window has given while there is no session. The window asks for
-    /// everything else again when the device is back.
+    /// Takes the update that the window has given while there is no session. The window asks for
+    /// everything else again when the device is back. A deployment ends here: it must not start
+    /// at a later time, at which nobody expects it.
     fn next_job(&self) -> Option<Assignment> {
         self.requests.try_iter().find_map(|request| match request {
-            Request::Job(assignment) => Some(assignment),
-            _ => None,
+            Request::Job(update @ Assignment::Update(_)) => Some(update),
+            other => {
+                self.refuse(other);
+                None
+            }
         })
+    }
+
+    /// Ends a request that no session gets. The window learns of the ends that it cannot tell by
+    /// itself: whether a restart was requested, and that a job has not begun.
+    fn refuse(&self, request: Request) {
+        match request {
+            Request::Errand(errand) => {
+                let answer = errand.refuse(Change::Interrupted.since_request());
+                self.outbox.send(Message::Answer(answer));
+            }
+            // An assignment reports its end by itself.
+            request => drop(request),
+        }
     }
 
     /// Does a job while the port is closed. Returns the port at which the device has answered
@@ -768,6 +902,16 @@ impl<K: Clock> Server<K> {
         self.outbox.send(Message::Working(kind));
         let aftermath = match assignment {
             Assignment::Update(assignment) => assignment.run(connector),
+            Assignment::Deployment(assignment) => {
+                let path = self.port.path.clone();
+                let clock = SharedClock(self.patience.clone());
+                assignment.run(connector, &path, clock, |event| {
+                    if let DeployEvent::RestartLog(lines) = event {
+                        self.note_restart(lines.clone());
+                    }
+                });
+                Aftermath::Search
+            }
         };
         match aftermath {
             Aftermath::Search => Ok(None),
@@ -780,7 +924,9 @@ impl<K: Clock> Server<K> {
     fn lose(&mut self, gap: Gap) {
         self.waiting.clear();
         self.sought = None;
-        self.requests.try_iter().for_each(drop);
+        self.requests
+            .try_iter()
+            .for_each(|request| self.refuse(request));
         // A session that ends before its first state was no return of the device.
         if self.held.replace(Held::Lost).is_none() || matches!(gap, Gap::Job(_)) {
             self.tell_log(&[gap], Vec::new());
@@ -910,6 +1056,7 @@ impl<K: Clock> Server<K> {
             match self.watch(session, &chip) {
                 Err(Halt::Error(Error::SessionRestarted)) => self.renewed(session),
                 Err(Halt::Error(error)) => return Err(Break::Error(error)),
+                Err(Halt::Restarted) => {}
                 Err(Halt::Job(assignment)) => return Err(Break::Job(assignment)),
             }
         }
@@ -937,9 +1084,19 @@ impl<K: Clock> Server<K> {
         };
         let mut result = self.serve(session, chip, &mut work, &mut live);
         if let Err(Halt::Job(assignment)) = result {
-            // The end of the session ends the streams of a device that has not answered.
-            let _ = end_streams(session, &mut live);
-            result = Err(Halt::Job(assignment));
+            let ended = end_streams(session, &mut live);
+            result = Err(match (assignment, ended) {
+                // The device that comes back can be in another state.
+                (Assignment::Deployment(assignment), Err(error)) => {
+                    assignment.refuse(match error {
+                        Error::SessionRestarted => Unstarted::Restarted,
+                        _ => Unstarted::Link,
+                    });
+                    Halt::Error(error)
+                }
+                // The end of the session ends the streams as well.
+                (assignment, _) => Halt::Job(assignment),
+            });
         }
         if let Err(halt) = &result {
             // The open file is gone with the session.
@@ -959,6 +1116,7 @@ impl<K: Clock> Server<K> {
                 &self.outbox,
                 &match halt {
                     Halt::Error(error) => error.to_string(),
+                    Halt::Restarted => "[device error]: Request ended by restart".to_owned(),
                     Halt::Job(assignment) => {
                         let job = assignment.kind().name();
                         format!("[device error]: Request ended by {job}")
@@ -979,16 +1137,16 @@ impl<K: Clock> Server<K> {
     ) -> Result<Infallible, Halt> {
         let mut last_refusal = None;
         loop {
-            match read(session) {
+            match read(session, &self.patience) {
                 Ok((uptime, reading)) => {
                     last_refusal = None;
                     let known = self.known.replace(Known {
                         chip: chip.clone(),
-                        uptime,
+                        start: Start::Sampled(uptime.sample),
                     });
                     let has_restarted = known
                         .as_ref()
-                        .is_some_and(|known| known.uptime.is_before_restart(&uptime));
+                        .is_some_and(|known| known.start.is_before_restart(&uptime));
                     self.restarts += usize::from(has_restarted);
                     self.release_log(session, has_restarted);
                     let is_loading = reading.state.load == LoadStatus::Loading;
@@ -1048,6 +1206,12 @@ impl<K: Clock> Server<K> {
         let end = self.patience.clock.now() + INTERVAL;
         loop {
             self.accept(session, work)?;
+            // A look has to see the writes of the user from before it.
+            if work.tasks.is_empty()
+                && let Some(errand) = work.errands.pop_front()
+            {
+                self.run_errand(session, chip, errand, work, live)?;
+            }
             let is_busy = self.step(session, work)?;
             self.pass_log(session);
             let rest = end.saturating_sub(self.patience.clock.now());
@@ -1154,7 +1318,14 @@ impl<K: Clock> Server<K> {
                     Ok(path) => self.waiting.push_back(Waiting::File(path, Purpose::Name)),
                     Err(_) => self.outbox.send(Message::Answer(Answer::Name(None))),
                 },
+                Request::Job(Assignment::Deployment(assignment)) => {
+                    if let Some(assignment) = self.admit(*assignment) {
+                        let assignment = Assignment::Deployment(Box::new(assignment));
+                        return Err(Halt::Job(assignment));
+                    }
+                }
                 Request::Job(assignment) => return Err(Halt::Job(assignment)),
+                Request::Errand(errand) => work.errands.push_back(errand),
                 Request::Running { ticket, deployed } => {
                     let read = Waiting::Running { ticket, deployed };
                     self.waiting.push_back(read);
@@ -1180,6 +1351,111 @@ impl<K: Clock> Server<K> {
             }
         }
         Ok(())
+    }
+
+    /// Returns a deployment for the present run. One that has waited over the end of a session
+    /// ends here.
+    fn admit(&self, assignment: deploy::Assignment) -> Option<deploy::Assignment> {
+        match &self.known {
+            Some(known) => assignment.admit(&self.run_of(&known.chip)),
+            None => None,
+        }
+    }
+
+    /// Does an errand to its end, and answers it.
+    fn run_errand<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        chip: &Option<ChipId>,
+        errand: Errand,
+        work: &mut Work,
+        live: &mut Live<K>,
+    ) -> Result<(), Halt> {
+        if let Some(change) = self.run_of(chip).change(errand.run()) {
+            let answer = errand.refuse(change.since_request());
+            self.outbox.send(Message::Answer(answer));
+            return Ok(());
+        }
+        let (answer, halt) = match errand {
+            Errand::Look {
+                ticket, purpose, ..
+            } => {
+                let (result, end) = match self.look(session, purpose, work) {
+                    Ok(looked) => (Ok(looked), None),
+                    Err(failure) => (Err(failure.messages()), end_of(failure)),
+                };
+                (Answer::Looked { ticket, result }, end.map(Halt::Error))
+            }
+            Errand::Restart { ticket, seen, .. } => {
+                let (result, halt) = self.restart(session, &seen, live);
+                (Answer::Restarted { ticket, result }, halt)
+            }
+        };
+        self.outbox.send(Message::Answer(answer));
+        halt.map_or(Ok(()), Err)
+    }
+
+    /// Looks at the device. The one for a deployment opens files, and the device has one open
+    /// file: the read of the user ends, and the other one begins again after the look.
+    fn look<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        purpose: deploy::Purpose,
+        work: &mut Work,
+    ) -> Result<Looked, Failure> {
+        if let deploy::Purpose::Deployment(_) = purpose {
+            if let Some(ticket) = work.transfer.as_ref().map(|own| own.ticket) {
+                let content = Err(READ_LOOK.to_owned());
+                let answer = Answer::Content { ticket, content };
+                self.outbox.send(Message::Answer(answer));
+                work.cancel(session)?;
+            }
+            if let Some(background) = work.background.take_if(|own| own.has_open_file()) {
+                self.waiting.push_front(background.again());
+                match session.call(&Close) {
+                    Err(error) if ends_session(&error) => return Err(error.into()),
+                    // A file that was open for a read has nothing to lose.
+                    _ => {}
+                }
+            }
+        }
+        deploy::look(session, purpose)
+    }
+
+    /// Restarts the device. Returns the end of the session as well: another one follows a
+    /// restart, also one that is only possible.
+    fn restart<T: Transport, C: Clock>(
+        &mut self,
+        session: &mut Session<'_, T, C>,
+        seen: &Seen,
+        live: &mut Live<K>,
+    ) -> (Result<LoadStatus, Fault>, Option<Halt>) {
+        // The restart drops the lines from before.
+        self.pass_log(session);
+        if let Err(error) = end_streams(session, live) {
+            let fault = Fault::Failed(vec![error.to_string()]);
+            return (Err(fault), Some(Halt::Error(error)));
+        }
+        match restart_seen(session, seen.chip.as_ref(), &seen.parameters) {
+            Ok(Restarted { load, logs }) => {
+                self.note_restart(logs);
+                (Ok(load), Some(Halt::Restarted))
+            }
+            Err(unrestarted) => {
+                let fault = Fault::of_restart(&unrestarted);
+                (Err(fault), end_of_restart(unrestarted).map(Halt::Error))
+            }
+        }
+    }
+
+    /// Takes note of a restart that the thread has asked for. `lines` are those of the device
+    /// since then. The next state is no sign of another one.
+    fn note_restart(&mut self, lines: Vec<Logged>) {
+        self.tell_log(&[Gap::Restarted], lines);
+        self.restarts += 1;
+        if let Some(known) = &mut self.known {
+            known.start = Start::Before(self.patience.clock.now());
+        }
     }
 
     /// Does the next part of a read for the window itself.
@@ -1213,10 +1489,18 @@ impl<K: Clock> Server<K> {
                 };
                 (answer, None)
             }
-            Background::Running { ticket, partial } => {
+            Background::Running {
+                ticket,
+                deployed,
+                partial,
+            } => {
                 let (running, end) = match partial.advance(session) {
                     Ok(Progress::Partial(partial)) => {
-                        work.background = Some(Background::Running { ticket, partial });
+                        work.background = Some(Background::Running {
+                            ticket,
+                            deployed,
+                            partial,
+                        });
                         return Ok(());
                     }
                     Ok(Progress::Complete(running)) => (Ok(Arc::new(running)), None),
@@ -1240,8 +1524,14 @@ impl<K: Clock> Server<K> {
                     return Some(Background::File(PartialFile::new(path), purpose));
                 }
                 Waiting::Running { ticket, deployed } => {
-                    match PartialConfiguration::new(deployed) {
-                        Ok(partial) => return Some(Background::Running { ticket, partial }),
+                    match PartialConfiguration::new(deployed.clone()) {
+                        Ok(partial) => {
+                            return Some(Background::Running {
+                                ticket,
+                                deployed,
+                                partial,
+                            });
+                        }
                         Err(failure) => {
                             let running = Err(Unread::Failed(failure.messages()));
                             let answer = Answer::Running { ticket, running };
@@ -1620,6 +1910,9 @@ impl Work {
             let result = Err(error.to_owned());
             outbox.send(Message::Answer(Answer::Values { ticket, result }));
         }
+        for errand in self.errands {
+            outbox.send(Message::Answer(errand.refuse(error)));
+        }
         for listing in self.listings {
             let answer = listing.answer(Err(error.to_owned()));
             outbox.send(Message::Answer(answer));
@@ -1711,7 +2004,8 @@ fn board_name(bytes: Vec<u8>) -> Option<String> {
     board.ok().map(|board| board.name)
 }
 
-/// Ends every stream of a session on the device, before the session closes for a job.
+/// Ends every stream of a session on the device, before the session closes for a job and before
+/// a restart. The session goes on after a restart that is refused.
 fn end_streams<T: Transport, C: Clock, K: Clock>(
     session: &mut Session<'_, T, C>,
     live: &mut Live<K>,
@@ -1724,11 +2018,44 @@ fn ends_session(error: &Error) -> bool {
     is_silent(error) || matches!(error, Error::SessionRestarted)
 }
 
-fn read<T: Transport, C: Clock>(
+/// Returns the error of a look when it ends the session. A load without an end is an answer of
+/// the device.
+fn end_of(failure: Failure) -> Option<Error> {
+    match failure {
+        Failure::Device(Error::LoadTimeout) => None,
+        Failure::Device(error) if ends_session(&error) => Some(error),
+        _ => None,
+    }
+}
+
+/// Returns the error for the session after a restart that has failed; `None` when the device
+/// goes on as before. Another chip can answer after any other failure, which the thread finds
+/// out as after the start of a session.
+fn end_of_restart(unrestarted: Unrestarted) -> Option<Error> {
+    match unrestarted {
+        Unrestarted::Refused(Failure::Changed(changed))
+            if matches!(*changed, Changed::Chip { .. }) =>
+        {
+            Some(Error::SessionRestarted)
+        }
+        Unrestarted::Refused(failure) => end_of(failure),
+        Unrestarted::Unknown(failure) => end_of(failure).or(Some(Error::SessionRestarted)),
+    }
+}
+
+/// Reads the state. `clock` is the one of the log.
+fn read<T: Transport, C: Clock, K: Clock>(
     session: &mut Session<'_, T, C>,
-) -> Result<(UptimeSample, Reading), Error> {
-    let uptime = session.sample_uptime()?;
+    clock: &Patience<K>,
+) -> Result<(Uptime, Reading), Error> {
+    let sample = session.sample_uptime()?;
+    let at = clock.clock.now();
     let state = Box::new(State::read(session)?);
+    let uptime = Uptime {
+        sample,
+        at,
+        least: state.health.uptime,
+    };
     let at = Instant::now();
     Ok((uptime, Reading { state, at }))
 }
