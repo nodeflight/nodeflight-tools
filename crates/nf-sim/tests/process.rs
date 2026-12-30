@@ -182,6 +182,50 @@ fn a_hanging_run_ends_at_the_limit() {
     }
 }
 
+/// Returns a run whose inputs have more samples than any disk holds.
+fn endless(bench: &Bench, limit: Duration, stop: &Stop) -> RunError {
+    let signal = FloatSignal::Constant(level(1.0));
+    let batch = Batch {
+        #[cfg(target_os = "linux")]
+        launcher: None,
+        program: stand_in(),
+        image: &bench.image,
+        duration: microseconds(u64::MAX),
+        inputs: &[stimulus("u", clock(1000), signal)],
+        output: &bench.output(),
+        limit,
+        stop,
+    };
+    batch.start().expect_err("inputs have no end")
+}
+
+#[test]
+fn inputs_count_for_the_limit() {
+    let bench = Bench::new("finish");
+    let limit = Duration::from_millis(200);
+    let error = endless(&bench, limit, &Stop::default());
+    assert_eq!(
+        error.to_string(),
+        "[run error]: Inputs not written within 0.2 s"
+    );
+}
+
+#[test]
+fn a_stop_ends_a_run_at_any_time() {
+    let bench = Bench::new("hang");
+    let stop = Stop::default();
+    let error = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(100));
+            stop.request();
+        });
+        endless(&bench, LONG, &stop)
+    });
+    assert!(matches!(error, RunError::Stopped), "{error}");
+    let error = endless(&bench, LONG, &stop);
+    assert!(matches!(error, RunError::Stopped), "{error}");
+}
+
 #[test]
 fn a_crash_is_a_signal() {
     let report = Bench::new("crash").run(LONG);

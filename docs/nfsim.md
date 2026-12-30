@@ -12,7 +12,7 @@ nfsim run <scenario.nfscen>... --firmware <program> --out <directory> [--jobs <n
 | `--firmware <program>` | Native firmware of `nodeflight-fw`, required. It is the program of the build that exported the catalog of the scenarios |
 | `--out <directory>` | Directory of the [output](#output), required |
 | `--jobs <number>` | [Scenarios](#several-scenarios) that run at the same time. Default: the number of available processors |
-| `--time-limit <seconds>` | Wall-clock time after which the firmware is ended, 60 by default. It counts for each scenario from the start of its firmware. The report does not depend on it |
+| `--time-limit <seconds>` | Wall-clock time after which the firmware is ended, 60 by default. It counts for each scenario from the writing of its inputs on. The report does not depend on it |
 | `-h`, `--help` | Prints the help |
 | `-V`, `--version` | Prints the version |
 
@@ -367,6 +367,7 @@ directory of the scenario.
 | `[check error]: Missing sample from time <time> on: <limit>` | No run of the schedule is at or after a time of `changes`, or a pause skips all of them |
 | `[check error]: Overlapping samples of times <time> and <time>: <limit>` | One run can have both changes: the schedule is too slow for the times, a pause has both, or `within` is too long |
 | `[run error]: Firmware not finished within <limit> s` | The process was ended after `--time-limit` |
+| `[run error]: Inputs not written within <limit> s` | The records of the inputs took longer than `--time-limit`: the duration or a rate is too high |
 | `[run error]: Stopped by signal` | A [signal](#signals) ended the program |
 | `[run error]: <headline>` | The firmware ended with an error; its log precedes the message |
 | `[identity error]: Expected <value> <expected>, found <found> in <path>` | The record is of another firmware, configuration or set of params |

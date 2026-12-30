@@ -32,7 +32,7 @@ mod launch;
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{self, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -76,7 +76,7 @@ pub struct Batch<'a> {
     /// Directory that gets the records of a finished run, missing or empty. Its
     /// parent exists. A run that does not finish leaves it as it is.
     pub output: &'a Path,
-    /// Wall-clock time after which the process is ended.
+    /// Wall-clock time after which the run is ended, from the writing of its inputs on.
     pub limit: Duration,
     /// Ends the run before its time.
     pub stop: &'a Stop,
@@ -135,6 +135,8 @@ pub enum RunError {
     OutputNotEmpty(PathBuf),
     /// [`Stop`] ended the run.
     Stopped,
+    /// The inputs took longer than the wall-clock limit.
+    LimitReached(Duration),
     /// The program did not start.
     Start { program: PathBuf, error: io::Error },
     /// Another operation of the host failed.
@@ -161,7 +163,8 @@ impl Batch<'_> {
         check_output(self.output)?;
         let directory = tempfile::Builder::new().prefix("nf-sim-").tempdir();
         let directory = directory.map_err(RunError::host("create temporary directory"))?;
-        self.write_files(directory.path())?;
+        let start = Instant::now();
+        self.write_files(directory.path(), start)?;
 
         let program =
             path::absolute(self.program).map_err(RunError::host("read current directory"))?;
@@ -181,7 +184,6 @@ impl Batch<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let start = Instant::now();
         let child = command
             .spawn()
             .map_err(|error| RunError::Start { program, error })?;
@@ -216,7 +218,18 @@ impl Batch<'_> {
         Command::new(program)
     }
 
-    fn write_files(&self, directory: &Path) -> Result<(), RunError> {
+    /// Returns the reason to end a run that has begun at `start`.
+    fn check(&self, start: Instant) -> Result<(), RunError> {
+        if self.stop.is_requested() {
+            return Err(RunError::Stopped);
+        }
+        if start.elapsed() > self.limit {
+            return Err(RunError::LimitReached(self.limit));
+        }
+        Ok(())
+    }
+
+    fn write_files(&self, directory: &Path, start: Instant) -> Result<(), RunError> {
         fs::write(directory.join(IMAGE), self.image.as_bytes())
             .map_err(RunError::host(format!("write {IMAGE}")))?;
         for name in [INPUTS, OUTPUTS] {
@@ -227,16 +240,43 @@ impl Batch<'_> {
             // The name of an input can have characters that no file name has.
             let name = format!("{INPUTS}/{index}.{RECORD_SUFFIX}");
             let write = || {
-                let file = BufWriter::new(File::create(directory.join(&name))?);
+                let file = Checked {
+                    file: File::create(directory.join(&name))?,
+                    is_over: || self.check(start).is_err(),
+                };
+                let file = BufWriter::new(file);
                 let written = stimulus.write_record(self.duration, file);
                 written.map_err(|error| match error {
                     WriteError::Io(error) => error,
                     other => io::Error::other(other),
                 })
             };
-            write().map_err(RunError::host(format!("write {name}")))?;
+            if let Err(error) = write() {
+                // The end of the run is the reason, if it is one.
+                self.check(start)?;
+                return Err(RunError::host(format!("write {name}"))(error));
+            }
         }
         Ok(())
+    }
+}
+
+/// File that takes nothing more once the run is over.
+struct Checked<F> {
+    file: File,
+    is_over: F,
+}
+
+impl<F: Fn() -> bool> Write for Checked<F> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if (self.is_over)() {
+            return Err(io::Error::other("run is over"));
+        }
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
     }
 }
 
@@ -426,6 +466,11 @@ impl fmt::Display for RunError {
                 path.display()
             ),
             Self::Stopped => f.write_str("[run error]: Stopped"),
+            Self::LimitReached(limit) => write!(
+                f,
+                "[run error]: Inputs not written within {} s",
+                limit.as_secs_f64()
+            ),
             Self::Start { program, error } => {
                 write!(f, "[io error]: Cannot start {}: {error}", program.display())
             }
