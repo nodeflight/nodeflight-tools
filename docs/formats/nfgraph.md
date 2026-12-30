@@ -254,8 +254,9 @@ wires, and types of ports.
   20*(n+1), at least 40, with n of the left and the right side. For `up` and
   `down`, width and height are swapped. Inports and outports are 30 by 20.
 - A block of a module with a [symbol](nfsym.md#in-a-diagram) has the size of the
-  symbol. A `size` in the file has no meaning then, which `[symbol info]` reports, and
-  the next edit of the block removes it.
+  symbol, whose height can [follow from the ports](nfsym.md#stretched-symbols). A `size`
+  in the file has no meaning then, which `[symbol info]` reports, and the next edit of
+  the block removes it.
 - `show` lists what the block [shows](#shown-values) with its value. It takes at least
   one name; a block that shows nothing has no `show` node.
 - `<name>` of `output` is an output of the module, or an outport of the

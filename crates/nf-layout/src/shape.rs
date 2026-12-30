@@ -147,9 +147,6 @@ impl<'a> Interface<'a> {
 
     /// Returns the size of a new block, which has every input and no wire.
     pub fn default_size(self) -> Size {
-        if let Some(symbol) = self.symbol() {
-            return symbol_size(symbol, Orientation::default());
-        }
         let (inputs, outputs): (Vec<&str>, Vec<&str>) = match self {
             Self::Module(module, _) => {
                 let links = module.links();
@@ -163,11 +160,13 @@ impl<'a> Interface<'a> {
             }
             Self::Unknown(_) => (Vec::new(), Vec::new()),
         };
-        let on = |names: Vec<&'a str>, side| -> Vec<_> {
-            names.into_iter().map(|name| (name, side)).collect()
-        };
-        let (width, height) = default_size(&on(inputs, Side::INPUT), &on(outputs, Side::OUTPUT));
-        size(width, height)
+        let inputs = inputs.into_iter().map(|name| (name, self.open_side(name)));
+        let outputs = outputs.into_iter().map(|name| (name, Side::OUTPUT));
+        default_size(
+            self,
+            &inputs.collect::<Vec<_>>(),
+            &outputs.collect::<Vec<_>>(),
+        )
     }
 
     /// Returns the schedules that the outputs of `block` belong to, sorted by
@@ -215,9 +214,13 @@ impl<'a> Interface<'a> {
     }
 }
 
-/// Returns the default width and height of a block with these ports while it
-/// faces right.
-fn default_size(inputs: &[(&str, Side)], outputs: &[(&str, Side)]) -> (i32, i32) {
+/// Returns the size of a block of `interface` with these ports while it faces right. It is
+/// the only one of a block with a symbol, and the default of another block.
+fn default_size(
+    interface: Interface<'_>,
+    inputs: &[(&str, Side)],
+    outputs: &[(&str, Side)],
+) -> Size {
     let count = |side| {
         let ports = inputs.iter().chain(outputs);
         ports.filter(|(_, own)| *own == side).count()
@@ -228,10 +231,24 @@ fn default_size(inputs: &[(&str, Side)], outputs: &[(&str, Side)]) -> (i32, i32)
         let length = count.saturating_add(1).saturating_mul(PORT_PITCH);
         length.max(min)
     };
-    (
-        length(Side::Top, Side::Bottom, MIN_BLOCK.0),
-        length(Side::Left, Side::Right, MIN_BLOCK.1),
-    )
+    let height = |min| length(Side::Left, Side::Right, min);
+    let (width, height) = match interface.symbol().map(Symbol::outline) {
+        None => (
+            length(Side::Top, Side::Bottom, MIN_BLOCK.0),
+            height(MIN_BLOCK.1),
+        ),
+        Some(outline) => {
+            // Multiples of 20 up to 200.
+            let symbol::Size { width, height: own } = outline.size();
+            let own = own as i32;
+            let height = match outline.height() {
+                symbol::Height::Fixed => own,
+                symbol::Height::Stretched => height(own),
+            };
+            (width as i32, height)
+        }
+    };
+    size(width, height)
 }
 
 /// Returns the source of every wire of a graph, of one to a label as well.
@@ -287,19 +304,18 @@ impl Rectangle {
 }
 
 impl Shape {
-    /// Returns the shape of a block. A symbol has its own size; for a block without
+    /// Returns the shape of a block. A symbol determines the size; for a block without
     /// one, the stored size and orientation count before the defaults.
     pub fn of_block(block: &Block, interface: Interface<'_>) -> Self {
         let inputs = interface.inputs(block);
         let outputs = interface.outputs(block);
         let size = match (interface.symbol(), &block.size) {
-            (Some(symbol), _) => symbol_size(symbol, block.orientation),
             (None, Some(stored)) => stored.value,
-            (None, None) => {
-                let (width, height) = default_size(&inputs, &outputs);
+            _ => {
+                let default = default_size(interface, &inputs, &outputs);
                 match block.orientation {
-                    Orientation::Right | Orientation::Left => size(width, height),
-                    Orientation::Up | Orientation::Down => size(height, width),
+                    Orientation::Right | Orientation::Left => default,
+                    Orientation::Up | Orientation::Down => size(default.height(), default.width()),
                 }
             }
         };
@@ -392,13 +408,6 @@ fn port_node(position: Point) -> Rectangle {
         position,
         size: size(PORT_NODE.0, PORT_NODE.1),
     }
-}
-
-/// Returns the size of a block with a symbol.
-fn symbol_size(symbol: &Symbol, orientation: Orientation) -> Size {
-    let symbol::Size { width, height } = symbol.size().turned(orientation);
-    // Multiples of 20 up to 200.
-    size(width as i32, height as i32)
 }
 
 /// Builds a size from sides that are at least 1.

@@ -534,6 +534,8 @@ fn symbol_files_suggest_their_words() {
                 "circle",
                 "rectangle",
                 "polygon",
+                "path",
+                "bubble",
                 "origin",
                 "line",
                 "curve",
@@ -542,7 +544,9 @@ fn symbol_files_suggest_their_words() {
                 "port",
             ][..],
         ),
+        ("path 0 0 { |", &["line", "curve"]),
         ("circle 0 0 |", &["radius"]),
+        ("bubble 0 |", &["radius"]),
         ("port a |", &["text", "side"]),
         ("port a side=|", &["left", "right", "top", "bottom"]),
         ("line |", &[]),
@@ -550,7 +554,15 @@ fn symbol_files_suggest_their_words() {
         assert_labels(&memory, SYMBOLS, first, &more(text), expected);
     }
     let new = format!("symbol x |\n{first}");
-    assert_labels(&memory, SYMBOLS, first, &new, &["width", "height"]);
+    assert_labels(
+        &memory,
+        SYMBOLS,
+        first,
+        &new,
+        &["width", "height", "stretch"],
+    );
+    let new = format!("symbol x stretch=|\n{first}");
+    assert_labels(&memory, SYMBOLS, first, &new, &["#true", "#false"]);
 
     // A module names the symbols of the file beside its own.
     let modules = "/w/catalog/modules/m.nfmod";

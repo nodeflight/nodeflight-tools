@@ -119,70 +119,274 @@ impl<const MIN: usize> Points<MIN> {
     }
 }
 
-/// Closed polygon whose corners all turn the same way, once around.
+/// Closed polygon that each horizontal line between its upper and its lower side crosses
+/// twice, with 0 0 inside. It has horizontal edges on these two sides only, and consecutive
+/// corners differ. A wire from the left or the right ends at one point of it, also at a
+/// concave back.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ConvexPolygon(Points<3>);
+pub struct CrossedPolygon(Vec<Point>);
 
-impl ConvexPolygon {
-    /// Returns the polygon; `None` for one with an inward or a straight corner,
-    /// and for one that crosses itself.
-    pub fn new(corners: Points<3>) -> Option<Self> {
-        let points = corners.as_slice();
-        let next = |index: usize| points[index % points.len()];
-        let mut sum = 0.0;
-        let (mut left, mut right) = (false, false);
-        for index in 0..points.len() {
-            let (a, b, c) = (next(index), next(index + 1), next(index + 2));
-            let (ux, uy) = (b.x - a.x, b.y - a.y);
-            let (vx, vy) = (c.x - b.x, c.y - b.y);
-            let cross = ux * vy - uy * vx;
-            left |= cross <= 0.0;
-            right |= cross >= 0.0;
-            sum += cross.atan2(ux * vx + uy * vy);
-        }
-        // The corners of a star turn the same way, but more than once around.
-        let is_once = (sum.abs() - std::f64::consts::TAU).abs() < 1e-6;
-        (left != right && is_once).then_some(Self(corners))
+impl CrossedPolygon {
+    /// Returns the polygon; `None` for corners that break the rule.
+    pub fn new(corners: Vec<Point>) -> Option<Self> {
+        is_crossed_twice(&corners).then_some(Self(corners))
     }
 
     pub fn corners(&self) -> &[Point] {
-        self.0.as_slice()
+        &self.0
     }
 }
 
-/// Border of a block that faces right, around its centre. It touches the four
-/// sides of its box, on which the ports stand.
+/// Returns whether corners are those of a [`CrossedPolygon`]: a chain down and a chain up that
+/// meet at the upper and at the lower side only.
+fn is_crossed_twice(points: &[Point]) -> bool {
+    let next = |index: usize| points[(index + 1) % points.len()];
+    let (Point { y: top, .. }, Point { y: bottom, .. }) = span(points);
+    if !(top < 0.0 && 0.0 < bottom) || (0..points.len()).any(|index| points[index] == next(index)) {
+        return false;
+    }
+    // From the last corner of the upper side on, so that the chain down comes first.
+    let mut indices = 0..points.len();
+    let Some(first) = indices.find(|&index| points[index].y == top && next(index).y != top) else {
+        return false;
+    };
+    let (mut down, mut up) = (vec![points[first]], Vec::new());
+    // Whether the edges on the two sides lead to the right.
+    let (mut upper, mut lower) = (None, None);
+    for index in first..first + points.len() {
+        let (a, b) = (points[index % points.len()], next(index));
+        if a.y == b.y {
+            let side = match a.y {
+                y if y == top => &mut upper,
+                y if y == bottom => &mut lower,
+                _ => return false,
+            };
+            let is_right = a.x < b.x;
+            // An edge must not run back along the side.
+            if *side.get_or_insert(is_right) != is_right {
+                return false;
+            }
+        } else if a.y < b.y {
+            if !up.is_empty() {
+                return false;
+            }
+            down.push(b);
+        } else {
+            if up.is_empty() {
+                up.push(a);
+            }
+            up.push(b);
+        }
+    }
+    up.reverse();
+    let distance = |y: f64| Some(x_at(&down, y)? - x_at(&up, y)?);
+    // Between two of these heights, the distance of the chains changes linearly.
+    let mut heights: Vec<f64> = points.iter().map(|point| point.y).collect();
+    heights.sort_unstable_by(f64::total_cmp);
+    heights.dedup();
+    let distances: Option<Vec<f64>> = heights.into_iter().map(distance).collect();
+    let is_apart = |sign: f64| {
+        distances
+            .as_deref()
+            .is_some_and(|distances| match distances {
+                [upper, between @ .., lower] => {
+                    upper * sign >= 0.0
+                        && lower * sign >= 0.0
+                        && between.iter().all(|distance| distance * sign > 0.0)
+                }
+                _ => false,
+            })
+    };
+    let has_middle = x_at(&down, 0.0)
+        .zip(x_at(&up, 0.0))
+        .is_some_and(|(a, b)| a * b < 0.0);
+    has_middle && (is_apart(1.0) || is_apart(-1.0))
+}
+
+/// Returns the x of a chain, whose y rises, at a height within it.
+fn x_at(chain: &[Point], y: f64) -> Option<f64> {
+    let (a, b) = chain
+        .iter()
+        .zip(chain.iter().skip(1))
+        .find(|(_, end)| y <= end.y)?;
+    // Exact at both ends.
+    Some(if y == b.y {
+        b.x
+    } else {
+        a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y))
+    })
+}
+
+/// Shape of a block that faces right, around its centre. Border and bubble together touch the
+/// four sides of the box, on which the ports stand.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Outline {
+pub struct Outline {
+    border: Border,
+    bubble: Option<Bubble>,
+}
+
+/// Outline without its bubble.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Border {
+    /// Its height is always the one of the file.
     Circle {
+        centre: Point,
         radius: f64,
     },
+    Straight(Straight, Height),
+}
+
+/// Border that can have another height without a change of its kind.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Straight {
     Rectangle {
-        size: Size,
-        /// Radius of the corners, 0 for sharp ones.
+        /// Upper left corner.
+        from: Point,
+        /// Lower right corner.
+        to: Point,
+        /// Radius of the corners, 0 for sharp ones. It does not change with the height.
         radius: f64,
     },
-    Polygon(ConvexPolygon),
+    Polygon(CrossedPolygon),
+}
+
+/// Height of a block that faces right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Height {
+    /// The one of the file.
+    Fixed,
+    /// The one that the ports on the left and the right side need, at least the one of the
+    /// file. The y of the border and of the origin change in proportion.
+    Stretched,
+}
+
+/// Circle at the outline, with its centre on the middle line of the block, as at the output of
+/// an inverter. Its radius does not change with the height of the block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bubble {
+    pub x: f64,
+    pub radius: f64,
+}
+
+impl Bubble {
+    pub fn centre(self) -> Point {
+        Point { x: self.x, y: 0.0 }
+    }
+
+    /// Returns the least and the greatest coordinates.
+    fn span(self) -> (Point, Point) {
+        let (left, right) = (self.x - self.radius, self.x + self.radius);
+        // Not the radius: the build of the firmware compares this value with the box, without a
+        // tolerance.
+        let half = (right - left) / 2.0;
+        (Point { x: left, y: -half }, Point { x: right, y: half })
+    }
 }
 
 impl Outline {
-    /// Returns the size of the box.
+    /// Returns the outline; `None` for a gap in x between border and bubble.
+    pub fn new(border: Border, bubble: Option<Bubble>) -> Option<Self> {
+        let (low, high) = border.span();
+        let has_gap = bubble.is_some_and(|bubble| {
+            let (left, right) = bubble.span();
+            left.x > high.x || right.x < low.x
+        });
+        (!has_gap).then_some(Self { border, bubble })
+    }
+
+    pub fn border(&self) -> &Border {
+        &self.border
+    }
+
+    pub fn bubble(&self) -> Option<Bubble> {
+        self.bubble
+    }
+
+    /// Returns the size of the box. A stretched outline can be higher.
     pub fn size(&self) -> Size {
-        match self {
-            Self::Circle { radius } => Size {
-                width: 2.0 * radius,
-                height: 2.0 * radius,
-            },
-            Self::Rectangle { size, .. } => *size,
-            Self::Polygon(polygon) => {
-                let (low, high) = span(polygon.corners());
-                Size {
-                    width: high.x - low.x,
-                    height: high.y - low.y,
-                }
+        let (low, high) = self.span();
+        Size {
+            width: high.x - low.x,
+            height: high.y - low.y,
+        }
+    }
+
+    /// Returns how the height of a block follows from its ports.
+    pub fn height(&self) -> Height {
+        match self.border {
+            Border::Circle { .. } => Height::Fixed,
+            Border::Straight(_, height) => height,
+        }
+    }
+
+    /// Returns the factor of the y of border and origin in a block that is `height` high
+    /// while it faces right.
+    pub fn stretch(&self, height: f64) -> f64 {
+        match self.height() {
+            Height::Fixed => 1.0,
+            Height::Stretched => height / self.size().height,
+        }
+    }
+
+    /// Returns the least and the greatest coordinates.
+    fn span(&self) -> (Point, Point) {
+        let (low, high) = self.border.span();
+        match self.bubble {
+            None => (low, high),
+            Some(bubble) => {
+                let (from, to) = bubble.span();
+                span(&[low, high, from, to])
             }
         }
     }
+}
+
+impl Border {
+    /// Returns the least and the greatest coordinates.
+    fn span(&self) -> (Point, Point) {
+        match self {
+            Self::Circle { centre, radius } => around(*centre, *radius),
+            Self::Straight(Straight::Rectangle { from, to, .. }, _) => (*from, *to),
+            Self::Straight(Straight::Polygon(polygon), _) => span(polygon.corners()),
+        }
+    }
+}
+
+/// Returns the upper left and the lower right corner of the box of a circle.
+fn around(Point { x, y }: Point, radius: f64) -> (Point, Point) {
+    let low = Point {
+        x: x - radius,
+        y: y - radius,
+    };
+    let high = Point {
+        x: x + radius,
+        y: y + radius,
+    };
+    (low, high)
+}
+
+/// Number of the segments that a curve of an outline counts as.
+const SEGMENTS: u8 = 16;
+
+/// Returns the ends of the segments that a cubic Bézier curve of an outline counts as, at
+/// t = i/16.
+fn segments([start, a, b, end]: [Point; 4]) -> impl Iterator<Item = Point> {
+    let points = (1..SEGMENTS).map(move |index| {
+        let t = f64::from(index) / f64::from(SEGMENTS);
+        let u = 1.0 - t;
+        let at = |of: fn(Point) -> f64| {
+            u * u * u * of(start)
+                + 3.0 * u * u * t * of(a)
+                + 3.0 * u * t * t * of(b)
+                + t * t * t * of(end)
+        };
+        Point {
+            x: at(|p| p.x),
+            y: at(|p| p.y),
+        }
+    });
+    // The end itself: the outline is compared with the box without a tolerance.
+    points.chain([end])
 }
 
 /// Returns the least and the greatest coordinates of `points`.
@@ -257,19 +461,10 @@ impl Shape {
     /// a circle the corners of its box.
     fn extent(&self) -> Vec<Point> {
         match self {
-            Self::Circle {
-                centre: Point { x, y },
-                radius,
-            } => vec![
-                Point {
-                    x: x - radius,
-                    y: y - radius,
-                },
-                Point {
-                    x: x + radius,
-                    y: y + radius,
-                },
-            ],
+            Self::Circle { centre, radius } => {
+                let (low, high) = around(*centre, *radius);
+                vec![low, high]
+            }
             Self::Rectangle { from, to, .. } => vec![*from, *to],
             Self::Polygon(points) => points.as_slice().to_vec(),
             Self::Line(points) => points.as_slice().to_vec(),
@@ -324,7 +519,8 @@ pub struct Symbol {
 }
 
 impl Symbol {
-    /// Returns the size of a block that faces right: multiples of 20.
+    /// Returns the size of a block that faces right: multiples of 20. A block with a
+    /// [stretched](Height::Stretched) outline can be higher.
     pub fn size(&self) -> Size {
         self.outline.size()
     }
@@ -334,7 +530,7 @@ impl Symbol {
     }
 
     /// Returns the origin of the drawing, relative to the centre of a block that
-    /// faces right.
+    /// faces right. Its y changes with the [stretch](Outline::stretch) of the outline.
     pub fn origin(&self) -> Point {
         self.origin
     }
@@ -592,7 +788,9 @@ impl Export {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConvexPolygon, Label, Point, Points, Size};
+    use super::{
+        Border, Bubble, CrossedPolygon, Height, Label, Outline, Point, Size, Straight, segments,
+    };
     use crate::model::{Orientation, Side};
 
     const ORIENTATIONS: [Orientation; 4] = [
@@ -633,32 +831,257 @@ mod tests {
         assert_eq!(turned, ["1 2", "-1 2", "2 -1", "2 1"]);
     }
 
-    fn polygon(corners: &[(f64, f64)]) -> Option<ConvexPolygon> {
+    fn points(corners: &[(f64, f64)]) -> Vec<Point> {
         let points = corners.iter().map(|&(x, y)| Point { x, y });
-        ConvexPolygon::new(Points::new(points.collect())?)
+        points.collect()
+    }
+
+    fn is_valid(corners: &[(f64, f64)]) -> bool {
+        let corners = points(corners);
+        let polygon = CrossedPolygon::new(corners.clone());
+        assert!(polygon.as_ref().is_none_or(|own| own.corners() == corners));
+        polygon.is_some()
     }
 
     #[test]
-    fn a_convex_polygon_turns_once_around() {
-        let triangle = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 0.0)];
-        assert!(polygon(&triangle).is_some());
-        let reversed: Vec<_> = triangle.into_iter().rev().collect();
-        assert!(polygon(&reversed).is_some());
+    fn a_polygon_is_crossed_twice_at_every_height() {
+        let valid: [&[(f64, f64)]; 5] = [
+            &[(-1.0, -1.0), (-1.0, 1.0), (1.0, 0.0)],
+            // Straight corners at a side and between the sides, and a concave back.
+            &[(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (0.0, 1.0)],
+            &[
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (1.0, 0.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+            ],
+            &[
+                (-2.0, -1.0),
+                (2.0, -1.0),
+                (2.0, 1.0),
+                (-2.0, 1.0),
+                (-1.0, 0.0),
+            ],
+            // The middle is outside the box of the two ends.
+            &[
+                (1.0, -1.0),
+                (2.0, -1.0),
+                (1.0, 0.0),
+                (2.0, 1.0),
+                (1.0, 1.0),
+                (-1.0, 0.0),
+            ],
+        ];
+        for corners in valid {
+            for start in 0..corners.len() {
+                let mut corners = corners.to_vec();
+                corners.rotate_left(start);
+                assert!(is_valid(&corners), "{corners:?}");
+                corners.reverse();
+                assert!(is_valid(&corners), "{corners:?}");
+            }
+        }
         let star = [0, 2, 4, 1, 3].map(|corner| {
             let angle = f64::from(corner) * std::f64::consts::TAU / 5.0;
-            (angle.cos(), angle.sin())
+            (angle.sin(), -angle.cos())
         });
-        let invalid: [&[(f64, f64)]; 5] = [
+        let invalid: [&[(f64, f64)]; 12] = [
+            &[],
+            &[(0.0, 1.0)],
+            &[(-1.0, -1.0), (1.0, 1.0)],
             &star,
-            // Inward, straight and repeated corners, and a single line.
+            // The middle is outside, and on the line.
+            &[(-1.0, -1.0), (0.5, 0.0), (-1.0, 1.0), (1.0, 0.0)],
             &[(-1.0, -1.0), (0.0, 0.0), (-1.0, 1.0), (1.0, 0.0)],
-            &[(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (0.0, 1.0)],
+            // A repeated corner.
             &[(-1.0, -1.0), (-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)],
-            &[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)],
+            // A bow tie, two notches, a level edge between the sides, and one that runs back.
+            &[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)],
+            &[
+                (-1.0, -1.0),
+                (0.0, 0.5),
+                (1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+            ],
+            &[
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (1.0, 0.0),
+                (0.5, 0.0),
+                (0.5, 1.0),
+                (-1.0, 1.0),
+            ],
+            &[
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (0.5, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+            ],
+            &[(-1.0, 0.0), (0.0, 0.0), (1.0, 0.0)],
         ];
         for corners in invalid {
-            assert_eq!(polygon(corners), None, "{corners:?}");
+            assert!(!is_valid(corners), "{corners:?}");
         }
+    }
+
+    /// Returns whether a polygon with corners at whole coordinates follows the rule, by its
+    /// crossings alone. Between two whole heights, no corner changes them.
+    fn has_two_crossings(corners: &[(i32, i32)]) -> bool {
+        let count = corners.len();
+        let edges: Vec<_> = (0..count)
+            .map(|index| (corners[index], corners[(index + 1) % count]))
+            .collect();
+        let (low, high) = (
+            corners.iter().map(|c| c.1).min().unwrap_or(0),
+            corners.iter().map(|c| c.1).max().unwrap_or(0),
+        );
+        let x = |((ax, ay), (bx, by)): ((i32, i32), (i32, i32)), y: f64| {
+            let part = (y - f64::from(ay)) / f64::from(by - ay);
+            f64::from(ax) + f64::from(bx - ax) * part
+        };
+        // Close to a whole height and in the middle between two, so that edges which touch or
+        // cross between them change their order.
+        let crossings = |y: f64| -> Vec<f64> {
+            let crossed = edges.iter().filter(|(a, b)| {
+                let (from, to) = (f64::from(a.1.min(b.1)), f64::from(a.1.max(b.1)));
+                from < y && y < to
+            });
+            crossed.map(|edge| x(*edge, y)).collect()
+        };
+        if low >= 0 || high <= 0 || edges.iter().any(|(a, b)| a == b) {
+            return false;
+        }
+        let mut sign = 0.0;
+        for step in low..high {
+            for part in [1e-6, 0.5, 1.0 - 1e-6] {
+                let [a, b] = crossings(f64::from(step) + part)[..] else {
+                    return false;
+                };
+                // The first of the two is always the edge that comes first in the list, so the
+                // chain is known by the direction of the edge.
+                let first = edges
+                    .iter()
+                    .find(|(from, to)| from.1.min(to.1) <= step && step < from.1.max(to.1));
+                let is_down = first.is_some_and(|(from, to)| from.1 < to.1);
+                let distance = if is_down { a - b } else { b - a };
+                if sign == 0.0 {
+                    sign = distance.signum();
+                }
+                if distance * sign <= 1e-9 {
+                    return false;
+                }
+            }
+        }
+        // The chains also stay apart at each height between the sides.
+        for y in low + 1..high {
+            let mut at: Vec<f64> = Vec::new();
+            for edge in &edges {
+                let (a, b) = edge;
+                if a.1 == b.1 {
+                    if a.1 == y {
+                        return false;
+                    }
+                } else if a.1.min(b.1) <= y && y < a.1.max(b.1) {
+                    at.push(x(*edge, f64::from(y)));
+                }
+            }
+            if at.len() != 2 || (at[0] - at[1]).abs() < 1e-9 {
+                return false;
+            }
+            if y == 0 && at[0] * at[1] >= -1e-9 {
+                return false;
+            }
+        }
+        // No point of a side is on two of its edges.
+        [low, high].into_iter().all(|side| {
+            let level: Vec<_> = edges
+                .iter()
+                .filter(|(a, b)| a.1 == side && b.1 == side)
+                .map(|(a, b)| (a.0.min(b.0), a.0.max(b.0)))
+                .collect();
+            let is_apart = |(index, a): (usize, &(i32, i32))| {
+                level[index + 1..].iter().all(|b| a.1 <= b.0 || b.1 <= a.0)
+            };
+            level.iter().enumerate().all(is_apart)
+        })
+    }
+
+    #[test]
+    fn the_rule_agrees_with_a_count_of_crossings() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = |count: i32| {
+            // Xorshift.
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            i32::try_from((state >> 16) % count.unsigned_abs() as u64).expect("small number")
+        };
+        let mut found = [0; 2];
+        for round in 0..200_000 {
+            let mut corners: Vec<(i32, i32)> = if round % 2 == 0 {
+                let count = 3 + random(5);
+                (0..count).map(|_| (random(9) - 4, random(7) - 3)).collect()
+            } else {
+                // Two chains with their own heights, most of which follow the rule.
+                let mut chain = |from: i32| -> Vec<(i32, i32)> {
+                    (-3..=3)
+                        .filter_map(|y| {
+                            let is_corner = y == -3 || y == 3 || random(2) == 0;
+                            is_corner.then(|| (from + random(4), y))
+                        })
+                        .collect()
+                };
+                let (left, right) = (chain(-3), chain(-1));
+                left.into_iter().rev().chain(right).collect()
+            };
+            if random(2) == 0 {
+                corners.reverse();
+            }
+            let expected = has_two_crossings(&corners);
+            let exact: Vec<_> = corners
+                .iter()
+                .map(|&(x, y)| (f64::from(x), f64::from(y)))
+                .collect();
+            assert_eq!(is_valid(&exact), expected, "{corners:?}");
+            found[usize::from(expected)] += 1;
+        }
+        assert!(found.iter().all(|count| *count > 20_000), "{found:?}");
+    }
+
+    #[test]
+    fn a_curve_is_16_segments() {
+        let [start, a, b, end] =
+            [(0.0, 0.0), (0.1, 0.2), (0.3, 0.7), (0.7, 0.9)].map(|(x, y)| Point { x, y });
+        let ends: Vec<Point> = segments([start, a, b, end]).collect();
+        assert_eq!(ends.len(), 16);
+        assert_eq!(ends[15], end);
+        // The middle: (start + 3 a + 3 b + end) / 8.
+        assert!((ends[7].x - 1.9 / 8.0).abs() < 1e-12 && (ends[7].y - 3.6 / 8.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn only_y_of_a_straight_border_is_stretched() {
+        let corners = points(&[(-3.0, -2.0), (-3.0, 2.0), (3.0, 0.0)]);
+        let polygon = CrossedPolygon::new(corners).expect("polygon is valid");
+        let outline = |height| {
+            let border = Border::Straight(Straight::Polygon(polygon.clone()), height);
+            Outline::new(border, None).expect("outline has no bubble")
+        };
+        assert_eq!(outline(Height::Fixed).stretch(8.0), 1.0);
+        assert_eq!(outline(Height::Stretched).stretch(8.0), 2.0);
+        let circle = Border::Circle {
+            centre: Point::ZERO,
+            radius: 2.0,
+        };
+        let bubble = |x| Some(Bubble { x, radius: 1.0 });
+        let outline = Outline::new(circle.clone(), bubble(3.0)).expect("bubble touches");
+        assert_eq!(outline.stretch(8.0), 1.0);
+        assert_eq!(outline.size().to_string(), "6 x 4");
+        assert_eq!(Outline::new(circle.clone(), bubble(3.5)), None);
+        assert_eq!(Outline::new(circle, bubble(-3.5)), None);
     }
 
     #[test]

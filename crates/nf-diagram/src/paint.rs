@@ -37,6 +37,7 @@ use nf_layout::{
 };
 
 use crate::canvas::GRID;
+use crate::fill;
 use crate::picture::{Block, ItemId, Picture, PortId, Schedules};
 
 /// Lengths of the dashes and gaps of the outline of an unknown block.
@@ -410,8 +411,8 @@ fn outline<D: Diagram>(painter: &BlockPainter<'_, D>, block: &Block) {
     }
 }
 
-/// Paints a symbol: the lines from the ports to its border, the border, which shows
-/// selection and hover, and the drawing in it.
+/// Paints a symbol: the lines from the ports to its outline, the border and the bubble, which
+/// show selection and hover, and the drawing.
 fn figure<D: Diagram>(painter: &BlockPainter<'_, D>, figure: &Figure, block: &Block) {
     let (canvas, transform) = (painter.painter, &painter.transform);
     let moved = painter.block.rect.min() - block.rect.min();
@@ -430,13 +431,11 @@ fn figure<D: Diagram>(painter: &BlockPainter<'_, D>, figure: &Figure, block: &Bl
             canvas.line_segment(line.map(|point| place(&point)), ink);
         }
     }
-    canvas.add(area(
-        &figure.border,
-        place,
-        transform.scale(),
-        painter.fill(),
-        painter.stroke(),
-    ));
+    let bubble = figure.bubble.map(|bubble| bubble.area());
+    canvas.extend(std::iter::once(&figure.border).chain(&bubble).map(|own| {
+        let (fill, stroke) = (painter.fill(), painter.stroke());
+        area(own, place, transform.scale(), fill, stroke)
+    }));
     canvas.extend(figure.drawing.iter().map(|shape| match shape {
         Drawn::Area(own) => area(own, place, transform.scale(), Color32::TRANSPARENT, ink),
         Drawn::Line(points) => Shape::line(points.iter().map(place).collect(), ink),
@@ -469,10 +468,7 @@ fn area(
         Area::Polygon(corners) if fill == Color32::TRANSPARENT => {
             Shape::closed_line(corners.iter().map(place).collect(), stroke)
         }
-        // A border, which is convex.
-        Area::Polygon(corners) => {
-            Shape::convex_polygon(corners.iter().map(place).collect(), fill, stroke)
-        }
+        Area::Polygon(corners) => fill::polygon(corners.iter().map(place).collect(), fill, stroke),
     }
 }
 

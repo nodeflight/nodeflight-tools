@@ -136,8 +136,8 @@ Without a readable project file, the answer has only `file` and `revision`.
 - `default_size` has the sizes of the blocks without `size`, `[width, height]`.
   They follow from the ports of the block; for an unknown module or graph, from
   the ports that the graph shows. A block with a
-  [symbol](formats/nfsym.md#in-a-diagram) has the size of the symbol here, also when
-  the file has a `size`.
+  [symbol](formats/nfsym.md#in-a-diagram) has the size of the symbol here, which
+  can follow from the ports too, also when the file has a `size`.
 
 `computed` has one item per instance of the graph; the top graph is one of
 itself. `[]` means that no block uses the graph. A graph that is used often has a

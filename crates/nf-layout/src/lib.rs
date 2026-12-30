@@ -49,7 +49,7 @@ pub use connections::Connections;
 pub use diagram::{GraphDiagram, NodeId, PortId, WireId};
 pub use dot::{DotPart, ScheduleDot};
 pub use egui_flowgraph_geom::CanConnect;
-pub use figure::{Area, Drawn, Figure};
+pub use figure::{Area, Bubble, Drawn, Figure};
 pub use flag::Flag;
 pub use place::place;
 pub use shape::{Interface, Port, Rectangle, Shape};

@@ -58,6 +58,24 @@ pub fn open_with_symbols(nodes: &str) -> Memory {
     open_files(files)
 }
 
+/// Opens the same project with the modules and symbols of `logic.nfmod` of the firmware.
+pub fn open_with_gates(nodes: &str) -> Memory {
+    let mut files = files(nodes);
+    for (name, content) in [
+        (
+            "logic.nfmod",
+            include_str!("../../../../tests/fixtures/sim/catalog/modules/logic.nfmod"),
+        ),
+        (
+            "logic.nfsym",
+            include_str!("../../../../tests/fixtures/sim/catalog/modules/logic.nfsym"),
+        ),
+    ] {
+        files.insert(format!("catalog/modules/{name}"), content.into());
+    }
+    open_files(files)
+}
+
 /// Opens the same project with the modules around a permit.
 pub fn open_with_arming(nodes: &str) -> Memory {
     let mut files = files(nodes);

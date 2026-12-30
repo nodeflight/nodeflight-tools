@@ -224,8 +224,8 @@ fn flag_elements(flag: &Flag, body: &Body<'_>) -> Vec<String> {
     std::iter::once(filled).chain(dashes).collect()
 }
 
-/// Returns the elements of a symbol: the lines from the ports to its border, the
-/// border, and the drawing in it.
+/// Returns the elements of a symbol: the lines from the ports to its outline, the
+/// border, the bubble, and the drawing.
 fn figure_elements(
     figure: &Figure,
     block: &BlockOf<'_, GraphDiagram<'_>>,
@@ -240,6 +240,8 @@ fn figure_elements(
         .collect();
     let filled = format!(r#" fill="{}"{line}"#, NEUTRAL.fill);
     elements.push(area_element(&figure.border, &filled, title));
+    let bubble = figure.bubble.map(|bubble| bubble.area());
+    elements.extend(bubble.map(|area| area_element(&area, &filled, title)));
     let open = format!(r#" fill="none"{line}"#);
     elements.extend(figure.drawing.iter().map(|shape| match shape {
         Drawn::Area(area) => area_element(area, &open, ""),

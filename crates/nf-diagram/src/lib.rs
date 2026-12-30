@@ -37,6 +37,7 @@ mod act;
 mod canvas;
 mod edit;
 mod fault;
+mod fill;
 mod menu;
 mod paint;
 mod part;

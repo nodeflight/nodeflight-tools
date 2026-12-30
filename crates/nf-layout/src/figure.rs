@@ -17,7 +17,7 @@
 //! Shapes of blocks whose module has a symbol, at their places in the diagram.
 
 use egui_flowgraph_geom::{Anchor, Point, Rect, TextAlign, Vec2};
-use nf_core::catalog::symbol::{self, Symbol};
+use nf_core::catalog::symbol::{self, Border, Straight, Symbol};
 use nf_core::model::Orientation;
 
 use crate::text::{FONT, Line, SMALL_FONT, Text};
@@ -32,8 +32,17 @@ const LEAST_STUB: f32 = 0.05;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Figure {
     pub border: Area,
+    /// Circle at the border that belongs to the outline, with the same fill and line.
+    pub bubble: Option<Bubble>,
     /// Parts in the border, in the order in which they are drawn. They have no fill.
     pub drawing: Vec<Drawn>,
+}
+
+/// Circle at the border of a symbol, as at the output of an inverter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bubble {
+    pub center: Point,
+    pub radius: f32,
 }
 
 /// Closed shape.
@@ -64,24 +73,37 @@ pub enum Drawn {
 impl Figure {
     pub(crate) fn new(symbol: &Symbol, rect: Rect, orientation: Orientation) -> Self {
         let center = rect.center();
-        let turned = |p: &symbol::Point| center + offset(p.turned(orientation));
-        let border = match symbol.outline() {
-            symbol::Outline::Circle { radius } => Area::Circle {
-                center,
+        let stretch = stretch(symbol, rect, orientation);
+        let placed = |p: symbol::Point| center + offset(p.turned(orientation));
+        let turned = |p: &symbol::Point| {
+            placed(symbol::Point {
+                x: p.x,
+                y: p.y * stretch,
+            })
+        };
+        let outline = symbol.outline();
+        let border = match outline.border() {
+            Border::Circle { centre, radius } => Area::Circle {
+                center: placed(*centre),
                 radius: *radius as f32,
             },
-            symbol::Outline::Rectangle { radius, .. } => Area::Rectangle {
-                rect,
+            Border::Straight(Straight::Rectangle { from, to, radius }, _) => Area::Rectangle {
+                rect: Rect::from_corners(turned(from), turned(to)),
                 radius: *radius as f32,
             },
-            symbol::Outline::Polygon(polygon) => {
+            Border::Straight(Straight::Polygon(polygon), _) => {
                 Area::Polygon(polygon.corners().iter().map(turned).collect())
             }
         };
+        let bubble = outline.bubble().map(|bubble| Bubble {
+            center: placed(bubble.centre()),
+            radius: bubble.radius as f32,
+        });
         let origin = turned(&symbol.origin());
         let drawing = symbol.drawing().iter();
         Self {
             border,
+            bubble,
             drawing: drawing.filter_map(|shape| drawn(shape, origin)).collect(),
         }
     }
@@ -93,12 +115,50 @@ impl Figure {
     }
 
     /// Returns the line that continues a wire from a port on the box of the block to
-    /// the border; `None` for a port at the border.
+    /// the outline; `None` for a port at the outline. A stretched block can have a port beside
+    /// the whole outline, whose wire ends at the box.
     pub fn stub(&self, port: Anchor) -> Option<[Point; 2]> {
-        let depth = self.border.depth(port);
+        let bubble = self.bubble.map(Bubble::area);
+        let areas = std::iter::once(&self.border).chain(&bubble);
+        let depth = areas.filter_map(|area| area.depth(port)).reduce(f32::min)?;
         let end = port.position + port.normal() * -depth;
         (depth > LEAST_STUB).then_some([port.position, end])
     }
+
+    /// Returns the point where the outline ends in the direction `to` from `middle`, the one of
+    /// the block, and the unit vector that points out of the outline there.
+    pub(crate) fn exit(&self, middle: Point, to: Vec2) -> (Point, Vec2) {
+        let to = to * (1.0 / to.x.hypot(to.y));
+        let exit = self.border.exit(middle, to);
+        let Some(bubble) = self.bubble.map(Bubble::area) else {
+            return exit.unwrap_or((middle, to));
+        };
+        let own = bubble.exit(middle, to);
+        match (exit, own) {
+            // The border ends in the bubble.
+            (Some((point, _)), Some(own)) if bubble.has(point) => own,
+            (Some(exit), _) => exit,
+            (None, own) => own.unwrap_or((middle, to)),
+        }
+    }
+}
+
+impl Bubble {
+    pub fn area(self) -> Area {
+        Area::Circle {
+            center: self.center,
+            radius: self.radius,
+        }
+    }
+}
+
+/// Returns the factor of the y of a symbol in the block `rect`.
+fn stretch(symbol: &Symbol, rect: Rect, orientation: Orientation) -> f64 {
+    let height = match orientation {
+        Orientation::Right | Orientation::Left => rect.size().y,
+        Orientation::Down | Orientation::Up => rect.size().x,
+    };
+    symbol.outline().stretch(f64::from(height))
 }
 
 fn offset(point: symbol::Point) -> Vec2 {
@@ -135,7 +195,7 @@ pub(crate) struct Labels {
 
 /// Places the texts of a symbol, and the name `param` that the block reads. The name
 /// is smaller when it has no room at the full size, and missing when it has none at
-/// all: it stays within the border and clear of the areas `taken`.
+/// all: it stays within the border and clear of the bubble and of the areas `taken`.
 pub(crate) fn labels(
     symbol: &Symbol,
     figure: &Figure,
@@ -144,7 +204,10 @@ pub(crate) fn labels(
     param: Option<&str>,
     taken: &[Rect],
 ) -> Labels {
-    let origin = rect.center() + offset(symbol.origin().turned(orientation));
+    let symbol::Point { x, y } = symbol.origin();
+    let y = y * stretch(symbol, rect, orientation);
+    let origin = rect.center() + offset(symbol::Point { x, y }.turned(orientation));
+    let bubble = figure.bubble.map(|bubble| bubble.area().bounds());
     let mut labels = Labels {
         texts: Vec::new(),
         has_param: false,
@@ -165,7 +228,10 @@ pub(crate) fn labels(
                 let is_free = |text: &Text| {
                     let area = text.rect();
                     figure.border.contains(area.expanded(MARGIN))
-                        && !taken.iter().any(|other| other.overlaps(&area))
+                        && !taken
+                            .iter()
+                            .chain(&bubble)
+                            .any(|other| other.overlaps(&area))
                 };
                 let text = texts.into_iter().find(is_free);
                 labels.has_param = text.is_some();
@@ -193,44 +259,61 @@ impl Area {
     /// Returns whether the shape has a whole rectangle. The corners of a rectangle
     /// count as sharp.
     fn contains(&self, rect: Rect) -> bool {
-        let (min, max) = (rect.min(), rect.max());
-        let mut corners =
-            [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)].into_iter();
         match self {
-            Self::Circle { center, radius } => corners.all(|corner| {
-                let distance = corner - *center;
-                distance.x.hypot(distance.y) <= *radius
-            }),
+            Self::Circle { center, radius } => {
+                let mut corners = corners(rect).into_iter();
+                corners.all(|corner| length(corner - *center) <= *radius)
+            }
             Self::Rectangle { rect: own, .. } => own.contains_rect(&rect),
-            Self::Polygon(own) => corners.all(|corner| {
-                let mut edges = edges(own);
-                edges.all(|edge| dot(corner - edge.start, edge.normal) <= 0.0)
-            }),
+            // The corners of the rectangle can be inside while a concave outline crosses it.
+            Self::Polygon(own) => {
+                self.has(rect.center()) && !edges(own).any(|edge| edge.crosses(rect))
+            }
+        }
+    }
+
+    /// Returns whether a point is in the shape.
+    fn has(&self, point: Point) -> bool {
+        match self {
+            Self::Circle { center, radius } => length(point - *center) <= *radius,
+            Self::Rectangle { rect, .. } => rect.contains(point),
+            Self::Polygon(corners) => {
+                let right = edges(corners).filter(|Edge { start, end, .. }| {
+                    let is_across = (start.y > point.y) != (end.y > point.y);
+                    let part = (point.y - start.y) / (end.y - start.y);
+                    is_across && point.x < start.x + (end.x - start.x) * part
+                });
+                right.count() % 2 == 1
+            }
         }
     }
 
     /// Returns the distance of a port on the box from the shape, straight into the
-    /// block.
-    fn depth(&self, port: Anchor) -> f32 {
+    /// block; `None` for a port that has no part of the shape in front of it.
+    fn depth(&self, port: Anchor) -> Option<f32> {
         let normal = port.normal();
         // Along the side, and into the block.
         let along = Vec2::new(normal.y.abs(), normal.x.abs());
-        match self {
+        let place = |point: Point| {
+            let offset = point - port.position;
+            (dot(offset, along), -dot(offset, normal))
+        };
+        let depth = match self {
             Self::Circle { center, radius } => {
-                let aside = dot(port.position - *center, along);
-                radius - (radius * radius - aside * aside).max(0.0).sqrt()
+                let (aside, middle) = place(*center);
+                let half = radius * radius - aside * aside;
+                (half >= 0.0).then(|| middle - half.sqrt())
             }
             Self::Rectangle { rect, radius } => {
                 let half = dot(rect.size() * 0.5, along);
-                let aside = dot(port.position - rect.center(), along).abs();
-                let beyond = (aside - (half - radius)).clamp(0.0, *radius);
-                radius - (radius * radius - beyond * beyond).max(0.0).sqrt()
+                let (aside, middle) = place(rect.center());
+                let edge = middle - dot(rect.size() * 0.5, Vec2::new(along.y, along.x));
+                let beyond = (aside.abs() - (half - radius)).max(0.0);
+                let is_beside = aside.abs() > half;
+                (!is_beside)
+                    .then(|| edge + radius - (radius * radius - beyond * beyond).max(0.0).sqrt())
             }
             Self::Polygon(corners) => {
-                let place = |corner: Point| {
-                    let offset = corner - port.position;
-                    (dot(offset, along), -dot(offset, normal))
-                };
                 let depths = edges(corners).filter_map(|edge| {
                     let ((a, from), (b, to)) = (place(edge.start), place(edge.end));
                     if a.min(b) > 0.0 || a.max(b) < 0.0 {
@@ -242,49 +325,54 @@ impl Area {
                         from + (to - from) * (a / (a - b))
                     })
                 });
-                let depth = depths.fold(f32::INFINITY, f32::min);
-                // The box touches the shape, so only rounding leaves a port without
-                // an edge.
-                if depth.is_finite() {
-                    depth.max(0.0)
-                } else {
-                    0.0
-                }
+                depths.reduce(f32::min)
             }
-        }
+        };
+        // Rounding can place the shape before the port.
+        depth.map(|depth| depth.max(0.0))
     }
 
-    /// Returns the point of the shape in the direction `to` from the middle, and the
-    /// unit vector that points out of the shape there. A convex shape that touches the
-    /// four sides of its box has the middle of the box.
-    pub(crate) fn exit(&self, to: Vec2) -> (Point, Vec2) {
-        let center = self.bounds().center();
-        let to = to * (1.0 / to.x.hypot(to.y));
+    /// Returns the first point of the shape in the direction of the unit vector `to` from
+    /// `middle` where the shape ends, and the unit vector that points out of it there; `None`
+    /// when there is none.
+    fn exit(&self, middle: Point, to: Vec2) -> Option<(Point, Vec2)> {
         match self {
-            Self::Circle { radius, .. } => (center + to * *radius, to),
-            Self::Rectangle { rect, .. } => {
-                let (min, max) = (rect.min(), rect.max());
-                let corners = [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)];
-                exit(&corners, center, to)
+            Self::Circle { center, radius } => {
+                let offset = *center - middle;
+                let (ahead, aside) = (dot(offset, to), cross(offset, to));
+                let half = radius * radius - aside * aside;
+                let distance = ahead + half.max(0.0).sqrt();
+                if half < 0.0 || distance < 0.0 {
+                    return None;
+                }
+                let point = middle + to * distance;
+                Some((point, (point - *center) * (1.0 / radius)))
             }
-            Self::Polygon(corners) => exit(corners, center, to),
+            Self::Rectangle { rect, .. } => exit(&corners(*rect), middle, to),
+            Self::Polygon(corners) => exit(corners, middle, to),
         }
     }
 }
 
-fn exit(corners: &[Point], center: Point, to: Vec2) -> (Point, Vec2) {
+fn corners(rect: Rect) -> [Point; 4] {
+    let (min, max) = (rect.min(), rect.max());
+    [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)]
+}
+
+fn exit(corners: &[Point], middle: Point, to: Vec2) -> Option<(Point, Vec2)> {
     let exits = edges(corners).filter_map(|edge| {
         let speed = dot(to, edge.normal);
-        let distance = dot(edge.start - center, edge.normal).max(0.0);
-        (speed > 0.0).then_some((distance / speed, edge.normal))
+        // On different sides of the ray, or on it.
+        let sides = [edge.start, edge.end].map(|end| cross(end - middle, to));
+        let distance = dot(edge.start - middle, edge.normal) / speed;
+        let is_met = speed > 0.0 && sides[0] * sides[1] <= 0.0 && distance >= 0.0;
+        is_met.then_some((distance, edge.normal))
     });
-    let nearest = exits.min_by(|a, b| a.0.total_cmp(&b.0));
-    nearest.map_or((center, to), |(distance, normal)| {
-        (center + to * distance, normal)
-    })
+    let (distance, normal) = exits.min_by(|a, b| a.0.total_cmp(&b.0))?;
+    Some((middle + to * distance, normal))
 }
 
-/// Edge of a convex polygon.
+/// Edge of a polygon.
 struct Edge {
     start: Point,
     end: Point,
@@ -292,28 +380,62 @@ struct Edge {
     normal: Vec2,
 }
 
+impl Edge {
+    /// Returns whether a part of the edge is inside a rectangle, not only on its sides.
+    fn crosses(&self, rect: Rect) -> bool {
+        let (min, max, along) = (rect.min(), rect.max(), self.end - self.start);
+        let (mut from, mut to) = (0.0_f32, 1.0_f32);
+        for (start, along, min, max) in [
+            (self.start.x, along.x, min.x, max.x),
+            (self.start.y, along.y, min.y, max.y),
+        ] {
+            if along == 0.0 {
+                if start <= min || start >= max {
+                    return false;
+                }
+            } else {
+                let (a, b) = ((min - start) / along, (max - start) / along);
+                from = from.max(a.min(b));
+                to = to.min(a.max(b));
+            }
+        }
+        from < to
+    }
+}
+
+/// Returns the edges of a polygon. Rounding can make two corners equal, which have no edge
+/// between them.
 fn edges(corners: &[Point]) -> impl Iterator<Item = Edge> {
     let next = |index: usize| corners[(index + 1) % corners.len()];
     let doubled = |index: usize| {
-        let (a, b) = (corners[index], next(index));
-        a.x * b.y - b.x * a.y
+        // From the first corner, since the products of large coordinates are not exact.
+        cross(corners[index] - corners[0], next(index) - corners[0])
     };
     // Above 0 when the corners go around clockwise, with `y` down.
     let area: f32 = (0..corners.len()).map(doubled).sum();
-    (0..corners.len()).map(move |index| {
+    (0..corners.len()).filter_map(move |index| {
         let (start, end) = (corners[index], next(index));
         let along = end - start;
-        let scale = area.signum() / along.x.hypot(along.y);
-        Edge {
+        let scale = area.signum() / length(along);
+        (start != end).then_some(Edge {
             start,
             end,
             normal: Vec2::new(along.y, -along.x) * scale,
-        }
+        })
     })
 }
 
 fn dot(a: Vec2, b: Vec2) -> f32 {
     a.x * b.x + a.y * b.y
+}
+
+/// Returns the area between two vectors, above 0 when `b` is clockwise from `a`.
+fn cross(a: Vec2, b: Vec2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+
+fn length(vector: Vec2) -> f32 {
+    vector.x.hypot(vector.y)
 }
 
 /// Returns the smallest rectangle with all points.
@@ -334,5 +456,61 @@ impl Drawn {
             Self::Line(points) => around(points),
             Self::Curve(points) => around(points),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn polygon(corners: &[(f32, f32)]) -> Area {
+        Area::Polygon(corners.iter().map(|&(x, y)| Point::new(x, y)).collect())
+    }
+
+    #[test]
+    fn a_notch_between_the_corners_of_a_rectangle_is_not_in_it() {
+        let notched = |tip: f32| {
+            polygon(&[
+                (-40.0, -20.0),
+                (-40.0, -2.0),
+                (tip, 0.0),
+                (-40.0, 2.0),
+                (-40.0, 20.0),
+                (40.0, 20.0),
+                (40.0, -20.0),
+            ])
+        };
+        let around = |x: f32, half: f32| {
+            Rect::from_corners(Point::new(x - half, -half), Point::new(x + half, half))
+        };
+        assert!(notched(-12.0).contains(around(0.0, 10.0)));
+        // A side of the rectangle can touch the outline.
+        assert!(notched(-10.0).contains(around(0.0, 10.0)));
+        for tip in [-8.0, -2.0, 5.0, 20.0] {
+            assert!(!notched(tip).contains(around(0.0, 10.0)), "{tip}");
+        }
+        // No edge crosses a rectangle in the notch, or around the outline.
+        assert!(!notched(30.0).contains(around(-35.0, 0.5)));
+        assert!(!notched(-10.0).contains(around(0.0, 50.0)));
+    }
+
+    /// The ray leaves the outline, and crosses the arm above it later.
+    #[test]
+    fn the_first_edge_is_the_exit() {
+        let outline = polygon(&[
+            (-30.0, -20.0),
+            (30.0, -20.0),
+            (30.0, -12.0),
+            (6.0, -10.0),
+            (5.0, 0.0),
+            (6.0, 20.0),
+            (-30.0, 20.0),
+        ]);
+        let side = std::f32::consts::FRAC_1_SQRT_2;
+        let exit = outline.exit(Point::new(0.0, 0.0), Vec2::new(side, -side));
+        let (point, normal) = exit.expect("ray meets the outline");
+        let expected = 50.0 / 9.0;
+        assert!((point.x - expected).abs() < 1e-4 && (point.y + expected).abs() < 1e-4);
+        assert!(normal.x > 0.9 && normal.y > 0.0, "{normal:?}");
     }
 }

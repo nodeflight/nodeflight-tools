@@ -216,15 +216,21 @@ pub(crate) fn stripe<'a>(
 
     let count = styles.len() as f32;
     let least = count * (MIN_LENGTH + PART_GAP) - PART_GAP;
-    let edge = Edge {
-        line: Outline::of(interface).width() / 2.0,
-        corner: match node.figure(block).map(|figure| figure.border) {
-            None => CORNER,
-            Some(Area::Rectangle { radius, .. }) => radius.max(CORNER),
-            Some(Area::Circle { .. } | Area::Polygon(_)) => return Vec::new(),
-        },
+    let figure = node.figure(block);
+    let bubble = figure.as_ref().and_then(|figure| figure.bubble);
+    let (area, corner) = match figure.map(|figure| figure.border) {
+        None => (block.rect, CORNER),
+        Some(Area::Rectangle { rect, radius }) => (rect, radius.max(CORNER)),
+        Some(Area::Circle { .. } | Area::Polygon(_)) => return Vec::new(),
     };
-    let Some((rect, is_level)) = space(block, edge, &node.drawn_areas(block), least) else {
+    let edge = Edge {
+        area,
+        line: Outline::of(interface).width() / 2.0,
+        corner,
+    };
+    let mut drawn = node.drawn_areas(block);
+    drawn.extend(bubble.map(|bubble| bubble.area().bounds()));
+    let Some((rect, is_level)) = space(block, edge, &drawn, least) else {
         return Vec::new();
     };
     let length = if is_level {
@@ -248,6 +254,8 @@ pub(crate) fn stripe<'a>(
 /// Edge of a block, for a stripe along its inside.
 #[derive(Clone, Copy)]
 struct Edge {
+    /// Area in the outline. A bubble is beside it.
+    area: Rect,
     /// Part of the outline inside the block.
     line: f32,
     /// Distance of a stripe to the corners.
@@ -258,7 +266,7 @@ struct Edge {
 /// is level. It keeps clear of the port names and of the areas `drawn`.
 fn space(
     block: &BlockOf<'_, GraphDiagram<'_>>,
-    Edge { line, corner }: Edge,
+    Edge { area, line, corner }: Edge,
     drawn: &[Rect],
     least: f32,
 ) -> Option<(Rect, bool)> {
@@ -266,8 +274,8 @@ fn space(
     let names = names.iter().map(|name| name.place.rect());
     let names = names.chain(drawn.iter().copied());
     let names: Vec<Rect> = names.map(|rect| rect.expanded(NAME_GAP)).collect();
-    let inner = block.rect.expanded(-line);
-    let (min, max) = (block.rect.min(), block.rect.max());
+    let inner = area.expanded(-line);
+    let (min, max) = (area.min(), area.max());
     let mut best: Option<(Rect, bool, f32)> = None;
     for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
         let is_level = matches!(side, Side::Top | Side::Bottom);

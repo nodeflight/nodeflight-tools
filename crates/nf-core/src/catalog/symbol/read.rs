@@ -20,7 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nf_kdl::{Node, Spanned, Value};
 
-use super::{ConvexPolygon, Label, Look, Outline, Point, Points, Port, Shape, Size, Symbol, span};
+use super::{
+    Border, Bubble, CrossedPolygon, Height, Label, Look, Outline, Point, Points, Port, Shape, Size,
+    Straight, Symbol, segments,
+};
 use crate::catalog::finish;
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
@@ -33,9 +36,10 @@ use crate::schema::field::Keyword;
 /// is on the grid of the editor.
 const STEP: i64 = 20;
 const MAX_SIZE: i64 = 200;
+/// Limit of the nodes of a symbol, without those in a path, and of the nodes in a path.
 const MAX_NODES: usize = 64;
 
-const OUTLINES: [&str; 3] = ["circle", "rectangle", "polygon"];
+const OUTLINES: [&str; 4] = ["circle", "rectangle", "polygon", "path"];
 const DRAWING: [&str; 7] = [
     "circle",
     "rectangle",
@@ -101,7 +105,7 @@ fn symbol(reader: &mut Reader<'_>, node: &Node) -> (Option<String>, Option<Symbo
     let errors = reader.error_count();
     let argument = reader.arguments(node).map(|[value]| value);
     let name = argument.and_then(|value| reader.identifier(value));
-    let size = size(reader, node);
+    let (size, height) = size(reader, node);
     let count = node.children().len();
     if count > MAX_NODES {
         let headline = format!("Expected at most {MAX_NODES} nodes, found {count}");
@@ -116,7 +120,9 @@ fn symbol(reader: &mut Reader<'_>, node: &Node) -> (Option<String>, Option<Symbo
         ports: BTreeMap::new(),
         last: "",
     };
-    let is_known = |name: &str| DRAWING.contains(&name) || matches!(name, "origin" | "port");
+    let is_known = |name: &str| {
+        DRAWING.contains(&name) || matches!(name, "path" | "bubble" | "origin" | "port")
+    };
     let mut children = Vec::new();
     for child in node.children() {
         if is_known(child.name().value.as_str()) {
@@ -127,9 +133,15 @@ fn symbol(reader: &mut Reader<'_>, node: &Node) -> (Option<String>, Option<Symbo
     }
     let mut children = children.into_iter().peekable();
     match children.next_if(|child| OUTLINES.contains(&child.name().value.as_str())) {
-        Some(child) => body.outline = outline(reader, child, size),
+        Some(child) => {
+            let bubble = children.next_if(|child| child.name().value.as_str() == "bubble");
+            if bubble.is_some() {
+                body.last = "bubble";
+            }
+            body.outline = outline(reader, child, bubble, size.zip(height));
+        }
         None => {
-            let headline = "Missing outline, expected circle, rectangle or polygon first";
+            let headline = "Missing outline, expected circle, rectangle, polygon or path first";
             reader.node_error(node, SCHEMA, headline.to_owned());
             // A misplaced outline is not a shape relative to the origin.
             body.size = None;
@@ -155,8 +167,9 @@ fn symbol(reader: &mut Reader<'_>, node: &Node) -> (Option<String>, Option<Symbo
     (name, symbol)
 }
 
-fn size(reader: &mut Reader<'_>, node: &Node) -> Option<Size> {
-    reader.properties(node, &["width", "height"]);
+/// Reads the properties of a symbol. Each part is `None` after an error in it.
+fn size(reader: &mut Reader<'_>, node: &Node) -> (Option<Size>, Option<Height>) {
+    reader.properties(node, &["width", "height", "stretch"]);
     let [width, height] = ["width", "height"].map(|key| {
         let value = reader.required(node, key)?;
         let Some(length) = integer(&value.value) else {
@@ -173,38 +186,52 @@ fn size(reader: &mut Reader<'_>, node: &Node) -> Option<Size> {
         }
         Some(length as f64)
     });
-    Some(Size {
-        width: width?,
-        height: height?,
-    })
+    let size = width
+        .zip(height)
+        .map(|(width, height)| Size { width, height });
+    let Some(value) = property(node, "stretch") else {
+        return (size, Some(Height::Fixed));
+    };
+    let stretch = reader.bool(&value);
+    let is_circle = |child: &Node| child.name().value.as_str() == "circle";
+    if stretch == Some(true) && node.children().first().is_some_and(is_circle) {
+        let headline = "Unexpected stretch with circle as outline";
+        reader.error(value.span, SCHEMA, headline.to_owned());
+        return (size, None);
+    }
+    let height = stretch.map(|is_stretched| {
+        if is_stretched {
+            Height::Stretched
+        } else {
+            Height::Fixed
+        }
+    });
+    (size, height)
 }
 
-/// Reads an outline. Without `size`, its extent is not checked.
-fn outline(reader: &mut Reader<'_>, node: &Node, size: Option<Size>) -> Option<Outline> {
-    let shape = shape(reader, node)?;
-    let (low, high) = span(&shape.extent());
-    let outline = match shape {
-        Shape::Circle { radius, .. } => Outline::Circle { radius },
-        Shape::Rectangle { from, to, radius } => Outline::Rectangle {
-            size: Size {
-                width: to.x - from.x,
-                height: to.y - from.y,
-            },
-            radius,
-        },
-        Shape::Polygon(corners) => {
-            let Some(polygon) = ConvexPolygon::new(corners) else {
-                let headline = "Invalid polygon, expected convex outline without straight corner";
+/// Reads an outline with its bubble. Without `size`, its extent is not checked.
+fn outline(
+    reader: &mut Reader<'_>,
+    node: &Node,
+    bubble: Option<&Node>,
+    size: Option<(Size, Height)>,
+) -> Option<Outline> {
+    let height = size.map_or(Height::Fixed, |(_, height)| height);
+    let border = border(reader, node, height);
+    let bubble = bubble.map(|node| (node, self::bubble(reader, node)));
+    let border = border?;
+    let outline = match bubble {
+        None => Outline::new(border, None)?,
+        Some((node, bubble)) => {
+            let outline = Outline::new(border, Some(bubble?));
+            if outline.is_none() {
+                let headline = "Invalid bubble, expected no gap to outline";
                 reader.node_error(node, RANGE, headline.to_owned());
-                return None;
-            };
-            Outline::Polygon(polygon)
-        }
-        Shape::Line(_) | Shape::Curve(_) | Shape::Text { .. } | Shape::ParamName { .. } => {
-            return None;
+            }
+            outline?
         }
     };
-    let Size { width, height } = size?;
+    let (Size { width, height }, _) = size?;
     let corner = Point {
         x: width / 2.0,
         y: height / 2.0,
@@ -213,7 +240,7 @@ fn outline(reader: &mut Reader<'_>, node: &Node, size: Option<Size>) -> Option<O
         x: -corner.x,
         y: -corner.y,
     };
-    if (low, high) != (opposite, corner) {
+    if outline.span() != (opposite, corner) {
         let headline = format!(
             "Invalid outline, expected to touch all sides of {width} x {height} around 0 0"
         );
@@ -221,6 +248,109 @@ fn outline(reader: &mut Reader<'_>, node: &Node, size: Option<Size>) -> Option<O
         return None;
     }
     Some(outline)
+}
+
+/// Reads an outline without its bubble.
+fn border(reader: &mut Reader<'_>, node: &Node, height: Height) -> Option<Border> {
+    let corners = if node.name().value.as_str() == "path" {
+        path(reader, node)?
+    } else {
+        match shape(reader, node)? {
+            Shape::Circle { centre, radius } => return Some(Border::Circle { centre, radius }),
+            Shape::Rectangle { from, to, radius } => {
+                let rectangle = Straight::Rectangle { from, to, radius };
+                return Some(Border::Straight(rectangle, height));
+            }
+            Shape::Polygon(corners) => corners.0,
+            Shape::Line(_) | Shape::Curve(_) | Shape::Text { .. } | Shape::ParamName { .. } => {
+                return None;
+            }
+        }
+    };
+    let Some(polygon) = CrossedPolygon::new(corners) else {
+        let headline = "Invalid outline, expected two crossings at every height and centre inside";
+        reader.node_error(node, RANGE, headline.to_owned());
+        return None;
+    };
+    Some(Border::Straight(Straight::Polygon(polygon), height))
+}
+
+/// Reads a path. Returns the corners of the polygon that it counts as.
+fn path(reader: &mut Reader<'_>, node: &Node) -> Option<Vec<Point>> {
+    reader.properties(node, &[]);
+    reader.children(node, &["line", "curve"]);
+    let start = fixed(reader, node).map(|[start]| start);
+    let count = node.children().len();
+    let is_counted = (2..=MAX_NODES).contains(&count);
+    if !is_counted {
+        let headline = format!("Expected 2 to {MAX_NODES} nodes, found {count}");
+        reader.node_error(node, SCHEMA, headline);
+    }
+    let mut parts = Vec::new();
+    for child in node.children() {
+        let part = match child.name().value.as_str() {
+            "line" => fixed(reader, child).map(Part::Line),
+            "curve" => fixed(reader, child).map(Part::Curve),
+            _ => continue,
+        };
+        reader.properties(child, &[]);
+        reader.children(child, &[]);
+        parts.push(part);
+    }
+    if !is_counted {
+        return None;
+    }
+    let start = start?;
+    let (mut corners, mut last) = (vec![start], start);
+    for part in parts {
+        match part? {
+            Part::Line([end]) => {
+                corners.push(end);
+                last = end;
+            }
+            Part::Curve([a, b, end]) => {
+                corners.extend(segments([last, a, b, end]));
+                last = end;
+            }
+        }
+    }
+    // The end can close the path itself.
+    if last == start {
+        corners.pop();
+    }
+    Some(corners)
+}
+
+/// Node in a path, without the point where it starts.
+enum Part {
+    Line([Point; 1]),
+    Curve([Point; 3]),
+}
+
+fn bubble(reader: &mut Reader<'_>, node: &Node) -> Option<Bubble> {
+    reader.properties(node, &["radius"]);
+    reader.children(node, &[]);
+    let x = reader
+        .arguments(node)
+        .and_then(|[value]| number(reader, value));
+    let radius = radius(reader, node);
+    Some(Bubble {
+        x: x?,
+        radius: radius?,
+    })
+}
+
+/// Reads the radius of a circle.
+fn radius(reader: &mut Reader<'_>, node: &Node) -> Option<f64> {
+    let value = reader.required(node, "radius")?;
+    let radius = number(reader, &value)?;
+    if radius <= 0.0 {
+        let shown = show(&value.value);
+        let headline = format!("Invalid value {shown} of radius, expected above 0");
+        reader.error(value.span, RANGE, headline);
+        return None;
+    }
+    Some(radius)
 }
 
 /// Nodes of a symbol after its outline.
@@ -232,7 +362,7 @@ struct Body<'n> {
     origin: Option<Point>,
     drawing: Vec<Shape>,
     ports: BTreeMap<String, Port>,
-    /// Name of the last node; empty at the outline.
+    /// Name of the last node; empty at the outline without a bubble.
     last: &'n str,
 }
 
@@ -249,7 +379,21 @@ impl<'n> Body<'n> {
                 reader.duplicate_node(node);
                 return;
             }
-            "origin" if !last.is_empty() => misplaced(reader, node, last),
+            "path" => {
+                let headline = "Unexpected path in drawing, expected as outline only";
+                reader.node_error(node, SCHEMA, headline.to_owned());
+                return;
+            }
+            "bubble" => {
+                match last {
+                    // The outline is missing, which has an error.
+                    "" => {}
+                    "bubble" => reader.duplicate_node(node),
+                    _ => misplaced(reader, node, last),
+                }
+                return;
+            }
+            "origin" if !matches!(last, "" | "bubble") => misplaced(reader, node, last),
             _ if last == "port" => {
                 misplaced(reader, node, last);
             }
@@ -337,14 +481,7 @@ fn shape(reader: &mut Reader<'_>, node: &Node) -> Option<Shape> {
     Some(match name {
         "circle" => {
             let centre = fixed(reader, node);
-            let value = reader.required(node, "radius")?;
-            let radius = number(reader, &value)?;
-            if radius <= 0.0 {
-                let shown = show(&value.value);
-                let headline = format!("Invalid value {shown} of radius, expected above 0");
-                reader.error(value.span, RANGE, headline);
-                return None;
-            }
+            let radius = radius(reader, node)?;
             let [centre] = centre?;
             Shape::Circle { centre, radius }
         }

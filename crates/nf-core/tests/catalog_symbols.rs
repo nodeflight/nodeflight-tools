@@ -23,7 +23,9 @@ use common::descriptions::{file, lines, replace};
 use common::flat;
 use common::projects::{Files, edit, load, texts};
 use common::symbols::{MODULES, PATH, SYMBOLS, files};
-use nf_core::catalog::symbol::{self, Outline, ParamLinks, Point, Shape, Size};
+use nf_core::catalog::symbol::{
+    self, Border, Bubble, Height, ParamLinks, Point, Shape, Size, Straight,
+};
 use nf_core::catalog::{Catalog, Descriptions};
 use nf_core::format::Format;
 use nf_core::model::{self, LoadedProject, Side};
@@ -75,7 +77,14 @@ fn a_symbol_has_outline_drawing_and_ports() {
         height: 40.0,
     };
     assert_eq!(symbol.size(), size);
-    assert_eq!(*symbol.outline(), Outline::Rectangle { size, radius: 4.0 });
+    let rectangle = Straight::Rectangle {
+        from: Point { x: -30.0, y: -20.0 },
+        to: Point { x: 30.0, y: 20.0 },
+        radius: 4.0,
+    };
+    let border = Border::Straight(rectangle, Height::Fixed);
+    assert_eq!(*symbol.outline().border(), border);
+    assert_eq!(symbol.outline().bubble(), None);
     assert_eq!(symbol.origin(), Point { x: 5.0, y: 0.0 });
     assert_eq!(symbol.drawing().len(), 7);
     assert!(matches!(&symbol.drawing()[3], Shape::Line(line) if line.as_slice().len() == 2));
@@ -85,8 +94,11 @@ fn a_symbol_has_outline_drawing_and_ports() {
 
     let symbols = symbol::read(&file(NAME, SYMBOLS)).expect("symbols are valid");
     assert_eq!(
-        *symbols["product"].outline(),
-        Outline::Circle { radius: 20.0 }
+        *symbols["product"].outline().border(),
+        Border::Circle {
+            centre: Point::ZERO,
+            radius: 20.0
+        }
     );
     let port = symbols["product"].port("k").expect("port exists");
     assert_eq!((port.sign(), port.side()), (None, Some(Side::Bottom)));
@@ -188,7 +200,7 @@ fn the_nodes_of_a_symbol_have_an_order() {
     let origin = "    origin 5 0\n";
     let port = "    port a text=\"+\" side=bottom\n";
     let missing =
-        "2:1: [schema error]: Missing outline, expected circle, rectangle or polygon first";
+        "2:1: [schema error]: Missing outline, expected circle, rectangle, polygon or path first";
     check(
         FULL,
         &[
@@ -370,27 +382,301 @@ fn shapes_have_their_points() {
     assert_eq!(errors(&replace(FULL, "text 0 0 \"+\"", text)), [""; 0]);
 }
 
+const OUTLINE: &str = "rectangle -30 -20 30 20 radius=4";
+
 #[test]
-fn an_outline_touches_all_sides_and_is_convex() {
-    let outline = "rectangle -30 -20 30 20 radius=4";
+fn an_outline_touches_all_sides_and_is_crossed_twice() {
     let touch =
         "3:5: [range error]: Invalid outline, expected to touch all sides of 60 x 40 around 0 0";
-    let convex =
-        "3:5: [range error]: Invalid polygon, expected convex outline without straight corner";
+    let crossed = "3:5: [range error]: Invalid outline, expected two crossings at every height and centre inside";
+    let mut cases = vec![
+        ("rectangle -30 -20 30 19", touch),
+        ("rectangle -20 -20 40 20", touch),
+        ("circle 0 0 radius=20", touch),
+        ("polygon -30 -20 -30 20 29 0", touch),
+    ];
+    for polygon in [
+        // The centre is outside, and on the line.
+        "polygon -30 -20 5 0 -30 20 30 0",
+        "polygon -30 -20 0 0 -30 20 30 0",
+        // A star, a bow tie, and a notch in the upper side.
+        "polygon 0 -20 18 20 -30 -5 30 -5 -18 20",
+        "polygon -30 -20 30 -20 -30 20 30 20",
+        "polygon -30 -20 0 10 30 -20 30 20 -30 20",
+        // A level edge between the sides, and an edge that runs back along a side.
+        "polygon -30 -20 30 -20 30 0 20 0 20 20 -30 20",
+        "polygon -30 -20 30 -20 10 -20 30 20 -30 20",
+        // A repeated point.
+        "polygon -30 -20 -30 -20 30 -20 30 20 -30 20",
+        "polygon -30 -20 30 -20 30 20 -30 20 -30 -20",
+    ] {
+        cases.push((polygon, crossed));
+    }
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(to, error)| (OUTLINE, *to, *error))
+        .collect();
+    check(FULL, &cases);
+    for valid in [
+        "polygon -30 -20 -30 20 30 0",
+        "polygon 30 0 -30 20 -30 -20",
+        // Straight corners, and a concave back.
+        "polygon -30 -20 0 -20 30 -20 0 20",
+        "polygon -30 -20 30 -20 30 0 30 20 -30 20",
+        "polygon -30 -20 30 0 -30 20 -5 0",
+    ] {
+        assert_eq!(errors(&replace(FULL, OUTLINE, valid)), [""; 0], "{valid}");
+    }
+}
+
+/// Outline with a node of each kind in it.
+const PATH_OUTLINE: &str = "path -30 -20 {
+        line 0 -20
+        curve 20 -20 30 -10 30 0
+        curve 30 10 20 20 0 20
+        line -30 20
+    }";
+
+#[test]
+fn a_path_counts_as_a_polygon() {
+    let full = replace(FULL, OUTLINE, PATH_OUTLINE);
+    let corners = |text: &str| {
+        let symbols = symbol::read(&file(NAME, text)).expect("symbols are valid");
+        match symbols["s"].outline().border() {
+            Border::Straight(Straight::Polygon(polygon), Height::Fixed) => {
+                polygon.corners().to_vec()
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let open = corners(&full);
+    assert_eq!(open.len(), 2 + 16 + 16 + 1);
+    // The end can be the start, which is no other corner.
+    let closed = replace(
+        &full,
+        "line -30 20\n",
+        "line -30 20\n        line -30 -20\n",
+    );
+    assert_eq!(corners(&closed), open);
+
+    let count = |text: &str, found: usize| {
+        let expected = format!("3:5: [schema error]: Expected 2 to 64 nodes, found {found}");
+        assert_eq!(errors(&replace(FULL, OUTLINE, text)), [expected], "{text}");
+    };
+    count("path -30 -20", 0);
+    count("path -30 -20 { line 30 0; }", 1);
+    // A line down the back in steps.
+    let steps = |count: u32| {
+        let steps = (1..=count - 2).map(|step| {
+            let y = 20.0 - 40.0 * f64::from(step) / f64::from(count - 1);
+            format!("line -30 {y}; ")
+        });
+        let steps: String = steps.collect();
+        format!("path -30 -20 {{ line 30 0; line -30 20; {steps}}}")
+    };
+    assert_eq!(errors(&replace(FULL, OUTLINE, &steps(64))), [""; 0]);
+    count(&steps(65), 65);
+}
+
+#[test]
+fn a_path_has_an_error_at_its_place() {
+    let crossed = "3:5: [range error]: Invalid outline, expected two crossings at every height and centre inside";
     check(
-        FULL,
+        &replace(FULL, OUTLINE, PATH_OUTLINE),
         &[
-            (outline, "rectangle -30 -20 30 19", touch),
-            (outline, "rectangle -20 -20 40 20", touch),
-            (outline, "circle 0 0 radius=20", touch),
-            (outline, "polygon -30 -20 -30 20 29 0", touch),
-            (outline, "polygon -30 -20 0 0 -30 20 30 0", convex),
-            (outline, "polygon -30 -20 0 -20 30 -20 0 20", convex),
+            (
+                "path -30 -20",
+                "path -30 -20 0 0",
+                "3:5: [schema error]: Expected 2 arguments, found 4",
+            ),
+            (
+                "path -30 -20",
+                "path -30 -20 radius=4",
+                "3:18: [schema error]: Unknown property radius",
+            ),
+            (
+                "line 0 -20",
+                "line 0 -20 0 0",
+                "4:9: [schema error]: Expected 2 arguments, found 4",
+            ),
+            (
+                "line 0 -20",
+                "line 0 a",
+                "4:16: [schema error]: Invalid number a",
+            ),
+            (
+                "line 0 -20",
+                "line 0 -20 radius=4",
+                "4:20: [schema error]: Unknown property radius",
+            ),
+            (
+                "line 0 -20",
+                "line 0 -20 { a; }",
+                "4:22: [schema error]: Unknown node a",
+            ),
+            (
+                "curve 20 -20 30 -10 30 0",
+                "curve 20 -20 30 -10",
+                "5:9: [schema error]: Expected 6 arguments, found 4",
+            ),
+            (
+                "line 0 -20",
+                "text 0 0 \"a\"",
+                "4:9: [schema error]: Unknown node text",
+            ),
+            ("line 0 -20", "line -30 -20", crossed),
+            // The control points reach the side, and the curve does not.
+            (
+                "curve 20 -20 30 -10 30 0\n        curve 30 10 20 20 0 20",
+                "curve 30 -20 30 20 0 20",
+                "3:5: [range error]: Invalid outline, expected to touch all sides of 60 x 40 around 0 0",
+            ),
+            (
+                "    origin 5 0",
+                "    origin 5 0\n    path 0 0 { line 1 0; line 0 1; }",
+                "10:5: [schema error]: Unexpected path in drawing, expected as outline only",
+            ),
         ],
     );
-    for valid in ["polygon -30 -20 -30 20 30 0", "polygon 30 0 -30 20 -30 -20"] {
-        assert_eq!(errors(&replace(FULL, outline, valid)), [""; 0], "{valid}");
+}
+
+#[test]
+fn a_bubble_belongs_to_the_outline() {
+    let bubble = "polygon -30 -20 20 0 -30 20\n    bubble 25 radius=5";
+    let full = replace(FULL, OUTLINE, bubble);
+    let touch =
+        "3:5: [range error]: Invalid outline, expected to touch all sides of 60 x 40 around 0 0";
+    check(
+        &full,
+        &[
+            (
+                "bubble 25 radius=5",
+                "bubble 25",
+                "4:5: [schema error]: Missing property radius",
+            ),
+            (
+                "bubble 25 radius=5",
+                "bubble 25 0 radius=5",
+                "4:5: [schema error]: Expected 1 arguments, found 2",
+            ),
+            (
+                "bubble 25 radius=5",
+                "bubble 25 radius=0",
+                "4:15: [range error]: Invalid value 0 of radius, expected above 0",
+            ),
+            (
+                "bubble 25 radius=5",
+                "bubble a radius=5",
+                "4:12: [schema error]: Invalid number a",
+            ),
+            (
+                "bubble 25 radius=5",
+                "bubble 25 radius=5 { a; }",
+                "4:26: [schema error]: Unknown node a",
+            ),
+            ("bubble 25 radius=5", "bubble 25 radius=6", touch),
+            ("bubble 25 radius=5", "bubble 24 radius=5", touch),
+            ("bubble 25 radius=5", "bubble 5 radius=25", touch),
+            (
+                "bubble 25 radius=5",
+                "bubble 26 radius=4",
+                "4:5: [range error]: Invalid bubble, expected no gap to outline",
+            ),
+            (
+                "bubble 25 radius=5",
+                "bubble 25 radius=5\n    bubble 25 radius=5",
+                "5:5: [schema error]: Duplicate node bubble",
+            ),
+            (
+                "    origin 5 0",
+                "    origin 5 0\n    bubble 25 radius=5",
+                "6:5: [schema error]: Invalid order of bubble, expected before origin",
+            ),
+            (
+                "polygon -30 -20 20 0 -30 20\n    ",
+                "",
+                "2:1: [schema error]: Missing outline, expected circle, rectangle, polygon or path first",
+            ),
+        ],
+    );
+    // A circle or a rectangle beside the centre of the block.
+    for (outline, x, radius) in [
+        (
+            "circle -10 0 radius=20\n    bubble 20 radius=10",
+            20.0,
+            10.0,
+        ),
+        (
+            "rectangle -20 -20 30 20\n    bubble -25 radius=5",
+            -25.0,
+            5.0,
+        ),
+    ] {
+        let symbols = symbol::read(&file(NAME, &replace(FULL, OUTLINE, outline)));
+        let symbols = symbols.expect("symbols are valid");
+        let bubble = Bubble { x, radius };
+        assert_eq!(symbols["s"].outline().bubble(), Some(bubble));
+        assert_eq!(symbols["s"].size().to_string(), "60 x 40");
     }
+}
+
+#[test]
+fn only_a_straight_outline_is_stretched() {
+    let height = |text: &str| {
+        let symbols = symbol::read(&file(NAME, text)).expect("symbols are valid");
+        symbols["s"].outline().height()
+    };
+    let with = |value: &str| replace(FULL, "height=40", &format!("height=40 stretch={value}"));
+    assert_eq!(height(FULL), Height::Fixed);
+    assert_eq!(height(&with("#false")), Height::Fixed);
+    assert_eq!(height(&with("#true")), Height::Stretched);
+    let polygon = replace(&with("#true"), OUTLINE, PATH_OUTLINE);
+    assert_eq!(height(&polygon), Height::Stretched);
+    assert_eq!(errors(&with("1")), ["2:29: [schema error]: Invalid bool 1"]);
+    let circle = |value: &str| {
+        let text = replace(
+            SYMBOLS,
+            "symbol product width=40 height=40",
+            "symbol product width=40 height=40 stretch=VALUE",
+        );
+        errors(&text.replace("VALUE", value))
+    };
+    assert_eq!(circle("#false"), [""; 0]);
+    assert_eq!(
+        circle("#true"),
+        ["4:35: [schema error]: Unexpected stretch with circle as outline"]
+    );
+}
+
+/// The symbols of the firmware are in the fixtures.
+#[test]
+fn the_symbols_of_the_gates_are_valid() {
+    let text = include_str!("../../../tests/fixtures/sim/catalog/modules/logic.nfsym");
+    let symbols = symbol::read(&file(NAME, text)).expect("symbols are valid");
+    let looks = ["and_gate", "or_gate", "not_gate"].map(|name| {
+        let symbol = &symbols[name];
+        let outline = symbol.outline();
+        (
+            symbol.size().to_string(),
+            outline.height(),
+            outline.bubble(),
+        )
+    });
+    let size = || "60 x 40".to_owned();
+    let bubble = Bubble {
+        x: 25.0,
+        radius: 5.0,
+    };
+    assert_eq!(
+        looks,
+        [
+            (size(), Height::Stretched, None),
+            (size(), Height::Stretched, None),
+            (size(), Height::Fixed, Some(bubble)),
+        ]
+    );
+    let canonical = model::canonical(&file(NAME, text), Format::Symbols);
+    assert_eq!(canonical.as_deref(), Ok(text));
 }
 
 #[test]

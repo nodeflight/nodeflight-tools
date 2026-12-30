@@ -107,7 +107,8 @@ pub(crate) fn area(center: Point) -> Rect {
 
 /// Returns the centre of the dot at `figure`, the shape of `block`: at the upper right,
 /// else at the first of upper left, lower right and lower left where it covers neither
-/// a wire nor one of the areas `beside` the block, its texts and its sign of danger.
+/// a wire, nor the bubble, nor one of the areas `beside` the block, its texts and its sign
+/// of danger.
 pub(crate) fn place(
     figure: &Figure,
     block: &BlockOf<'_, GraphDiagram<'_>>,
@@ -118,11 +119,20 @@ pub(crate) fn place(
         .iter()
         .map(|port| wire(figure, block.anchor(port)));
     let taken: Vec<Rect> = wires.chain(beside).collect();
+    let middle = block.rect.center();
     let places = [(1.0, -1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
-        let (point, normal) = figure.border.exit(Vec2::new(x, y));
+        let (point, normal) = figure.exit(middle, Vec2::new(x, y));
         point + normal * DISTANCE
     });
-    let is_free = |center: &&Point| !taken.iter().any(|other| other.overlaps(&area(**center)));
+    let meets_bubble = |center: Point| {
+        figure.bubble.is_some_and(|bubble| {
+            let distance = center - bubble.center;
+            distance.x.hypot(distance.y) < bubble.radius + RADIUS
+        })
+    };
+    let is_free = |center: &&Point| {
+        !meets_bubble(**center) && !taken.iter().any(|other| other.overlaps(&area(**center)))
+    };
     *places.iter().find(is_free).unwrap_or(&places[0])
 }
 

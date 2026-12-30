@@ -47,6 +47,8 @@ pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String,
             ("circle", REPEATED),
             ("rectangle", REPEATED),
             ("polygon", REPEATED),
+            ("path", ONCE),
+            ("bubble", ONCE),
             ("origin", ONCE),
             ("line", REPEATED),
             ("curve", REPEATED),
@@ -54,6 +56,7 @@ pub fn nodes(format: Format, parents: &[&str], types: &[String]) -> Vec<(String,
             ("param-name", ONCE),
             ("port", REPEATED),
         ],
+        (Format::Symbols, ["symbol", "path"]) => &[("line", REPEATED), ("curve", REPEATED)],
         (Format::Units, []) => &[("unit", REPEATED)],
         (Format::Peripherals, []) => &[("peripheral", REPEATED)],
         (Format::Peripherals, ["peripheral"]) => {
@@ -151,8 +154,10 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
             all
         }
         (Format::Modules, ["module"], "symbol") => vec![("when", &["param"])],
-        (Format::Symbols, [], "symbol") => vec![("width", &[]), ("height", &[])],
-        (Format::Symbols, ["symbol"], "circle" | "rectangle") => vec![("radius", &[])],
+        (Format::Symbols, [], "symbol") => {
+            vec![("width", &[]), ("height", &[]), ("stretch", BOOL)]
+        }
+        (Format::Symbols, ["symbol"], "circle" | "rectangle" | "bubble") => vec![("radius", &[])],
         (Format::Symbols, ["symbol"], "port") => {
             vec![("text", &[]), ("side", &["left", "top", "right", "bottom"])]
         }
