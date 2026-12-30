@@ -19,9 +19,10 @@
 mod common;
 
 use common::arming;
+use common::filters::{self, COEF, TIME, notch};
 use common::flat::{report, with_graph};
 use common::lists;
-use common::nested::project;
+use common::nested::{Nested, SOURCES, project};
 use common::projects::{Files, complete, load, project as example, servo_wave, texts};
 use common::read_model;
 use common::scenarios::{self, loop_files};
@@ -152,6 +153,65 @@ block v module=show { at 0 0; arg s=fast; input in from=\"p.same\"; }
     refused(
         &project(open, &[("part", &part)]),
         &["top.nfgraph:6:50: error: [graph error]: Missing source of input in of p"],
+    );
+}
+
+/// The size of a vector and the rule for its schedule follow the wire, which is missing.
+#[test]
+fn a_vector_without_a_source_is_one_error() {
+    let open = notch("n", "fast", "nc.coef").replace(" from=\"nc.coef\"", "");
+    refused(
+        &filters::project(&format!("{COEF}{TIME}{open}"), &[]),
+        &["top.nfgraph:9:89: error: [graph error]: Missing source of input coef of n"],
+    );
+    let part = "schedule run\ninport in { at 0 0; }\noutport out { at 0 0; }\n";
+    let top = format!(
+        "{COEF}{TIME}block p graph=part {{ at 0 0; arg run=fast; input in from=\"nc.coef\"; }}\n{}{}",
+        notch("n", "fast", "p.out"),
+        notch("m", "slow", "p.out"),
+    );
+    refused(
+        &filters::project(&top, &[("part", part)]),
+        &["part.nfgraph:4:9: error: [graph error]: Missing source of outport out"],
+    );
+}
+
+/// The block of the first stage would read a value of the second one.
+#[test]
+fn a_wire_without_a_source_crosses_no_stage() {
+    let files = |part: &str, input: &str| {
+        let top = format!(
+            "{SOURCES}block p graph=part {{ at 0 0; arg run=fast; }}
+block v module=show {{ at 0 0; arg s=fast; {input}; }}
+"
+        );
+        let nested = Nested {
+            lists: "graph part \"part.nfgraph\"",
+            stages: "stage one\nstage two { include p; }",
+            top: &top,
+            files: &[("part.nfgraph", part)],
+        };
+        nested.files()
+    };
+    let part = "schedule run
+outport out from=\"t.t\" { at 0 0; }
+block t module=elapsed { at 0 0; arg s=run; }
+";
+    let (compiles, found) = report(&files(part, "input in from=\"p.out\""));
+    assert!(
+        !compiles && found.iter().any(|line| line.contains("[stage error]")),
+        "{found:?}"
+    );
+    refused(
+        &files(
+            &part.replace(" from=\"t.t\"", ""),
+            "input in from=\"p.out\"",
+        ),
+        &["part.nfgraph:3:9: error: [graph error]: Missing source of outport out"],
+    );
+    refused(
+        &files(part, "input in"),
+        &["top.nfgraph:7:49: error: [graph error]: Missing source of input in of v"],
     );
 }
 

@@ -463,3 +463,31 @@ fn the_wire_of_an_outport_moves_to_another_end() {
     assert_eq!(moved("x"), CanConnect::Yes);
     assert_eq!(moved("y"), CanConnect::Yes);
 }
+
+#[test]
+fn an_end_without_a_source_takes_every_wire_of_the_format() {
+    let mut files = passes();
+    projects::edit(
+        &mut files,
+        "pass.nfgraph",
+        "outport y from=\"b\"",
+        "outport y",
+    );
+    let unused = "unused.nfgraph";
+    projects::edit(&mut files, unused, "input t from=\"a\"", "input t");
+    let workspace = support::open(&files, support::flat::NAME);
+    let snapshot = workspace.snapshot().expect("project loads");
+    let answer = |path, source, target| {
+        let connections = snapshot.connections(path).expect("graph exists");
+        let source = WireId::new(NodeId::Inport(source), PortId::Output(source));
+        connections.can_connect(source, target, None)
+    };
+    let outport = WireId::new(NodeId::Outport("y"), PortId::Input("y"));
+    assert_eq!(answer("pass.nfgraph", "b", outport), CanConnect::Yes);
+    let input = WireId::new(NodeId::Block("w"), PortId::Input("t"));
+    assert_eq!(answer(unused, "a", input), CanConnect::Yes);
+    let high = WireId::new(NodeId::Block("e"), PortId::Output("high"));
+    let connections = snapshot.connections(unused).expect("graph exists");
+    let mismatch = connections.can_connect(high, input, None);
+    assert_eq!(mismatch, CanConnect::Mismatch);
+}

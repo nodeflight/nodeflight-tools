@@ -114,7 +114,9 @@ Permit of all motors.
 
 After `from=` of an input or an outport, a completion has the outputs, the inports and
 the tags of the labels with a source; after `from=` of a label, no tags. It does not
-compare types, neither for outputs nor for tags.
+compare types, neither for outputs nor for tags. An `input` and an `outport`
+[without a source](formats/nfgraph.md#wires) have `from` in the completion, and are uses of
+their names like the others: a rename of an inport reaches the inputs of the instances.
 
 Completion offers the values of `.nfvars` by hierarchical name. It leaves out
 params that a graph binds, graphs that would contain themselves, and, in a

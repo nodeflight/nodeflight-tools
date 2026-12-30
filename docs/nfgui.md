@@ -706,8 +706,8 @@ the reason:
 `[conflict error]: Changed project, item not shown` tells that the project has changed
 since the click.
 
-A block or an outport with an error has a red disc with a cross at a corner, and a block with a warning but no
-error an orange disc with an exclamation mark. An instance has the mark for a problem inside
+A block or an outport with an error has a red disc with a cross at a corner, and a block
+with a warning but no error an orange disc with an exclamation mark. An instance has the mark for a problem inside
 its graph as well, at any depth. The mark has a least size at a small zoom. The text under
 the pointer, on the mark or the item, lists the problems, with the file for one inside. An
 info gives no mark, and neither does the [warning](#blocks-with-a-warning) of a module, which
