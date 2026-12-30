@@ -27,10 +27,14 @@ use egui_flowgraph::egui::{
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use nf_app::Workspace;
 use nf_diagram::{
     ARRANGE, Canvas, CanvasEvent, DISMISS, Edit, ItemId, Mode, Picture, Point, PortId, WireId,
+    WireValue, WireValues,
 };
 use nf_layout::{ArmingWire, Background, Ink};
+use support::common::flat;
+use support::common::nested::project;
 use support::{
     Memory, draw, open, open_with_arming, open_with_inport, open_with_lists, open_with_symbols,
     text,
@@ -81,6 +85,10 @@ struct Window {
     picture: Arc<Picture>,
     mode: Mode,
     events: Vec<CanvasEvent>,
+    values: WireValues,
+    /// Places of the values in the last frame.
+    places: Vec<egui_flowgraph::egui::Rect>,
+    describes_value: bool,
 }
 
 impl Window {
@@ -148,6 +156,9 @@ impl Test {
             workspace,
             mode,
             events: Vec::new(),
+            values: WireValues::new(),
+            places: Vec::new(),
+            describes_value: false,
         };
         let harness = Harness::builder()
             .with_size(vec2(600.0, 400.0))
@@ -156,8 +167,11 @@ impl Test {
             .build_ui_state(
                 |ui, window: &mut Window| {
                     let picture = window.picture.clone();
-                    let events = window.canvas.show(ui, &picture, window.mode);
-                    window.take(events);
+                    let (canvas, values) = (&mut window.canvas, &window.values);
+                    let shown = canvas.show_with(ui, &picture, window.mode, values);
+                    window.places = shown.places;
+                    window.describes_value = shown.describes_value;
+                    window.take(shown.events);
                 },
                 window,
             );
@@ -1770,4 +1784,146 @@ fn a_wire_is_selected_from_outside() {
     );
     test.window().canvas.deselect();
     assert!(test.window().canvas.selected_wires().is_empty());
+}
+
+#[test]
+fn a_value_stands_at_the_start_of_its_wire() {
+    let mut test = Test::new(WIRES);
+    let start = WireId::new(ItemId::Block("t".into()), PortId::Output("t".into()));
+    let value = |text: Option<&str>| WireValue {
+        text: text.map(str::to_owned),
+        widest: "-0.0e-0",
+        unit: "ms".to_owned(),
+    };
+    let own = test.0.get_by_label("t").rect();
+    test.window().values = [(start.clone(), value(Some("1.234")))].into();
+    test.0.run();
+    let [place] = test.window().places[..] else {
+        panic!("wire has one value");
+    };
+    assert!(!place.intersects(own));
+    assert!(place.left() - own.right() < 60.0 && place.left() >= own.right());
+    assert!(painted(&test).iter().any(|text| text == "1.234"));
+    assert!(painted(&test).iter().any(|text| text == "ms"));
+
+    // Another text has the same place, and none leaves the wire free.
+    test.window().values = [(start.clone(), value(Some("-5")))].into();
+    test.0.run();
+    assert_eq!(test.window().places, [place]);
+    test.window().values = [(start.clone(), value(None))].into();
+    test.0.run();
+    assert_eq!(test.window().places, []);
+
+    // A text that nobody can read is not there.
+    test.window().values = [(start, value(Some("1.234")))].into();
+    test.pointer(own.center());
+    test.0.event(Event::Zoom(0.3));
+    test.0.run();
+    assert_eq!(test.window().places, []);
+    assert!(!painted(&test).iter().any(|text| text == "1.234"));
+}
+
+/// Returns the canvas of a graph with a time from `clock` to `view`, and the start of the wire.
+fn timed() -> (Test, WireId) {
+    const TIMED: &str = r#"schedule s
+block clock module=elapsed { at 0 0; arg s=s; }
+block view module=show { at 240 0; arg s=s; input in from="clock.t"; }
+"#;
+    let files = project("block i graph=g { at 0 0; arg s=fast; }\n", &[("g", TIMED)]);
+    let workspace = Workspace::open(files, flat::NAME).expect("project opens");
+    let snapshot = workspace.snapshot().expect("project loads");
+    let annotations = snapshot.annotations(support::PATH, &snapshot.analyse().computed);
+    let picture = Picture::new(&snapshot, support::PATH, &annotations).expect("graph exists");
+    let mut test = Test::of(workspace, Mode::Edit);
+    test.window().picture = Arc::new(picture);
+    test.0.run();
+    let start = WireId::new(ItemId::Block("clock".into()), PortId::Output("t".into()));
+    (test, start)
+}
+
+fn timed_value(text: Option<&str>, unit: &str) -> WireValue {
+    WireValue {
+        text: text.map(str::to_owned),
+        widest: "-0.0e-0",
+        unit: unit.to_owned(),
+    }
+}
+
+#[test]
+fn a_value_with_a_unit_replaces_the_quantity() {
+    let (mut test, start) = timed();
+    let mut shows = |values: &[(&WireId, WireValue)]| {
+        let values = values.iter().cloned();
+        test.window().values = values
+            .map(|(start, value)| (start.clone(), value))
+            .collect();
+        test.0.run();
+        painted(&test).iter().any(|text| text == "time")
+    };
+    assert!(shows(&[]));
+    assert!(!shows(&[(&start, timed_value(Some("1.234"), "s"))]));
+    // An old value has its unit.
+    assert!(!shows(&[(&start, timed_value(None, "s"))]));
+    assert!(shows(&[(&start, timed_value(Some("1.234"), ""))]));
+    let other = WireId::new(ItemId::Block("view".into()), PortId::Output("t".into()));
+    assert!(shows(&[(&other, timed_value(Some("1.234"), "s"))]));
+    assert!(shows(&[]));
+}
+
+#[test]
+fn a_value_can_have_the_place_of_the_quantity() {
+    let (mut test, start) = timed();
+    // Both stand above the middle of a short wire.
+    let quantity = |test: &Test| {
+        let shapes = test.0.output().shapes.iter();
+        let mut places = shapes.filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text() == "time" => Some(text.visual_bounding_rect()),
+            _ => None,
+        });
+        places.next()
+    };
+    let before = quantity(&test).expect("wire has its quantity");
+    let long = WireValue {
+        widest: "-0000000000000000000000.0e-0",
+        ..timed_value(Some("1.234"), "s")
+    };
+    test.window().values = [(start, long)].into();
+    test.0.run();
+    let [place] = test.window().places[..] else {
+        panic!("wire has one value");
+    };
+    assert!(place.intersects(before), "{place} {before}");
+    assert!(place.bottom() <= before.bottom() + 3.0, "{place} {before}");
+}
+
+#[test]
+fn the_text_of_a_wire_has_its_value_at_every_zoom() {
+    let (mut test, start) = timed();
+    test.window().values = [(start.clone(), timed_value(Some("1.234"), "s"))].into();
+    let [from, to] = ["clock", "view"].map(|name| test.0.get_by_label(name).rect());
+    let wire = from.right_center().lerp(to.left_center(), 0.5);
+    let told = |test: &mut Test| {
+        test.0.run_steps(60);
+        let texts = painted(test).into_iter();
+        let mut texts = texts.filter(|text| text.starts_with("quantity "));
+        (texts.next(), test.window().describes_value)
+    };
+    test.pointer(wire);
+    let full = Some("quantity time\nvalue 1.234 s".to_owned());
+    assert_eq!(told(&mut test), (full.clone(), true));
+
+    // The point under the pointer stays there. The quantity is back at the wire.
+    test.0.event(Event::Zoom(0.3));
+    assert_eq!(told(&mut test), (full, true));
+    assert_eq!(test.window().places, []);
+    assert!(painted(&test).iter().any(|text| text == "time"));
+
+    let none = Some("quantity time".to_owned());
+    test.window().values = [(start.clone(), timed_value(None, "s"))].into();
+    assert_eq!(told(&mut test), (none.clone(), false));
+    test.window().values = [(start, timed_value(Some("7"), ""))].into();
+    let bare = Some("quantity time\nvalue 7".to_owned());
+    assert_eq!(told(&mut test), (bare, true));
+    test.window().values = WireValues::new();
+    assert_eq!(told(&mut test), (none, false));
 }

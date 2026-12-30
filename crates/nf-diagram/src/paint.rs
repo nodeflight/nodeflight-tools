@@ -30,7 +30,10 @@ use egui_flowgraph::geom::WireOf;
 use egui_flowgraph::geom::{
     Anchor, Diagram, Point, PortRefOf, Rect, TextAlign, TextDirection, Vec2,
 };
-use egui_flowgraph::{Appearance, BlockPainter, OpenPortStyle, Transform, WirePainter, WireStyle};
+use egui_flowgraph::{
+    Appearance, BlockPainter, LabelPainter, LabelPosition, OpenPortStyle, Transform, WirePainter,
+    WireStyle,
+};
 use nf_layout::{
     Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure, Flag,
     LegendEntry, MarkKind, Outline, ScheduleStyle, Text, place_marks,
@@ -39,6 +42,7 @@ use nf_layout::{
 use crate::canvas::GRID;
 use crate::fill;
 use crate::picture::{Block, ItemId, Picture, PortId, Schedules};
+use crate::values::{self, Trace, WireValues};
 
 /// Lengths of the dashes and gaps of the outline of an unknown block.
 const DASH: [f32; 2] = [4.0, 3.0];
@@ -94,6 +98,9 @@ pub(crate) struct Look<'a> {
     /// Ports whose names the painted blocks have no room for. Their names are drawn with an
     /// ellipsis.
     pub(crate) shortened: RefCell<Vec<(ItemId, PortId)>>,
+    pub(crate) values: &'a WireValues,
+    /// `None` in a frame without values at the wires.
+    pub(crate) trace: Option<Trace>,
 }
 
 impl Appearance<Picture> for Look<'_> {
@@ -105,6 +112,9 @@ impl Appearance<Picture> for Look<'_> {
         let names = names.filter(|name| name.text != name.port.drawn_text());
         let ports = names.map(|name| (block.id.clone(), name.port.id.clone()));
         self.shortened.borrow_mut().extend(ports);
+        if let Some(trace) = &self.trace {
+            trace.covered.borrow_mut().extend(covered(painter, block));
+        }
         if let Some(stage) = &block.stage {
             membership(painter, stage, self.stage == Some(stage));
         }
@@ -156,11 +166,18 @@ impl Appearance<Picture> for Look<'_> {
 
     fn decorate_wire(&self, wire: &WirePainter<'_, Picture>) {
         self.continue_wire(wire);
+        if let Some(trace) = &self.trace {
+            let own = (wire.wire.source.clone(), wire.path.clone());
+            trace.wires.borrow_mut().push(own);
+        }
         let marks = self.picture.marks(&wire.wire.id);
         if marks.is_empty() {
             return;
         }
         for mark in place_marks(wire.path.target(), marks) {
+            if let Some(trace) = &self.trace {
+                trace.covered.borrow_mut().push(mark.rect());
+            }
             // Labels keep clear of texts only, so a text covers the symbol.
             let height = mark.rect().size().y;
             wire.text(
@@ -179,6 +196,45 @@ impl Appearance<Picture> for Look<'_> {
             );
         }
     }
+
+    /// Leaves out the quantity where the unit of the value tells it. A value that is too old
+    /// still has its unit, so its end moves nothing.
+    fn paint_label(&self, label: &LabelPainter<'_, Picture>) {
+        let value = self.values.get(&label.wire.source);
+        if value.is_some_and(|value| !value.unit.is_empty())
+            && values::is_legible(label.transform.scale())
+        {
+            return;
+        }
+        label.paint_default();
+        if let Some(trace) = &self.trace {
+            let area = label.place.rect();
+            match label.position {
+                LabelPosition::BesideWire => trace.covered.borrow_mut().push(area),
+                LabelPosition::AtPointer => *trace.label.borrow_mut() = Some(area),
+            }
+        }
+    }
+}
+
+/// Returns the areas of an item and of everything around it, where the widget shows it.
+fn covered<'a>(
+    painter: &'a BlockPainter<'_, Picture>,
+    block: &'a Block,
+) -> impl Iterator<Item = Rect> {
+    let own = painter.block.rect;
+    let moved = own.min() - block.rect.min();
+    let names = painter.port_names.iter().map(|name| name.place.rect());
+    let texts = painter.block.text_areas.iter().copied();
+    let stage = block.stage.as_deref().map(|stage| stage_area(stage, own));
+    // The size at the scale of the drawing keeps the values in place at every zoom.
+    let fault = block.fault.as_ref().map(|fault| fault.rect(1.0, moved));
+    let dot = match &block.schedules {
+        Schedules::Dot { area, .. } => Some(area.translated(moved)),
+        Schedules::Stripe(_) => None,
+    };
+    let around = [stage, fault, dot].into_iter().flatten();
+    std::iter::once(own).chain(names).chain(texts).chain(around)
 }
 
 /// Paints an item apart from the names and the marks of its ports, which the widget adds.

@@ -33,6 +33,7 @@ use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
 use crate::menu::{self, Choice, Entry, Line};
 use crate::paint;
 use crate::picture::{Block, ItemId, Picture, PortId, WireId};
+use crate::values::{self, Trace, WireValues};
 
 /// Distance of the grid. Positions that `nf-layout` computes are multiples of it.
 pub(crate) const GRID: f32 = GRID_STEP as f32;
@@ -184,6 +185,17 @@ pub enum CanvasEvent {
     Inspect,
 }
 
+/// Result of [`Canvas::show_with`].
+#[derive(Debug)]
+pub struct Shown {
+    /// Actions of the user.
+    pub events: Vec<CanvasEvent>,
+    /// Places of the values on the screen.
+    pub places: Vec<Rect>,
+    /// Whether the description at the pointer has a value.
+    pub describes_value: bool,
+}
+
 /// Items and wires with a place in the graph.
 #[derive(Debug, Default)]
 struct Sought {
@@ -201,6 +213,18 @@ impl Canvas {
     /// frame, a drag ends without an event: its items can be others by now. An open
     /// menu or field stays, and its edit names the earlier files.
     pub fn show(&mut self, ui: &mut Ui, picture: &Arc<Picture>, mode: Mode) -> Vec<CanvasEvent> {
+        let shown = self.show_with(ui, picture, mode, &WireValues::new());
+        shown.events
+    }
+
+    /// Shows the graph as [`show`](Self::show) does, with values at the starts of its wires.
+    pub fn show_with(
+        &mut self,
+        ui: &mut Ui,
+        picture: &Arc<Picture>,
+        mode: Mode,
+        values: &WireValues,
+    ) -> Shown {
         self.follow(picture);
         let sought = std::mem::take(&mut self.sought);
         self.reveal(picture, &sought, ui.available_size());
@@ -211,6 +235,8 @@ impl Canvas {
             stage: self.stage.as_deref(),
             labels: labels.cloned().collect(),
             shortened: RefCell::default(),
+            values,
+            trace: (!values.is_empty()).then(Trace::default),
         };
         let is_covered = matches!(self.overlay, Overlay::Menu { .. } | Overlay::Rename(_));
         let shown = Flowgraph::new(&**picture, &mut self.state)
@@ -223,6 +249,10 @@ impl Canvas {
             .show(ui);
         let shortened = look.shortened.into_inner();
         let (response, transform) = (shown.response, shown.transform);
+        let places = look.trace.map_or_else(Vec::new, |trace| {
+            let painter = ui.painter_at(response.rect);
+            values::paint(&painter, &transform, ui.visuals(), values, trace)
+        });
         self.id = Some(response.id);
         if std::mem::take(&mut self.is_due) {
             response.request_focus();
@@ -275,15 +305,26 @@ impl Canvas {
         if takes_keys && has_focus && ui.input(is_enter_struck) {
             events.push(CanvasEvent::Inspect);
         }
+        let mut describes_value = false;
         if let Some(point) = pointer
             && !self.is_pressed
             && matches!(self.overlay, Overlay::None)
         {
             let scale = transform.scale();
             let hovered = shown.hovered.as_ref();
-            describe(response, picture, &shortened, hovered, point, scale);
+            let value = match hovered {
+                Some(Hit::Wire { wire, .. }) => picture.source(wire),
+                _ => None,
+            };
+            let value = value.and_then(|start| values.get(start)?.full_text());
+            let value = value.as_deref();
+            describes_value = describe(response, picture, &shortened, hovered, value, point, scale);
         }
-        events
+        Shown {
+            events,
+            places,
+            describes_value,
+        }
     }
 
     /// Shows the whole graph.
@@ -1155,15 +1196,17 @@ fn show_rename(ui: &Ui, canvas: &Response, rename: &mut Rename, rect: Rect) -> F
     }
 }
 
-/// Shows the description of what is at `point` beside the pointer.
+/// Shows the description of what is at `point` beside the pointer. Returns whether it has
+/// `value`, the one of the hovered wire.
 fn describe(
     response: Response,
     picture: &Picture,
     shortened: &[(ItemId, PortId)],
     hovered: Option<&Hit<ItemId, PortId, WireId>>,
+    value: Option<&str>,
     point: Point,
     scale: f32,
-) {
+) -> bool {
     // The sign is beside its block.
     let is_sign = |block: &&Block| {
         let sign = block.sign.as_ref();
@@ -1172,18 +1215,18 @@ fn describe(
     };
     if let Some(block) = picture.blocks.iter().rev().find(is_sign) {
         response.on_hover_text_at_pointer(&block.title);
-        return;
+        return false;
     }
     let faults = picture.blocks.iter().rev();
     let mut faults = faults.filter_map(|block| block.fault.as_ref());
     if let Some(fault) = faults.find(|f| f.rect(scale, Vec2::default()).contains(point)) {
         response.on_hover_text_at_pointer(&fault.text);
-        return;
+        return false;
     }
     let mut marks = picture.placed_marks();
     if let Some(mark) = marks.find(|mark| mark.rect().contains(point)) {
         response.on_hover_text_at_pointer(&mark.text);
-        return;
+        return false;
     }
     if let Some(Hit::Wire { wire, .. }) = hovered
         && let Some(quantity) = picture.quantity(wire)
@@ -1196,8 +1239,11 @@ fn describe(
         let label = picture.wire_label(wire);
         let label = label.map(|label| format!("label {label}\n"));
         let label = label.unwrap_or_default();
-        response.on_hover_text_at_pointer(format!("{fault}{label}quantity {quantity}{vector}"));
-        return;
+        let present = value.map(|value| format!("\nvalue {value}"));
+        let present = present.unwrap_or_default();
+        let text = format!("{fault}{label}quantity {quantity}{vector}{present}");
+        response.on_hover_text_at_pointer(text);
+        return value.is_some();
     }
     // The port of a flag is a part of the flag for the user.
     let port = match hovered {
@@ -1210,21 +1256,21 @@ fn describe(
         if let Some(name) = block.and_then(|block| block.hidden_name(&port.port, is_shortened)) {
             response.on_hover_text_at_pointer(name);
         }
-        return;
+        return false;
     }
     // The dot is beside its block.
     let mut blocks = picture.blocks.iter().rev();
     if let Some(schedule) = blocks.find_map(|block| block.schedules.at(point)) {
         response.on_hover_text_at_pointer(format!("schedule {schedule}"));
-        return;
+        return false;
     }
     let id = match hovered {
         Some(Hit::Block(id)) => id,
         Some(Hit::Port(port)) => &port.block,
-        _ => return,
+        _ => return false,
     };
     let Some(block) = picture.block(id) else {
-        return;
+        return false;
     };
     let fault = block.fault.as_ref().map(|fault| fault.text.as_str());
     let uses = match id {
@@ -1240,6 +1286,7 @@ fn describe(
     if !texts.is_empty() {
         response.on_hover_text_at_pointer(texts.join("\n"));
     }
+    false
 }
 
 /// Returns the numbers of the tags and of the readers of a label.

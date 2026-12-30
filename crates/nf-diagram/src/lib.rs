@@ -27,6 +27,9 @@
 //! field for a name and an [`Addition`] from a list keep those of the moment when they
 //! began.
 //!
+//! A canvas can show the present values of a device at the wires, as [`WireValues`]. They are
+//! no part of the picture, and it tells the program where they are on the screen.
+//!
 //! The look is the one of the SVG drawings of `nf-layout`, in the colours of the theme.
 
 // The helpers of the tests name the library as the other test binaries do.
@@ -46,12 +49,14 @@ mod quantity;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod support;
+mod values;
 
 pub use egui_flowgraph::geom::{Alignment, Axis, Point};
 
 pub use act::{ARRANGE, Act, Copied, Labelling, Missing, NewGraph, Pasted, Subsystem};
-pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode};
+pub use canvas::{Canvas, CanvasEvent, DISMISS, Mode, Shown};
 pub use edit::{Addition, Edit, Refusal, Translated, free_name};
 pub use part::PartDrawing;
 pub use picture::{ItemId, Picture, PortId, WireId};
 pub use quantity::WireQuantity;
+pub use values::{WireValue, WireValues};

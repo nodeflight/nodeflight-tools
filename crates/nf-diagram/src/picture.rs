@@ -503,6 +503,12 @@ impl Picture {
         self.wires.iter().map(|wire| (&wire.id, &wire.source))
     }
 
+    /// Returns the wires, each with its start and with the name of this in the file.
+    pub fn wire_starts(&self) -> impl Iterator<Item = (&WireId, &WireId, WireReference)> {
+        let wires = self.wires();
+        wires.filter_map(|(wire, start)| Some((wire, start, reference(start)?)))
+    }
+
     /// Returns the start of the wire that feeds a port.
     pub fn source(&self, target: &WireId) -> Option<&WireId> {
         self.wire(target).map(|(source, _)| source)
