@@ -572,13 +572,16 @@ impl Picture {
 
     /// Returns the label that names the signal of an output or an inport.
     pub(crate) fn label_of(&self, source: &WireId) -> Option<&str> {
-        let from = reference(source)?;
-        let mut labels = self.graph()?.labels.iter();
-        let is_own = |label: &&model::Label| {
-            let source = label.source.as_ref();
-            source.is_some_and(|source| source.from.value == from)
-        };
-        labels.find(is_own).map(model::Named::name)
+        let label = self.graph()?.label_from(&reference(source)?);
+        label.map(model::Named::name)
+    }
+
+    /// Returns the label that names the signal of a wire, whether the wire starts at one of
+    /// its tags or not.
+    pub fn wire_label(&self, wire: &WireId) -> Option<&str> {
+        let source = self.source(wire)?;
+        let label = source.block.label().map(|label| &**label);
+        label.or_else(|| self.label_of(source))
     }
 
     /// Returns the tags of a label that inputs or outports read, each with these.

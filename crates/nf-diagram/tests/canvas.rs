@@ -1505,6 +1505,36 @@ fn an_output_with_a_label_gets_no_second_one() {
     assert!(dimmed(&test, "Replace wires by label"));
 }
 
+/// The drop of a wire says why it has no effect, and leads to the label of the signal.
+#[test]
+fn a_wire_to_a_second_label_is_refused() {
+    let mut test = Test::new(LABELS);
+    let before = test.text();
+    let start = test.center("g: out");
+    let end = test.drag("g: out", flags(&test, "empty")[0] - start - vec2(16.0, 0.0));
+    // A tooltip is invisible in its first frame.
+    test.0.step();
+    assert!(test.has("Signal has label l"));
+    test.press(end, false);
+    test.0.run();
+    assert_eq!(test.text(), before);
+    assert!(test.has_part("Duplicate label empty of g.out, has label l"));
+    test.choose("Show label l");
+    assert_eq!(test.selected(), [label("l")]);
+}
+
+#[test]
+fn the_text_of_a_wire_names_the_label() {
+    // From the tap at the input, and the direct wire to the outport.
+    let mut test = Test::new(LABELS);
+    let place = test.center("g: in") - vec2(12.0, 0.0);
+    test.pointer(place);
+    test.0.run_steps(60);
+    let texts = painted(&test);
+    let named = |text: &String| text.starts_with("label l\nquantity ");
+    assert!(texts.iter().any(named), "{texts:?}");
+}
+
 #[test]
 fn an_outdated_menu_gives_a_wire_no_other_label() {
     let mut test = Test::new(LABELS);

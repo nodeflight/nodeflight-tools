@@ -354,6 +354,13 @@ fn check_line(workspace: &Memory, port: &WireId, flag: &ItemId, side: Side) {
     assert!((20..30).contains(&(along - start).abs()), "{side} {along}");
 }
 
+/// Takes the source from a label, so that another one can name the signal.
+fn open_label(workspace: &mut Memory, name: &str) {
+    let edit = draw(workspace).feed_label(name, None);
+    let edit = edit.expect("label exists").expect("label has a source");
+    apply(workspace, &edit).expect("edit applies");
+}
+
 #[test]
 fn a_flag_that_moves_away_gets_on_the_grid() {
     for side in Side::ALL {
@@ -370,6 +377,7 @@ fn a_flag_that_moves_away_gets_on_the_grid() {
             assert_apart(&workspace);
             let place = place_of(&workspace, &label(text));
             assert!(index == 0 || is_on_grid(place), "{side} {text} {place:?}");
+            open_label(&mut workspace, text);
         }
     }
 }
@@ -594,6 +602,44 @@ fn a_label_takes_the_types_of_its_readers() {
 }
 
 #[test]
+fn a_named_signal_feeds_no_other_label() {
+    let text = TEXT.replace("label free", "label free from=\"b.out\"");
+    let picture = draw(&open(&text));
+    let b = output("b", "out");
+    assert!(!picture.can_wire(&b, &label_end("l")));
+    assert!(picture.can_wire(&b, &label_end("free")));
+    let of_b = WireReference::Output {
+        block: Name::new("b").expect("name is valid"),
+        output: Name::new("out").expect("name is valid"),
+    };
+    assert!(picture.label_sources("free").contains(&of_b));
+    assert!(!picture.label_sources("l").contains(&of_b));
+
+    let connect = Event::Connect {
+        source: b,
+        target: label_end("l"),
+    };
+    let edit = translate(&picture, &connect).expect("wire can be drawn");
+    let error = apply(&mut open(&text), &edit.expect("wire is new"));
+    let error = error.expect_err("signal has a label");
+    assert_eq!(
+        error.to_string(),
+        "[edit error]: Duplicate label l of b.out, has label free"
+    );
+}
+
+/// A tap and a direct wire carry the same signal.
+#[test]
+fn a_wire_has_the_label_of_its_signal() {
+    let text = TEXT.replace("label free", "label free from=\"a.out\"");
+    let picture = draw(&open(&text));
+    assert_eq!(picture.wire_label(&input("a", "in")), Some("l"));
+    assert_eq!(picture.wire_label(&label_end("l")), Some("l"));
+    assert_eq!(picture.wire_label(&input("b", "k")), Some("free"));
+    assert_eq!(picture.wire_label(&input("f", "on")), None);
+}
+
+#[test]
 fn a_rename_reaches_every_reader() {
     for (item, selected) in [
         (label("l"), label("level")),
@@ -740,6 +786,7 @@ fn a_new_label_has_a_free_place() {
         let edit = named(&draw(&workspace), source, name).expect("output exists");
         apply(&mut workspace, &edit).expect("edit applies");
         assert_apart(&workspace);
+        open_label(&mut workspace, name);
     }
     let picture = draw(&workspace);
     let first = picture.block(&label("first")).expect("label exists");
@@ -822,12 +869,26 @@ fn copies_have_labels_and_tags() {
     assert_eq!((at.x % 10, at.y % 10), (0, 0));
 
     let items = [label("l"), tag("l", "t2"), block("b")];
+    // The signal of the inport keeps its label.
     let (edit, pasted) = duplicate(&draw(&workspace), &items).expect("items exist");
-    assert_eq!(pasted.count, 3);
-    assert_eq!(edit.label, "Duplicate 3 items");
+    let merged: Vec<_> = pasted.merged.iter().map(ToString::to_string).collect();
+    assert_eq!((pasted.count, merged), (2, vec!["l".to_owned()]));
+    assert_eq!(edit.select, [block("b_2"), tag("l", "t4")]);
     apply(&mut workspace, &edit).expect("edit applies");
-    let text = support::text(&workspace);
-    assert!(text.contains("label l_2 from=\"u\"") && text.contains("from=\"l_2.t"));
+    assert_eq!(
+        support::text(&workspace).matches("from=\"l.t4\"").count(),
+        1
+    );
+    assert_apart(&workspace);
+
+    let text = TEXT.replace("label free", "label free from=\"a.out\"");
+    let mut workspace = open(&text);
+    let items = [label("free"), block("a")];
+    let (edit, pasted) = duplicate(&draw(&workspace), &items).expect("items exist");
+    assert_eq!((pasted.count, pasted.merged.len()), (2, 0));
+    assert_eq!(edit.select, [block("a_2"), label("free_2")]);
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert!(support::text(&workspace).contains("label free_2 from=\"a_2.out\""));
     assert_apart(&workspace);
 }
 

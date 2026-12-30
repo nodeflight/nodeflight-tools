@@ -21,7 +21,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use egui_flowgraph::geom::{Alignment, Axis, Point};
-use nf_app::{GraphOwner, KeptValue, PastedCut, PastedParam, Snapshot};
+use nf_app::{GraphOwner, KeptValue, MergedLabel, PastedCut, PastedParam, Snapshot};
 use nf_core::model::{HierarchicalName, Name};
 
 use crate::edit::{self, Edit, Refusal, shown_end};
@@ -179,6 +179,8 @@ pub struct Pasted {
     pub params: Vec<PastedParam>,
     /// Inputs and params of the new blocks without a source, as `<block>.<input>`.
     pub open: Vec<String>,
+    /// Labels whose tags have become tags of the label that the signal has.
+    pub merged: Vec<MergedLabel>,
     /// Tags as `<label>.<tag>` that the graph does not get, since it has no label for them.
     pub left_tags: Vec<String>,
     /// Params in the original of a duplicate whose values differ between the instances of

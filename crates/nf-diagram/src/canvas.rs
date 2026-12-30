@@ -1193,7 +1193,10 @@ fn describe(
         let vector = vector.unwrap_or_default();
         let fault = picture.wire_fault(wire);
         let fault = fault.map(|fault| format!("{fault}\n")).unwrap_or_default();
-        response.on_hover_text_at_pointer(format!("{fault}quantity {quantity}{vector}"));
+        let label = picture.wire_label(wire);
+        let label = label.map(|label| format!("label {label}\n"));
+        let label = label.unwrap_or_default();
+        response.on_hover_text_at_pointer(format!("{fault}{label}quantity {quantity}{vector}"));
         return;
     }
     // The port of a flag is a part of the flag for the user.

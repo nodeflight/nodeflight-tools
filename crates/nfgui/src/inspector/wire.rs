@@ -75,6 +75,9 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
     ui.strong("Wire");
     fact(ui, "Source", "Source", &end(source));
     fact(ui, "Target", "Target", &end(wire));
+    if let Some(label) = picture.wire_label(wire) {
+        fact(ui, "Label", "Label", label);
+    }
     if let Some(fault) = picture.wire_fault(wire) {
         for line in fault.lines() {
             let text = RichText::new(line).color(ui.visuals().error_fg_color);

@@ -108,6 +108,9 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as in
 `quantity notch_coef, float size 4`, and the inspector has it as `Type`.
 
+The tooltip and the inspector also name the [label](#labels) of the signal, for a wire from
+a tap and for a direct one.
+
 A wire to an outport or to a [label](#labels) has no text. The quantity of a wire to an
 outport is the one of its source, also when no other wire reads that source. The one of a
 wire to a label is that of another wire from the same source, and `unknown` without such a
@@ -371,6 +374,7 @@ marked:
 | - | - | - |
 | The wire adds no error, by the rules of the compiler | In the colour of the selection | Draws the wire |
 | The wire adds an error: a type or a quantity that does not fit the present wires, a value of a later stage, a [vector](formats/descriptions.md#vectors) of another schedule, or a way that returns to itself without a module | Red, with the reason under the pointer once the wire is at the port | Draws the wire. The project does not build until the error is gone |
+| The label has another name for a signal that has a [label](#labels) | Red, with the reason `Signal has label <name>` | Changes nothing. A message has the reason and the button `Show label <name>` |
 | The file format has no such wire: from an output to an output, from an input to an input, from a tap to a label | None | Changes nothing |
 
 Near several ports, the wire takes the nearest one that fits, unless the pointer is on
@@ -438,7 +442,9 @@ have a wide line around them.
 | Tap | `Go to label` | Selects the label and brings it into view |
 
 - A label is the name of a signal, which is a block output or an inport. The flag at the
-  source and each tap show this name.
+  source and each tap show this name. A signal has one label in a graph: a second one is
+  refused. In a file that has two, the later one is an error, and the project does not build
+  until one of them is removed or gets another source.
 - A dialog asks for the name of a new label. It suggests the name of the inport or of the
   output, such as `permit`. For an output `out`, `output` or `value`, the name of the block
   comes before it: `gate_out`. A name that is taken gets a number. The suggestion is
@@ -458,7 +464,7 @@ have a wide line around them.
   label, `Add tap` in a graph without a label.
 - A wire that is drawn to a label becomes its source, and a wire from a tap gives the
   signal to one more input. A label is marked as a target that fits when the output fits
-  every reader.
+  every reader and has no other label.
 - A deleted label takes its taps along. When inputs or outports lose their source by the
   removal of a tap or a label, a question lists them. `Cancel` and `Escape` change nothing.
   When the project has changed since the question opened, only `Cancel` is possible.
@@ -487,7 +493,9 @@ text. A later change of the graph does not change the copy.
   `Duplicate`, put them beside other items, at a free place.
 - The new items are selected. [Copies](copies.md#paste) has the rules for their names,
   wires and params. A message names new params and inputs without a source.
-- A pasted label gets a free name, and the taps that were copied with it follow. A tap
+- A pasted label gets a free name, and the taps that were copied with it follow. When its
+  signal has a label in the graph, the taps become taps of that label, a label without taps
+  becomes a tap, and a message names both labels. A tap
   without its label is one more tap of the label in the same graph. In another graph it is
   left out, its inputs stay without a source, and a message names the label.
 - A label that is cut and pasted in the same graph keeps its name and its readers.
@@ -762,9 +770,9 @@ next one is done. While the files have errors, they are those of the last state 
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Inport, note | Its fields |
 | Outport | Name, description, and the type and the quantity of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
-| Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers, and `none` |
+| Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers and have no other label, and `none` |
 | Tap | Name and source of its label, and the inputs that read the tap |
-| Wire | Source, target, [errors](#wires) and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
+| Wire | Source, target, label of the signal, [errors](#wires) and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
 | Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
 The row of a schedule, a param or a port has its name first. A summary of the type or the

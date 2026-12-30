@@ -396,6 +396,36 @@ fn a_cut_label_keeps_its_readers_when_it_comes_back() {
 }
 
 #[test]
+fn a_pasted_label_of_a_named_signal_becomes_taps() {
+    let place = place(LABELLED);
+    let mut editor = open(&place);
+    editor.click_at(flags(&editor, "speed")[0]);
+    let text = editor.copy().expect("label is copied");
+    editor.pointer(at(&editor, 260.0, 240.0));
+    editor.paste(&text);
+    assert_eq!(flags(&editor, "speed").len(), 4);
+    assert!(editor.has_part("Labels merged, signal has label: speed"));
+    editor.save();
+    let after = place.read(PATH);
+    assert_eq!(after.matches("from=\"src.out\"").count(), 1);
+}
+
+#[test]
+fn the_inspector_names_the_label_of_a_wire() {
+    let place = place(LABELLED);
+    let mut editor = open(&place);
+    editor.click("Changes");
+    editor.apply(
+        r#"[{"op": "connect", "in": "mine.nfgraph", "block": "last", "input": "pos", "from": "src.out"}]"#,
+    );
+    editor.settle();
+    editor.click("last.pos: mid.out -> src.out");
+    editor.settle();
+    assert_eq!(editor.value("Source"), "src.out");
+    assert_eq!(editor.value("Label"), "speed");
+}
+
+#[test]
 fn a_tag_stays_out_of_a_graph_without_its_label() {
     let place = place(LABELLED);
     let mut editor = open(&place);

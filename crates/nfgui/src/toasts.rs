@@ -391,6 +391,7 @@ fn changes(pasted: &Pasted, left: &[LeftWire], lost: &[LostStage]) -> Vec<String
         .cloned()
         .partition(|open| open.contains('.'));
     let left: Vec<String> = left.iter().map(ToString::to_string).collect();
+    let merged: Vec<String> = pasted.merged.iter().map(ToString::to_string).collect();
     let lost: Vec<String> = lost.iter().map(ToString::to_string).collect();
     let mut lines = Vec::new();
     for (title, names) in [
@@ -398,6 +399,7 @@ fn changes(pasted: &Pasted, left: &[LeftWire], lost: &[LostStage]) -> Vec<String
         ("New params, names in use", &numbered),
         ("Inputs without source", &inputs),
         ("Labels without source", &labels),
+        ("Labels merged, signal has label", &merged),
         ("Taps left out, no such label", &pasted.left_tags),
         ("Wires not restored", &left),
         ("Stages not restored, blocks in first stage", &lost),

@@ -1071,6 +1071,7 @@ impl Writer<'_> {
             count: items.len(),
             params: paste.params,
             open: paste.open,
+            merged: paste.merged,
             left_tags: paste.left_tags,
             omitted: Vec::new(),
             kept: paste.kept,
