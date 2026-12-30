@@ -18,10 +18,12 @@
 //! [`Transport`].
 
 mod files;
+mod monitor;
 mod requests;
 mod restart;
 
 pub use files::{Comparison, FileRead, StagedFile};
+pub use monitor::{Channel, Gap, Stream, StreamSample, StreamSetup};
 pub use restart::{BootLoaderStart, UptimeSample};
 
 use std::collections::VecDeque;
@@ -33,9 +35,11 @@ use crate::frame::{self, Decoder, Dropped, Received};
 use crate::mgmt::{
     Information, LogMessage, Rejection, SessionId, SessionInformation, SessionReply,
 };
+use crate::monitor::Frame;
 use crate::operation::{Operation, ReplyError};
 use crate::packet::{Call, Class, Packet};
 use crate::transport::Transport;
+use monitor::Streams;
 
 /// Time to wait for a reply (section 5.6 of the specification).
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
@@ -66,6 +70,7 @@ pub struct Client<T, C> {
     /// Number of the first ones in `logs` from before the last abort sequence.
     ended_logs: usize,
     log_source: LogSource,
+    streams: Streams,
     /// Sequence number of the last request.
     sequence: u8,
     session_ids: fastrand::Rng,
@@ -108,6 +113,7 @@ impl<T: Transport, C: Clock> Client<T, C> {
             logs: VecDeque::new(),
             ended_logs: 0,
             log_source: LogSource::Own,
+            streams: Streams::default(),
             sequence: session_ids.u8(..),
             session_ids,
         }
@@ -132,6 +138,7 @@ impl<T: Transport, C: Clock> Client<T, C> {
 
     /// Opens a session. The device ends the session of any other host.
     pub fn open(&mut self) -> Result<Session<'_, T, C>, Error> {
+        self.streams.end_all();
         self.log_source = LogSource::Earlier {
             kept: self.logs.len(),
         };
@@ -244,7 +251,8 @@ impl<T: Transport, C: Clock> Client<T, C> {
         Ok(count)
     }
 
-    /// Queues a log message or a reply and drops any other packet.
+    /// Queues a log message or a reply, hands a frame to its stream, and drops
+    /// any other packet.
     fn sort(&mut self, packet: &[u8]) {
         match Packet::decode(packet) {
             Ok(Packet::Response { call, payload }) => self.replies.push_back(Reply::Response {
@@ -265,6 +273,11 @@ impl<T: Transport, C: Clock> Client<T, C> {
                 }
                 Err(_) => {}
             },
+            Ok(Packet::Information {
+                class: Class::MONITOR,
+                op: Frame::OP,
+                payload,
+            }) => self.streams.receive(payload, self.clock.now()),
             Ok(Packet::Information { .. } | Packet::Request { .. }) | Err(_) => {}
         }
     }
@@ -365,6 +378,7 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
             Ok(SessionReply::Opened(information)) => {
                 self.refreshed = now;
                 self.information = information;
+                self.client.streams.end_all();
                 Err(Error::SessionRestarted)
             }
             Ok(SessionReply::OtherVersion(version)) => Err(Error::Version(version)),

@@ -29,6 +29,7 @@ impl Class {
     pub const MGMT: Self = Self(0);
     pub const CAP: Self = Self(1);
     pub const FILE: Self = Self(2);
+    pub const MONITOR: Self = Self(3);
     pub const STATE: Self = Self(4);
     pub const PARAM: Self = Self(5);
 

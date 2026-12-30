@@ -20,6 +20,7 @@ use std::{fmt, io};
 
 use crate::file::{DevicePath, PathError};
 use crate::mgmt::{BootLoaderRefusal, RejectionKind, ResetRefusal};
+use crate::monitor::Source;
 use crate::state::ChipId;
 
 /// Status code of a response other than `OK` (section 6 of the
@@ -77,7 +78,7 @@ impl fmt::Display for Failure {
             Self::ReadOnly => "Read-only volume or file",
             Self::Denied => "Not allowed for this object",
             Self::Busy => "In use",
-            Self::NotOpen => "No open file",
+            Self::NotOpen => "Not open",
             Self::Range => "Offset or value outside range",
             Self::Type => "Value type differs from parameter or without monitor",
             Self::Checksum => "Chunk checksum mismatch",
@@ -176,6 +177,9 @@ pub enum Error {
         expected: ChipId,
         found: Option<ChipId>,
     },
+    /// The stream has no further samples: its session ended, or another stream
+    /// took its monitor.
+    StreamEnded,
     /// The configuration was still loading at the timeout.
     LoadTimeout,
     /// The response does not follow the specification.
@@ -247,6 +251,7 @@ impl fmt::Display for Error {
                     None => f.write_str("none"),
                 }
             }
+            Self::StreamEnded => f.write_str("[stream error]: Stream ended"),
             Self::LoadTimeout => f.write_str("[timeout error]: Configuration still loading"),
             // The text of the source has the code.
             Self::Decode { error, .. } => error.fmt(f),
@@ -330,6 +335,41 @@ impl fmt::Display for ReplaceError {
 }
 
 impl std::error::Error for ReplaceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+/// Failure of [`Session::start_stream`](crate::Session::start_stream).
+#[derive(Debug)]
+pub struct StreamError {
+    pub cause: Error,
+    pub step: StreamStep,
+}
+
+/// Request that failed at the start of a stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamStep {
+    /// `MONITOR OPEN` with the schedule.
+    Open { schedule: String },
+    /// `MONITOR SET_CHANNEL` with the source.
+    SetChannel { source: Source },
+    /// `MONITOR START`.
+    Start,
+}
+
+impl fmt::Display for StreamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.cause.fmt(f)?;
+        match &self.step {
+            StreamStep::Open { schedule } => write!(f, ", schedule {schedule}"),
+            StreamStep::SetChannel { source } => write!(f, ", source {source}"),
+            StreamStep::Start => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for StreamError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.cause)
     }

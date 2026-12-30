@@ -81,18 +81,27 @@ impl Link {
         self.logs_sent
     }
 
-    /// Passes time, with the timers of the device in their order.
+    /// Returns the time of the next event of the device.
+    fn next_event(&self) -> Option<Duration> {
+        let events = [
+            self.device.next_timer(),
+            self.device.monitors.next_event(),
+            self.periodic_log.as_ref().map(|log| log.next),
+        ];
+        events.into_iter().flatten().min()
+    }
+
+    /// Passes time, with the events of the device in their order.
     pub fn advance_to(&mut self, end: Duration) {
-        loop {
-            let log = self.periodic_log.as_ref().map(|log| log.next);
-            let timer = self.device.next_timer();
-            let Some(next) = log.into_iter().chain(timer).min().filter(|&at| at <= end) else {
-                break;
-            };
+        while let Some(next) = self.next_event().filter(|&at| at <= end) {
             self.now = self.now.max(next);
-            if timer == Some(next) {
+            if self.device.next_timer() == Some(next) {
                 if self.device.run_timer() {
                     self.send(Duration::ZERO, &ABORT);
+                }
+            } else if self.device.monitors.next_event() == Some(next) {
+                for packet in self.device.run_monitors(self.now) {
+                    self.send_frame(&packet);
                 }
             } else if let Some(log) = &mut self.periodic_log {
                 let text = format!("tick {}", log.count);
@@ -114,9 +123,7 @@ impl Link {
                 break;
             }
             // Timers before the arrival can send earlier bytes.
-            let timers = self.device.next_timer();
-            let log = self.periodic_log.as_ref().map(|log| log.next);
-            let next = [arrival, timers, log].into_iter().flatten().min();
+            let next = arrival.into_iter().chain(self.next_event()).min();
             match next.filter(|&at| at <= end) {
                 Some(at) => self.advance_to(at),
                 None => {
@@ -251,6 +258,19 @@ impl Link {
         for _ in 0..copies {
             self.send(self.device.setup.latency + delay, &frame);
         }
+    }
+
+    /// Sends a monitor frame.
+    fn send_frame(&mut self, packet: &[u8]) {
+        let faults = self.faults.take_frame();
+        if faults.contains(&Fault::LoseFrame) {
+            return;
+        }
+        let mut frame = wire::frame(packet);
+        if faults.contains(&Fault::CorruptFrame) {
+            frame[0] ^= 1;
+        }
+        self.send(self.device.setup.latency, &frame);
     }
 
     /// Puts bytes on the wire, after the bytes that arrive at the same time.

@@ -84,7 +84,16 @@ impl Value {
     }
 
     fn decode(fields: &mut Fields<'_>) -> Result<Self, DecodeError> {
-        Ok(match ValueType::decode(fields)? {
+        let value_type = ValueType::decode(fields)?;
+        Self::decode_as(value_type, fields)
+    }
+
+    /// Decodes a `value` field, whose type another packet gave.
+    pub(crate) fn decode_as(
+        value_type: ValueType,
+        fields: &mut Fields<'_>,
+    ) -> Result<Self, DecodeError> {
+        Ok(match value_type {
             ValueType::Float => Self::Float(float(fields)?),
             ValueType::Bool => Self::Bool(boolean(fields)?),
             ValueType::Int => Self::Int(int(fields)?),

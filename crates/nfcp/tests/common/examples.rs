@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Example packets E1 to E37 and E56 to E59 of section 10 of
+//! Example packets E1 to E48 and E56 to E59 of section 10 of
 //! `docs/nfcp-specification.md` in `nodeflight-fw`, copied from the document.
 
 /// Packet, its CRC and its frame, in hexadecimal.
@@ -30,7 +30,7 @@ pub fn numbered() -> impl Iterator<Item = (usize, &'static Example)> {
 }
 
 /// The examples from E1.
-const EXAMPLES: [Example; 37] = [
+const EXAMPLES: [Example; 48] = [
     // E1. MGMT SESSION_ID request, seq 1, session 0x1234abcd
     Example {
         packet: "02 00 01 12 34 ab cd",
@@ -303,6 +303,78 @@ const EXAMPLES: [Example; 37] = [
         packet: "0b 0a 12 00",
         crc: 0xbccf,
         frame: "0b 0a 12 00 bc cf 7e",
+    },
+    // E38. MONITOR LIST request, seq 19, index 0
+    Example {
+        packet: "0e 00 13 00",
+        crc: 0xf47a,
+        frame: "0e 00 13 00 f4 7a 7e",
+    },
+    // E39. MONITOR LIST response: `mon_fast`, free
+    Example {
+        packet: "0f 00 13 00 02 10 00 00 20 00 00 6d 6f 6e 5f 66 \
+                 61 73 74",
+        crc: 0x5804,
+        frame: "0f 00 13 00 02 10 00 00 20 00 00 6d 6f 6e 5f 66 \
+                 61 73 74 58 04 7e",
+    },
+    // E40. MONITOR OPEN request, seq 20, monitor 0, every 2nd run of `fast`
+    Example {
+        packet: "0e 01 14 00 00 02 66 61 73 74",
+        crc: 0x1584,
+        frame: "0e 01 14 00 00 02 66 61 73 74 15 84 7e",
+    },
+    // E41. MONITOR OPEN response: 8 kHz
+    Example {
+        packet: "0f 01 14 00 39 03 12 6f",
+        crc: 0x0310,
+        frame: "0f 01 14 00 39 03 12 6f 03 10 7e",
+    },
+    // E42. MONITOR SET_CHANNEL request, seq 21, monitor 0, channel 0, `gyro.gyro_x`
+    Example {
+        packet: "0e 02 15 00 00 67 79 72 6f 2e 67 79 72 6f 5f 78",
+        crc: 0x5f0b,
+        frame: "0e 02 15 00 00 67 79 72 6f 2e 67 79 72 6f 5f 78 \
+                 5f 0b 7e",
+    },
+    // E43. MONITOR SET_CHANNEL response: float
+    Example {
+        packet: "0f 02 15 00 01",
+        crc: 0x3023,
+        frame: "0f 02 15 00 01 30 23 7e",
+    },
+    // E44. MONITOR START request, seq 23, monitor 0, 2 channels
+    Example {
+        packet: "0e 03 17 00 02",
+        crc: 0xb2c5,
+        frame: "0e 03 7d 37 00 02 b2 c5 7e",
+    },
+    // E45. MONITOR START response
+    Example {
+        packet: "0f 03 17 00",
+        crc: 0x175a,
+        frame: "0f 03 7d 37 00 7d 37 5a 7e",
+    },
+    // E46. MONITOR FRAME information packet: samples 1000 and 1001 of monitor 0
+    Example {
+        packet: "0c 05 00 00 00 03 e8 00 00 00 fa 3f c0 00 00 00 \
+                 00 00 01 00 00 00 fb bf 00 00 00 00 00 00 00",
+        crc: 0x5d00,
+        frame: "0c 05 00 00 00 03 e8 00 00 00 fa 3f c0 00 00 00 \
+                 00 00 01 00 00 00 fb bf 00 00 00 00 00 00 00 5d \
+                 00 7e",
+    },
+    // E47. MONITOR STOP request, seq 24, monitor 0
+    Example {
+        packet: "0e 04 18 00",
+        crc: 0xf440,
+        frame: "0e 04 18 00 f4 40 7e",
+    },
+    // E48. MONITOR STOP response
+    Example {
+        packet: "0f 04 18 00",
+        crc: 0x82f4,
+        frame: "0f 04 18 00 82 f4 7e",
     },
 ];
 

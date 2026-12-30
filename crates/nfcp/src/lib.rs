@@ -20,7 +20,7 @@
 //! | Layer | Modules |
 //! | - | - |
 //! | Framing of byte streams | [`frame`] |
-//! | Header, requests and replies, without I/O | [`packet`], [`operation`], [`mgmt`], [`cap`], [`mod@file`], [`state`], [`param`] |
+//! | Header, requests and replies, without I/O | [`packet`], [`operation`], [`mgmt`], [`cap`], [`mod@file`], [`monitor`], [`state`], [`param`] |
 //! | Byte stream and time | [`transport`], [`clock`] |
 //! | Sessions, retries and whole operations | [`client`] |
 //!
@@ -35,6 +35,7 @@ pub mod file;
 pub mod frame;
 pub mod identity;
 pub mod mgmt;
+pub mod monitor;
 pub mod operation;
 pub mod packet;
 pub mod param;
@@ -45,5 +46,7 @@ pub mod transport;
 
 pub use client::{Client, Session, StagedFile};
 pub use clock::{Clock, SystemClock};
-pub use error::{DecodeError, Error, Failure, ReplaceError, ReplaceOutcome};
+pub use error::{
+    DecodeError, Error, Failure, ReplaceError, ReplaceOutcome, StreamError, StreamStep,
+};
 pub use transport::Transport;

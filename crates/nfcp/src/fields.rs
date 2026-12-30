@@ -44,6 +44,11 @@ impl<'a> Fields<'a> {
         self.array().map(u32::from_be_bytes)
     }
 
+    /// Reports whether no byte is left.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Returns the tail.
     pub fn data(self) -> &'a [u8] {
         self.0

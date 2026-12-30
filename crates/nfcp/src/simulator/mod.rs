@@ -26,6 +26,7 @@ mod device;
 mod faults;
 mod files;
 mod link;
+mod monitor;
 mod wire;
 
 use std::io;
@@ -34,6 +35,7 @@ use std::time::Duration;
 
 pub use faults::{Fault, Trigger};
 pub use files::Volume;
+pub use monitor::{MonitorSetup, Run, Signal, SignalOutput};
 
 use crate::cap::{Module, Peripheral, Resource};
 use crate::clock::Clock;
@@ -84,6 +86,10 @@ pub struct Setup {
     pub resources: Vec<Resource>,
     pub peripherals: Vec<Peripheral>,
     pub modules: Vec<Module>,
+    /// Schedules with a fixed timing. To a monitor, a [`Timing::Running`] runs
+    /// at the multiples of its last period, and any other never.
+    ///
+    /// [`Timing::Running`]: crate::state::Timing::Running
     pub schedules: Vec<Schedule>,
     pub chip_id: Vec<u8>,
     pub heap_size: u32,
@@ -91,10 +97,13 @@ pub struct Setup {
     /// Parameters with their values after a restart.
     pub parameters: Vec<Parameter>,
     pub volumes: Vec<Volume>,
+    pub monitors: Vec<MonitorSetup>,
+    /// Module outputs that a monitor can stream, besides the parameters.
+    pub signals: Vec<Signal>,
 }
 
 /// A device with a UART, 128-byte packets, a loaded configuration without
-/// parameters, an empty volume `ext`, and `/int/boot.nfnet`.
+/// parameters and monitors, an empty volume `ext`, and `/int/boot.nfnet`.
 impl Default for Setup {
     fn default() -> Self {
         let boot =
@@ -127,6 +136,8 @@ impl Default for Setup {
                 Volume::read_only("int").with_file("boot.nfnet", boot),
                 Volume::writable("ext"),
             ],
+            monitors: Vec::new(),
+            signals: Vec::new(),
         }
     }
 }
@@ -238,10 +249,18 @@ impl Simulator {
         self.lock().logs_sent()
     }
 
-    /// Changes the setup. The end of the load and the parameters apply from the
-    /// next restart on, the volumes never.
+    /// Changes the setup. The end of the load, the parameters and the
+    /// monitors apply from the next restart on, the volumes never.
     pub fn configure(&self, change: impl FnOnce(&mut Setup)) {
         change(&mut self.lock().device.setup);
+    }
+
+    /// Holds the monitor frames back for `duration`, while the device samples
+    /// into its buffers. A sample that finds its buffer full is dropped.
+    pub fn stall_frames(&self, duration: Duration) {
+        let mut link = self.lock();
+        let end = link.now() + duration;
+        link.device.monitors.stall_until(end);
     }
 
     /// Sets the prohibit-write input.

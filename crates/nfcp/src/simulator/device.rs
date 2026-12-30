@@ -24,6 +24,7 @@ use sha2::{Digest as _, Sha256};
 use super::Setup;
 use super::faults::Fault;
 use super::files::{Context, Files};
+use super::monitor::{self, Monitors};
 use crate::cap::{ArgumentMode, ArgumentType, LinkType, PeripheralType};
 use crate::param::{Parameter, Setting, ValueType};
 use crate::state::{LoadStatus, Spans, Timing};
@@ -116,6 +117,7 @@ pub struct Device {
     session: Option<Session>,
     last: Option<Exchange>,
     parameters: Vec<Parameter>,
+    pub monitors: Monitors,
     changes: u32,
     restart_requested: Option<Restart>,
 }
@@ -134,6 +136,7 @@ impl Device {
             session: None,
             last: None,
             parameters: setup.parameters.clone(),
+            monitors: Monitors::new(&setup),
             changes: 0,
             restart_requested: None,
             setup,
@@ -156,6 +159,7 @@ impl Device {
         self.restarts += 1;
         self.session = None;
         self.last = None;
+        self.monitors.free();
         self.restart_requested = None;
         self.files.restart();
         self.phase = Phase::Off {
@@ -167,6 +171,7 @@ impl Device {
     pub fn start_boot_loader(&mut self, now: Duration) {
         self.session = None;
         self.last = None;
+        self.monitors.free();
         self.files.restart();
         self.phase = Phase::BootLoader { since: now };
     }
@@ -206,6 +211,7 @@ impl Device {
         match self.phase {
             Phase::Off { until } => {
                 self.parameters = self.setup.parameters.clone();
+                self.monitors = Monitors::new(&self.setup);
                 self.changes = 0;
                 self.phase = Phase::Loading {
                     started: until,
@@ -227,7 +233,14 @@ impl Device {
     fn end_session(&mut self) {
         self.session = None;
         self.last = None;
+        self.monitors.free();
         self.files.close();
+    }
+
+    /// Takes the samples that are due and returns the frames to send.
+    pub fn run_monitors(&mut self, now: Duration) -> Vec<Vec<u8>> {
+        let max_packet = self.setup.max_packet.into();
+        self.monitors.run(now, &self.parameters, max_packet)
     }
 
     /// Handles a packet.
@@ -240,6 +253,7 @@ impl Device {
             0 => 6,
             1 => 4,
             2 => 11,
+            3 => 5,
             4 => 5,
             5 => 4,
             _ => 0,
@@ -308,6 +322,7 @@ impl Device {
                         faults,
                     },
                 ),
+                3 => self.monitor(op, request, now),
                 4 => self.state(op, request, now),
                 _ => self.parameter(op, request),
             };
@@ -485,6 +500,19 @@ impl Device {
         Some(payload)
     }
 
+    fn monitor(&mut self, op: u8, request: &[u8], now: Duration) -> Result<Vec<u8>, Status> {
+        if self.is_loading() {
+            return Err(Status::BUSY);
+        }
+        let context = monitor::Context {
+            setup: &self.setup,
+            parameters: &self.parameters,
+            session: self.session.is_some(),
+            now,
+        };
+        self.monitors.answer(op, request, context)
+    }
+
     fn state(&self, op: u8, request: &[u8], now: Duration) -> Result<Vec<u8>, Status> {
         let expected = if op == 3 { 2 } else { 0 };
         if request.len() != expected {
@@ -657,7 +685,7 @@ impl Device {
 }
 
 /// Returns the value type and the `value` field.
-fn encode_value(setting: Setting) -> Vec<u8> {
+pub fn encode_value(setting: Setting) -> Vec<u8> {
     let (kind, value) = match setting {
         Setting::Float { value, .. } => (1, value.to_be_bytes()),
         Setting::Bool { value } => (2, [0, 0, 0, u8::from(value)]),

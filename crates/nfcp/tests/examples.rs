@@ -19,7 +19,7 @@
 
 mod common;
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use common::examples::numbered;
@@ -37,10 +37,14 @@ use nfcp::mgmt::{
     BootLoader, BootLoaderRefusal, Information, LogMessage, Rejection, RejectionKind, Reset,
     ResetRefusal, SessionId, SessionInformation, SessionReply,
 };
+use nfcp::monitor::{
+    Frame, ListMonitor, Monitor, MonitorReply, MonitorState, OpenMonitor, Sample, SetChannel,
+    Source, StartMonitor, StopMonitor,
+};
 use nfcp::operation::{Operation, ReplyError};
 use nfcp::packet::{Call, Class, Packet};
-use nfcp::param::{Set, Setting, Value};
-use nfcp::simulator::{Setup, Simulator};
+use nfcp::param::{Set, Setting, Value, ValueType};
+use nfcp::simulator::{MonitorSetup, Setup, Signal, SignalOutput, Simulator};
 use nfcp::state::{GetLoad, GetSchedule, LoadStatus, Schedule, ScheduleReply, Spans, Timing};
 
 const BOOT: &[u8] =
@@ -446,4 +450,111 @@ fn parameter_digest_as_example() {
         summary.digest.to_string(),
         "e5e9f8ebae8be7563acab214e4591eb48e4381c646f8253764198a8274f3585b"
     );
+}
+
+const OPEN_FAST: OpenMonitor<'_> = OpenMonitor {
+    index: 0,
+    decimation: NonZeroU16::new(2).unwrap(),
+    schedule: "fast",
+};
+
+const START_TWO: StartMonitor = StartMonitor {
+    index: 0,
+    channels: 2,
+};
+
+#[test]
+fn monitor_packets() {
+    let list = ListMonitor { index: 0 };
+    let source = &Source::new("gyro.gyro_x").unwrap();
+    let set = SetChannel {
+        index: 0,
+        channel: 0,
+        source,
+    };
+    let stop = StopMonitor { index: 0 };
+    for (number, encoded) in [
+        (38, list.encode(19)),
+        (40, OPEN_FAST.encode(20)),
+        (42, set.encode(21)),
+        (44, START_TWO.encode(23)),
+        (47, stop.encode(24)),
+    ] {
+        assert_eq!(encoded, packet(number), "E{number}");
+    }
+    let monitor = Monitor {
+        index: 0,
+        name: "mon_fast".to_owned(),
+        channels: 16,
+        buffer: 8192,
+        state: MonitorState::Free,
+    };
+    assert_eq!(reply(39, &list), Ok(MonitorReply { count: 2, monitor }));
+    let period = Duration::from_micros(125);
+    assert_eq!(reply(41, &OPEN_FAST), Ok(Some(period)));
+    assert_eq!(reply(43, &set), Ok(ValueType::Float));
+    assert_eq!(reply(45, &START_TWO), Ok(()));
+    assert_eq!(reply(48, &stop), Ok(()));
+}
+
+#[test]
+fn monitor_frame() {
+    let bytes = packet(46);
+    let Ok(Packet::Information { class, op, payload }) = Packet::decode(&bytes) else {
+        panic!("E46 is no information packet");
+    };
+    assert_eq!((class, op), (Class::MONITOR, Frame::OP));
+    let frame = Frame::decode(payload).unwrap();
+    assert_eq!((frame.index, frame.number), (0, 1000));
+    let sample = |elapsed, float, bool| Sample {
+        elapsed: Duration::from_micros(elapsed),
+        values: vec![Value::Float(float), Value::Bool(bool)],
+    };
+    let expected = vec![sample(250, 1.5, true), sample(251, -0.5, false)];
+    let types = [ValueType::Float, ValueType::Bool];
+    assert_eq!(frame.samples(types), Ok(expected));
+}
+
+#[test]
+fn simulator_answers_monitor_requests() {
+    let monitor = |name: &str| MonitorSetup {
+        name: name.to_owned(),
+        channels: 16,
+        buffer: 8192,
+    };
+    let spans = Spans {
+        last: Duration::from_micros(125),
+        max: Duration::from_micros(125),
+    };
+    let simulator = Simulator::new(Setup {
+        schedules: vec![Schedule {
+            name: "fast".to_owned(),
+            timing: Timing::Running {
+                runs: 2,
+                period: spans,
+                execution: spans,
+            },
+        }],
+        monitors: vec![monitor("mon_fast"), monitor("mon_slow")],
+        signals: vec![Signal {
+            source: "gyro.gyro_x".to_owned(),
+            output: SignalOutput::Float(|_| 1.5),
+        }],
+        ..common::setup()
+    });
+    check_answer(&simulator, 38, 39);
+    exchange(&simulator, &mut simulator.transport(), &packet(1));
+    check_answer(&simulator, 40, 41);
+    check_answer(&simulator, 42, 43);
+    let source = &Source::new("@armed").unwrap();
+    let second = SetChannel {
+        index: 0,
+        channel: 1,
+        source,
+    };
+    exchange(&simulator, &mut simulator.transport(), &second.encode(22));
+    // The frames of the stream follow the first reply.
+    simulator.stall_frames(Duration::from_secs(1));
+    check_answer(&simulator, 44, 45);
+    check_answer(&simulator, 47, 48);
 }

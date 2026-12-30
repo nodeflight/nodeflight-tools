@@ -19,6 +19,9 @@
 
 mod common;
 
+use std::num::NonZeroU16;
+use std::time::Duration;
+
 use common::examples::{Example, numbered};
 use common::{content, name, path, unhex};
 use nfcp::cap;
@@ -26,9 +29,10 @@ use nfcp::error::DecodeError;
 use nfcp::file::{self, Directory, Existing, Mode, VolumeName};
 use nfcp::frame::{self, Decoder, Dropped, MAX_PACKET, Received};
 use nfcp::mgmt::{Information, Reset, SessionId, SessionReply};
+use nfcp::monitor::{self, Frame, Source};
 use nfcp::operation::{Operation, ReplyError};
 use nfcp::packet::Packet;
-use nfcp::param::{self, Value};
+use nfcp::param::{self, Value, ValueType};
 use nfcp::state;
 
 fn decode(bytes: &[u8]) -> Vec<Received> {
@@ -78,6 +82,31 @@ fn decode_as_every_reply(payload: &[u8]) {
         payload,
     );
     run(file::Export { volume }, payload);
+    let index = 0;
+    let decimation = NonZeroU16::MIN;
+    let schedule = "ctrl";
+    let source = &Source::new("a.b").unwrap();
+    let (channel, channels) = (0, 1);
+    run(monitor::ListMonitor { index }, payload);
+    run(
+        monitor::OpenMonitor {
+            index,
+            decimation,
+            schedule,
+        },
+        payload,
+    );
+    run(
+        monitor::SetChannel {
+            index,
+            channel,
+            source,
+        },
+        payload,
+    );
+    run(monitor::StartMonitor { index, channels }, payload);
+    run(monitor::StopMonitor { index }, payload);
+    let index = 0;
     run(state::GetIdentity, payload);
     run(state::GetLoad, payload);
     run(state::GetHealth, payload);
@@ -90,6 +119,15 @@ fn decode_as_every_reply(payload: &[u8]) {
     run(param::Set { name, value }, payload);
     for op in 0..=4 {
         let _ = Information::decode(op, payload);
+    }
+    if let Ok(frame) = Frame::decode(payload) {
+        for channels in 0..4 {
+            let types = [ValueType::Float, ValueType::Bool, ValueType::Int];
+            let types = types.into_iter().take(channels);
+            let samples = frame.samples(types).unwrap_or_default();
+            let size = 4 + 4 * channels;
+            assert!(samples.is_empty() || samples.len() * size == payload.len() - 5);
+        }
     }
 }
 
@@ -345,4 +383,65 @@ fn suffixes_are_replaced_and_fit() {
     assert_eq!(with_new("/ext/nf.d/main"), ok("/ext/nf.d/main.new"));
     let long = format!("/ext/{}", "a".repeat(55));
     assert_eq!(with_new(&long), Ok(format!("/ext/{}.new", "a".repeat(51))));
+}
+
+#[test]
+fn monitor_replies() {
+    let unknown = |field, value| {
+        Err(ReplyError::Decode(DecodeError::UnknownValue {
+            field,
+            value,
+        }))
+    };
+    let open = monitor::OpenMonitor {
+        index: 0,
+        decimation: NonZeroU16::MIN,
+        schedule: "ctrl",
+    };
+    let period = |seconds: f32| open.decode_reply(&[&[0][..], &seconds.to_be_bytes()].concat());
+    assert_eq!(period(0.0), Ok(None));
+    assert_eq!(period(0.5), Ok(Some(Duration::from_millis(500))));
+    for seconds in [-1.0, 1e-12, f32::MAX, f32::INFINITY, f32::NAN] {
+        let expected = unknown("period with bits", seconds.to_bits());
+        assert_eq!(period(seconds), expected.map(|()| None), "{seconds}");
+    }
+    let list = monitor::ListMonitor { index: 0 };
+    let reply = list.decode_reply(&[0, 1, 4, 0, 0, 1, 0, 3]);
+    assert_eq!(reply.map(|_| ()), unknown("monitor state", 3));
+}
+
+#[test]
+fn frames_hold_whole_samples() {
+    let samples = |bytes: &[u8], types: &[ValueType]| {
+        let payload = [&[1, 0, 0, 0, 9][..], bytes].concat();
+        let frame = Frame::decode(&payload).unwrap();
+        assert_eq!((frame.index, frame.number), (1, 9));
+        frame
+            .samples(types.iter().copied())
+            .map(|samples| samples.len())
+    };
+    let types = [ValueType::Bool];
+    assert_eq!(Frame::decode(&[1, 0, 0, 0]), Err(DecodeError::TooShort));
+    assert_eq!(samples(&[], &types), Err(DecodeError::TooShort));
+    assert_eq!(samples(&[0; 7], &types), Err(DecodeError::TooShort));
+    assert_eq!(samples(&[0; 8], &types), Ok(1));
+    assert_eq!(samples(&[0; 12], &types), Err(DecodeError::TooShort));
+    assert_eq!(samples(&[0; 16], &types), Ok(2));
+    let error = DecodeError::UnknownValue {
+        field: "bool value",
+        value: 2,
+    };
+    assert_eq!(samples(&[0, 0, 0, 0, 0, 0, 0, 2], &types), Err(error));
+}
+
+#[test]
+fn sources_have_a_shape() {
+    let longest = format!("a.{}", "b".repeat(Source::MAX - 2));
+    for text in ["gyro.x", "a/b.c.d", "@kp", "@a.b", "é.ü", &longest] {
+        assert_eq!(Source::new(text).unwrap().as_str(), text);
+    }
+    let too_long = format!("{longest}b");
+    for text in ["", "@", "gyro", ".x", "gyro.", "a.b\0", "a\n.b", &too_long] {
+        assert!(Source::new(text).is_err(), "{text:?}");
+    }
 }

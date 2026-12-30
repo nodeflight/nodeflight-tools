@@ -18,7 +18,8 @@
 
 use std::time::Duration;
 
-/// Fault of the link or the device.
+/// Fault of the link or the device. `LoseFrame` and `CorruptFrame` apply to
+/// monitor frames, the others to requests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
     /// The request does not arrive.
@@ -54,10 +55,21 @@ pub enum Fault {
     RestartAfter,
     /// The stored file differs in a bit after the request, a `FILE CLOSE`.
     DamageFile,
+    /// The monitor frame does not arrive.
+    LoseFrame,
+    /// The monitor frame arrives with a wrong bit.
+    CorruptFrame,
+}
+
+impl Fault {
+    fn applies_to_frames(&self) -> bool {
+        matches!(self, Self::LoseFrame | Self::CorruptFrame)
+    }
 }
 
 /// Requests that a [`Fault`] applies to: a number of arrivals, repeated
-/// requests included.
+/// requests included. A fault of monitor frames counts frames instead, and
+/// takes [`any`](Self::any) or the operation of `MONITOR FRAME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trigger {
     operation: Option<(u8, u8)>,
@@ -105,8 +117,20 @@ impl Faults {
 
     /// Returns the faults of a request that arrives now.
     pub fn take(&mut self, class: u8, op: u8) -> Vec<Fault> {
+        self.select(class, op, false)
+    }
+
+    /// Returns the faults of a monitor frame that the device sends now.
+    pub fn take_frame(&mut self) -> Vec<Fault> {
+        self.select(3, 5, true)
+    }
+
+    fn select(&mut self, class: u8, op: u8, frames: bool) -> Vec<Fault> {
         let mut active = Vec::new();
         for (fault, trigger) in &mut self.0 {
+            if fault.applies_to_frames() != frames {
+                continue;
+            }
             if trigger.operation.is_some_and(|on| on != (class, op)) {
                 continue;
             }
