@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Version 2 of module descriptions: the type `arming`, class and warning.
+//! Version 2 of module descriptions: the type `arming`, class and warning, and `privileged`.
 
 mod common;
 
@@ -112,6 +112,56 @@ fn version_1_has_no_item_of_version_2() {
     assert_eq!(
         old("kind=const type=bool", "kind=const type=arming")[3],
         "7:22: [schema error]: Invalid keyword arming, expected float, bool, int"
+    );
+}
+
+#[test]
+fn privileged_is_a_bool_without_an_effect() {
+    let plain = "module m {";
+    let with = |property: &str| replace(FULL, plain, &format!("module m {property} {{"));
+    let own = read(FULL);
+    let module = |catalog: &Catalog| {
+        let mut module = modules(catalog).get("m").expect("module exists").clone();
+        module.location = modules(&own)
+            .get("m")
+            .expect("module exists")
+            .location
+            .clone();
+        module
+    };
+    for value in ["#true", "#false"] {
+        let other = read(&with(&format!("privileged={value}")));
+        assert_eq!(module(&other), module(&own));
+        let errors = modules(&own).check_compatible(modules(&other), ["m"]);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+    let cases: &[Case<'_>] = &[
+        (
+            plain,
+            "module m privileged=1 {",
+            &["2:10: [schema error]: Invalid bool 1"],
+        ),
+        (
+            plain,
+            "module m privileged=\"#true\" {",
+            &["2:10: [schema error]: Invalid bool #true"],
+        ),
+        (
+            plain,
+            "module m privilege=#true {",
+            &["2:10: [schema error]: Unknown property privilege"],
+        ),
+        (
+            "arg c kind",
+            "arg c privileged=#true kind",
+            &["7:11: [schema error]: Unknown property privileged"],
+        ),
+    ];
+    check(NAME, FULL, cases);
+    let text = "nodeflight-modules version=1\nmodule m privileged=#true {\n    doc \"M.\"\n}\n";
+    assert_eq!(
+        errors(NAME, text),
+        ["2:10: [schema error]: Unexpected privileged in version 1, expected version 2"]
     );
 }
 

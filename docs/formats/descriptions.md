@@ -29,7 +29,7 @@ or `sectors`.
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
 format has version 1 only. Version 2 adds the types `arming` and `heartbeat`, the property
 [`size`](#vectors), the property [`list`](#lists-of-inputs), the property
-[`unit`](#units-of-angular-velocities) and the nodes
+[`unit`](#units-of-angular-velocities), `privileged` of a `module` and the nodes
 `class`, `warning` and `symbol`; they are errors in a file of version 1. A catalog can
 have files of both versions.
 
@@ -48,6 +48,9 @@ module arming_from_bool {
 
 The order of the nodes in a `module` is `doc`, `class`, `warning`, `symbol`,
 `arg`, `output`.
+
+`privileged=#true` on a `module` puts its storage into the kernel memory of the device. The
+tools check the bool and do not use it.
 
 ### Type arming
 
@@ -350,7 +353,7 @@ module sim_in_f {
 | `[schema error]: Unexpected factor without rate from argument` | E | The rate is a number or missing |
 | `[schema error]: Invalid keyword <word>, expected capture` | E | The `mode` is not known |
 | `[reference error]: Invalid rate <name>, expected number or int constant` | E | The module has no such argument, or it is optional or of another kind |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `list`, `unit`, `type arming`, `type heartbeat`, or `rate`, `factor`, `mode` or `edge` of a peripheral |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `privileged`, `class`, `warning`, `symbol`, `size`, `list`, `unit`, `type arming`, `type heartbeat`, or `rate`, `factor`, `mode` or `edge` of a peripheral |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
 | `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |

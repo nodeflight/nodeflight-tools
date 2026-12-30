@@ -922,7 +922,8 @@ impl Modules {
 enum Version {
     One,
     /// Adds the types `arming` and `heartbeat`, the properties `size`, `list` and `unit`, those of a
-    /// peripheral for shared hardware, and the nodes `class`, `warning` and `symbol`.
+    /// peripheral for shared hardware, `privileged` of a module, and the nodes `class`, `warning`
+    /// and `symbol`.
     Two,
 }
 
@@ -984,7 +985,8 @@ fn module(
     let errors = reader.error_count();
     let name = reader.arguments(node).map(|[value]| value);
     let identifier = name.and_then(|value| reader.identifier(value));
-    reader.properties(node, &[]);
+    reader.properties(node, &["privileged"]);
+    check_privileged(reader, node, version);
     reader.children(node, &CHILDREN);
     let doc = reader.doc(node);
     reader.order(node, &CHILDREN);
@@ -1059,6 +1061,16 @@ fn module(
         outputs,
         location: reader.location(name?),
     })
+}
+
+/// Checks `privileged`, which selects the memory of the module on the device. The tools have no use
+/// for its value.
+fn check_privileged(reader: &mut Reader<'_>, module: &Node, version: Version) {
+    if let Some(value) = property(module, "privileged")
+        && version.has(reader, value.span, "privileged")
+    {
+        reader.bool(&value);
+    }
 }
 
 fn class(reader: &mut Reader<'_>, module: &Node, version: Version) -> Option<Class> {
