@@ -24,6 +24,7 @@ mod ai;
 #[path = "support/device.rs"]
 mod device;
 
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,22 @@ fn call(client: &Client) -> Result<(Value, RgbImage), String> {
 fn shoot(editor: &mut Editor, client: &Client) -> RgbImage {
     let (_, picture) = ai::during(editor, || call(client)).expect("window has a picture");
     picture
+}
+
+/// Returns the same while the device goes on. A picture can take longer than a value is fresh.
+fn shoot_live(editor: &mut Editor, client: &Client, bench: &Bench) -> RgbImage {
+    const TICK: Duration = Duration::from_millis(50);
+    let (picture_ends, end) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            while end.recv_timeout(TICK) == Err(RecvTimeoutError::Timeout) {
+                bench.pass(TICK);
+            }
+        });
+        // It ends the thread also when the picture fails.
+        let _picture_ends = picture_ends;
+        shoot(editor, client)
+    })
 }
 
 /// Returns what is on the window now.
@@ -270,7 +287,7 @@ fn a_picture_has_no_value_of_a_wire() {
     let own = value(&editor).expect("value is there");
     let name = editor.harness.get_by_label("gen").rect();
     assert!(!name.contains_rect(own));
-    let picture = shoot(&mut editor, &client);
+    let picture = shoot_live(&mut editor, &client, &bench);
     assert_eq!(color_of(&picture, own), COVER);
     assert_eq!(color_of(&shown(&mut editor), own), None);
     assert_eq!(color_of(&picture, name), None);
@@ -322,7 +339,7 @@ fn a_picture_has_no_value_in_the_tooltip_of_a_wire() {
         bench.pass_until(&mut editor, |editor| tooltip(editor).is_some());
         assert_eq!(has_value(&editor), zoom == 1.0);
         let own = tooltip(&editor).expect("tooltip is there");
-        let picture = shoot(&mut editor, &client);
+        let picture = shoot_live(&mut editor, &client, &bench);
         assert_eq!(tooltip(&editor), Some(own), "{zoom}");
         assert_eq!(color_of(&picture, own), COVER, "{zoom}");
         assert_eq!(color_of(&shown(&mut editor), own), None, "{zoom}");
