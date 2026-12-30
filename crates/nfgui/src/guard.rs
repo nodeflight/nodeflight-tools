@@ -14,19 +14,20 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Time after a change by an AI client in which the user can still act on what the window
-//! showed before it.
+//! Time after a change by an AI client or of the values of a device, in which the user can
+//! still act on what the window showed before it.
 
 use std::fmt;
 
 use nf_diagram::Act;
 
 use crate::command::{Action, Request, ViewCommand};
+use crate::device;
 
 /// Time that a person needs to notice a change and to hold back an action, in seconds.
 const TIME: f64 = 0.5;
 
-/// Part of the window that an AI client changes.
+/// Part of the window that something else than the user changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Project,
@@ -34,6 +35,8 @@ pub enum Scope {
     Selection,
     /// The arrangement of the panels, or the place of a row in one.
     Panels,
+    /// The values of the connected device. A change moves the rows of the others as well.
+    Device,
 }
 
 impl fmt::Display for Scope {
@@ -42,6 +45,7 @@ impl fmt::Display for Scope {
             Self::Project => "project",
             Self::Selection => "selection",
             Self::Panels => "panels",
+            Self::Device => "values of device",
         })
     }
 }
@@ -99,6 +103,7 @@ pub struct Guards {
     project: Guard,
     selection: Guard,
     panels: Guard,
+    device: Guard,
 }
 
 impl Guards {
@@ -108,6 +113,7 @@ impl Guards {
             Scope::Project => &mut self.project,
             Scope::Selection => &mut self.selection,
             Scope::Panels => &mut self.panels,
+            Scope::Device => &mut self.device,
         };
         *guard = Guard::Unseen;
     }
@@ -125,13 +131,14 @@ impl Guards {
 
     /// Returns the time until the next guard ends by itself.
     pub fn rest(&self, now: f64) -> Option<f64> {
-        let guards = [self.project, self.selection, self.panels].into_iter();
+        let guards = [self.project, self.selection, self.panels, self.device].into_iter();
         let rests = guards.filter_map(|guard| guard.rest(now));
         rests.reduce(f64::min)
     }
 
     /// Returns why a click on a panel can be meant for something else than what is there.
-    /// The panels show the selection as well, and an edit moves their rows.
+    /// The panels show the selection as well, and an edit moves their rows. Only the actions
+    /// on the values of a device depend on these, so other clicks go on after their change.
     pub fn against_click(&self) -> Option<Scope> {
         let scopes = [Scope::Panels, Scope::Selection, Scope::Project].into_iter();
         { scopes }.find(|scope| self.is_on(*scope))
@@ -143,6 +150,7 @@ impl Guards {
     pub fn against<'a>(&self, request: &'a Request) -> Option<(Scope, &'a str)> {
         const PROJECT: &[Scope] = &[Scope::Project];
         const SELECTION: &[Scope] = &[Scope::Selection];
+        const VALUES: &[Scope] = &[Scope::Project, Scope::Device];
         const BOTH: &[Scope] = &[Scope::Project, Scope::Selection];
         let (label, scopes) = match request {
             Request::Save => (Action::Save.label(), PROJECT),
@@ -162,6 +170,8 @@ impl Guards {
             }
             Request::Inspect => ("Go to panel Inspector", SELECTION),
             Request::View(ViewCommand::Ascend { .. }) => (Action::Up.label(), SELECTION),
+            Request::Device(device::Act::Keep(_)) => ("Keep in project", VALUES),
+            Request::Device(device::Act::Revert(_)) => ("Revert device", VALUES),
             Request::NewProject
             | Request::ChooseProject
             | Request::OpenProject(_)
@@ -185,17 +195,24 @@ impl Guards {
         changed.map(|scope| (*scope, label))
     }
 
-    fn is_on(&self, scope: Scope) -> bool {
+    pub fn is_on(&self, scope: Scope) -> bool {
         let guard = match scope {
             Scope::Project => self.project,
             Scope::Selection => self.selection,
             Scope::Panels => self.panels,
+            Scope::Device => self.device,
         };
         guard.is_on()
     }
 
     fn all(&mut self) -> impl Iterator<Item = &mut Guard> {
-        [&mut self.project, &mut self.selection, &mut self.panels].into_iter()
+        let Self {
+            project,
+            selection,
+            panels,
+            device,
+        } = self;
+        [project, selection, panels, device].into_iter()
     }
 }
 
@@ -220,6 +237,27 @@ mod tests {
             assert_eq!(is_on(&guards), expected, "{now}");
             guards.end(false);
         }
+    }
+
+    #[test]
+    fn values_of_a_device_guard_their_actions_alone() {
+        let mut guards = Guards::default();
+        guards.change(Scope::Device);
+        guards.begin(1.0);
+        for act in [
+            device::Act::Keep(Vec::new()),
+            device::Act::Revert(Vec::new()),
+        ] {
+            let request = Request::Device(act);
+            let found = guards.against(&request).map(|(scope, _)| scope);
+            assert_eq!(found, Some(Scope::Device));
+        }
+        assert!(guards.against(&Request::Save).is_none());
+        assert!(guards.against_click().is_none());
+        assert_eq!(
+            guards.rest(1.2).map(|rest| (rest * 10.0).round()),
+            Some(3.0)
+        );
     }
 
     #[test]

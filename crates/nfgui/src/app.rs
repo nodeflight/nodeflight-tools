@@ -35,6 +35,7 @@ use nf_app::{
 use nf_core::Shown;
 use nf_core::diagnostic::Severity;
 use nf_core::output::BuildDirectory;
+use nf_device::connect::PortInfo;
 use nf_device::local;
 use nf_device::port::PortIdentity;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
@@ -49,7 +50,7 @@ use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::consent::{Consent, ConsentAnswer};
-use crate::device::{self, Chooser, Device, Found, Verdict};
+use crate::device::{self, Chooser, Device, NotDone, Verdict};
 use crate::dialogs::{
     self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
     ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
@@ -60,7 +61,7 @@ use crate::document::{Access, Document, Question, SaveError, ShownGraph};
 use crate::focus::{self, Focus, Part};
 use crate::guard::{self, Guards, Scope};
 use crate::host::{DirectoryUse, FileChoice, Host, Wake};
-use crate::inspector::{Area, Entry, Inspector, Outgoing, VariablePanel};
+use crate::inspector::{self, Area, Change, Entry, Inspector, Outgoing, VariablePanel};
 use crate::jump::{self, Parts};
 use crate::kept::{Kept, LeftTexts, ProjectKey};
 use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
@@ -241,6 +242,8 @@ enum Sequel {
     Named { subject: Unnamed, name: NameField },
     /// A stage goes.
     Removal(RemovalQuestion),
+    /// The project takes values of the device.
+    Kept,
 }
 
 /// Place of an action in the graph of a tab.
@@ -609,6 +612,7 @@ impl App {
 
     /// Drops the open project and its recovery file.
     fn end_document(&mut self) {
+        self.device.end_project();
         self.toasts.end_project();
         if let Some(document) = self.document.take()
             && let Err(error) = document.discard(&self.kept)
@@ -1041,7 +1045,10 @@ impl App {
                     self.dialog = Some(Dialog::Connect(self.device.chooser(last)));
                 }
             }
-            Request::Disconnect => self.device.disconnect(),
+            Request::Disconnect => {
+                let ended = self.device.disconnect();
+                self.follow_device(ctx, ended, now);
+            }
             Request::Device(act) => self.act_on_device(ctx, act, now),
             Request::ChooseTheme(theme) => {
                 ctx.set_theme(theme);
@@ -1213,7 +1220,7 @@ impl App {
     ) {
         let Committed { before, step } = committed;
         match sequel {
-            Sequel::Panel | Sequel::Removal(_) => {}
+            Sequel::Panel | Sequel::Removal(_) | Sequel::Kept => {}
             Sequel::Drawn(place) => {
                 self.show_result(place.tab, &place.graph, edit);
                 self.toasts.edited(edit, step, now);
@@ -1287,6 +1294,10 @@ impl App {
         let reason = reason.into();
         match sequel {
             Sequel::Panel => self.toasts.error(reason),
+            Sequel::Kept => {
+                self.device.refuse(reason.to_string());
+                self.not_done(NotDone::Keep);
+            }
             Sequel::Drawn(place) | Sequel::Cut { place, .. } | Sequel::Pasted { place, .. } => {
                 // The place has no meaning in another graph.
                 match self.tabs.canvas_of(place.tab, &place.graph) {
@@ -1431,21 +1442,34 @@ impl App {
         let mut is_taken = true;
         let mut changes = self.inspector.take();
         changes.reverse();
-        while let Some(Outgoing { entry, edit }) = changes.pop() {
+        while let Some(Outgoing { entry, change }) = changes.pop() {
             let before = self.version();
-            let sequel = Sequel::Field(entry);
-            let sent = match edit {
-                Ok(edit) => {
+            let sent = match change {
+                // The project does not depend on it.
+                Ok(Change::Device(write)) => {
+                    let refused = self.device.write(write, entry);
+                    self.follow_device(ctx, refused, now);
+                    continue;
+                }
+                Ok(Change::Edit(edit)) => {
+                    let sequel = Sequel::Field(entry);
                     let old = edit.revisions.clone();
-                    let sent = self.send(ctx, edit, sequel, now);
+                    let sent = self.send(ctx, *edit, sequel, now);
                     if sent == Sent::Applied {
-                        let others = changes.iter_mut().filter_map(|c| c.edit.as_mut().ok());
+                        let others = changes.iter_mut().filter_map(|own| match &mut own.change {
+                            Ok(Change::Edit(edit)) => Some(&mut **edit),
+                            Ok(Change::Device(_)) | Err(_) => None,
+                        });
                         self.advance(before, &old, others, requests);
                     }
                     sent
                 }
                 Err(reason) => {
-                    self.refuse(sequel, reason);
+                    let is_of_project = entry.is_of_project();
+                    self.refuse(Sequel::Field(entry), reason);
+                    if !is_of_project {
+                        continue;
+                    }
                     Sent::Open
                 }
             };
@@ -1536,21 +1560,22 @@ impl App {
             Some(Dialog::Lose(loss)) => self.ask_loss(ctx, loss, now),
             Some(Dialog::NewProject(dialog)) => self.ask_new_project(ctx, dialog, now),
             Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
-            Some(Dialog::Connect(chooser)) => self.ask_port(ctx, chooser),
+            Some(Dialog::Connect(chooser)) => self.ask_port(ctx, chooser, now),
             None if self.has_own_dialog() => self.ask_conflict(ctx, now),
             None => self.ask_consent(ctx, now),
         }
     }
 
     /// Opens the port that the user confirms.
-    fn ask_port(&mut self, ctx: &Context, mut chooser: Chooser) {
+    fn ask_port(&mut self, ctx: &Context, mut chooser: Chooser, now: f64) {
         let (choice, place) = chooser.ask(ctx);
         self.private.push(place);
         match choice {
             None => self.dialog = Some(Dialog::Connect(chooser)),
             Some(device::Choice::Cancel) => {}
             Some(device::Choice::Connect(port)) => {
-                self.device.connect(port);
+                let ended = self.device.connect(port);
+                self.follow_device(ctx, ended, now);
                 self.dock.open(PanelKind::Device);
                 // The panels have the frame of the state before.
                 ctx.request_repaint();
@@ -1582,31 +1607,98 @@ impl App {
                 self.toasts.result("Copied log", now);
             }
             device::Act::ClearLog => self.device.clear_log(),
+            device::Act::Revert(rows) => {
+                if self.is_seen(&rows, NotDone::Revert) {
+                    self.device.revert(rows);
+                }
+            }
+            device::Act::Keep(rows) => {
+                if !self.is_seen(&rows, NotDone::Keep) {
+                    return;
+                }
+                let edit = self.document.as_mut().and_then(|document| {
+                    let top = document.shown()?.project().top().path().to_owned();
+                    let picture = document.graph(&top)?.picture;
+                    Some(inspector::keep(&picture, &rows))
+                });
+                match edit {
+                    Some(Ok(edit)) => self.device.keep(rows, edit),
+                    Some(Err(reason)) => self.refuse(Sequel::Kept, reason),
+                    None => {}
+                }
+            }
         }
     }
 
-    /// Takes the messages of the device. The open project remembers the board that answers, and
-    /// the new path of its board.
-    fn poll_device(&mut self) {
-        for found in self.device.poll() {
-            let Some(document) = &self.document else {
-                continue;
-            };
-            let port = match found {
-                Found::First(port) => port,
-                Found::Moved(port) => {
-                    let last = self.kept.last_board(document.key());
+    /// Returns whether rows with values of the device and of the project are the present ones,
+    /// or tells why nothing is done with them.
+    fn is_seen(&mut self, rows: &[device::Row], what: NotDone) -> bool {
+        self.device.follow(self.document.as_ref());
+        let barrier = self.device.barrier(rows);
+        if let Some(reason) = barrier {
+            // The reason has no value.
+            let what = not_done(what);
+            self.toasts.error(format!("{reason}\nNot applied: {what}"));
+        }
+        barrier.is_none()
+    }
+
+    /// Tells that the device has refused an action. The reason can have its values, which AI
+    /// clients do not see, so it is in the panel.
+    fn not_done(&mut self, what: NotDone) {
+        let what = not_done(what);
+        let text = format!("[device error]: Not confirmed: {what}, reason in panel Device");
+        self.toasts.error(text);
+    }
+
+    fn poll_device(&mut self, ctx: &Context, now: f64) {
+        let events = self.device.poll();
+        self.follow_device(ctx, events, now);
+    }
+
+    /// Lets the window follow what the device has answered. The open project remembers the board
+    /// that answers, and the new path of its board.
+    fn follow_device(
+        &mut self,
+        ctx: &Context,
+        events: impl IntoIterator<Item = device::Event>,
+        now: f64,
+    ) {
+        for event in events {
+            match event {
+                device::Event::First(port) => self.remember(&port),
+                device::Event::Moved(port) => {
+                    let document = self.document.as_ref();
+                    let last = document.and_then(|own| self.kept.last_board(own.key()));
                     // The board can be the one of a project that was open before.
-                    if last.is_none_or(|last| last.candidates(slice::from_ref(&port)).is_empty()) {
-                        continue;
+                    if last.is_some_and(|last| !last.candidates(slice::from_ref(&port)).is_empty())
+                    {
+                        self.remember(&port);
                     }
-                    port
                 }
-            };
-            let board = PortIdentity::of(&port);
-            if let Err(error) = self.kept.write_last_board(document.key(), board) {
-                self.toasts.error(error);
+                device::Event::Confirmed(edit) => {
+                    self.send(ctx, *edit, Sequel::Kept, now);
+                }
+                device::Event::Refused { entry, reason } => {
+                    self.refuse(Sequel::Field(entry), reason)
+                }
+                device::Event::Changed => {
+                    self.guards.change(Scope::Device);
+                    // The time begins with the next frame.
+                    ctx.request_repaint();
+                }
+                device::Event::NotDone(what) => self.not_done(what),
             }
+        }
+    }
+
+    fn remember(&mut self, port: &PortInfo) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let board = PortIdentity::of(port);
+        if let Err(error) = self.kept.write_last_board(document.key(), board) {
+            self.toasts.error(error);
         }
     }
 
@@ -1936,11 +2028,15 @@ impl App {
 
     /// Lets the renderer read the frames that calls wait for.
     fn take_shots(&mut self, ctx: &Context, now: f64) {
-        let Some(shots) = self.document.as_mut().and_then(Document::shots_mut) else {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let is_marked = document.has_marks();
+        let Some(shots) = document.shots_mut() else {
             return;
         };
         let mut private = self.private.clone();
-        private.extend(private_tooltips(ctx, &self.private));
+        private.extend(private_tooltips(ctx, &self.private, is_marked));
         let due = std::mem::take(shots).into_iter();
         *shots = due
             .filter_map(|shot| shot.follow(ctx, now, &private))
@@ -2261,10 +2357,20 @@ fn is_hidden(ctx: &Context) -> bool {
     ctx.input(|input| input.viewport().visible() == Some(false))
 }
 
+/// Returns the name of an action on values of the device.
+fn not_done(what: NotDone) -> &'static str {
+    match what {
+        NotDone::Keep => "Keep in project",
+        NotDone::Revert => "Revert device",
+    }
+}
+
 /// Returns the places of the tooltips of private places. They can lie outside of these.
-fn private_tooltips(ctx: &Context, private: &[Rect]) -> Vec<Rect> {
+/// `is_marked` tells that a tooltip of the graph can be about the device.
+fn private_tooltips(ctx: &Context, private: &[Rect], is_marked: bool) -> Vec<Rect> {
     let pointer = ctx.pointer_hover_pos();
-    if !pointer.is_some_and(|pointer| private.iter().any(|place| place.contains(pointer))) {
+    let is_there = |pointer| private.iter().any(|place| place.contains(pointer));
+    if !is_marked && !pointer.is_some_and(is_there) {
         return Vec::new();
     }
     ctx.memory(|memory| {
@@ -2281,7 +2387,8 @@ impl eframe::App for App {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.answer_visits(ctx);
-        self.poll_device();
+        let now = ctx.input(|input| input.time);
+        self.poll_device(ctx, now);
         self.answer_clients(ctx);
         if is_hidden(ctx) {
             self.refuse_shots();
@@ -2305,7 +2412,7 @@ impl eframe::App for App {
 
         let verdict = self.device.verdict(self.document.as_ref());
         if let Some(document) = &mut self.document {
-            document.set_mark(verdict.as_ref().and_then(Verdict::problem).cloned());
+            document.set_marks(verdict.as_ref().map(Verdict::marks).unwrap_or_default());
         }
 
         // Everything that the user can click names the state from here on, and the
@@ -2314,6 +2421,10 @@ impl eframe::App for App {
         let device = device::View {
             device: &self.device,
             verdict: verdict.as_ref(),
+            hold: self
+                .guards
+                .is_on(Scope::Device)
+                .then_some("Value on device has just changed"),
         };
         self.private.clear();
         let mut requests = Vec::new();
@@ -2421,6 +2532,7 @@ impl eframe::App for App {
                     | Request::Act { .. }
                     | Request::NewGraph
                     | Request::Stage { .. }
+                    | Request::Device(device::Act::Keep(_) | device::Act::Revert(_))
             );
             if is_taken || !needs_text {
                 self.perform(&ctx, request, now);

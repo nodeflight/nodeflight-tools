@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Modifiers, Rect, ViewportId, vec2};
+use eframe::egui::{Key, Modifiers, Order, Rect, ViewportId, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use image::RgbImage;
 use serde_json::{Value, json};
@@ -331,6 +331,105 @@ fn a_picture_has_no_tooltip_of_the_device() {
     let file = format!("Show /ext/{NAME}");
     editor.reveal(&file);
     covers(&mut editor, &file, NAME);
+}
+
+/// The panels with the params show values of the device beside those of the project. Only the
+/// former are covered, with their lists, reasons and tooltips.
+#[test]
+fn a_picture_has_no_value_of_the_device() {
+    const COVER: Option<[u8; 3]> = Some([160; 3]);
+    let place = ai::place();
+    let param = "param on type=bool default=#true";
+    place.edit(
+        TOP,
+        "\nblock fast_src",
+        &format!("\n{param}\nblock fast_src"),
+    );
+    let bench = Bench::running("gui_picture_params", &place);
+    let mut editor = bench.open(&place);
+    let client = admit(&mut editor, "Read");
+    editor.harness.set_size(vec2(1560.0, 900.0));
+    editor.wait(10.0);
+    bench.connect(&mut editor);
+    let set = ["vars", "set", "lp/gain=12.5"];
+    bench.device().run(&set).expect(0);
+    let covered = |editor: &mut Editor, name: &str, place: Rect| {
+        let picture = shoot(editor, &client);
+        assert_eq!(color_of(&picture, place), COVER, "{name}");
+        assert_eq!(color_of(&shown(editor), place), None, "{name}");
+        picture
+    };
+    let covers = |editor: &mut Editor, name: &str| {
+        editor.pointer(eframe::egui::Pos2::ZERO);
+        editor.settle();
+        editor.reveal(name);
+        let own = editor.harness.get_by_label(name).rect();
+        covered(editor, name, own);
+        // The tooltip can lie over the rest of the window.
+        editor.pointer(own.center());
+        editor.wait(2.0);
+        let context = editor.harness.ctx.clone();
+        let tooltips = context.memory(|memory| {
+            let layers = memory.areas().visible_layer_ids().into_iter();
+            let layers = layers.filter(|layer| layer.order == Order::Tooltip);
+            let places = layers.filter_map(|layer| memory.area_rect(layer.id));
+            places.collect::<Vec<Rect>>()
+        });
+        assert!(!tooltips.is_empty(), "{name}");
+        for tooltip in tooltips {
+            covered(editor, name, tooltip);
+        }
+    };
+
+    editor.click("Variables");
+    let keep = "Keep variable lp/gain in project";
+    bench.pass_until(&mut editor, |editor| editor.has(keep));
+    let revert = "Revert variable lp/gain on device";
+    for name in [
+        "Device variable lp/gain",
+        keep,
+        revert,
+        "Device variable gen/amp",
+    ] {
+        covers(&mut editor, name);
+    }
+    let own = editor.harness.get_by_label("Variable lp/gain").rect();
+    let picture = shoot(&mut editor, &client);
+    assert_ne!(color_of(&picture, own), COVER, "value of the project");
+    // The mark of a block tells of the device as well.
+    let block = editor.harness.get_by_label("lp").rect();
+    editor.pointer(block.right_top() + vec2(5.0, -2.0));
+    editor.wait(1.0);
+    let note = place_of(&editor, "Other value on device, lp/gain");
+    covered(&mut editor, "text of the mark", note);
+    editor.type_into("Device variable lp/gain", "600");
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    let reason = place_of(&editor, "[range error]");
+    covered(&mut editor, "reason in the table", reason);
+    editor.key(Modifiers::NONE, Key::Escape);
+    editor.settle();
+    editor.reveal("Device variable on");
+    editor.click("Device variable on");
+    let line = button_place(&editor, "false").expect("list is open");
+    covered(&mut editor, "list", line);
+    editor.key(Modifiers::NONE, Key::Escape);
+
+    editor.click("Inspector");
+    editor.select("lp");
+    editor.settle();
+    for name in [
+        "Device value of lp/gain",
+        "Keep value of lp/gain in project",
+        "Revert value of lp/gain on device",
+    ] {
+        covers(&mut editor, name);
+    }
+    editor.type_into("Device value of lp/gain", "600");
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    let reason = place_of(&editor, "[range error]");
+    covered(&mut editor, "reason in the inspector", reason);
 }
 
 fn button_place(editor: &Editor, name: &str) -> Option<Rect> {

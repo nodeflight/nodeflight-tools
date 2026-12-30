@@ -18,9 +18,9 @@
 
 use eframe::egui::class::HasClasses as _;
 use eframe::egui::{
-    Align2, AsIdSalt, Atom, AtomExt as _, Button, ComboBox, Context, Frame, Id, InnerResponse,
-    Popup, PopupCloseBehavior, Rect, RectAlign, Response, Role, ScrollArea, Shape, TextWrapMode,
-    Ui, Vec2, WidgetInfo, accesskit, vec2,
+    Align2, AsIdSalt, Atom, AtomExt as _, Button, ComboBox, Context, Frame, Id, Popup,
+    PopupCloseBehavior, Rect, RectAlign, Response, Role, ScrollArea, Shape, TextWrapMode, Ui, Vec2,
+    WidgetInfo, accesskit, vec2,
 };
 
 use crate::bars::keyed;
@@ -38,6 +38,13 @@ pub(super) enum Lines {
     Filtered,
 }
 
+/// Button in a frame.
+pub(super) struct Shown<R> {
+    pub(super) response: Response,
+    /// Result of the contents of the list with its place; `None` while it is closed.
+    pub(super) list: Option<(R, Rect)>,
+}
+
 /// Shows a button with the text `present` that opens a list, with the look of a `ComboBox`.
 ///
 /// The scroll area of a `ComboBox` takes the height that the list had in the last frame, so
@@ -49,7 +56,7 @@ pub(super) fn show<R>(
     present: &str,
     lines: Lines,
     contents: impl FnOnce(&mut Ui) -> R,
-) -> InnerResponse<Option<R>> {
+) -> Shown<R> {
     let id = ui.scope_id().with((key, "list"));
     let was_open = Popup::is_id_open(ui.ctx(), id);
     let response = keyed(ui, key, |ui| button(ui, id, present));
@@ -79,15 +86,15 @@ pub(super) fn show<R>(
             shown.inner
         });
     focus::leave_menu(&response, id, was_open);
-    let inner = shown.map(|shown| {
+    let list = shown.map(|shown| {
         ui.ctx()
             .accesskit_node_builder(id, |node| node.set_role(accesskit::Role::ListBox));
         if lines == Lines::Filtered {
             settle(ui.ctx(), last, shown.response.rect.size());
         }
-        shown.inner
+        (shown.inner, shown.response.rect)
     });
-    InnerResponse { inner, response }
+    Shown { response, list }
 }
 
 /// Repeats the frame when the size of a list has changed. The place of a list above its

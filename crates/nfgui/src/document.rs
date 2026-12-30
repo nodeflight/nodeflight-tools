@@ -68,8 +68,7 @@ pub struct Document {
     /// Last result of the compiler, which can belong to an earlier state.
     analysis: Option<Analysed>,
     analyst: Analyst,
-    /// Finding of a connected device about an item of the project.
-    mark: Option<Problem>,
+    marks: Marks,
     comparison: Comparison,
     searches: Searches,
     watcher: Box<dyn Watch>,
@@ -98,6 +97,15 @@ enum Backup {
     /// The user has not chosen what happens with the texts of an earlier run,
     /// which the file has.
     Held,
+}
+
+/// What a connected device adds to the marks of the blocks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// Finding about an item of the project, beside those of the compiler.
+    pub problem: Option<Problem>,
+    /// Blocks and values that are other ones on the device.
+    pub notes: Vec<Problem>,
 }
 
 struct CachedPicture {
@@ -197,12 +205,12 @@ pub struct Problems<'a> {
 /// Output of the compiler for the present state of the project.
 pub enum Compiled<'a> {
     /// The compiler runs. The output of an earlier state is there when that had one.
-    Checking(Option<&'a Build>),
+    Checking(Option<&'a Arc<Build>>),
     /// There is none, since the project has errors.
     Errors,
     /// The files do not belong together, for these reasons.
     Invalid(&'a [String]),
-    Built(&'a Build),
+    Built(&'a Arc<Build>),
 }
 
 /// Reason why a save does not happen.
@@ -249,7 +257,7 @@ impl Document {
             load_problems: Vec::new(),
             analysis: None,
             analyst: Analyst::new(wake.clone()),
-            mark: None,
+            marks: Marks::default(),
             comparison: Comparison::new(wake.clone()),
             searches: Searches::new(wake.clone()),
             watcher: host.watcher(wake),
@@ -362,11 +370,15 @@ impl Document {
         }
     }
 
-    /// Marks the blocks of a finding of the connected device beside those of the compiler, in
-    /// place of the last one.
-    pub fn set_mark(&mut self, mark: Option<Problem>) {
-        if self.mark != mark {
-            self.mark = mark;
+    /// Returns whether a connected device has marked something.
+    pub fn has_marks(&self) -> bool {
+        self.marks != Marks::default()
+    }
+
+    /// Marks the blocks of a connected device, in place of the last marks.
+    pub fn set_marks(&mut self, marks: Marks) {
+        if self.marks != marks {
+            self.marks = marks;
             self.pictures.clear();
         }
     }
@@ -417,12 +429,13 @@ impl Document {
         };
         let mut picture = Picture::in_scope(shown, path, scope, &annotations)?;
         if let Some(analysis) = analysis {
-            let faults = match &self.mark {
-                None => Cow::Borrowed(&analysis.faults),
-                Some(mark) => {
-                    let problems = analysis.problems.iter().chain([mark]);
-                    Cow::Owned(shown.faults(&problems.cloned().collect::<Vec<_>>()))
-                }
+            let faults = if !self.has_marks() {
+                Cow::Borrowed(&analysis.faults)
+            } else {
+                let Marks { problem, notes } = &self.marks;
+                let problems = analysis.problems.iter().chain(problem);
+                let problems: Vec<Problem> = problems.cloned().collect();
+                Cow::Owned(shown.faults_with(&problems, notes))
             };
             picture = picture.with_faults(&faults);
         }

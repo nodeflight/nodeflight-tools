@@ -17,10 +17,12 @@
 //! Values of the params of the project.
 
 use eframe::egui::{Response, Ui};
+use nf_app::Snapshot;
 use nf_app::command::Constant;
 use nf_core::model::{HierarchicalName, ParamKind};
 use nf_diagram::Picture;
 
+use super::device;
 use super::entry::{self, Target};
 use super::form::{Form, Hints, Shape, fact};
 
@@ -35,7 +37,12 @@ pub(super) fn below(instance: &str, item: &str) -> String {
 
 /// Returns the unit of the numbers of a param.
 pub(super) fn unit(picture: &Picture, kind: &ParamKind) -> String {
-    let units = &picture.project().project().catalog().units;
+    unit_of(picture.project(), kind)
+}
+
+/// Returns the unit of the numbers of a param, as [`unit`] does.
+pub(super) fn unit_of(project: &Snapshot, kind: &ParamKind) -> String {
+    let units = &project.project().catalog().units;
     if let Some(unit) = kind.unit() {
         return unit.to_string();
     }
@@ -83,8 +90,7 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
             Some(file) => format!("{param}, from {file}"),
             None => format!("{param}, default"),
         },
-        is_missing: false,
-        mark: None,
+        ..Hints::default()
     };
     field(form, ui, &name, param, kind, hints);
     form.refusal(ui, &name);
@@ -93,6 +99,7 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
         use_default(form, ui, "Use default", &name, param, true);
         form.refusal(ui, &name);
     }
+    device::show(form, ui, param, kind, &unit);
 }
 
 /// Shows the field for the value of a param of the project, without the reason of a

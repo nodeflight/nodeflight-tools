@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Board, Cause, Device, Link, files};
+use super::{Board, Cause, Device, Link, Matched, files, params};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -46,11 +46,22 @@ pub struct View<'a> {
     pub device: &'a Device,
     /// Comparison with the open project; `None` without a present state.
     pub verdict: Option<&'a Verdict>,
+    /// Why the actions on values wait after a change of these.
+    pub hold: Option<&'static str>,
+}
+
+impl<'a> View<'a> {
+    /// Returns the values beside those of the project, as [`Device::matched`] does.
+    pub fn matched(&self) -> Option<Matched<'a>> {
+        Some(self.device.matched()?.held(self.hold))
+    }
 }
 
 /// Shows the connection.
 pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: &mut Vec<Request>) {
-    let View { device, verdict } = view;
+    let View {
+        device, verdict, ..
+    } = view;
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         revealing(ui, |ui| match &device.link {
             Link::Disconnected(cause) => {
@@ -76,7 +87,7 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 port,
                 board,
                 refusal,
-                files,
+                contents,
                 ..
             } => {
                 if let Some(verdict) = verdict {
@@ -93,7 +104,13 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 }
                 schedules(ui, board);
                 ui.separator();
-                files::show(ui, &files.folders, device.file(), requests);
+                let matched = view.matched();
+                let refusals = &device.refusals;
+                let relation = verdict.map(|verdict| &verdict.relation);
+                let values = &contents.values;
+                params::show(ui, values, matched, refusals, relation, document, requests);
+                ui.separator();
+                files::show(ui, &contents.folders, device.file(), requests);
             }
             Link::Lost {
                 port, board, error, ..
@@ -172,9 +189,14 @@ fn compared(ui: &mut Ui, verdict: &Verdict) {
         Relation::Stopped | Relation::NoOutput(_) => ui.visuals().error_fg_color,
         Relation::OtherValues(_)
         | Relation::UnknownValues(_)
+        | Relation::Differs(..)
         | Relation::OtherConfiguration(_)
         | Relation::ProjectErrors => ui.visuals().warn_fg_color,
-        Relation::NoProject | Relation::Loading | Relation::Checking => ui.visuals().text_color(),
+        Relation::NoProject
+        | Relation::Loading
+        | Relation::Checking
+        | Relation::Comparing(_)
+        | Relation::SameValues(_) => ui.visuals().text_color(),
     };
     ui.add(Label::new(RichText::new(relation.text()).color(color)).wrap());
     if relation.basis() == Some(Basis::Unsaved) {
@@ -209,7 +231,7 @@ fn state(ui: &mut Ui, port: &PortInfo, board: &Board) {
     let load = show::load(&state.load);
     let mut rows = vec![
         ("Target", state.target.clone()),
-        ("Chip ID", chip(&board.chip)),
+        ("Chip ID", chip(&board.run.chip)),
         ("Port", port),
         ("Build", state.identity.build_id.to_string()),
         ("Load", load),
@@ -217,8 +239,8 @@ fn state(ui: &mut Ui, port: &PortInfo, board: &Board) {
         ("Reset", state.health.reset_cause.to_string()),
         ("Heap", show::heap(&state.health)),
     ];
-    if board.restarts > 0 {
-        let restarts = counted(board.restarts, "restart");
+    if board.run.restarts > 0 {
+        let restarts = counted(board.run.restarts, "restart");
         rows.push(("Restarts", format!("{restarts} since the connection")));
     }
     for (name, value) in rows {
@@ -284,7 +306,9 @@ fn schedules(ui: &mut Ui, board: &Board) {
 
 /// Shows the connection in the rest of the status bar. Returns its place.
 pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect {
-    let View { device, verdict } = view;
+    let View {
+        device, verdict, ..
+    } = view;
     let visuals = ui.visuals();
     let (error, warning) = (visuals.error_fg_color, visuals.warn_fg_color);
     let (text, color) = match &device.link {
@@ -295,10 +319,14 @@ pub fn status(ui: &mut Ui, view: View<'_>, requests: &mut Vec<Request>) -> Rect 
             let relation = verdict.map(|verdict| &verdict.relation);
             let color = match relation {
                 Some(Relation::Stopped) => Some(error),
-                Some(Relation::OtherValues(_) | Relation::OtherConfiguration(_)) => Some(warning),
+                Some(
+                    Relation::OtherValues(_)
+                    | Relation::Differs(..)
+                    | Relation::OtherConfiguration(_),
+                ) => Some(warning),
                 _ => None,
             };
-            let short = relation.map_or("connected", Relation::short);
+            let short = relation.map_or("connected".into(), Relation::short);
             (format!("{}: {short}", board.state().target), color)
         }
         Link::Lost { board, .. } => (format!("{}: link lost", board.state().target), Some(error)),

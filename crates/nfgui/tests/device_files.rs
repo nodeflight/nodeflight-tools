@@ -86,6 +86,13 @@ fn has_button(editor: &Editor, name: &str) -> bool {
     buttons.next().is_some()
 }
 
+/// Lets the window read the files that the comparison with the project needs.
+fn pass_comparison(bench: &Bench, editor: &mut Editor) {
+    bench.pass_until(editor, |editor| {
+        editor.has("Device has the values of the project")
+    });
+}
+
 /// Clicks a button of the tree, and waits for a text of the window.
 fn act(bench: &Bench, editor: &mut Editor, button: &str, text: &str) {
     editor.reveal(button);
@@ -125,17 +132,19 @@ fn the_device_gets_no_request_before_the_user_opens_a_directory() {
     let place = Place::new();
     let bench = bench("files_quiet", &place);
     let mut editor = bench.connected(&place);
+    pass_comparison(&bench, &mut editor);
+    let start = count(&bench);
     let shown = editor.texts();
     for _ in 0..10 {
         bench.pass(Duration::from_secs(1));
         editor.wait(0.2);
     }
-    assert!(files(&bench, 0).is_empty(), "{shown}");
+    assert!(files(&bench, start).is_empty(), "{shown}");
     assert!(has_button(&editor, "Open files"));
 
     act(&bench, &mut editor, "Open files", "Open /ext");
     // Two volumes, and the end.
-    assert_eq!(files(&bench, 0), [LIST; 3]);
+    assert_eq!(files(&bench, start), [LIST; 3]);
     let start = count(&bench);
     bench.pass(Duration::from_secs(2));
     editor.wait(0.5);
@@ -315,6 +324,7 @@ fn a_lost_link_ends_a_read() {
     bench.pass_until(&mut editor, |editor| editor.has("Device runs this project"));
     // The tree is closed, and nothing is read by itself.
     assert!(has_button(&editor, "Open files"));
+    pass_comparison(&bench, &mut editor);
     let start = count(&bench);
     bench.pass(Duration::from_secs(2));
     editor.wait(0.5);

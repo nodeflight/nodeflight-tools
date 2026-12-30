@@ -29,6 +29,7 @@ use eframe::egui::{Key, Modifiers, ViewportId, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nfcp::Clock;
 use nfcp::param::Setting;
+use nfcp::simulator::{Fault, Trigger};
 use nfgui::{PanelKind, Start, ViewCommand};
 
 use device::{Bench, Device, PORT, ask, uart, usb, usb_port};
@@ -247,16 +248,17 @@ fn every_comparison_has_its_text() {
     // The digest of the netlist covers the values that a load begins with.
     let other = "Device runs another configuration: blocks, wires or start values differ";
     editor.apply(r#"[{"op": "set_value", "name": "lp/gain", "value": 12.0}]"#);
-    editor.settle();
-    assert!(editor.has(other));
+    bench.pass_until(&mut editor, |editor| {
+        editor.has("Device runs this configuration, 1 value differs")
+    });
+    assert!(has_status(&editor, &target("1 value differs")));
     assert!(editor.has(unsaved));
     editor.undo();
     editor.settle();
     assert!(editor.has(RUNS));
 
     editor.apply(OTHER_ARGUMENT);
-    editor.settle();
-    assert!(editor.has(other));
+    bench.pass_until(&mut editor, |editor| editor.has(other));
     assert!(has_status(&editor, &target("other configuration")));
     editor.undo();
 
@@ -271,21 +273,23 @@ fn every_comparison_has_its_text() {
 
     let simulator = bench.device().simulator();
     simulator.configure(|setup| setup.reports_param_digest = false);
-    let text = "Device runs this configuration, its values are not known";
+    let text = "Device runs this configuration with the values of the project";
     bench.pass_until(&mut editor, |editor| editor.has(text));
     simulator.configure(|setup| setup.reports_param_digest = true);
 
+    let set_gain = || {
+        simulator.configure(|setup| {
+            let gain = setup.parameters.iter_mut();
+            let gain = { gain }.find(|own| own.name.as_str() == "lp/gain");
+            if let Setting::Float { value, .. } = &mut gain.expect("device has the param").setting {
+                *value = 12.0;
+            }
+        });
+    };
     bench.device().restart();
-    simulator.configure(|setup| {
-        let gain = setup.parameters.iter_mut();
-        let gain = { gain }.find(|own| own.name.as_str() == "lp/gain");
-        if let Setting::Float { value, .. } = &mut gain.expect("device has the param").setting {
-            *value = 12.0;
-        }
-    });
-    let text = "Device runs this configuration with other values";
+    set_gain();
+    let text = "Device runs this configuration, 1 value differs";
     bench.pass_until(&mut editor, |editor| editor.has(text));
-    assert!(has_status(&editor, &target("other values")));
     bench.device().restart();
     bench.pass_until(&mut editor, |editor| editor.has(RUNS));
 
@@ -293,6 +297,19 @@ fn every_comparison_has_its_text() {
     let firmware = "Other firmware than the catalog of the project: device 0707";
     bench.pass_until(&mut editor, |editor| editor.has_part(firmware));
     assert!(editor.has(RUNS), "the firmware has a line of its own");
+
+    // The digests alone tell less than the values, which this device does not give.
+    simulator.configure(|setup| setup.reports_param_digest = false);
+    simulator.inject(Fault::Fail(5), Trigger::on(5, 0).times(1000));
+    bench.device().restart();
+    let text = "Device runs this configuration, its values are not known";
+    bench.pass_until(&mut editor, |editor| editor.has(text));
+    simulator.configure(|setup| setup.reports_param_digest = true);
+    bench.device().restart();
+    set_gain();
+    let text = "Device runs this configuration with other values";
+    bench.pass_until(&mut editor, |editor| editor.has(text));
+    assert!(has_status(&editor, &target("other values")));
 }
 
 #[test]
@@ -345,6 +362,8 @@ fn a_stopped_load_marks_its_block() {
     bench.pass_until(&mut editor, |editor| editor.has(jump));
     assert!(editor.has(&format!("stopped at {NETLIST}:{FILT}: {REASON}")));
     assert!(editor.has("Load stopped, device runs no complete configuration"));
+    let follows = "Reading the configuration of the device, comparison follows";
+    assert!(!editor.has(follows), "no comparison follows");
     assert!(has_status(&editor, &target("load stopped")));
     assert!(is_marked(&mut editor, "filt"));
     assert!(!is_marked(&mut editor, "sine"));
@@ -880,7 +899,9 @@ fn the_smallest_window_has_the_state_of_the_device() {
     let mut editor = bench.connected(&place);
     editor.harness.set_size(vec2(720.0, 440.0));
     editor.apply(OTHER_ARGUMENT);
-    editor.settle();
+    bench.pass_until(&mut editor, |editor| {
+        has_status(editor, &target("other configuration"))
+    });
     let window = editor.harness.ctx.content_rect();
     let place = |name: &str| editor.harness.get_by_label(name).rect();
     let device = place(&target("other configuration"));

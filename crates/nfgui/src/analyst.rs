@@ -18,6 +18,7 @@
 
 use std::cell::OnceCell;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
@@ -38,7 +39,7 @@ pub struct Analysed {
 struct Output {
     compiled: Compiled,
     /// Follows from the output. Only a connected device needs it, and then in each frame.
-    build: OnceCell<Result<Build, Vec<String>>>,
+    build: OnceCell<Result<Arc<Build>, Vec<String>>>,
 }
 
 impl Analysed {
@@ -54,10 +55,11 @@ impl Analysed {
 
     /// Returns the output as a build, or the reasons why its files do not belong together.
     /// `None` for a project with errors. `project` is the path of the project in messages.
-    pub fn build(&self, project: &Path) -> Option<Result<&Build, &[String]>> {
+    pub fn build(&self, project: &Path) -> Option<Result<&Arc<Build>, &[String]>> {
         let Output { compiled, build } = self.output.as_ref()?;
         let build = build.get_or_init(|| {
-            Build::of_project(project, compiled).map_err(|failure| failure.messages())
+            let build = Build::of_project(project, compiled);
+            build.map(Arc::new).map_err(|failure| failure.messages())
         });
         Some(build.as_ref().map_err(Vec::as_slice))
     }

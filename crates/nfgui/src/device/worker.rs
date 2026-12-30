@@ -29,13 +29,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nf_core::digest::Digest;
+use nf_device::build::Build;
 use nf_device::connect::{ConnectError, Connector, PortInfo, close};
-use nf_device::failure::is_silent;
+use nf_device::failure::{Failure, is_silent};
+use nf_device::parameters::{self, Parameters, PartialParameters, SetError, WriteError};
+use nf_device::partial::{PartialFile, Progress};
 use nf_device::port::PortIdentity;
+use nf_device::running::{PartialConfiguration, RunningConfiguration};
 use nf_device::state::State;
 use nfcp::client::{FileRead, Logged, UptimeSample};
 use nfcp::file::{DevicePath, Entry, EntryName, List};
-use nfcp::state::ChipId;
+use nfcp::param::{ParameterName, Value};
+use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Client, Clock, Error, Session, Transport};
 
 use super::content::Content;
@@ -66,8 +71,8 @@ pub const LARGEST: u32 = 16 * 1024 * 1024;
 pub struct Ticket(pub u64);
 
 /// Work of the thread for the window. Each one except [`Request::Cancel`] has its [`Answer`].
-/// None of them writes on the device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Only a [`Job::Set`] writes on the device.
+#[derive(Debug)]
 pub enum Request {
     /// Reads a file of the device for its digest.
     Digest(DevicePath),
@@ -82,10 +87,85 @@ pub enum Request {
     },
     /// Ends the last [`Request::Read`], which has no further answer.
     Cancel,
+    /// Reads the configuration that the device runs. `deployed` is the build that it has
+    /// started with, if the window has it.
+    Running {
+        ticket: Ticket,
+        deployed: Option<Arc<Build>>,
+    },
+    Values(Task),
+}
+
+/// Start of a device, which its values belong to. The thread alone counts: it refuses the
+/// work for any other run than its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    /// `None` on a target without a chip.
+    pub chip: Option<ChipId>,
+    /// Restarts since the connection.
+    pub restarts: usize,
+    /// Number of times that the link was lost.
+    pub losses: usize,
+}
+
+impl Run {
+    /// Returns why a value that the user has seen in an earlier run says nothing about this
+    /// one; `None` for the same run.
+    pub fn change_since(&self, earlier: &Self) -> Option<&'static str> {
+        if self.chip != earlier.chip {
+            Some("[device error]: Other device since display of value")
+        } else if self.losses != earlier.losses {
+            Some("[device error]: Link to device lost since display of value")
+        } else if self.restarts != earlier.restarts {
+            Some("[device error]: Device restarted since display of value")
+        } else {
+            None
+        }
+    }
+}
+
+/// Work on the values of the params of a device. It fails on another start of the device.
+#[derive(Debug)]
+pub struct Task {
+    pub ticket: Ticket,
+    pub run: Run,
+    pub job: Job,
+}
+
+#[derive(Debug)]
+pub enum Job {
+    /// Writes a value in place of the one that the user has seen.
+    Set {
+        name: ParameterName,
+        seen: Value,
+        new: Value,
+    },
+    /// Finds out whether the device still has the values that the user has seen.
+    Check(VecDeque<(ParameterName, Value)>),
+}
+
+/// What is known of the params of a device.
+#[derive(Debug, Clone, Default)]
+pub enum DeviceParameters {
+    /// The thread reads them, or waits for the end of the load.
+    #[default]
+    Unknown,
+    /// The device does not give them.
+    Refused(String),
+    Known(Arc<Parameters>),
+}
+
+/// Reason why the configuration of a device is not known.
+#[derive(Debug)]
+pub enum Unread {
+    /// The session has ended during the read.
+    Interrupted,
+    /// Lines with the reason.
+    Failed(Vec<String>),
 }
 
 /// Result of a [`Request`], or a part of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Answer {
     /// Entries of a directory in the order of their names.
     Listing {
@@ -109,6 +189,15 @@ pub enum Answer {
         path: DevicePath,
         digest: Result<Digest, String>,
     },
+    Running {
+        ticket: Ticket,
+        running: Result<Arc<RunningConfiguration>, Unread>,
+    },
+    /// End of a [`Task`]. The reason of a failure can have values of the device.
+    Values {
+        ticket: Ticket,
+        result: Result<(), String>,
+    },
 }
 
 /// What the thread tells the window.
@@ -116,19 +205,20 @@ pub enum Answer {
 pub enum Message {
     /// The device answers for the first time.
     Connected {
-        chip: Option<ChipId>,
+        run: Run,
         reading: Reading,
     },
     /// The same device again, also after a lost link and then possibly at another path.
-    /// `has_restarted` tells that it has started anew since the last state.
     State {
         path: PathBuf,
+        run: Run,
         reading: Reading,
-        has_restarted: bool,
     },
     /// The device answers, and refuses to give its state.
     Refused(String),
     Answer(Answer),
+    /// Params of the device, in place of the last ones.
+    Parameters(DeviceParameters),
     /// Log of the device since the last message of this kind, in the order of its arrival.
     Log(Vec<log::Entry>),
     /// The device is out of reach. The thread tries again.
@@ -194,6 +284,8 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
             known: None,
             held: Some(Held::First),
             waiting: VecDeque::new(),
+            restarts: 0,
+            losses: 0,
         };
         if let Some(end) = server.run(self) {
             server.outbox.send(Message::Ended(end));
@@ -441,8 +533,59 @@ enum Held {
 /// of these at a time, and what else is due between them.
 #[derive(Default)]
 struct Work {
+    tasks: VecDeque<Task>,
+    values: Values,
     listings: VecDeque<Listing>,
+    /// File for the user, which waits for the end of a file of `background`.
+    next: Option<(Ticket, DevicePath)>,
     transfer: Option<Transfer>,
+    /// Goes on while there is no transfer.
+    background: Option<Background>,
+}
+
+/// Read for the window itself.
+enum Background {
+    /// File for its digest.
+    Digest(PartialFile),
+    Running {
+        ticket: Ticket,
+        partial: PartialConfiguration<Arc<Build>>,
+    },
+}
+
+impl Background {
+    fn has_open_file(&self) -> bool {
+        match self {
+            Self::Digest(file) => file.is_open(),
+            Self::Running { partial, .. } => partial.has_open_file(),
+        }
+    }
+}
+
+/// Params of the device in a session.
+#[derive(Default)]
+struct Values {
+    /// Last complete read, with the writes since.
+    told: DeviceParameters,
+    /// Read that takes the place of the last one.
+    next: Option<PartialParameters>,
+}
+
+/// Read for the window itself that has not begun.
+enum Waiting {
+    /// File for its digest.
+    Digest(DevicePath),
+    Running {
+        ticket: Ticket,
+        deployed: Option<Arc<Build>>,
+    },
+}
+
+/// Why a [`Task`] has ended without success.
+struct Rejection {
+    text: String,
+    /// Error when it ends the session.
+    end: Option<Error>,
 }
 
 /// Directory whose entries arrive one by one.
@@ -474,9 +617,11 @@ struct Server<K> {
     known: Option<Known>,
     /// `None` while the window gets each line of the log.
     held: Option<Held>,
-    /// Files whose digests wait: the device has one open file, and a new session interrupts a
-    /// read.
-    waiting: VecDeque<DevicePath>,
+    /// Reads that wait for the end of another one. A new session interrupts a read.
+    waiting: VecDeque<Waiting>,
+    /// Restarts of the device since the connection.
+    restarts: usize,
+    losses: usize,
 }
 
 impl<K: Clock> Server<K> {
@@ -617,6 +762,7 @@ impl<K: Clock> Server<K> {
         if self.held.replace(Held::Lost).is_none() {
             self.tell_log(&[Gap::Lost], Vec::new());
         }
+        self.losses += 1;
         self.outbox.send(Message::Lost(text));
         Next::Reconnect
     }
@@ -670,6 +816,18 @@ impl<K: Clock> Server<K> {
         let result = self.serve(session, chip, &mut work);
         if let Err(error) = &result {
             // The open file is gone with the session.
+            match work.background.take() {
+                Some(Background::Digest(file)) => {
+                    let path = file.path().clone();
+                    self.waiting.push_front(Waiting::Digest(path));
+                }
+                Some(Background::Running { ticket, .. }) => {
+                    let running = Err(Unread::Interrupted);
+                    let answer = Answer::Running { ticket, running };
+                    self.outbox.send(Message::Answer(answer));
+                }
+                None => {}
+            }
             work.fail(&self.outbox, error);
         }
         result
@@ -687,23 +845,26 @@ impl<K: Clock> Server<K> {
             match read(session) {
                 Ok((uptime, reading)) => {
                     last_refusal = None;
-                    let chip = chip.clone();
-                    let known = self.known.replace(Known { chip, uptime });
+                    let known = self.known.replace(Known {
+                        chip: chip.clone(),
+                        uptime,
+                    });
                     let has_restarted = known
                         .as_ref()
                         .is_some_and(|known| known.uptime.is_before_restart(&uptime));
+                    self.restarts += usize::from(has_restarted);
                     self.release_log(session, has_restarted);
+                    let is_loading = reading.state.load == LoadStatus::Loading;
+                    let run = self.run_of(chip);
                     self.outbox.send(match known {
-                        None => Message::Connected {
-                            chip: self.known.as_ref().and_then(|known| known.chip.clone()),
-                            reading,
-                        },
+                        None => Message::Connected { run, reading },
                         Some(_) => Message::State {
                             path: self.port.path.clone(),
-                            has_restarted,
+                            run,
                             reading,
                         },
                     });
+                    self.follow_values(session, &mut work.values, is_loading)?;
                 }
                 Err(error) if self.known.is_none() || ends_session(&error) => return Err(error),
                 Err(error) => {
@@ -716,6 +877,15 @@ impl<K: Clock> Server<K> {
                 }
             }
             self.pause(session, work)?;
+        }
+    }
+
+    /// Returns the present run of a chip.
+    fn run_of(&self, chip: &Option<ChipId>) -> Run {
+        Run {
+            chip: chip.clone(),
+            restarts: self.restarts,
+            losses: self.losses,
         }
     }
 
@@ -749,67 +919,269 @@ impl<K: Clock> Server<K> {
     ) -> Result<(), Error> {
         while let Ok(request) = self.requests.try_recv() {
             match request {
-                Request::Digest(path) => self.waiting.push_back(path),
+                Request::Digest(path) => self.waiting.push_back(Waiting::Digest(path)),
+                Request::Running { ticket, deployed } => {
+                    let read = Waiting::Running { ticket, deployed };
+                    self.waiting.push_back(read);
+                }
+                Request::Values(task) => work.tasks.push_back(task),
                 Request::List { ticket, folder } => work.listings.push_back(Listing {
                     ticket,
                     folder,
                     entries: Vec::new(),
                 }),
                 Request::Read { ticket, path } => {
-                    // The request has left the channel: also a failed close needs its answer.
-                    let closed = work.cancel(session).map_err(Refusal::from);
-                    match closed.and_then(|()| open(session, &path)) {
-                        Ok(file) => {
-                            self.outbox.send(Message::Answer(Answer::Progress {
-                                ticket,
-                                read: 0,
-                                size: file.size(),
-                            }));
-                            work.transfer = Some(Transfer {
-                                ticket,
-                                file,
-                                data: Vec::new(),
-                                told: self.patience.clock.now(),
-                            });
-                        }
-                        Err(refusal) => {
-                            let (text, end) = refusal.into_parts();
-                            let content = Err(text);
-                            let answer = Answer::Content { ticket, content };
-                            self.outbox.send(Message::Answer(answer));
-                            if let Some(error) = end {
-                                return Err(error);
-                            }
-                        }
-                    }
+                    // Its answer follows also when the close fails.
+                    work.next = Some((ticket, path));
+                    work.cancel(session)?;
                 }
-                Request::Cancel => work.cancel(session)?,
+                Request::Cancel => {
+                    work.next = None;
+                    work.cancel(session)?;
+                }
             }
-        }
-        // The read for a digest would close the file of the transfer.
-        while work.transfer.is_none()
-            && let Some(path) = self.waiting.pop_front()
-        {
-            self.digest(session, path)?;
         }
         Ok(())
     }
 
-    fn digest<T: Transport, C: Clock>(
+    /// Does the next part of a read for the window itself.
+    fn advance<T: Transport, C: Clock>(
         &mut self,
         session: &mut Session<'_, T, C>,
-        path: DevicePath,
+        background: Background,
+        work: &mut Work,
     ) -> Result<(), Error> {
-        let digest = match session.read_file(&path) {
-            Err(error) if ends_session(&error) => {
-                self.waiting.push_front(path);
-                return Err(error);
+        let (answer, end) = match background {
+            Background::Digest(file) => {
+                let path = file.path().clone();
+                let digest = match file.advance(session) {
+                    Ok(Progress::Partial(file)) => {
+                        work.background = Some(Background::Digest(file));
+                        return Ok(());
+                    }
+                    Ok(Progress::Complete(content)) => Ok(Digest::of(content)),
+                    Err(error) if ends_session(&error) => {
+                        self.waiting.push_front(Waiting::Digest(path));
+                        return Err(error);
+                    }
+                    Err(error) => Err(error.to_string()),
+                };
+                (Answer::Digest { path, digest }, None)
             }
-            content => content.map(Digest::of).map_err(|error| error.to_string()),
+            Background::Running { ticket, partial } => {
+                let (running, end) = match partial.advance(session) {
+                    Ok(Progress::Partial(partial)) => {
+                        work.background = Some(Background::Running { ticket, partial });
+                        return Ok(());
+                    }
+                    Ok(Progress::Complete(running)) => (Ok(Arc::new(running)), None),
+                    Err(Failure::Device(error)) if ends_session(&error) => {
+                        (Err(Unread::Interrupted), Some(error))
+                    }
+                    Err(failure) => (Err(Unread::Failed(failure.messages())), None),
+                };
+                (Answer::Running { ticket, running }, end)
+            }
         };
-        let answer = Answer::Digest { path, digest };
         self.outbox.send(Message::Answer(answer));
+        end.map_or(Ok(()), Err)
+    }
+
+    /// Prepares the next read for the window itself; `None` when there is none.
+    fn next_background(&mut self) -> Option<Background> {
+        loop {
+            match self.waiting.pop_front()? {
+                Waiting::Digest(path) => return Some(Background::Digest(PartialFile::new(path))),
+                Waiting::Running { ticket, deployed } => {
+                    match PartialConfiguration::new(deployed) {
+                        Ok(partial) => return Some(Background::Running { ticket, partial }),
+                        Err(failure) => {
+                            let running = Err(Unread::Failed(failure.messages()));
+                            let answer = Answer::Running { ticket, running };
+                            self.outbox.send(Message::Answer(answer));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Opens the file that the window has asked for.
+    fn open<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+        ticket: Ticket,
+        path: &DevicePath,
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        let (answer, end) = match open(session, path) {
+            Ok(file) => {
+                let size = file.size();
+                work.transfer = Some(Transfer {
+                    ticket,
+                    file,
+                    data: Vec::new(),
+                    told: self.patience.clock.now(),
+                });
+                let read = 0;
+                (Answer::Progress { ticket, read, size }, None)
+            }
+            Err(refusal) => {
+                let (text, end) = refusal.into_parts();
+                let content = Err(text);
+                (Answer::Content { ticket, content }, end)
+            }
+        };
+        self.outbox.send(Message::Answer(answer));
+        end.map_or(Ok(()), Err)
+    }
+
+    /// Tells the window what is known of the params.
+    fn tell_values(&self, values: &mut Values, new: DeviceParameters) {
+        values.told = new.clone();
+        self.outbox.send(Message::Parameters(new));
+    }
+
+    /// Begins to read the params when they are not known, or not those of the device any
+    /// more. Sends one request at most.
+    fn follow_values<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+        values: &mut Values,
+        is_loading: bool,
+    ) -> Result<(), Error> {
+        if is_loading {
+            values.next = None;
+            if !matches!(values.told, DeviceParameters::Unknown) {
+                self.tell_values(values, DeviceParameters::Unknown);
+            }
+            return Ok(());
+        }
+        if values.next.is_some() {
+            return Ok(());
+        }
+        let begun = match &values.told {
+            DeviceParameters::Known(known) => known
+                .is_current(session)
+                .map(|is_current| (!is_current).then(|| PartialParameters::begin(session)))
+                .and_then(Option::transpose),
+            DeviceParameters::Unknown | DeviceParameters::Refused(_) => {
+                PartialParameters::begin(session).map(Some)
+            }
+        };
+        match begun {
+            Ok(next) => values.next = next,
+            Err(error) => self.refuse_values(values, error)?,
+        }
         Ok(())
+    }
+
+    /// Takes note that the device does not give its params. Fails when the session has ended.
+    fn refuse_values(&self, values: &mut Values, error: Error) -> Result<(), Error> {
+        if ends_session(&error) {
+            return Err(error);
+        }
+        let reason = error.to_string();
+        let is_told = matches!(&values.told, DeviceParameters::Refused(own) if *own == reason);
+        if !is_told {
+            self.tell_values(values, DeviceParameters::Refused(reason));
+        }
+        Ok(())
+    }
+
+    /// Takes over a value that the device has reported.
+    fn update_value(&self, values: &mut Values, name: &ParameterName, value: Value) {
+        if let Some(next) = &mut values.next {
+            next.update(name, value);
+        }
+        if let DeviceParameters::Known(known) = &values.told {
+            let mut known = Parameters::clone(known);
+            known.update(name, value);
+            self.tell_values(values, DeviceParameters::Known(Arc::new(known)));
+        }
+    }
+
+    /// Does a part of a task. The answer follows its last part.
+    fn work_on<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+        task: Task,
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        let Task { ticket, run, job } = task;
+        let (result, end) = match self.do_job(session, &run, job, &mut work.values) {
+            Ok(Some(job)) => {
+                work.tasks.push_front(Task { ticket, run, job });
+                return Ok(());
+            }
+            Ok(None) => (Ok(()), None),
+            Err(Rejection { text, end }) => (Err(text), end),
+        };
+        let answer = Answer::Values { ticket, result };
+        self.outbox.send(Message::Answer(answer));
+        end.map_or(Ok(()), Err)
+    }
+
+    /// Returns the rest of the job; `None` after its end.
+    fn do_job<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+        run: &Run,
+        job: Job,
+        values: &mut Values,
+    ) -> Result<Option<Job>, Rejection> {
+        // The values can be the same ones after a restart with something else. The window has
+        // given up a request from before a loss of the link.
+        let present = self.run_of(&run.chip);
+        if let Some(reason) = present.change_since(run) {
+            return Err(Rejection {
+                text: reason.to_owned(),
+                end: None,
+            });
+        }
+        let chip = run.chip.as_ref();
+        let (name, result, rest) = match job {
+            Job::Set { name, seen, new } => {
+                let result = parameters::set(session, chip, &name, seen, new);
+                let result = result.map(|value| self.update_value(values, &name, value));
+                (name, result, None)
+            }
+            Job::Check(mut seen) => {
+                let Some((name, value)) = seen.pop_front() else {
+                    return Ok(None);
+                };
+                let result = parameters::check(session, chip, &name, value);
+                let rest = (!seen.is_empty()).then_some(Job::Check(seen));
+                (name, result, rest)
+            }
+        };
+        let Err(error) = result else {
+            return Ok(rest);
+        };
+        let mut text = error.to_string();
+        let mut end = None;
+        match error {
+            SetError::OtherValue { found, .. } => {
+                // The message of the error has the values in SI units, the window in others.
+                text = "[device error]: Value on device changed since display".to_owned();
+                self.update_value(values, &name, found);
+            }
+            SetError::Device(error) => end = Some(error).filter(ends_session),
+            SetError::Write(WriteError::Device(error)) => {
+                text += "\nDevice can have the new value";
+                end = Some(error).filter(ends_session);
+                if end.is_none() {
+                    match session.parameter(&name) {
+                        Ok(value) => self.update_value(values, &name, value),
+                        Err(error) => end = Some(error).filter(ends_session),
+                    }
+                }
+            }
+            SetError::Write(WriteError::Refused { .. })
+            | SetError::OtherChip { .. }
+            | SetError::UnknownParameter(_) => {}
+        }
+        Err(Rejection { text, end })
     }
 
     /// Sends one request to the device for the work. Returns whether there was any.
@@ -818,6 +1190,11 @@ impl<K: Clock> Server<K> {
         session: &mut Session<'_, T, C>,
         work: &mut Work,
     ) -> Result<bool, Error> {
+        // The user waits for the effect of a write.
+        if let Some(task) = work.tasks.pop_front() {
+            self.work_on(session, task, work)?;
+            return Ok(true);
+        }
         // A listing is short, and does not disturb the open file.
         if let Some(listing) = work.listings.front_mut() {
             let end = match listing.next(session) {
@@ -831,8 +1208,34 @@ impl<K: Clock> Server<K> {
             }
             return Ok(true);
         }
+        if let Some(next) = work.values.next.take() {
+            match next.advance(session) {
+                Ok(Progress::Partial(next)) => work.values.next = Some(next),
+                Ok(Progress::Complete(all)) => {
+                    let known = DeviceParameters::Known(Arc::new(all));
+                    self.tell_values(&mut work.values, known);
+                }
+                Err(error) => self.refuse_values(&mut work.values, error)?,
+            }
+            return Ok(true);
+        }
+        // The device has one open file, so the reads take turns. The one of the user comes
+        // first.
+        let is_free = !work
+            .background
+            .as_ref()
+            .is_some_and(Background::has_open_file);
+        if let Some((ticket, path)) = work.next.take_if(|_| is_free) {
+            self.open(session, ticket, &path, work)?;
+            return Ok(true);
+        }
         let Some(transfer) = &mut work.transfer else {
-            return Ok(false);
+            let background = work.background.take().or_else(|| self.next_background());
+            let Some(background) = background else {
+                return Ok(false);
+            };
+            self.advance(session, background, work)?;
+            return Ok(true);
         };
         let ticket = transfer.ticket;
         let content = match session.read_part(&mut transfer.file) {
@@ -918,12 +1321,18 @@ impl Work {
     /// Answers what the end of the session leaves undone.
     fn fail(self, outbox: &Outbox, error: &Error) {
         let error = error.to_string();
+        for Task { ticket, .. } in self.tasks {
+            let result = Err(error.clone());
+            outbox.send(Message::Answer(Answer::Values { ticket, result }));
+        }
         for listing in self.listings {
             let answer = listing.answer(Err(error.clone()));
             outbox.send(Message::Answer(answer));
         }
-        if let Some(Transfer { ticket, .. }) = self.transfer {
-            let content = Err(error);
+        let transfer = self.transfer.map(|own| own.ticket);
+        let next = self.next.map(|(ticket, _)| ticket);
+        for ticket in transfer.into_iter().chain(next) {
+            let content = Err(error.clone());
             let answer = Answer::Content { ticket, content };
             outbox.send(Message::Answer(answer));
         }

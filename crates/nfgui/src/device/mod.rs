@@ -25,6 +25,7 @@ mod content;
 mod files;
 mod log;
 mod panel;
+mod params;
 #[cfg_attr(
     not(test),
     expect(
@@ -34,6 +35,7 @@ mod panel;
     )
 )]
 mod update;
+mod values;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -44,31 +46,36 @@ use std::time::Duration;
 use nf_core::digest::Digest;
 use nf_device::connect::PortInfo;
 use nf_device::port::PortIdentity;
-use nf_device::state::State;
+use nf_device::state::{Comparison, State};
+use nf_diagram::Edit;
 use nfcp::file::DevicePath;
-use nfcp::state::ChipId;
+use nfcp::param::Value;
+use nfcp::state::LoadStatus;
 
-use crate::document::Document;
+use crate::document::{Compiled, Document};
 use crate::host::Wake;
+use crate::inspector::Entry;
 use content::{FileState, OpenFile, Progress};
 use files::{Folder, Folders};
-use worker::{Answer, End, Leaving, Message, Reading, Request, Ticket, Worker};
+use values::{Goal, Pending, Source, Values};
+use worker::{Answer, End, Job, Leaving, Message, Reading, Request, Task, Ticket, Worker};
 
 pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
-pub use worker::{DeviceAccess, Line};
+pub use values::{Matched, Row, Seen, Write};
+pub use worker::{DeviceAccess, Line, Run};
 
 /// Age from which the window tells that a state is not fresh.
 const FRESH: Duration = Duration::from_secs(3);
 /// Largest number of messages that the window takes in a frame.
 const MESSAGES: usize = 256;
 
-/// What the user does with the files and the log of the device. Nothing of it changes the
-/// device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the user does with the files, the log and the values of the device. Only
+/// [`Act::Revert`] changes the device.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     /// Opens a directory in the tree, or reads an open one again.
     OpenFolder(Folder),
@@ -84,8 +91,17 @@ pub enum Act {
     /// Puts lines of the log on the clipboard.
     CopyLog(String),
     ClearLog,
+    /// Takes values of the device into the project, as one step.
+    Keep(Vec<Row>),
+    /// Writes the values of the project to the device.
+    Revert(Vec<Row>),
 }
 
+const VALUE_LINK_LOST: &str =
+    "[device error]: Link to device lost before end of change, value on device not known";
+const VALUE_CONNECTION_ENDED: &str =
+    "[device error]: Connection ended before end of change, value on device not known";
+const NOT_MATCHED: &str = "[device error]: No device with configuration of project";
 const LINK_LOST: &str = "[file error]: Read ended, link to device lost";
 const CONNECTION_ENDED: &str = "[file error]: Read ended with connection";
 
@@ -101,6 +117,11 @@ pub struct Device {
     log: log::Buffer,
     /// File in the window for it. It stays there after the end of the connection.
     file: Option<OpenFile>,
+    /// Changes of values that wait for the thread, in their order.
+    pending: Vec<Pending>,
+    /// Reasons for the last changes of the panel that were refused. They can have values of
+    /// the device.
+    refusals: Vec<String>,
     last_ticket: u64,
 }
 
@@ -116,7 +137,7 @@ enum Link {
         port: PortInfo,
         worker: Worker,
         board: Board,
-        files: DeviceFiles,
+        contents: Contents,
         /// Reason of the device for no state since the one of the board.
         refusal: Option<String>,
     },
@@ -138,19 +159,17 @@ enum Cause {
 
 /// Device with its last state.
 struct Board {
-    /// `None` on a target without a chip.
-    chip: Option<ChipId>,
+    run: Run,
     reading: Reading,
-    /// Restarts since the connection.
-    restarts: usize,
 }
 
-/// Files of the device, as far as the window has asked for them since the last load.
+/// What the window knows of the files and the params of the device since the last load.
 #[derive(Default)]
-struct DeviceFiles {
+struct Contents {
     /// Files by their paths, for the comparison with the project.
     digests: BTreeMap<String, DeviceFile>,
     folders: Folders,
+    values: Values,
 }
 
 /// What is known of the content of a file.
@@ -160,12 +179,27 @@ enum DeviceFile {
     Unreadable(String),
 }
 
-/// Port at which the device of the connection answers.
-pub enum Found {
-    /// For the first time.
+/// What the window has to follow after messages of the thread.
+pub enum Event {
+    /// The device answers for the first time at this port.
     First(PortInfo),
-    /// At another path than before.
+    /// The device answers at another path than before.
     Moved(PortInfo),
+    /// The device has the values of an edit that takes them into the project.
+    Confirmed(Box<Edit>),
+    /// The device has refused the entry of a field. The reason can have values of the device.
+    Refused { entry: Entry, reason: String },
+    /// Values of the device are others than before, and not by a change of the user.
+    Changed,
+    /// A change of the panel was refused. The panel has the reason.
+    NotDone(NotDone),
+}
+
+/// Change of the panel that was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotDone {
+    Keep,
+    Revert,
 }
 
 impl Device {
@@ -178,6 +212,8 @@ impl Device {
             origins: compare::Origins::default(),
             log: log::Buffer::default(),
             file: None,
+            pending: Vec::new(),
+            refusals: Vec::new(),
             last_ticket: 0,
         }
     }
@@ -231,16 +267,16 @@ impl Device {
     pub fn open_folder(&mut self, folder: Folder) {
         let asked = folder.clone();
         let ticket = self.ask(|ticket| Request::List { ticket, folder });
-        if let Link::Connected { files, .. } = &mut self.link
+        if let Link::Connected { contents, .. } = &mut self.link
             && let Some(ticket) = ticket
         {
-            files.folders.ask(asked, ticket);
+            contents.folders.ask(asked, ticket);
         }
     }
 
     pub fn close_folder(&mut self, folder: &Folder) {
-        if let Link::Connected { files, .. } = &mut self.link {
-            files.folders.close(folder);
+        if let Link::Connected { contents, .. } = &mut self.link {
+            contents.folders.close(folder);
         }
     }
 
@@ -284,18 +320,23 @@ impl Device {
         Chooser::new(self.access.clone(), self.wake.clone(), last)
     }
 
-    /// Opens a port in place of the present one.
-    pub fn connect(&mut self, port: PortInfo) {
-        self.disconnect();
+    /// Opens a port in place of the present one. Returns the same as
+    /// [`disconnect`](Self::disconnect).
+    pub fn connect(&mut self, port: PortInfo) -> Vec<Event> {
+        let ended = self.disconnect();
+        self.refusals.clear();
         let last = self.leaving.take();
         let (access, wake) = (self.access.clone(), self.wake.clone());
         let worker = Worker::start(access, port.clone(), last, wake);
         self.link = Link::Opening { port, worker };
+        ended
     }
 
-    /// Ends the connection. The thread ends the session on the device by itself.
-    pub fn disconnect(&mut self) {
+    /// Ends the connection. The thread ends the session on the device by itself. Returns the
+    /// changes of values whose ends the window does not learn any more.
+    pub fn disconnect(&mut self) -> Vec<Event> {
         self.stop_read(CONNECTION_ENDED);
+        let ended = self.end_tasks(VALUE_CONNECTION_ENDED);
         self.expire_file();
         // The last lines can have arrived since the last frame.
         for _ in 0..MESSAGES {
@@ -311,6 +352,7 @@ impl Device {
             | Link::Connected { worker, .. }
             | Link::Lost { worker, .. } => self.leaving = Some(worker.end()),
         }
+        ended
     }
 
     /// Ends the connection with the program, and gives the thread a moment to end the session
@@ -322,8 +364,8 @@ impl Device {
         }
     }
 
-    /// Takes the messages of the thread. Returns the ports at which the device has turned up.
-    pub fn poll(&mut self) -> Vec<Found> {
+    /// Takes the messages of the thread.
+    pub fn poll(&mut self) -> Vec<Event> {
         let mut found = Vec::new();
         for count in 0.. {
             if count == MESSAGES {
@@ -355,15 +397,28 @@ impl Device {
                     self.update_file(ticket, state);
                     continue;
                 }
+                Message::Answer(Answer::Values { ticket, result }) => {
+                    found.extend(self.end_task(ticket, result));
+                    continue;
+                }
                 message => message,
             };
             if self.link.is_outdated_by(&message) {
                 self.expire_file();
             }
             match message {
-                Message::Lost(_) => self.stop_read(LINK_LOST),
-                Message::Ended(_) => self.stop_read(CONNECTION_ENDED),
+                Message::Lost(_) => {
+                    self.stop_read(LINK_LOST);
+                    found.extend(self.end_tasks(VALUE_LINK_LOST));
+                }
+                Message::Ended(_) => {
+                    self.stop_read(CONNECTION_ENDED);
+                    found.extend(self.end_tasks(VALUE_CONNECTION_ENDED));
+                }
                 _ => {}
+            }
+            if self.has_foreign_values(&message) {
+                found.push(Event::Changed);
             }
             let link = std::mem::replace(&mut self.link, Link::Disconnected(Cause::User));
             let last = link.path().map(Path::to_owned);
@@ -371,13 +426,26 @@ impl Device {
             self.link = link.after(message);
             if let Link::Connected { port, .. } = &self.link {
                 if is_first {
-                    found.push(Found::First(port.clone()));
+                    found.push(Event::First(port.clone()));
                 } else if last.as_ref() != Some(&port.path) {
-                    found.push(Found::Moved(port.clone()));
+                    found.push(Event::Moved(port.clone()));
                 }
             }
         }
         found
+    }
+
+    /// Returns whether a message changes the shown values other than by a change of the user.
+    fn has_foreign_values(&self, message: &Message) -> bool {
+        let Link::Connected { contents, .. } = &self.link else {
+            return false;
+        };
+        match message {
+            Message::Parameters(new) => contents.values.is_changed_by(new, &self.pending),
+            // The values appear beside the project.
+            Message::Answer(Answer::Running { running, .. }) => running.is_ok(),
+            _ => false,
+        }
     }
 
     /// Changes the state of the file that the window waits for.
@@ -398,18 +466,31 @@ impl Device {
     /// Compares the device with the open project, and asks it for what that needs. `None`
     /// without a present state.
     pub fn verdict(&mut self, document: Option<&Document>) -> Option<Verdict> {
+        self.follow(document);
         let Link::Connected {
-            worker,
-            board,
-            files,
-            ..
-        } = &mut self.link
+            board, contents, ..
+        } = &self.link
         else {
             return None;
         };
+        let state = board.state();
+        Some(Verdict::new(state, contents, document, &mut self.origins))
+    }
+
+    /// Lets the comparison follow the open project, also after a change within a frame.
+    pub fn follow(&mut self, document: Option<&Document>) {
+        let Link::Connected {
+            worker,
+            board,
+            contents,
+            ..
+        } = &mut self.link
+        else {
+            return;
+        };
         let state = &*board.reading.state;
         if let Some(path) = compare::wanted_file(state, document)
-            && !files.digests.contains_key(path)
+            && !contents.digests.contains_key(path)
         {
             let file = match DevicePath::new(path) {
                 Ok(path) => {
@@ -418,9 +499,148 @@ impl Device {
                 }
                 Err(error) => DeviceFile::Unreadable(error.to_string()),
             };
-            files.digests.insert(path.to_owned(), file);
+            contents.digests.insert(path.to_owned(), file);
         }
-        Some(Verdict::new(state, files, document, &mut self.origins))
+        let values = &mut contents.values;
+        let build = document.and_then(compare::last_build);
+        if state.load == LoadStatus::Complete
+            && let Some(build) = build
+        {
+            let compared = Comparison::new(&build.manifest, &state.identity).configuration;
+            if let Some(source) = values.wanted(compared.config.is_equal()) {
+                self.last_ticket += 1;
+                let ticket = Ticket(self.last_ticket);
+                let deployed = (source == Source::Project).then(|| build.clone());
+                worker.ask(Request::Running { ticket, deployed });
+                values.ask(ticket, source);
+            }
+        }
+        let is_current = document.is_some_and(|own| matches!(own.compiled(), Compiled::Built(_)));
+        values.compare(build, is_current);
+    }
+
+    /// Returns the values of a device that has the configuration of the project apart from
+    /// them.
+    pub fn matched(&self) -> Option<Matched<'_>> {
+        let Link::Connected {
+            board, contents, ..
+        } = &self.link
+        else {
+            return None;
+        };
+        contents.values.matched(&board.run, &self.pending)
+    }
+
+    /// Writes the entry of a field to the device. Returns [`Event::Refused`] when nothing is
+    /// sent.
+    pub fn write(&mut self, write: Write, entry: Entry) -> Option<Event> {
+        let barrier = match self.matched() {
+            Some(matched) => matched.barrier(&write.seen),
+            None => Some(NOT_MATCHED),
+        };
+        if let Some(reason) = barrier {
+            let reason = reason.to_owned();
+            return Some(Event::Refused { entry, reason });
+        }
+        let Write { seen, new } = write;
+        let name = seen.name.clone();
+        self.set(seen, new, Goal::Field { name, new, entry });
+        None
+    }
+
+    /// Returns why the values of the device are not those that the user has seen beside the
+    /// project, if they are not.
+    pub fn barrier(&self, rows: &[Row]) -> Option<&'static str> {
+        match self.matched() {
+            Some(matched) => matched.barrier_of(rows),
+            None => Some(NOT_MATCHED),
+        }
+    }
+
+    /// Writes the values of the project to the device. The caller has checked the rows with
+    /// [`barrier`](Self::barrier).
+    pub fn revert(&mut self, rows: Vec<Row>) {
+        self.refusals.clear();
+        for Row { seen, project, .. } in rows {
+            let goal = Goal::Revert {
+                name: seen.name.clone(),
+                new: project,
+            };
+            self.set(seen, project, goal);
+        }
+    }
+
+    /// Asks the device whether it still has the values that an edit takes into the project.
+    /// [`Event::Confirmed`] gives the edit back. The caller has checked the rows with
+    /// [`barrier`](Self::barrier).
+    pub fn keep(&mut self, rows: Vec<Row>, edit: Edit) {
+        self.refusals.clear();
+        let Some(run) = rows.first().map(|row| row.seen.run.clone()) else {
+            return;
+        };
+        let names = rows.iter().map(|row| row.seen.name.clone()).collect();
+        let seen = rows.into_iter().map(|row| (row.seen.name, row.seen.value));
+        let job = Job::Check(seen.collect());
+        let edit = Box::new(edit);
+        self.start(run, job, Goal::Keep { names, edit });
+    }
+
+    /// Shows a reason in the panel, which AI clients do not see.
+    pub fn refuse(&mut self, reason: String) {
+        self.refusals.push(reason);
+    }
+
+    /// Forgets the edits that wait for the device, since their project closes.
+    pub fn end_project(&mut self) {
+        self.pending
+            .retain(|own| !matches!(own.goal, Goal::Keep { .. }));
+    }
+
+    fn set(&mut self, seen: Seen, new: Value, goal: Goal) {
+        let Seen { run, name, value } = seen;
+        let job = Job::Set {
+            name,
+            seen: value,
+            new,
+        };
+        self.start(run, job, goal);
+    }
+
+    fn start(&mut self, run: Run, job: Job, goal: Goal) {
+        let ticket = self.ask(|ticket| Request::Values(Task { ticket, run, job }));
+        if let Some(ticket) = ticket {
+            self.pending.push(Pending { ticket, goal });
+        }
+    }
+
+    /// Takes the end of a change. `None` for one that the window has forgotten, or that shows
+    /// by itself.
+    fn end_task(&mut self, ticket: Ticket, result: Result<(), String>) -> Option<Event> {
+        let index = self.pending.iter().position(|own| own.ticket == ticket)?;
+        let Pending { goal, .. } = self.pending.remove(index);
+        let reason = match (result, goal) {
+            (Ok(()), Goal::Keep { edit, .. }) => return Some(Event::Confirmed(edit)),
+            (Ok(()), Goal::Field { .. } | Goal::Revert { .. }) => return None,
+            (Err(reason), Goal::Field { entry, .. }) => {
+                return Some(Event::Refused { entry, reason });
+            }
+            (Err(reason), Goal::Keep { .. }) => (NotDone::Keep, reason),
+            (Err(reason), Goal::Revert { name, .. }) => {
+                (NotDone::Revert, format!("{reason}\nNot reverted: {name}"))
+            }
+        };
+        let (what, reason) = reason;
+        self.refuse(reason);
+        Some(Event::NotDone(what))
+    }
+
+    /// Ends every change with the same reason. The thread sends no further answer.
+    fn end_tasks(&mut self, reason: &str) -> Vec<Event> {
+        let tickets: Vec<Ticket> = self.pending.iter().map(|own| own.ticket).collect();
+        let tickets = tickets.into_iter();
+        tickets
+            .filter_map(|ticket| self.end_task(ticket, Err(reason.to_owned())))
+            .collect()
     }
 }
 
@@ -446,14 +666,9 @@ impl Link {
     /// Returns whether the files of the device can be others after a message.
     fn is_outdated_by(&self, message: &Message) -> bool {
         match (self, message) {
-            (
-                Self::Connected { board, .. },
-                Message::State {
-                    reading,
-                    has_restarted,
-                    ..
-                },
-            ) => *has_restarted || board.state().load != reading.state.load,
+            (Self::Connected { board, .. }, Message::State { run, reading, .. }) => {
+                board.run != *run || board.state().load != reading.state.load
+            }
             (_, Message::Lost(_) | Message::Ended(_)) => true,
             _ => false,
         }
@@ -467,16 +682,12 @@ impl Link {
                 Self::Opening { port, worker }
                 | Self::Connected { port, worker, .. }
                 | Self::Lost { port, worker, .. },
-                Message::Connected { chip, reading },
+                Message::Connected { run, reading },
             ) => Self::Connected {
                 port,
                 worker,
-                board: Board {
-                    chip,
-                    reading,
-                    restarts: 0,
-                },
-                files: DeviceFiles::default(),
+                board: Board { run, reading },
+                contents: Contents::default(),
                 refusal: None,
             },
             (
@@ -487,48 +698,29 @@ impl Link {
                 Self::Connected {
                     port,
                     worker,
-                    mut board,
-                    mut files,
+                    mut contents,
                     ..
                 },
-                Message::State {
-                    path,
-                    reading,
-                    has_restarted,
-                },
+                Message::State { path, run, reading },
             ) => {
                 // Another load can be one of other files.
                 if is_outdated {
-                    files = DeviceFiles::default();
+                    contents = Contents::default();
                 }
-                board.take(reading, has_restarted);
                 Self::Connected {
                     port: PortInfo { path, ..port },
                     worker,
-                    board,
-                    files,
+                    board: Board { run, reading },
+                    contents,
                     refusal: None,
                 }
             }
-            (
-                Self::Lost {
-                    port,
-                    worker,
-                    mut board,
-                    ..
-                },
-                Message::State {
-                    path,
-                    reading,
-                    has_restarted,
-                },
-            ) => {
-                board.take(reading, has_restarted);
+            (Self::Lost { port, worker, .. }, Message::State { path, run, reading }) => {
                 Self::Connected {
                     port: PortInfo { path, ..port },
                     worker,
-                    board,
-                    files: DeviceFiles::default(),
+                    board: Board { run, reading },
+                    contents: Contents::default(),
                     refusal: None,
                 }
             }
@@ -537,7 +729,7 @@ impl Link {
                     port,
                     worker,
                     board,
-                    files,
+                    contents,
                     ..
                 },
                 Message::Refused(reason),
@@ -545,7 +737,7 @@ impl Link {
                 port,
                 worker,
                 board,
-                files,
+                contents,
                 refusal: Some(reason),
             },
             (
@@ -553,18 +745,18 @@ impl Link {
                     port,
                     worker,
                     board,
-                    mut files,
+                    mut contents,
                     refusal,
                 },
                 Message::Answer(Answer::Digest { path, digest }),
             ) => {
                 let file = digest.map_or_else(DeviceFile::Unreadable, DeviceFile::Read);
-                files.digests.insert(path.to_string(), file);
+                contents.digests.insert(path.to_string(), file);
                 Self::Connected {
                     port,
                     worker,
                     board,
-                    files,
+                    contents,
                     refusal,
                 }
             }
@@ -593,7 +785,7 @@ impl Link {
                     port,
                     worker,
                     board,
-                    mut files,
+                    mut contents,
                     refusal,
                 },
                 Message::Answer(Answer::Listing {
@@ -602,12 +794,50 @@ impl Link {
                     entries,
                 }),
             ) => {
-                files.folders.take(&folder, ticket, entries);
+                contents.folders.take(&folder, ticket, entries);
                 Self::Connected {
                     port,
                     worker,
                     board,
-                    files,
+                    contents,
+                    refusal,
+                }
+            }
+            (
+                Self::Connected {
+                    port,
+                    worker,
+                    board,
+                    mut contents,
+                    refusal,
+                },
+                Message::Parameters(parameters),
+            ) => {
+                contents.values.parameters = parameters;
+                Self::Connected {
+                    port,
+                    worker,
+                    board,
+                    contents,
+                    refusal,
+                }
+            }
+            (
+                Self::Connected {
+                    port,
+                    worker,
+                    board,
+                    mut contents,
+                    refusal,
+                },
+                Message::Answer(Answer::Running { ticket, running }),
+            ) => {
+                contents.values.take(ticket, running);
+                Self::Connected {
+                    port,
+                    worker,
+                    board,
+                    contents,
                     refusal,
                 }
             }
@@ -621,11 +851,6 @@ impl Link {
 impl Board {
     fn state(&self) -> &State {
         &self.reading.state
-    }
-
-    fn take(&mut self, reading: Reading, has_restarted: bool) {
-        self.reading = reading;
-        self.restarts += usize::from(has_restarted);
     }
 
     /// Returns the age of the state when it is not fresh.

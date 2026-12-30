@@ -677,6 +677,7 @@ that follows a param of the graph above has no value of its own and no row.
 | - | - |
 | Name | A click opens the param in the panel Inspector: one of the top graph among the params of the graph, any other one at its instance. A [problem](#problems) of its value leads to the same place |
 | Value | Field with the value in the [unit](#units) of the param, and the unit behind it |
+| Device | Field with the [value on the device](#values-of-the-device), and the buttons `Keep in project` and `Revert device` as icons. Only while a device runs the configuration of the project |
 | Default | Default of the declaration, in the same unit |
 | Type, range | Such as `float, 0 to 500` |
 | File | Variables file with the value, or `default` |
@@ -799,7 +800,8 @@ the list needs an input and has none.
 
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last
-variables file; `Use default` removes it. In a graph with several instances, the value
+variables file; `Use default` removes it. The [value on a connected
+device](#values-of-the-device) has a field below it. In a graph with several instances, the value
 belongs to one of them. The panel shows all values of an instance that was opened from
 the top graph, and those of the first 8 instances otherwise.
 
@@ -1019,8 +1021,9 @@ A build does not send anything to a device.
 ## Device
 
 The editor connects to a device over a serial port, shows its state, its log and its files, and
-compares it with the open project. It only reads: nothing is written to the device. A window has
-one device at a time, with or without a project, and keeps it when another project opens.
+compares it with the open project. The only thing that it writes to the device is the
+[value of a param](#values-of-the-device) that the user enters or sends with a button. A window
+has one device at a time, with or without a project, and keeps it when another project opens.
 
 ### Connect
 
@@ -1075,25 +1078,89 @@ path first. A port without a serial number is tried at its path only.
 
 The panel and the status bar tell how the device compares with the project as the window shows
 it. With unsaved changes, the panel adds `Compared with the unsaved changes of the project`.
-The comparison is the one of the digests in [`nfdevice info`](nfdevice.md#info):
+The comparison begins with the digests in [`nfdevice info`](nfdevice.md#info), and continues with
+the values as [`nfdevice pull`](nfdevice.md#pull) does:
 
 | Panel | Status bar, after the target | Condition |
 | - | - | - |
 | `Device runs this project` | `runs the project` | Both digests are equal |
-| `Device runs this configuration with other values` | `other values` | The netlists are equal, and params have been set on the running device |
-| `Device runs this configuration, its values are not known` | `values not known` | The firmware reports no digest of its values |
-| `Device runs another configuration: blocks, wires or start values differ` | `other configuration` | The digest of the netlists differs |
+| `Device runs this configuration, <n> values differ` | `<n> values differ` | The configurations are equal apart from the values of params |
+| `Device runs this configuration with the values of the project` | `same values` | The same, and each value is equal. The device has started with others, or a param of its firmware has changed |
+| `Reading the configuration of the device, comparison follows` | `comparing` | The digests of the netlists differ, and the reason is not known yet |
+| `Device runs another configuration: blocks, wires or start values differ` | `other configuration` | More than the values differs, or the files on the device are not those that it runs |
+| `Device runs this configuration with other values` | `other values` | The netlists are equal, the digests of the values differ, and the device does not give the values |
+| `Device runs this configuration, its values are not known` | `values not known` | The netlists are equal, and the device gives neither the values nor their digest |
 | `Project has errors, so it cannot be compared` | `project has errors` | |
 | `Checking the project, comparison follows` | `comparing` | The compiler runs |
 | `Load still runs, comparison follows` | `loading` | |
 | `Load stopped, device runs no complete configuration` | `load stopped` | |
 | `No open project to compare with` | `connected` | |
 
-The digest of the netlists covers the values that params have at the start. A value that is
-edited in the project therefore makes another configuration, not other values.
+The digest of the netlists covers the values that params have at the start. When a value is
+edited in the project, the editor therefore reads the netlist from the device to tell another
+value from another configuration. It reads the files in parts, between which the state and the
+log go on.
 
 The line `Other firmware than the catalog of the project` appears beside each of them when the
 build IDs differ.
+
+### Values of the device
+
+The project and the device have separate values of the params. While the device runs the
+configuration of the project apart from the values, each param has a second field with the value
+on the device:
+
+| Place | Content |
+| - | - |
+| Panel [Inspector](#inspector), `Device` below a value | Value on the device, for each shown instance |
+| Panel [Variables](#variables), column `Device` | The same, for every param |
+| Panel Device, `Params` | List of the values that differ: that of the project, that of the device, and that from its start when it has changed since |
+| Graph area, blue mark with `≠` at a block | A value of the block, of its instance or of a param that it reads differs. The mark names the param and no value |
+
+A frame in the warning color is around the field of a value that differs. The values have the
+[unit](#units) of the project, and equal values in other units are equal.
+
+| Action | Effect |
+| - | - |
+| Entry in the field of the device | Writes the value to the device. No file changes. `Enter`, `Tab` or a press elsewhere sends it, `Escape` drops it |
+| `Keep in project` | Takes the value of the device into the variables file, as one step of the undo history |
+| `Revert device` | Writes the value of the project to the device |
+| `Keep all in project`, `Revert all on device` | The same for each value that differs. `Keep all in project` is one step |
+
+- A change of a value in the project, an undo and a redo never change the device. A value on the
+  device lasts until its restart.
+- Before each action, the device tells its chip ID and its present value. When one of them is
+  not what the window showed, nothing changes, and the reason is `[device error]: Value on
+  device changed since display`. `Keep all in project` takes all values or none.
+  `Revert all on device` writes each value for itself, and names those that it has not written.
+- After a restart or a lost link, an action that the user began before is refused.
+- `Keep in project` is refused when a file has changed in the meantime.
+- A save sends no text that is in a field of the device. When the field goes, such as with
+  another selection, its text is dropped with a message.
+- An entry has the unit behind the field at its first change. It is refused when the declaration
+  of the param has changed since.
+- After `Device can have the new value`, the write was sent and its answer is missing. The field
+  shows what the device has once it answers.
+- After a click on one of the buttons, they are all dimmed until the pointer leaves the
+  place of the click, since the button of another param can be there now.
+- When the values on the device change other than by an action in this window, these buttons are
+  dimmed for 0.5 s, those of the other params too, since their rows can move. An entry goes on.
+- The reason why a button has had no effect is in the panel Device. Messages name no value of
+  the device.
+
+The editor reads the values again when the digest of the device tells of a change, such as one by
+another program over another port. That takes about a second.
+
+Without a match, the panel Device lists the params of the device alone, in SI units and read-only,
+and tells the reason:
+
+| Text | Condition |
+| - | - |
+| `Project has errors, so it cannot be compared` | The project does not compile, for example with an open input. The values of its last build are not used |
+| `[compatibility error]: ...` | The configurations differ in more than the values |
+| `[compatibility error]: Device runs configuration <digest>, other than files of device, comparison needs deployed build` | The files on the card have changed since the start |
+| `Load stopped, device runs no complete configuration` | |
+| `No open project to compare with` | |
 
 ### Stopped load
 
@@ -1185,7 +1252,8 @@ asks before it replaces a file.
 - A restart, another load and a lost link close the tree, as its entries can be others. They end
   a read with an error.
 - A device has one open file. The read for a [stopped load](#stopped-load) therefore waits for
-  the end of the read of the user. Directories, the state and the log go on during a read.
+  the end of the read of the user, and so does the one for the comparison. Directories, the state,
+  the log and the values of params go on during a read.
 - The log and the state can be a little later during a read, since a device answers one request
   at a time.
 
@@ -1309,8 +1377,8 @@ panel, with the [tools for the window](nfmcp.md#tools-for-the-window). This is n
 the project and no step of the undo history.
 
 - The window does not come to the front, and the keyboard stays where it is.
-- A client learns nothing of a connected [device](#device), and does not know the panels Device
-  and Log.
+- A client learns nothing of a connected [device](#device), does not know the panels Device
+  and Log, and cannot change a value on it.
 - Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
   keys act on this selection, as on one of the user. See
   [Actions just after a change](#actions-just-after-a-change).
@@ -1347,7 +1415,9 @@ client, like everything that the client reads.
   not in it.
 - The [device](#device) is not in it: the panels Device and Log, the window with a file of the
   device, its text in the status bar, their tooltips and the dialog with the ports are covered in
-  grey. The mark of a block at which a load has stopped is there, without its reason.
+  grey, and so are the [values of the device](#values-of-the-device) in the panels Inspector and
+  Variables. The mark of a block at which a load has stopped or with another value on the device
+  is there, without its text.
 - The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
   and nothing else changes.
 - The token of the client is never in it: the dialog `AI client` puts the token on the clipboard

@@ -16,18 +16,23 @@
 
 //! Comparison of the device with the open project.
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use nf_app::{GraphItem, ParamPlace, Problem, Site, Snapshot};
-use nf_core::diagnostic::at_start;
+use nf_core::diagnostic::{Diagnostic, Severity, at_start};
 use nf_core::digest::Digest;
-use nf_core::model::{HierarchicalName, Name};
+use nf_core::model::{BlockKind, HierarchicalName, Name, Source};
 use nf_device::build::{Build, Origin, OriginItem};
 use nf_device::load::Stop;
 use nf_device::state::{Compared, Comparison, Digests, State};
 use nfcp::identity::Configuration;
 use nfcp::state::LoadStatus;
 
-use super::{DeviceFile, DeviceFiles};
-use crate::document::{Compiled, Document};
+use super::values::Match;
+use super::{Contents, DeviceFile};
+use crate::bars::counted;
+use crate::document::{Compiled, Document, Marks};
 
 /// What the state of a device means for the open project.
 pub struct Verdict {
@@ -36,6 +41,8 @@ pub struct Verdict {
     pub firmware: Option<OtherFirmware>,
     /// Line at which the load has stopped, in the project.
     pub place: Option<Place>,
+    /// Blocks with a param whose value differs.
+    notes: Vec<Problem>,
 }
 
 /// Configuration of the device beside the one of the project.
@@ -56,6 +63,14 @@ pub enum Relation {
     OtherValues(Basis),
     /// Same netlist, and the device reports no digest of its values.
     UnknownValues(Basis),
+    /// Same configuration apart from the values, which are known. This number of them, at
+    /// least one, differs from the project.
+    Differs(Basis, usize),
+    /// Same configuration with the values of the project. The device has started with others,
+    /// or values of its firmware have changed.
+    SameValues(Basis),
+    /// Another netlist, whose lines or values the window does not know yet.
+    Comparing(Basis),
     OtherConfiguration(Basis),
 }
 
@@ -98,6 +113,17 @@ impl Relation {
             Self::UnknownValues(_) => {
                 "Device runs this configuration, its values are not known".to_owned()
             }
+            Self::Differs(_, count) => {
+                let verb = if *count == 1 { "differs" } else { "differ" };
+                let values = counted(*count, "value");
+                format!("Device runs this configuration, {values} {verb}")
+            }
+            Self::SameValues(_) => {
+                "Device runs this configuration with the values of the project".to_owned()
+            }
+            Self::Comparing(_) => {
+                "Reading the configuration of the device, comparison follows".to_owned()
+            }
             Self::OtherConfiguration(_) => {
                 "Device runs another configuration: blocks, wires or start values differ".to_owned()
             }
@@ -105,8 +131,10 @@ impl Relation {
     }
 
     /// Returns the text for the status bar, after the name of the target.
-    pub fn short(&self) -> &'static str {
-        match self {
+    pub fn short(&self) -> Cow<'static, str> {
+        let text = match self {
+            Self::Differs(_, 1) => return "1 value differs".into(),
+            Self::Differs(_, count) => return format!("{count} values differ").into(),
             Self::NoProject => "connected",
             Self::Loading => "loading",
             Self::Stopped => "load stopped",
@@ -116,8 +144,11 @@ impl Relation {
             Self::Same(_) => "runs the project",
             Self::OtherValues(_) => "other values",
             Self::UnknownValues(_) => "values not known",
+            Self::SameValues(_) => "same values",
+            Self::Comparing(_) => "comparing",
             Self::OtherConfiguration(_) => "other configuration",
-        }
+        };
+        text.into()
     }
 
     /// Returns the texts that the result is for; `None` without a comparison.
@@ -126,12 +157,15 @@ impl Relation {
             Self::Same(basis)
             | Self::OtherValues(basis)
             | Self::UnknownValues(basis)
+            | Self::Differs(basis, _)
+            | Self::SameValues(basis)
+            | Self::Comparing(basis)
             | Self::OtherConfiguration(basis) => Some(*basis),
             _ => None,
         }
     }
 
-    fn new(state: &State, document: Option<&Document>) -> Self {
+    fn new(state: &State, contents: &Contents, document: Option<&Document>) -> Self {
         match state.load {
             _ if state.identity.configuration == Configuration::Loading => return Self::Loading,
             LoadStatus::Loading => return Self::Loading,
@@ -156,13 +190,21 @@ impl Relation {
             Basis::Unsaved
         };
         let compared = Comparison::new(&build.manifest, &state.identity).configuration;
-        if !compared.config.is_equal() {
-            return Self::OtherConfiguration(basis);
+        if compared.is_equal() {
+            return Self::Same(basis);
+        }
+        let has_config = compared.config.is_equal();
+        match contents.values.state() {
+            Match::Same(difference) if !difference.project.is_empty() => {
+                return Self::Differs(basis, difference.project.len());
+            }
+            Match::Same(_) => return Self::SameValues(basis),
+            Match::Unknown if !has_config => return Self::Comparing(basis),
+            Match::None(_) if !has_config => return Self::OtherConfiguration(basis),
+            Match::Unknown | Match::None(_) => {}
         }
         let has_values = Digests::of(&state.identity).is_some_and(|own| own.parameters.is_some());
-        if compared.is_equal() {
-            Self::Same(basis)
-        } else if has_values {
+        if has_values {
             Self::OtherValues(basis)
         } else {
             Self::UnknownValues(basis)
@@ -173,7 +215,7 @@ impl Relation {
 impl Verdict {
     pub(super) fn new(
         state: &State,
-        files: &DeviceFiles,
+        contents: &Contents,
         document: Option<&Document>,
         origins: &mut Origins,
     ) -> Self {
@@ -188,28 +230,102 @@ impl Verdict {
             }
         });
         Self {
-            relation: Relation::new(state, document),
+            relation: Relation::new(state, contents, document),
             firmware,
-            place: Place::new(state, files, document, origins),
+            place: Place::new(state, contents, document, origins),
+            notes: notes(contents, document),
         }
     }
 
-    /// Returns the finding for the block of the line at which the load has stopped.
-    pub fn problem(&self) -> Option<&Problem> {
-        match &self.place {
-            Some(Place::Item { problem, .. }) => Some(problem),
+    /// Returns the marks for the blocks that the comparison is about.
+    pub fn marks(&self) -> Marks {
+        let problem = match &self.place {
+            Some(Place::Item { problem, .. }) => Some(Problem::clone(problem)),
             Some(Place::Unknown(_)) | None => None,
+        };
+        Marks {
+            problem,
+            notes: self.notes.clone(),
         }
     }
 }
 
+/// Returns a finding for each block with a value that differs. It has no value: pictures for
+/// AI clients can have its text.
+fn notes(contents: &Contents, document: Option<&Document>) -> Vec<Problem> {
+    let Match::Same(difference) = contents.values.state() else {
+        return Vec::new();
+    };
+    let Some(project) = document.and_then(Document::shown) else {
+        return Vec::new();
+    };
+    let names = difference.project.iter().map(|own| &own.change.name);
+    let notes = names.flat_map(|name| {
+        let sites = concerned(project, name).into_iter();
+        sites.map(move |site| Problem {
+            diagnostic: Diagnostic {
+                severity: Severity::Info,
+                ..at_start(
+                    project.project().top().path().to_owned(),
+                    "device info",
+                    format!("Other value on device, {name}"),
+                )
+            },
+            site: Ok(site),
+        })
+    });
+    notes.collect()
+}
+
+/// Returns the blocks of the top graph that a param of the project is about: the instance that
+/// has it, or those that take a param of the top graph.
+fn concerned(project: &Snapshot, name: &str) -> Vec<Site> {
+    if name.contains('/') {
+        return HierarchicalName::new(name)
+            .map(Site::Value)
+            .into_iter()
+            .collect();
+    }
+    let top = project.project().top();
+    let blocks = top.content().blocks.iter().filter(|block| {
+        let mut inputs = block.inputs.iter();
+        let is_input = inputs.any(
+            |input| matches!(&input.source, Source::Param(param) if param.value.as_str() == name),
+        );
+        let is_bound = match &block.kind {
+            BlockKind::Graph { bindings, .. } => {
+                let mut bindings = bindings.iter();
+                bindings.any(|binding| binding.from.value.as_str() == name)
+            }
+            BlockKind::Module(_) => false,
+        };
+        is_input || is_bound
+    });
+    let sites = blocks.map(|block| Site::Graph {
+        graph: top.path().to_owned(),
+        item: GraphItem::Block(block.name.value.clone()),
+    });
+    sites.collect()
+}
+
 /// Returns the output of the compiler, or the one of the last state while it runs. The
 /// digests of its files tell whether it fits the device.
-fn last_build(document: &Document) -> Option<&Build> {
+pub(super) fn last_build(document: &Document) -> Option<&Arc<Build>> {
     match document.compiled() {
         Compiled::Built(build) => Some(build),
         Compiled::Checking(last) => last,
         Compiled::Errors | Compiled::Invalid(_) => None,
+    }
+}
+
+/// Returns why an open project is not compared with the values of a device yet.
+pub(super) fn waiting(document: &Document) -> &'static str {
+    match document.compiled() {
+        Compiled::Checking(None) => "Checking the project, comparison follows",
+        Compiled::Errors | Compiled::Invalid(_) => "Project has errors, so it cannot be compared",
+        Compiled::Checking(Some(_)) | Compiled::Built(_) => {
+            "Reading the configuration of the device, comparison follows"
+        }
     }
 }
 
@@ -253,7 +369,7 @@ impl Place {
     /// Finds the item for the line of a stop; `None` for a stop without a line.
     fn new(
         state: &State,
-        files: &DeviceFiles,
+        contents: &Contents,
         document: Option<&Document>,
         origins: &mut Origins,
     ) -> Option<Self> {
@@ -273,7 +389,7 @@ impl Place {
         let Some(expected) = digest_of(build, path) else {
             return unknown(format!("Project has no file {path}"));
         };
-        match files.digests.get(path) {
+        match contents.digests.get(path) {
             None | Some(DeviceFile::Asked) => {
                 return unknown(format!("Comparing {path} with the project"));
             }

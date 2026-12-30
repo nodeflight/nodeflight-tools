@@ -29,7 +29,7 @@ use crate::device;
 use crate::dock::{Content, PanelKind};
 use crate::document::{Access, Document, Place, Question, ShownGraph};
 use crate::focus::{Focus, Part, revealing};
-use crate::inspector::{Inspector, VariablePanel, View};
+use crate::inspector::{Inspector, Side, VariablePanel, View};
 use crate::pins::{self, PinPanel};
 use crate::problems;
 use crate::stages::{self, StagePanel};
@@ -160,7 +160,11 @@ impl Panels<'_> {
             return parts(ui, document, self.tabs, self.catalog, self.requests);
         }
         if kind == PanelKind::Inspector {
-            return inspect(ui, document, self.tabs, self.inspector, self.requests);
+            let mut acts = Vec::new();
+            let device = side(self.device, self.private, &mut acts);
+            let requests = &mut *self.requests;
+            inspect(ui, document, self.tabs, self.inspector, device, requests);
+            return requests.extend(acts.into_iter().map(Request::Device));
         }
         if kind == PanelKind::Stages {
             return stages(ui, document, self.tabs, self.stages, self.requests);
@@ -169,7 +173,11 @@ impl Panels<'_> {
             return pins(ui, document, self.tabs, self.pins, self.requests);
         }
         if kind == PanelKind::Variables {
-            return variables(ui, document, self.inspector, self.variables, self.requests);
+            let mut acts = Vec::new();
+            let device = side(self.device, self.private, &mut acts);
+            let (inspector, panel) = (&mut *self.inspector, &mut *self.variables);
+            variables(ui, document, inspector, panel, device, self.requests);
+            return self.requests.extend(acts.into_iter().map(Request::Device));
         }
         if kind == PanelKind::Problems {
             return problems::show(ui, document, self.requests);
@@ -280,12 +288,28 @@ fn parts(
     }
 }
 
+/// Returns the side of the device for the panels with params; `None` without a device that has
+/// the configuration of the project.
+fn side<'a>(
+    device: device::View<'a>,
+    private: &'a mut Vec<Rect>,
+    acts: &'a mut Vec<device::Act>,
+) -> Option<Side<'a>> {
+    let matched = device.matched()?;
+    Some(Side {
+        matched,
+        private,
+        acts,
+    })
+}
+
 /// Shows the selection of the active tab.
 fn inspect(
     ui: &mut Ui,
     document: &mut Document,
     tabs: &mut Tabs,
     inspector: &mut Inspector,
+    device: Option<Side<'_>>,
     requests: &mut Vec<Request>,
 ) {
     let shown = tabs.active_mut().and_then(|tab| {
@@ -308,6 +332,7 @@ fn inspect(
         items,
         wires,
         computed: document.computed(),
+        device,
     };
     inspector.show(ui, view);
     if let Some(site) = inspector.take_wanted() {
@@ -365,6 +390,7 @@ fn variables(
     document: &mut Document,
     inspector: &mut Inspector,
     panel: &mut VariablePanel,
+    device: Option<Side<'_>>,
     requests: &mut Vec<Request>,
 ) {
     let top = document.shown().map(|project| project.project().top());
@@ -373,7 +399,7 @@ fn variables(
         ui.weak("The project has errors");
         return;
     };
-    panel.show(ui, inspector, &picture, access, requests);
+    panel.show(ui, inspector, &picture, access, device, requests);
 }
 
 /// Returns the reason why the project cannot be changed, if there is one.

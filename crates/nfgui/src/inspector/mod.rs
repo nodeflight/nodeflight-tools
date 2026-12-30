@@ -27,6 +27,7 @@
 
 mod block;
 mod describe;
+mod device;
 mod dropdown;
 mod entry;
 mod form;
@@ -49,11 +50,15 @@ use nf_app::{Site, Version};
 use nf_core::compile::Computed;
 use nf_diagram::{Edit, ItemId, Picture, WireId};
 
+use crate::device::Write;
 use crate::document::{Access, Document};
 use crate::focus::revealing;
 use crate::reason::Reason;
 use crate::tabs::TabId;
-use entry::{Outcome, Target};
+use device::DeviceValue;
+pub(crate) use device::{Labels, TEXTS, actions, declared, text};
+pub use device::{Side, keep};
+use entry::Target;
 use form::Form;
 pub(crate) use peripheral::user;
 pub use variables::VariablePanel;
@@ -77,6 +82,8 @@ pub struct View<'a> {
     pub items: Vec<ItemId>,
     pub wires: Vec<WireId>,
     pub computed: Option<&'a Computed>,
+    /// `None` without a device that has the configuration of the project.
+    pub device: Option<Side<'a>>,
 }
 
 /// What the panel is about.
@@ -151,7 +158,7 @@ enum Field {
     /// The user types.
     Typing {
         key: Key,
-        target: Target,
+        goal: Goal,
         /// Picture in which the first change was made.
         picture: Arc<Picture>,
         text: String,
@@ -196,10 +203,77 @@ enum Sight {
     Now,
 }
 
-/// Change that the project has not taken.
+/// Value that a text field shows and changes.
+#[derive(Debug, Clone, PartialEq)]
+enum Goal {
+    Project(Target),
+    Device(Box<DeviceValue>),
+}
+
+impl Goal {
+    fn present(&self, picture: &Picture) -> String {
+        match self {
+            Self::Project(target) => target.present(picture),
+            Self::Device(value) => value.present(),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Project(target) => target.label(),
+            Self::Device(value) => value.label(),
+        }
+    }
+
+    fn owner(&self) -> Owner {
+        match self {
+            Self::Project(_) => Owner::Project,
+            Self::Device(_) => Owner::Device,
+        }
+    }
+
+    /// Returns the change for a text whose entry has ended; `None` when it has no effect.
+    /// `shown` is the goal of the field on the window, `None` without the field.
+    fn change(
+        &self,
+        picture: &Picture,
+        text: &str,
+        shown: Option<&Self>,
+    ) -> Result<Option<Change>, String> {
+        let value = match self {
+            Self::Project(target) => {
+                let edit = target.edit(picture, text)?;
+                return Ok(edit.map(|edit| Change::Edit(Box::new(edit))));
+            }
+            Self::Device(value) => value,
+        };
+        let Some(write) = value.change(text)? else {
+            return Ok(None);
+        };
+        // A text acts on the device only from a field that the user sees, and in the unit
+        // that stands behind it.
+        match shown {
+            Some(Self::Device(shown)) if shown.kind == value.kind => {
+                Ok(Some(Change::Device(write)))
+            }
+            Some(_) => Err("[conflict error]: Declaration of param changed since entry".to_owned()),
+            None => Err("[device error]: Field left window, value not sent".to_owned()),
+        }
+    }
+}
+
+/// What a change is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Project,
+    Device,
+}
+
+/// Change that the project or the device has not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     key: Key,
+    owner: Owner,
     /// Description of the change.
     label: String,
     /// Text of the field; `None` for a list and a button.
@@ -209,9 +283,14 @@ pub struct Refusal {
 }
 
 impl fmt::Display for Refusal {
-    /// Writes the reason and names the change, for a message without its field.
+    /// Writes the reason and names the change, for a message without its field. AI clients see
+    /// the message, so it leaves out the reason of a device, which can have its values.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}\nNot applied: {}", self.reason, self.label)
+        match self.owner {
+            Owner::Project => self.reason.fmt(f)?,
+            Owner::Device => f.write_str("[device error]: Change of value not confirmed")?,
+        }
+        write!(f, "\nNot applied: {}", self.label)
     }
 }
 
@@ -227,23 +306,38 @@ struct Held {
 #[derive(Debug)]
 pub struct Outgoing {
     pub entry: Entry,
-    pub edit: Result<Edit, String>,
+    pub change: Result<Change, String>,
+}
+
+/// What a widget changes.
+#[derive(Debug)]
+pub enum Change {
+    Edit(Box<Edit>),
+    /// Changes the running device, and no file.
+    Device(Write),
 }
 
 /// What the user did in a widget to change something.
 #[derive(Debug)]
 pub struct Entry {
     pub key: Key,
+    owner: Owner,
     label: String,
     text: Option<String>,
     end: End,
 }
 
 impl Entry {
-    /// Returns the entry with the reason why the project has not taken its change.
+    /// Returns whether the change is one of the project, not of the device.
+    pub fn is_of_project(&self) -> bool {
+        self.owner == Owner::Project
+    }
+
+    /// Returns the entry with the reason why its change was not taken.
     pub fn refused(self, reason: Reason) -> Refusal {
         Refusal {
             key: self.key,
+            owner: self.owner,
             label: self.label,
             text: self.text,
             end: self.end,
@@ -294,6 +388,7 @@ impl Inspector {
             computed: view.computed,
             scopes,
             omitted,
+            device: view.device,
         };
         ScrollArea::vertical()
             .id_salt(salt)
@@ -333,7 +428,7 @@ impl Inspector {
         match &mut self.field {
             Field::Typing { is_drawn, .. } => {
                 if !std::mem::take(is_drawn) {
-                    self.commit(End::Gone);
+                    self.commit(End::Gone, None);
                 }
             }
             Field::Refused {
@@ -385,9 +480,12 @@ impl Inspector {
         }
     }
 
-    /// Commits the text that the user is typing, before an action on the project.
+    /// Commits the text that the user is typing, before an action on the project. A text for
+    /// the device stays in its field: the action is no wish to send it.
     pub fn flush(&mut self) {
-        self.commit(End::Elsewhere);
+        if self.is_typing() {
+            self.commit(End::Elsewhere, None);
+        }
     }
 
     /// Takes the changes since the last call, in their order.
@@ -402,11 +500,17 @@ impl Inspector {
 
     /// Returns whether the user is typing a text that the project does not have.
     pub fn is_typing(&self) -> bool {
-        matches!(self.field, Field::Typing { .. })
+        matches!(
+            &self.field,
+            Field::Typing {
+                goal: Goal::Project(_),
+                ..
+            }
+        )
     }
 
-    /// Returns whether a field has a text that the project does not have, also one that was
-    /// refused.
+    /// Returns whether a field has a text that the project or the device does not have, also
+    /// one that was refused.
     pub fn has_text(&self) -> bool {
         match &self.field {
             Field::Typing { .. } => true,
@@ -488,21 +592,22 @@ impl Inspector {
         }
     }
 
-    /// Sends the text that the user is typing.
-    fn commit(&mut self, end: End) {
+    /// Sends the text that the user is typing. `shown` is the present goal of its field, which
+    /// a text for the device needs.
+    fn commit(&mut self, end: End, shown: Option<&Goal>) {
         if !matches!(self.field, Field::Typing { .. }) {
             return;
         }
         if let Field::Typing {
             key,
-            target,
+            goal,
             picture,
             text,
             ..
         } = std::mem::take(&mut self.field)
         {
-            let mut outcome = target.edit(&picture, &text);
-            if let Ok(Some(edit)) = &mut outcome {
+            let mut change = goal.change(&picture, &text, shown);
+            if let Ok(Some(Change::Edit(edit))) = &mut change {
                 // The name of an item that is not selected any more, or that is one of
                 // a list, selects nothing.
                 let is_item = matches!(
@@ -517,13 +622,21 @@ impl Inspector {
                     edit.select.clear();
                 }
             }
-            self.send(key, target.label(), Some(text), end, outcome);
+            self.send(key, goal.owner(), goal.label(), Some(text), end, change);
         }
     }
 
-    fn send(&mut self, key: Key, label: String, text: Option<String>, end: End, outcome: Outcome) {
-        let edit = match outcome {
-            Ok(Some(edit)) => Ok(edit),
+    fn send(
+        &mut self,
+        key: Key,
+        owner: Owner,
+        label: String,
+        text: Option<String>,
+        end: End,
+        change: Result<Option<Change>, String>,
+    ) {
+        let change = match change {
+            Ok(Some(change)) => Ok(change),
             // Nothing differs any more.
             Ok(None) => return,
             Err(reason) => Err(reason),
@@ -535,11 +648,12 @@ impl Inspector {
         }
         let entry = Entry {
             key,
+            owner,
             label,
             text,
             end,
         };
-        self.outgoing.push(Outgoing { entry, edit });
+        self.outgoing.push(Outgoing { entry, change });
     }
 }
 

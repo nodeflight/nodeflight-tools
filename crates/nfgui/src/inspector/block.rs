@@ -199,6 +199,7 @@ fn argument(
         doc,
         details: describe::argument(kind),
         is_missing: present.is_none() && describe::is_required(kind),
+        is_other: false,
         // A port of a graph can have the name of a param.
         mark: match kind {
             ArgumentKind::Schedule { .. } => None,
@@ -361,6 +362,7 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
             Some(source) => *source == Source::Open,
             None => port.is_required,
         },
+        is_other: false,
         mark: match port.can_show {
             true => Mark::of(form.picture, block, port.name),
             false => None,
@@ -509,6 +511,7 @@ fn binding(form: &mut Form<'_>, ui: &mut Ui, block: &Block, name: &str, param: O
             None => "Not known".to_owned(),
         },
         is_missing: false,
+        is_other: false,
         mark: param.and_then(|_| Mark::of(form.picture, block, name)),
     };
     form.reveal(ui, &Sought::Binding(name.to_owned()));

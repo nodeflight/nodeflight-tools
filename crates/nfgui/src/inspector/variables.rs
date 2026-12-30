@@ -30,6 +30,7 @@ use nf_app::{
 use nf_core::model::ParamKind;
 use nf_diagram::Picture;
 
+use super::device::{self, Side, cover};
 use super::entry;
 use super::form::{Form, Hints};
 use super::{Area, Inspector, SCROLL_BAR, values};
@@ -46,6 +47,7 @@ const CHANGED_ONLY: &str = "Changed only";
 const FIELD: &str = "Variable ";
 const USE_DEFAULT: &str = "Use default of ";
 const REMOVE: &str = "Remove value ";
+const DEVICE_FIELD: &str = "Device variable ";
 
 /// Height of a row. All have the same, so that only those on the window are drawn.
 const HEIGHT: f32 = 24.0;
@@ -58,6 +60,11 @@ const UNIT: f32 = 44.0;
 const WIDTHS: [f32; 6] = [126.0, 132.0, 66.0, 124.0, 96.0, 24.0];
 /// Parts of the columns in the width beyond that.
 const SHARES: [f32; 6] = [0.4, 0.15, 0.1, 0.2, 0.15, 0.0];
+/// Width of the column with the values of the device, which stands behind the one with the
+/// values of the project while there is a device to compare with.
+const DEVICE: f32 = 156.0;
+/// Space for the two actions behind the field of a value of the device.
+const ACTIONS: f32 = 60.0;
 
 /// State of the panel between frames.
 #[derive(Debug, Default)]
@@ -80,9 +87,17 @@ struct List {
     rows: Vec<usize>,
 }
 
+/// Places in a row.
+struct Cells {
+    /// Those of [`VariableColumn::ALL`] and the button.
+    own: [Rect; 6],
+    /// `None` without a device to compare with.
+    device: Option<Rect>,
+}
+
 /// Look of a row.
 struct Row {
-    rect: Rect,
+    cells: Cells,
     /// The pointer has not left a button since its click.
     is_resting: bool,
 }
@@ -125,6 +140,7 @@ impl VariablePanel {
         inspector: &mut Inspector,
         picture: &Arc<Picture>,
         access: Access,
+        device: Option<Side<'_>>,
         requests: &mut Vec<Request>,
     ) {
         let pointer = ui.input(|input| input.pointer.latest_pos());
@@ -140,16 +156,23 @@ impl VariablePanel {
             computed: None,
             scopes: Vec::new(),
             omitted: 0,
+            device,
         };
         let area = ScrollArea::horizontal().id_salt("columns");
         area.auto_shrink(false).show(ui, |ui| {
-            let least = WIDTHS.iter().sum::<f32>() + SCROLL_BAR;
+            let has_device = form.device.is_some();
+            let least = least(has_device) + SCROLL_BAR;
             ui.set_width(ui.available_width().max(least));
             ui.spacing_mut().item_spacing.y = 0.0;
-            self.show_header(ui);
+            let device = self.show_header(ui, has_device);
             let list = List::follow(self.list.take(), picture.project(), &self.filter);
-            self.show_rows(ui, &mut form, &list, requests);
+            // The area of the rows scrolls only down, and a column can be out of the panel.
+            revealing(ui, |ui| self.show_rows(ui, &mut form, &list, requests));
             self.list = Some(list);
+            if let Some(title) = device {
+                let column = title.with_max_y(ui.clip_rect().bottom());
+                cover(&mut form, ui, column);
+            }
         });
     }
 
@@ -168,10 +191,13 @@ impl VariablePanel {
         });
     }
 
-    /// Shows the titles, which sort the rows.
-    fn show_header(&mut self, ui: &mut Ui) {
-        let rect = line(ui);
-        for (column, place) in VariableColumn::ALL.into_iter().zip(cells(rect)) {
+    /// Shows the titles, which sort the rows. Returns the place of the one of the device.
+    fn show_header(&mut self, ui: &mut Ui, has_device: bool) -> Option<Rect> {
+        let Cells { own, device } = Cells::new(line(ui), has_device);
+        if let Some(place) = device {
+            text(ui, place, "Device", ui.visuals().weak_text_color());
+        }
+        for (column, place) in VariableColumn::ALL.into_iter().zip(own) {
             let title = title(column);
             let mark = match self.filter.order {
                 VariableOrder::Column(own, direction) if own == column => match direction {
@@ -196,6 +222,7 @@ impl VariablePanel {
                 self.filter.order = self.filter.order.clicked(column);
             }
         }
+        device
     }
 
     fn show_rows(
@@ -216,7 +243,7 @@ impl VariablePanel {
         // The reason of a refusal has a line of its own below the row.
         let refused = form.inspector.refused_in(&Area::Variables);
         let refused = refused.and_then(|widget| {
-            let mut starts = [FIELD, USE_DEFAULT, REMOVE].into_iter();
+            let mut starts = [FIELD, USE_DEFAULT, REMOVE, DEVICE_FIELD].into_iter();
             let name = starts.find_map(|start| widget.strip_prefix(start))?;
             let is_own = |index: &usize| {
                 let own = list.row(*index).map(Variable::name);
@@ -233,6 +260,9 @@ impl VariablePanel {
                     let index = match &refused {
                         Some((row, widget)) if index == row + 1 => {
                             reason(ui, rect, form, widget);
+                            if widget.starts_with(DEVICE_FIELD) {
+                                cover(form, ui, rect);
+                            }
                             continue;
                         }
                         Some((row, _)) if index > *row => index - 1,
@@ -253,7 +283,7 @@ impl VariablePanel {
                     let builder = UiBuilder::new().max_rect(rect).scope_id(id);
                     let mut ui = ui.new_child(builder);
                     let row = Row {
-                        rect,
+                        cells: Cells::new(rect, form.device.is_some()),
                         is_resting: self.clicked.is_some(),
                     };
                     let button = match variable {
@@ -281,7 +311,7 @@ impl Row {
         requests: &mut Vec<Request>,
     ) -> Option<Response> {
         let name = param.name.as_str();
-        let [first, value, default, kind, file, last] = cells(self.rect);
+        let [first, value, default, kind, file, last] = self.cells.own;
         let button = Button::new(name).frame_when_inactive(false).truncate();
         let button = within(ui, first, "name", |ui| ui.add(button));
         crate::bars::name(&button, &format!("Show param {name}"));
@@ -307,6 +337,9 @@ impl Row {
         let weak = ui.visuals().weak_text_color();
         let behind = value.with_min_x(field.right() + GAP);
         text(ui, behind, &unit, ui.visuals().text_color());
+        if let Some(cell) = self.cells.device {
+            device_cell(ui, form, cell.with_min_y(cell.top() + above), param);
+        }
 
         let default_text = param.kind.text(&param.kind.default_value());
         let kind_text = kind_text(&param.kind);
@@ -329,7 +362,7 @@ impl Row {
     /// Shows a value that no param takes. Returns the button that removes it.
     fn stray(&self, ui: &mut Ui, form: &mut Form<'_>, stray: &StrayValue) -> Option<Response> {
         let name = stray.name.as_str();
-        let [first, value, default, kind, file, last] = cells(self.rect);
+        let [first, value, default, kind, file, last] = self.cells.own;
         let color = ui.visuals().warn_fg_color;
         let shown = stray.given.value.to_string();
         let (reason, help) = match &stray.reason {
@@ -408,22 +441,68 @@ fn line(ui: &mut Ui) -> Rect {
     ui.allocate_exact_size(size, Sense::hover()).0
 }
 
-/// Returns the places of the cells of a row.
-fn cells(row: Rect) -> [Rect; 6] {
-    let row = row.with_max_x(row.right() - SCROLL_BAR);
-    let more = (row.width() - WIDTHS.iter().sum::<f32>()).max(0.0);
-    let mut left = row.left();
-    std::array::from_fn(|index| {
-        let right = left + WIDTHS[index] + SHARES[index] * more;
-        let cell = Rect::from_min_max(pos2(left, row.top()), pos2(right - GAP, row.bottom()));
-        left = right;
-        // The button needs its whole width.
-        if index == WIDTHS.len() - 1 {
-            cell.with_max_x(right)
-        } else {
+/// Returns the least width of a row without the scroll bar.
+fn least(has_device: bool) -> f32 {
+    let device = if has_device { DEVICE } else { 0.0 };
+    WIDTHS.iter().sum::<f32>() + device
+}
+
+impl Cells {
+    fn new(row: Rect, has_device: bool) -> Self {
+        let row = row.with_max_x(row.right() - SCROLL_BAR);
+        let more = (row.width() - least(has_device)).max(0.0);
+        let place = |left: f32, right: f32| {
+            Rect::from_min_max(pos2(left, row.top()), pos2(right, row.bottom()))
+        };
+        let mut left = row.left();
+        let mut device = None;
+        let own = std::array::from_fn(|index| {
+            if has_device && index == 2 {
+                device = Some(place(left, left + DEVICE - GAP));
+                left += DEVICE;
+            }
+            let right = left + WIDTHS[index] + SHARES[index] * more;
+            // The button needs its whole width.
+            let gap = if index == WIDTHS.len() - 1 { 0.0 } else { GAP };
+            let cell = place(left, right - gap);
+            left = right;
             cell
-        }
-    })
+        });
+        Self { own, device }
+    }
+}
+
+/// Shows the value of a param on the device, and the actions when it is another one than in
+/// the project.
+fn device_cell(ui: &mut Ui, form: &mut Form<'_>, cell: Rect, param: &TunableParam) {
+    let name = param.name.as_str();
+    let row = form.device.as_ref().and_then(|side| side.matched.row(name));
+    let field = cell.with_max_x(cell.right() - ACTIONS);
+    within(ui, field, "device value", |ui| {
+        let doc = match &row {
+            Some(_) => format!("{name}, value on device differs from project"),
+            None => format!("{name}, value on device"),
+        };
+        let hints = Hints {
+            doc: &doc,
+            is_other: row.is_some(),
+            ..Hints::default()
+        };
+        let label = format!("{DEVICE_FIELD}{name}");
+        device::field(form, ui, &label, &param.name, &param.kind, hints);
+    });
+    if let Some(row) = row {
+        let place = cell.with_min_x(field.right() + GAP);
+        within(ui, place, "device actions", |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let icons = [icon::ARROW_FAT_LINE_LEFT, icon::ARROW_COUNTER_CLOCKWISE];
+            let names = [
+                format!("Keep variable {name} in project"),
+                format!("Revert variable {name} on device"),
+            ];
+            device::buttons(form, ui, row, icons, &names);
+        });
+    }
 }
 
 /// Shows a widget in a cell.
@@ -457,7 +536,8 @@ fn reason(ui: &mut Ui, place: Rect, form: &mut Form<'_>, widget: &str) {
     if let Some((reason, _)) = form.reason(widget) {
         let reason = &reason.to_string();
         let color = ui.visuals().error_fg_color;
-        text(ui, place, reason, color);
+        // The row has one line. The pointer shows the reason as it is.
+        text(ui, place, &reason.replace('\n', ", "), color);
         let response = ui.interact(place, ui.scope_id().with("reason"), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, reason));
         response.on_hover_text(reason);

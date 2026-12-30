@@ -19,18 +19,20 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, Button, Event, Id, Key as Press, Label, Layout, Response, RichText, Role, Sense,
-    Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, accesskit,
-    vec2,
+    Align, Align2, Button, Event, Id, Key as Press, Label, Layout, Rect, Response, RichText, Role,
+    Sense, Stroke, StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText,
+    accesskit, vec2,
 };
 use nf_core::compile::Computed;
 use nf_diagram::Picture;
 
+use super::device::{DeviceValue, Side};
 use super::dropdown::{self, Lines};
 use super::entry::{Outcome, Target};
 use super::shown::{self, Mark};
-use super::{Area, End, Field, Focus, Held, Inspector, Key, Sight, Sought};
+use super::{Area, Change, End, Field, Focus, Goal, Held, Inspector, Key, Owner, Sight, Sought};
 use crate::bars::keyed;
+use crate::device::Write;
 use crate::reason::Reason;
 
 /// Width of the names beside the fields.
@@ -47,6 +49,16 @@ pub(super) struct Form<'a> {
     pub(super) scopes: Vec<String>,
     /// Number of further instances.
     pub(super) omitted: usize,
+    /// Side of the device; `None` without one that has the configuration of the project.
+    pub(super) device: Option<Side<'a>>,
+}
+
+/// List of a value in a frame.
+pub(super) struct Choice<T> {
+    /// Place of the open list.
+    pub(super) list: Option<Rect>,
+    /// Chosen value, with the picture in which the list was opened.
+    pub(super) chosen: Option<(Arc<Picture>, T)>,
 }
 
 /// Words beside and under a field.
@@ -61,6 +73,8 @@ pub(super) struct Hints<'a> {
     pub(super) details: String,
     /// The compiler needs a value, and there is none.
     pub(super) is_missing: bool,
+    /// The value differs from the one beside it.
+    pub(super) is_other: bool,
     /// Box beside the caption, for a value that a block can show.
     pub(super) mark: Option<Mark>,
 }
@@ -117,11 +131,38 @@ impl Form<'_> {
         shape: Shape,
         hints: Hints<'_>,
     ) {
+        let goal = Goal::Project(target);
+        self.text_if(ui, name, goal, shape, hints, self.is_editable);
+    }
+
+    /// Shows a field for a value of the device. A change of it does not need a project that can
+    /// be changed.
+    pub(super) fn device_text(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        value: DeviceValue,
+        hints: Hints<'_>,
+        is_editable: bool,
+    ) {
+        let goal = Goal::Device(Box::new(value));
+        self.text_if(ui, name, goal, Shape::Line, hints, is_editable);
+    }
+
+    fn text_if(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        goal: Goal,
+        shape: Shape,
+        hints: Hints<'_>,
+        is_editable: bool,
+    ) {
         let key = self.key(name);
-        let mark = row(ui, &hints, self.is_editable, |ui| {
-            let present = target.present(self.picture);
-            if self.is_editable {
-                self.field(ui, &key, target, present, shape)
+        let mark = row(ui, &hints, is_editable, |ui| {
+            let present = goal.present(self.picture);
+            if is_editable {
+                self.field(ui, &key, goal, present, shape)
             } else {
                 fixed(ui, name, &present)
             }
@@ -133,7 +174,7 @@ impl Form<'_> {
         &mut self,
         ui: &mut Ui,
         key: &Key,
-        target: Target,
+        goal: Goal,
         present: String,
         shape: Shape,
     ) -> Response {
@@ -194,7 +235,7 @@ impl Form<'_> {
             _ => false,
         };
         if response.changed() || is_resumed {
-            self.typed(key, target, text);
+            self.typed(key, goal.clone(), text);
         }
         let is_typing =
             matches!(&self.inspector.field, Field::Typing { key: own, .. } if own == key);
@@ -211,11 +252,12 @@ impl Form<'_> {
                 input.pointer.any_pressed() && !position.is_some_and(|p| response.rect.contains(p))
             });
             if response.lost_focus() || is_pressed_elsewhere {
-                self.inspector.commit(if is_entered {
+                let end = if is_entered {
                     End::Enter(response.id)
                 } else {
                     End::Elsewhere
-                });
+                };
+                self.inspector.commit(end, Some(&goal));
             }
         }
         response
@@ -223,17 +265,17 @@ impl Form<'_> {
 
     /// Keeps a text that differs from the project. The first change fixes the picture
     /// that it belongs to.
-    fn typed(&mut self, key: &Key, target: Target, new: String) {
+    fn typed(&mut self, key: &Key, goal: Goal, new: String) {
         match &mut self.inspector.field {
             Field::Typing { key: own, text, .. } if own == key => *text = new,
             _ => {
                 // The entry in another field ends with the press or the key that leads
                 // here, so there is none to lose.
-                self.inspector.commit(End::Elsewhere);
+                self.inspector.commit(End::Elsewhere, None);
                 self.inspector.answer(key);
                 self.inspector.set_field(Field::Typing {
                     key: key.clone(),
-                    target,
+                    goal,
                     picture: self.picture.clone(),
                     text: new,
                     is_drawn: true,
@@ -303,10 +345,49 @@ impl Form<'_> {
         options: impl FnOnce(&Picture) -> Vec<Entry<T>>,
         edit: impl FnOnce(&Picture, T) -> Outcome,
     ) {
+        let choice = self.list_if(ui, name, present, hints, options, self.is_editable);
+        if let Some((picture, value)) = choice.chosen {
+            self.send(self.key(name), edit(&picture, value));
+        }
+    }
+
+    /// Shows a list for a value of the device, as [`device_text`](Self::device_text) shows a
+    /// field.
+    pub(super) fn device_choice<T>(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        present: &str,
+        hints: Hints<'_>,
+        options: Vec<(String, T)>,
+        is_editable: bool,
+    ) -> Choice<T> {
+        let entry = |(text, value)| Entry {
+            text,
+            note: String::new(),
+            value: Some(value),
+        };
+        let entries = |_: &Picture| options.into_iter().map(entry).collect();
+        self.list_if(ui, name, present, hints, entries, is_editable)
+    }
+
+    fn list_if<T>(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        present: &str,
+        hints: Hints<'_>,
+        options: impl FnOnce(&Picture) -> Vec<Entry<T>>,
+        is_editable: bool,
+    ) -> Choice<T> {
         let key = self.key(name);
         let filter = ui.scope_id().with((&key, "filter"));
-        let mark = row(ui, &hints, self.is_editable, |ui| {
-            if !self.is_editable {
+        let mut choice = Choice {
+            list: None,
+            chosen: None,
+        };
+        let mark = row(ui, &hints, is_editable, |ui| {
+            if !is_editable {
                 return fixed(ui, name, present);
             }
             // The filter has a text, empty at first, while its list is open.
@@ -332,13 +413,16 @@ impl Form<'_> {
             ui.ctx().accesskit_node_builder(shown.response.id, |node| {
                 node.set_label(name);
             });
-            match shown.inner {
-                Some(Some((picture, value))) => {
-                    self.release(&key);
-                    let outcome = edit(&picture, value);
-                    self.send(key.clone(), outcome);
+            match shown.list {
+                Some((chosen, place)) => {
+                    if chosen.is_some() {
+                        self.release(&key);
+                    }
+                    choice = Choice {
+                        list: Some(place),
+                        chosen,
+                    };
                 }
-                Some(None) => {}
                 None => {
                     ui.data_mut(|data| data.remove::<String>(filter));
                     self.release(&key);
@@ -347,6 +431,7 @@ impl Form<'_> {
             shown.response
         });
         self.marked(ui, &hints, mark);
+        choice
     }
 
     /// Shows a button. `edit` makes the edit in the picture that the button was
@@ -409,8 +494,17 @@ impl Form<'_> {
             Ok(Some(edit)) => edit.label.clone(),
             Ok(None) | Err(_) => key.name.clone(),
         };
+        let change = outcome.map(|edit| edit.map(|edit| Change::Edit(Box::new(edit))));
         self.inspector
-            .send(key, label, None, End::Elsewhere, outcome);
+            .send(key, Owner::Project, label, None, End::Elsewhere, change);
+    }
+
+    /// Sends a change of the device from the widget with an accessible name.
+    pub(super) fn send_write(&mut self, name: &str, label: String, write: Option<Write>) {
+        let key = self.key(name);
+        let change = Ok(write.map(Change::Device));
+        self.inspector
+            .send(key, Owner::Device, label, None, End::Elsewhere, change);
     }
 
     /// Returns the picture in which the use of a widget began, which is the present
@@ -556,7 +650,7 @@ fn row(
                 unnamed(ui, RichText::new(hints.unit), None, f32::INFINITY);
             }
             let response = control(ui);
-            if hints.is_missing {
+            if hints.is_missing || hints.is_other {
                 let stroke = Stroke::new(1.5, ui.visuals().warn_fg_color);
                 let rect = response.rect.expand(1.0);
                 ui.painter()

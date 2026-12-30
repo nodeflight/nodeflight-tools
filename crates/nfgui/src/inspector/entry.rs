@@ -16,6 +16,7 @@
 
 //! Texts of the fields, and the commands for a new text.
 
+use nf_app::Snapshot;
 use nf_app::command::{Command, Constant, Setting};
 use nf_core::Shown;
 use nf_core::catalog::{
@@ -179,8 +180,7 @@ pub(super) fn kind_of<'a>(
 }
 
 /// Returns the declaration of the param of the project with a hierarchical name.
-fn declaration<'a>(picture: &'a Picture, name: &str) -> Option<&'a ParamKind> {
-    let project = picture.project();
+pub(super) fn declaration<'a>(project: &'a Snapshot, name: &str) -> Option<&'a ParamKind> {
     let mut path = project.project().top().path();
     let (instance, param) = match name.rsplit_once('/') {
         Some((instance, param)) => (instance, param),
@@ -480,7 +480,7 @@ impl Target {
             Self::OutportDoc(name) => graph.outports.get(name)?.doc.clone()?,
             Self::Value(name) => {
                 let given = picture.project().value(name).map(|(_, value)| value);
-                match (declaration(picture, name), given) {
+                match (declaration(picture.project(), name), given) {
                     (Some(kind), Some(value)) => kind.text(value),
                     (Some(kind), None) => kind.text(&kind.default_value()),
                     (None, Some(value)) => value.to_string(),
@@ -536,7 +536,7 @@ impl Target {
                 return enter_argument(picture, block, argument, text);
             }
             Self::Value(param) => {
-                let kind = declaration(picture, param);
+                let kind = declaration(picture.project(), param);
                 let kind = kind.ok_or_else(|| format!("[edit error]: Unknown param {param}"))?;
                 let given = picture.project().value(param).map(|(_, value)| value);
                 let present = given.cloned().unwrap_or_else(|| kind.default_value());
@@ -656,7 +656,7 @@ const PRIORITIES: Bounds<i32> = Bounds {
 };
 
 /// Reads a value for a param; `None` for the present one.
-fn constant(
+pub(super) fn constant(
     of: &str,
     kind: &ParamKind,
     present: &ParamValue,
