@@ -24,6 +24,8 @@ use nfcp::param::{List, Parameter, ParameterName, Setting, Summary, Value};
 use nfcp::state::ChipId;
 use nfcp::{Clock, Error, Session, Transport};
 
+use crate::deploy::Changed;
+use crate::failure::Failure;
 use crate::partial::Progress;
 use crate::{show, values};
 
@@ -85,6 +87,70 @@ impl Parameters {
     /// Reports whether a device that answered `summary` has these values.
     pub(crate) fn is_same(&self, summary: &Summary) -> bool {
         summary.digest == self.digest()
+    }
+}
+
+/// Answer of a device to the requests for its parameters.
+#[derive(Debug)]
+pub enum Listing {
+    Known(Parameters),
+    /// The device does not tell its parameters. The error is its answer.
+    Refused(Error),
+}
+
+impl Listing {
+    /// Reads the parameters as [`Parameters::read`] does. A refusal of the device is a value.
+    /// The answer during a load is an error: it says nothing about the time after it.
+    pub fn read<T: Transport, C: Clock>(session: &mut Session<'_, T, C>) -> Result<Self, Error> {
+        match Parameters::read(session) {
+            Ok(parameters) => Ok(Self::Known(parameters)),
+            Err(error) if is_refusal(&error) => Ok(Self::Refused(error)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Reports whether a device that answered `current` has these values. `None` is a device
+    /// that does not tell its parameters.
+    pub(crate) fn is_same(&self, current: Option<&Summary>) -> bool {
+        match (self, current) {
+            (Self::Known(parameters), Some(current)) => parameters.is_same(current),
+            (Self::Refused(_), None) => true,
+            _ => false,
+        }
+    }
+
+    /// Checks that the device still gives this answer, with one request.
+    pub(crate) fn check<T: Transport, C: Clock>(
+        &self,
+        session: &mut Session<'_, T, C>,
+    ) -> Result<(), Failure> {
+        if self.is_same(summary(session)?.as_ref()) {
+            Ok(())
+        } else {
+            Err(Changed::Parameters.into())
+        }
+    }
+}
+
+/// Requests the digest of the parameters and the number of writes; `None` when the device
+/// does not tell them.
+pub(crate) fn summary<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+) -> Result<Option<Summary>, Error> {
+    match session.parameter_summary() {
+        Ok(summary) => Ok(Some(summary)),
+        Err(error) if is_refusal(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Reports whether the device answers that it does not tell its parameters. `Busy` is the
+/// answer during a load, and says nothing about the time after it.
+fn is_refusal(error: &Error) -> bool {
+    match error {
+        Error::Rejected { .. } => true,
+        Error::Failure { failure, .. } => *failure != nfcp::Failure::Busy,
+        _ => false,
     }
 }
 

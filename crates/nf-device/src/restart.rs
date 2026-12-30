@@ -19,8 +19,12 @@
 use std::time::Duration;
 
 use nfcp::mgmt::LogMessage;
-use nfcp::state::LoadStatus;
+use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Clock, Error, Session, Transport};
+
+use crate::deploy::Changed;
+use crate::failure::Failure;
+use crate::parameters::Listing;
 
 /// Time for a restart with the load of the configuration.
 const RESTART_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,4 +63,24 @@ pub fn restart<T: Transport, C: Clock>(
     session.load_status()?;
     let logs = session.take_logs();
     Ok(Restarted { load, logs })
+}
+
+/// Restarts the device that the user has seen, as [`restart`] does. `chip` is its chip ID and
+/// `parameters` its answer from then, whose values the restart drops.
+///
+/// Waits up to 10 s for the end of a load in progress. Another chip or another answer is
+/// [`Failure::Changed`], and the device is not restarted. The protocol has no restart with a
+/// condition: a write between the comparison and the restart is lost.
+pub fn restart_seen<T: Transport, C: Clock>(
+    session: &mut Session<'_, T, C>,
+    chip: Option<&ChipId>,
+    parameters: &Listing,
+) -> Result<Restarted, Failure> {
+    Changed::check_chip(chip, session.chip_id()?.as_ref())?;
+    // The device refuses to tell its parameters and to restart before.
+    if wait_loaded(session)? == LoadStatus::Loading {
+        return Err(Error::LoadTimeout.into());
+    }
+    parameters.check(session)?;
+    Ok(restart(session)?)
 }

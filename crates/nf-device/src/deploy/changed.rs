@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Difference between a device and the look that a deployment is based on.
+//! Difference between a device and what the user has seen of it before a deployment or a
+//! restart.
 
 use nfcp::file::DevicePath;
 use nfcp::state::{ChipId, LoadStatus};
@@ -22,7 +23,8 @@ use nfcp::state::{ChipId, LoadStatus};
 use crate::failure::Failure;
 use crate::show;
 
-/// First difference that a deployment finds since the look that it is based on.
+/// First difference that a deployment finds since the look that it is based on. A restart
+/// finds `Chip` and `Parameters` only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changed {
     /// The look was one for another build.
@@ -48,6 +50,15 @@ pub enum Changed {
 }
 
 impl Changed {
+    /// Compares the chip ID that the user has seen with the one that answers.
+    pub(crate) fn check_chip(seen: Option<&ChipId>, found: Option<&ChipId>) -> Result<(), Failure> {
+        if seen == found {
+            return Ok(());
+        }
+        let (seen, found) = (seen.cloned(), found.cloned());
+        Err(Self::Chip { seen, found }.into())
+    }
+
     pub(crate) fn messages(&self) -> Vec<String> {
         let headline = match self {
             Self::Build => "Expected build of look, found other build".to_owned(),

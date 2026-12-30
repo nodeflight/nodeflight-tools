@@ -51,12 +51,12 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
 | `since_start` | `Changes`: the parameters that were set on the running device, and whether a project of any wiring can keep their values |
 | `remove` | `remove`: removal of one file that the configuration of the device does not use |
-| `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `write` and `set` for one value |
+| `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `Listing`: these, or the refusal to tell them; `write` and `set` for one value |
 | `monitor` | Choice of a monitor: `choose` for one stream, `choose_live` for live values, and `MonitorError` |
 | `live` | `LiveValues`: the present values of many sources, and its events |
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
-| `restart` | Restart, and the wait for the end of a load |
+| `restart` | Restart, also with a comparison before it, and the wait for the end of a load |
 | `values`, `show` | Syntax, type and range of a value; texts of a load, a log line, a value, the heap and a schedule |
 | `load` | `StoppedLoad`: place, reason, item of the project and log; `Stop::of` finds the item for a load status |
 | `local` | Files of the host. `create`: a new file, never in place of another one; `replace`: another content for an existing file in one step; `write`: one of both |
@@ -162,6 +162,22 @@ after the last one: the device would load old and new files together. After
 | `Unchanged` | No file written, no restart requested |
 | `Known` | Answers of the device: content of every file, temporary files, restart, configuration |
 | `Unreachable` | The device did not answer, or another chip answers in its place. The last known step of every file |
+
+## Restart
+
+`restart::restart` restarts the device and waits up to 30 s for the end of the load.
+`restart::restart_seen` does the same for the device that the user has seen. It takes the chip
+ID and a `parameters::Listing`: `Known` with the `Parameters`, or `Refused` for a device that
+does not tell them. `Listing::read` returns either.
+
+| Difference | Result |
+| - | - |
+| Another chip ID, or an ID on one side only | `Failure::Changed` with `Changed::Chip` |
+| Other values, or parameters that the device tells at one of both times only | `Failure::Changed` with `Changed::Parameters` |
+
+After a difference, the device is not restarted. A restart since then is no difference by
+itself. The function waits up to 10 s for a load in progress. NFCP has no restart with a
+condition: a write between the comparison and the restart is lost.
 
 ## Update
 

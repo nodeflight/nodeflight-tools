@@ -24,7 +24,6 @@ use nfcp::client::{Comparison, UptimeSample};
 use nfcp::error::Failure as Refusal;
 use nfcp::file::{DevicePath, Directory, EntryName, Kind};
 use nfcp::identity::Identity;
-use nfcp::param::Summary;
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Clock, Error, Session, Transport};
 
@@ -34,7 +33,7 @@ use crate::build::Build;
 use crate::compatibility::{self, Firmware};
 use crate::failure::Failure;
 use crate::observer::{Observer, Reason};
-use crate::parameters::Parameters;
+use crate::parameters::{self, Listing, Parameters};
 use crate::restart;
 use crate::state::{self, Digests};
 
@@ -88,13 +87,6 @@ pub enum LookedParameters<'a> {
     /// The device does not tell its parameters. The restart can drop values that nobody has
     /// seen.
     Refused(&'a Error),
-}
-
-/// Answer of a device to the requests for its parameters.
-#[derive(Debug)]
-enum Listing {
-    Known(Parameters),
-    Refused(Error),
 }
 
 /// State of a device before the first write of a deployment.
@@ -202,10 +194,7 @@ impl Look {
         }
         // A restart since the look is no difference by itself: with the same values, nothing
         // is lost that the user has not seen.
-        if !self.has_values(summary(session)?.as_ref()) {
-            return Err(Changed::Parameters.into());
-        }
-        Ok(())
+        self.parameters.check(session)
     }
 
     /// Compares the parameters before the restart. `start` is a sample from before the
@@ -215,8 +204,8 @@ impl Look {
         session: &mut Session<'_, T, C>,
         start: &UptimeSample,
     ) -> Result<(), Failure> {
-        let current = summary(session)?;
-        if self.has_values(current.as_ref()) {
+        let current = parameters::summary(session)?;
+        if self.parameters.is_same(current.as_ref()) {
             return Ok(());
         }
         // A restart of the device by itself has dropped the seen values already, and can have
@@ -227,16 +216,6 @@ impl Look {
             return Ok(());
         }
         Err(Changed::Parameters.into())
-    }
-
-    /// Reports whether the device has the values of the look. `None` is a device that does
-    /// not tell its parameters.
-    fn has_values(&self, current: Option<&Summary>) -> bool {
-        match (&self.parameters, current) {
-            (Listing::Known(parameters), Some(current)) => parameters.is_same(current),
-            (Listing::Refused(_), None) => true,
-            _ => false,
-        }
     }
 }
 
@@ -251,11 +230,8 @@ impl Basis<'_> {
 
     fn check_chip(self, found: Option<&ChipId>) -> Result<(), Failure> {
         match self {
-            Self::Seen(look) if look.chip() != found => {
-                let (seen, found) = (look.chip().cloned(), found.cloned());
-                Err(Changed::Chip { seen, found }.into())
-            }
-            Self::Any | Self::Seen(_) => Ok(()),
+            Self::Any => Ok(()),
+            Self::Seen(look) => Changed::check_chip(look.chip(), found),
         }
     }
 }
@@ -296,11 +272,7 @@ pub fn look<T: Transport, C: Clock>(
         Err(Reason::Failed(failure)) => return Err(failure),
         Err(Reason::Stopped(never)) => match never {},
     };
-    let parameters = match Parameters::read(session) {
-        Ok(parameters) => Listing::Known(parameters),
-        Err(error) if is_refusal(&error) => Listing::Refused(error),
-        Err(error) => return Err(error.into()),
-    };
+    let parameters = Listing::read(session)?;
     // The answers from before and after a restart are no state of the device.
     if observed.start.is_before_restart(&session.sample_uptime()?) {
         return Err(Error::SessionRestarted.into());
@@ -412,26 +384,4 @@ fn others<T: Transport, C: Clock>(
         }
     }
     Ok(others)
-}
-
-/// Requests the digest of the parameters and the number of writes; `None` when the device
-/// does not tell them.
-fn summary<T: Transport, C: Clock>(
-    session: &mut Session<'_, T, C>,
-) -> Result<Option<Summary>, Error> {
-    match session.parameter_summary() {
-        Ok(summary) => Ok(Some(summary)),
-        Err(error) if is_refusal(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// Reports whether the device answers that it does not tell its parameters. `Busy` is the
-/// answer during a load, and says nothing about the time after it.
-fn is_refusal(error: &Error) -> bool {
-    match error {
-        Error::Rejected { .. } => true,
-        Error::Failure { failure, .. } => *failure != Refusal::Busy,
-        _ => false,
-    }
 }

@@ -65,8 +65,8 @@ pub enum Failure {
     Incompatible(Incompatible),
     /// The device has no volume for the files of the build, such as `/ext`.
     MissingVolume(String),
-    /// The device is another one, or in another state, than the look has shown that the
-    /// deployment is based on.
+    /// The device is another one, or in another state, than the user has seen before the
+    /// deployment or the restart.
     Changed(Box<Changed>),
     /// The device did not complete the load of the build.
     StoppedLoad(Box<StoppedLoad>),
