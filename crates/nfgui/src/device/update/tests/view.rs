@@ -359,17 +359,33 @@ fn a_content_that_the_board_has_leaves_nothing_to_cancel() {
     assert!(!has(&screen, "Keep USB cable in"));
 }
 
-/// Nothing runs on a board in the boot loader.
+/// A running board stops first. A board in the boot loader runs nothing until the end.
 #[test]
-fn only_a_running_board_has_the_warning_that_it_stops() {
+fn every_board_has_the_warning_for_its_state() {
+    const STOPS: &str = "Everything on the board stops, then it starts again with the new \
+                         firmware. Vehicle has to be safe to approach: no propellers, or no \
+                         motor power";
+    const STARTS: &str = "The board starts its firmware at the end. Vehicle has to be safe to \
+                          approach: no propellers, or no motor power";
+    let warnings = |update: Update, case: &Case| {
+        let screen = screen(update, &case.backups);
+        [STOPS, STARTS].map(|warning| has(&screen, warning))
+    };
     let case = Case::new("view_stops");
-    let warning = "Everything on the board stops";
-    assert!(has(&screen(case.question(), &case.backups), warning));
-    assert!(!has(&screen(case.unconnected(), &case.backups), warning));
+    assert_eq!(warnings(case.question(), &case), [true, false]);
+    assert_eq!(warnings(case.unconnected(), &case), [false, false]);
     case.board.press_button();
     let mut update = case.unconnected();
     case.look(&mut update);
     settle(&mut update);
-    assert!(question(&update).board().is_some());
-    assert!(!has(&screen(update, &case.backups), warning));
+    assert!(matches!(question(&update).board(), Some(Board::Looked(_))));
+    assert_eq!(warnings(update, &case), [false, true]);
+
+    let case = Case::new("view_stops_repair");
+    let mut update = case.question();
+    case.board.dfu().inject(350, Fault::Unplug);
+    case.start(&mut update);
+    case.go(&mut update, Way::TryAgain);
+    assert!(question(&update).is_repair());
+    assert_eq!(warnings(update, &case), [false, true]);
 }

@@ -110,13 +110,18 @@ const LINK_LOST: &str = "[file error]: Read ended, link to device lost";
 const READ_UPDATE: &str = "[file error]: Read ended by firmware update";
 const CONNECTION_ENDED: &str = "[file error]: Read ended with connection";
 
+/// Condition for work after which a board starts. The editor cannot know whether a vehicle is
+/// armed.
+const SAFE_VEHICLE: &str = "Vehicle has to be safe to approach: no propellers, or no motor power";
+
 /// Returns the warning before work that restarts a board. `next` is what the board starts with.
-/// The editor cannot know whether a vehicle is armed.
 fn stop_warning(next: &str) -> String {
-    format!(
-        "Everything on the board stops, then it starts again with {next}. Vehicle has to be safe \
-         to approach: no propellers, or no motor power"
-    )
+    format!("Everything on the board stops, then it starts again with {next}. {SAFE_VEHICLE}")
+}
+
+/// Returns the warning before work on a board that runs nothing until its end.
+fn start_warning() -> String {
+    format!("The board starts its firmware at the end. {SAFE_VEHICLE}")
 }
 
 /// Connection of the window. One device at a time.

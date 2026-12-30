@@ -1416,6 +1416,12 @@ therefore has this warning above its answers:
 > Everything on the board stops, then it starts again with the new firmware. Vehicle has to be safe
 > to approach: no propellers, or no motor power
 
+A board in the boot loader runs nothing until the end of an update or a repair, and has another
+one:
+
+> The board starts its firmware at the end. Vehicle has to be safe to approach: no propellers, or no
+> motor power
+
 Only a click on the start button, which has the name of the board, begins the update. No key does,
 and a click has no effect for a moment after a change of what the button does.
 
