@@ -67,6 +67,7 @@ use crate::panels::{self, OfferAnswer, Panels};
 use crate::picture::DueShot;
 use crate::pins::PinPanel;
 use crate::raise::{self, Move, Raise, WindowState};
+use crate::reason::Reason;
 use crate::sight;
 use crate::stages::{self, NewStage, Removal, RenamedStage, StageAct, StagePanel};
 use crate::start::{Destination, Start};
@@ -1192,7 +1193,7 @@ impl App {
                 })));
             }
             // The user made one change, so the error does not name one of its commands.
-            Err(error) => self.refuse(sequel, error.into_error().to_string()),
+            Err(error) => self.refuse(sequel, error.into_error()),
         }
         Sent::Open
     }
@@ -1278,13 +1279,17 @@ impl App {
     }
 
     /// Shows why an edit does not apply, where the user made it.
-    fn refuse(&mut self, sequel: Sequel, reason: String) {
+    fn refuse(&mut self, sequel: Sequel, reason: impl Into<Reason>) {
+        let reason = reason.into();
         match sequel {
             Sequel::Panel => self.toasts.error(reason),
             Sequel::Drawn(place) | Sequel::Cut { place, .. } | Sequel::Pasted { place, .. } => {
                 // The place has no meaning in another graph.
                 match self.tabs.canvas_of(place.tab, &place.graph) {
-                    Some(canvas) => canvas.report(reason, place.at),
+                    Some(canvas) => match reason {
+                        Reason::Project(error) => canvas.report_error(&error, place.at),
+                        Reason::Text(text) => canvas.report(text, place.at),
+                    },
                     None => self.toasts.error(reason),
                 }
             }
@@ -1298,7 +1303,7 @@ impl App {
                 self.dialog = Some(Dialog::Name { subject, name });
             }
             Sequel::Removal(mut question) => {
-                question.refusal = Some(reason);
+                question.refusal = Some(reason.to_string());
                 self.dialog = Some(Dialog::Remove(question));
             }
         }
@@ -1752,6 +1757,13 @@ impl App {
                 }
                 Err(reason) => name.refuse(reason),
             },
+            // The dialog would cover the item.
+            Some(NameAnswer::Show(site)) => {
+                match self.jump(|parts, document| parts.show(document, &site)) {
+                    Ok(()) => return,
+                    Err(reason) => name.refuse(reason),
+                }
+            }
             None => {}
         }
         self.dialog = Some(Dialog::Name { subject, name });

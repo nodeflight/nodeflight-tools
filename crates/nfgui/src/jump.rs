@@ -28,7 +28,7 @@ use crate::pins::PinPanel;
 use crate::tabs::Tabs;
 
 /// Returns an item of a graph with its kind.
-fn named(item: &GraphItem) -> String {
+pub fn named(item: &GraphItem) -> String {
     match item {
         GraphItem::Graph => "graph".to_owned(),
         GraphItem::Schedule(name) => format!("schedule {name}"),

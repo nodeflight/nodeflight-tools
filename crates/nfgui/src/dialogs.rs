@@ -24,13 +24,14 @@ use eframe::egui::{
     vec2,
 };
 use egui_phosphor::regular as icon;
-use nf_app::{Addition, Additions};
+use nf_app::{Addition, Additions, Site};
 use nf_diagram::{Edit, Labelling};
 use nf_mcp::http::{self, StartError};
 
 use crate::bars::counted;
 use crate::client::{self, ClientAccess, ClientError, Level};
 use crate::document::Document;
+use crate::reason::Reason;
 use crate::stages::{Choice, Fate, Removal};
 
 /// Answer to the question about unsaved changes.
@@ -64,10 +65,12 @@ pub enum LeftAnswer {
 }
 
 /// Answer to the question for a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NameAnswer {
     Create,
     Cancel,
+    /// Goes to the item that has the refused name.
+    Show(Site),
 }
 
 /// Field of a dialog for a name.
@@ -75,7 +78,7 @@ pub enum NameAnswer {
 pub struct NameField {
     pub text: String,
     /// Reason why the project has not taken the name.
-    pub refusal: Option<String>,
+    pub refusal: Option<Reason>,
     /// The field gets the focus in the next frame, with the text selected.
     is_due: bool,
 }
@@ -90,8 +93,8 @@ impl NameField {
     }
 
     /// Shows a reason and gives the field the focus back.
-    pub fn refuse(&mut self, reason: String) {
-        self.refusal = Some(reason);
+    pub fn refuse(&mut self, reason: impl Into<Reason>) {
+        self.refusal = Some(reason.into());
         self.is_due = true;
     }
 }
@@ -107,7 +110,7 @@ const CREATE: &str = "Create";
 /// Shows a dialog with a button per answer, the default one first. Returns the
 /// answer. `escape` is the one of the Escape key and of a click beside the dialog;
 /// without it, both do nothing.
-fn ask<T: Copy>(
+fn ask<T: Clone>(
     ctx: &Context,
     title: &str,
     text: impl FnOnce(&mut Ui),
@@ -124,7 +127,7 @@ fn ask<T: Copy>(
         ui.horizontal(|ui| {
             for (name, hint, answer) in answers {
                 if ui.button(*name).on_hover_text(*hint).clicked() {
-                    chosen = Some(*answer);
+                    chosen = Some(answer.clone());
                 }
             }
         });
@@ -578,9 +581,8 @@ fn name(
                 state.store(ui.ctx(), response.id);
                 response.request_focus();
             }
-            if let Some(reason) = &field.refusal {
-                let reason = RichText::new(reason).color(ui.visuals().error_fg_color);
-                ui.add(Label::new(reason).wrap());
+            if let Some(site) = field.refusal.as_ref().and_then(|reason| reason.show(ui)) {
+                entered = Some(NameAnswer::Show(site));
             }
         },
         &[

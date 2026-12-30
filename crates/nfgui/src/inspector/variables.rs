@@ -455,6 +455,7 @@ fn info(ui: &mut Ui, place: Rect, name: &str, facts: &[&str], help: &str) {
 /// Shows why the change of a widget in the row above was refused.
 fn reason(ui: &mut Ui, place: Rect, form: &mut Form<'_>, widget: &str) {
     if let Some((reason, _)) = form.reason(widget) {
+        let reason = &reason.to_string();
         let color = ui.visuals().error_fg_color;
         text(ui, place, reason, color);
         let response = ui.interact(place, ui.scope_id().with("reason"), Sense::hover());

@@ -31,6 +31,7 @@ use super::entry::{Outcome, Target};
 use super::shown::{self, Mark};
 use super::{Area, End, Field, Focus, Held, Inspector, Key, Sight, Sought};
 use crate::bars::keyed;
+use crate::reason::Reason;
 
 /// Width of the names beside the fields.
 const CAPTION: f32 = 92.0;
@@ -440,15 +441,19 @@ impl Form<'_> {
 
     /// Shows why the change of a button was refused.
     pub(super) fn refusal(&mut self, ui: &mut Ui, name: &str) {
-        if let Some((reason, _)) = self.reason(name) {
-            let text = RichText::new(reason).color(ui.visuals().error_fg_color);
-            ui.add(Label::new(text).wrap());
+        let Some((reason, _)) = self.reason(name) else {
+            return;
+        };
+        if let Some(site) = reason.show(ui) {
+            self.inspector.wanted = Some(site);
+            // The user has read the reason, so no message repeats it.
+            self.inspector.field = Field::None;
         }
     }
 
     /// Returns the reason why the change of a widget was refused, for a text in this
     /// frame, and whether it is the first one.
-    pub(super) fn reason(&mut self, name: &str) -> Option<(&str, bool)> {
+    pub(super) fn reason(&mut self, name: &str) -> Option<(&Reason, bool)> {
         let key = self.key(name);
         match &mut self.inspector.field {
             Field::Refused { refusal, sight, .. } if refusal.key == key => {

@@ -175,6 +175,55 @@ fn a_label_is_added_by_hand() {
     assert_eq!(lines[0], "+label speed from=\"src.out\" {");
 }
 
+/// The user asks for a name that a block has, goes to the block, and chooses another one.
+#[test]
+fn a_taken_name_leads_to_its_item() {
+    let lines = changed(WIRED, |editor| {
+        let place = at(editor, 200.0, 300.0);
+        editor.choose(place, "Add label");
+        create(editor, "mid");
+        assert!(editor.has("[edit error]: Duplicate label mid, used by block mid"));
+        editor.press("Show block mid");
+        editor.settle();
+        assert!(!editor.has("Name of the label"));
+        assert_eq!(editor.value("Name"), "mid");
+        editor.choose(place, "Add label");
+        create(editor, "speed");
+    });
+    assert_eq!(lines[0], "+label speed {");
+
+    let place = place(LABELLED);
+    let mut editor = open(&place);
+    let label = flags(&editor, "empty")[0];
+    editor.choose(label, "Rename");
+    editor.write("mid");
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    editor.press("Show block mid");
+    editor.settle();
+    assert_eq!(editor.value("Name"), "mid");
+    editor.enter("Name", "speed");
+    assert!(editor.has("[edit error]: Duplicate block speed, used by label speed"));
+    editor.press("Show label speed");
+    editor.settle();
+    assert_eq!(editor.value("Name of label"), "speed");
+    assert!(!editor.has_part("Duplicate"));
+    assert!(!editor.is_enabled("Undo"));
+}
+
+#[test]
+fn a_tap_is_added_and_wired() {
+    let lines = changed(LABELLED, |editor| {
+        editor.menu(at(editor, 200.0, 240.0));
+        editor.click("Add tap");
+        editor.press("Tap label empty");
+        editor.settle();
+        assert_eq!(flags(editor, "empty").len(), 3);
+        assert!(editor.has("Tap of label") && editor.has("0 readers"));
+    });
+    assert!(lines.contains(&"+tag t2 {".to_owned()), "{lines:#?}");
+}
+
 #[test]
 fn an_input_is_connected_to_a_label() {
     let lines = changed(LABELLED, |editor| {

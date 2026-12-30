@@ -44,13 +44,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use eframe::egui::{Id, ScrollArea, Ui};
-use nf_app::Version;
 use nf_app::command::Command;
+use nf_app::{Site, Version};
 use nf_core::compile::Computed;
 use nf_diagram::{Edit, ItemId, Picture, WireId};
 
 use crate::document::{Access, Document};
 use crate::focus::revealing;
+use crate::reason::Reason;
 use crate::tabs::TabId;
 use entry::{Outcome, Target};
 use form::Form;
@@ -129,6 +130,8 @@ pub struct Inspector {
     outgoing: Vec<Outgoing>,
     /// Refusals whose field is gone, for a message.
     lost: Vec<Refusal>,
+    /// Item with a refused name that the user goes to.
+    wanted: Option<Site>,
 }
 
 /// Place in the fields of the selection.
@@ -202,7 +205,7 @@ pub struct Refusal {
     /// Text of the field; `None` for a list and a button.
     text: Option<String>,
     end: End,
-    reason: String,
+    reason: Reason,
 }
 
 impl fmt::Display for Refusal {
@@ -238,7 +241,7 @@ pub struct Entry {
 
 impl Entry {
     /// Returns the entry with the reason why the project has not taken its change.
-    pub fn refused(self, reason: String) -> Refusal {
+    pub fn refused(self, reason: Reason) -> Refusal {
         Refusal {
             key: self.key,
             label: self.label,
@@ -390,6 +393,11 @@ impl Inspector {
     /// Takes the changes since the last call, in their order.
     pub fn take(&mut self) -> Vec<Outgoing> {
         std::mem::take(&mut self.outgoing)
+    }
+
+    /// Takes the item with a refused name that the user goes to.
+    pub fn take_wanted(&mut self) -> Option<Site> {
+        self.wanted.take()
     }
 
     /// Returns whether the user is typing a text that the project does not have.

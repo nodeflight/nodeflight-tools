@@ -160,7 +160,7 @@ impl Panels<'_> {
             return parts(ui, document, self.tabs, self.catalog, self.requests);
         }
         if kind == PanelKind::Inspector {
-            return inspect(ui, document, self.tabs, self.inspector);
+            return inspect(ui, document, self.tabs, self.inspector, self.requests);
         }
         if kind == PanelKind::Stages {
             return stages(ui, document, self.tabs, self.stages, self.requests);
@@ -281,7 +281,13 @@ fn parts(
 }
 
 /// Shows the selection of the active tab.
-fn inspect(ui: &mut Ui, document: &mut Document, tabs: &mut Tabs, inspector: &mut Inspector) {
+fn inspect(
+    ui: &mut Ui,
+    document: &mut Document,
+    tabs: &mut Tabs,
+    inspector: &mut Inspector,
+    requests: &mut Vec<Request>,
+) {
     let shown = tabs.active_mut().and_then(|tab| {
         let shown = document.graph(tab.graph())?;
         Some((tab, shown))
@@ -304,6 +310,11 @@ fn inspect(ui: &mut Ui, document: &mut Document, tabs: &mut Tabs, inspector: &mu
         computed: document.computed(),
     };
     inspector.show(ui, view);
+    if let Some(site) = inspector.take_wanted() {
+        let version = picture.project().version();
+        let command = ViewCommand::ShowSite { version, site };
+        requests.push(Request::View(command));
+    }
 }
 
 /// Shows the stages of the project. New ones take the selection of the active tab.
