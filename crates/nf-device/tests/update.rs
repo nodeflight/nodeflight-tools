@@ -28,10 +28,9 @@ use nf_device::Failure;
 use nf_device::observer::{Observer, Progress, Reason, Step};
 use nf_device::update::{
     BackupError, BackupPlace, Changed, Content, Event, ExpectedChip, Failed, InternalFiles, Left,
-    LoaderBoard, NewFile, Options, OtherChip, Program, Reach, Recovery, Refused, Unchecked,
-    Updated, update,
+    LoaderBoard, NewFile, Options, OtherChip, Reach, Recovery, Refused, Unchecked, Updated, update,
 };
-use nf_dfu::simulator::{Command, Fault, Presence};
+use nf_dfu::simulator::{Command, Fault, Presence, Reset, Silence, Stuck};
 use nfcp::state::{ChipId, LoadStatus};
 
 const BOOT_LOADER: Reach<'static> = Reach::BootLoader {
@@ -211,13 +210,9 @@ fn a_stop_leaves_the_old_or_the_new_flash() {
         let target = TARGET.to_owned();
         let (expected, flash, presence) = match event.as_str() {
             "Device" => (Left::Running, case.old.flash(), None),
-            "BootLoaderFound" => {
-                let program = Program::Unread;
-                let target = Some(target);
-                let left = Left::BootLoader { program, target };
-                (left, case.old.flash(), Some(Presence::Attached))
+            "BootLoaderFound" | "Reading" | "BackupWritten" | "Writing" => {
+                (Left::Restarted, case.old.flash(), None)
             }
-            "Reading" | "BackupWritten" | "Writing" => (Left::Restarted, case.old.flash(), None),
             "FlashVerified" => {
                 let presence = Some(Presence::Attached);
                 (Left::Complete, case.new.flash(), presence)
@@ -238,6 +233,27 @@ fn a_stop_leaves_the_old_or_the_new_flash() {
         stops.push(event);
     }
     assert_eq!(stops.len(), 8, "{stops:?}");
+}
+
+/// The reset takes place all the same: nothing else frees the boot loader.
+#[test]
+fn a_stop_before_the_usb_reset_starts_the_old_firmware() {
+    let case = Case::new("device_update_stop_reset");
+    let stuck = Stuck {
+        silence: Silence::Stall,
+        reset: Reset::Frees,
+    };
+    case.board.dfu().inject(0, Fault::Stuck(stuck));
+    let mut observer = |event: Event| match event {
+        Event::BootLoaderReset => Err(()),
+        _ => Ok(()),
+    };
+    let failed = *case.update(nfcp(), &mut observer).unwrap_err();
+    assert!(matches!(failed.reason, Reason::Stopped(())));
+    assert_eq!(failed.left, Left::Restarted);
+    assert!(failed.repair.is_none());
+    assert!(case.board.flash() == case.old.flash());
+    assert!(matches!(case.board.dfu().presence(), Presence::Left(_)));
 }
 
 #[test]

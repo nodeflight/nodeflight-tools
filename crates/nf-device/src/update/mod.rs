@@ -32,6 +32,7 @@ mod meter;
 mod refused;
 mod repair;
 
+use std::convert::Infallible;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -270,11 +271,19 @@ impl<C: Connector> Job<'_, C> {
             program: Program::Unread,
             target,
         };
-        tell(observer, Event::BootLoaderFound)?;
         // A USB reset ends the connection, and the board stays at its port.
         let usb_port = self.connector.bus().port(&found);
         let requested_from = firmware.map(|firmware| firmware.target.as_str());
-        let mut client = loader::open(self.connector, &found, requested_from, left, observer)?;
+        let opened = tell(observer, Event::BootLoaderFound);
+        let opened = opened
+            .and_then(|()| loader::open(self.connector, &found, requested_from, left, observer));
+        let mut client = match opened {
+            Err(Reason::Stopped(stop)) if firmware.is_some() => {
+                self.start_again(&found, requested_from, left);
+                return Err(Reason::Stopped(stop));
+            }
+            opened => opened?,
+        };
         let result = self.replace(&mut client, &source, usb_port, left, repair, observer);
         let recovery = match result {
             Ok(recovery) => recovery,
@@ -298,6 +307,16 @@ impl<C: Connector> Job<'_, C> {
         client.leave()?;
         *left = Left::Started(recovery);
         self.verify(firmware, observer)
+    }
+
+    /// Starts the unchanged firmware after a stop that came before the boot loader was
+    /// open. An error leaves the boot loader running, which `left` tells.
+    fn start_again(&self, found: &FoundOf<C>, requested_from: Option<&str>, left: &mut Left) {
+        let mut observer = |_: Event| Ok::<(), Infallible>(());
+        let client = loader::open(self.connector, found, requested_from, left, &mut observer);
+        if client.is_ok_and(|client| client.leave().is_ok()) {
+            *left = Left::Restarted;
+        }
     }
 
     /// Checks the device over NFCP and restarts it in the boot loader.

@@ -76,9 +76,10 @@ fn a_failing_output_stops_the_update_outside_of_the_write() {
         assert_eq!(out.lines().count(), index);
         let state = match line.split(": ").next().unwrap() {
             "target" | "board" | "build" => "device: not changed, firmware runs\n",
-            "boot loader" => "device: flash not changed, boot loader runs\n",
             _ if line == "flash: verified" => "device: flash complete, boot loader runs\n",
-            "flash" | "backup" => "device: flash not changed, old firmware started\n",
+            "boot loader" | "flash" | "backup" => {
+                "device: flash not changed, old firmware started\n"
+            }
             "load" | "updated" => "device: flash complete, firmware started\n",
             _ => panic!("unknown line {line}"),
         };

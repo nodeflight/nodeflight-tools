@@ -212,8 +212,10 @@ with a start for a whole one.
 | `StartNotChecked` | The new firmware is not asked, with the reason |
 
 An observer can stop the update at every event. No event comes between `Writing` and
-`FlashVerified`, so a stop leaves the old or the new content. A stop at `FlashVerified`
-leaves the device in the boot loader.
+`FlashVerified`, so a stop leaves the old or the new content. A stop before the write starts
+the old firmware again when the update has started the boot loader. A stop at
+`BootLoaderReset` does the USB reset for this. A stop at `FlashVerified` leaves the device in
+the boot loader.
 
 ### Progress of an update
 
