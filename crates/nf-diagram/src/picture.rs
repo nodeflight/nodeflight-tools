@@ -534,6 +534,12 @@ impl Picture {
         quantity::type_of(&self.project, &self.path, &source, wire)
     }
 
+    /// Returns the type of the wires that start at an output or an inport; `None` when no known
+    /// module gives it.
+    pub(crate) fn start_type(&self, start: &WireId) -> Option<LinkType> {
+        quantity::type_of_start(&self.project, &self.path, start)
+    }
+
     /// Returns the type of a wire that carries a vector; `None` for another wire.
     pub fn vector(&self, wire: &WireId) -> Option<LinkType> {
         let link_type = self.link_type(wire);

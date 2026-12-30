@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use eframe::egui::{Key, KeyboardShortcut, Modifiers, ThemePreference};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphItem, Site, Snapshot, StepId, Version};
+use nf_core::model::WireReference;
 use nf_diagram::{
     Act, Alignment, Axis, Copied, Edit, ItemId, Labelling, Missing, Pasted, Point, Subsystem,
 };
@@ -163,6 +164,12 @@ pub enum Request {
         item: ItemId,
         at: Point,
     },
+    /// Adds the signal of a wire to the plot, by the start of the wire in the graph of a tab.
+    Plot {
+        tab: TabId,
+        graph: String,
+        start: WireReference,
+    },
     /// Opens the panel Inspector and gives it the focus of the keyboard.
     Inspect,
     /// Gives the focus of the keyboard to another part of the window.
@@ -268,7 +275,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
@@ -309,6 +316,7 @@ impl Action {
         Self::Panel(PanelKind::Variables),
         Self::Panel(PanelKind::Changes),
         Self::Panel(PanelKind::Log),
+        Self::Panel(PanelKind::Plot),
         Self::Settings,
         Self::Shortcuts,
     ];
@@ -348,6 +356,7 @@ impl Action {
             Self::Panel(PanelKind::Variables) => "Panel Variables",
             Self::Panel(PanelKind::Changes) => "Panel Changes",
             Self::Panel(PanelKind::Log) => "Panel Log",
+            Self::Panel(PanelKind::Plot) => "Panel Plot",
             Self::Settings => "Settings",
             Self::Shortcuts => "Keyboard shortcuts",
         }
@@ -394,6 +403,7 @@ impl Action {
             Self::Panel(PanelKind::Problems) => icon::WARNING_CIRCLE,
             Self::Panel(PanelKind::Variables) => icon::TABLE,
             Self::Panel(PanelKind::Log) => icon::SCROLL,
+            Self::Panel(PanelKind::Plot) => icon::CHART_LINE,
             Self::Settings => icon::GEAR,
             Self::Shortcuts => icon::KEYBOARD,
         }

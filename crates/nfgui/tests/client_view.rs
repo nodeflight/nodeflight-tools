@@ -214,7 +214,7 @@ fn a_panel_opens_and_closes() {
 #[test]
 fn the_panels_of_the_device_are_unknown_to_a_client() {
     let (_place, mut editor, client) = open("Read");
-    for (panel, tab) in [("device", "Device"), ("log", "Log")] {
+    for (panel, tab) in [("device", "Device"), ("log", "Log"), ("plot", "Plot")] {
         assert!(editor.has(tab));
         let mut set = |open: bool| {
             let arguments = json!({"panel": panel, "open": open});

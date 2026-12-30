@@ -83,6 +83,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 | Panel Variables | [Values of all params](#variables). The panel is a tab behind the panel Problems at first |
 | Panel Changes | [Unsaved changes](#unsaved-changes) with their items. The panel is a tab behind the panel Problems at first |
 | Panel Log | [Lines](#log-of-the-device) that the connected device logs. The panel is a tab behind the panel Problems at first |
+| Panel Plot | [Signals over time](#plot) that the user has chosen at the wires. The panel is a tab behind the panel Problems at first |
 | Status bar | Unsaved changes, read-only graphs, changed files, the access of an [AI client](#ai-client) while it is on, the [device](#device), and the [state of the check](#problems). A narrow bar has icons without their texts, which are then under the pointer |
 
 A drag of its tab moves a panel. A drop as a tab of the graph area, or of a whole row or
@@ -198,6 +199,7 @@ change of a setting counts.
 | Connect a [device](#device) | `Connect device` in the menu of the window, or `Connect...` in the panel Device |
 | Show the [present values](#live-values) of the device at the wires | `Live values` in the menu of the window or in the panel Device |
 | Read the [log](#log-of-the-device) of the device | The panel Log |
+| Choose a signal for the [plot](#plot) | `Plot signal` in the context menu of a wire, an output or an inport |
 | Show a [file of the device](#files-of-the-device), save a copy | `Files` in the panel Device |
 | [Update the firmware](#firmware-update) of a board, restore a backup | `Update firmware...` in the panel Device |
 | Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
@@ -1308,8 +1310,8 @@ before the device has given both, these lines are dropped.
 
 ### Plot
 
-The window does not open a plot yet, and the streams of a device do not reach it. This section
-describes the panel.
+The entry `Plot signal` in the menu of a wire, an output or an inport adds its signal to the
+panel Plot and shows the panel. The samples of a device do not reach the panel yet.
 
 A plot shows up to 16 signals of a device or of a [record](formats/README.md) over time. Signals
 with the same unit share a row with one axis, up to 8 in a row. Values of the type bool have rows
@@ -1350,8 +1352,20 @@ samples.
 - A record has one run. When the view has several, `<n> runs in <n> files` is beside `Save...`,
   and the files are `<name>-1.nfrec`, `<name>-2.nfrec` and so on.
 
+The editor keeps the signals of each project in its [state directory](#recovery), and no
+samples. A signal that the project has no longer stays in the plot until the project closes.
+
+- A graph with one instance has the signals of it. With several, the graph has to be open from the
+  graph above, by a double click on the instance.
+- A vector, a permit and a heartbeat have no single value, so their entry is dimmed.
+- A name that is too long for the list has `…` in place of its beginning. The tooltip has all of
+  it.
+- Pictures for an [AI client](#ai-client) cover the panel while it has samples or the window has a
+  device.
+
 | Text | Condition |
 | - | - |
+| `[plot error]: Cannot plot <output>` | The next line has the reason, such as a wire without a source or a project with errors |
 | `[limit error]: Too many signals, limit 16` | The plot takes no further signal |
 | `[file error]: Cannot write record, file -<n> exists` | One of several files exists. None is written |
 | `[io error]: Cannot write record, <reason>` | No new file is left, and an existing one stays as it was |
@@ -1615,8 +1629,8 @@ panel, with the [tools for the window](nfmcp.md#tools-for-the-window). This is n
 the project and no step of the undo history.
 
 - The window does not come to the front, and the keyboard stays where it is.
-- A client learns nothing of a connected [device](#device), does not know the panels Device
-  and Log, and cannot change a value on it.
+- A client learns nothing of a connected [device](#device), does not know the panels Device,
+  Log and Plot, and cannot change a value on it.
 - Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
   keys act on this selection, as on one of the user. See
   [Actions just after a change](#actions-just-after-a-change).
@@ -1651,7 +1665,7 @@ client, like everything that the client reads.
   do not limit it.
 - Other windows, the desktop and dialogs of the system, such as the one to choose a file, are
   not in it.
-- The [device](#device) is not in it: the panels Device and Log, the windows with a file of the
+- The [device](#device) is not in it: the panels Device, Log and Plot, the windows with a file of the
   device and for a [firmware update](#firmware-update), its text in the status bar, their tooltips,
   the dialog with the ports and the one about an update at the end of the program are covered in
   grey, and so are the [values of the device](#values-of-the-device) in the panels Inspector and
@@ -1711,9 +1725,10 @@ file, which a save and a discard remove. After a crash, the editor offers the
 texts when the project opens again, and names the files that others have changed
 since. `Restore` is one step of the undo history and writes no project file.
 
-The recovery files, the recent projects, the directory of the last build and the last
-[device](#device) of each project, the [settings](#settings), the token for an [AI client](#ai-client) and the size and position
-of the window are in the state directory of the user:
+The recovery files, the recent projects, the directory of the last build, the signals in the
+[plot](#plot) and the last [device](#device) of each project, the [settings](#settings), the token
+for an [AI client](#ai-client) and the size and position of the window are in the state directory
+of the user:
 
 | System | Directory |
 | - | - |

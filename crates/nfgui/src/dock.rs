@@ -60,11 +60,13 @@ pub enum PanelKind {
     Changes,
     /// Log of the device.
     Log,
+    /// Signals of the device over time.
+    Plot,
 }
 
 impl PanelKind {
     /// Every panel, in the order of the menu.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Project,
         Self::Catalog,
         Self::Stages,
@@ -75,6 +77,7 @@ impl PanelKind {
         Self::Variables,
         Self::Changes,
         Self::Log,
+        Self::Plot,
     ];
 
     /// Returns the text of the tab.
@@ -90,6 +93,7 @@ impl PanelKind {
             Self::Variables => "Variables",
             Self::Changes => "Changes",
             Self::Log => "Log",
+            Self::Plot => "Plot",
         }
     }
 }
@@ -103,11 +107,12 @@ const LEFT: [PanelKind; 4] = [
 ];
 
 /// Panels of the group below the graphs, which has the width for a table.
-const BELOW: [PanelKind; 4] = [
+const BELOW: [PanelKind; 5] = [
     PanelKind::Problems,
     PanelKind::Variables,
     PanelKind::Changes,
     PanelKind::Log,
+    PanelKind::Plot,
 ];
 
 /// Panels of the group at the right of both.
@@ -238,8 +243,8 @@ impl Dock {
 
     /// Adds a panel at its place in the default arrangement: the files, the catalog,
     /// the stages and the pins as tabs at the left of the window, the diagnostics, the
-    /// variables, the unsaved changes and the log as tabs below the graphs, the inspector and
-    /// the device as tabs at the right of both. Its tab comes to the front.
+    /// variables, the unsaved changes, the log and the plot as tabs below the graphs, the
+    /// inspector and the device as tabs at the right of both. Its tab comes to the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree
@@ -292,7 +297,11 @@ impl Dock {
                 let split = Linear::new_binary(LinearDir::Horizontal, [group, root], 0.24);
                 self.tree.root = Some(tiles.insert_container(split));
             }
-            PanelKind::Problems | PanelKind::Variables | PanelKind::Changes | PanelKind::Log => {
+            PanelKind::Problems
+            | PanelKind::Variables
+            | PanelKind::Changes
+            | PanelKind::Log
+            | PanelKind::Plot => {
                 if let Some(graphs) = graphs_group(tiles) {
                     self.split(graphs, group, LinearDir::Vertical, 0.8);
                 }
@@ -547,17 +556,17 @@ mod tests {
         }
     }
 
-    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes Log) Inspector Device)";
+    const DEFAULT: &str = "Horizontal(Project Catalog Stages Pins Vertical(graphs Problems Variables Changes Log Plot) Inspector Device)";
 
     #[test]
     fn a_panel_opens_at_its_default_place() {
         assert_eq!(Dock::default().outline(), DEFAULT);
         for order in [
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-            [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
-            [1, 2, 0, 3, 4, 9, 8, 7, 6, 5],
-            [3, 0, 6, 4, 1, 5, 7, 9, 2, 8],
-            [4, 7, 2, 8, 9, 5, 0, 3, 6, 1],
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+            [1, 2, 0, 3, 10, 4, 9, 8, 7, 6, 5],
+            [3, 0, 6, 4, 1, 5, 7, 9, 2, 8, 10],
+            [4, 10, 7, 2, 8, 9, 5, 0, 3, 6, 1],
         ] {
             let mut dock = Dock::default();
             for index in order {
@@ -598,7 +607,7 @@ mod tests {
         let json = serde_json::to_string(&change).expect("arrangement has a JSON form");
         assert_eq!(
             json,
-            r#"{"row":[{"share":3109,"part":{"tabs":{"before":["project","catalog"],"active":"pins","after":[]}}},{"share":6891,"part":{"column":[{"share":8000,"part":"graphs"},{"share":2000,"part":{"tabs":{"before":[],"active":"problems","after":["variables","changes","log"]}}}]}}]}"#
+            r#"{"row":[{"share":3109,"part":{"tabs":{"before":["project","catalog"],"active":"pins","after":[]}}},{"share":6891,"part":{"column":[{"share":8000,"part":"graphs"},{"share":2000,"part":{"tabs":{"before":[],"active":"problems","after":["variables","changes","log","plot"]}}}]}}]}"#
         );
         let mut again = Dock::new(parse(&json));
         assert_eq!(again.outline(), dock.outline());
@@ -625,6 +634,7 @@ mod tests {
             "variables",
             "changes",
             "log",
+            "plot",
         ];
         assert_eq!(names, expected);
     }

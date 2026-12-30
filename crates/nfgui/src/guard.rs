@@ -174,6 +174,8 @@ impl Guards {
             | Request::Stage { .. }
             | Request::Hardware(_)
             | Request::View(_)
+            // It names the output, and changes no file.
+            | Request::Plot { .. }
             | Request::AskAgain
             | Request::ShowClient
             | Request::ChooseDevice

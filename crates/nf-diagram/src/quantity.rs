@@ -95,6 +95,16 @@ impl WireQuantity {
     }
 }
 
+/// Returns the type of the wires from an output or an inport; `None` when no known module gives
+/// it.
+pub(crate) fn type_of_start(project: &Snapshot, path: &str, start: &WireId) -> Option<LinkType> {
+    match (&start.block, &start.port) {
+        (ItemId::Block(block), PortId::Output(output)) => project.output_type(path, block, output),
+        (ItemId::Inport(name), _) => project.inport_type(path, name),
+        _ => None,
+    }
+}
+
 /// Returns the type of the wire from the output or inport `source` to `target`; `None`
 /// when no known module gives it.
 pub(crate) fn type_of(
@@ -103,12 +113,7 @@ pub(crate) fn type_of(
     source: &WireId,
     target: &WireId,
 ) -> Option<LinkType> {
-    let of_source = match (&source.block, &source.port) {
-        (ItemId::Block(block), PortId::Output(output)) => project.output_type(path, block, output),
-        (ItemId::Inport(name), _) => project.inport_type(path, name),
-        _ => None,
-    };
-    of_source.or_else(|| match (&target.block, &target.port) {
+    type_of_start(project, path, source).or_else(|| match (&target.block, &target.port) {
         (ItemId::Block(block), PortId::Input(input)) => project.input_type(path, block, input),
         _ => None,
     })

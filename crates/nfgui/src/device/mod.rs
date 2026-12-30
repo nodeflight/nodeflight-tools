@@ -70,7 +70,7 @@ pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
 pub use job::Kind as JobKind;
-pub use live::{Live, Scene};
+pub use live::{Live, Scene, plotted, plotted_again};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
 pub use update::{Act as UpdateAct, Assignment, Choice as UpdateChoice};

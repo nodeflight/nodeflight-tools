@@ -54,7 +54,7 @@ fn known(kind: PanelKind) -> Option<Panel> {
         PanelKind::Inspector => Panel::Inspector,
         PanelKind::Problems => Panel::Problems,
         PanelKind::Variables => Panel::Variables,
-        PanelKind::Device | PanelKind::Log => return None,
+        PanelKind::Device | PanelKind::Log | PanelKind::Plot => return None,
         PanelKind::Changes => Panel::Changes,
     })
 }

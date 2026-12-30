@@ -31,6 +31,7 @@ use crate::document::{Access, Document, Question, ShownGraph};
 use crate::focus::{Focus, Part, revealing};
 use crate::inspector::{Inspector, Side, VariablePanel, View};
 use crate::pins::{self, PinPanel};
+use crate::plotter::Plotter;
 use crate::problems;
 use crate::stages::{self, StagePanel};
 use crate::tabs::{Tab, Tabs, graph_name};
@@ -53,6 +54,7 @@ pub struct Panels<'a> {
     pub variables: &'a mut VariablePanel,
     pub device: device::View<'a>,
     pub log: &'a mut device::LogPanel,
+    pub plotter: &'a mut Plotter,
     /// Gets the places that AI clients do not see.
     pub private: &'a mut Vec<Rect>,
     /// Gets whether the tooltip of a wire has a value of the device.
@@ -166,6 +168,12 @@ impl Panels<'_> {
             ui.weak("No open project");
             return;
         };
+        if kind == PanelKind::Plot {
+            if self.device.device.is_private() || self.plotter.has_samples() {
+                self.private.push(ui.max_rect().expand(FRAME));
+            }
+            return self.plotter.show(ui);
+        }
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.catalog, self.requests);
         }
@@ -259,6 +267,11 @@ pub fn request(
         CanvasEvent::Label(labelling) => Some(Request::Label {
             tab: tab.id(),
             labelling,
+        }),
+        CanvasEvent::Plot(start) => Some(Request::Plot {
+            tab: tab.id(),
+            graph,
+            start,
         }),
         CanvasEvent::Refused { at } => {
             tab.canvas().report(refusal(access, &graph), at);

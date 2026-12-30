@@ -24,15 +24,16 @@ use eframe::egui::Context;
 use nf_app::Snapshot;
 use nf_core::catalog::{self, DisplayUnit, LinkType, Module, Quantity, ValueType};
 use nf_core::compile::{Computed, Signal, Signals};
-use nf_core::model::{BlockKind, HierarchicalName};
+use nf_core::model::{BlockKind, HierarchicalName, WireReference};
 use nf_device::live::Event;
 use nf_diagram::{ItemId, Picture, WireId, WireValue, WireValues};
 use nfcp::monitor::Source;
 use nfcp::param::Value;
 
 use super::worker::{Run, Sought};
-use crate::document::{Document, Place};
+use crate::document::{Compiled, Document, Place};
 use crate::inspector::declared;
+use crate::plot;
 
 /// Age from which a value is not the present one.
 const EXPIRY: Duration = Duration::from_secs(2);
@@ -314,6 +315,61 @@ struct Aim<'a> {
     signals: &'a Signals,
 }
 
+/// Returns the signal of the wires from a start for a plot, or why it has none.
+pub fn plotted(
+    document: Option<&Document>,
+    scene: Option<Scene>,
+    start: &WireReference,
+) -> Result<plot::Signal, &'static str> {
+    let aim = match Aim::find(document, scene) {
+        Ok(aim) => aim,
+        Err(Barrier::Other(reason)) => return Err(reason),
+        Err(Barrier::Checking) => {
+            return Err(match document.map(Document::compiled) {
+                Some(Compiled::Errors | Compiled::Invalid(_)) => "The project has errors",
+                _ => "Check of project runs",
+            });
+        }
+    };
+    let instance = aim.instance.as_ref();
+    let signal = aim.signals.get(instance, start);
+    let signal = signal.ok_or("No source of wire")?;
+    let units = &aim.picture.project().project().catalog().units;
+    let starts = aim.picture.wire_starts();
+    let mut wires = starts.filter(|(_, _, own)| aim.signals.get(instance, own) == Some(signal));
+    let known = wires.find_map(|(wire, _, _)| quantity(aim.computed, instance, wire));
+    let known = known.map(|own| units.symbol_of(own));
+    let reading = Reading::new(aim.picture.project(), signal, known);
+    let signal = reading.and_then(|own| own.plotted());
+    signal.ok_or("Signal without single value")
+}
+
+/// Returns a signal of the present project by the name of its source, with the unit `unit` when
+/// its declaration has none; `None` for a source that the project does not have.
+pub fn plotted_again(project: &Snapshot, name: &str, unit: &str) -> Option<plot::Signal> {
+    let signal = match name.strip_prefix('@') {
+        Some(param) => Signal::Param(HierarchicalName::new(param)?),
+        None => {
+            let (block, output) = name.rsplit_once('.')?;
+            let block = HierarchicalName::new(block)?;
+            let mut outputs = module_of(project, &block)?.outputs.iter();
+            let link_type = outputs.find(|own| own.name == *output)?.signal.link_type();
+            Signal::Output {
+                block,
+                output: output.to_owned(),
+                link_type,
+            }
+        }
+    };
+    let reading = Reading::new(project, &signal, None)?;
+    let is_open = reading.unit.is_empty() && reading.value_type == ValueType::Float;
+    let reading = match is_open {
+        true => Reading::new(project, &signal, Some(unit.to_owned()))?,
+        false => reading,
+    };
+    reading.plotted()
+}
+
 impl<'a> Aim<'a> {
     fn find(document: Option<&'a Document>, scene: Option<Scene>) -> Result<Self, Barrier> {
         let Some(scene) = scene else {
@@ -452,6 +508,22 @@ impl Reading {
             value_type,
             chosen,
             unit,
+        })
+    }
+
+    /// Returns the signal for a plot; `None` for a name that no record can have.
+    fn plotted(self) -> Option<plot::Signal> {
+        let values = match self.value_type {
+            ValueType::Bool => plot::Values::Bool,
+            ValueType::Int => plot::Values::Int,
+            ValueType::Float => plot::Values::Float(match self.chosen {
+                Some(unit) => plot::Unit::AngularVelocity(unit),
+                None => plot::Unit::Stored(self.unit),
+            }),
+        };
+        Some(plot::Signal {
+            name: nf_record::Name::new(self.source.as_str())?,
+            values,
         })
     }
 

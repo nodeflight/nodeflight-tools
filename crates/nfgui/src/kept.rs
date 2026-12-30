@@ -39,10 +39,12 @@ const RECENT: &str = "recent.json";
 const SETTINGS: &str = "settings.json";
 /// File with the token of the AI clients.
 const TOKEN: &str = "client-token";
+/// Suffix of the file with the signals in the plot of a project.
+const PLOT: &str = "plot";
 /// Suffix of the file with the last board of a project.
 const BOARD: &str = "board";
 /// Directory with the files per project: the unsaved texts, the directory of the last
-/// build, the last board and what keeps a second editor away.
+/// build, the last board, the signals in the plot and what keeps a second editor away.
 const RECOVERY: &str = "recovery";
 /// Suffix of the file with the unsaved texts of a project.
 const TEXTS: &str = "json";
@@ -155,6 +157,23 @@ struct BoardFile {
     project: String,
     #[serde(with = "BoardPort")]
     board: PortIdentity,
+}
+
+/// Signal in the plot of a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlottedSignal {
+    /// Name of the source on the device.
+    pub name: String,
+    /// Symbol of the unit when the signal was chosen. It counts for an output whose unit
+    /// follows from its inputs, which only the graph with the wire tells.
+    pub unit: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PlotFile {
+    /// For a person who looks at the file.
+    project: String,
+    signals: Vec<PlottedSignal>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -360,6 +379,28 @@ impl Kept {
             board,
         };
         self.write(&project.file(BOARD), &json(&file))
+    }
+
+    /// Returns the signals that the plot of a project had last.
+    pub fn plotted(&self, project: &ProjectKey) -> Vec<PlottedSignal> {
+        let file = self.0.as_ref().and_then(|directory| {
+            let bytes = fs::read(directory.join(project.file(PLOT))).ok()?;
+            serde_json::from_slice(&bytes).ok()
+        });
+        file.map_or_else(Vec::new, |file: PlotFile| file.signals)
+    }
+
+    /// Remembers the signals in the plot of a project.
+    pub fn write_plotted(
+        &self,
+        project: &ProjectKey,
+        signals: Vec<PlottedSignal>,
+    ) -> Result<(), KeepError> {
+        let file = PlotFile {
+            project: project.path().display().to_string(),
+            signals,
+        };
+        self.write(&project.file(PLOT), &json(&file))
     }
 
     /// Writes the unsaved texts of a project in place of the last ones.

@@ -16,6 +16,8 @@
 
 //! State of the window.
 
+mod plotting;
+
 use std::path::PathBuf;
 use std::slice;
 use std::sync::Arc;
@@ -68,6 +70,8 @@ use crate::new_project::{NewProjectAnswer, NewProjectDialog, Target};
 use crate::panels::{self, OfferAnswer, Panels};
 use crate::picture::DueShot;
 use crate::pins::PinPanel;
+use crate::plot::Excerpt;
+use crate::plotter::{Plotter, Saves};
 use crate::raise::{self, Move, Raise, WindowState};
 use crate::reason::Reason;
 use crate::sight;
@@ -95,6 +99,9 @@ pub struct App {
     /// Belongs to the window, whatever project is open.
     device: Device,
     log: device::LogPanel,
+    /// Belongs to the open project.
+    plotter: Plotter,
+    saves: Saves,
     /// Places in the last frame that show the device. Pictures for AI clients leave them out.
     private: Vec<Rect>,
     /// Whether the tooltip of a wire has a value of the device in the last frame.
@@ -157,6 +164,8 @@ enum Purpose {
     },
     /// Place for a copy of a file of the device.
     Copy(Arc<device::Content>),
+    /// Place for samples of the plot.
+    Record(Excerpt),
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -353,6 +362,8 @@ impl App {
         let mut app = Self {
             device: Device::new(host.devices(), backups, wake.clone()),
             log: device::LogPanel::default(),
+            plotter: Plotter::new(Vec::new()),
+            saves: Saves::default(),
             private: Vec::new(),
             describes_value: false,
             host,
@@ -555,6 +566,7 @@ impl App {
         self.stages = StagePanel::default();
         self.pins = PinPanel::default();
         self.variables = VariablePanel::default();
+        self.plotter = Plotter::new(self.kept.plotted(document.key()));
         self.late_reads = None;
         self.dialog = match left {
             LeftTexts::None => None,
@@ -891,6 +903,10 @@ impl App {
                     self.toasts.error(error);
                 }
             },
+            (Purpose::Record(_), None) => {}
+            (Purpose::Record(excerpt), Some(path)) => {
+                self.saves.start(excerpt, path, self.wake.clone());
+            }
             (Purpose::Update(choice), path) => self.device.updates_mut().chosen(choice, path),
             (Purpose::NewProject { mut dialog, target }, path) => {
                 dialog.chosen(target, path);
@@ -1076,6 +1092,7 @@ impl App {
                     self.toasts.error(error);
                 }
             }
+            Request::Plot { tab, graph, start } => self.plot(tab, &graph, &start),
             Request::Inspect => {
                 self.dock.open(PanelKind::Inspector);
                 self.focus.go(Part::Panel(PanelKind::Inspector));
@@ -2525,6 +2542,7 @@ impl eframe::App for App {
         }
 
         self.follow_live();
+        self.follow_plot();
 
         // Everything that the user can click names the state from here on, and the
         // requests are carried out after the last widget.
@@ -2573,6 +2591,7 @@ impl eframe::App for App {
             variables: &mut self.variables,
             device,
             log: &mut self.log,
+            plotter: &mut self.plotter,
             private: &mut self.private,
             describes_value: &mut self.describes_value,
             focus: &mut self.focus,
@@ -2670,6 +2689,7 @@ impl eframe::App for App {
         if has_requests || has_changes {
             ctx.request_repaint();
         }
+        self.finish_plot(now);
         self.show_to_client();
         // A drag changes the panels in every frame until the release.
         if !ctx.input(|input| input.pointer.any_down()) {

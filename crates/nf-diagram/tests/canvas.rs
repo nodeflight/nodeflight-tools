@@ -479,6 +479,7 @@ fn a_menu_offers_what_its_target_can_do() {
             vec![
                 "Route automatically".to_owned(),
                 "Replace by label".to_owned(),
+                "Plot signal".to_owned(),
                 "Disconnect w.t".to_owned(),
             ],
         ),
@@ -490,6 +491,18 @@ fn a_menu_offers_what_its_target_can_do() {
         test.key(Key::Escape);
         assert!(!test.has(&expected[0]));
     }
+}
+
+#[test]
+fn a_plot_names_the_start_of_the_wire() {
+    let mut test = Test::with_mode(WIRES, Mode::ReadOnly);
+    test.menu(test.center("t: t"));
+    test.choose("Plot signal");
+    let events = std::mem::take(&mut test.window().events);
+    let [CanvasEvent::Plot(start)] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(start.to_string(), "t.t");
 }
 
 #[test]

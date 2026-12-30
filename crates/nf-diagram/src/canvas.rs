@@ -27,6 +27,7 @@ use egui_flowgraph::egui::{
 use egui_flowgraph::geom::{self, Hit, Point, Scene, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
 use nf_app::{GraphItem, Revisions, Site};
+use nf_core::model::WireReference;
 
 use crate::act::{Act, Copied, Labelling, Pasted, Subsystem};
 use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
@@ -166,6 +167,8 @@ pub enum CanvasEvent {
     Subsystem(Subsystem),
     /// The user asked for a label, which needs a name.
     Label(Labelling),
+    /// The user asked for the signal of the wires from this start over time.
+    Plot(WireReference),
     /// The user tried to change a graph in [`Mode::ReadOnly`].
     Refused { at: Point },
     /// The user opened a block by its name.
@@ -924,6 +927,7 @@ impl Canvas {
             }
             Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
             Choice::Fit => return self.fit(),
+            Choice::Plot(start) => return events.push(CanvasEvent::Plot(start)),
             Choice::Show(item) => {
                 self.select(item);
                 return ctx.request_repaint();

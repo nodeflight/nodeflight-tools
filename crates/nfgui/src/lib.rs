@@ -61,6 +61,7 @@ mod panels;
 mod picture;
 mod pins;
 pub mod plot;
+mod plotter;
 mod press;
 mod problems;
 mod raise;

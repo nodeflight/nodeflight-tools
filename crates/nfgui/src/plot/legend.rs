@@ -90,6 +90,26 @@ pub fn show(
     removed
 }
 
+/// Returns a name that is wider than `width` without its first characters; `None` for one that
+/// fits. The end tells the signals of a graph apart, since they share the names of the instances
+/// before it.
+fn shortened(ui: &Ui, name: &str, width: f32) -> Option<String> {
+    let fits = |text: &str| {
+        let text = WidgetText::from(text);
+        let text = text.into_galley(ui, Some(TextWrapMode::Extend), width, TextStyle::Body);
+        text.size().x <= width
+    };
+    if fits(name) {
+        return None;
+    }
+    let mut ends = name.char_indices().skip(1);
+    let short = ends.find_map(|(start, _)| {
+        let short = format!("\u{2026}{}", &name[start..]);
+        fits(&short).then_some(short)
+    });
+    Some(short.unwrap_or_else(|| "\u{2026}".to_owned()))
+}
+
 /// Shows a line of the list from its right end. Returns whether the user removes the signal.
 fn show_line(ui: &mut Ui, signal: &Signal, value: Option<String>, unit_width: f32) -> bool {
     let name = signal.name.as_str();
@@ -130,7 +150,12 @@ fn show_line(ui: &mut Ui, signal: &Signal, value: Option<String>, unit_width: f3
 
     ui.with_layout(left, |ui| {
         ui.add_space(SAMPLE_WIDTH + 6.0);
-        ui.add(Label::new(name).truncate());
+        let short = shortened(ui, name, ui.available_width());
+        let label = ui.add(Label::new(short.as_deref().unwrap_or(name)).extend());
+        label.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+        if short.is_some() {
+            label.on_hover_text(name);
+        }
     });
     is_removed
 }

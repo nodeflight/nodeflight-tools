@@ -20,10 +20,11 @@ use std::sync::Arc;
 
 use egui_flowgraph::geom::{Hit, Point};
 use egui_flowgraph::{Action as Verb, Selection};
-use nf_core::model::{Named, Side};
+use nf_core::catalog::LinkType;
+use nf_core::model::{Named, Side, WireReference};
 
 use crate::act::{ARRANGE, Act, Labelled};
-use crate::edit::{Action, remove_input, shown, shown_end};
+use crate::edit::{Action, reference, remove_input, shown, shown_end};
 use crate::picture::{ItemId, Picture, PortId, WireId, label_end, start};
 
 /// Part of a context menu.
@@ -93,6 +94,8 @@ pub(crate) enum Choice {
     },
     /// Replaces a label by direct wires.
     Wires(Arc<str>),
+    /// Shows the signal of a wire over time.
+    Plot(WireReference),
     /// Selects an item and brings it into view.
     Show(ItemId),
     /// Shows the list of modules and graphs.
@@ -265,7 +268,19 @@ fn of_source(picture: &Picture, source: &WireId) -> Vec<Line> {
             line(REPLACE_WIRES, None, choice)
         }
     });
+    lines.extend(plot(source, picture.start_type(source)));
     lines
+}
+
+/// Returns the line that plots the signal at the start of a wire. The type is `None` when it is
+/// not known.
+fn plot(start: &WireId, link_type: Option<LinkType>) -> Option<Line> {
+    const LABEL: &str = "Plot signal";
+    let start = reference(start)?;
+    Some(match link_type {
+        Some(LinkType::Value(_)) | None => line(LABEL, None, Choice::Plot(start)),
+        Some(_) => dimmed(LABEL, "Signal without single value"),
+    })
 }
 
 /// Returns the line of an empty place with a new tag for each label.
@@ -388,6 +403,7 @@ fn of_wire(picture: &Picture, wire: &WireId) -> Vec<Line> {
             line(REPLACE_WIRE, None, choice)
         }
     });
+    lines.extend(plot(source, picture.link_type(wire)));
     lines.push(Line::Entry(disconnect(wire)));
     lines
 }

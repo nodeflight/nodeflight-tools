@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     CentralPanel, Event, FontDefinitions, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2,
-    Rect, Theme, TouchPhase, vec2,
+    Rect, Shape, Theme, TouchPhase, vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -350,6 +350,41 @@ fn a_removed_signal_goes_from_the_list() {
     click(&mut window, "Remove sum");
     click(&mut window, "Remove on");
     assert_shown(&window, &["No signals to plot"]);
+}
+
+#[test]
+fn a_long_name_loses_its_beginning() {
+    const LONG: &str = "flight/attitude/controller/rate_loop/front_right.output";
+    let mut panel = panel(100);
+    for own in [LONG, "a.out"] {
+        panel.add(signal(own, float("rad/s"))).expect("signal fits");
+    }
+    let mut window = show(panel, Theme::Light);
+    window.run();
+    let texts = |window: &Window| -> Vec<String> {
+        let shapes = window.output().shapes.iter();
+        let texts = shapes.filter_map(|own| match &own.shape {
+            Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        });
+        texts.collect()
+    };
+    let shown = texts(&window);
+    let short = shown.iter().find(|text| text.starts_with('\u{2026}'));
+    let short = short
+        .expect("name is shortened")
+        .trim_start_matches('\u{2026}');
+    assert!(
+        LONG.ends_with(short) && short.ends_with("right.output"),
+        "{short}"
+    );
+    assert!(shown.iter().any(|text| text == "a.out"));
+    assert!(!shown.iter().any(|text| text == LONG));
+    // A screen reader and the tooltip have all of it.
+    let place = window.get_by_label(LONG).rect().center();
+    window.event(Event::PointerMoved(place));
+    window.run_steps(60);
+    assert!(texts(&window).iter().any(|text| text == LONG));
 }
 
 #[test]
