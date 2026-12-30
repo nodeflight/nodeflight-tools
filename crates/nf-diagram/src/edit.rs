@@ -24,7 +24,8 @@ use std::fmt;
 
 use egui_flowgraph::Event;
 use egui_flowgraph::geom::{
-    self, Alignment, Axis, DEFAULT_STUB, Diagram as _, Point, Rect, RouteChange, Scene, Vec2,
+    self, Alignment, Axis, DEFAULT_STUB, Diagram, MazeRouter, Point, Rect, RouteChange, Routes,
+    Scene, Vec2,
 };
 use nf_app::command::{
     ChangedLabel, Command, LabelWire, NewBlockKind, NewLabel, Setting, WireChange,
@@ -615,6 +616,8 @@ const FLAG_GAP: f32 = 20.0;
 /// Smallest distance of the [`grid_area`] of a flag that moves off another item. Two flags
 /// above each other are then 20 apart, two steps of the grid.
 const FLAG_CLEARANCE: f32 = 4.0;
+/// Steps of the grid that a new tag moves at most to get off the wires of others.
+const NEAR_STEPS: i32 = 12;
 /// Text of a new note.
 const NEW_NOTE: &str = "Note";
 
@@ -643,6 +646,57 @@ fn grid_area(rect: Rect) -> Rect {
     };
     let size = Vec2::new(wide(rect.size().x), wide(rect.size().y));
     Rect::from_min_size(rect.center() + size * -0.5, size)
+}
+
+/// Returns the segments of the wires that lead to none of `blocks`.
+fn passing_wires<D: Diagram>(scene: &Scene<'_, D>, blocks: &[D::BlockId]) -> Vec<Rect> {
+    let mut routes = Routes::new();
+    // An automatic wire goes around the flags by itself, and stays out of the result there.
+    routes.update(scene, &MazeRouter::default());
+    let wires = scene.wires().iter().enumerate();
+    let wires = wires.filter(|(_, wire)| {
+        !blocks.contains(&wire.source.block) && !blocks.contains(&wire.target.block)
+    });
+    let paths = wires.filter_map(|(index, _)| routes.path(index));
+    let segments = paths.flat_map(|path| path.segments());
+    segments
+        .map(|(from, to)| Rect::from_corners(from, to))
+        .collect()
+}
+
+/// Returns the nearest offset on the grid that moves a flag off `wires` and keeps it clear of
+/// `items`. The flag stays on its side of the port, which is opposite to `away`. `None`
+/// when no such place is near.
+fn off_wires(
+    rect: Rect,
+    away: geom::Orientation,
+    items: &[Rect],
+    wires: &[Rect],
+) -> Option<model::Point> {
+    if !wires.iter().any(|wire| wire.overlaps(&rect)) {
+        return Some(model::Point { x: 0, y: 0 });
+    }
+    let steps = || -NEAR_STEPS..=NEAR_STEPS;
+    let offsets = steps().flat_map(|x| steps().map(move |y| (x, y)));
+    let mut offsets: Vec<(i32, i32)> = offsets
+        .filter(|(x, y)| match away {
+            geom::Orientation::Right => *x >= 0,
+            geom::Orientation::Left => *x <= 0,
+            geom::Orientation::Down => *y >= 0,
+            geom::Orientation::Up => *y <= 0,
+        })
+        .collect();
+    offsets.sort_by_key(|(x, y)| x * x + y * y);
+    let area = grid_area(rect).expanded(FLAG_CLEARANCE);
+    let place = |(x, y): (i32, i32)| model::Point {
+        x: x * GRID_STEP,
+        y: y * GRID_STEP,
+    };
+    offsets.into_iter().map(place).find(|offset| {
+        let area = area.translated(Vec2::new(offset.x as f32, offset.y as f32));
+        let mut others = items.iter().chain(wires);
+        !others.any(|other| other.overlaps(&area))
+    })
 }
 
 /// Returns the nearest place on the grid.
@@ -747,7 +801,8 @@ impl Writer<'_> {
     }
 
     /// Selects the new label or the new tags of an edit, and moves those of them that are
-    /// on another item to the nearest free place.
+    /// on another item to the nearest free place. A tag also moves off a wire that passes
+    /// there, when a free place is near.
     fn with_free_flags(&self, mut edit: Edit) -> Edit {
         let (project, path) = (self.0.project(), self.0.path());
         // Commands that do not apply have an error of their own.
@@ -773,9 +828,14 @@ impl Writer<'_> {
             let moved = distance(position, place);
             let rect = block.rect;
             let rect = rect.translated(Vec2::new(moved.x as f32, moved.y as f32));
-            Some((block.id, id, rect, position, place))
+            Some((block.id, id, rect, position, place, away))
         });
         let new: Vec<_> = new.collect();
+        for (node, _, rect, ..) in &new {
+            scene.set_rect(node, *rect);
+        }
+        let nodes: Vec<_> = new.iter().map(|(node, ..)| *node).collect();
+        let wires = passing_wires(&scene, &nodes);
         for (node, ..) in &new {
             // The search ignores what is not finite.
             let nowhere = Point::new(f32::NAN, f32::NAN);
@@ -797,8 +857,13 @@ impl Writer<'_> {
         let (free, covered): (Vec<_>, Vec<_>) = new
             .iter()
             .partition(|(_, _, rect, ..)| offset(&scene, *rect) == origin);
-        for (node, id, rect, position, place) in free.into_iter().chain(covered) {
-            let offset = offset(&scene, *rect);
+        for (node, id, rect, position, place, away) in free.into_iter().chain(covered) {
+            let mut offset = offset(&scene, *rect);
+            if matches!(id, ItemId::Tag { .. }) {
+                let moved = rect.translated(Vec2::new(offset.x as f32, offset.y as f32));
+                let further = off_wires(moved, *away, &scene.obstacles(), &wires);
+                offset = further.map_or(offset, |further| shifted(offset, further));
+            }
             let place = shifted(*place, offset);
             if place != *position {
                 edit.commands.extend(self.place(id, "", place));

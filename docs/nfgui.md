@@ -454,7 +454,8 @@ have a wide line around them.
   closes the dialog and selects the item. A refused rename in the graph or in the panel
   Inspector has the same button.
 - A new flag beside a port is in line with it, so that the wire is straight. On another item,
-  it moves to the nearest free place on the grid. A flag that is beside the grid in the file
+  it moves to the nearest free place on the grid. A new tap beside an input also moves off a
+  wire that passes there, when a free place is near. A flag that is beside the grid in the file
   stays there until it is moved.
 - A tap without readers is no error. Wires are drawn from it as from an output.
 - The text under the pointer on a label has its source and the numbers of its taps and

@@ -796,6 +796,68 @@ fn a_new_label_has_a_free_place() {
     assert_eq!(first.position, expected);
 }
 
+/// Connects `b.on` to a label where the wire to `d.on` has the bends `via`. Returns the
+/// place of the port and the one of the tag, and whether the tag is on the wire.
+fn tag_at_wire(via: &str) -> (model::Point, model::Point, bool) {
+    let text = format!(
+        "schedule s
+label l {{
+    at 0 500
+}}
+block a module=every {{
+    at 0 0
+    arg count=3
+}}
+block b module=every {{
+    at 400 100
+    arg count=3
+}}
+block d module=every {{
+    at 400 400
+    arg count=3
+    input on from=\"a.high\" {{
+        {via}
+    }}
+}}
+"
+    );
+    let mut workspace = open(&text);
+    let port = input("b", "on");
+    let edit = connect_label(&draw(&workspace), "l", &port).expect("input exists");
+    apply(&mut workspace, &edit).expect("edit applies");
+    assert_apart(&workspace);
+    let flag = &edit.select[0];
+    let picture = draw(&workspace);
+    let wires = passing_wires(&Scene::new(&*picture), std::slice::from_ref(flag));
+    let rect = picture.block(flag).expect("tag exists").rect;
+    let is_covered = wires.iter().any(|wire| wire.overlaps(&rect));
+    (
+        anchor(&workspace, &port).0,
+        place_of(&workspace, flag),
+        is_covered,
+    )
+}
+
+#[test]
+fn a_new_tag_moves_off_a_wire_that_passes() {
+    let (port, tag, is_covered) = tag_at_wire("via 300 0");
+    assert_eq!((port.x - tag.x, port.y - tag.y, is_covered), (20, 0, false));
+    // In line with the port, on the other side of the wire.
+    let (port, tag, is_covered) = tag_at_wire("via 370 0");
+    assert!(!is_covered);
+    assert_eq!(tag.y, port.y);
+    assert!((40..=140).contains(&(port.x - tag.x)), "{port:?} {tag:?}");
+    // No place is near, so the tag stays beside the port.
+    let turns = (0..42).map(|turn| {
+        let (y, back) = (-60 + 8 * turn, turn % 2 == 0);
+        let (from, to) = if back { (120, 390) } else { (390, 120) };
+        format!("via {from} {y}\n        via {to} {y}")
+    });
+    let turns = turns.collect::<Vec<_>>().join("\n        ");
+    let (port, tag, is_covered) = tag_at_wire(&turns);
+    assert_eq!((port.x - tag.x, port.y - tag.y, is_covered), (20, 0, true));
+}
+
 /// Between blocks that are close, the tag moves off the label and keeps a distance.
 #[test]
 fn flags_between_close_blocks_do_not_touch() {
