@@ -25,6 +25,15 @@ mod content;
 mod files;
 mod log;
 mod panel;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "the connection does not use the window yet"
+    )
+)]
+mod update;
 mod worker;
 
 use std::collections::BTreeMap;

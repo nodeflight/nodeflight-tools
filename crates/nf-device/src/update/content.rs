@@ -18,6 +18,7 @@
 
 use std::path::Path;
 
+use nf_core::digest::Digest;
 use nf_dfu::Layout;
 use nfcp::state::ChipId;
 
@@ -105,6 +106,15 @@ impl Content {
         match &self.0 {
             Kind::Deployment { deployment, .. } => Some(deployment.build_id().to_owned()),
             Kind::Backup { backup, .. } => backup.build_id(),
+        }
+    }
+
+    /// Returns the digest of the whole flash in a deployment or a backup, also of a
+    /// `/int` that is not written. Tells whether a later read has the same content.
+    pub fn digest(&self) -> Digest {
+        match &self.0 {
+            Kind::Deployment { deployment, .. } => Digest::of(deployment.whole()),
+            Kind::Backup { backup, .. } => Digest::of(&backup.flash),
         }
     }
 

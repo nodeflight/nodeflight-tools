@@ -129,7 +129,8 @@ port and the boot loader itself. It does the steps of
 [`nfdevice update`](nfdevice.md#update).
 
 - `Content::deployment` reads and checks the output of a firmware build.
-  `Content::backup` takes the bytes of a backup file.
+  `Content::backup` takes the bytes of a backup file. `Content::digest` is the digest of the
+  whole flash in either, to tell whether a later read has the same content.
 - `Options::reach` is the way to the boot loader: `Nfcp` with the port of the
   firmware, or `BootLoader` for a device that the boot button brought there.
 - `chip` of `Reach::Nfcp` is the device that the caller means: `ExpectedChip::Any`, `Id`

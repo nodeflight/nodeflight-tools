@@ -746,3 +746,18 @@ fn an_interrupted_write_ends_the_progress() {
     assert!(recorder.calls.ends_with(&end));
     assert!(recorder.step(Step::Compare).is_empty());
 }
+
+#[test]
+fn a_digest_tells_contents_apart() {
+    let case = Case::new("device_update_digest");
+    let digest = |internal| {
+        let content = Content::deployment(&case.deployment, internal, false).unwrap();
+        content.digest()
+    };
+    let first = digest(InternalFiles::Keep);
+    assert_eq!(digest(InternalFiles::Replace), first);
+    let mut other = Build::new(b'b');
+    other.program_size += 1;
+    other.write(&case.deployment);
+    assert_ne!(digest(InternalFiles::Keep), first);
+}
