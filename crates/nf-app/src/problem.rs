@@ -93,8 +93,8 @@ pub enum Unplaced {
     Param,
 }
 
-/// Errors and warnings of a block, or errors at the end of a wire, at least one. Those inside
-/// the graph of a block count, at any depth, and the warning of its module does not.
+/// Errors, warnings and notes of a block, or errors at the end of a wire, at least one. Those
+/// inside the graph of a block count, at any depth, and the warning of its module does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     findings: Vec<Finding>,
@@ -219,20 +219,22 @@ impl Faults {
         self.ends.get(graph).map_or(&[], Vec::as_slice)
     }
 
-    /// Collects the errors and warnings of the blocks and the wires of a project.
-    pub(crate) fn new(project: &Snapshot, problems: &[Problem]) -> Self {
+    /// Collects the errors and warnings of the blocks and the wires of a project, and all of
+    /// `notes`.
+    pub(crate) fn new(project: &Snapshot, problems: &[Problem], notes: &[Problem]) -> Self {
         // Findings of each graph with their block, if they have one.
         let mut own: BTreeMap<&str, Vec<(Option<&str>, Finding)>> = BTreeMap::new();
         // Findings of the hardware and the variables belong to blocks of the top graph,
         // not to every instance of a graph.
         let mut at_top: Vec<(&str, Finding)> = Vec::new();
-        for problem in problems {
+        let shown = problems.iter().filter(|problem| {
             let found = &problem.diagnostic;
             // The drawing tells a warning of a module by the sign of the block, for as long as
             // the block is there. A mark for it would hide the next problem.
-            if found.severity == Severity::Info || found.detail == Detail::ModuleWarning {
-                continue;
-            }
+            found.severity != Severity::Info && found.detail != Detail::ModuleWarning
+        });
+        for problem in shown.chain(notes) {
+            let found = &problem.diagnostic;
             let finding = || Finding {
                 severity: found.severity,
                 headline: found.headline.clone(),

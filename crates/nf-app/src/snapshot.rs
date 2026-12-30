@@ -206,7 +206,13 @@ impl Snapshot {
 
     /// Returns the errors and warnings among findings by block.
     pub fn faults(&self, problems: &[Problem]) -> Faults {
-        Faults::new(self, problems)
+        Faults::new(self, problems, &[])
+    }
+
+    /// Returns the faults of findings as [`faults`](Self::faults) does, and those of `notes`,
+    /// which are infos that mark their blocks as well.
+    pub fn faults_with(&self, problems: &[Problem], notes: &[Problem]) -> Faults {
+        Faults::new(self, problems, notes)
     }
 
     /// Lists the graph files: the top graph, those of the project, then those of

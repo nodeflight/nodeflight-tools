@@ -436,8 +436,8 @@ impl Picture {
         }
     }
 
-    /// Marks the blocks that have errors or warnings, and the outports and the wires that
-    /// have errors.
+    /// Marks the blocks that have errors, warnings or notes, and the outports and the wires
+    /// that have errors.
     #[must_use]
     pub fn with_faults(mut self, faults: &Faults) -> Self {
         let of_outport = |name: &str| {

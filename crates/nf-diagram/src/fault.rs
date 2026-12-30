@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Mark of a block with an error or a warning.
+//! Mark of a block with an error, a warning or a note.
 
 use egui_flowgraph::Transform;
 use egui_flowgraph::egui::{Color32, Painter, Shape, Stroke, Visuals, vec2};
@@ -32,10 +32,11 @@ const DISTANCE: Vec2 = Vec2::new(5.0, -2.0);
 /// block is another one.
 const ERROR: Color32 = Color32::from_rgb(0xd3, 0x2f, 0x2f);
 const WARNING: Color32 = Color32::from_rgb(0xe6, 0x5c, 0x00);
+const NOTE: Color32 = Color32::from_rgb(0x1f, 0x6f, 0xc4);
 const INK: Color32 = Color32::WHITE;
 
 /// Disc at a corner of a block: with a cross for an error, with an exclamation mark for a
-/// warning.
+/// warning, with the sign for unequal values for a note.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FaultMark {
     severity: Severity,
@@ -102,7 +103,8 @@ impl FaultMark {
         let (center, radius) = (rect.center(), rect.width() / 2.0);
         let fill = match self.severity {
             Severity::Error => ERROR,
-            Severity::Warning | Severity::Info => WARNING,
+            Severity::Warning => WARNING,
+            Severity::Info => NOTE,
         };
         let edge = Stroke::new(radius * 0.15, visuals.panel_fill);
         painter.circle(center, radius, fill, edge);
@@ -113,7 +115,14 @@ impl FaultMark {
                 painter.line_segment([at(-0.36, -0.36), at(0.36, 0.36)], ink);
                 painter.line_segment([at(-0.36, 0.36), at(0.36, -0.36)], ink);
             }
-            Severity::Warning | Severity::Info => {
+            Severity::Info => {
+                let ink = Stroke::new(radius * 0.2, INK);
+                for y in [-0.2, 0.2] {
+                    painter.line_segment([at(-0.48, y), at(0.48, y)], ink);
+                }
+                painter.line_segment([at(-0.26, 0.56), at(0.26, -0.56)], ink);
+            }
+            Severity::Warning => {
                 painter.line_segment([at(0.0, -0.56), at(0.0, 0.12)], ink);
                 painter.add(Shape::circle_filled(at(0.0, 0.47), radius * 0.17, INK));
             }
