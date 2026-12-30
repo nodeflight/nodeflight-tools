@@ -1468,7 +1468,7 @@ fn flags_have_the_look_of_their_wires() {
 label permit from=\"gate.out\" { at 200 50; tag t { at 340 160 orient=up; }; }
 label plain { at 0 200; tag t { at 200 200; }; }
 block s module=every { at -200 0; arg count=3; }
-block gate module=arming_gate { at 0 0; arg schedule=a; input pre_arm from=\"s.high\"; input arm from=\"s.high\"; input prohibit from=\"s.high\"; }
+block gate module=arming_gate { at 0 0; arg schedule=a; input pre_arm from=\"s.high\"; input arm from=\"s.high\"; input arm_criteria from=\"s.high\"; input run_criteria from=\"s.high\"; }
 block m module=motor { at 380 80; arg schedule=a; input armed from=\"permit.t\"; }
 ";
     for theme in [Theme::Light, Theme::Dark] {

@@ -168,19 +168,21 @@ fn two_runs_give_the_same_bytes() {
     }
 }
 
-/// Arming gate with its three inputs, at a rate that keeps a permit valid.
+/// Arming gate with its four inputs, at a rate that keeps a permit valid.
 const ARMING_GRAPH: &str = "nodeflight-graph version=1
 schedule radio
 inport pre_arm { at 0 100; }
 inport arm { at 0 200; }
-inport prohibit { at 0 300; }
+inport arm_criteria { at 0 300; }
+inport run_criteria { at 0 400; }
 outport armed from=\"show.out\" { at 600 200; }
 block gate module=arming_gate {
     at 200 200
     arg schedule=radio
     input pre_arm from=\"pre_arm\"
     input arm from=\"arm\"
-    input prohibit from=\"prohibit\"
+    input arm_criteria from=\"arm_criteria\"
+    input run_criteria from=\"run_criteria\"
 }
 block show module=arming_to_bool {
     at 400 200
@@ -189,7 +191,8 @@ block show module=arming_to_bool {
 }
 ";
 
-/// Arms, is prohibited while armed, and arms again after the whole sequence.
+/// Arms, stays armed without `arm_criteria`, disarms without `run_criteria`, and arms again
+/// after the whole sequence.
 const ARMING: &str = "nodeflight-scenario version=1
 project \"loop-sim.nfproj\"
 catalog \"catalog\"
@@ -199,8 +202,9 @@ duration 1.0
 schedule radio frequency=100 priority=3
 stimulus pre_arm { switch 0.1 0.3 0.7 from=#false; }
 stimulus arm { switch 0.2 0.6 0.8 from=#false; }
-stimulus prohibit { switch 0.4 0.5 from=#false; }
-record pre_arm arm prohibit
+stimulus arm_criteria { switch 0.3 0.4 from=#true; }
+stimulus run_criteria { switch 0.4 0.5 from=#true; }
+record pre_arm arm arm_criteria run_criteria
 check armed {
     holds #true after=0.2 until=0.39
     holds #false after=0.4 until=0.79
@@ -229,7 +233,7 @@ fn a_gate_arms_after_each_whole_sequence() {
     let out = run("arming", 0);
     assert!(out.contains(changes), "{out}");
 
-    // Without a second sequence, the end of `prohibit` does not arm.
+    // Without a second sequence, the return of `run_criteria` does not arm.
     let held = ARMING
         .replace("0.1 0.3 0.7", "0.1")
         .replace("0.2 0.6 0.8 from=#false;", "0.2 from=#false;");
@@ -238,13 +242,20 @@ fn a_gate_arms_after_each_whole_sequence() {
     let difference = "    first difference: missing true at 0.8 s\n";
     assert!(out.contains(difference), "{out}");
 
+    // A refused arming stays refused when the criteria come later.
+    let refused = ARMING.replace("switch 0.3 0.4 from=#true", "switch 0.15 0.25 from=#true");
+    write("refused.nfscen", &refused);
+    let out = run("refused", 1);
+    let difference = "    first difference: missing true at 0.2 s\n";
+    assert!(out.contains(difference), "{out}");
+
     // The other inputs: a module of the graph and a block that is left out. One
     // plays back what the first run recorded.
     let graph = ARMING_GRAPH
         .replace("inport arm { at 0 200; }\n", "")
-        .replace("inport prohibit { at 0 300; }\n", "")
+        .replace("inport run_criteria { at 0 400; }\n", "")
         .replace("from=\"arm\"", "from=\"switch.out\"")
-        .replace("from=\"prohibit\"", "from=\"level.out\"")
+        .replace("from=\"run_criteria\"", "from=\"level.out\"")
         + "block switch module=sim_in_b { at 0 200; arg schedule=radio name=arm; }
 block level module=threshold_f { at 0 300; arg schedule=radio level=0.5 hysteresis=0.0; input in from=\"zero.out\"; }
 block zero module=sim_in_f { at 0 400; arg schedule=radio name=zero; }
@@ -255,10 +266,13 @@ block zero module=sim_in_f { at 0 400; arg schedule=radio name=zero; }
         .replace("arming.nfgraph", "others.nfgraph")
         .replace("switch 0.2 0.6 0.8 from=#false;", playback)
         .replace(
-            "stimulus prohibit",
+            "stimulus run_criteria",
             "cut level zero\nstimulus \"level.out\"",
         )
-        .replace("arm prohibit\n", "arm \"level.out\"\n");
+        .replace(
+            "arm_criteria run_criteria\n",
+            "arm_criteria \"level.out\"\n",
+        );
     write("others.nfscen", &others);
     let out = run("others", 0);
     assert!(out.contains(changes), "{out}");
@@ -284,8 +298,11 @@ stimulus \"pre_arm\" {
 stimulus \"arm\" {
     switch 0.2 1.0 1.2 from=#false
 }
-stimulus \"prohibit\" {
-    constant #false
+stimulus \"arm_criteria\" {
+    constant #true
+}
+stimulus \"run_criteria\" {
+    constant #true
 }
 
 check \"armed\" {

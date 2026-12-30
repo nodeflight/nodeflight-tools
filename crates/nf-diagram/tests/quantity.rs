@@ -147,7 +147,7 @@ block m module=motor { at 0 0; arg schedule=fast; input armed from="p.same"; }
 "#;
     let files = arming::project(&format!("{}{top}", arming::GATE), &[("part", part)]);
     assert_eq!(
-        wires_of(files.clone(), "top.nfgraph")[3..],
+        wires_of(files.clone(), "top.nfgraph")[4..],
         ["m.armed: - | none, arming", "p.permit: - | none, arming"]
     );
     assert_eq!(

@@ -32,7 +32,8 @@ tests take the build ID from the program that they run, so another build with
 the same modules needs no new copy.
 
 In both catalogs, `arithmetic.nfmod`, `arithmetic.nfsym` and `logic.nfmod` are those of
-commit `254ef309cf543e38b3ca574cddc575cb3b19d47b`.
+commit `254ef309cf543e38b3ca574cddc575cb3b19d47b`, and `arming_gate.nfmod` is the
+one of commit `c1b4b3fae978426a985b408ed299f36eb0e63d08`.
 
 ## Refresh the copies
 

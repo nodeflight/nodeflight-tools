@@ -27,7 +27,8 @@ module arming_gate {
     arg schedule kind=scheduler dir=in { doc "Schedule."; }
     arg pre_arm kind=link type=bool { doc "First switch."; }
     arg arm kind=link type=bool { doc "Second switch."; }
-    arg prohibit kind=link type=bool { doc "Refuses the permit."; }
+    arg arm_criteria kind=link type=bool { doc "Allows to arm."; }
+    arg run_criteria kind=link type=bool { doc "Keeps the permit."; }
     output out type=arming { doc "Permit."; }
 }
 module arming_to_bool {
@@ -78,7 +79,7 @@ pub const PATH: &str = "catalog/modules/arming.nfmod";
 /// Block `switch` with the output `high`, a bool, and `gate` with the output `out`,
 /// a permit, on lines 6 and 7 of the top graph.
 pub const GATE: &str = r#"block switch module=every { at 0 200; arg count=3; }
-block gate module=arming_gate { at 200 200; arg schedule=fast; input pre_arm from="switch.high"; input arm from="switch.high"; input prohibit from="switch.high"; }
+block gate module=arming_gate { at 200 200; arg schedule=fast; input pre_arm from="switch.high"; input arm from="switch.high"; input arm_criteria from="switch.high"; input run_criteria from="switch.high"; }
 "#;
 
 /// Returns the files of a project like [`nested::project`] with the modules.

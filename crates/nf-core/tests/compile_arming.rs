@@ -59,7 +59,7 @@ block m module=motor { at 0 0; arg schedule=run; input armed from="permit"; }
     assert_eq!(report(&files), (true, vec![]));
     let text = output(&files, "flat.nfnet");
     for line in [
-        "mod gate arming_gate fast switch.high switch.high switch.high",
+        "mod gate arming_gate fast switch.high switch.high switch.high switch.high",
         "mod m motor fast gate.out -",
         "mod l lamp fast -",
         "mod p/m motor fast gate.out -",
@@ -369,7 +369,7 @@ fn a_netlist_links_permits() {
 mod c clock fast 1000
 var go bool true
 mod switch every 0.5 3 true - -
-mod gate arming_gate fast switch.high switch.high switch.high
+mod gate arming_gate fast switch.high switch.high switch.high switch.high
 ";
     let found = |line: &str| netlist(&format!("{sources}{line}\n"));
     assert_eq!(found("mod - motor fast gate.out -"), NONE);

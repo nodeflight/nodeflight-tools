@@ -1183,16 +1183,17 @@ fn a_bool_input_module_is_an_input() {
     assert_eq!(duplicates.count(), 1, "{found:?}");
 }
 
-/// Graph with a gate that reads two bool inports and a bool of a block.
+/// Graph with a gate that reads three bool inports and a bool of a block.
 const GATED: &str = "nodeflight-graph version=1
 schedule fast
 inport arm { at 0 0; }
-inport prohibit { at 0 0; }
+inport arm_criteria { at 0 0; }
+inport run_criteria { at 0 0; }
 outport passed from=\"arm\" { at 0 0; }
 outport armed from=\"show.out\" { at 0 0; }
 block level module=threshold_f { at 0 0; arg schedule=fast level=0.5 hysteresis=0; input in from=\"source.out\"; }
 block source module=sim_in_f { at 0 0; arg schedule=fast name=source; }
-block gate module=arming_gate { at 0 0; arg schedule=fast; input pre_arm from=\"level.out\"; input arm from=\"arm\"; input prohibit from=\"prohibit\"; }
+block gate module=arming_gate { at 0 0; arg schedule=fast; input pre_arm from=\"level.out\"; input arm from=\"arm\"; input arm_criteria from=\"arm_criteria\"; input run_criteria from=\"run_criteria\"; }
 block show module=arming_to_bool { at 0 0; arg schedule=fast; input in from=\"gate.out\"; }
 ";
 
@@ -1219,7 +1220,8 @@ fn bools_get_modules_of_their_type() {
     let files = gated(
         "cut level source
 stimulus arm { switch 0.2 from=#false; }
-stimulus prohibit { constant #false; }
+stimulus arm_criteria { constant #true; }
+stimulus run_criteria { constant #true; }
 stimulus level.out { constant #true; }
 record passed level.out
 check armed { changes 0.2 from=#false within=0; }
@@ -1232,9 +1234,10 @@ check armed { changes 0.2 from=#false within=0; }
                 "sch fast 3",
                 "mod clock_fast sch_sim fast 100",
                 "mod arm sim_in_b fast arm",
-                "mod prohibit sim_in_b fast prohibit",
+                "mod arm_criteria sim_in_b fast arm_criteria",
+                "mod run_criteria sim_in_b fast run_criteria",
                 "mod level sim_in_b fast level.out",
-                "mod gate arming_gate fast level.out arm.out prohibit.out",
+                "mod gate arming_gate fast level.out arm.out arm_criteria.out run_criteria.out",
                 "mod show arming_to_bool fast gate.out",
                 "mod out_armed sim_out_b fast armed show.out",
                 "mod out_passed sim_out_b fast passed arm.out",
@@ -1247,7 +1250,8 @@ check armed { changes 0.2 from=#false within=0; }
 #[test]
 fn a_scenario_with_bools_needs_their_modules() {
     let stimuli = "stimulus arm { constant #true; }
-stimulus prohibit { constant #false; }
+stimulus arm_criteria { constant #true; }
+stimulus run_criteria { constant #true; }
 stimulus source { constant 1.0; }
 record armed
 ";

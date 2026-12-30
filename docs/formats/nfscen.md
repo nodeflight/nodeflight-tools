@@ -331,9 +331,9 @@ check "lp.out" {
 }
 ```
 
-A scenario of an arming gate, whose graph has three `bool` inports and the outport
-`armed` of an `arming_to_bool`. It arms, is prohibited while armed, and arms again
-after the whole sequence:
+A scenario of an arming gate, whose graph has four `bool` inports and the outport
+`armed` of an `arming_to_bool`. True is good for each input. It arms, stays armed without
+`arm_criteria`, disarms without `run_criteria`, and arms again after the whole sequence:
 
 ```kdl
 nodeflight-scenario version=1
@@ -352,8 +352,11 @@ stimulus "pre_arm" {
 stimulus "arm" {
     switch 0.2 0.6 0.8 from=#false
 }
-stimulus "prohibit" {
-    switch 0.4 0.5 from=#false
+stimulus "arm_criteria" {
+    switch 0.3 0.4 from=#true
+}
+stimulus "run_criteria" {
+    switch 0.4 0.5 from=#true
 }
 
 check "armed" {
@@ -385,8 +388,11 @@ stimulus "pre_arm" {
 stimulus "arm" {
     switch 0.2 1.0 1.2 from=#false
 }
-stimulus "prohibit" {
-    constant #false
+stimulus "arm_criteria" {
+    constant #true
+}
+stimulus "run_criteria" {
+    constant #true
 }
 
 check "armed" {

@@ -175,8 +175,8 @@ duration 1
 stimulus "arm" {
     switch 0.2 0.6 0.8 from=#false
 }
-stimulus "prohibit" {
-    constant #false
+stimulus "run_criteria" {
+    constant #true
 }
 
 check "armed" {
@@ -199,8 +199,8 @@ fn bools_are_read() {
     let times: Vec<_> = times.iter().map(|time| time.value.exact()).collect();
     assert_eq!((from.value, times), (false, vec![0.2, 0.6, 0.8]));
     assert!(matches!(
-        waveform("prohibit"),
-        Waveform::Bool(BoolWaveform::Constant(value)) if !value.value
+        waveform("run_criteria"),
+        Waveform::Bool(BoolWaveform::Constant(value)) if value.value
     ));
     let limits = &scenario
         .checks
@@ -279,7 +279,7 @@ fn nodes_of_bools_follow_the_table() {
                 &["15:11: [schema error]: Invalid bool 0"],
             ),
             (
-                "constant #false",
+                "constant #true",
                 "constant off",
                 &["11:14: [schema error]: Invalid float or bool off"],
             ),

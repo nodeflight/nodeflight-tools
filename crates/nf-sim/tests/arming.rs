@@ -119,44 +119,52 @@ fn real_time_does_not_end_a_permit() {
 
 /// State of the inputs of the gate.
 #[derive(Clone, Copy)]
-struct Switches {
+struct Inputs {
     pre_arm: bool,
     arm: bool,
-    prohibit: bool,
+    arm_criteria: bool,
+    run_criteria: bool,
 }
 
-const OFF: Switches = Switches {
+const OFF: Inputs = Inputs {
     pre_arm: false,
     arm: false,
-    prohibit: false,
+    arm_criteria: true,
+    run_criteria: true,
 };
-const PRE_ARM: Switches = Switches {
+const PRE_ARM: Inputs = Inputs {
     pre_arm: true,
     ..OFF
 };
-const ARM: Switches = Switches { arm: true, ..OFF };
-const BOTH: Switches = Switches {
+const ARM: Inputs = Inputs { arm: true, ..OFF };
+const BOTH: Inputs = Inputs {
     pre_arm: true,
     ..ARM
 };
-const PROHIBITED: Switches = Switches {
-    prohibit: true,
+/// Both switches on, without the criteria to arm.
+const NOT_ALLOWED: Inputs = Inputs {
+    arm_criteria: false,
+    ..BOTH
+};
+/// Both switches on, without the criteria to run.
+const UNHEALTHY: Inputs = Inputs {
+    run_criteria: false,
     ..BOTH
 };
 
 /// Part of a run with constant inputs, from the end of the previous phase on.
 struct Phase {
     name: &'static str,
-    switches: Switches,
+    inputs: Inputs,
     end_ms: u64,
     /// Expected output at every sample of the phase.
     armed: bool,
 }
 
-const fn phase(name: &'static str, switches: Switches, end_ms: u64, armed: bool) -> Phase {
+const fn phase(name: &'static str, inputs: Inputs, end_ms: u64, armed: bool) -> Phase {
     Phase {
         name,
-        switches,
+        inputs,
         end_ms,
         armed,
     }
@@ -167,14 +175,14 @@ const fn phase(name: &'static str, switches: Switches, end_ms: u64, armed: bool)
 /// the time of a run of the gate shows its result. Real time passes before each
 /// phase.
 fn run_gate(program: &Path, gate_hz: u64, phases: &[Phase], pause: Duration) -> Vec<Sample> {
-    let inputs = ["pre_arm", "arm", "prohibit"];
+    let inputs = ["pre_arm", "arm", "arm_criteria", "run_criteria"];
     let inputs = inputs.map(|name| format!("mod {name} sim_in_b gate {name}\n"));
     let netlist = format!(
         "begin test 0.1\n{CONTROL}\
          sch gate 4\nsch fast 3\n\
          mod - sch_sim gate {gate_hz}\nmod - sch_sim fast {OBSERVER_HZ}\n\
          {}\
-         mod permit arming_gate gate pre_arm.out arm.out prohibit.out\n\
+         mod permit arming_gate gate pre_arm.out arm.out arm_criteria.out run_criteria.out\n\
          mod armed arming_to_bool fast permit.out\n\
          end test\n",
         inputs.concat()
@@ -182,12 +190,18 @@ fn run_gate(program: &Path, gate_hz: u64, phases: &[Phase], pause: Duration) -> 
     let mut simulation = Simulation::start(program, &netlist, "fast", "armed.out");
     for phase in phases {
         thread::sleep(pause);
-        let Switches {
+        let Inputs {
             pre_arm,
             arm,
-            prohibit,
-        } = phase.switches;
-        for (name, is_on) in [("pre_arm", pre_arm), ("arm", arm), ("prohibit", prohibit)] {
+            arm_criteria,
+            run_criteria,
+        } = phase.inputs;
+        for (name, is_on) in [
+            ("pre_arm", pre_arm),
+            ("arm", arm),
+            ("arm_criteria", arm_criteria),
+            ("run_criteria", run_criteria),
+        ] {
             simulation.set_input(name, is_on);
         }
         simulation.run_until_ms(phase.end_ms);
@@ -227,28 +241,67 @@ fn arm_without_pre_arm_does_not_arm() {
     assert_eq!(changes(&samples), expected);
 }
 
-/// A complete sequence, a prohibit while armed, and a second sequence.
-const PROHIBIT: [Phase; 9] = [
+/// A complete sequence, a fault while armed, and a second sequence.
+const FAULT: [Phase; 9] = [
     phase("both switches off", OFF, 50, false),
     phase("pre_arm", PRE_ARM, 100, false),
     phase("arm after pre_arm", BOTH, 150, true),
     phase("armed without a change", BOTH, 200, true),
-    phase("prohibit while armed", PROHIBITED, 300, false),
-    phase("prohibit ended, switches still on", BOTH, 400, false),
-    phase("both switches off after prohibit", OFF, 450, false),
-    phase("pre_arm after prohibit", PRE_ARM, 500, false),
+    phase("run_criteria off while armed", UNHEALTHY, 300, false),
+    phase("run_criteria back, switches still on", BOTH, 400, false),
+    phase("both switches off after the fault", OFF, 450, false),
+    phase("pre_arm after the fault", PRE_ARM, 500, false),
     phase("arm after the whole sequence", BOTH, 600, true),
 ];
 
-const PROHIBIT_CHANGES: [(u64, bool); 4] = [(0, false), (100, true), (200, false), (500, true)];
+const FAULT_CHANGES: [(u64, bool); 4] = [(0, false), (100, true), (200, false), (500, true)];
 
 #[test]
-fn prohibit_disarms_until_the_sequence_runs_again() {
-    let Some(program) = firmware("prohibit_disarms_until_the_sequence_runs_again") else {
+fn run_criteria_disarms_until_the_sequence_runs_again() {
+    let Some(program) = firmware("run_criteria_disarms_until_the_sequence_runs_again") else {
         return;
     };
-    let samples = run_gate(&program, 100, &PROHIBIT, Duration::ZERO);
-    assert_eq!(changes(&samples), PROHIBIT_CHANGES);
+    let samples = run_gate(&program, 100, &FAULT, Duration::ZERO);
+    assert_eq!(changes(&samples), FAULT_CHANGES);
+}
+
+/// The criteria to arm count only in the run in which `arm` turns on.
+#[test]
+fn a_refused_arming_needs_the_whole_sequence() {
+    let Some(program) = firmware("a_refused_arming_needs_the_whole_sequence") else {
+        return;
+    };
+    let phases = [
+        phase("both switches off", OFF, 50, false),
+        phase("pre_arm", PRE_ARM, 100, false),
+        phase("arm without arm_criteria", NOT_ALLOWED, 150, false),
+        phase("arm_criteria on, switches still on", BOTH, 200, false),
+        phase("arm off, pre_arm still on", PRE_ARM, 250, false),
+        phase("arm again without pre_arm off", BOTH, 300, false),
+        phase("both switches off after the refusal", OFF, 350, false),
+        phase("pre_arm after the refusal", PRE_ARM, 400, false),
+        phase("arm after the whole sequence", BOTH, 450, true),
+        phase("arm_criteria off while armed", NOT_ALLOWED, 500, true),
+    ];
+    let samples = run_gate(&program, 100, &phases, Duration::ZERO);
+    assert_eq!(changes(&samples), [(0, false), (400, true)]);
+}
+
+#[test]
+fn a_gate_is_not_ready_without_run_criteria() {
+    let Some(program) = firmware("a_gate_is_not_ready_without_run_criteria") else {
+        return;
+    };
+    let stopped = Inputs {
+        run_criteria: false,
+        ..OFF
+    };
+    let phases = [
+        phase("both switches off without run_criteria", stopped, 50, false),
+        phase("pre_arm", PRE_ARM, 100, false),
+        phase("arm after pre_arm", BOTH, 150, false),
+    ];
+    run_gate(&program, 100, &phases, Duration::ZERO);
 }
 
 #[test]
@@ -257,9 +310,9 @@ fn real_time_does_not_change_the_sequence() {
         return;
     };
     // One of the pauses is between the two phases that are armed.
-    let paused = run_gate(&program, 100, &PROHIBIT, PAUSE);
-    assert_eq!(changes(&paused), PROHIBIT_CHANGES);
-    assert!(paused == run_gate(&program, 100, &PROHIBIT, Duration::ZERO));
+    let paused = run_gate(&program, 100, &FAULT, PAUSE);
+    assert_eq!(changes(&paused), FAULT_CHANGES);
+    assert!(paused == run_gate(&program, 100, &FAULT, Duration::ZERO));
 }
 
 #[test]
