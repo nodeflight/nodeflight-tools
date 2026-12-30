@@ -16,23 +16,34 @@
 
 //! Plot of the signals that the user has chosen in the graphs of the project.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
+use std::time::Instant;
 
-use eframe::egui::Ui;
+use eframe::egui::{ComboBox, Label, RichText, Ui};
 use nf_app::{Snapshot, Version};
+use nf_device::signals::DEFAULT_RATE;
 use nf_trace::{Live, Trace};
 
-use crate::bars::counted;
-use crate::device;
+use crate::bars::{counted, name};
+use crate::device::{self, Arrival, Plotting, Wanted};
 use crate::host::Wake;
 use crate::kept::PlottedSignal;
 use crate::plot::{Act, Excerpt, Full, PlotPanel, Signal};
 
 /// Samples that the plot holds. The oldest ones go first.
 const MAX_SAMPLES: NonZeroUsize = NonZeroUsize::new(300_000).expect("limit is above 0");
+
+/// Rates that the user can choose, in samples per second.
+const RATES: [NonZeroU32; 5] = [
+    DEFAULT_RATE,
+    NonZeroU32::new(1000).expect("rate is above 0"),
+    NonZeroU32::new(2000).expect("rate is above 0"),
+    NonZeroU32::new(4000).expect("rate is above 0"),
+    NonZeroU32::new(8000).expect("rate is above 0"),
+];
 
 /// Plot with the signals of one project.
 pub struct Plotter {
@@ -43,6 +54,12 @@ pub struct Plotter {
     version: Option<Version>,
     /// What the user has asked for in the last frame.
     acts: Vec<Act>,
+    /// Largest rate of the samples.
+    rate: NonZeroU32,
+    /// The panel was on the screen. A device gives no samples for one that nobody has seen.
+    was_shown: bool,
+    /// Time at which the axis begins, from the first run on.
+    epoch: Option<Instant>,
 }
 
 impl Plotter {
@@ -53,6 +70,9 @@ impl Plotter {
             left,
             version: None,
             acts: Vec::new(),
+            rate: DEFAULT_RATE,
+            was_shown: false,
+            epoch: None,
         }
     }
 
@@ -100,13 +120,73 @@ impl Plotter {
         present.chain(self.left.iter().cloned()).collect()
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// Returns what the panel wants of a device, once it was on the screen.
+    pub fn wanted(&self) -> Option<Wanted> {
+        let signals = self.panel.signals();
+        (self.was_shown && !signals.is_empty()).then(|| Wanted {
+            signals: signals.iter().map(|own| own.name.to_string()).collect(),
+            rate: self.rate,
+        })
+    }
+
+    /// Adds samples of a device.
+    pub fn take(&mut self, arrivals: Vec<Arrival>) {
+        for arrival in arrivals {
+            match arrival {
+                Arrival::Run { header, start } => {
+                    let epoch = *self.epoch.get_or_insert(start);
+                    let start = start.saturating_duration_since(epoch);
+                    self.panel.begin(header, start);
+                }
+                Arrival::Samples(samples) => {
+                    for sample in &samples {
+                        let is_added = self.panel.push(sample);
+                        debug_assert!(is_added.is_ok(), "sample is not one of the run");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Shows the panel. `plotting` is the state of the samples.
+    pub fn show(&mut self, ui: &mut Ui, plotting: &Plotting) {
+        self.was_shown = true;
         if self.panel.signals().is_empty() {
             ui.weak("No signals to plot. The menu of a wire has the entry Plot signal");
             return;
         }
+        ui.horizontal(|ui| self.show_stream(ui, plotting));
         let acts = self.panel.show(ui);
         self.acts.extend(acts);
+    }
+
+    /// Shows the rate, and why the signals have no samples. The line is always there, so that
+    /// a reason moves nothing.
+    fn show_stream(&mut self, ui: &mut Ui, plotting: &Plotting) {
+        let text = |rate: NonZeroU32| format!("{rate} samples/s");
+        let list = ComboBox::from_id_salt("rate").selected_text(text(self.rate));
+        let list = list.show_ui(ui, |ui| {
+            for rate in RATES {
+                ui.selectable_value(&mut self.rate, rate, text(rate));
+            }
+        });
+        name(&list.response, "Largest rate of samples");
+        list.response.on_hover_text(
+            "Largest rate. The device takes every n-th run without a filter, and each sample \
+             takes time of its processor",
+        );
+        let refused: Vec<_> = plotting.refused().collect();
+        if !refused.is_empty() {
+            let lines = refused.iter();
+            let lines = lines.map(|(source, reason)| format!("No value of {source}: {reason}"));
+            let lines: Vec<_> = lines.collect();
+            let count = counted(refused.len(), "signal");
+            let label = ui.weak(format!("{count} without a value"));
+            label.on_hover_text(lines.join("\n"));
+        }
+        if let Some(reason) = plotting.reason() {
+            ui.add(Label::new(RichText::new(reason).weak()).truncate());
+        }
     }
 
     /// Takes what the user has asked for in the last frame.

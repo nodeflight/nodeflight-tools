@@ -37,6 +37,7 @@ mod live;
 mod log;
 mod panel;
 mod params;
+mod plot;
 mod update;
 mod values;
 mod worker;
@@ -73,6 +74,7 @@ pub use job::Kind as JobKind;
 pub use live::{Live, Scene, plotted, plotted_again};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
+pub use plot::{Arrival, Plotting, Wanted};
 pub use update::{Act as UpdateAct, Assignment, Choice as UpdateChoice};
 pub use values::{Matched, Row, Seen, Write};
 pub use worker::{DeviceAccess, Line, Run};
@@ -144,6 +146,7 @@ pub struct Device {
     /// Log of every connection of the window.
     log: log::Buffer,
     live: Live,
+    plotting: Plotting,
     /// File in the window for it. It stays there after the end of the connection.
     file: Option<OpenFile>,
     /// Changes of values that wait for the thread, in their order.
@@ -272,6 +275,7 @@ impl Device {
             origins: compare::Origins::default(),
             log: log::Buffer::default(),
             live: Live::default(),
+            plotting: Plotting::default(),
             file: None,
             pending: Vec::new(),
             refusals: Vec::new(),
@@ -412,13 +416,40 @@ impl Device {
     /// Lets the values at the wires follow the device, the project and the graph on the
     /// screen. The caller has let the comparison follow the project.
     pub fn follow_live(&mut self, document: Option<&Document>, scene: Option<Scene>) {
-        let barrier = self.live_barrier(document);
-        let run = match (barrier, &self.link) {
-            (None, Link::Connected { board, .. }) => Ok(&board.run),
-            (barrier, _) => Err(barrier.unwrap_or(Barrier::Other(NO_DEVICE))),
-        };
-        let sought = self.live.follow(document, scene, run);
+        let run = self.run_of_project(document);
+        let sought = self
+            .live
+            .follow(document, scene, run.as_ref().map_err(|own| *own));
         self.seek(sought);
+    }
+
+    /// Returns the state of the samples for the plot.
+    pub fn plotting(&self) -> &Plotting {
+        &self.plotting
+    }
+
+    /// Lets the samples follow the panel for the plot, the device and the project. The caller has
+    /// let the comparison follow the project. Returns the samples since the last call.
+    pub fn follow_plot(
+        &mut self,
+        document: Option<&Document>,
+        wanted: Option<Wanted>,
+    ) -> Vec<Arrival> {
+        let run = self.run_of_project(document);
+        let run = run.as_ref().map_err(|own| *own);
+        let asked = self.plotting.follow(document, wanted, run);
+        if let (Some(plotted), Some(worker)) = (asked, self.link.worker()) {
+            worker.ask(Request::Plot(plotted));
+        }
+        self.plotting.take_arrivals()
+    }
+
+    /// Returns the run of a device that has the signals of the project.
+    fn run_of_project(&self, document: Option<&Document>) -> Result<Run, Barrier> {
+        match (self.live_barrier(document), &self.link) {
+            (None, Link::Connected { board, .. }) => Ok(board.run.clone()),
+            (barrier, _) => Err(barrier.unwrap_or(Barrier::Other(NO_DEVICE))),
+        }
     }
 
     /// Returns why the device has no values for the wires of the project, if there is a
@@ -559,6 +590,7 @@ impl Device {
         let ended = self.end_tasks(VALUE_CONNECTION_ENDED);
         self.expire_file();
         self.live.interrupt();
+        self.plotting.interrupt();
         self.deployments.end_connection();
         // The last lines can have arrived since the last frame.
         for _ in 0..MESSAGES {
@@ -639,6 +671,13 @@ impl Device {
                     self.live.take(&run, at, news);
                     continue;
                 }
+                Message::Plot { run, news } => {
+                    if let Link::Connected { board, .. } = &self.link {
+                        let identity = &board.state().identity;
+                        self.plotting.take(&run, news, identity);
+                    }
+                    continue;
+                }
                 message => message,
             };
             if self.link.is_outdated_by(&message) {
@@ -648,6 +687,7 @@ impl Device {
                 Message::Working(kind) => {
                     self.deployments.interrupt(kind.title());
                     self.live.interrupt();
+                    self.plotting.interrupt();
                     self.stop_read(&format!("[file error]: Read ended by {}", kind.name()));
                     found.extend(self.end_tasks(&format!(
                         "[device error]: {} before end of change, value on device not known",
@@ -657,12 +697,14 @@ impl Device {
                 Message::Lost(_) => {
                     self.deployments.interrupt("Link to device lost");
                     self.live.interrupt();
+                    self.plotting.interrupt();
                     self.stop_read(LINK_LOST);
                     found.extend(self.end_tasks(VALUE_LINK_LOST));
                 }
                 Message::Ended(_) => {
                     self.deployments.end_connection();
                     self.live.interrupt();
+                    self.plotting.interrupt();
                     self.stop_read(CONNECTION_ENDED);
                     found.extend(self.end_tasks(VALUE_CONNECTION_ENDED));
                 }

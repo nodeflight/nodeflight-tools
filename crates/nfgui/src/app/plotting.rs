@@ -51,11 +51,17 @@ impl App {
         self.dock.open(PanelKind::Plot);
     }
 
-    /// Lets the plot follow the project.
+    /// Lets the plot follow the project, and takes the samples of the device. A covered panel
+    /// goes on, and a closed one ends the stream.
     pub(super) fn follow_plot(&mut self) {
-        if let Some(project) = self.document.as_ref().and_then(Document::shown) {
+        let document = self.document.as_ref();
+        if let Some(project) = document.and_then(Document::shown) {
             self.plotter.follow(project);
         }
+        let is_open = self.dock.is_open(PanelKind::Plot);
+        let wanted = self.plotter.wanted().filter(|_| is_open);
+        let arrivals = self.device.follow_plot(document, wanted);
+        self.plotter.take(arrivals);
     }
 
     /// Carries out what the user has asked for in the panel Plot, and tells about the records

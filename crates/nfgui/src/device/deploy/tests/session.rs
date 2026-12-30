@@ -16,6 +16,7 @@
 
 //! Looks between the other work of a session, and what the work leaves of it.
 
+use nf_device::signals::{DEFAULT_RATE, Selection};
 use nfcp::file::DevicePath;
 use nfcp::monitor::Source as Signal;
 use nfcp::simulator::MonitorSetup;
@@ -25,7 +26,7 @@ use super::*;
 use crate::device::DeviceFile;
 use crate::device::content::FileState;
 use crate::device::values::Source as Files;
-use crate::device::worker::{Request, Sought, Ticket};
+use crate::device::worker::{Plotted, Request, Sought, Ticket};
 
 const LARGE: &str = "/ext/large.txt";
 /// Start of a stream, and its end.
@@ -245,18 +246,20 @@ fn places(window: &Window, operation: (u8, u8)) -> Vec<usize> {
     own.map(|(place, _)| place).collect()
 }
 
-/// Gives the device a monitor and schedules that run. A restart drops them.
+/// Gives the device two monitors and schedules that run. A restart drops them.
 fn run_schedules(window: &Window) {
     let spans = |time| Spans {
         last: time,
         max: time,
     };
     window.simulator().configure(|setup| {
-        setup.monitors = vec![MonitorSetup {
-            name: "mon".to_owned(),
-            channels: 4,
-            buffer: 4096,
-        }];
+        setup.monitors = ["mon", "plot"]
+            .map(|name| MonitorSetup {
+                name: name.to_owned(),
+                channels: 4,
+                buffer: 4096,
+            })
+            .into();
         for schedule in &mut setup.schedules {
             schedule.timing = Timing::Running {
                 runs: 2,
@@ -273,6 +276,18 @@ fn show(window: &Window) {
         run: window.run(),
         sources: vec![Signal::new("@gen_amp").unwrap()],
     }));
+}
+
+fn plot(window: &Window) {
+    let worker = window.device.link.worker().unwrap();
+    worker.ask(Request::Plot(Some(Plotted {
+        run: window.run(),
+        selection: Selection {
+            schedules: Vec::new(),
+            sources: vec![Signal::new("@gen_amp").unwrap()],
+            rate: DEFAULT_RATE,
+        },
+    })));
 }
 
 /// Returns a window that reads values in a stream.
@@ -327,4 +342,67 @@ fn a_link_that_is_lost_at_the_end_of_the_stream_starts_nothing() {
     window.pass();
     window.assert_untouched(mark);
     assert!(!window.gaps().contains(&DEPLOYMENT.to_owned()));
+}
+
+/// Returns a window that reads values in a stream, and has another one for the plot.
+fn plotting(name: &str) -> Window {
+    let mut window = streaming(name);
+    plot(&window);
+    window.pass();
+    assert_eq!(places(&window, STREAM).len(), 2);
+    window
+}
+
+#[test]
+fn a_plot_stops_before_the_deployment_and_comes_back() {
+    let mut window = plotting("plot");
+    window.ask();
+    // The look leaves both streams.
+    assert!(places(&window, STOP).is_empty());
+    window.begin();
+    window.assert_deployed();
+    let stops = places(&window, STOP);
+    assert_eq!(stops.len(), 2);
+    assert!(stops[1] < places(&window, WRITE)[0]);
+
+    run_schedules(&window);
+    window.pass();
+    plot(&window);
+    window.pass();
+    assert_eq!(places(&window, STREAM).len(), 3);
+}
+
+/// The session is over after the first stream, so nothing waits for the end of the other one.
+#[test]
+fn a_link_that_is_lost_at_the_end_of_the_first_stream_starts_nothing() {
+    let mut window = plotting("plot_lost");
+    window.ask();
+    let mark = window.mark();
+    let device = window.site.device.clone();
+    window.site.at(Some(STOP), 1, move || {
+        device.unplug(Some(0));
+    });
+    window.begin();
+    window.assert_unstarted(Unstarted::Link);
+    window.plug();
+    window.pass();
+    window.assert_untouched(mark);
+}
+
+#[test]
+fn both_streams_go_on_after_a_refused_restart() {
+    let mut window = plotting("plot_refused");
+    window.ask_restart();
+    window.set(3.0);
+    let mark = window.mark();
+    window.begin();
+    window.until("answer", |device| !device.deployments().is_working());
+    window.until_question();
+    window.assert_changed(&Changed::Parameters);
+    assert_eq!(places(&window, STOP).len(), 2);
+    // The window does not ask for them again.
+    window.pass();
+    window.pass();
+    assert_eq!(places(&window, STREAM).len(), 4);
+    window.assert_untouched(mark);
 }

@@ -172,7 +172,7 @@ impl Panels<'_> {
             if self.device.device.is_private() || self.plotter.has_samples() {
                 self.private.push(ui.max_rect().expand(FRAME));
             }
-            return self.plotter.show(ui);
+            return self.plotter.show(ui, self.device.device.plotting());
         }
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.catalog, self.requests);

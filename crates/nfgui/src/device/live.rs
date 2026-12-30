@@ -89,6 +89,7 @@ enum Flow {
 }
 
 /// What keeps the values away.
+#[derive(Debug, Clone, Copy)]
 pub(super) enum Barrier {
     /// The compiler runs on the present texts.
     Checking,

@@ -1311,7 +1311,8 @@ before the device has given both, these lines are dropped.
 ### Plot
 
 The entry `Plot signal` in the menu of a wire, an output or an inport adds its signal to the
-panel Plot and shows the panel. The samples of a device do not reach the panel yet.
+panel Plot and shows the panel. A connected device that runs the project sends samples of the
+signals from then on.
 
 A plot shows up to 16 signals of a device or of a [record](formats/README.md) over time. Signals
 with the same unit share a row with one axis, up to 8 in a row. Values of the type bool have rows
@@ -1320,6 +1321,8 @@ one goes. The axis of a row fits the values in view.
 
 | Element | Effect |
 | - | - |
+| `500 samples/s` | Largest rate of the samples, up to 8000 per second. Another project and the next start of the editor begin with 500 again |
+| `<n> signals without a value` | The device has no value for these signals. The tooltip has the reasons. The others go on |
 | `Pause`, `Resume` | Holds the samples and the view. The samples of the device still arrive, and `Resume` shows the last ones with the width from before |
 | `1 s` to `60 s` | Width of the view |
 | `Fit`, double click on a row | Shows every sample. A plot that is not paused goes on with the new ones |
@@ -1332,6 +1335,29 @@ one goes. The axis of a row fits the values in view.
 The rate at the right is that of the samples. `500 of 8000 Hz` stands for a schedule with 8000 Hz
 of which the device sends every 16th sample. The device uses no filter: a vibration above half of
 the rate of the samples, here 250 Hz, appears as a slower one.
+
+The samples need a monitor in the configuration of the device, with a channel per signal:
+
+- The plot takes a free monitor. Without one, it takes the monitor of the
+  [live values](#live-values), which return when the plot ends.
+- The fastest running schedule among those of the signals takes the samples. A signal of a slower
+  schedule has the same value in several samples.
+- The device sends samples once the panel was on the screen, and also while another tab covers it.
+  Closing the panel or removing the last signal ends them.
+- A deployment, an update and a restart end the samples. They come back as a new run when the
+  device runs the project again.
+- Every sample takes time of the processor of the device, and more at a higher rate.
+
+Without samples, the line with the rate has the reason:
+
+| Text | Condition |
+| - | - |
+| `No connected device`, `Link to the device lost` | The samples from before stay |
+| `The device has another configuration than the project` | A deployment of the project is due |
+| `Waiting for the first samples` | The device starts the stream |
+| `No samples: the schedule of the signals does not run` | The stream has started, and no sample arrives |
+| `[monitor error]: <reason>` | No monitor is free, or none has enough channels |
+| `[schedule error]: <reason>` | The schedules of the signals do not run |
 
 A shade marks a time without samples, and a line with a head one below the width of a pixel. A
 value there is `–`, and the line above the rows has the cause and the number of missing
