@@ -147,6 +147,25 @@ fn a_peripheral_of_the_board_has_no_field_for_its_name() {
 }
 
 #[test]
+fn a_long_name_of_an_argument_is_above_its_field() {
+    let place = place(|_| {});
+    let mut editor = open(&place);
+    editor.select("decim");
+    let field = |editor: &Editor, name: &str| {
+        let node = editor.harness.get_by_label(name);
+        node.rect()
+    };
+    let long = editor.painted("decimation_factor");
+    let below = field(&editor, "Argument decimation_factor");
+    assert!(!long.is_cut && long.place.bottom() <= below.top());
+    // The fields have one place, and a short name is beside its own.
+    let short = editor.painted("schedule_in");
+    let beside = field(&editor, "Argument schedule_in");
+    assert!(!short.is_cut && short.place.right() <= beside.left());
+    assert!((below.left() - beside.left()).abs() < 1.0);
+}
+
+#[test]
 fn a_block_without_a_tag_gets_a_peripheral_in_one_step() {
     let place = place(|_| {});
     let mut editor = open(&place);

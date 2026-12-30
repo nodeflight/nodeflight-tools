@@ -620,7 +620,8 @@ fn line<T>(ui: &mut Ui, entry: &Entry<T>, is_present: bool) -> Response {
     response
 }
 
-/// Shows a caption with a control, and the details under them.
+/// Shows a caption with a control, and the details under them. A caption that is too long for
+/// its place has a line of its own above the control.
 /// Returns the box of the caption, if there is one.
 fn row(
     ui: &mut Ui,
@@ -629,16 +630,25 @@ fn row(
     control: impl FnOnce(&mut Ui) -> Response,
 ) -> Option<Response> {
     let mut mark = None;
+    // The box takes its space from the caption, so that all fields have one place.
+    let taken = hints.mark.as_ref().map_or(0.0, |_| shown::BOX);
+    let caption = |ui: &mut Ui, text: &str, width: Option<f32>, limit: f32| {
+        let text = RichText::new(text).color(ui.visuals().weak_text_color());
+        let caption = unnamed(ui, text, width, limit);
+        // The panel can be narrower than a name.
+        let text = format!("{}\n{}", hints.caption, hints.doc);
+        caption.on_hover_text(text.trim_end())
+    };
+    let beside = if text_width(ui, hints.caption) > CAPTION - taken {
+        let limit = ui.available_width();
+        caption(ui, hints.caption, None, limit);
+        ""
+    } else {
+        hints.caption
+    };
     ui.horizontal_top(|ui| {
         if !hints.caption.is_empty() {
-            let caption = RichText::new(hints.caption).color(ui.visuals().weak_text_color());
-            // The box takes its space from the caption, so that all fields have one place.
-            let taken = hints.mark.as_ref().map_or(0.0, |_| shown::BOX);
-            let caption = unnamed(ui, caption, Some(CAPTION), CAPTION - taken);
-            let area = caption.rect;
-            // A long name is cut.
-            let text = format!("{}\n{}", hints.caption, hints.doc);
-            caption.on_hover_text(text.trim_end());
+            let area = caption(ui, beside, Some(CAPTION), CAPTION - taken).rect;
             if let Some(own) = &hints.mark {
                 let rect = area.with_min_x(area.max.x - shown::BOX + shown::BOX_GAP);
                 mark = Some(own.show(ui, Some(rect), is_editable));
@@ -672,6 +682,18 @@ fn row(
 
 fn note(ui: &mut Ui, text: RichText) {
     ui.add(Label::new(text.small()).wrap());
+}
+
+/// Returns the width of a text in one line.
+fn text_width(ui: &Ui, text: &str) -> f32 {
+    let text = WidgetText::from(text);
+    let galley = text.into_galley(
+        ui,
+        Some(TextWrapMode::Extend),
+        f32::INFINITY,
+        TextStyle::Body,
+    );
+    galley.size().x
 }
 
 /// Paints a text beside a widget. A label would repeat the accessible name of the
