@@ -343,7 +343,7 @@ impl RemovalQuestion {
     }
 }
 
-/// Answer to the question about inputs that lose their source.
+/// Answer to the question about readers that lose their source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LossAnswer {
     Cancel,
@@ -379,8 +379,8 @@ impl LossQuestion {
             ui.set_width(WIDTH);
             ui.heading(format!("{}?", edit.label));
             ui.add_space(8.0);
-            let inputs = counted(edit.lost.len(), "input");
-            ui.label(format!("Without a source afterwards: {inputs}"));
+            let readers = counted(edit.lost.len(), "reader");
+            ui.label(format!("Without a source afterwards: {readers}"));
             let area = ScrollArea::vertical().max_height(LOST_HEIGHT);
             area.show(ui, |ui| {
                 ui.take_available_width();

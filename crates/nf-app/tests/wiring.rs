@@ -451,9 +451,9 @@ fn ports_without_a_description_take_every_wire() {
     }
 }
 
-/// The file has no outport without a source.
+/// The outport stays without a source.
 #[test]
-fn the_wire_of_an_outport_keeps_its_target() {
+fn the_wire_of_an_outport_moves_to_another_end() {
     let workspace = support::open(&passes(), support::flat::NAME);
     let snapshot = workspace.snapshot().expect("project loads");
     let connections = snapshot.connections("pass.nfgraph").expect("graph exists");
@@ -461,5 +461,5 @@ fn the_wire_of_an_outport_keeps_its_target() {
     let inport = WireId::new(NodeId::Inport("a"), PortId::Output("a"));
     let moved = |from| connections.can_connect(inport, outport("x"), Some(outport(from)));
     assert_eq!(moved("x"), CanConnect::Yes);
-    assert_eq!(moved("y"), CanConnect::No);
+    assert_eq!(moved("y"), CanConnect::Yes);
 }

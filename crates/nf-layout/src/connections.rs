@@ -78,9 +78,7 @@ impl Connections {
     /// whose end a drag moves.
     ///
     /// A wire from an output or an inport to an input, an outport or a label is in the
-    /// format, whatever the compiler reports about it. A tag feeds no label. The wire of
-    /// an outport does not move to another target, since the outport needs a source.
-    /// Neither does the wire of a label that an outport reads.
+    /// format, whatever the compiler reports about it. A tag feeds no label.
     ///
     /// Every wire fits a port of a block whose module or graph is not known. A wire to a
     /// label fits when all readers of the label can take it.
@@ -96,10 +94,6 @@ impl Connections {
         let replaced = replaced.and_then(self::target);
         let wiring = &self.wiring;
         let freed = replaced.as_ref().map_or(&[][..], |end| self.readers(end));
-        let is_of_outport = |reader: &WireTarget| matches!(reader, WireTarget::Outport(_));
-        if replaced.as_ref().is_some_and(|end| *end != target) && freed.iter().any(is_of_outport) {
-            return CanConnect::No;
-        }
         let is_tag = matches!(
             &source,
             WireReference::Output { block, .. } if wiring.label_readers(block).is_some()

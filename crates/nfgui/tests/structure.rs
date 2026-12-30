@@ -195,13 +195,16 @@ fn a_wire_goes_only_from_an_output_to_an_input() {
         editor.drag_at(ends.0, ends.1);
         assert!(!editor.is_enabled("Undo"), "{from} {to}");
     }
-    let start = editor.center("out: out");
-    let reason = "[edit error]: Cannot disconnect outport out, source required";
-    refused(&mut editor, reason, |editor| {
+}
+
+#[test]
+fn the_wire_of_an_outport_is_dragged_away() {
+    let lines = changed(BLOCKS, |editor| {
+        let start = editor.center("out: out");
         editor.drag_at(start, start + vec2(0.0, 150.0));
+        assert!(editor.is_enabled("Undo"));
     });
-    editor.press("Dismiss");
-    assert!(!editor.has_part(reason));
+    assert!(lines.contains(&"+outport out {".to_owned()), "{lines:?}");
 }
 
 #[test]

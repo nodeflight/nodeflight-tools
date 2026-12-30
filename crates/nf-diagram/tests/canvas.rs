@@ -486,10 +486,26 @@ fn an_entry_of_a_menu_changes_its_target() {
     test.menu(test.center("w: t"));
     test.choose("Port on side top");
     assert!(test.text().contains("from=\"t.t\" side=top"));
+    test.menu(test.center("t"));
+    test.choose("Delete t");
+    // The input has no source now, and can go.
+    assert!(test.text().contains("    input t\n"));
+    test.menu(test.center("w: t"));
+    test.choose("Remove input w.t");
+    assert!(!test.text().contains("input t"));
     test.menu(test.center("w"));
     test.choose("Delete w");
     assert!(!test.text().contains("block w"));
-    assert_eq!(test.labels(), ["Resize e", "Move port w.t", "Delete w"]);
+    assert_eq!(
+        test.labels(),
+        [
+            "Resize e",
+            "Move port w.t",
+            "Delete t",
+            "Remove input w.t",
+            "Delete w"
+        ]
+    );
 }
 
 #[test]
@@ -1325,10 +1341,10 @@ fn an_entry_that_is_not_possible_is_dimmed_with_a_reason() {
     test.key(Key::Escape);
 
     test.menu(test.center("g"));
-    for entry in ["Cut", "Delete g"] {
-        assert!(dimmed(&test, entry), "{entry}");
+    // An outport reads the block.
+    for entry in ["Copy", "Cut", "Delete g"] {
+        assert!(!dimmed(&test, entry), "{entry}");
     }
-    assert!(!dimmed(&test, "Copy"));
     test.key(Key::Escape);
     test.menu(test.center("h: out"));
     assert!(dimmed(&test, "Replace wires by label"));

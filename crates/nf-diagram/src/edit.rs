@@ -41,7 +41,7 @@ use nf_core::model::{
 
 use crate::act::{Act, Copied, Missing, Pasted, is_copied};
 use crate::canvas::GRID;
-use crate::picture::{ItemId, Picture, PortId, WireId, label_end, positions, start};
+use crate::picture::{ItemId, Picture, PortId, WireId, label_end, outport_end, positions, start};
 
 /// Action of the user on the widget.
 pub(crate) type Action = Event<ItemId, PortId, WireId>;
@@ -60,8 +60,8 @@ pub struct Edit {
     pub unset: Vec<UnsetValue>,
     /// Resources that slots of peripherals lose with the edit, for a message.
     pub slots: Vec<SlotChange>,
-    /// Inputs that lose their source because labels or tags go, as `<block>.<input>`.
-    /// Their wires are elsewhere in the drawing, so the user confirms the edit first.
+    /// Inputs, as `<block>.<input>`, and outports that lose their source because labels or
+    /// tags go. Their wires are elsewhere in the drawing, so the user confirms the edit first.
     pub lost: Vec<String>,
 }
 
@@ -83,8 +83,6 @@ impl Edit {
 /// Reason why an action has no commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// The file has no outport without a source.
-    OutportSource(String),
     /// The file has no bends for the wire of an outport.
     OutportRoute(String),
     /// The file has no orientation for the items.
@@ -113,10 +111,6 @@ impl From<nf_app::Error> for Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OutportSource(name) => write!(
-                f,
-                "[edit error]: Cannot disconnect outport {name}, source required"
-            ),
             Self::OutportRoute(name) => write!(
                 f,
                 "[edit error]: Cannot route wire of outport {name}, automatic only"
@@ -194,7 +188,7 @@ pub(crate) fn translate(picture: &Picture, action: &Action) -> Translated {
             source,
             target,
         } => writer.reconnect(wire, source, target),
-        Event::Disconnect { wire } => writer.disconnect(wire),
+        Event::Disconnect { wire } => Ok(writer.disconnect(wire)),
         Event::SetRoute { wire, bends } => writer.route(wire, bends),
         Event::ClearRoute { wire } => writer.route(wire, &[]),
         Event::SelectionChanged
@@ -276,7 +270,7 @@ impl Picture {
         let target = label_end(label);
         match from {
             Some(from) => Ok(Writer(self).connect(&start(from), &target)),
-            None => Writer(self).disconnect(&target),
+            None => Ok(Writer(self).disconnect(&target)),
         }
     }
 
@@ -305,6 +299,11 @@ impl Picture {
     pub fn add_note(&self, near: Option<Point>) -> Option<Edit> {
         Writer(self).add_note(near)
     }
+}
+
+/// Returns the name of the action that removes an input without a source.
+pub(crate) fn remove_input(end: &WireId) -> String {
+    format!("Remove input {}", shown_end(end))
 }
 
 fn input_end(block: &str, input: &str) -> WireId {
@@ -1083,10 +1082,14 @@ impl Writer<'_> {
         Some(commands)
     }
 
-    /// Returns the command that takes the wire of an input or a label away.
-    fn disconnect_input(&self, wire: &WireId) -> Option<Command> {
+    /// Returns the command that takes the wire of an input, a label or an outport away. An
+    /// input goes with its wire, also one that has none.
+    fn disconnect_end(&self, wire: &WireId) -> Option<Command> {
         if let ItemId::Label(label) = &wire.block {
             return self.change_label(label, WireChange::Clear);
+        }
+        if let Some(name) = outport(wire) {
+            return self.feed_outport(name, Setting::Clear);
         }
         let (block, input) = input(wire)?;
         Some(Command::Disconnect {
@@ -1096,9 +1099,9 @@ impl Writer<'_> {
         })
     }
 
-    /// Returns the inputs that lose their source with the removal of labels and tags,
-    /// apart from those that the user deletes themselves.
-    fn lost(&self, items: &[ItemId], wires: &[WireId]) -> Vec<String> {
+    /// Returns the inputs and the outports that lose their source with the removal of
+    /// labels and tags, apart from those of deleted items.
+    fn lost(&self, items: &[ItemId]) -> Vec<String> {
         let labels: BTreeSet<_> = items.iter().filter_map(ItemId::label).collect();
         let tags = labels.into_iter().flat_map(|label| {
             let is_whole = items.contains(&ItemId::Label(label.clone()));
@@ -1106,12 +1109,11 @@ impl Writer<'_> {
             tags.filter(move |(tag, _)| is_whole || items.contains(tag))
         });
         let lost = tags.flat_map(|(_, readers)| readers).filter(|reader| {
-            let WireTarget::Input { block, input } = reader else {
-                return false;
+            let end = match reader {
+                WireTarget::Input { block, input } => input_end(block, input),
+                WireTarget::Outport(name) => outport_end(name),
             };
-            let block = ItemId::Block(block.as_str().into());
-            let port = PortId::Input(input.as_str().into());
-            !items.contains(&block) && !wires.contains(&WireId::new(block, port))
+            !items.contains(&end.block)
         });
         lost.map(|reader| reader.to_string()).collect()
     }
@@ -1123,22 +1125,17 @@ impl Writer<'_> {
                 || matches!(id, ItemId::Tag { label, .. }
                     if items.contains(&ItemId::Label(label.clone())))
         };
-        let mut single: Vec<&WireId> = wires.iter().filter(|w| !is_deleted(&w.block)).collect();
+        // What reads a deleted item stays, without a source, also when its wire is selected:
+        // a marquee around the item takes the wire along, and an input of a list would go
+        // without an error.
+        let is_single = |wire: &&WireId| {
+            let source = self.0.source(wire);
+            !is_deleted(&wire.block) && !source.is_some_and(|source| is_deleted(&source.block))
+        };
+        let mut single: Vec<&WireId> = wires.iter().filter(is_single).collect();
         single.sort_unstable_by_key(|wire| (&wire.block, &wire.port));
-        if let Some(name) = single.iter().find_map(|wire| outport(wire)) {
-            return Err(Refusal::OutportSource(name.to_owned()));
-        }
-        // A block or a tag takes the wires that start at it along, an inport is only
-        // removed without them.
-        let of_inport = self.0.wires().filter(|(id, source)| {
-            matches!(source.block, ItemId::Inport(_))
-                && is_deleted(&source.block)
-                && !is_deleted(&id.block)
-                && !single.contains(id)
-        });
-        let of_inport: Vec<&WireId> = of_inport.map(|(id, _)| id).collect();
-        let cut = single.iter().chain(&of_inport).copied();
-        let cut: Vec<Command> = cut.filter_map(|wire| self.disconnect_input(wire)).collect();
+        let cut = single.iter().filter_map(|wire| self.disconnect_end(wire));
+        let cut: Vec<Command> = cut.collect();
 
         let mut sorted: Vec<&ItemId> = items.iter().collect();
         sorted.sort_unstable();
@@ -1188,7 +1185,7 @@ impl Writer<'_> {
             let project = self.0.project();
             project.preview(self.0.path(), &commands).is_some()
         };
-        let lost = match self.lost(items, wires) {
+        let lost = match self.lost(items) {
             lost if !lost.is_empty() && is_possible() => lost,
             _ => Vec::new(),
         };
@@ -1228,19 +1225,23 @@ impl Writer<'_> {
         })
     }
 
+    fn feed_outport(&self, name: &str, from: Setting<WireReference>) -> Option<Command> {
+        Some(Command::ChangeOutport {
+            graph: self.graph(),
+            name: Name::new(name)?,
+            from,
+            at: None,
+            doc: Setting::Keep,
+            index: None,
+        })
+    }
+
     /// Returns the command that wires `target`, in place of its present wire.
     fn wire(&self, source: &WireId, target: &WireId) -> Option<Command> {
         let from = reference(source)?;
         let graph = self.graph();
         if let Some(name) = outport(target) {
-            return Some(Command::ChangeOutport {
-                graph,
-                name: Name::new(name)?,
-                from: Setting::Set(from),
-                at: None,
-                doc: Setting::Keep,
-                index: None,
-            });
+            return self.feed_outport(name, Setting::Set(from));
         }
         if let ItemId::Label(label) = &target.block {
             let via = Vec::new();
@@ -1322,10 +1323,10 @@ impl Writer<'_> {
         if wire == target {
             return Ok(self.connect(source, target));
         }
-        let Some(edit) = self.disconnect(wire)? else {
+        let Some(edit) = self.disconnect(wire) else {
             return Ok(None);
         };
-        let commands = self.disconnect_input(wire).zip(self.wire(source, target));
+        let commands = self.disconnect_end(wire).zip(self.wire(source, target));
         let Some((disconnect, connect)) = commands else {
             return Ok(Some(edit));
         };
@@ -1338,16 +1339,14 @@ impl Writer<'_> {
         )))
     }
 
-    fn disconnect(&self, wire: &WireId) -> Translated {
-        if let Some(name) = outport(wire) {
-            return Err(Refusal::OutportSource(name.to_owned()));
-        }
-        let edit = self.disconnect_input(wire).map(|command| {
-            let edit = self.edit(format!("Disconnect {}", shown_end(wire)), vec![command]);
-            // The port goes back to the default side.
-            self.with_routes(edit, &block_name(&wire.block).into_iter().collect())
-        });
-        Ok(edit)
+    fn disconnect(&self, wire: &WireId) -> Option<Edit> {
+        let label = match self.0.is_open_input(wire) {
+            true => remove_input(wire),
+            false => format!("Disconnect {}", shown_end(wire)),
+        };
+        let edit = self.edit(label, vec![self.disconnect_end(wire)?]);
+        // The port goes back to the default side.
+        Some(self.with_routes(edit, &block_name(&wire.block).into_iter().collect()))
     }
 
     fn route(&self, wire: &WireId, bends: &[Point]) -> Translated {

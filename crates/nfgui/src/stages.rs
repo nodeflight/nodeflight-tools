@@ -369,6 +369,13 @@ impl Removal {
                 }
             }
         }
+        for port in &graph.outports {
+            let from = port.from.as_ref().map(|from| graph.direct(&from.value));
+            if matches!(from, Some(WireReference::Output { block, .. }) if blocks.contains(block)) {
+                wires += 1;
+                open.push(port.name.value.to_string());
+            }
+        }
         let values = content
             .variables()
             .iter()
@@ -386,7 +393,7 @@ impl Removal {
         let losses: Vec<String> = losses.map(|(count, noun)| counted(count, noun)).collect();
         let mut text = format!("Removes {}.", losses.join(", "));
         if !open.is_empty() {
-            text += &format!(" Inputs without source then: {}.", list(&open));
+            text += &format!(" Without a source then: {}.", list(&open));
         }
         text
     }

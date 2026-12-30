@@ -22,8 +22,8 @@ use egui_flowgraph::geom::{Hit, Point};
 use egui_flowgraph::{Action as Verb, Selection};
 use nf_core::model::{Named, Side};
 
-use crate::act::{ARRANGE, Act, Labelled, is_copied};
-use crate::edit::{Action, shown, shown_end};
+use crate::act::{ARRANGE, Act, Labelled};
+use crate::edit::{Action, remove_input, shown, shown_end};
 use crate::picture::{ItemId, Picture, PortId, WireId, label_end, start};
 
 /// Part of a context menu.
@@ -188,16 +188,8 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
     let acts = Act::ALL.into_iter().filter(|act| *act != Act::Paste);
     let acts = acts.filter(|act| act.missing(&items).is_none());
     let (arrange, acts): (Vec<Act>, Vec<Act>) = acts.partition(|act| act.is_arrangement());
-    lines.extend(acts.into_iter().map(|act| {
-        let removed: Vec<ItemId> = match act {
-            Act::Cut => items.iter().filter(|i| is_copied(i)).cloned().collect(),
-            _ => Vec::new(),
-        };
-        match picture.dependent_outport(&removed) {
-            Some(outport) => dimmed(act.label(), read_by(outport)),
-            None => Line::Entry(of_items(act, &items)),
-        }
-    }));
+    let acts = acts.into_iter();
+    lines.extend(acts.map(|act| Line::Entry(of_items(act, &items))));
     if !arrange.is_empty() {
         let arrange = arrange.into_iter().map(|act| of_items(act, &items));
         lines.push(Line::Group {
@@ -210,16 +202,8 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
         0 | 1 => format!("Delete {}", shown(std::slice::from_ref(id))),
         count => format!("Delete {count} items"),
     };
-    match picture.dependent_outport(&items) {
-        Some(outport) => lines.push(dimmed(label, read_by(outport))),
-        None => lines.extend(act(&label, "Delete", Verb::Delete)),
-    }
+    lines.extend(act(&label, "Delete", Verb::Delete));
     lines
-}
-
-/// Returns why an item cannot be removed.
-fn read_by(outport: &str) -> String {
-    format!("Read by outport {outport}")
 }
 
 /// Returns the line with the readers of a label, which leads to their tags.
@@ -261,8 +245,8 @@ fn connect(picture: &Picture, target: &WireId) -> Line {
         is_any = true;
         match &label.source {
             Some(source) => picture.can_wire(&start(&source.from.value), target),
-            // The source comes later. An outport needs one at once.
-            None => matches!(target.block, ItemId::Block(_)),
+            // The source comes later.
+            None => true,
         }
     });
     let mut names: Vec<Arc<str>> = fitting.map(|label| label.name().into()).collect();
@@ -380,6 +364,9 @@ fn of_port(picture: &Picture, port: &WireId) -> Vec<Line> {
     }
     if has_wire {
         lines.push(Line::Entry(disconnect(port)));
+    } else if picture.is_open_input(port) {
+        let action = Action::Disconnect { wire: port.clone() };
+        lines.push(line(remove_input(port), None, Choice::Do(action)));
     }
     lines
 }

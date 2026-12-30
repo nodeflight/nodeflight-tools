@@ -469,7 +469,7 @@ fn the_content_of_a_stage_is_deleted_with_its_wires_and_values() {
     editor.select("accel_map");
     editor.pick("Stage", "wave");
     press(&mut editor, "Remove stage wave");
-    assert!(editor.has_part("Inputs without source then: servo_2.value."));
+    assert!(editor.has_part("Without a source then: servo_2.value."));
 }
 
 #[test]
@@ -492,6 +492,7 @@ fn an_outport_stays_without_the_blocks_of_its_stage() {
     place.edit(TOP, "block ", port);
     let mut editor = open(&place, SERVO);
     press(&mut editor, "Remove stage wave");
+    assert!(editor.has_part("Without a source then: end."));
     press(&mut editor, "Delete 2 blocks");
     editor.save();
     let top = place.read(TOP);

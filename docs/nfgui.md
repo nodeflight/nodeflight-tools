@@ -391,8 +391,17 @@ a way of similar length and shape exists. It has the same route as in the drawin
 `nfutil render`, unless the graph is shown as an instance with other values. Names of
 stages and marks of errors do not change a route.
 
-An outport always has a source, so its wire moves to another source and is not taken
-away. Its route is always automatic.
+The route of a wire to an outport is always automatic.
+
+A reader of an item in the same graph never keeps the item from being deleted or cut. An
+input, an outport or a label that read it stays in its place without a source, also an input
+of a list, and also when the wire between them is selected. It is an error until it gets a
+wire or goes itself.
+
+Removing the wire to an outport leaves the outport without a source. Removing the wire to an
+input takes the input out of the file: a needed input is missing then, and an optional one
+or one of a list is gone without an error. `Remove input` in the menu of an input without a
+source does the same.
 
 ### Labels
 
@@ -419,13 +428,13 @@ have a wide line around them.
   refused name stays in the dialog with the reason.
 - An entry that cannot be used is dimmed, and the text under the pointer has the reason:
   `Replace by wires` for a label without a source, `Connect to label` without a fitting
-  label, and `Cut` and `Delete` for an item that an outport reads.
+  label.
 - A wire that is drawn to a label becomes its source, and a wire from a tag gives the
   signal to one more input. A label is marked as a target that fits when the output fits
   every reader.
-- A deleted tag takes its wires along, and a deleted label also its tags. When inputs lose
-  their source by that, a question lists them. `Cancel` and `Escape` change nothing. When
-  the project has changed since the question opened, only `Cancel` is possible.
+- A deleted label takes its tags along. When inputs or outports lose their source by the
+  removal of a tag or a label, a question lists them. `Cancel` and `Escape` change nothing.
+  When the project has changed since the question opened, only `Cancel` is possible.
 - A label stays without a source when its source block is deleted. That opens no question.
 
 ### New blocks
@@ -453,10 +462,11 @@ text. A later change of the graph does not change the copy.
   wires and params. A message names new params and inputs without a source.
 - A pasted label gets a free name, and the tags that were copied with it follow. A tag
   without its label is one more tag of the label in the same graph. In another graph it is
-  left out, its inputs stay open, and a message names the label.
+  left out, its inputs stay without a source, and a message names the label.
 - A label that is cut and pasted in the same graph keeps its name and its readers.
 - A paste of a cut in the same graph also reconnects the blocks that read the cut ones,
-  as far as their inputs are still [the same and open](copies.md#restored-wires). A
+  and the outports, as far as they are still
+  [the same and without a source](copies.md#restored-wires). A
   message names each wire that stays away, with the reason. A paste of a copy reconnects
   nothing, and neither does `Duplicate`.
 - A paste of a cut in the top graph also keeps the [stage](copies.md#restored-stages) of
@@ -469,8 +479,6 @@ text. A later change of the graph does not change the copy.
 - A paste is refused as a whole when the project does not have a module or a graph of
   it. The message names what is missing. It is also refused when the graph cannot have one
   of the blocks, such as a [hardware block](#parts-for-the-top-graph) below the top graph.
-- A cut is refused when an outport reads one of the blocks. The clipboard then keeps
-  its text.
 - `Copy` works in read-only graphs too.
 
 ### Alignment
@@ -532,7 +540,7 @@ The question about a stage with blocks names them and has these choices:
 | - | - | - |
 | `Merge into previous stage <name>` | That stage takes the blocks | For the first stage |
 | `Merge into next stage <name>` | That stage takes the blocks | For the last stage |
-| `Delete <n> blocks` | Removes the blocks with their wires and values. The text has the numbers, and the inputs of other blocks that lose their source | When an outport reads one of the blocks |
+| `Delete <n> blocks` | Removes the blocks with their wires and values. The text has the numbers, and the inputs of other blocks and the outports that lose their source | |
 | `Cancel` | None. `Enter` and `Escape` do the same | |
 
 A choice that is not available is dimmed and has the reason below it. A dimmed button of the

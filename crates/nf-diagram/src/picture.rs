@@ -28,7 +28,7 @@ use nf_app::{Faults, GraphItem, Revisions, Scope, Snapshot};
 use nf_core::catalog::LinkType;
 use nf_core::catalog::symbol::Symbol;
 use nf_core::compile::WireTarget;
-use nf_core::model::{self, Graph, Named, WireReference};
+use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
     Annotations, Body, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId,
     Outline, PlacedMark, ScheduleMark, ScheduleStyle, Text, place_marks, text_areas,
@@ -566,30 +566,14 @@ impl Picture {
         readers.map(|(tag, readers)| (item(tag), readers)).collect()
     }
 
-    /// Returns an outport that keeps the items from being removed, because it would
-    /// lose its source.
-    pub(crate) fn dependent_outport(&self, items: &[ItemId]) -> Option<&str> {
-        let graph = self.graph()?;
-        let outports = graph.outports.iter();
-        let mut wired = outports.filter_map(|port| Some((port, &port.from.as_ref()?.value)));
-        let is_removed = |from: &WireReference| {
-            items.iter().any(|item| match (item, from) {
-                (ItemId::Inport(own), WireReference::Inport(name)) => **own == **name,
-                (ItemId::Block(own), WireReference::Output { block, .. }) => **own == **block,
-                (ItemId::Label(own), WireReference::Output { block, .. }) => {
-                    **own == **block && graph.label_of(from).is_some()
-                }
-                (ItemId::Tag { label, tag }, WireReference::Output { block, output }) => {
-                    **label == **block && **tag == **output && graph.label_of(from).is_some()
-                }
-                _ => false,
-            })
+    /// Returns whether a port is an input that the file has without a source.
+    pub(crate) fn is_open_input(&self, end: &WireId) -> bool {
+        let (ItemId::Block(block), PortId::Input(input)) = (&end.block, &end.port) else {
+            return false;
         };
-        let found = wired.find(|(port, from)| {
-            let is_reader = is_removed(from) || is_removed(graph.direct(from));
-            is_reader && !items.contains(&ItemId::Outport(port.name().into()))
-        });
-        found.map(|(port, _)| port.name())
+        let block = self.graph().and_then(|graph| graph.blocks.get(block));
+        let input = block.and_then(|block| block.inputs.get(input));
+        input.is_some_and(|input| input.source == model::Source::Open)
     }
 
     /// Returns whether the graph has an item.
@@ -750,13 +734,7 @@ fn wire_end(item: &GraphItem) -> Option<WireId> {
             let (block, input) = (block.as_str().into(), input.as_str().into());
             Some(Endpoint::new(ItemId::Block(block), PortId::Input(input)))
         }
-        GraphItem::Outport(name) => {
-            let name: Arc<str> = name.as_str().into();
-            Some(Endpoint::new(
-                ItemId::Outport(name.clone()),
-                PortId::Input(name),
-            ))
-        }
+        GraphItem::Outport(name) => Some(outport_end(name)),
         GraphItem::Label(name) => Some(label_end(name)),
         GraphItem::Graph
         | GraphItem::Schedule(_)
@@ -766,6 +744,12 @@ fn wire_end(item: &GraphItem) -> Option<WireId> {
         | GraphItem::Block(_)
         | GraphItem::Note { .. } => None,
     }
+}
+
+/// Returns the end of the wire to an outport.
+pub(crate) fn outport_end(name: &str) -> WireId {
+    let name: Arc<str> = name.into();
+    Endpoint::new(ItemId::Outport(name.clone()), PortId::Input(name))
 }
 
 /// Returns the end of the wires to a label.

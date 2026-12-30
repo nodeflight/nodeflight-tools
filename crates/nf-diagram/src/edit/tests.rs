@@ -313,12 +313,18 @@ fn a_deleted_item_takes_its_wires_along() {
         blocks: blocks.to_vec(),
         wires: wires.to_vec(),
     };
-    // Both readers of the inport lose their wire.
+    // Both readers of the inport stay without a source.
     let (label, lines) = act(&delete(&[ItemId::Inport("u".into())], &[]));
     assert_eq!(label, "Delete u");
     assert!(lines.contains(&"-input k from=\"u\" side=bottom".to_owned()));
     assert!(lines.contains(&"-input in from=\"u\" {".to_owned()));
-    assert!(lines.iter().all(|line| line.starts_with('-')), "{lines:?}");
+    let added: Vec<_> = lines.iter().filter(|line| line.starts_with('+')).collect();
+    assert_eq!(added, ["+input in", "+input k"]);
+    // A selected wire of a deleted source leaves its input as well.
+    let wires = [input("b", "in"), input("b", "k")];
+    let (_, lines) = act(&delete(&[block("a")], &wires));
+    let added: Vec<_> = lines.iter().filter(|line| line.starts_with('+')).collect();
+    assert_eq!(added, ["+input in"]);
 
     let outport = ["-outport y from=\"b.out\" {", "-at 500 5", "-}"];
     let of_outport = act(&delete(&[ItemId::Outport("y".into())], &[]));
@@ -473,13 +479,45 @@ fn an_end_of_a_wire_moves_in_one_step() {
             "+input k from=\"a.out\" side=bottom",
         ],
     );
-    let text = "[edit error]: Cannot disconnect outport y, source required";
-    let away = reconnect(outport(), output("b", "out"), input("a", "k"));
-    assert_eq!(refused(&away), text);
-    assert_eq!(refused(&Event::Disconnect { wire: outport() }), text);
-    let wires = vec![outport()];
-    let blocks = Vec::new();
-    assert_eq!(refused(&Event::Delete { blocks, wires }), text);
+    // An outport keeps its place without the wire.
+    let cleared = ["-outport y from=\"b.out\" {", "+outport y {"];
+    check(
+        act(&reconnect(outport(), output("b", "out"), input("a", "k"))),
+        "Connect b.out to a.k",
+        &[cleared[0], cleared[1], "+input k from=\"b.out\""],
+    );
+    check(
+        act(&Event::Disconnect { wire: outport() }),
+        "Disconnect y",
+        &cleared,
+    );
+    let (blocks, wires) = (Vec::new(), vec![outport()]);
+    let (_, lines) = act(&Event::Delete { blocks, wires });
+    assert_eq!(lines, cleared);
+}
+
+#[test]
+fn an_input_without_a_source_goes_or_gets_one() {
+    let text = TEXT.replace("input k from=\"u\" side=bottom", "input k");
+    let end = input("b", "k");
+    let act = |action: &Action| {
+        let mut workspace = open(&text);
+        let edit = translate(&draw(&workspace), action).expect("action is possible");
+        let edit = edit.expect("action has an effect");
+        let lines = apply(&mut workspace, &edit).unwrap_or_else(|error| panic!("{error}"));
+        (edit.label, lines)
+    };
+    check(
+        act(&Event::Disconnect { wire: end.clone() }),
+        "Remove input b.k",
+        &["-input k"],
+    );
+    let (source, target) = (output("a", "out"), end);
+    check(
+        act(&Event::Connect { source, target }),
+        "Connect a.out to b.k",
+        &["-input k", "+input k from=\"a.out\""],
+    );
 }
 
 #[test]

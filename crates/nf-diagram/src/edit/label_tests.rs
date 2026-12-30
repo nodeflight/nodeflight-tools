@@ -292,7 +292,10 @@ fn a_question_names_only_what_stays_without_a_source() {
     let none = Vec::<String>::new();
     assert_eq!(lost(&delete(&[label("l"), block("a")], &[])), ["b.in"]);
     let wires = [input("b", "in"), input("a", "k")];
-    assert_eq!(lost(&delete(&[label("l")], &wires)), ["a.in"]);
+    assert_eq!(
+        lost(&delete(&[label("l")], &wires)),
+        ["a.in", "a.k", "b.in"]
+    );
     assert_eq!(lost(&delete(&[label("free")], &[])), none);
     assert_eq!(lost(&delete(&[block("a")], &[])), none);
     assert_eq!(lost(&delete(&[], &[label_end("l")])), none);
@@ -316,26 +319,36 @@ fn a_label_stays_without_its_source() {
 }
 
 #[test]
-fn an_outport_keeps_the_label_that_it_reads() {
+fn an_outport_stays_without_the_label_that_it_reads() {
     let text = TEXT.replace("outport y from=\"b.out\"", "outport y from=\"l.t2\"");
-    let picture = draw(&open(&text));
-    let inport = ItemId::Inport("u".into());
-    for items in [label("l"), tag("l", "t2"), inport] {
-        let items = [items];
-        assert_eq!(picture.dependent_outport(&items), Some("y"));
+    let opened = "+outport y {".to_owned();
+    for (item, is_opened) in [
+        (label("l"), true),
+        (tag("l", "t2"), true),
+        (tag("l", "t1"), false),
+        // The label is the one without a source.
+        (ItemId::Inport("u".into()), false),
+    ] {
+        let action = delete(&[item], &[]);
+        let (_, lines) = act(&text, &action);
+        assert_eq!(lines.contains(&opened), is_opened, "{lines:?}");
+        let edit = translate(&draw(&open(&text)), &action).expect("action is possible");
+        let lost = edit.expect("action has an effect").lost;
+        assert_eq!(lost.contains(&"y".to_owned()), is_opened, "{lost:?}");
     }
-    assert_eq!(picture.dependent_outport(&[tag("l", "t1")]), None);
     let all = [label("l"), ItemId::Outport("y".into())];
-    assert_eq!(picture.dependent_outport(&all), None);
-    let (_, lines) = act(&text, &delete(&all, &[]));
-    assert!(lines.contains(&"-label l from=\"u\" {".to_owned()));
-    // The wire cannot go to another end either.
+    let edit = translate(&draw(&open(&text)), &delete(&all, &[])).expect("action is possible");
+    let lost = edit.expect("action has an effect").lost;
+    assert_eq!(lost, ["a.in", "a.k", "b.in"]);
+    // The wire can go to another end.
+    let picture = draw(&open(&text));
     let u = WireId::new(ItemId::Inport("u".into()), PortId::Output("u".into()));
     let picture = &*picture;
     let scene = Scene::new(picture);
     let port = |end: &WireId| scene.port(end).expect("port exists");
-    let answer = picture.can_connect(port(&u), port(&input("e", "on")), Some(&label_end("l")));
-    assert_eq!(answer, CanConnect::No);
+    let ends = (port(&u), port(&label_end("free")));
+    let answer = picture.can_connect(ends.0, ends.1, Some(&label_end("l")));
+    assert_eq!(answer, CanConnect::Yes);
 }
 
 #[test]

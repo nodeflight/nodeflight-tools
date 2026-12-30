@@ -191,14 +191,14 @@ fn an_input_is_connected_to_a_label() {
     );
 }
 
-/// The question names the inputs, and `Cancel` leaves everything.
+/// The question names the readers, and `Cancel` leaves everything.
 #[test]
-fn the_deletion_of_a_label_names_the_inputs() {
+fn the_deletion_of_a_label_names_the_readers() {
     let lines = changed(LABELLED, |editor| {
         let label = flags(editor, "speed")[0];
         editor.choose(label, "Delete label speed");
         assert!(editor.has("Delete label speed?"));
-        assert!(editor.has("Without a source afterwards: 2 inputs"));
+        assert!(editor.has("Without a source afterwards: 2 readers"));
         assert!(editor.has("- mid.a") && editor.has("- last.neg"));
         editor.press("Cancel");
         editor.settle();
@@ -222,7 +222,7 @@ fn a_tag_goes_with_its_wire() {
     let lines = changed(LABELLED, |editor| {
         editor.choose(flags(editor, "speed")[1], "Delete tag of label speed");
         assert!(editor.has("Delete tag of label speed?"));
-        assert!(editor.has("Without a source afterwards: 1 input") && editor.has("- mid.a"));
+        assert!(editor.has("Without a source afterwards: 1 reader") && editor.has("- mid.a"));
         editor.press("Delete");
     });
     assert!(lines.contains(&"-tag t1 {".to_owned()), "{lines:#?}");
@@ -289,7 +289,7 @@ fn a_cut_label_keeps_its_readers_when_it_comes_back() {
         harness.event(eframe::egui::Event::Cut);
     };
     assert_eq!(editor.clipboard(cut), None);
-    assert!(editor.has("Without a source afterwards: 2 inputs"));
+    assert!(editor.has("Without a source afterwards: 2 readers"));
     let text = editor.clipboard(|harness| {
         let role = eframe::egui::accesskit::Role::Button;
         harness.get_by_role_and_label(role, "Cut").click();
