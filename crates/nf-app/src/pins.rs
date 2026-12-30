@@ -182,6 +182,15 @@ impl Snapshot {
         Some(self.named(&self.hardware_site(block, argument)?))
     }
 
+    /// Lists what the arguments of a block of the top graph name, by the arguments that
+    /// take a peripheral, in the order of the module.
+    pub fn named_peripherals(&self, block: &str) -> Vec<(&str, NamedPeripheral<'_>)> {
+        let sites = self.hardware_sites(block).into_iter();
+        sites
+            .map(|site| (site.argument, self.named(&site)))
+            .collect()
+    }
+
     fn named<'a>(&'a self, site: &Site<'a>) -> NamedPeripheral<'a> {
         let given = site.block.arguments.get(site.argument);
         let Some(ArgumentValue::Text(tag)) = given.map(|given| &given.value.value) else {
@@ -195,24 +204,35 @@ impl Snapshot {
         board.map_or(NamedPeripheral::Unknown { tag }, NamedPeripheral::Board)
     }
 
-    fn hardware_site<'a>(&'a self, block: &str, argument: &str) -> Option<Site<'a>> {
-        let block = self.project().top().content().blocks.get(block)?;
+    fn hardware_site(&self, block: &str, argument: &str) -> Option<Site<'_>> {
+        let mut sites = self.hardware_sites(block).into_iter();
+        sites.find(|site| site.argument == argument)
+    }
+
+    /// Returns the arguments for a peripheral, none for a block of an unknown module.
+    fn hardware_sites(&self, block: &str) -> Vec<Site<'_>> {
+        let Some(block) = self.project().top().content().blocks.get(block) else {
+            return Vec::new();
+        };
         let BlockKind::Module(module) = &block.kind else {
-            return None;
+            return Vec::new();
         };
-        let module = self.project().catalog().modules.get(&module.value)?;
-        let is_peripheral = |kind: &ArgumentKind| matches!(kind, ArgumentKind::Peripheral { .. });
-        let peripherals = module.arguments.iter().filter(|a| is_peripheral(&a.kind));
-        let found = module.arguments.iter().find(|a| a.name == argument)?;
-        let ArgumentKind::Peripheral { accepts, .. } = found.kind else {
-            return None;
+        let Some(module) = self.project().catalog().modules.get(&module.value) else {
+            return Vec::new();
         };
-        Some(Site {
+        let peripherals = module.arguments.iter().filter_map(|a| match a.kind {
+            ArgumentKind::Peripheral { accepts, .. } => Some((a.name.as_str(), accepts)),
+            _ => None,
+        });
+        let peripherals: Vec<_> = peripherals.collect();
+        let is_only = peripherals.len() == 1;
+        let sites = peripherals.into_iter().map(|(argument, accepts)| Site {
             block,
-            argument: &found.name,
+            argument,
             accepts,
-            is_only: peripherals.count() == 1,
-        })
+            is_only,
+        });
+        sites.collect()
     }
 
     /// Lists the peripherals of a type that the argument of a block accepts: free ones,

@@ -630,6 +630,9 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
   unused peripheral can be chosen.
 - Without a hardware file, the argument has the peripherals of the board only, and the other
   fields are not available.
+- The text under the pointer on a hardware block has a line for each argument that names a
+  peripheral, with its tag and its pins, such as `pwm_out: pwm1, pin_a05`. Several pins have
+  the names of their slots, as in `spi: motion_spi, sck pin_e02, mosi pin_e06, miso pin_e05`.
 
 The panel Pins has a line for each pin and DMA stream in use, in the order of their names,
 with the tag, the slot and the block:

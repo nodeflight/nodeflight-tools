@@ -638,6 +638,35 @@ impl Picture {
         self.blocks.get(*self.blocks_by_id.get(id)?)
     }
 
+    /// Returns a line per peripheral that a block names, such as `pwm_out: pwm1, pin_a05`.
+    /// The pins have the names of their slots when there are several.
+    pub(crate) fn peripherals(&self, id: &ItemId) -> Vec<String> {
+        let ItemId::Block(name) = id else {
+            return Vec::new();
+        };
+        // Only the blocks of the top graph can have one.
+        if self.path != self.project.project().top().path() {
+            return Vec::new();
+        }
+        let named = self.project.named_peripherals(name).into_iter();
+        let lines = named.filter_map(|(argument, named)| {
+            let slots = named.slots().into_iter();
+            let is_pin = |pin: &str| pin.starts_with("pin_") && pin != "pin_none";
+            let pins: Vec<_> = slots.filter(|(_, pin)| is_pin(pin)).collect();
+            let mut line = format!("{argument}: {}", named.tag()?);
+            for (slot, pin) in &pins {
+                line += ", ";
+                if pins.len() > 1 {
+                    line += slot.strip_prefix("pin_").unwrap_or(slot);
+                    line += " ";
+                }
+                line += pin;
+            }
+            Some(line)
+        });
+        lines.collect()
+    }
+
     pub(crate) fn legend(&self) -> &[LegendEntry] {
         &self.legend
     }

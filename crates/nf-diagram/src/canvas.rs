@@ -1228,8 +1228,11 @@ fn describe(
         ItemId::Label(label) => uses(picture, label),
         _ => None,
     };
-    let texts = [Some(block.title.as_str()), uses.as_deref(), fault];
+    let peripherals = picture.peripherals(id);
+    let peripherals = peripherals.iter().map(String::as_str);
+    let texts = [Some(block.title.as_str()), uses.as_deref()];
     let texts = texts.into_iter().flatten();
+    let texts = texts.chain(peripherals).chain(fault);
     let texts: Vec<&str> = texts.filter(|text| !text.is_empty()).collect();
     if !texts.is_empty() {
         response.on_hover_text_at_pointer(texts.join("\n"));

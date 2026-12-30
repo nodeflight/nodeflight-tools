@@ -441,3 +441,46 @@ fn a_peripheral_that_gets_a_block_during_the_press_stays() {
     editor.settle();
     assert!(editor.has_part("[conflict error]") && editor.has("Unused aa"));
 }
+
+/// Returns the lines of the text under the pointer at a block that begin with one of the
+/// arguments.
+fn under_pointer(editor: &mut Editor, block: &str, arguments: &[&str]) -> Vec<String> {
+    editor.pointer(editor.center(block));
+    editor.wait(1.0);
+    let is_own = |line: &&str| {
+        let mut arguments = arguments.iter();
+        arguments.any(|argument| line.starts_with(&format!("{argument}: ")))
+    };
+    let texts = editor.harness.query_all_by_label_contains("module ");
+    let texts = texts.filter_map(|node| node.accesskit_node().label());
+    let lines = texts.flat_map(|text| {
+        let lines = text.lines().filter(is_own).map(ToOwned::to_owned);
+        lines.collect::<Vec<_>>()
+    });
+    lines.collect()
+}
+
+#[test]
+fn the_pins_of_a_block_are_under_the_pointer() {
+    let place = place(|_| {});
+    let mut editor = open(&place);
+    let arguments = ["pwm_out"];
+    let lines = under_pointer(&mut editor, "servo_1", &arguments);
+    assert_eq!(lines, ["pwm_out: pwm1, pin_a00"]);
+    editor.select("servo_1");
+    editor.pick("Slot pin of pwm_out", "pin_a05");
+    let lines = under_pointer(&mut editor, "servo_1", &arguments);
+    assert_eq!(lines, ["pwm_out: pwm1, pin_a05"]);
+    editor.pick("Slot pin of pwm_out", "none");
+    let lines = under_pointer(&mut editor, "servo_1", &arguments);
+    assert_eq!(lines, ["pwm_out: pwm1"]);
+    editor.pick("Argument pwm_out", "none");
+    assert!(under_pointer(&mut editor, "servo_1", &arguments).is_empty());
+
+    let lines = under_pointer(&mut editor, "motion", &["spi", "cs", "int", "schedule"]);
+    let spi = "spi: motion_spi, sck pin_e02, mosi pin_e06, miso pin_e05";
+    assert_eq!(
+        lines,
+        [spi, "cs: motion_cs, pin_d04", "int: motion_int, pin_c00"]
+    );
+}
