@@ -178,6 +178,11 @@ impl Form<'_> {
         present: String,
         shape: Shape,
     ) -> Response {
+        let id = ui.scope_id().with(key);
+        if self.inspector.follow(key, &goal) {
+            // The next keys would change the value of the new run.
+            ui.memory_mut(|memory| memory.surrender_focus(id));
+        }
         let mut text = match &mut self.inspector.field {
             Field::Typing {
                 key: own,
@@ -189,7 +194,7 @@ impl Form<'_> {
                 text.clone()
             }
             Field::Refused { refusal, .. } if refusal.key == *key => {
-                refusal.text.clone().unwrap_or(present)
+                refusal.text().map_or(present, str::to_owned)
             }
             _ => present,
         };
@@ -197,9 +202,7 @@ impl Form<'_> {
             Shape::Line => TextEdit::singleline(&mut text),
             Shape::Paragraph => TextEdit::multiline(&mut text).desired_rows(2),
         };
-        let widget = widget
-            .id(ui.scope_id().with(key))
-            .desired_width(ui.available_width());
+        let widget = widget.id(id).desired_width(ui.available_width());
         let response = ui.add(widget);
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_label(key.name.as_str()));
@@ -218,12 +221,15 @@ impl Form<'_> {
             };
             input.events.iter().any(is_repeat)
         });
-        // The user goes on with a refused text, for the state that is shown now.
+        // The user goes on with a refused text, for the state that is shown now. One for the
+        // device needs a change or `Enter`: a click into the field and out again sends nothing.
         let is_resumed = match &mut self.inspector.field {
             Field::Refused { refusal, focus, .. }
                 if refusal.key == *key && refusal.text.is_some() =>
             {
-                let has_returned = *focus == Focus::Left && response.gained_focus();
+                let has_returned = *focus == Focus::Left
+                    && response.gained_focus()
+                    && matches!(goal, Goal::Project(_));
                 if is_entered && is_repeated {
                     // The user holds the key, and has not seen the reason.
                     *focus = Focus::Due(response.id);

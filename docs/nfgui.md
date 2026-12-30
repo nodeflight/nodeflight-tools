@@ -1146,7 +1146,11 @@ A frame in the warning color is around the field of a value that differs. The va
 - After a restart or a lost link, an action that the user began before is refused.
 - `Keep in project` is refused when a file has changed in the meantime.
 - A save sends no text that is in a field of the device. When the field goes, such as with
-  another selection, its text is dropped with a message.
+  another selection, a restart or a lost link, its text is dropped with a message.
+- A text belongs to the value that the field showed at the first change. When it is refused and
+  the device has another value, or has restarted, the field shows the value of the device again.
+- A refused text that stays in the field, such as one outside of the range, is sent again only
+  after a change or with `Enter`. A click into the field and out again sends nothing.
 - An entry has the unit behind the field at its first change. It is refused when the declaration
   of the param has changed since.
 - After `Device can have the new value`, the write was sent and its answer is missing. The field

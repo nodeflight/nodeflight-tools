@@ -50,7 +50,7 @@ use nf_app::{Site, Version};
 use nf_core::compile::Computed;
 use nf_diagram::{Edit, ItemId, Picture, WireId};
 
-use crate::device::Write;
+use crate::device::{Seen, Write};
 use crate::document::{Access, Document};
 use crate::focus::revealing;
 use crate::reason::Reason;
@@ -232,6 +232,19 @@ impl Goal {
         }
     }
 
+    /// Returns what stays of a text when its change is refused. A text for the device goes
+    /// with its field.
+    fn typed(&self, text: String, end: End) -> Option<Typed> {
+        match self {
+            Self::Project(_) => Some(Typed::Project(text)),
+            Self::Device(_) if end == End::Gone => None,
+            Self::Device(value) => Some(Typed::Device {
+                text,
+                seen: Box::new(value.seen.clone()),
+            }),
+        }
+    }
+
     /// Returns the change for a text whose entry has ended; `None` when it has no effect.
     /// `shown` is the goal of the field on the window, `None` without the field.
     fn change(
@@ -254,7 +267,10 @@ impl Goal {
         // that stands behind it.
         match shown {
             Some(Self::Device(shown)) if shown.kind == value.kind => {
-                Ok(Some(Change::Device(write)))
+                match shown.seen.run.change_since(&value.seen.run) {
+                    Some(reason) => Err(reason.to_owned()),
+                    None => Ok(Some(Change::Device(write))),
+                }
             }
             Some(_) => Err("[conflict error]: Declaration of param changed since entry".to_owned()),
             None => Err("[device error]: Field left window, value not sent".to_owned()),
@@ -269,17 +285,46 @@ enum Owner {
     Device,
 }
 
+/// Text whose entry has ended.
+#[derive(Debug, Clone, PartialEq)]
+enum Typed {
+    Project(String),
+    /// Belongs to the value that the field showed at the first change, and to no other one.
+    Device {
+        text: String,
+        seen: Box<Seen>,
+    },
+}
+
 /// Change that the project or the device has not taken.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Refusal {
     key: Key,
     owner: Owner,
     /// Description of the change.
     label: String,
-    /// Text of the field; `None` for a list and a button.
-    text: Option<String>,
+    /// Text of the field; `None` for a list and a button, and after the text is dropped.
+    text: Option<Typed>,
     end: End,
     reason: Reason,
+}
+
+impl Refusal {
+    /// Drops a text for the device that the user has not typed for the value `goal`, which the
+    /// field shows now.
+    fn follow(&mut self, goal: &Goal) {
+        if let Some(Typed::Device { seen, .. }) = &self.text
+            && !matches!(goal, Goal::Device(shown) if shown.seen.is_same(seen))
+        {
+            self.text = None;
+        }
+    }
+
+    fn text(&self) -> Option<&str> {
+        self.text.as_ref().map(|typed| match typed {
+            Typed::Project(text) | Typed::Device { text, .. } => text.as_str(),
+        })
+    }
 }
 
 impl fmt::Display for Refusal {
@@ -323,7 +368,7 @@ pub struct Entry {
     pub key: Key,
     owner: Owner,
     label: String,
-    text: Option<String>,
+    text: Option<Typed>,
     end: End,
 }
 
@@ -450,6 +495,30 @@ impl Inspector {
             && (refusal.text.is_some() || sight == Sight::Unseen)
         {
             self.lost.push(refusal);
+        }
+    }
+
+    /// Follows the value that a field shows. Returns whether it ends the entry of a text for
+    /// an earlier run of the device.
+    fn follow(&mut self, own: &Key, shown: &Goal) -> bool {
+        match &mut self.field {
+            Field::Typing {
+                key,
+                goal: Goal::Device(goal),
+                ..
+            } if key == own => {
+                let is_other =
+                    !matches!(shown, Goal::Device(shown) if shown.seen.run == goal.seen.run);
+                if is_other {
+                    self.commit(End::Elsewhere, Some(shown));
+                }
+                is_other
+            }
+            Field::Refused { refusal, .. } if refusal.key == *own => {
+                refusal.follow(shown);
+                false
+            }
+            _ => false,
         }
     }
 
@@ -622,7 +691,8 @@ impl Inspector {
                     edit.select.clear();
                 }
             }
-            self.send(key, goal.owner(), goal.label(), Some(text), end, change);
+            let typed = goal.typed(text, end);
+            self.send(key, goal.owner(), goal.label(), typed, end, change);
         }
     }
 
@@ -631,7 +701,7 @@ impl Inspector {
         key: Key,
         owner: Owner,
         label: String,
-        text: Option<String>,
+        text: Option<Typed>,
         end: End,
         change: Result<Option<Change>, String>,
     ) {

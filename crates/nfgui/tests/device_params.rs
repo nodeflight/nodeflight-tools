@@ -420,21 +420,88 @@ fn one_changed_value_leaves_the_others_to_be_reverted() {
     assert!(!editor.is_enabled("Undo"));
 }
 
+/// Value of the gain in the Inspector, on the device and in the project.
+const INSPECTED: [&str; 2] = ["Device value of lp/gain", "Value of lp/gain"];
+
+/// Types a value for the device in each panel, lets the device change before the entry ends,
+/// and then uses the field without a change of its text. Nothing may reach the device, which
+/// has the value `present` afterwards.
+fn outlives_no_change(name: &str, present: &str, change: impl Fn(&Bench, &mut Editor, &str)) {
+    for (index, [field, other]) in [[DEVICE_GAIN, GAIN], INSPECTED].into_iter().enumerate() {
+        let place = Place::new();
+        let (bench, mut editor) = connected(&format!("{name}_{index}"), &place);
+        if field != DEVICE_GAIN {
+            show(&mut editor, PanelKind::Inspector);
+            editor.select("lp");
+            editor.settle();
+        }
+        editor.type_into(field, "20");
+        change(&bench, &mut editor, field);
+        bench.pass_until(&mut editor, |editor| {
+            editor.has(field) && editor.is_enabled_field(field) && editor.value(field) == present
+        });
+        let writes = executed(&bench, SET);
+        editor.settle();
+        for _ in 0..2 {
+            editor.reveal(field);
+            editor.click(field);
+            editor.click(other);
+            editor.click(field);
+            editor.key(Modifiers::NONE, Key::Enter);
+            editor.click(other);
+            bench.pass(Duration::from_secs(1));
+            editor.wait(1.0);
+            assert_eq!(editor.value(field), present, "{field}");
+        }
+        assert_eq!(executed(&bench, SET), writes, "{field}");
+        assert_eq!(on_device(&bench, "lp/gain"), present);
+
+        // The field takes an entry for the present value.
+        bench.pass_until(&mut editor, |editor| editor.has(field));
+        send(&mut editor, field, "30");
+        bench.pass_until(&mut editor, |editor| editor.value(field) == "30.0");
+        bench.pass_until(&mut editor, |_| executed(&bench, SET) == writes + 1);
+        assert_eq!(on_device(&bench, "lp/gain"), "30.0");
+    }
+}
+
 #[test]
 fn a_restart_gives_up_a_text() {
-    let place = Place::new();
-    let (bench, mut editor) = connected("gui_params_restart", &place);
-    editor.type_into(DEVICE_GAIN, "20");
-    bench.device().restart();
-    bench.device().simulator().advance(Duration::from_secs(1));
-    // The window compares the device anew, and has no field meanwhile.
-    bench.pass_until(&mut editor, |editor| {
-        is_refused(editor, "Field left window, value not sent")
+    outlives_no_change("gui_params_restart", "10.0", |bench, editor, _| {
+        bench.device().restart();
+        bench.device().simulator().advance(Duration::from_secs(1));
+        // The window compares the device anew, and has no field meanwhile.
+        bench.pass_until(editor, |editor| {
+            editor.has_part("Field left window, value not sent")
+                || editor.has_part("Not applied: Set value of lp/gain on device")
+        });
     });
-    bench.pass_until(&mut editor, |editor| editor.has(DEVICE_GAIN));
-    give_up(&mut editor);
-    assert_eq!(editor.value(DEVICE_GAIN), "10.0");
-    assert_eq!(executed(&bench, SET), 0);
+}
+
+#[test]
+fn a_lost_link_gives_up_a_text() {
+    outlives_no_change("gui_params_unplugged", "10.0", |bench, editor, field| {
+        bench.device().unplug(Some(0));
+        bench.pass_until(editor, |editor| !editor.has(field));
+        bench.device().unplug(None);
+    });
+}
+
+/// The text stays until the user ends its entry, and goes with the refusal.
+#[test]
+fn a_change_by_another_program_gives_up_a_text() {
+    for (index, key) in [Key::Enter, Key::Tab].into_iter().enumerate() {
+        let name = format!("gui_params_overtaken_{index}");
+        outlives_no_change(&name, "12.0", |bench, editor, field| {
+            set_elsewhere(bench, "lp/gain=12");
+            bench.pass_until(editor, |editor| has_status(editor, "1 value differs"));
+            assert_eq!(editor.value(field), "20");
+            editor.key(Modifiers::NONE, key);
+            bench.pass_until(editor, |editor| {
+                editor.has("[device error]: Value on device changed since display")
+            });
+        });
+    }
 }
 
 /// Another board at the port ends the connection before anything is written.

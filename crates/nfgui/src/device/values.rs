@@ -37,6 +37,13 @@ pub struct Seen {
     pub value: Value,
 }
 
+impl Seen {
+    /// Returns whether both are the same value in the same run of the device.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.run == other.run && self.name == other.name && is_same(self.value, other.value)
+    }
+}
+
 /// Change of a value on the device that the user has asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Write {
