@@ -17,7 +17,6 @@
 //! `nfsim`: runs scenarios with the native firmware.
 
 mod cli;
-mod firmware;
 mod report;
 mod run;
 mod several;

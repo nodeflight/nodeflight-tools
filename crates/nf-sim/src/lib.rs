@@ -26,6 +26,8 @@
 //! 6. [`evaluate`] and [`evaluate_bool`] check the values of a signal against a
 //!    limit.
 //!
+//! [`Simulation`] is this sequence for a scenario, as `nfsim` runs it.
+//!
 //! [`signal`], [`Clock::of_schedule`] and the checks take the items of a
 //! scenario and its test bench from `nf-core`.
 //!
@@ -42,6 +44,7 @@ mod playback;
 mod process;
 mod recording;
 mod signal;
+mod simulation;
 mod stimulus;
 mod stop;
 mod value;
@@ -62,6 +65,9 @@ pub use process::{Batch, Captured, End, MAX_CAPTURED_BYTES, Report, RunError, Ru
 pub use process::{Launcher, become_firmware};
 pub use recording::{Recording, RecordingError};
 pub use signal::{BoolSignal, Chirp, FloatSignal, Signal, Swing, Window};
+pub use simulation::{
+    CheckedLimit, Firmware, LimitResult, Records, Simulated, Simulation, SimulationError,
+};
 pub use stimulus::Stimulus;
 pub use stop::Stop;
 pub use value::{Frequency, Level, SimulatedTime, Time, ValueError};

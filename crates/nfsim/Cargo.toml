@@ -12,11 +12,13 @@ workspace = true
 [dependencies]
 clap.workspace = true
 nf-core.workspace = true
-nf-record.workspace = true
 nf-sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio = { workspace = true, features = ["signal"] }
+
+[dev-dependencies]
+nf-record.workspace = true
+tempfile.workspace = true

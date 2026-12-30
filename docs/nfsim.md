@@ -225,7 +225,7 @@ after an error.
 | Signal | Effect |
 | - | - |
 | SIGINT (Ctrl+C), SIGTERM, SIGHUP | Ends the firmware processes, removes the temporary files, and ends with `[run error]: Stopped by signal` and the exit code 128 + the number of the signal. A second signal, or 5 s, ends the program at once |
-| SIGKILL, or another signal | The kernel ends the firmware processes with the program. Temporary directories `nfsim-*` and `nf-sim-*` stay |
+| SIGKILL, or another signal | The kernel ends the firmware processes with the program. Temporary directories `nf-sim-*` stay |
 
 A signal that the program ignores from its start on, such as SIGHUP after `nohup`, has no
 effect.

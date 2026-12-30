@@ -23,10 +23,10 @@ use std::fmt::{Display, Formatter, Result as FmtResult, Write};
 
 use nf_core::compile::bench::{Bench, BenchSchedule, Delay, FrequencyOrigin};
 use nf_core::compile::scenario::SchedulePriority;
-use nf_core::model::{BoolLimit, FloatLimit, SignalReference};
+use nf_core::model::FloatLimit;
 use nf_sim::{
-    BoolOutcome, Bounds, Change, ChangesOutcome, HoldsOutcome, Identity, MissingChange, Outcome,
-    Point, SimulatedTime, bounds,
+    BoolOutcome, Bounds, Change, ChangesOutcome, CheckedLimit, HoldsOutcome, Identity, LimitResult,
+    MissingChange, Outcome, Point, SimulatedTime, bounds,
 };
 use serde::{Serialize, Serializer};
 
@@ -44,63 +44,29 @@ pub struct Report<'a, 's> {
     pub checks: Vec<CheckedLimit<'s>>,
 }
 
-/// Limit of a signal with its result.
-pub struct CheckedLimit<'s> {
-    pub signal: &'s SignalReference,
-    pub result: LimitResult<'s>,
+/// Returns the values that decide the result; `None` for a passed `holds`.
+fn details(result: &LimitResult<'_>) -> Option<String> {
+    match result {
+        LimitResult::Float { limit, outcome } => Some(float_text(limit, *outcome)),
+        LimitResult::Bool { outcome, .. } => bool_text(outcome),
+    }
 }
 
-/// Limit with its result, by the type of the signal.
-pub enum LimitResult<'s> {
-    Float {
-        limit: &'s FloatLimit,
-        outcome: Outcome,
-    },
-    Bool {
-        limit: &'s BoolLimit,
-        outcome: BoolOutcome,
-    },
-}
-
-impl LimitResult<'_> {
-    fn is_passed(&self) -> bool {
-        match self {
-            Self::Float { outcome, .. } => outcome.is_passed(),
-            Self::Bool { outcome, .. } => outcome.is_passed(),
-        }
-    }
-
-    /// Returns the node of the limit.
-    fn limit(&self) -> &dyn Display {
-        match self {
-            Self::Float { limit, .. } => limit,
-            Self::Bool { limit, .. } => limit,
-        }
-    }
-
-    /// Returns the values that decide the result; `None` for a passed `holds`.
-    fn details(&self) -> Option<String> {
-        match self {
-            Self::Float { limit, outcome } => Some(float_text(limit, *outcome)),
-            Self::Bool { outcome, .. } => bool_text(outcome),
-        }
-    }
-
-    fn to_json(&self) -> ResultJson {
-        match self {
-            Self::Float { limit, outcome } => {
-                let Bounds { min, max } = bounds(limit);
-                ResultJson::Float {
-                    min: min.is_finite().then_some(min),
-                    max: max.is_finite().then_some(max),
-                    outcome: (*outcome).into(),
-                }
+/// Returns the JSON form of a result.
+fn result_json(result: &LimitResult<'_>) -> ResultJson {
+    match result {
+        LimitResult::Float { limit, outcome } => {
+            let Bounds { min, max } = bounds(limit);
+            ResultJson::Float {
+                min: min.is_finite().then_some(min),
+                max: max.is_finite().then_some(max),
+                outcome: (*outcome).into(),
             }
-            Self::Bool { outcome, .. } => match outcome {
-                BoolOutcome::Holds(outcome) => ResultJson::Holds((*outcome).into()),
-                BoolOutcome::Changes(outcome) => ResultJson::Changes(outcome.into()),
-            },
         }
+        LimitResult::Bool { outcome, .. } => match outcome {
+            BoolOutcome::Holds(outcome) => ResultJson::Holds((*outcome).into()),
+            BoolOutcome::Changes(outcome) => ResultJson::Changes(outcome.into()),
+        },
     }
 }
 
@@ -172,7 +138,7 @@ impl Report<'_, '_> {
         for check in &self.checks {
             let verdict = Verdict::of(check.result.is_passed()).as_str();
             writeln!(f, "  {}: {verdict}, {}", check.signal, check.result.limit())?;
-            if let Some(details) = check.result.details() {
+            if let Some(details) = details(&check.result) {
                 writeln!(f, "    {details}")?;
             }
         }
@@ -200,7 +166,7 @@ impl Report<'_, '_> {
         let checks = self.checks.iter().map(|check| CheckJson {
             signal: check.signal,
             limit: check.result.limit().to_string(),
-            result: check.result.to_json(),
+            result: result_json(&check.result),
         });
         let document = Document {
             version: VERSION,
