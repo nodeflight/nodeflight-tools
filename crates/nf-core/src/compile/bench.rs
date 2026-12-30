@@ -53,7 +53,7 @@ use edit::{
 
 use super::design::{Argument, Block as FlatBlock, BlockId, Design, Draft, Link, Slot};
 use super::device::Internal;
-use super::flatten::{End, Flat};
+use super::flatten::{End, Flat, flatten};
 use super::graphs::{GraphId, Graphs};
 use super::scenario::{
     INPUT_NAME, InputOrigin, InputValues, OutputOrigin, ResolvedScenario, ScenarioInput,
@@ -62,7 +62,7 @@ use super::scenario::{
 use super::stages::Stages;
 use super::timing::RATE_WARNING;
 use super::value::Constant;
-use super::{Resolution, order, timing};
+use super::{Resolution, order, quantity, timing};
 use crate::catalog::{self, ArgumentKind, Direction, Module};
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::simulation::{Pause, Pauses};
@@ -251,6 +251,9 @@ pub fn build<'s>(
     if errors.is_empty() {
         let mut builder = Builder::new(loaded, resolved);
         let bench = builder.build();
+        if builder.errors.is_empty() {
+            builder.errors.extend(builder.check_quantities());
+        }
         errors = builder.errors;
         if errors.is_empty() {
             return Ok(bench);
@@ -497,6 +500,32 @@ impl<'a, 's> Builder<'a, 's> {
             warnings: std::mem::take(&mut self.warnings),
             project,
         }
+    }
+
+    /// Returns the first error of the quantities in the graph that runs. Its inports have
+    /// their quantities here: the blocks in their places take those of what they feed. The
+    /// blocks that are left out do not count.
+    fn check_quantities(&self) -> Option<Diagnostic> {
+        if self.test == Graphs::TOP {
+            // It has no inports, and the compiler checks the rest.
+            return None;
+        }
+        let project = self.loaded.project();
+        let mut ignored = Vec::new();
+        let resolution = Resolution::read(project, &mut ignored);
+        let graphs = &resolution.graphs;
+        let mut flat = flatten(graphs, &resolution.units, self.test, &mut ignored);
+        let kept = flat.wires.iter().map(|wire| {
+            let source = match wire.source {
+                End::Output { block, .. } => Some(&flat.draft.block(block).name),
+                End::Argument { .. } | End::Inport { .. } | End::Param { .. } => None,
+            };
+            let mut ends = flat.reader(wire).into_iter().chain(source);
+            !ends.any(|block| self.is_cut(block))
+        });
+        let mut kept = kept.collect::<Vec<_>>().into_iter();
+        flat.wires.retain(|_| kept.next().unwrap_or(true));
+        quantity::check(&flat, &project.catalog().units)
     }
 
     fn is_cut(&self, block: &str) -> bool {

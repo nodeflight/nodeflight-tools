@@ -1064,6 +1064,31 @@ fn a_catalog_needs_the_modules_of_the_simulation() {
     );
 }
 
+/// The blocks in the places of the inports take any quantity.
+#[test]
+fn inports_keep_their_quantities() {
+    let run = |quantity: &str, cut: &str| {
+        let mut files = loop_files();
+        let graph = "loop.nfgraph";
+        let more = format!(
+            "inport trim quantity=\"{quantity}\" {{ at 0 200; }}\n\
+             block trimmed module=sub_f {{ at 100 200; arg schedule=loop; \
+             input pos from=\"setpoint\"; input neg from=\"trim\"; }}\n\ninport setpoint"
+        );
+        edit(&mut files, graph, "inport setpoint", &more);
+        let node = format!("{cut}stimulus \"trim\" {{ constant 1.0; }}\nstimulus \"setpoint\"");
+        edit(&mut files, "loop.nfscen", "stimulus \"setpoint\"", &node);
+        findings(&files, "loop.nfscen")
+    };
+    assert_eq!(run("1", ""), run("1", "cut trimmed\n"));
+    let found = run("time", "");
+    let expected = "loop.nfgraph:8:98: error: [quantity error]: \
+                    Expected 1 for neg, given by trimmed.pos, found time of trim";
+    assert_eq!(found, [expected]);
+    // The block that brings them together does not run.
+    assert_eq!(run("time", "cut trimmed\n"), run("1", ""));
+}
+
 #[test]
 fn a_graph_of_a_library_finds_its_own_graphs() {
     let mut files = loop_files();

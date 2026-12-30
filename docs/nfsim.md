@@ -55,7 +55,8 @@ checks
 ## Test bench
 
 The program builds a project in memory from the graph of the scenario, and
-compiles it as [`nfbuild`](nfbuild.md) does. No file of the project changes.
+compiles it as [`nfbuild`](nfbuild.md) does. No file of the project changes. The
+quantities of the inports count as they do in the project.
 
 | Item of the scenario | Block of the test bench |
 | - | - |
@@ -377,9 +378,8 @@ directory of the scenario.
 ## Limits
 
 - A scenario records at least one signal, or its graph has a `sim_out_f` or
-  `sim_out_b`: a run without a record is an error.
-- The quantity of an inport of the graph that runs is not checked against what
-  reads it.
+  `sim_out_b`: a run without a record is an error. Only a record tells which firmware and
+  configuration ran.
 - The catalog of the scenario may lack the module of a `cut` block. The program
   then derives the inputs of the module from the wires, in the order of their
   names. Where a loop has several places for its feedback delay at the same
