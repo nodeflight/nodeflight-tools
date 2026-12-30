@@ -554,10 +554,10 @@ block e module=sin_f {{ at 2000 1600; input in from=\"d.out\" {{ {via} }}; }}"
         assert_eq!(svg.matches("<polygon").count(), 2, "{svg}");
         wire_to(&svg, "396.1,20").to_owned()
     };
-    let route = way(2);
-    assert!(is_around_the_wall(&route));
-    for bends in [100, 101, 5000] {
-        assert_eq!(way(bends), route);
+    // The distance to the wall depends on the number of bends.
+    for bends in [2, 100, 101, 5000] {
+        let route = way(bends);
+        assert!(is_around_the_wall(&route), "{bends} bends: {route}");
     }
 }
 

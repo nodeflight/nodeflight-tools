@@ -850,7 +850,7 @@ fn an_input_of_an_instance_shows_the_rate_transition_inside() {
     editor.select("part");
     assert_eq!(editor.value("Rate transition"), INSIDE);
     // The last part of the wire is level.
-    editor.click_at(editor.center("part: in") - vec2(25.0, 0.0));
+    editor.click_at(editor.center("part: in") - vec2(12.0, 0.0));
     assert_eq!(editor.value("Target"), "part.in");
     assert_eq!(editor.value("Rate transition"), INSIDE);
     assert!(!editor.has("Transfer"));
