@@ -11,6 +11,7 @@ members = [
     "crates/nf-mcp",
     "crates/nf-record",
     "crates/nf-sim",
+    "crates/nf-trace",
     "crates/nf-watch",
     "crates/nfbuild",
     "crates/nfcp",
@@ -63,6 +64,7 @@ nf-layout = { path = "crates/nf-layout" }
 nf-mcp = { path = "crates/nf-mcp" }
 nf-record = { path = "crates/nf-record" }
 nf-sim = { path = "crates/nf-sim" }
+nf-trace = { path = "crates/nf-trace" }
 nf-watch = { path = "crates/nf-watch" }
 nfcp = { path = "crates/nfcp" }
 nfdevice = { path = "crates/nfdevice" }

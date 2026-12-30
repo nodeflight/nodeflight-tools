@@ -2660,6 +2660,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nf-trace"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "nf-record",
+]
+
+[[package]]
 name = "nf-watch"
 version = "0.1.0"
 dependencies = [
