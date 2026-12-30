@@ -155,43 +155,50 @@ impl Plotter {
             ui.weak("No signals to plot. The menu of a wire has the entry Plot signal");
             return;
         }
-        ui.horizontal(|ui| self.show_stream(ui, plotting));
-        let acts = self.panel.show(ui);
+        let rate = &mut self.rate;
+        let controls = |ui: &mut Ui| show_rates(ui, rate);
+        let acts = self
+            .panel
+            .show_with(ui, controls, |ui| show_notes(ui, plotting));
         self.acts.extend(acts);
-    }
-
-    /// Shows the rate, and why the signals have no samples. The line is always there, so that
-    /// a reason moves nothing.
-    fn show_stream(&mut self, ui: &mut Ui, plotting: &Plotting) {
-        let text = |rate: NonZeroU32| format!("{rate} samples/s");
-        let list = ComboBox::from_id_salt("rate").selected_text(text(self.rate));
-        let list = list.show_ui(ui, |ui| {
-            for rate in RATES {
-                ui.selectable_value(&mut self.rate, rate, text(rate));
-            }
-        });
-        name(&list.response, "Largest rate of samples");
-        list.response.on_hover_text(
-            "Largest rate. The device takes every n-th run without a filter, and each sample \
-             takes time of its processor",
-        );
-        let refused: Vec<_> = plotting.refused().collect();
-        if !refused.is_empty() {
-            let lines = refused.iter();
-            let lines = lines.map(|(source, reason)| format!("No value of {source}: {reason}"));
-            let lines: Vec<_> = lines.collect();
-            let count = counted(refused.len(), "signal");
-            let label = ui.weak(format!("{count} without a value"));
-            label.on_hover_text(lines.join("\n"));
-        }
-        if let Some(reason) = plotting.reason() {
-            ui.add(Label::new(RichText::new(reason).weak()).truncate());
-        }
     }
 
     /// Takes what the user has asked for in the last frame.
     pub fn take_acts(&mut self) -> Vec<Act> {
         std::mem::take(&mut self.acts)
+    }
+}
+
+/// Shows the list with the largest rate.
+fn show_rates(ui: &mut Ui, present: &mut NonZeroU32) {
+    let text = |rate: NonZeroU32| format!("{rate} samples/s");
+    let list = ComboBox::from_id_salt("rate").selected_text(text(*present));
+    let list = list.show_ui(ui, |ui| {
+        for rate in RATES {
+            ui.selectable_value(present, rate, text(rate));
+        }
+    });
+    name(&list.response, "Largest rate of samples");
+    list.response.on_hover_text(
+        "Largest rate. The device takes every n-th run without a filter, and each sample takes \
+         time of its processor",
+    );
+}
+
+/// Shows why the signals have no samples, and which ones have no value.
+fn show_notes(ui: &mut Ui, plotting: &Plotting) {
+    let refused = plotting.refused();
+    let refused = refused.map(|(source, reason)| format!("No value of {source}: {reason}"));
+    let refused: Vec<_> = refused.collect();
+    if !refused.is_empty() {
+        let count = counted(refused.len(), "signal");
+        let label = ui.weak(format!("{count} without a value"));
+        label.on_hover_text(refused.join("\n"));
+        ui.separator();
+    }
+    if let Some(reason) = plotting.reason() {
+        ui.add(Label::new(RichText::new(reason).weak()).truncate());
+        ui.separator();
     }
 }
 

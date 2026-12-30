@@ -1332,7 +1332,7 @@ one goes. The axis of a row fits the values in view.
 | `✕` in a list | Removes the signal from the plot |
 | `Save...` | Saves the visible samples as a record, with every channel of the stream |
 
-The rate at the right is that of the samples. `500 of 8000 Hz` stands for a schedule with 8000 Hz
+The rate at the right of the line above the rows is that of the samples. `500 of 8000 Hz` stands for a schedule with 8000 Hz
 of which the device sends every 16th sample. The device uses no filter: a vibration above half of
 the rate of the samples, here 250 Hz, appears as a slower one.
 
@@ -1348,7 +1348,7 @@ The samples need a monitor in the configuration of the device, with a channel pe
   device runs the project again.
 - Every sample takes time of the processor of the device, and more at a higher rate.
 
-Without samples, the line with the rate has the reason:
+Without samples, the line above the rows has the reason:
 
 | Text | Condition |
 | - | - |

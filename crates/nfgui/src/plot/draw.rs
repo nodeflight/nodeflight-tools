@@ -72,7 +72,7 @@ impl Layout {
         Self {
             top_left: rect.min,
             size,
-            list: (space.x * 0.32).clamp(200.0, 310.0),
+            list: (space.x * 0.38).clamp(200.0, 310.0),
             times,
         }
     }

@@ -36,7 +36,7 @@ mod view;
 use std::time::Duration;
 
 use eframe::egui::{
-    Button, Label, Rect, Response, RichText, Role, ScrollArea, TextStyle, TextWrapMode, Ui,
+    Align, Button, Label, Rect, Response, RichText, Role, ScrollArea, TextStyle, TextWrapMode, Ui,
     WidgetInfo, WidgetText,
 };
 use nf_record::{Header, Name};
@@ -154,8 +154,22 @@ impl PlotPanel {
 
     /// Shows the panel. Returns what the window has to do.
     pub fn show(&mut self, ui: &mut Ui) -> Vec<Act> {
+        self.show_with(ui, |_| {}, |_| {})
+    }
+
+    /// Shows the panel with widgets of its owner: `controls` behind those of the bar, and `notes`
+    /// at the begin of the line above the rows, where a new text moves no button.
+    pub fn show_with(
+        &mut self,
+        ui: &mut Ui,
+        controls: impl FnOnce(&mut Ui),
+        notes: impl FnOnce(&mut Ui),
+    ) -> Vec<Act> {
         let mut acts = Vec::new();
-        ui.horizontal_wrapped(|ui| self.show_bar(ui, &mut acts));
+        ui.horizontal_wrapped(|ui| {
+            self.show_bar(ui, &mut acts);
+            controls(ui);
+        });
         if self.signals.is_empty() {
             ui.weak("No signals to plot");
             return acts;
@@ -165,8 +179,15 @@ impl PlotPanel {
         let (_, line) = ui.allocate_space(eframe::egui::vec2(ui.available_width(), line));
         let scrolled = ScrollArea::vertical().auto_shrink(false);
         let status = scrolled.show(ui, |ui| self.show_rows(ui, &mut acts)).inner;
-        let mut place = ui.new_child(eframe::egui::UiBuilder::new().max_rect(line));
-        place.add(Label::new(RichText::new(status).weak()).truncate());
+        let layout = eframe::egui::Layout::right_to_left(Align::Center);
+        let line = eframe::egui::UiBuilder::new().max_rect(line).layout(layout);
+        let mut line = ui.new_child(line);
+        self.show_rate(&mut line);
+        let layout = eframe::egui::Layout::left_to_right(Align::Center);
+        line.with_layout(layout, |ui| {
+            notes(ui);
+            ui.add(Label::new(RichText::new(status).weak()).truncate());
+        });
         acts
     }
 
@@ -216,7 +237,6 @@ impl PlotPanel {
         }
         ui.separator();
         self.show_save(ui, &shown, acts);
-        self.show_rate(ui, &shown);
     }
 
     fn show_save(&self, ui: &mut Ui, shown: &Range, acts: &mut Vec<Act>) {
@@ -241,8 +261,9 @@ impl PlotPanel {
         }
     }
 
-    /// Shows the rate of the samples at the right end of the bar.
-    fn show_rate(&self, ui: &mut Ui, shown: &Range) {
+    /// Shows the rate of the samples.
+    fn show_rate(&self, ui: &mut Ui) {
+        let shown = self.range();
         let mut runs = self.history().runs().rev();
         let run = runs.find(|run| {
             let run = run.range();
@@ -251,13 +272,6 @@ impl PlotPanel {
         let Some(rate) = run.and_then(rate) else {
             return;
         };
-        let text = WidgetText::from(&rate);
-        let extend = Some(TextWrapMode::Extend);
-        let text = text.into_galley(ui, extend, f32::INFINITY, TextStyle::Body);
-        let space = ui.available_size_before_wrap().x - text.size().x - 1.0;
-        if space > 0.0 {
-            ui.add_space(space);
-        }
         ui.label(rate).on_hover_text(
             "Samples per second. The device takes them without a filter: a vibration faster than \
              half of the rate appears as a slower one",
