@@ -204,7 +204,7 @@ change of a setting counts.
 | Rename a block, a port or a label, edit a note | `F2`, or a double click on a port, a label or a note. `Enter` or a click elsewhere ends the change, `Escape` cancels it. In a note, `Enter` starts a line |
 | Resize a block | Drag of a corner of the selected block. Not for a block with a symbol |
 | Turn the selected blocks | `R` rotates, `F` flips |
-| Select all blocks, ports, notes, labels and tags of the graph | `Ctrl+A` |
+| Select all blocks, ports, notes, labels and taps of the graph | `Ctrl+A` |
 | Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` |
 | Duplicate the selection | `Ctrl+D` |
 | Create a subsystem | Context menu, or the menu of the window |
@@ -222,9 +222,9 @@ change of a setting counts.
 | Disconnect | Drag of the end to an empty place, or `none` in the choice of the input |
 | Draw the route of a wire | Drag of a segment |
 | Add a block | Drag from the catalog, or a double click or `Enter` there |
-| Go from a tag to its [label](#labels) | Double click on the tag |
+| Go from a tap to its [label](#labels) | Double click on the tap |
 | Add a label, replace a wire by a label | Context menu of an empty place, an output or a wire |
-| Connect an input to a label | Context menu of the input, or drag from a tag of the label |
+| Connect an input to a label | Context menu of the input, or drag from a tap of the label |
 | Add a note | Context menu of an empty place, or the panel Inspector |
 | Context menu | Right click on a block, a wire, a port or an empty place, or `Shift+F10` or the menu key for the selection |
 | Fields of the selection | `Enter` in the graph goes to the panel Inspector |
@@ -360,7 +360,7 @@ the class has the text and no sign.
 
 ![Low-pass with its feedback wire: z⁻¹ marks an input that reads the previous run, and a diamond a wire between two rates](images/graph.png)
 
-A wire goes from any output, inport or tag to any input, outport or label. An input has one
+A wire goes from any output, inport or tap to any input, outport or label. An input has one
 wire, and a new one replaces it. During the drag, the ports that the wire can go to are
 marked:
 
@@ -368,7 +368,7 @@ marked:
 | - | - | - |
 | The wire adds no error, by the rules of the compiler | In the colour of the selection | Draws the wire |
 | The wire adds an error: a type or a quantity that does not fit the present wires, a value of a later stage, a [vector](formats/descriptions.md#vectors) of another schedule, or a way that returns to itself without a module | Red, with the reason under the pointer once the wire is at the port | Draws the wire. The project does not build until the error is gone |
-| The file format has no such wire: from an output to an output, from an input to an input, from a tag to a label | None | Changes nothing |
+| The file format has no such wire: from an output to an output, from an input to an input, from a tap to a label | None | Changes nothing |
 
 Near several ports, the wire takes the nearest one that fits, unless the pointer is on
 another one.
@@ -410,8 +410,9 @@ source does the same.
 
 ### Labels
 
-A [label](formats/nfgraph.md#labels) gives a signal a name, and its tags give the signal
-to inputs elsewhere in the graph without a wire across it. Label and tag are flags with the
+A [label](formats/nfgraph.md#labels) gives a signal a name, and its taps give the signal
+to inputs elsewhere in the graph without a wire across it. A tap is a `tag` in the file, in
+the [commands](commands.md) and in the panel Changes. Label and tap are flags with the
 name, which point in the direction of the signal and have the colour of its type. Flags of
 the type `arming` have the dashed line of the arming wires. Flags are selected, moved,
 rotated, flipped, copied and deleted like blocks. All flags with the name of a selected one
@@ -420,25 +421,33 @@ have a wide line around them.
 | Menu of | Entry | Effect |
 | - | - | - |
 | Empty place | `Add label` | Adds a label without a source |
+| Empty place | `Add tap` | Lists the labels of the graph. `Tap label <name>` adds a tap of the label at the place |
 | Output, inport | `Add label` | Adds a label that reads the output |
-| Output, inport | `Replace wires by label` | Adds a label that reads the output, and a tag in place of each direct wire to an input |
+| Output, inport | `Replace wires by label` | Adds a label that reads the output, and a tap in place of each direct wire to an input |
 | Wire | `Replace by label` | The same for one wire |
-| Input, outport | `Connect to label` | Lists the labels whose type and quantity fit. The chosen one gets a tag beside the input, which takes the place of the present wire |
-| Label | `Readers` | Lists the inputs that read the label. A choice goes to the tag |
+| Input, outport | `Connect to label` | Lists the labels whose type and quantity fit. The chosen one gets a tap beside the input, which takes the place of the present wire |
+| Label | `Readers` | Lists the inputs that read the label. A choice goes to the tap |
 | Label | `Replace by wires` | Removes the label and connects its readers to its source |
-| Label, tag | `Rename`, `Rename label` | Renames the label for all its readers |
-| Tag | `Go to label` | Selects the label |
+| Label, tap | `Add tap` | Adds a tap of the label near the item, at a free place |
+| Label, tap | `Rename`, `Rename label` | Renames the label for all its readers |
+| Tap | `Go to label` | Selects the label and brings it into view |
 
-- A dialog asks for the name of a new label. Blocks, inports and labels share their names. A
-  refused name stays in the dialog with the reason.
+- A dialog asks for the name of a new label. The blocks and labels of one graph share their
+  names; the same name in another graph does not matter. A refused name stays in the dialog
+  with the reason, which names the item that has it: `used by block armed`. `Show block armed`
+  closes the dialog and selects the item. A refused rename in the graph or in the panel
+  Inspector has the same button.
+- A tap without readers is no error. Wires are drawn from it as from an output.
+- The text under the pointer on a label has its source and the numbers of its taps and
+  readers.
 - An entry that cannot be used is dimmed, and the text under the pointer has the reason:
   `Replace by wires` for a label without a source, `Connect to label` without a fitting
-  label.
-- A wire that is drawn to a label becomes its source, and a wire from a tag gives the
+  label, `Add tap` in a graph without a label.
+- A wire that is drawn to a label becomes its source, and a wire from a tap gives the
   signal to one more input. A label is marked as a target that fits when the output fits
   every reader.
-- A deleted label takes its tags along. When inputs or outports lose their source by the
-  removal of a tag or a label, a question lists them. `Cancel` and `Escape` change nothing.
+- A deleted label takes its taps along. When inputs or outports lose their source by the
+  removal of a tap or a label, a question lists them. `Cancel` and `Escape` change nothing.
   When the project has changed since the question opened, only `Cancel` is possible.
 - A label stays without a source when its source block is deleted. That opens no question.
 
@@ -454,19 +463,19 @@ A deletion takes the wires of the deleted items along.
 
 ### Copy and paste
 
-The clipboard has blocks, notes, labels and tags as a [text](copies.md). It goes to
+The clipboard has blocks, notes, labels and taps as a [text](copies.md). It goes to
 another graph, to another project in another window, and to any program that takes a
 text. A later change of the graph does not change the copy.
 
-- `Copy` and `Cut` take the selected blocks, notes, labels and tags. Ports are part of
+- `Copy` and `Cut` take the selected blocks, notes, labels and taps. Ports are part of
   the interface of the graph and stay out. A message tells their number. A cut leaves
   them in place.
 - `Paste` puts the items at the pointer. `Paste` of the menu of the window, and
   `Duplicate`, put them beside other items, at a free place.
 - The new items are selected. [Copies](copies.md#paste) has the rules for their names,
   wires and params. A message names new params and inputs without a source.
-- A pasted label gets a free name, and the tags that were copied with it follow. A tag
-  without its label is one more tag of the label in the same graph. In another graph it is
+- A pasted label gets a free name, and the taps that were copied with it follow. A tap
+  without its label is one more tap of the label in the same graph. In another graph it is
   left out, its inputs stay without a source, and a message names the label.
 - A label that is cut and pasted in the same graph keeps its name and its readers.
 - A paste of a cut in the same graph also reconnects the blocks that read the cut ones,
@@ -684,7 +693,7 @@ and position. A click on a line shows the item that it is about, and so does `En
 
 | Problem | Shown |
 | - | - |
-| Block, port, label or tag | The graph in its tab, with the item selected and in view |
+| Block, port, label or tap | The graph in its tab, with the item selected and in view |
 | Input of a block | The same with its wire, or with the block when the graph shows no wire there |
 | Schedule or param of a graph | The panel Inspector with the fields of the item open |
 | Graph as a whole | The graph, and its fields in the panel Inspector |
@@ -737,7 +746,7 @@ next one is done. While the files have errors, they are those of the last state 
 | Inport, note | Its fields |
 | Outport | Name, description, and the type and the quantity of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
 | Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers, and `none` |
-| Tag | Name and source of its label, and the inputs that read the tag |
+| Tap | Name and source of its label, and the inputs that read the tap |
 | Wire | Source, target, [errors](#wires) and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
 | Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
@@ -752,7 +761,7 @@ needs. An empty argument is left out of the file.
 
 The choice of an input has its present wire, the params, outputs and inports that fit, and
 `none`. The chosen one takes the place of the present source. A new wire gets its automatic
-route. A wire from a tag is shown as `wire label <name>`. An input of the type `arming` and an
+route. A wire from a tap is shown as `wire label <name>`. An input of the type `arming` and an
 input of a vector take no param.
 
 A block of a module with a [list of inputs](formats/descriptions.md#lists-of-inputs) has one
