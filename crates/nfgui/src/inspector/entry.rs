@@ -55,6 +55,8 @@ pub(super) enum Target {
     InportQuantity(String),
     InportDoc(String),
     OutportDoc(String),
+    /// Tag of a node of the hardware file.
+    Peripheral(String),
     /// Value of a param of the project in the variables files.
     Value(HierarchicalName),
 }
@@ -478,6 +480,11 @@ impl Target {
             }
             Self::InportDoc(name) => graph.inports.get(name)?.doc.clone()?,
             Self::OutportDoc(name) => graph.outports.get(name)?.doc.clone()?,
+            Self::Peripheral(tag) => {
+                let file = picture.project().project().hardware()?;
+                let item = file.content().peripherals.get(tag)?;
+                item.name().to_owned()
+            }
             Self::Value(name) => {
                 let given = picture.project().value(name).map(|(_, value)| value);
                 match (declaration(picture.project(), name), given) {
@@ -517,6 +524,7 @@ impl Target {
             }
             Self::Param(name, ParamPart::Default) => format!("Set default of {name}"),
             Self::Param(name, ParamPart::Range) => format!("Set range of {name}"),
+            Self::Peripheral(tag) => format!("Rename peripheral {tag}"),
             Self::Value(name) => format!("Set value of {name}"),
         }
     }
@@ -534,6 +542,16 @@ impl Target {
             Self::LabelDoc(label) => return Ok(picture.describe_label(label, doc(text))),
             Self::Argument { block, argument } => {
                 return enter_argument(picture, block, argument, text);
+            }
+            Self::Peripheral(tag) => {
+                let command = Command::RenamePeripheral {
+                    name: name(tag)?,
+                    to: name(text)?,
+                };
+                let mut edit = picture.edit(format!("{label} to {text}"), vec![command]);
+                edit.revisions
+                    .extend(picture.project().hardware_revisions());
+                return Ok(Some(edit));
             }
             Self::Value(param) => {
                 let kind = declaration(picture.project(), param);

@@ -24,8 +24,8 @@ use nf_core::compile::{AllocatedPeripheral, Availability, Party};
 use nf_core::model::{Block, Named};
 
 use super::block::NONE;
-use super::entry::{Outcome, name};
-use super::form::{Entry, Form, Hints, fact};
+use super::entry::{Outcome, Target, name};
+use super::form::{Entry, Form, Hints, Shape, fact};
 
 /// Shows the argument `argument` of a block of the top graph.
 pub(super) fn argument(
@@ -79,7 +79,16 @@ fn parts(form: &mut Form<'_>, ui: &mut Ui, site: Site<'_>, named: NamedPeriphera
             );
             note(ui, &text, Tone::Weak);
         }
-        NamedPeripheral::Project(_) => {}
+        NamedPeripheral::Project(item) => {
+            let hints = Hints {
+                caption: "name",
+                doc: "Tag in the hardware file, for every block that names the peripheral",
+                ..Hints::default()
+            };
+            let target = Target::Peripheral(item.name().to_owned());
+            let name = format!("Name of peripheral of {argument}");
+            form.text(ui, &name, target, Shape::Line, hints);
+        }
     }
     let found = named
         .tag()

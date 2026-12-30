@@ -615,6 +615,7 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
 | Field | Choices |
 | - | - |
 | The argument | Peripherals of the hardware file and of the board that the module accepts, by their tag |
+| `name` | Text field with the tag of the peripheral. Another one replaces it in the hardware file and in every block that names it. Not for a peripheral of the board |
 | `instance` | Instances of the chip that the module accepts, with their pins |
 | A field for each slot | Pins or DMA streams that the instance accepts, and `none` where the slot can be empty |
 

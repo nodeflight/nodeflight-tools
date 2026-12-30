@@ -109,6 +109,44 @@ fn the_message_about_an_empty_slot_goes_with_an_undo() {
 }
 
 #[test]
+fn a_peripheral_gets_another_name() {
+    const NAME: &str = "Name of peripheral of pwm_out";
+    let place = place(|_| {});
+    let mut editor = open(&place);
+    editor.select("servo_1");
+    assert_eq!(editor.value(NAME), "pwm1");
+    editor.enter(NAME, "left");
+    assert_eq!(editor.value(NAME), "left");
+    assert_eq!(editor.value("Argument pwm_out"), "left");
+    // Another peripheral has the name.
+    editor.enter(NAME, "pwm2");
+    assert!(editor.has_part("Duplicate peripheral pwm2"));
+    assert_eq!(editor.value("Argument pwm_out"), "left");
+    editor.save();
+    assert!(place.read(TOP).contains("arg pwm_out=left"));
+    assert!(
+        place
+            .read(HARDWARE)
+            .contains("peripheral left instance=tim2_ch1")
+    );
+    editor.undo();
+    editor.settle();
+    assert_eq!(editor.value("Argument pwm_out"), "pwm1");
+}
+
+#[test]
+fn a_peripheral_of_the_board_has_no_field_for_its_name() {
+    let place = place(|_| {});
+    let mut editor = open(&place);
+    editor.select("servo_1");
+    editor.pick("Argument pwm_out", "none");
+    let field = editor
+        .harness
+        .query_by_label("Name of peripheral of pwm_out");
+    assert!(field.is_none());
+}
+
+#[test]
 fn a_block_without_a_tag_gets_a_peripheral_in_one_step() {
     let place = place(|_| {});
     let mut editor = open(&place);
