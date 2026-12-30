@@ -156,6 +156,7 @@ directory holds copies of the files, whose modules would be duplicates.
 | `end`: links between instances, and schedules of the stage that no module drives | Module descriptions |
 | `per`: peripheral, number of resources, resource per slot | Peripherals of a target |
 | `mod`: type of the peripheral, instance and resources that another argument uses | Module descriptions, peripherals of a target |
+| `mod`: rate and mode of a timer, and edge interrupts, that [another peripheral has](formats/nfhw.md#shared-hardware). `<block>` is the name of the instance, or the tag for `-` | Module descriptions, peripherals of a target |
 | `begin`: version that the firmware accepts | `catalog.nfcat` |
 
 A check without its data is left out without a message. Errors that a driver

@@ -20,8 +20,9 @@ mod common;
 
 use common::descriptions::{Case, check, file, lines, replace};
 use common::projects::{Files, edit, load, servo_wave, texts};
-use nf_core::catalog::Descriptions;
+use nf_core::catalog::{Catalog, Descriptions};
 use nf_core::compile::compile;
+use nf_core::netlist::{self, PathMap};
 
 const HARDWARE: &str = "servo-wave.nfhw";
 const TOP: &str = "system.nfgraph";
@@ -214,6 +215,50 @@ fn modules_of_the_device_count() {
     let mut found = errors(&files);
     found.sort_unstable();
     assert_eq!(found, expected);
+}
+
+/// Returns the errors of a stage with the modules and the chip of a project.
+fn stage(files: &Files, text: &str) -> Vec<String> {
+    let project = load(files, "servo-wave.nfproj").expect("project loads");
+    let catalog = Catalog::Export(Box::new(project.catalog().clone()));
+    let text = format!("begin s 0.1\n{text}\nend s\n");
+    let found = netlist::check(file("s", &text), &PathMap::default(), Some(&catalog));
+    lines("s", &found)
+}
+
+#[test]
+fn a_netlist_has_the_same_check() {
+    let timers = "per a tim4_ch1 pin_none dma_none\nper b tim4_ch2 pin_none dma_none\n";
+    let motors = |a: &str, b: &str| format!("{timers}mod one {a}\nmod - {b}");
+    let files = new("", "");
+    assert!(stage(&files, &motors("motor a 300", "motor b 300")).is_empty());
+    assert_eq!(
+        stage(&files, &motors("motor a 300", "motor b 600")),
+        [
+            "5:13: [hardware error]: Different rates on one timer, 600000 Hz of b on tim4_ch2, \
+             300000 Hz of one on tim4_ch1"
+        ]
+    );
+    assert_eq!(
+        stage(&files, &motors("motor a 300", "motor_speed b 300")),
+        [
+            "5:19: [hardware error]: Different modes on one timer, capture of b on tim4_ch2, \
+             output of one on tim4_ch1"
+        ]
+    );
+    // A module that tells nothing, and a catalog that tells nothing.
+    assert!(stage(&files, &motors("motor a 300", "tell_nothing b")).is_empty());
+    let silent = old("", "");
+    assert!(stage(&silent, &motors("motor a 300", "motor_speed b 600")).is_empty());
+
+    let pins = "per a gpio_a00 pin_a00\nper b gpio_c00 pin_c00\nmod one wait a\n";
+    assert_eq!(
+        stage(&files, &format!("{pins}mod two wait b")),
+        [
+            "5:14: [hardware error]: Duplicate edge interrupt of two on gpio_c00, also of one on gpio_a00"
+        ]
+    );
+    assert!(stage(&files, &format!("{pins}mod two look b")).is_empty());
 }
 
 #[test]

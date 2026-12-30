@@ -22,7 +22,7 @@ use nf_kdl::{LineIndex, Shown, Span};
 
 use super::{MAX_LINE_BYTES, MAX_VARS, MAX_WORDS, PRIORITY_COUNT, Version};
 use crate::diagnostic::{Detail, Diagnostic, Severity};
-use crate::reader::MODULE_WARNING;
+use crate::reader::{HARDWARE, MODULE_WARNING};
 
 /// Error or warning in a netlist. `Display` writes `[<code>]: <headline>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +89,9 @@ pub enum FaultKind {
     PeripheralBusy(String),
     /// Another module or argument uses the resource.
     ResourceBusy(String),
+    /// Hardware that the peripheral shares with others cannot do what both modules ask,
+    /// which the firmware reports with other words: the headline.
+    SharedHardware(String),
     UnknownSchedule(String),
     ScheduleHasSource(String),
     /// No module drives the schedule when its stage ends.
@@ -134,6 +137,7 @@ impl FaultKind {
             | Self::LinkType(_)
             | Self::MissingConverter { .. } => "link error",
             Self::ModuleWarning(_) => MODULE_WARNING,
+            Self::SharedHardware(_) => HARDWARE,
             Self::ConstantRange { .. } => "range error",
             _ => "config error",
         }
@@ -191,7 +195,7 @@ impl fmt::Display for FaultKind {
             Self::MissingConverter { link, module } => {
                 write!(f, "Bad type {}, need {module}", Shown(link))
             }
-            Self::ModuleWarning(headline) => f.write_str(headline),
+            Self::ModuleWarning(headline) | Self::SharedHardware(headline) => f.write_str(headline),
             Self::ConstantRange {
                 value,
                 argument,

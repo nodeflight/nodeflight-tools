@@ -61,6 +61,8 @@ firmware would refuse at the load.
   the resolution that each module needs, only the firmware knows.
 - Only peripherals in use count, with those of modules in the `/int` files of the catalog.
   For these, `<block>` is the tag.
+- `nfutil check` compares the modules of a [netlist](../nfutil.md#catalog-of-a-netlist)
+  in the same way.
 
 ## Errors
 

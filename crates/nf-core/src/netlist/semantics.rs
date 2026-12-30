@@ -18,15 +18,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nf_kdl::Span;
+use nf_kdl::{Shown, Span};
 
 use super::Version;
 use super::fault::{Fault, FaultKind};
 use super::instruction::{Instruction, Keyword, bool, float, int};
 use super::parser::{Statement, Word};
 use crate::catalog::{
-    ArgumentKind, Bounds, Catalog, Constant, Direction, Instance, LinkType, Module, Number,
-    PeripheralFilter, Resource, ValueType,
+    ArgumentKind, Bounds, Catalog, Constant, Demand, Direction, Instance, LinkType, Mismatch,
+    Module, Number, PeripheralFilter, Resource, Usage, ValueType,
 };
 
 /// Names that the lines of a load define, with the first definition.
@@ -124,6 +124,9 @@ struct Claims<'c> {
     instances: BTreeSet<&'c str>,
     /// Resources of the instances.
     resources: BTreeSet<&'c str>,
+    /// Instances with what the modules ask of shared hardware, each with a text for an
+    /// error.
+    usages: Vec<(Usage<'c>, String)>,
 }
 
 /// Effects of a valid `mod` line.
@@ -340,6 +343,7 @@ impl<'c> Semantics<'c> {
         let effects = self.effects(name, module, arguments, names)?;
         self.claims.instances.extend(effects.claims.instances);
         self.claims.resources.extend(effects.claims.resources);
+        self.claims.usages.extend(effects.claims.usages);
         self.driven.extend(effects.driven);
         self.links.extend(effects.links);
         if let Some(name) = name {
@@ -401,7 +405,46 @@ impl<'c> Semantics<'c> {
                 effects.links.extend(link);
             }
         }
+        for (argument, word) in given() {
+            if let ArgumentKind::Peripheral { request, .. } = &argument.kind {
+                let demand = Demand::of(request, |name| {
+                    let mut names = module.arguments.iter();
+                    let index = names.position(|argument| argument.name == name)?;
+                    words.get(index)?.value.parse().ok()
+                });
+                self.share(name, word, demand, &mut effects.claims)?;
+            }
+        }
         Ok(effects)
+    }
+
+    /// Checks what the instance `name` asks of the hardware that the peripheral `tag`
+    /// shares, and adds it to `claims`, the ones of the line so far.
+    fn share(
+        &self,
+        name: Option<&Word>,
+        tag: &Word,
+        demand: Demand,
+        claims: &mut Claims<'c>,
+    ) -> Result<(), Fault> {
+        let Some(Peripheral::Known {
+            name: peripheral,
+            instance,
+            ..
+        }) = self.peripherals.get(&tag.value)
+        else {
+            return Ok(());
+        };
+        let usage = Usage::new(peripheral, instance, demand);
+        let user = name.map_or(&tag.value, |name| &name.value);
+        let own = format!("{} on {peripheral}", Shown(user));
+        let others = self.claims.usages.iter().chain(&claims.usages);
+        let others = others.map(|(usage, holder)| (*usage, holder));
+        if let Some(reason) = Mismatch::find(&usage, others) {
+            return Err(tag.fault(|_| FaultKind::SharedHardware(reason.headline(&own))));
+        }
+        claims.usages.push((usage, own));
+        Ok(())
     }
 
     /// Checks the tag of a peripheral argument and adds its instance and its
