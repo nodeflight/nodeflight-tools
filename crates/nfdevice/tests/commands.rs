@@ -95,6 +95,21 @@ slow      0     -          -    -        -
 }
 
 #[test]
+fn an_old_firmware_is_named() {
+    let device = device();
+    let simulator = device.simulator();
+    simulator.configure(|setup| setup.reports_reset_cause = false);
+    let restarts = simulator.restarts();
+    let message = "[protocol error]: Firmware too old for this program\n";
+    for command in ["info", "reset"] {
+        assert_output(device.run(&[command]), 1, "", message);
+    }
+    let message = format!("{message}device: no file written\n");
+    assert_output(device.run(&["deploy", &bench_build()]), 1, "", &message);
+    assert_eq!(simulator.restarts(), restarts);
+}
+
+#[test]
 fn info_and_reset_report_a_stopped_load() {
     let device = device();
     device.stop_at("/ext/nf/bench.nfnet", 12, "Cannot start timer");

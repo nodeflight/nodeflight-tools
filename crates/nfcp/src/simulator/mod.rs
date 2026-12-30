@@ -94,6 +94,8 @@ pub struct Setup {
     pub chip_id: Vec<u8>,
     pub heap_size: u32,
     pub heap_used: u32,
+    /// Reports the cause of the last start. The first firmware versions do not.
+    pub reports_reset_cause: bool,
     /// Parameters with their values after a restart.
     pub parameters: Vec<Parameter>,
     pub volumes: Vec<Volume>,
@@ -131,6 +133,7 @@ impl Default for Setup {
             chip_id: Vec::new(),
             heap_size: 65536,
             heap_used: 1024,
+            reports_reset_cause: true,
             parameters: Vec::new(),
             volumes: vec![
                 Volume::read_only("int").with_file("boot.nfnet", boot),

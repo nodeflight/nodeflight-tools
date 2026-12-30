@@ -172,8 +172,8 @@ fn only_three_refusals_have_an_exception() {
         (Refused::Port("usb0".into()), Some(Exception::Port)),
         (
             Refused::Chip {
-                found: "1".to_owned(),
-                expected: "2".to_owned(),
+                found: ChipId::new(&[1]).unwrap(),
+                expected: ChipId::new(&[2]).unwrap(),
             },
             Some(Exception::ChipOfBackup),
         ),

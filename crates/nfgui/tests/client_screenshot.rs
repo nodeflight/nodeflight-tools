@@ -222,7 +222,7 @@ fn a_picture_has_nothing_of_the_device() {
 
     bench.connect(&mut editor);
     let bar = button(&editor, "nodeflight-stm32f746xg: runs the project");
-    let chip = editor.harness.get_by_label("a1b2").rect();
+    let chip = editor.harness.get_by_label("B2A1").rect();
     let end = button(&editor, "Disconnect");
     let graph = editor.harness.get_by_label("gen").rect();
     let picture = shoot(&mut editor, &client);

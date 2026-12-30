@@ -1062,8 +1062,8 @@ The editor reads the state once per second. The panel has the values of
 | Line | Content |
 | - | - |
 | `Target` | Target of the firmware |
-| `Chip ID` | Unique ID of the chip, `none` for a target without one |
-| `Port` | Path, and the names of the USB device |
+| `Chip ID` | Unique ID of the chip, in the form of the USB serial number; `none` for a target without one |
+| `Port` | Path, and the names of the USB device. Its serial number is left out when it is the chip ID |
 | `Build` | Build ID of the firmware |
 | `Load` | `complete`, `loading`, or `stopped at` with the place and the reason |
 | `Uptime`, `Reset`, `Heap` | Time since the start, cause of the last reset, use of the heap |

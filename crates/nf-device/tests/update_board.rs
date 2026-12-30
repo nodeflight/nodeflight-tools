@@ -306,8 +306,8 @@ fn a_backup_is_compared_with_any_board() {
     let board = case.in_boot_loader();
     change_chip(&board);
     let expected = Refused::Chip {
-        found: other_chip().to_string(),
-        expected: own_chip().to_string(),
+        found: other_chip(),
+        expected: own_chip(),
     };
     expect_refusal(&board, &backup, ANY, &expected);
     hide_chip(&board);

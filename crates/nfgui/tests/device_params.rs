@@ -447,7 +447,7 @@ fn another_chip_gets_no_value() {
     simulator.configure(|setup| setup.chip_id = vec![0xc3]);
     editor.key(Modifiers::NONE, Key::Enter);
     bench.pass_until(&mut editor, |editor| {
-        editor.has_part("[device error]: Expected chip ID a1b2, found c3")
+        editor.has_part("[device error]: Expected chip ID B2A1, found C3")
     });
     assert_eq!(executed(&bench, SET), 0);
 }

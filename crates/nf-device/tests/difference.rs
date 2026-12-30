@@ -332,7 +332,7 @@ fn a_value_is_set_only_in_place_of_the_one_that_was_seen() {
     let error = set(other.as_ref(), &amplitude, one, two).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "[device error]: Expected chip ID c3, found a1b2"
+        "[device error]: Expected chip ID C3, found B2A1"
     );
     let error = set(None, &amplitude, one, two).unwrap_err();
     assert!(matches!(error, SetError::OtherChip { .. }), "{error}");

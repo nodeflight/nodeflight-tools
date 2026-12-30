@@ -191,7 +191,7 @@ fn the_panel_shows_the_state_in_the_words_of_nfdevice() {
     for line in [
         RUNS,
         "nodeflight-stm32f746xg",
-        "a1b2",
+        "B2A1",
         "sim\nMaker Probe, serial 77",
         "complete",
         "1024 of 65536 bytes",
@@ -491,7 +491,7 @@ fn a_silent_device_does_not_hold_the_window() {
         editor.has("Link to device lost, next attempts at USB device with serial 77")
     });
     assert!(has_status(&editor, &target("link lost")));
-    assert!(editor.has("Last state") && editor.has("a1b2"));
+    assert!(editor.has("Last state") && editor.has("B2A1"));
     bench.silence(false);
     bench.pass_until(&mut editor, |editor| editor.has(RUNS));
     assert!(!editor.has_part("restart since"), "the device ran on");
@@ -529,6 +529,37 @@ fn a_port_that_vanishes_comes_back() {
 }
 
 #[test]
+fn the_serial_number_of_the_chip_is_shown_once() {
+    let place = Place::new();
+    let bench = Bench::running("gui_serial", &place);
+    bench.set_ports(vec![usb(PORT, "Probe", "B2A1")]);
+    let mut editor = bench.open(&place);
+    ask(&mut editor);
+    let port = "sim, Maker Probe, serial B2A1";
+    assert!(editor.has(port));
+    editor.press_radio(port);
+    editor.steps(2);
+    editor.press("Connect");
+    editor.until(|editor| editor.has("Target"));
+    assert!(editor.has("B2A1") && editor.has("sim\nMaker Probe"));
+}
+
+#[test]
+fn an_old_firmware_ends_the_connection() {
+    let place = Place::new();
+    let bench = Bench::running("gui_old_firmware", &place);
+    let simulator = bench.device().simulator();
+    simulator.configure(|setup| setup.reports_reset_cause = false);
+    let mut editor = bench.open(&place);
+    ask(&mut editor);
+    editor.press_radio(PROBE);
+    editor.steps(2);
+    editor.press("Connect");
+    let text = "[protocol error]: Firmware too old for this program";
+    editor.until(|editor| editor.has(text));
+}
+
+#[test]
 fn another_board_at_the_same_probe_ends_the_connection() {
     let place = Place::new();
     let bench = Bench::running("gui_other", &place);
@@ -539,7 +570,7 @@ fn another_board_at_the_same_probe_ends_the_connection() {
     simulator.configure(|setup| setup.chip_id = vec![0xc3, 0xd4]);
     let count = simulator.requests().len();
     bench.device().unplug(None);
-    let text = "[device error]: Connection ended, other chip at sim: expected ID a1b2, found c3d4";
+    let text = "[device error]: Connection ended, other chip at sim: expected ID B2A1, found D4C3";
     bench.pass_until(&mut editor, |editor| editor.has(text));
     assert!(has_status(&editor, "Connection ended"));
     assert!(editor.has("Connect...") && !editor.has("Target"));

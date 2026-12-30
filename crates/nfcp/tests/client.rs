@@ -29,11 +29,11 @@ use nfcp::cap::{
 };
 use nfcp::client::BootLoaderStart;
 use nfcp::client::Comparison;
-use nfcp::error::{Error, Failure, ReplaceOutcome};
+use nfcp::error::{DecodeError, Error, Failure, ReplaceOutcome};
 use nfcp::file::{Attributes, Directory, Entry, EntryName, Existing, Kind, VolumeName};
 use nfcp::identity::{BuildId, Commit, Configuration, LoadEnd};
 use nfcp::mgmt::{BootLoaderRefusal, LogMessage, ResetRefusal};
-use nfcp::operation::Operation;
+use nfcp::operation::{Operation, ReplyError};
 use nfcp::param::{Value, ValueType};
 use nfcp::simulator::{Port, Setup, Simulator, Volume};
 use nfcp::state::{GetHealth, LoadStatus, ResetCause, Schedule, Spans, Timing};
@@ -108,7 +108,7 @@ fn state() {
     assert_eq!(health.reset_cause, ResetCause::PowerOn);
     assert_eq!(session.schedules().unwrap(), schedules);
     let chip_id = session.chip_id().unwrap().unwrap();
-    assert_eq!(chip_id.to_string(), "0102ab");
+    assert_eq!(chip_id.to_string(), "AB0201");
     simulator.configure(|setup| setup.chip_id.clear());
     assert_eq!(session.chip_id().unwrap(), None);
     session.close().unwrap();
@@ -631,7 +631,12 @@ fn restart_on_both_ports() {
 fn reset_causes() {
     let mut payload = vec![0, 0, 0, 0x30, 0x39, 0, 1, 0, 0, 0, 0, 4, 0];
     // The answer of a firmware without the cause.
-    assert!(GetHealth.decode_reply(&payload).is_err());
+    let old = ReplyError::Decode(DecodeError::OldFirmware);
+    assert_eq!(GetHealth.decode_reply(&payload), Err(old));
+    for length in 1..payload.len() {
+        let short = ReplyError::Decode(DecodeError::TooShort);
+        assert_eq!(GetHealth.decode_reply(&payload[..length]), Err(short));
+    }
     payload.push(0);
     for (code, name) in [
         (0, "unknown"),
@@ -648,6 +653,21 @@ fn reset_causes() {
         assert_eq!(health.uptime, Duration::from_millis(12345));
         assert_eq!(health.reset_cause.to_string(), name);
     }
+}
+
+#[test]
+fn an_old_firmware_is_named() {
+    let simulator = Simulator::new(Setup {
+        reports_reset_cause: false,
+        ..setup()
+    });
+    let mut client = client(&simulator);
+    let mut session = client.open().unwrap();
+    let text = "[protocol error]: Firmware too old for this program";
+    assert_eq!(session.health().unwrap_err().to_string(), text);
+    assert_eq!(session.sample_uptime().unwrap_err().to_string(), text);
+    assert_eq!(session.restart(SECOND).unwrap_err().to_string(), text);
+    assert_eq!(simulator.restarts(), 0);
 }
 
 #[test]

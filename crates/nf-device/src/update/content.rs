@@ -178,11 +178,10 @@ impl Content {
         let (Some(expected), Some(found)) = (&backup.chip_id, found) else {
             return tell(observer, Event::ChipNotCompared(ChipUnknown::Missing));
         };
-        let found = found.to_string();
-        if *any_chip || found == *expected {
+        if *any_chip || found == expected {
             return Ok(());
         }
-        let expected = expected.clone();
+        let (found, expected) = (found.clone(), expected.clone());
         Err(Refused::Chip { found, expected }.into())
     }
 

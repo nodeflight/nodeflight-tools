@@ -420,10 +420,10 @@ impl<C: Connector> Job<'_, C> {
     }
 
     /// Checks that a port belongs to the USB port of the device, where the boot
-    /// loader appears.
+    /// loader appears. The firmware takes the chip ID for the USB serial number.
     fn check_port(&self, port: &Path, chip: Option<&ChipId>) -> Result<(), Refused> {
         let found = self.connector.usb_serial(port);
-        if found.is_some() && found == chip.and_then(usb_serial) {
+        if found.is_some() && found == chip.map(ToString::to_string) {
             return Ok(());
         }
         Err(Refused::Port(port.to_owned()))
@@ -585,7 +585,7 @@ impl<C: Connector> Job<'_, C> {
         let known = known.or(origin
             .firmware()
             .and_then(|firmware| firmware.chip.as_ref()));
-        let chip_id = known.map(ToString::to_string);
+        let chip_id = known.cloned();
         // A repair can compare only an ID that the boot loader tells.
         let identity = match chip {
             Some(chip) => Some(Identity::Chip(chip)),
@@ -889,7 +889,7 @@ impl<C: Connector> Job<'_, C> {
                 None => vec![port.to_owned()],
             };
             // Another firmware can use another interface.
-            if let Some(serial) = chip.and_then(usb_serial) {
+            if let Some(serial) = chip.map(ToString::to_string) {
                 let resolve = |path: &PathBuf| self.connector.resolve(path);
                 let known: Vec<PathBuf> = paths.iter().map(resolve).collect();
                 let ports = self.connector.ports_of(&serial).into_iter();
@@ -948,15 +948,4 @@ fn not_checked<O: Observer<Event>>(
 struct Returned {
     load: LoadStatus,
     build_id: String,
-}
-
-/// Returns the USB serial number that the firmware gives a chip: the three words
-/// of its ID, the last one first. `None` for an ID of another form.
-fn usb_serial(chip: &ChipId) -> Option<String> {
-    let (words, rest) = chip.as_bytes().as_chunks::<4>();
-    let &[a, b, c] = words else {
-        return None;
-    };
-    let [a, b, c] = [a, b, c].map(u32::from_le_bytes);
-    rest.is_empty().then(|| format!("{c:08X}{b:08X}{a:08X}"))
 }

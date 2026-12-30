@@ -43,7 +43,7 @@ pub enum Refused {
     /// The deployment has no name of its board.
     MissingBoardInDeployment,
     /// The backup is of another chip.
-    Chip { found: String, expected: String },
+    Chip { found: ChipId, expected: ChipId },
     /// The port is not known as the USB port of the device, where the boot loader
     /// appears.
     Port(PathBuf),

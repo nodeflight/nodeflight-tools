@@ -225,7 +225,13 @@ fn state(ui: &mut Ui, port: &PortInfo, board: &Board) {
         ui.ctx().request_repaint_after(super::FRESH);
     }
     let port = match &port.kind {
-        PortKind::Usb(device) => format!("{}\n{device}", port.path.display()),
+        PortKind::Usb(device) => {
+            let mut device = device.clone();
+            // The line of the chip has the same number.
+            let id = chip(&board.run.chip);
+            device.serial.take_if(|serial| *serial == id);
+            format!("{}\n{device}", port.path.display())
+        }
         PortKind::Other => port.path.display().to_string(),
     };
     let load = show::load(&state.load);

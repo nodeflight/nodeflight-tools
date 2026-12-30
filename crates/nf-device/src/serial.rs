@@ -16,6 +16,7 @@
 
 //! Serial ports of the host.
 
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,6 +32,9 @@ const BAUD_RATE: u32 = 230_400;
 /// Time for one write. The largest frame of the client takes 0.4 s at
 /// [`BAUD_RATE`].
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Attributes of the terminals on Linux. Other systems have no such directory.
+const TERMINALS: &str = "/sys/class/tty";
 
 /// Opens serial ports by their path.
 pub struct SerialPorts;
@@ -56,7 +60,9 @@ impl Connector for SerialPorts {
     fn ports(&self) -> Result<Vec<PortInfo>, ConnectError> {
         let ports = serialport::available_ports();
         let ports = ports.map_err(|e| ConnectError::new(format!("Cannot list ports, {e}")))?;
-        let mut ports: Vec<PortInfo> = ports.into_iter().map(described).collect();
+        let ports = ports.into_iter().map(described);
+        let ports = ports.filter(|port| !lacks_uart(Path::new(TERMINALS), &port.path));
+        let mut ports: Vec<PortInfo> = ports.collect();
         ports.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(ports)
     }
@@ -101,6 +107,17 @@ fn described(port: SerialPortInfo) -> PortInfo {
         path: port.port_name.into(),
         kind,
     }
+}
+
+/// Reports whether the system knows a port without hardware. Linux creates `/dev/ttyS0` to
+/// `/dev/ttyS31` in advance, and gives those without a UART the type 0, `PORT_UNKNOWN`. The
+/// drivers of USB ports have no attribute `type`.
+fn lacks_uart(terminals: &Path, port: &Path) -> bool {
+    let Some(name) = port.file_name() else {
+        return false;
+    };
+    let kind = fs::read_to_string(terminals.join(name).join("type"));
+    kind.is_ok_and(|kind| kind.trim() == "0")
 }
 
 /// Returns the USB ports with a serial number. A list that cannot be read is
@@ -172,6 +189,7 @@ impl Transport for Serial {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::fs;
     use std::io::{Read, Write};
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -179,7 +197,7 @@ mod tests {
     use nfcp::Transport;
     use serialport::{SerialPort, SerialPortInfo, SerialPortType, TTYPort, UsbPortInfo};
 
-    use super::{Serial, SerialPorts, described};
+    use super::{Serial, SerialPorts, described, lacks_uart};
     use crate::connect::{Connector, PortKind};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
@@ -279,6 +297,33 @@ mod tests {
         assert_eq!(all, "Maker Probe, serial 0D0C");
         assert_eq!(port(None, Some("Probe"), None), "Probe");
         assert_eq!(port(None, None, Some("1")), "USB 0483:374b, serial 1");
+    }
+
+    #[test]
+    fn only_a_port_of_the_type_unknown_lacks_a_uart() {
+        let terminals = std::env::temp_dir().join(format!("nf-device-tty-{}", std::process::id()));
+        for (name, kind) in [
+            ("ttyS0", Some("4\n")),
+            ("ttyS1", Some("0\n")),
+            ("ttyS2", Some("")),
+            ("ttyS10", Some("10\n")),
+            ("ttyACM0", None),
+        ] {
+            let directory = terminals.join(name);
+            fs::create_dir_all(&directory).expect("directory is writable");
+            if let Some(kind) = kind {
+                fs::write(directory.join("type"), kind).expect("directory is writable");
+            }
+        }
+        // A directory in place of the file cannot be read.
+        fs::create_dir_all(terminals.join("ttyS3/type")).expect("directory is writable");
+        let names = [
+            "ttyS0", "ttyS1", "ttyS2", "ttyS3", "ttyS10", "ttyACM0", "ttyUSB0",
+        ];
+        let left_out = names.map(|name| lacks_uart(&terminals, &Path::new("/dev").join(name)));
+        fs::remove_dir_all(&terminals).expect("directory is writable");
+        assert_eq!(left_out, names.map(|name| name == "ttyS1"));
+        assert!(!lacks_uart(&terminals, Path::new("/dev/ttyS1")));
     }
 
     #[test]

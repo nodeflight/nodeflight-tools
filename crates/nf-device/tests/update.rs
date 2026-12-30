@@ -23,7 +23,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::board::{BOARD, Board, Build, CHIP, FLASH, ORIGIN, TARGET, directories};
+use common::board::{BOARD, Board, Build, FLASH, ORIGIN, SERIAL, TARGET, directories};
 use nf_device::Failure;
 use nf_device::observer::{Observer, Progress, Reason, Step};
 use nf_device::update::{
@@ -418,7 +418,7 @@ fn chip_id(digits: [u8; 12]) -> ChipId {
 /// Returns the ID of the simulated chip.
 fn own_chip() -> ChipId {
     let chip = chip_id([1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0xb, 0xc, 0xd]);
-    assert_eq!(chip.to_string(), CHIP);
+    assert_eq!(chip.to_string(), SERIAL);
     chip
 }
 
@@ -488,7 +488,7 @@ fn another_chip_is_refused() {
         found: own_chip(),
         expected: expected.clone(),
     };
-    let message = format!("[compatibility error]: Other chip {CHIP}, expected {expected}");
+    let message = format!("[compatibility error]: Other chip {SERIAL}, expected {expected}");
     for content in [case.content(), backup] {
         let chip = ExpectedChip::Id(&expected);
         // The chip comes before everything else that does not fit.
@@ -521,7 +521,7 @@ fn a_chip_id_on_one_side_only_is_refused() {
             &content,
             ExpectedChip::WithoutId,
             &OtherChip::UnexpectedId { found: own.clone() },
-            &format!("[compatibility error]: Other chip {CHIP}, expected one without ID"),
+            &format!("[compatibility error]: Other chip {SERIAL}, expected one without ID"),
         );
         case.board = Board::with(&case.old, without_chip_id);
         expect_other_chip(
@@ -531,7 +531,7 @@ fn a_chip_id_on_one_side_only_is_refused() {
             &OtherChip::MissingId {
                 expected: own.clone(),
             },
-            &format!("[compatibility error]: Other chip without ID, expected {CHIP}"),
+            &format!("[compatibility error]: Other chip without ID, expected {SERIAL}"),
         );
     }
 }

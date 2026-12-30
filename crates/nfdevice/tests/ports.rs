@@ -29,7 +29,7 @@ const OLD: &str = "/dev/ttyACM0";
 const NEW: &str = "/dev/ttyACM1";
 const LINK: &str = "/dev/serial/by-id/board-if00";
 const CHIP: [u8; 2] = [0xa1, 0xb2];
-const OTHER_CHIP: &str = "[device error]: Expected chip ID a1b2, found c3d4\n";
+const OTHER_CHIP: &str = "[device error]: Expected chip ID B2A1, found D4C3\n";
 /// Class and operation of `FILE RENAME`.
 const RENAME: (u8, u8) = (2, 6);
 

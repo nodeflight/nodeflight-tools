@@ -24,6 +24,7 @@ use std::fmt;
 
 use nf_core::digest::Digest;
 use nf_dfu::Layout;
+use nfcp::state::ChipId;
 
 use super::flash;
 
@@ -67,8 +68,7 @@ impl std::error::Error for BackupError {}
 pub struct Backup {
     pub target: String,
     pub board: Option<String>,
-    /// Lowercase hexadecimal digits, as NFCP reports it.
-    pub chip_id: Option<String>,
+    pub chip_id: Option<ChipId>,
     pub layout: Layout,
     /// As many bytes as the layout has.
     pub flash: Vec<u8>,
@@ -89,7 +89,7 @@ impl Backup {
         for (keyword, value) in [
             ("board", &self.board),
             ("build-id", &self.build_id()),
-            ("chip-id", &self.chip_id),
+            ("chip-id", &self.chip_id.as_ref().map(chip_digits)),
         ] {
             if let Some(value) = value {
                 header.push_str(&format!("{keyword} {}\n", line(value)));
@@ -139,6 +139,10 @@ impl Backup {
         {
             return Err(BackupError::Damaged);
         }
+        let chip_id = match chip_id {
+            Some(digits) => Some(chip_of(&digits).ok_or(invalid)?),
+            None => None,
+        };
         let backup = Self {
             target,
             board,
@@ -151,6 +155,28 @@ impl Backup {
         }
         Ok(backup)
     }
+}
+
+/// Returns the chip ID as the file has it: lowercase digits with the bytes in the order of
+/// their addresses, which is not the form that `ChipId` prints.
+fn chip_digits(chip: &ChipId) -> String {
+    let bytes = chip.as_bytes().iter();
+    bytes.map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Reads [`chip_digits`].
+fn chip_of(digits: &str) -> Option<ChipId> {
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    let (pairs, rest) = digits.as_bytes().as_chunks::<2>();
+    let bytes = pairs
+        .iter()
+        .map(|&[high, low]| Some(digit(high)? << 4 | digit(low)?));
+    let bytes: Vec<u8> = bytes.collect::<Option<_>>()?;
+    ChipId::new(&bytes).filter(|_| rest.is_empty())
 }
 
 fn digest(header: &[u8], flash: &[u8]) -> Digest {
@@ -169,7 +195,10 @@ pub fn file_name(target: &str, file: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Backup;
+    use nf_core::digest::Digest;
+    use nfcp::state::ChipId;
+
+    use super::{Backup, BackupError};
 
     fn backup() -> Backup {
         Backup {
@@ -191,9 +220,40 @@ mod tests {
         assert_eq!(Backup::parse(&file), Ok(backup));
     }
 
+    /// Returns a file with the line `chip-id <digits>`, built without the encoder.
+    fn file_of_chip(digits: &str) -> Vec<u8> {
+        let flash = backup().flash;
+        let header = format!(
+            "nodeflight-backup 1\ntarget stm32f746xg\nboard Test board\nchip-id {digits}\n\
+             layout 0x08000000 1K 2K\n"
+        );
+        let digest = Digest::of([header.as_bytes(), &flash].concat());
+        [format!("{header}sha256 {digest}\n\n").as_bytes(), &flash].concat()
+    }
+
+    #[test]
+    fn a_file_has_the_chip_id_in_the_order_of_the_addresses() {
+        let file = file_of_chip("01020304050607080a0b0c0d");
+        let chip = ChipId::new(&[1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0xb, 0xc, 0xd]).unwrap();
+        assert_eq!(chip.to_string(), "0D0C0B0A0807060504030201");
+        let read = Backup::parse(&file).unwrap();
+        assert_eq!(read.chip_id, Some(chip));
+        assert_eq!(read.encode(), file);
+    }
+
+    #[test]
+    fn a_chip_id_of_another_form_is_no_header() {
+        for digits in ["0D0C0B0A0807060504030201", "010", "+1", "xy", ""] {
+            let read = Backup::parse(&file_of_chip(digits));
+            assert_eq!(read, Err(BackupError::InvalidHeader), "{digits}");
+        }
+    }
+
     #[test]
     fn every_damaged_byte_is_found() {
-        let file = backup().encode();
+        let mut backup = backup();
+        backup.chip_id = ChipId::new(&[1, 0xab]);
+        let file = backup.encode();
         for place in 0..file.len() {
             let mut file = file.clone();
             file[place] ^= 1;

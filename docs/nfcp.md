@@ -216,8 +216,9 @@ let mut client = Client::new(simulator.transport(), simulator.clock());
 `Fault` lists the faults of link and device, and `Trigger` selects the requests by
 class and operation. `file`, `files`, `requests` and `restarts` show what the
 device did. `Setup::stored_reply` turns off the stored reply of section 5.7, which
-not every firmware has. The simulator frames, encodes and decodes by code of its
-own. It shares the types of the data and the CRC-32 with the client.
+not every firmware has, and `Setup::reports_reset_cause` the cause of the last start.
+The simulator frames, encodes and decodes by code of its own. It shares the types of
+the data and the CRC-32 with the client.
 
 `Setup::monitors` and `Setup::signals` add monitors and the outputs that they stream. A
 schedule with `Timing::Running` runs at the multiples of its last period. `Fault::LoseFrame`
@@ -234,7 +235,7 @@ starts the firmware again. `Setup::has_boot_loader` turns off the operation.
 | `Error` | A client operation. `failure()` returns the status that the device answered |
 | `ReplaceError` | `replace_file`, `stage_file` and `commit_file`: the `Error` and what is left on the device |
 | `StreamError` | `start_stream`: the `Error` and the request that failed |
-| `DecodeError` | Decoding of a packet |
+| `DecodeError` | Decoding of a packet. `OldFirmware`: the reply to `STATE GET_HEALTH` ends before the cause of the last start, so the firmware needs an update |
 | `Failure`, `ResetRefusal`, `BootLoaderRefusal` | The device; `Unknown` keeps a number that the specification does not define |
 
 `NoReply` leaves open whether the device executed the request.

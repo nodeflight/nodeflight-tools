@@ -147,7 +147,7 @@ fn the_question_names_the_connected_board() {
     for text in [
         BOARD,
         "stm32f746xg",
-        "01020304050607080a0b0c0d",
+        "0D0C0B0A0807060504030201",
         "usb0",
         "Program and /int of build bbbbbbbbbbbb",
     ] {

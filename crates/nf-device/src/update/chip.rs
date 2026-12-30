@@ -31,7 +31,7 @@ pub enum ExpectedChip<'a> {
     /// The device with this chip ID.
     Id(&'a ChipId),
     /// A device without a chip ID. Nothing tells several of them apart. Needs
-    /// `any_port`: the serial number of a USB port is made of the chip ID.
+    /// `any_port`: the serial number of a USB port is the chip ID.
     WithoutId,
 }
 

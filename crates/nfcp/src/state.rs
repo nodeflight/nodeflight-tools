@@ -22,7 +22,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use crate::error::DecodeError;
-use crate::fields::{Fields, hex, lossy};
+use crate::fields::{Fields, lossy};
 use crate::identity::Identity;
 use crate::operation::{Operation, ReplyError, after_status};
 use crate::packet::Class;
@@ -193,10 +193,17 @@ impl Operation for GetHealth {
 
     fn decode_reply(&self, payload: &[u8]) -> Result<Health, ReplyError> {
         let mut fields = after_status(payload)?;
+        let uptime = Duration::from_millis(fields.u32()?.into());
+        let heap_size = fields.u32()?;
+        let heap_used = fields.u32()?;
+        // The first firmware versions have no cause of the last start.
+        if fields.is_empty() {
+            return Err(DecodeError::OldFirmware.into());
+        }
         let health = Health {
-            uptime: Duration::from_millis(fields.u32()?.into()),
-            heap_size: fields.u32()?,
-            heap_used: fields.u32()?,
+            uptime,
+            heap_size,
+            heap_used,
             reset_cause: fields.u8()?.into(),
         };
         fields.end()?;
@@ -297,8 +304,8 @@ impl Operation for GetSchedule {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GetChipId;
 
-/// Unique ID of a chip, not empty. `Display` writes lowercase hexadecimal
-/// digits.
+/// Unique ID of a chip, not empty. `Display` writes the USB serial number of the device:
+/// the bytes from the last to the first, in capital hexadecimal digits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChipId(Vec<u8>);
 
@@ -315,7 +322,8 @@ impl ChipId {
 
 impl fmt::Display for ChipId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        hex(&self.0, f)
+        let mut bytes = self.0.iter().rev();
+        bytes.try_for_each(|byte| write!(f, "{byte:02X}"))
     }
 }
 

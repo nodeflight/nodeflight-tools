@@ -55,10 +55,11 @@ pub const F446: &str = "stm32f446xe";
 const ID_ADDRESSES: [(&str, u32); 2] = [(TARGET, 0x1ff0_f420), (F722, 0x1ff0_7a10)];
 pub const BOARD: &str = "NUCLEO-F746ZG test bed";
 
-/// ID of the simulated chip and its USB serial number.
+/// ID of the simulated chip, its form in a backup, and the shown one, which is the USB serial
+/// number.
 const CHIP_ID: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 0xa, 0xb, 0xc, 0xd];
 pub const CHIP: &str = "01020304050607080a0b0c0d";
-const SERIAL: &str = "0D0C0B0A0807060504030201";
+pub const SERIAL: &str = "0D0C0B0A0807060504030201";
 
 /// Time from the request to the boot loader on the bus.
 const START_TIME: Duration = Duration::from_millis(600);

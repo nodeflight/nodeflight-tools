@@ -95,6 +95,8 @@ impl fmt::Display for Failure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
     TooShort,
+    /// The response ends before a field that the firmware does not know yet.
+    OldFirmware,
     TooLong {
         extra: usize,
     },
@@ -125,6 +127,7 @@ impl fmt::Display for DecodeError {
         f.write_str("[protocol error]: ")?;
         match self {
             Self::TooShort => f.write_str("Packet too short"),
+            Self::OldFirmware => f.write_str("Firmware too old for this program"),
             Self::TooLong { extra } => write!(f, "Unexpected {extra} bytes at end of packet"),
             Self::ReservedPacketType => f.write_str("Reserved packet type"),
             Self::UnknownValue { field, value } => write!(f, "Unknown {field} {value}"),

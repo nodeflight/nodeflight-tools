@@ -82,7 +82,8 @@ exit code is 1 when anything differs, also for the firmware alone, and when the
 load stopped. `vars set` changes the digest of the parameters only.
 
 `info`, `reset` and `deploy` need a firmware that reports the cause of its last start,
-and end with `[protocol error]` at an older one. [`update`](#update) works with both.
+and end with `[protocol error]: Firmware too old for this program` at an older one.
+[`update`](#update) works with both, and replaces the old one.
 
 ## deploy
 
@@ -545,8 +546,8 @@ unless `--int` replaces all of them with those of the deployment.
    button. Files of other disks do not count: errors in them are a warning, and so
    is a card that is missing or cannot be read. Files of a kept `/int` that differ
    from the deployment are listed, without `/int/modules`.
-4. Checks that the port is the USB port of the device: its serial number is made of
-   the chip ID.
+4. Checks that the port is the USB port of the device: its serial number is the
+   chip ID.
 5. Requests the boot loader once, when no other device is in it, and waits up to
    10 s for exactly one device. A boot loader that answers nothing gets one
    [USB reset](#stuck-boot-loader).
@@ -603,6 +604,8 @@ sha256 <64 digits>
 `sha256` covers the lines before it and the bytes of the flash. `board`, `build-id`
 and `chip-id` are missing when they are not known. With `--dfu`, the chip ID is known
 for the targets whose [boot loader tells it](#chip-id-in-the-boot-loader).
+`chip-id` has the bytes in the reverse order of the chip ID that messages show, in
+lowercase digits: `0D0C0B0A0807060504030201` is `01020304050607080a0b0c0d` in the file.
 
 `--restore` refuses a backup of another target, one of another chip without
 `--other-chip`, and one whose program is incomplete.
@@ -795,6 +798,7 @@ Diagnostics of project files and netlists have the
 | `port error` | The port cannot be opened: missing, in use, or without permission |
 | `transport error`, `timeout error` | The device is gone or does not answer |
 | `device error`, `reset error` | The device refuses a request |
+| `protocol error` | The device sends a packet that does not follow the protocol. `Firmware too old for this program`: the firmware does not report the cause of its last start. Update the firmware with [`update`](#update) |
 | `monitor error` | The configuration has no monitor, or none that is free and has enough channels |
 | `load error` | The load of the device stopped |
 | `digest error` | A local netlist is not the one of the manifest, or the device runs other digests than the build |

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use common::Project;
 use common::board::{
-    BOARD, Board, Build, CHIP, F446, FLASH, LAYOUT, ORIGIN, SPLIT, TARGET, directories,
+    BOARD, Board, Build, CHIP, F446, FLASH, LAYOUT, ORIGIN, SERIAL, SPLIT, TARGET, directories,
 };
 use nf_dfu::UsbError;
 use nf_dfu::simulator::{Command, Presence};
@@ -1017,7 +1017,7 @@ fn a_backup_of_another_chip_or_target() {
     dfu.configure(|setup| setup.outside[0].1[0] = 0xff);
     let output = case.restore(&["--other-port"]).expect(1);
     let message = format!(
-        "[compatibility error]: Chip ID ff020304050607080a0b0c0d of device, backup of {CHIP}, \
+        "[compatibility error]: Chip ID 0D0C0B0A08070605040302FF of device, backup of {SERIAL}, \
          --other-chip accepts it\n"
     );
     assert!(output.err.starts_with(&message), "{}", output.err);
@@ -1187,8 +1187,8 @@ fn the_chip_id_of_the_boot_loader_is_compared() {
     dfu.configure(|setup| setup.outside[0].1[0] = 0xff);
     let output = case.update(&["--int"]).expect(1);
     let message = format!(
-        "[compatibility error]: Chip ID ff020304050607080a0b0c0d in boot loader, \
-         expected {CHIP}\n{RESTARTED}"
+        "[compatibility error]: Chip ID 0D0C0B0A08070605040302FF in boot loader, \
+         expected {SERIAL}\n{RESTARTED}"
     );
     assert_eq!(output.err, message);
     assert!(!case.backup.exists());
@@ -1219,7 +1219,7 @@ fn a_backup_from_the_boot_loader_has_the_chip_id() {
     dfu.configure(|setup| setup.outside[0].1[0] = 0xff);
     let output = case.restore(&["--dfu"]).expect(1);
     let message = format!(
-        "[compatibility error]: Chip ID ff020304050607080a0b0c0d of device, backup of {CHIP}, \
+        "[compatibility error]: Chip ID 0D0C0B0A08070605040302FF of device, backup of {SERIAL}, \
          --other-chip accepts it\n"
     );
     assert!(output.err.starts_with(&message), "{}", output.err);
