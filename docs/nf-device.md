@@ -141,6 +141,7 @@ request is overwritten or lost. Two devices without a chip ID are not told apart
 | `Stored` | Every file is on the device; which of them were written |
 | `WritesDropped` | Number of writes of parameters that the restart drops |
 | `Restarting` | The restart is requested next, with `Basis::Seen` after the last comparison |
+| `RestartLog` | Log lines of the restarted device up to the end of its load, each with the time of its arrival by the clock of the client. Comes before the check of what the device runs, also after a load that stopped. No event without a line |
 | `Verified` | The device runs the build |
 
 An observer stops the deployment by an error. A stop within the renames takes effect
@@ -523,6 +524,6 @@ attempts of the request, and three of the `STOP` that the client sends after it.
 - A device ends a session without requests after 5 s. A caller that waits uses
   `Session::wait_log`.
 - `deploy` drops the log lines from before the restart. A caller that shows them
-  takes them first, with `Client::take_logs`.
+  takes them first, with `Client::take_logs`. The event `RestartLog` has those of the restart.
 - With a name in `Difference::missing`, the comparison is not complete: a caller takes
   no value.

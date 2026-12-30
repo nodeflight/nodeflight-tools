@@ -43,7 +43,7 @@ use nfcp::operation::Operation;
 use nfcp::param::{ParameterName, Set, Value};
 use nfcp::simulator::{Fault, SimulatedClock, Trigger};
 use nfcp::state::{ChipId, LoadStatus};
-use nfcp::{Client, Error, SystemClock, Transport};
+use nfcp::{Client, Clock, Error, SystemClock, Transport};
 
 type Simulated<'a> = Client<Tracked<'a, Device>, SimulatedClock>;
 
@@ -140,7 +140,9 @@ fn a_stopped_load_names_the_item_and_leaves_the_client_usable() {
     device.stop_at("/ext/nf/bench.nfnet", 12, "Cannot start timer");
     let (mut client, build) = (client(&device), build(&project));
     let (events, result) = events(&mut client, &build);
-    assert_eq!(events.last(), Some(&Event::Restarting));
+    let [.., Event::Restarting, Event::RestartLog(told)] = &events[..] else {
+        panic!("{:?}", events.last());
+    };
 
     let failed = *result.unwrap_err();
     let Reason::Failed(Failure::StoppedLoad(load)) = failed.reason else {
@@ -167,6 +169,8 @@ fn a_stopped_load_names_the_item_and_leaves_the_client_usable() {
         text: "/ext/nf/bench.nfnet:12: Cannot start timer".to_owned(),
     };
     assert_eq!(load.logs, [log]);
+    let told: Vec<LogMessage> = told.iter().map(|logged| logged.message.clone()).collect();
+    assert_eq!(told, load.logs);
 
     let Left::Known(known) = failed.left else {
         panic!("{:?}", failed.left);
@@ -187,6 +191,42 @@ fn a_stopped_load_names_the_item_and_leaves_the_client_usable() {
     device.stop_no_more();
     let (_, result) = self::events(&mut client, &build);
     assert_eq!(result.unwrap(), Deployed::Restarted);
+}
+
+#[test]
+fn the_log_of_the_restart_comes_before_the_verification() {
+    let project = Project::new("device_restart_log");
+    let device = Device::new(&project.root.join("catalog"));
+    let build = build(&project);
+    let clock = device.simulator().clock();
+    device.simulator().log_every(Duration::from_millis(20));
+    let mut restarting = None;
+    let mut events = Vec::new();
+    let mut observer = |event| {
+        if event == Event::Restarting {
+            restarting = Some(clock.now());
+        }
+        events.push(event);
+        Ok::<(), Infallible>(())
+    };
+    let options = Options::default();
+    let deployed = deploy(&mut client(&device), &build, options, &mut observer);
+    assert_eq!(deployed.unwrap(), Deployed::Restarted);
+
+    let [
+        ..,
+        Event::Restarting,
+        Event::RestartLog(logs),
+        Event::Verified,
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+    assert!(logs.len() > 1);
+    assert!(logs.is_sorted_by_key(|logged| logged.at));
+    // The lines from before the restart are not among them.
+    assert!(restarting.unwrap() < logs[0].at);
+    assert!(logs.iter().all(|logged| logged.at <= clock.now()));
 }
 
 #[test]

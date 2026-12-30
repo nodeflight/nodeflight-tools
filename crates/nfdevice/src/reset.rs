@@ -33,8 +33,8 @@ pub fn run<C: Connector>(port: &Port<'_, C>, console: &mut Console<'_>) -> Resul
         if restarted.load == LoadStatus::Complete {
             return Ok(Status::Success);
         }
-        for message in &restarted.logs {
-            console.line(format!("log: {}", show::log(message)))?;
+        for logged in &restarted.logs {
+            console.line(format!("log: {}", show::log(&logged.message)))?;
         }
         Ok(Status::Findings)
     })

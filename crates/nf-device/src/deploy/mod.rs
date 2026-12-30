@@ -22,9 +22,10 @@ mod look;
 
 use std::path::Path;
 
-use nfcp::client::StagedFile;
+use nfcp::client::{Logged, StagedFile};
 use nfcp::error::{Failure as Refusal, ReplaceError, ReplaceOutcome};
 use nfcp::file::{DevicePath, EntryName};
+use nfcp::mgmt::LogMessage;
 use nfcp::state::LoadStatus;
 use nfcp::{Client, Clock, Session, Transport};
 
@@ -89,6 +90,10 @@ pub enum Event {
     WritesDropped { writes: u32 },
     /// The restart is requested next, with [`Basis::Seen`] after the last comparison.
     Restarting,
+    /// Log lines of the restarted device up to the end of its load, with the times of their
+    /// arrival by the clock of the client. Comes before the check of what the device runs,
+    /// also after a load that stopped, and not without a line.
+    RestartLog(Vec<Logged>),
     /// The device runs the build after the restart.
     Verified,
 }
@@ -250,8 +255,12 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
         look.check_before_restart(session, &progress.start)?;
     }
     progress.restart_sent = true;
-    let restarted = restart::restart(session)?;
-    verify(session, build, restarted)?;
+    let Restarted { load, logs } = restart::restart(session)?;
+    let messages = logs.iter().map(|logged| logged.message.clone()).collect();
+    if !logs.is_empty() {
+        tell(observer, Event::RestartLog(logs))?;
+    }
+    verify(session, build, load, messages)?;
     tell(observer, Event::Verified)?;
     Ok(Deployed::Restarted)
 }
@@ -358,13 +367,14 @@ fn commit<T: Transport, C: Clock, O: Observer<Event>>(
     answer
 }
 
-/// Compares what the restarted device runs with the manifest.
+/// Compares what the restarted device runs with the manifest. `load` is the end of its load,
+/// and `logs` has its log lines.
 fn verify<T: Transport, C: Clock>(
     session: &mut Session<'_, T, C>,
     build: &Build,
-    restarted: Restarted,
+    load: LoadStatus,
+    logs: Vec<LogMessage>,
 ) -> Result<(), Failure> {
-    let Restarted { load, logs } = restarted;
     if let Some(stop) = Stop::of(load, build) {
         return Err(Failure::StoppedLoad(Box::new(StoppedLoad { stop, logs })));
     }

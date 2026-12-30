@@ -98,7 +98,8 @@ impl Printer<'_, '_> {
             | Event::Compared { .. }
             | Event::Uploading { .. }
             | Event::Renaming { .. }
-            | Event::Restarting => {}
+            | Event::Restarting
+            | Event::RestartLog(_) => {}
             Event::DeviceLoad(load) => {
                 let load = show::load(&load);
                 console.message(format!("[deploy info]: Load of device {load}"));

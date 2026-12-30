@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use nfcp::mgmt::LogMessage;
+use nfcp::client::Logged;
 use nfcp::state::{ChipId, LoadStatus};
 use nfcp::{Clock, Error, Session, Transport};
 
@@ -38,8 +38,8 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct Restarted {
     /// End of the load.
     pub load: LoadStatus,
-    /// Log lines since the device took the new session.
-    pub logs: Vec<LogMessage>,
+    /// Log lines since the device took the new session, with the times of their arrival.
+    pub logs: Vec<Logged>,
 }
 
 /// Waits for the end of a load in progress. A load without an end is no error.
@@ -61,7 +61,7 @@ pub fn restart<T: Transport, C: Clock>(
     let load = session.restart(RESTART_TIMEOUT)?;
     // A request receives the lines that are on their way.
     session.load_status()?;
-    let logs = session.take_logs();
+    let logs = session.take_timed_logs();
     Ok(Restarted { load, logs })
 }
 
