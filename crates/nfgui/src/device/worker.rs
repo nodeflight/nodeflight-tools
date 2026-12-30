@@ -99,10 +99,6 @@ pub enum Request {
     Values(Task),
     /// Reads the present values of these sources from now on, in place of the last ones. The
     /// thread sends [`Message::Live`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the window does not ask for live values yet")
-    )]
     Show(Sought),
 }
 
@@ -242,10 +238,6 @@ pub enum Message {
     Log(Vec<log::Entry>),
     /// News of the sources of a [`Request::Show`], or the reason for no values. The same
     /// reason comes once until there are values again.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the window does not ask for live values yet")
-    )]
     Live {
         run: Run,
         at: Instant,

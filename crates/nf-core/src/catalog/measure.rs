@@ -100,7 +100,7 @@ impl DisplayUnit {
         if value == 0.0 || !value.is_finite() {
             return value.to_string();
         }
-        let exact = f64::from(value) / self.factor();
+        let exact = self.number(f64::from(value));
         let candidates = (1..=MAX_DIGITS).filter_map(|digits| self.nearest(value, exact, digits));
         candidates
             .map(|number| number.to_string())

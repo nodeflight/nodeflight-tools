@@ -470,6 +470,8 @@ fn a_comparison_waits_for_the_end_of_a_read() {
     device.simulator().advance(Duration::from_secs(1));
     // Without a project, there is nothing to compare.
     let mut editor = bench.start(&place, None);
+    // The bar below the tree can cover its last row in a lower window.
+    editor.harness.set_size(eframe::egui::vec2(1200.0, 900.0));
     bench.connect(&mut editor);
     open_log(&bench, &mut editor);
     begin_slow(&bench, &mut editor);

@@ -27,7 +27,7 @@ use nf_app::{
     Basis, BatchError, Confirmation, Dependency, Error, GraphOwner, Origin, PastedCut, Problem,
     Recovery, RestoredCut, Scope, Snapshot, Step, StepId, StorageChanges, Version, Workspace,
 };
-use nf_core::compile::Computed;
+use nf_core::compile::{Computed, Signals};
 use nf_core::format::FileKind;
 use nf_core::model::Graph;
 use nf_core::netlist::Directory;
@@ -331,6 +331,12 @@ impl Document {
     /// earlier state.
     pub fn computed(&self) -> Option<&Computed> {
         self.analysis.as_ref().map(|own| &own.findings.computed)
+    }
+
+    /// Returns the sources of the wires in the last result of the compiler, as
+    /// [`computed`](Self::computed) does. `None` for a project with errors.
+    pub fn signals(&self) -> Option<&Signals> {
+        self.analysis.as_ref()?.signals()
     }
 
     /// Returns the findings for the present texts, or those of an earlier state

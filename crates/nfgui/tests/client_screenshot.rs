@@ -30,9 +30,11 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Modifiers, Order, Rect, ViewportId, vec2};
+use eframe::egui::{Event, Key, Modifiers, Order, Rect, Shape, ViewportId, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use image::RgbImage;
+use nfcp::simulator::SignalOutput;
+use nfgui::ViewCommand;
 use serde_json::{Value, json};
 use support::{Editor, PROJECT, Place, TOP};
 
@@ -241,6 +243,99 @@ fn a_picture_has_nothing_of_the_device() {
         None
     );
     assert_ne!(color_of(&picture, chip), COVER);
+}
+
+#[test]
+fn a_picture_has_no_value_of_a_wire() {
+    const COVER: Option<[u8; 3]> = Some([160; 3]);
+    let place = ai::place();
+    let bench = Bench::running("gui_picture_live", &place);
+    bench.monitor(&[16], &[("gen/add.out", SignalOutput::Float(|_| 12.34))]);
+    let mut editor = bench.open(&place);
+    let client = admit(&mut editor, "Read");
+    editor.wait(10.0);
+    bench.connect(&mut editor);
+    let app = editor.harness.state_mut();
+    app.view(ViewCommand::ShowLiveValues(true))
+        .expect("switch is there");
+    let value = |editor: &Editor| {
+        let shapes = editor.harness.output().shapes.iter();
+        let mut places = shapes.filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text() == "12.34" => Some(text.visual_bounding_rect()),
+            _ => None,
+        });
+        places.next()
+    };
+    bench.pass_until(&mut editor, |editor| value(editor).is_some());
+    let own = value(&editor).expect("value is there");
+    let name = editor.harness.get_by_label("gen").rect();
+    assert!(!name.contains_rect(own));
+    let picture = shoot(&mut editor, &client);
+    assert_eq!(color_of(&picture, own), COVER);
+    assert_eq!(color_of(&shown(&mut editor), own), None);
+    assert_eq!(color_of(&picture, name), None);
+
+    editor.press("Disconnect");
+    editor.settle();
+    let picture = shoot(&mut editor, &client);
+    assert_ne!(color_of(&picture, own), COVER);
+}
+
+/// The tooltip of a wire has its value also at a zoom at which the wire has none.
+#[test]
+fn a_picture_has_no_value_in_the_tooltip_of_a_wire() {
+    const COVER: Option<[u8; 3]> = Some([160; 3]);
+    let place = ai::place();
+    let bench = Bench::running("gui_picture_wire_tooltip", &place);
+    bench.monitor(&[16], &[("gen/add.out", SignalOutput::Float(|_| 12.34))]);
+    let mut editor = bench.open(&place);
+    let client = admit(&mut editor, "Read");
+    editor.wait(10.0);
+    bench.connect(&mut editor);
+    let app = editor.harness.state_mut();
+    app.view(ViewCommand::ShowLiveValues(true))
+        .expect("switch is there");
+    let tooltip = |editor: &Editor| {
+        let shapes = editor.harness.output().shapes.iter();
+        let mut places = shapes.filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text().contains("\nvalue 12.34") => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        });
+        places.next()
+    };
+    let has_value = |editor: &Editor| {
+        let mut shapes = editor.harness.output().shapes.iter();
+        shapes.any(
+            |clipped| matches!(&clipped.shape, Shape::Text(text) if text.galley.text() == "12.34"),
+        )
+    };
+    bench.pass_until(&mut editor, has_value);
+    let port = editor.harness.get_by_label("gen: out").rect().center();
+    // At a small zoom, the pointer still has to be off both ports of the wire.
+    editor.pointer(port + vec2(40.0, 0.0));
+    for zoom in [1.0, 0.5] {
+        // The point under the pointer stays there.
+        editor.harness.event(Event::Zoom(zoom));
+        editor.steps(3);
+        bench.pass_until(&mut editor, |editor| tooltip(editor).is_some());
+        assert_eq!(has_value(&editor), zoom == 1.0);
+        let own = tooltip(&editor).expect("tooltip is there");
+        let picture = shoot(&mut editor, &client);
+        assert_eq!(tooltip(&editor), Some(own), "{zoom}");
+        assert_eq!(color_of(&picture, own), COVER, "{zoom}");
+        assert_eq!(color_of(&shown(&mut editor), own), None, "{zoom}");
+    }
+
+    // The quantity alone tells nothing of the device.
+    let app = editor.harness.state_mut();
+    app.view(ViewCommand::ShowLiveValues(false))
+        .expect("switch is there");
+    editor.wait(1.0);
+    let own = editor.painted("quantity ").place;
+    let picture = shoot(&mut editor, &client);
+    assert_ne!(color_of(&picture, own), COVER);
 }
 
 /// The lines of a device stay in the window without a connection, and so does a file of it.

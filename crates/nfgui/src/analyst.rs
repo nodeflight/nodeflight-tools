@@ -23,7 +23,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use nf_app::{Analysis, Snapshot};
-use nf_core::compile::Compiled;
+use nf_core::compile::{Compiled, Signals, signals};
 use nf_device::build::Build;
 
 use crate::host::Wake;
@@ -38,8 +38,11 @@ pub struct Analysed {
 /// Output of the compiler.
 struct Output {
     compiled: Compiled,
+    project: Snapshot,
     /// Follows from the output. Only a connected device needs it, and then in each frame.
     build: OnceCell<Result<Arc<Build>, Vec<String>>>,
+    /// Only the values of a device need them.
+    signals: OnceCell<Signals>,
 }
 
 impl Analysed {
@@ -48,15 +51,27 @@ impl Analysed {
         let (findings, compiled) = snapshot.compile();
         let output = compiled.map(|compiled| Output {
             compiled,
+            project: snapshot.clone(),
             build: OnceCell::new(),
+            signals: OnceCell::new(),
         });
         Self { findings, output }
+    }
+
+    /// Returns the sources of the wires; `None` for a project with errors.
+    pub fn signals(&self) -> Option<&Signals> {
+        let Output {
+            project, signals, ..
+        } = self.output.as_ref()?;
+        Some(signals.get_or_init(|| self::signals(project.project())))
     }
 
     /// Returns the output as a build, or the reasons why its files do not belong together.
     /// `None` for a project with errors. `project` is the path of the project in messages.
     pub fn build(&self, project: &Path) -> Option<Result<&Arc<Build>, &[String]>> {
-        let Output { compiled, build } = self.output.as_ref()?;
+        let Output {
+            compiled, build, ..
+        } = self.output.as_ref()?;
         let build = build.get_or_init(|| {
             let build = Build::of_project(project, compiled);
             build.map(Arc::new).map_err(|failure| failure.messages())

@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Board, Cause, Device, Link, Matched, files, params};
+use super::{Board, Cause, Device, Link, Live, Matched, files, params};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -78,11 +78,15 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 if button.clicked() {
                     requests.push(Request::ChooseDevice);
                 }
+                ui.separator();
+                live(ui, &device.live, requests);
             }
             Link::Opening { port, .. } => {
                 ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
                 ui.add_space(4.0);
                 disconnect(ui, requests);
+                ui.separator();
+                live(ui, &device.live, requests);
             }
             Link::Connected {
                 port,
@@ -102,6 +106,8 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                     disconnect(ui, requests);
                     age(ui, board);
                 });
+                ui.separator();
+                live(ui, &device.live, requests);
                 ui.separator();
                 state(ui, port, board);
                 if let Some(place) = verdict.and_then(|verdict| verdict.place.as_ref()) {
@@ -132,12 +138,31 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                     age(ui, board);
                 });
                 ui.separator();
+                live(ui, &device.live, requests);
+                ui.separator();
                 ui.weak("Last state");
                 state(ui, port, board);
                 schedules(ui, board);
             }
         });
     });
+}
+
+/// Shows the switch for the values at the wires, and what keeps them away.
+fn live(ui: &mut Ui, live: &Live, requests: &mut Vec<Request>) {
+    let mut is_on = live.is_on();
+    let switch = ui.checkbox(&mut is_on, "Live values");
+    let switch = switch.on_hover_text("Show the present values of the device at the wires");
+    if switch.changed() {
+        requests.push(Request::View(ViewCommand::ShowLiveValues(is_on)));
+    }
+    if let Some(reason) = live.reason() {
+        ui.add(Label::new(RichText::new(reason).weak()).wrap());
+    }
+    for (source, reason) in live.refused() {
+        let text = format!("No value of {source}: {reason}");
+        ui.add(Label::new(RichText::new(text).weak()).wrap());
+    }
 }
 
 fn error(ui: &mut Ui, text: String) {

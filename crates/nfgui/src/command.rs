@@ -94,6 +94,8 @@ pub enum ViewCommand {
     ShowShortcuts,
     /// Opens the window with the settings.
     ShowSettings,
+    /// Shows the values of the device at the wires, or ends that.
+    ShowLiveValues(bool),
 }
 
 /// What a widget of the window asks for. The window carries it out after the frame
@@ -200,6 +202,7 @@ pub enum Action {
     Build,
     ShowChanges,
     Connect,
+    LiveValues,
     Client,
     Undo,
     Redo,
@@ -247,6 +250,8 @@ pub struct Situation {
     pub project: ProjectState,
     /// The window has a device, or tries to reach one.
     pub has_device: bool,
+    /// The wires have the values of the device.
+    pub has_live_values: bool,
     pub has_unsaved: bool,
     /// Reason why the project cannot be built.
     pub build_barrier: Option<&'static str>,
@@ -261,13 +266,14 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
         Self::Build,
         Self::ShowChanges,
         Self::Connect,
+        Self::LiveValues,
         Self::Client,
         Self::Undo,
         Self::Redo,
@@ -318,6 +324,7 @@ impl Action {
             Self::Build => "Build",
             Self::ShowChanges => "Show changes",
             Self::Connect => "Connect device",
+            Self::LiveValues => "Live values",
             Self::Client => "AI client",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -352,6 +359,7 @@ impl Action {
             Self::Build => icon::HAMMER,
             Self::ShowChanges | Self::Panel(PanelKind::Changes) => icon::GIT_DIFF,
             Self::Connect => icon::PLUGS_CONNECTED,
+            Self::LiveValues => icon::PULSE,
             Self::Client => icon::ROBOT,
             Self::Undo => icon::ARROW_COUNTER_CLOCKWISE,
             Self::Redo => icon::ARROW_CLOCKWISE,
@@ -420,6 +428,7 @@ impl Action {
             | Self::Build
             | Self::ShowChanges
             | Self::Connect
+            | Self::LiveValues
             | Self::Client
             | Self::NewGraph
             | Self::Settings
@@ -429,7 +438,11 @@ impl Action {
 
     /// Returns whether the action switches something that is on.
     pub fn is_on(self, situation: &Situation) -> bool {
-        matches!(self, Self::Panel(kind) if situation.open_panels.contains(&kind))
+        match self {
+            Self::Panel(kind) => situation.open_panels.contains(&kind),
+            Self::LiveValues => situation.has_live_values,
+            _ => false,
+        }
     }
 
     /// Returns what the action asks for, or the reason why it is not possible.
@@ -441,6 +454,7 @@ impl Action {
             Self::NewProject
                 | Self::Open
                 | Self::Connect
+                | Self::LiveValues
                 | Self::NextPanel
                 | Self::PreviousPanel
                 | Self::Panel(_)
@@ -463,6 +477,7 @@ impl Action {
             Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
             Self::Connect if situation.has_device => return Err("Device is connected"),
             Self::Connect => Request::ChooseDevice,
+            Self::LiveValues => Request::View(ViewCommand::ShowLiveValues(!self.is_on(situation))),
             Self::Client => Request::ShowClient,
             Self::Undo => match &situation.undo {
                 Some((step, _)) => Request::Undo(*step),
@@ -568,7 +583,12 @@ mod tests {
         let possible = possible.filter(|action| action.request(&situation).is_ok());
         let possible: Vec<Action> = possible.collect();
         let panels = PanelKind::ALL.map(Action::Panel);
-        let first = [Action::NewProject, Action::Open, Action::Connect];
+        let first = [
+            Action::NewProject,
+            Action::Open,
+            Action::Connect,
+            Action::LiveValues,
+        ];
         let steps = [Action::NextPanel, Action::PreviousPanel];
         let expected = first.into_iter().chain(steps).chain(panels);
         let expected = expected.chain([Action::Settings, Action::Shortcuts]);

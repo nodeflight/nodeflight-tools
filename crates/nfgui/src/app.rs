@@ -97,6 +97,8 @@ pub struct App {
     log: device::LogPanel,
     /// Places in the last frame that show the device. Pictures for AI clients leave them out.
     private: Vec<Rect>,
+    /// Whether the tooltip of a wire has a value of the device in the last frame.
+    describes_value: bool,
     /// Changes by AI clients that the user can have missed.
     guards: Guards,
     document: Option<Document>,
@@ -346,6 +348,7 @@ impl App {
             device: Device::new(host.devices(), wake.clone()),
             log: device::LogPanel::default(),
             private: Vec::new(),
+            describes_value: false,
             host,
             wake,
             recent: kept.recent(),
@@ -477,6 +480,10 @@ impl App {
             }
             ViewCommand::ShowSettings => {
                 self.windows.open(SideWindow::Settings, &mut self.focus);
+                true
+            }
+            ViewCommand::ShowLiveValues(is_on) => {
+                self.device.show_live(is_on);
                 true
             }
             ViewCommand::ShowCatalog(view) => {
@@ -954,6 +961,20 @@ impl App {
         })
     }
 
+    /// Lets the values at the wires follow the device, the project and the graph on the screen.
+    fn follow_live(&mut self) {
+        if !self.device.live().is_on() {
+            return;
+        }
+        let tab = self.tabs.active();
+        let scene = tab.zip(self.document.as_mut()).and_then(|(tab, document)| {
+            let place = tab.place();
+            let ShownGraph { picture, .. } = document.graph_at(tab.graph(), &place)?;
+            Some(device::Scene { picture, place })
+        });
+        self.device.follow_live(self.document.as_ref(), scene);
+    }
+
     fn situation(&mut self) -> Situation {
         let graph = self.active_graph();
         let document = self.document.as_ref();
@@ -971,6 +992,7 @@ impl App {
                 Some(_) => ProjectState::ReadOnly,
             },
             has_device: self.device.is_on(),
+            has_live_values: self.device.live().is_on(),
             // A save takes the text of a field along.
             has_unsaved: self.inspector.is_typing()
                 || document.is_some_and(|document| !document.unsaved().is_empty()),
@@ -2031,12 +2053,12 @@ impl App {
         let Some(document) = &mut self.document else {
             return;
         };
-        let is_marked = document.has_marks();
+        let is_told = self.describes_value || document.has_marks();
         let Some(shots) = document.shots_mut() else {
             return;
         };
         let mut private = self.private.clone();
-        private.extend(private_tooltips(ctx, &self.private, is_marked));
+        private.extend(private_tooltips(ctx, &self.private, is_told));
         let due = std::mem::take(shots).into_iter();
         *shots = due
             .filter_map(|shot| shot.follow(ctx, now, &private))
@@ -2366,11 +2388,11 @@ fn not_done(what: NotDone) -> &'static str {
 }
 
 /// Returns the places of the tooltips of private places. They can lie outside of these.
-/// `is_marked` tells that a tooltip of the graph can be about the device.
-fn private_tooltips(ctx: &Context, private: &[Rect], is_marked: bool) -> Vec<Rect> {
+/// `is_told` tells that a tooltip of the graph can be about the device.
+fn private_tooltips(ctx: &Context, private: &[Rect], is_told: bool) -> Vec<Rect> {
     let pointer = ctx.pointer_hover_pos();
     let is_there = |pointer| private.iter().any(|place| place.contains(pointer));
-    if !is_marked && !pointer.is_some_and(is_there) {
+    if !is_told && !pointer.is_some_and(is_there) {
         return Vec::new();
     }
     ctx.memory(|memory| {
@@ -2415,6 +2437,8 @@ impl eframe::App for App {
             document.set_marks(verdict.as_ref().map(Verdict::marks).unwrap_or_default());
         }
 
+        self.follow_live();
+
         // Everything that the user can click names the state from here on, and the
         // requests are carried out after the last widget.
         let situation = self.situation();
@@ -2427,6 +2451,7 @@ impl eframe::App for App {
                 .then_some("Value on device has just changed"),
         };
         self.private.clear();
+        self.describes_value = false;
         let mut requests = Vec::new();
         let mut answer = None;
         self.focus.begin();
@@ -2466,6 +2491,7 @@ impl eframe::App for App {
             device,
             log: &mut self.log,
             private: &mut self.private,
+            describes_value: &mut self.describes_value,
             focus: &mut self.focus,
             requests: &mut requests,
             answer: &mut answer,

@@ -195,6 +195,7 @@ change of a setting counts.
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
 | List the [unsaved changes](#unsaved-changes) | `Show changes` in the menu of the window, or the panel Changes |
 | Connect a [device](#device) | `Connect device` in the menu of the window, or `Connect...` in the panel Device |
+| Show the [present values](#live-values) of the device at the wires | `Live values` in the menu of the window or in the panel Device |
 | Read the [log](#log-of-the-device) of the device | The panel Log |
 | Show a [file of the device](#files-of-the-device), save a copy | `Files` in the panel Device |
 | Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
@@ -1030,10 +1031,11 @@ A build does not send anything to a device.
 
 ## Device
 
-The editor connects to a device over a serial port, shows its state, its log and its files, and
-compares it with the open project. The only thing that it writes to the device is the
-[value of a param](#values-of-the-device) that the user enters or sends with a button. A window
-has one device at a time, with or without a project, and keeps it when another project opens.
+The editor connects to a device over a serial port, shows its state, its log, its files and the
+[values at the wires](#live-values), and compares it with the open project. The only thing that
+it writes to the device is the [value of a param](#values-of-the-device) that the user enters or
+sends with a button. A window has one device at a time, with or without a project, and keeps it
+when another project opens.
 
 ### Connect
 
@@ -1175,6 +1177,63 @@ and tells the reason:
 | `[compatibility error]: Device runs configuration <digest>, other than files of device, comparison needs deployed build` | The files on the card have changed since the start |
 | `Load stopped, device runs no complete configuration` | |
 | `No open project to compare with` | |
+
+### Live values
+
+`Live values` in the panel Device or in the menu of the window shows the present value of each
+wire in the graph area. It is off at the start of the editor, and no file keeps it. While it is
+off, the editor asks the device for no value of a wire.
+
+A value stands above the start of its wire, once for all wires of an output, an inport or a tap.
+It keeps clear of blocks, names, marks and other values, and stands behind the next corner, on
+the side or below the wire where there is no room above. In a graph without any room it covers
+the thing that it hides least. A graph inside an instance shows the values of that instance.
+
+| Type | Text |
+| - | - |
+| float | Up to five characters and the sign, with three decimals at most: `1.234`, `-12.34`, `31535`. An exponent for more than 99999 and for less than 0.001: `1.2e-4`. `NaN`, `inf` and `-inf` as such |
+| int | All digits up to 999999, an exponent for more |
+| bool | `true` or `false` |
+
+The [unit](#units) behind a number is the one of the project: that of the description or of the
+declaration, or the unit of the quantity that the compiler has found. The room of a value has
+the same width for each sample. A wire with a permit, a heartbeat or a vector has no value.
+
+A value with a unit replaces the quantity at its wire, also while the device has sent no fresh
+one. A wire without a value or with one without a unit keeps its quantity.
+
+Below a zoom of 67 %, the values are too small to read. The graph has none, and all quantities
+are back. The tooltip of a wire has the fresh value at every zoom, as in `value 1.234 rad/s`
+below the quantity.
+
+The device takes the values with a [monitor](nf-device.md#live-values) of its configuration, at
+most five times per second. With more sources than channels, the sources take turns. An entry for
+the device and the state go first. A value goes when it is older than 2 s, and all of them go with
+a restart, another load, a lost link and the end of the connection.
+
+Only the wires of the configuration that the device runs have values. At each change of the
+project, the values are away until the compiler is done, and come back when the configurations
+are equal apart from the values of params. The corner of the graph area and the panel Device
+tell why there are no values:
+
+| Text | Condition |
+| - | - |
+| `No connected device`, `Connecting to the device`, `Link to the device lost` | |
+| `The device loads its configuration`, `The device runs no configuration` | The load runs, or has stopped |
+| `No open project`, `No open graph` | |
+| `The project has errors`, `Checking the project, values follow` | |
+| `Reading the configuration of the device` | The comparison of the values has not ended |
+| `The device has another configuration than the project` | See [Comparison with the project](#comparison-with-the-project) |
+| `No instance of the graph in the project` | The top graph does not use the graph |
+| `Several instances of the graph: open one from the graph above` | The tab began with a graph that has several instances |
+| `No wire of the graph has a value to show` | |
+| `Waiting for the first values` | |
+| `No values: a schedule of the device does not run` | |
+| `No values: every monitor of the device is in use` | |
+| `[monitor error]: Missing monitor in configuration` | The project has no block of a monitor module |
+| `[schedule error]: Missing running schedule` | No schedule has run twice |
+
+The panel Device names each source that the device refuses, with its reason.
 
 ### Stopped load
 
@@ -1480,8 +1539,9 @@ client, like everything that the client reads.
 - The [device](#device) is not in it: the panels Device and Log, the window with a file of the
   device, its text in the status bar, their tooltips and the dialog with the ports are covered in
   grey, and so are the [values of the device](#values-of-the-device) in the panels Inspector and
-  Variables. The mark of a block at which a load has stopped or with another value on the device
-  is there, without its text.
+  Variables and the [live values](#live-values) at the wires and in their tooltips. The mark of a
+  block at which a load has stopped or with another value on the device is there, without its
+  text.
 - The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
   and nothing else changes.
 - The token of the client is never in it: the dialog `AI client` puts the token on the clipboard

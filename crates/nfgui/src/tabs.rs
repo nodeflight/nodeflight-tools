@@ -19,6 +19,8 @@
 use nf_app::{GraphOwner, Snapshot};
 use nf_diagram::Canvas;
 
+use crate::document::Place;
+
 /// Tab of a graph, for as long as it is open. A closed tab leaves its id unused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TabId(u64);
@@ -86,6 +88,14 @@ impl Tab {
         self.instances
             .iter()
             .map(|instance| instance.block.as_str())
+    }
+
+    /// Returns the instance whose values the shown graph has.
+    pub fn place(&self) -> Place {
+        Place {
+            root: self.root().to_owned(),
+            instance: self.instances().collect::<Vec<_>>().join("/"),
+        }
     }
 
     /// Returns the canvas of the shown graph.

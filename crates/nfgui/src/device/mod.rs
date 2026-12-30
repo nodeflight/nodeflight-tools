@@ -23,6 +23,7 @@ mod chooser;
 mod compare;
 mod content;
 mod files;
+mod live;
 mod log;
 mod panel;
 mod params;
@@ -57,12 +58,14 @@ use crate::host::Wake;
 use crate::inspector::Entry;
 use content::{FileState, OpenFile, Progress};
 use files::{Folder, Folders};
-use values::{Goal, Pending, Source, Values};
-use worker::{Answer, End, Job, Leaving, Message, Reading, Request, Task, Ticket, Worker};
+use live::Barrier;
+use values::{Goal, Match, Pending, Source, Values};
+use worker::{Answer, End, Job, Leaving, Message, Reading, Request, Sought, Task, Ticket, Worker};
 
 pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
+pub use live::{Live, Scene};
 pub use log::LogPanel;
 pub use panel::{View, show, status};
 pub use values::{Matched, Row, Seen, Write};
@@ -101,6 +104,7 @@ const VALUE_LINK_LOST: &str =
     "[device error]: Link to device lost before end of change, value on device not known";
 const VALUE_CONNECTION_ENDED: &str =
     "[device error]: Connection ended before end of change, value on device not known";
+const NO_DEVICE: &str = "No connected device";
 const NOT_MATCHED: &str = "[device error]: No device with configuration of project";
 const LINK_LOST: &str = "[file error]: Read ended, link to device lost";
 const CONNECTION_ENDED: &str = "[file error]: Read ended with connection";
@@ -115,6 +119,7 @@ pub struct Device {
     origins: compare::Origins,
     /// Log of every connection of the window.
     log: log::Buffer,
+    live: Live,
     /// File in the window for it. It stays there after the end of the connection.
     file: Option<OpenFile>,
     /// Changes of values that wait for the thread, in their order.
@@ -211,6 +216,7 @@ impl Device {
             leaving: None,
             origins: compare::Origins::default(),
             log: log::Buffer::default(),
+            live: Live::default(),
             file: None,
             pending: Vec::new(),
             refusals: Vec::new(),
@@ -246,6 +252,64 @@ impl Device {
         let name = file.path.as_str().rsplit('/').next().unwrap_or_default();
         let name = name.replace(char::is_control, "_");
         Some((file.content()?.clone(), name))
+    }
+
+    /// Returns the values at the wires.
+    pub fn live(&self) -> &Live {
+        &self.live
+    }
+
+    /// Switches the values at the wires.
+    pub fn show_live(&mut self, is_on: bool) {
+        let sought = self.live.switch(is_on);
+        self.seek(sought);
+    }
+
+    /// Lets the values at the wires follow the device, the project and the graph on the
+    /// screen. The caller has let the comparison follow the project.
+    pub fn follow_live(&mut self, document: Option<&Document>, scene: Option<Scene>) {
+        let barrier = self.live_barrier(document);
+        let run = match (barrier, &self.link) {
+            (None, Link::Connected { board, .. }) => Ok(&board.run),
+            (barrier, _) => Err(barrier.unwrap_or(Barrier::Other(NO_DEVICE))),
+        };
+        let sought = self.live.follow(document, scene, run);
+        self.seek(sought);
+    }
+
+    /// Returns why the device has no values for the wires of the project, if there is a
+    /// reason. Only the present texts can have them: those of a changed project can name
+    /// other sources.
+    fn live_barrier(&self, document: Option<&Document>) -> Option<Barrier> {
+        let Link::Connected {
+            board, contents, ..
+        } = &self.link
+        else {
+            return Some(Barrier::Other(match self.link {
+                Link::Opening { .. } => "Connecting to the device",
+                Link::Lost { .. } => "Link to the device lost",
+                Link::Disconnected(_) | Link::Connected { .. } => NO_DEVICE,
+            }));
+        };
+        let reason = match (document.map(Document::compiled), &board.state().load) {
+            (None, _) => "No open project",
+            (_, LoadStatus::Loading) => "The device loads its configuration",
+            (_, load) if *load != LoadStatus::Complete => "The device runs no configuration",
+            (Some(Compiled::Errors | Compiled::Invalid(_)), _) => "The project has errors",
+            (Some(Compiled::Checking(_)), _) => return Some(Barrier::Checking),
+            (Some(Compiled::Built(_)), _) => match contents.values.state() {
+                Match::Same(_) => return None,
+                Match::Unknown => "Reading the configuration of the device",
+                Match::None(_) => "The device has another configuration than the project",
+            },
+        };
+        Some(Barrier::Other(reason))
+    }
+
+    fn seek(&self, sought: Option<Sought>) {
+        if let (Some(sought), Some(worker)) = (sought, self.link.worker()) {
+            worker.ask(Request::Show(sought));
+        }
     }
 
     pub fn clear_log(&mut self) {
@@ -338,6 +402,7 @@ impl Device {
         self.stop_read(CONNECTION_ENDED);
         let ended = self.end_tasks(VALUE_CONNECTION_ENDED);
         self.expire_file();
+        self.live.interrupt();
         // The last lines can have arrived since the last frame.
         for _ in 0..MESSAGES {
             match self.link.worker().and_then(Worker::next) {
@@ -401,6 +466,10 @@ impl Device {
                     found.extend(self.end_task(ticket, result));
                     continue;
                 }
+                Message::Live { run, at, news } => {
+                    self.live.take(&run, at, news);
+                    continue;
+                }
                 message => message,
             };
             if self.link.is_outdated_by(&message) {
@@ -408,10 +477,12 @@ impl Device {
             }
             match message {
                 Message::Lost(_) => {
+                    self.live.interrupt();
                     self.stop_read(LINK_LOST);
                     found.extend(self.end_tasks(VALUE_LINK_LOST));
                 }
                 Message::Ended(_) => {
+                    self.live.interrupt();
                     self.stop_read(CONNECTION_ENDED);
                     found.extend(self.end_tasks(VALUE_CONNECTION_ENDED));
                 }

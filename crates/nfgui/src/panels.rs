@@ -16,7 +16,7 @@
 
 //! Contents of the panels and of the graph area.
 
-use eframe::egui::{Button, Frame, Id, Margin, Rect, RichText, ScrollArea, Ui};
+use eframe::egui::{Button, Frame, Id, Label, Margin, Rect, RichText, ScrollArea, Ui, UiBuilder};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_diagram::{CanvasEvent, ItemId, Picture};
@@ -27,7 +27,7 @@ use crate::changes;
 use crate::command::{Action, Request, ViewCommand};
 use crate::device;
 use crate::dock::{Content, PanelKind};
-use crate::document::{Access, Document, Place, Question, ShownGraph};
+use crate::document::{Access, Document, Question, ShownGraph};
 use crate::focus::{Focus, Part, revealing};
 use crate::inspector::{Inspector, Side, VariablePanel, View};
 use crate::pins::{self, PinPanel};
@@ -55,6 +55,8 @@ pub struct Panels<'a> {
     pub log: &'a mut device::LogPanel,
     /// Gets the places that AI clients do not see.
     pub private: &'a mut Vec<Rect>,
+    /// Gets whether the tooltip of a wire has a value of the device.
+    pub describes_value: &'a mut bool,
     pub focus: &'a mut Focus,
     pub requests: &'a mut Vec<Request>,
     /// Answer to the offer of a reload.
@@ -109,11 +111,7 @@ impl Panels<'_> {
             return None;
         };
         let graph = tab.graph().to_owned();
-        let place = Place {
-            root: tab.root().to_owned(),
-            instance: tab.instances().collect::<Vec<_>>().join("/"),
-        };
-        let ShownGraph { picture, access } = document.graph_at(&graph, &place)?;
+        let ShownGraph { picture, access } = document.graph_at(&graph, &tab.place())?;
         if access == Access::Outdated {
             let text = "The project has errors. The graph shows the last state without them.";
             banner(ui, |ui| {
@@ -129,8 +127,20 @@ impl Panels<'_> {
             tab.id(),
             tab.instances().map(str::to_owned).collect::<Vec<_>>(),
         );
-        let events = ui.push_id(salt, |ui| tab.canvas().show(ui, &picture, access.mode()));
-        for event in events.inner {
+        let live = self.device.device.live();
+        let values = live.values(ui.ctx(), &picture);
+        let shown = ui.push_id(salt, |ui| {
+            tab.canvas().show_with(ui, &picture, access.mode(), &values)
+        });
+        self.private.extend(shown.inner.places);
+        *self.describes_value = shown.inner.describes_value;
+        if let Some(reason) = live.reason() {
+            let place = note(ui, shown.response.rect, reason);
+            if self.device.device.is_private() {
+                self.private.push(place);
+            }
+        }
+        for event in shown.inner.events {
             let request = request(tab, &picture, access, event);
             self.requests.extend(request);
         }
@@ -189,6 +199,26 @@ impl Panels<'_> {
             revealing(ui, |ui| files(ui, document, self.tabs, self.requests));
         });
     }
+}
+
+/// Tells at the corner of a graph why its wires have no values. Returns the place.
+fn note(ui: &mut Ui, graph: Rect, reason: &str) -> Rect {
+    let place = UiBuilder::new().max_rect(graph.shrink(8.0));
+    let note = ui.scope_builder(place, |ui| {
+        let frame = Frame::new()
+            .fill(ui.visuals().extreme_bg_color)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(3)
+            .inner_margin(Margin::symmetric(8, 4));
+        let text = format!("{} Live values: {reason}", icon::PULSE);
+        frame
+            .show(ui, |ui| {
+                ui.add(Label::new(text).selectable(false).truncate())
+            })
+            .response
+            .rect
+    });
+    note.inner
 }
 
 /// Returns what an action on the canvas of a tab asks for. A refusal appears at the
