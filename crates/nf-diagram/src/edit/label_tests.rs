@@ -663,6 +663,62 @@ fn a_wire_becomes_a_label() {
 }
 
 #[test]
+fn a_new_label_takes_the_name_of_its_signal() {
+    let suggested = |text: &str, source: WireId| {
+        let picture = draw(&open(text));
+        Labelling::new(&picture, Labelled::Output(source)).free_name()
+    };
+    assert_eq!(suggested(TEXT, inport()), "u");
+    assert_eq!(suggested(TEXT, output("e", "high")), "high");
+    // Many modules have an output `out`.
+    assert_eq!(suggested(TEXT, output("a", "out")), "a_out");
+    // Blocks and labels share their names.
+    let text = TEXT.replace("label free", "label high");
+    assert_eq!(suggested(&text, output("e", "high")), "high_2");
+    let text = TEXT.replace("block f ", "block high ");
+    assert_eq!(suggested(&text, output("e", "high")), "high_2");
+}
+
+/// The signal `u` has the label `l`, whose tag `t2` feeds `b.in`.
+#[test]
+fn a_wire_of_a_named_signal_gets_a_tag() {
+    let text = TEXT
+        .replace("from=\"a.out\" side=bottom", "from=\"u\" side=bottom")
+        .replace("outport y from=\"b.out\"", "outport y from=\"u\"");
+    let y = outport_end("y");
+    for (reader, expected) in [
+        (Some(input("b", "k")), vec!["b.k"]),
+        (Some(y), vec!["y"]),
+        (None, vec!["b.k", "y"]),
+    ] {
+        let mut workspace = open(&text);
+        let edit = wires_to_tags(&draw(&workspace), &inport(), reader.as_ref());
+        let edit = edit.expect("signal has a label and wires");
+        let wires = if reader.is_some() { "wire" } else { "wires" };
+        assert_eq!(edit.label, format!("Replace {wires} by label l"));
+        let new: Vec<_> = (3..3 + expected.len())
+            .map(|number| tag("l", &format!("t{number}")))
+            .collect();
+        assert_eq!(edit.select, new);
+        apply(&mut workspace, &edit).expect("edit applies");
+        assert_apart(&workspace);
+        let picture = draw(&workspace);
+        let readers = picture.readers("l").into_iter();
+        let readers = readers.filter(|(tag, _)| new.contains(tag));
+        let readers = readers.flat_map(|(_, readers)| readers);
+        let readers: Vec<String> = readers.map(|reader| reader.to_string()).collect();
+        assert_eq!(readers, expected);
+        assert_eq!(picture.graph().expect("graph exists").labels.len(), 2);
+        // The rest keeps its wire.
+        let direct = picture.wires().filter(|(_, source)| **source == inport());
+        assert_eq!(direct.count(), 1 + 2 - expected.len());
+    }
+    let picture = draw(&open(TEXT));
+    assert_eq!(wires_to_tags(&picture, &inport(), None), None);
+    assert_eq!(wires_to_tags(&picture, &output("a", "out"), None), None);
+}
+
+#[test]
 fn a_new_label_has_a_free_place() {
     let mut workspace = open(TEXT);
     let place = Labelled::Place(Point::new(143.0, 122.0));
@@ -810,10 +866,14 @@ fn a_new_graph_avoids_the_names_of_labels() {
 fn an_edit_of_a_label_needs_the_graph_that_the_user_saw() {
     let picture = draw(&open(TEXT));
     let mut other = open(&TEXT.replace("at 100 300", "at 100 310"));
+    let labelled = draw(&open(
+        &TEXT.replace("label free", "label free from=\"a.out\""),
+    ));
     let subject = Labelled::Wires(output("a", "out"));
     let edits = [
         named(&picture, subject, "level"),
         connect_label(&picture, "l", &input("b", "k")),
+        wires_to_tags(&labelled, &output("a", "out"), None),
         label_to_wires(&picture, "l"),
         translate(&picture, &delete(&[label("l")], &[])).expect("action is possible"),
     ];

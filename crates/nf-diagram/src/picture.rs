@@ -570,6 +570,17 @@ impl Picture {
         self.connections.get_or_init(compute).as_ref()
     }
 
+    /// Returns the label that names the signal of an output or an inport.
+    pub(crate) fn label_of(&self, source: &WireId) -> Option<&str> {
+        let from = reference(source)?;
+        let mut labels = self.graph()?.labels.iter();
+        let is_own = |label: &&model::Label| {
+            let source = label.source.as_ref();
+            source.is_some_and(|source| source.from.value == from)
+        };
+        labels.find(is_own).map(model::Named::name)
+    }
+
     /// Returns the tags of a label that inputs or outports read, each with these.
     pub fn readers(&self, label: &str) -> Vec<(ItemId, Vec<WireTarget>)> {
         let readers = self.project.label_readers(&self.path, label).into_iter();

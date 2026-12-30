@@ -460,6 +460,40 @@ pub(crate) fn wires_to_label(
     Some(writer.with_free_flags(edit))
 }
 
+/// Replaces wires of an output or an inport that has a label by tags of this label: the
+/// one to `reader`, or all direct ones. `None` when nothing has such a wire.
+pub(crate) fn wires_to_tags(
+    picture: &Picture,
+    source: &WireId,
+    reader: Option<&WireId>,
+) -> Option<Edit> {
+    let writer = Writer(picture);
+    let label = picture.label_of(source)?;
+    let name = Name::new(label)?;
+    let is_replaced = |end: &WireId, from: &WireId| {
+        from == source && end.block.label().is_none() && reader.is_none_or(|own| own == end)
+    };
+    let ends = picture.wires().filter(|(end, from)| is_replaced(end, from));
+    let tags = ends.map(|(end, _)| {
+        let (at, side) = writer.beside(end)?;
+        Some(Command::AddTag {
+            graph: writer.graph(),
+            label: name.clone(),
+            name: None,
+            at: Some(at),
+            orient: Some(model_orientation(facing(side).flipped())),
+            reader: vec![target(end)?],
+        })
+    });
+    let tags: Vec<Command> = tags.collect::<Option<_>>()?;
+    if tags.is_empty() {
+        return None;
+    }
+    let wires = if reader.is_some() { "wire" } else { "wires" };
+    let edit = writer.edit(format!("Replace {wires} by label {label}"), tags);
+    Some(writer.with_free_flags(edit))
+}
+
 /// Replaces a label by direct wires.
 pub(crate) fn label_to_wires(picture: &Picture, label: &str) -> Option<Edit> {
     let command = Command::LabelToWires {

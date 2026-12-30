@@ -426,8 +426,9 @@ have a wide line around them.
 | - | - | - |
 | Empty place | `Add label` | Adds a label without a source |
 | Empty place | `Add tap` | Lists the labels of the graph. `Tap label <name>` adds a tap of the label at the place |
-| Output, inport | `Add label` | Adds a label that reads the output |
-| Output, inport | `Replace wires by label` | Adds a label that reads the output, and a tap in place of each direct wire to an input |
+| Output, inport without a label | `Add label` | Adds a label that names the signal |
+| Output, inport with a label | `Go to label`, `Add tap`, `Rename label` | As for a tap. The new tap is near the output, at a free place |
+| Output, inport | `Replace wires by label` | Puts a tap of the label in place of each direct wire to an input or an outport. A signal without a label gets one first |
 | Wire | `Replace by label` | The same for one wire |
 | Input, outport | `Connect to label` | Lists the labels whose type and quantity fit. The chosen one gets a tap beside the input, which takes the place of the present wire |
 | Label | `Readers` | Lists the inputs that read the label. A choice goes to the tap |
@@ -436,7 +437,12 @@ have a wide line around them.
 | Label, tap | `Rename`, `Rename label` | Renames the label for all its readers |
 | Tap | `Go to label` | Selects the label and brings it into view |
 
-- A dialog asks for the name of a new label. The blocks and labels of one graph share their
+- A label is the name of a signal, which is a block output or an inport. The flag at the
+  source and each tap show this name.
+- A dialog asks for the name of a new label. It suggests the name of the inport or of the
+  output, such as `permit`. For an output `out`, `output` or `value`, the name of the block
+  comes before it: `gate_out`. A name that is taken gets a number. The suggestion is
+  selected, so typing replaces it. A wire of a signal that has a label opens no dialog. The blocks and labels of one graph share their
   names; the same name in another graph does not matter. A refused name stays in the dialog
   with the reason, which names the item that has it: `used by block armed`. `Show block armed`
   closes the dialog and selects the item. A refused rename in the graph or in the panel

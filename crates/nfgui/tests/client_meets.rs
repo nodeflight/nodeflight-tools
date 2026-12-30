@@ -250,7 +250,7 @@ fn menus_and_names_in_the_graph() {
         menu("menu: rename", "servo_1", "Rename"),
         menu("menu: subsystem", "accel_map", "Create subsystem"),
         menu("menu: delete label", "speed", "Delete label speed"),
-        menu("menu: add label", "gen: out", "Add label"),
+        menu("menu: add label", "motion: accel_x", "Add label"),
     ];
     let mut cases: Vec<Case<'_>> = menus
         .iter()

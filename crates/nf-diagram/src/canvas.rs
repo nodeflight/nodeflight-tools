@@ -873,7 +873,14 @@ impl Canvas {
                 return;
             }
             Choice::Do(action) => return self.take(ctx, picture, mode, action, at, events),
-            Choice::Rename(item) => return self.open_rename(picture, mode, item, at, events),
+            Choice::Rename(item) => {
+                // The label of an output can be out of the view.
+                if mode == Mode::Edit && !self.state.selection.contains_block(&item) {
+                    self.select(item.clone());
+                    ctx.request_repaint();
+                }
+                return self.open_rename(picture, mode, item, at, events);
+            }
             Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
             Choice::Fit => return self.fit(),
             Choice::Show(item) => {
@@ -885,6 +892,7 @@ impl Canvas {
             | Choice::Tag(_)
             | Choice::TagBeside(_)
             | Choice::Connect { .. }
+            | Choice::Tags { .. }
             | Choice::Wires(_)
                 if mode == Mode::ReadOnly =>
             {
@@ -897,6 +905,9 @@ impl Canvas {
             Choice::Tag(label) => edit::add_tag(picture, &label, at),
             Choice::TagBeside(flag) => edit::add_tag_beside(picture, &flag),
             Choice::Connect { label, target } => edit::connect_label(picture, &label, &target),
+            Choice::Tags { source, reader } => {
+                edit::wires_to_tags(picture, &source, reader.as_ref())
+            }
             Choice::Wires(label) => edit::label_to_wires(picture, &label),
             Choice::Note => picture.add_note(Some(at)),
             Choice::Catalog => return events.push(CanvasEvent::OpenCatalog),

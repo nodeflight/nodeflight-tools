@@ -85,6 +85,12 @@ pub(crate) enum Choice {
         label: Arc<str>,
         target: WireId,
     },
+    /// Replaces direct wires of an output or an inport by tags of the label that it has: the
+    /// one to `reader`, or all.
+    Tags {
+        source: WireId,
+        reader: Option<WireId>,
+    },
     /// Replaces a label by direct wires.
     Wires(Arc<str>),
     /// Selects an item and brings it into view.
@@ -157,7 +163,13 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
     // These are about one item, whatever else is selected.
     let mut lines = match id {
         ItemId::Note(_) => vec![rename("Edit text")],
-        ItemId::Inport(_) | ItemId::Outport(_) => vec![rename("Rename")],
+        ItemId::Outport(_) => vec![rename("Rename")],
+        ItemId::Inport(name) => {
+            let mut lines = vec![rename("Rename")];
+            let port = PortId::Output(name.clone());
+            lines.extend(of_source(picture, &WireId::new(id.clone(), port)));
+            lines
+        }
         ItemId::Block(name) => {
             let mut lines = Vec::new();
             if picture.project().target(picture.path(), name).is_some() {
@@ -183,9 +195,9 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
         ItemId::Tag { label, .. } => {
             let show = Choice::Show(ItemId::Label(label.clone()));
             vec![
-                line("Go to label", None, show),
+                line(GO_TO_LABEL, None, show),
                 line(ADD_TAG, None, Choice::TagBeside(id.clone())),
-                rename("Rename label"),
+                rename(RENAME_LABEL),
             ]
         }
     };
@@ -218,6 +230,43 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
 
 /// Entry that adds a tag.
 const ADD_TAG: &str = "Add tap";
+/// Entries of a tag and of an output for the label.
+const GO_TO_LABEL: &str = "Go to label";
+const RENAME_LABEL: &str = "Rename label";
+
+/// Returns the lines of an output or an inport for the label of its signal, which has one
+/// at most.
+fn of_source(picture: &Picture, source: &WireId) -> Vec<Line> {
+    let label = picture.label_of(source).map(Arc::<str>::from);
+    let mut lines = match &label {
+        Some(label) => {
+            let item = ItemId::Label(label.clone());
+            vec![
+                line(GO_TO_LABEL, None, Choice::Show(item.clone())),
+                line(ADD_TAG, None, Choice::Tag(label.clone())),
+                line(RENAME_LABEL, None, Choice::Rename(item)),
+            ]
+        }
+        None => {
+            let choice = Choice::Label(Labelled::Output(source.clone()));
+            vec![line("Add label", None, choice)]
+        }
+    };
+    let mut wires = picture.wires();
+    let is_direct = wires.any(|(target, from)| from == source && target.block.label().is_none());
+    lines.push(match (is_direct, &label) {
+        (false, _) => dimmed(REPLACE_WIRES, "No direct wire"),
+        (true, Some(_)) => {
+            let (source, reader) = (source.clone(), None);
+            line(REPLACE_WIRES, None, Choice::Tags { source, reader })
+        }
+        (true, None) => {
+            let choice = Choice::Label(Labelled::Wires(source.clone()));
+            line(REPLACE_WIRES, None, choice)
+        }
+    });
+    lines
+}
 
 /// Returns the line of an empty place with a new tag for each label.
 fn add_tag(picture: &Picture) -> Line {
@@ -312,6 +361,8 @@ fn of_items(act: Act, items: &[ItemId]) -> Entry {
 
 /// Entry of a wire that puts a label in its place.
 const REPLACE_WIRE: &str = "Replace by label";
+/// Entry of an output that does the same for its direct wires.
+const REPLACE_WIRES: &str = "Replace wires by label";
 
 fn of_wire(picture: &Picture, wire: &WireId) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -327,7 +378,13 @@ fn of_wire(picture: &Picture, wire: &WireId) -> Vec<Line> {
         Some(label) => dimmed(REPLACE_WIRE, format!("Wire of label {label}")),
         None => {
             let (source, target) = (source.clone(), wire.clone());
-            let choice = Choice::Label(Labelled::Wire { source, target });
+            let choice = match picture.label_of(&source) {
+                Some(_) => Choice::Tags {
+                    source,
+                    reader: Some(target),
+                },
+                None => Choice::Label(Labelled::Wire { source, target }),
+            };
             line(REPLACE_WIRE, None, choice)
         }
     });
@@ -348,18 +405,7 @@ fn of_port(picture: &Picture, port: &WireId) -> Vec<Line> {
     let has_wire = picture.wire(port).is_some();
     match &port.port {
         PortId::Input(_) => lines.push(connect(picture, port)),
-        PortId::Output(_) => {
-            let choice = Choice::Label(Labelled::Output(port.clone()));
-            lines.push(line("Add label", None, choice));
-            let mut wires = picture.wires();
-            let is_direct =
-                wires.any(|(target, source)| source == port && target.block.label().is_none());
-            let label = "Replace wires by label";
-            lines.push(match is_direct {
-                true => line(label, None, Choice::Label(Labelled::Wires(port.clone()))),
-                false => dimmed(label, "No direct wire"),
-            });
-        }
+        PortId::Output(_) => lines.extend(of_source(picture, port)),
     }
     if let ItemId::Block(name) = &port.block
         && let Some(block) = picture.graph().and_then(|graph| graph.blocks.get(name))

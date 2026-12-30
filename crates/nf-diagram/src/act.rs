@@ -321,22 +321,19 @@ impl Labelling {
             Labelled::Output(source) | Labelled::Wires(source) => Some(source),
             Labelled::Wire { source, .. } => Some(source),
         };
-        let base = source.map_or_else(|| "label".to_owned(), |source| self.name_of(source));
+        let base = source.map_or_else(|| "label".to_owned(), Self::name_of);
         let (project, path) = (self.picture.project(), self.picture.path());
         let name = project.free_label(path, &base);
         name.map_or(String::new(), |name| name.to_string())
     }
 
-    /// Returns the name of an output, with its block when that has no other output.
-    fn name_of(&self, source: &WireId) -> String {
+    /// Returns the name of an inport or an output. A name that many modules give their
+    /// output tells nothing about the signal, so it goes with the block.
+    fn name_of(source: &WireId) -> String {
+        const GENERIC: [&str; 3] = ["out", "output", "value"];
         let (PortId::Input(port) | PortId::Output(port)) = &source.port;
-        let block = self.picture.block(&source.block);
-        let is_output = |port: &PortId| matches!(port, PortId::Output(_));
-        let outputs = block.map_or(0, |block| {
-            block.ports.iter().filter(|p| is_output(&p.id)).count()
-        });
         match &source.block {
-            ItemId::Block(name) if outputs == 1 => format!("{name}_{port}"),
+            ItemId::Block(name) if GENERIC.contains(&&**port) => format!("{name}_{port}"),
             _ => port.to_string(),
         }
     }

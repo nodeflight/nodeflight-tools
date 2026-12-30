@@ -1466,10 +1466,55 @@ fn labels_come_from_outputs_wires_and_empty_places() {
     test.choose("Add label");
     assert!(test.text().contains("label made {"));
 
-    let mut test = Test::new(LABELS);
+    let mut test = Test::new(&LABELS.replace("label l from=\"g.out\"", "label l"));
     test.menu(test.center("g: out"));
     test.choose("Replace wires by label");
     assert!(test.text().contains("outport y from=\"made.t1\""));
+}
+
+/// The output `g.out` has the label `l` and a direct wire to the outport.
+#[test]
+fn an_output_with_a_label_gets_no_second_one() {
+    let mut test = Test::new(LABELS);
+    test.menu(test.center("g: out"));
+    assert!(!test.has("Add label"));
+    test.choose("Add tap");
+    assert_eq!(test.selected(), [tag("t3")]);
+    test.menu(test.center("g: out"));
+    test.choose("Go to label");
+    assert_eq!(test.selected(), [label("l")]);
+    test.click(test.center("w"));
+    test.menu(test.center("g: out"));
+    test.choose("Rename label");
+    assert!(test.has("Name of label l"));
+    test.write("level");
+    test.key(Key::Enter);
+    test.menu(test.center("g: out"));
+    test.choose("Replace wires by label");
+    assert_eq!(
+        test.labels(),
+        [
+            "Add tap of label l",
+            "Rename label l to level",
+            "Replace wires by label level"
+        ]
+    );
+    assert!(test.text().contains("outport y from=\"level.t4\""));
+    assert_eq!(test.text().matches("from=\"g.out\"").count(), 1);
+    test.menu(test.center("g: out"));
+    assert!(dimmed(&test, "Replace wires by label"));
+}
+
+#[test]
+fn an_outdated_menu_gives_a_wire_no_other_label() {
+    let mut test = Test::new(LABELS);
+    test.menu(test.center("g: out"));
+    let other = LABELS.replace("label l from=\"g.out\"", "label l from=\"h.out\"");
+    test.window().set(&other);
+    test.0.run();
+    test.choose("Replace wires by label");
+    assert!(test.has_part("[conflict error]"));
+    assert!(test.text().ends_with(&other));
 }
 
 #[test]

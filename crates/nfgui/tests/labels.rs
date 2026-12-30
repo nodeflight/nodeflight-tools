@@ -18,7 +18,7 @@
 
 mod support;
 
-use eframe::egui::{Key, Modifiers, Pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use nf_core::model::SourceFile;
 use support::common::labels::{Tags, with_labels};
@@ -141,6 +141,42 @@ fn a_label_takes_the_place_of_a_wire() {
     assert!(lines.contains(&"+input a from=\"speed.t1\"".to_owned()));
     // The other reader keeps its wire.
     assert!(!lines.iter().any(|line| line.contains("input neg")));
+}
+
+/// The signal has its name already, so there is no question for one.
+#[test]
+fn a_wire_of_a_named_signal_goes_to_its_label() {
+    let graph = WIRED.replace(
+        "block src ",
+        "label speed from=\"src.out\" { at 260 200; }\nblock src ",
+    );
+    let lines = changed(&graph, |editor| {
+        let wire = at(editor, 390.0, 70.0);
+        editor.choose(wire, "Replace by label");
+        assert!(!editor.has("Name of the label"));
+        assert_eq!(flags(editor, "speed").len(), 2);
+    });
+    assert!(lines.contains(&"+input a from=\"speed.t1\"".to_owned()));
+    assert!(!lines.iter().any(|line| line.contains("input neg")));
+    let lines = changed(&graph, |editor| {
+        editor.choose(editor.center("src: out"), "Replace wires by label");
+        assert!(!editor.has("Name of the label"));
+        assert_eq!(flags(editor, "speed").len(), 3);
+    });
+    assert!(lines.contains(&"+input neg from=\"speed.t1\"".to_owned()));
+    assert!(lines.contains(&"+input a from=\"speed.t2\"".to_owned()));
+}
+
+/// Typing replaces the suggested name.
+#[test]
+fn the_suggested_name_is_selected() {
+    let lines = changed(WIRED, |editor| {
+        editor.choose(editor.center("src: out"), "Add label");
+        editor.harness.event(Event::Text("speed".to_owned()));
+        editor.settle();
+        editor.key(Modifiers::NONE, Key::Enter);
+    });
+    assert_eq!(lines[0], "+label speed from=\"src.out\" {");
 }
 
 #[test]
@@ -296,7 +332,7 @@ fn an_answer_to_an_outdated_question_changes_nothing() {
     assert_eq!(flags(&editor, "speed").len(), 3);
 
     // The name dialog keeps the state of the graph that its user saw.
-    editor.choose(editor.center("src: out"), "Add label");
+    editor.choose(editor.center("mid: out"), "Add label");
     editor.apply(&OTHER.replace("360", "420"));
     create(&mut editor, "other");
     assert!(editor.has_part("[conflict error]: Changed file mine.nfgraph"));
@@ -335,7 +371,7 @@ fn a_cut_label_keeps_its_readers_when_it_comes_back() {
     let mut editor = open(&place);
     editor.click_at(flags(&editor, "speed")[0]);
     let cut = |harness: &mut egui_kittest::Harness<'static, nfgui::App>| {
-        harness.event(eframe::egui::Event::Cut);
+        harness.event(Event::Cut);
     };
     assert_eq!(editor.clipboard(cut), None);
     assert!(editor.has("Without a source afterwards: 2 readers"));
@@ -440,7 +476,7 @@ fn labels_of_a_library_are_read_only() {
         editor.press("Dismiss");
         assert!(!editor.has("Cancel"));
     };
-    check(&|editor| editor.choose(editor.center("err: out"), "Add label"));
+    check(&|editor| editor.choose(editor.center("err: out"), "Add tap"));
     check(&|editor| {
         editor.click_at(flags(editor, "label_0")[0]);
         editor.key(Modifiers::NONE, Key::Delete);
