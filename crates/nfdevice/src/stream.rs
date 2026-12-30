@@ -24,12 +24,13 @@ use std::time::Duration;
 
 use nf_device::connect::{Connector, Port, SessionOf};
 use nf_device::failure::is_silent;
+use nf_device::monitor::choose;
 use nf_device::restart::wait_loaded;
 use nf_record::{BuildId, Channel, Channels, Digest, Header, Name, Period, Sample, Type, Value};
 use nfcp::client::{Gap, Stream, StreamSample, StreamSetup};
 use nfcp::error::StreamError;
 use nfcp::identity::{Configuration, Identity};
-use nfcp::monitor::{Monitor, MonitorState, Source};
+use nfcp::monitor::{Monitor, Source};
 use nfcp::param::{self, ValueType};
 use nfcp::{Clock, Error};
 
@@ -102,7 +103,10 @@ impl<'a> Plan<'a> {
 
     fn setup(&self, monitors: &[Monitor]) -> Result<StreamSetup, Failure> {
         let name = self.options.monitor.as_deref();
-        let monitor = choose(monitors, name, self.sources.len())?;
+        // The session of this program is new, so a monitor in use belongs to another
+        // link.
+        let monitor = choose(monitors, name, self.sources.len())
+            .map_err(|error| Failure::refused(error.to_string()))?;
         Ok(StreamSetup {
             monitor: monitor.index,
             schedule: self.schedule.to_string(),
@@ -156,43 +160,6 @@ fn record_type(value_type: ValueType) -> Type {
         ValueType::Bool => Type::Bool,
         ValueType::Int => Type::Int,
     }
-}
-
-/// Returns the monitor with the name, or the free one with the largest buffer.
-///
-/// The session of this program is new, so a monitor in use belongs to another
-/// link.
-fn choose<'m>(
-    monitors: &'m [Monitor],
-    name: Option<&str>,
-    channels: usize,
-) -> Result<&'m Monitor, Failure> {
-    let refused = |headline: String| Failure::refused(format!("[monitor error]: {headline}"));
-    if monitors.is_empty() {
-        return Err(refused("Missing monitor in configuration".to_owned()));
-    }
-    let has_channels = |monitor: &Monitor| usize::from(monitor.channels) >= channels;
-    let is_free = |monitor: &Monitor| monitor.state == MonitorState::Free;
-    let Some(name) = name else {
-        // The first of equal ones is the last from the end.
-        let free = monitors.iter().rev();
-        let free = free.filter(|monitor| has_channels(monitor) && is_free(monitor));
-        let largest = free.max_by_key(|monitor| monitor.buffer);
-        return largest
-            .ok_or_else(|| refused(format!("Missing free monitor with {channels} channels")));
-    };
-    let monitor = monitors.iter().find(|monitor| monitor.name == name);
-    let monitor = monitor.ok_or_else(|| refused(format!("Unknown monitor {name}")))?;
-    if !has_channels(monitor) {
-        let most = monitor.channels;
-        return Err(refused(format!(
-            "Too many sources for monitor {name}, {channels} of {most}"
-        )));
-    }
-    if !is_free(monitor) {
-        return Err(refused(format!("Monitor {name} in use")));
-    }
-    Ok(monitor)
 }
 
 /// Streams to `output` until `--for` ends. An interruption ends the stream, and

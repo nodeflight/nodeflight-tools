@@ -51,6 +51,8 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `running` | `RunningConfiguration`: what a device runs, kept after the end of the session, and its comparison with a project |
 | `remove` | `remove`: removal of one file that the configuration of the device does not use |
 | `parameters` | `Parameters`: the parameters of a device at one time, and the digest that tells of a change; `write` and `set` for one value |
+| `monitor` | Choice of a monitor: `choose` for one stream, `choose_live` for live values, and `MonitorError` |
+| `live` | `LiveValues`: the present values of many sources, and its events |
 | `compatibility`, `descriptions` | Check of a build against the modules and the files of `/int` of a device |
 | `configuration` | Files of a device as the loader of `nf-core` reads them |
 | `restart` | Restart, and the wait for the end of a load |
@@ -371,6 +373,81 @@ value that the device then has. `SetError` tells why nothing was written: anothe
 an unknown parameter, or another present value. After `SetError::Write` with
 `WriteError::Device`, the device can have the new value. NFCP has no write with a
 condition, so a change between the comparison and the write is lost.
+
+## Live values
+
+`LiveValues` reads the present values of up to some hundreds of sources, for a window that shows
+them. It lives in one session of a device:
+
+```rust
+let mut live = LiveValues::new(&mut session, port.clock())?;
+live.show([Source::new("gyro.gyro_x")?, Source::new("@kp")?]);
+loop {
+    for event in live.advance(&mut session, &claimed, Duration::from_millis(50))? {
+        println!("{event:?}");
+    }
+}
+```
+
+- `new` fails with `LiveError::MissingMonitor` or `LiveError::MissingSchedule` on a device
+  that has no live values. The load of the configuration has ended before the call.
+- `show` sets the sources, and sends nothing. Call it at each change of the view. The sources
+  that stay keep the order of their turns. An equal set changes nothing.
+- `advance` does one piece of work, or waits until the timeout. It returns as soon as there is
+  an event. With an empty set, it stops the stream and then only keeps the session alive.
+- `stop` ends the stream and frees the monitor. The next `advance` starts another one.
+
+| Event | Meaning |
+| - | - |
+| `Reading` | Present value of a source |
+| `Refused` | The device refuses the source with `TYPE` or `NOT_FOUND`. The session never requests it again |
+| `NoSamples` | The schedule does not run. Comes once until the next reading |
+| `NoMonitor` | Every monitor is claimed or in use. Comes once until the next stream |
+
+An error of `advance` or `stop` ends the use of the value. The caller creates another one in
+the next session, or after the next state for `SessionRestarted`.
+
+### Monitor of the live values
+
+One stream runs at a time, on the monitor with the most channels, then with the larger buffer,
+then the first. `claimed` has the monitors that another use of the program has, such as a
+plot. The other use claims its monitor before it opens it, and can count
+`LiveValues::monitor` as free. The next `advance` stops a stream on a claimed monitor and
+goes on with another one.
+
+A monitor that answers `BUSY` belongs to another link. The next choice leaves it out until
+another list of the monitors shows it as free. The list is read at most once per second, and
+only while an unclaimed monitor has more channels than the one in use and the sources need
+them. Without any monitor, no other request goes out.
+
+### Sampling
+
+The device samples every source in one schedule, whichever schedule writes it. This is the
+slowest running schedule with a period of at most 10 ms, or the fastest running one without
+such a schedule.
+
+| Sources | Stream | Time between samples | Requests |
+| - | - | - | - |
+| Fit the monitor | Runs on | 200 ms | None after the start |
+| More | One per group, in turns | 20 ms, of which a turn uses the first sample | `OPEN`, `SET_CHANNEL` per channel and `START` per turn |
+
+A schedule with a longer period gives one sample per run.
+
+- Two turns of a source start at least 200 ms (`ROUND_INTERVAL`) apart, so a round through all
+  groups takes at least this time, and a source has at most 5 values per second. The next
+  group starts after the first sample of the one before.
+- The device takes the first sample at the first run after `START`. A frame that is not full
+  follows about 50 ms after `START`, so a turn on a monitor with few channels takes longer.
+- Two turns start at least 20 ms (`TURN_INTERVAL`) apart. With the time between samples, this
+  limits the device to 100 samples per second (`MAX_SAMPLE_RATE`), whatever the number
+  of sources is.
+- A turn without a sample ends after 1 s (`SILENCE`), or after two sample intervals if they are
+  longer.
+
+`advance` exceeds its timeout by the requests of one start: `STOP`, `OPEN`, `SET_CHANNEL` per
+channel, `START`, and a refresh of the session. A lost reply adds 1 s per attempt, as in every
+call of the session. On a link that is lost during a start, the error comes after about 6 s: three
+attempts of the request, and three of the `STOP` that the client sends after it.
 
 ## Rules for a caller
 
