@@ -305,6 +305,8 @@ pub enum LinkType {
     Value(ValueType),
     /// Permit to drive outputs.
     Arming,
+    /// Sign that a schedule runs.
+    Heartbeat,
     /// Vector of `float` numbers.
     Floats(VectorSize),
 }
@@ -332,6 +334,7 @@ impl LinkType {
     fn from_code(code: u8) -> Option<Self> {
         match code {
             4 => Some(Self::Arming),
+            5 => Some(Self::Heartbeat),
             VECTOR.. => VectorSize::new(code - VECTOR).map(Self::Floats),
             code => ValueType::from_code(code).map(Self::Value),
         }
@@ -462,6 +465,7 @@ mod tests {
             };
             let expected = match code {
                 4 => Some(LinkType::Arming),
+                5 => Some(LinkType::Heartbeat),
                 1..=3 => ValueType::from_code(code).map(LinkType::Value),
                 _ => size.map(LinkType::Floats),
             };
@@ -474,8 +478,8 @@ mod tests {
                 subtype: code,
             };
             assert_eq!(argument(2), expected.map_or(link, ArgumentType::Link));
-            if size.is_some() {
-                // Neither a constant nor a parameter is a vector.
+            if !(1..=3).contains(&code) {
+                // Neither a constant nor a parameter is a permit, a heartbeat or a vector.
                 let constant = ArgumentType::Unknown {
                     kind: 4,
                     subtype: code,

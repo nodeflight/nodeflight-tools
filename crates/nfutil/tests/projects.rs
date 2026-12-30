@@ -314,7 +314,8 @@ fn check_compiles_a_project() {
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(
         err,
-        "system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass\n\
+        "system.nfgraph:36:5: info: [heartbeat info]: filt.in on slow reads lp.out on fast, slow stops with fast\n\
+         system.nfgraph:36:5: warning: [rate warning]: filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass\n\
          system.nfgraph:69:5: info: [rate info]: lp_err.pos reads gen.out at 1000 Hz from 100 Hz\n\
          system.nfgraph:70:5: info: [feedback info]: lp_err.neg reads lp.out of the previous run\n"
     );

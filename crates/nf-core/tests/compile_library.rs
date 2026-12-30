@@ -417,6 +417,9 @@ fn transfers_match_the_diagnostics() {
         let project = load(&files, name).expect("project loads");
         let compiled = compile(&project).expect("project compiles");
         let lines = compiled.diagnostics.iter().filter_map(|diagnostic| {
+            if diagnostic.code == "heartbeat info" {
+                return None;
+            }
             let (input, _) = diagnostic.headline.split_once(" reads ")?;
             Some((input.to_owned(), diagnostic.code == "feedback info"))
         });

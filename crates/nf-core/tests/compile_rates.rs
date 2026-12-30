@@ -21,7 +21,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::descriptions::replace;
-use common::flat::{edited, report, with_graph};
+use common::flat::{edited, report_without_heartbeats as report, with_graph};
 use common::nested::{lines, project};
 use common::projects::{Files, load};
 use nf_core::compile::computed;

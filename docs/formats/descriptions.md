@@ -27,7 +27,7 @@ or `sectors`.
 ## Versions of `.nfmod`
 
 A module file has `nodeflight-modules version=1` or `version=2`. Every other
-format has version 1 only. Version 2 adds the type `arming`, the property
+format has version 1 only. Version 2 adds the types `arming` and `heartbeat`, the property
 [`size`](#vectors), the property [`list`](#lists-of-inputs), the property
 [`unit`](#units-of-angular-velocities) and the nodes
 `class`, `warning` and `symbol`; they are errors in a file of version 1. A catalog can
@@ -58,6 +58,15 @@ type of its own, not a `bool`:
   and a `var` line cannot, so a permit always comes from a module.
 - It has no `quantity`, `min` or `max`. `optional=#true` is valid on a link.
 - Both ends of a [wire](nfgraph.md#wires) have it, or neither.
+
+### Type heartbeat
+
+`heartbeat` is the type of a link that shows whether a schedule runs. An output of the
+type is a source, a link argument a monitor: tools know the modules by the type, not by
+their names. As for `arming`, only links and outputs have it, without `quantity`, `min`
+and `max`, and both ends of a wire have it. The two types do not connect.
+
+The compiler reports [schedules that read each other](nfgraph.md#heartbeats) without a monitor.
 
 ### Class and warning
 
@@ -324,6 +333,8 @@ module sim_in_f {
 | `[range error]: Invalid value <value> of <name>, range <min> to <max>` | E | A default is outside the range. A missing limit is `-inf` or `inf` |
 | `[schema error]: Unexpected <property> on bool <item>` | E | A bool has no quantity and no range |
 | `[schema error]: Unexpected <property> on arming <item>` | E | A permit has no quantity and no range |
+| `[schema error]: Unexpected <property> on heartbeat <item>` | E | As above |
+| `[schema error]: Unknown link type <word>, expected <types> or newer tools` | E | The `type` of a link or an output is not known. A firmware that is newer than the tools can have it |
 | `[range error]: Invalid size <n>, expected 2 to 16` | E | The `size` of a vector is out of range. The code is `[schema error]` for a value that is no integer |
 | `[schema error]: Unexpected size on <type> <item>` | E | Only a `float` has a size |
 | `[schema error]: Unexpected <property> beside size of <item>` | E | `min`, `max` or `downsample=#true` of a vector |
@@ -339,12 +350,12 @@ module sim_in_f {
 | `[schema error]: Unexpected factor without rate from argument` | E | The rate is a number or missing |
 | `[schema error]: Invalid keyword <word>, expected capture` | E | The `mode` is not known |
 | `[reference error]: Invalid rate <name>, expected number or int constant` | E | The module has no such argument, or it is optional or of another kind |
-| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `list`, `unit`, `type arming`, or `rate`, `factor`, `mode` or `edge` of a peripheral |
+| `[schema error]: Unexpected <item> in version 1, expected version 2` | E | `<item>` is `class`, `warning`, `symbol`, `size`, `list`, `unit`, `type arming`, `type heartbeat`, or `rate`, `factor`, `mode` or `edge` of a peripheral |
 | `[schema error]: Invalid keyword <word>, expected dangerous` | E | The class is not known |
 | `[schema error]: Invalid keyword <word>, expected param` | E | The `when` of a `symbol` is not known |
 | `[schema error]: Duplicate symbol <case>` | E | `<case>` is `without when` or `with when=param` |
 | `[schema error]: Missing symbol without when` | E | A module has only the symbol with `when=param` |
-| `[schema error]: Invalid keyword arming, expected float, bool, int` | E | A constant has the type `arming` |
+| `[schema error]: Invalid keyword <word>, expected float, bool, int` | E | A constant has another type, such as `arming` or `heartbeat` |
 | `[schema error]: Unexpected control character in warning` | E | A line break, a tab or another control character |
 | `[schema error]: Unexpected default on optional <item>` | E | `-` leaves out an optional constant |
 

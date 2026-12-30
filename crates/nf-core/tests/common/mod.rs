@@ -24,6 +24,7 @@ pub mod descriptions;
 pub mod filters;
 pub mod flat;
 pub mod function;
+pub mod heartbeat;
 pub mod labels;
 pub mod large;
 pub mod lists;

@@ -100,7 +100,7 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
     let link_type = node.property("type").and_then(LinkType::parse);
     let is_bool = link_type == Some(LinkType::Value(ValueType::Bool));
     // An incomplete node without a type can become a number.
-    let is_number = !is_bool && link_type != Some(LinkType::Arming);
+    let is_number = !is_bool && !matches!(link_type, Some(LinkType::Arming | LinkType::Heartbeat));
     // A vector has no limits and no `downsample`, so either excludes the other.
     let is_vector = node.property("size").is_some();
     let is_limited = ["min", "max", "downsample"]

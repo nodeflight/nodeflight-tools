@@ -154,7 +154,9 @@ fn a_permit_is_no_value() {
         (
             "type=arming optional",
             "type=permit optional",
-            &["6:21: [schema error]: Invalid keyword permit, expected float, bool, int, arming"],
+            &[
+                "6:21: [schema error]: Unknown link type permit, expected float, bool, int, arming, heartbeat or newer tools",
+            ],
         ),
     ];
     check(NAME, FULL, cases);
@@ -296,8 +298,39 @@ fn every_type_is_read_from_its_word() {
     for link_type in LinkType::ALL {
         assert_eq!(LinkType::parse(link_type.as_str()), Some(link_type));
     }
-    assert_eq!(LinkType::WORDS, ["float", "bool", "int", "arming"]);
+    assert_eq!(
+        LinkType::WORDS,
+        ["float", "bool", "int", "arming", "heartbeat"]
+    );
     assert_eq!(ValueType::WORDS, ["float", "bool", "int"]);
     assert_eq!(ValueType::parse("arming"), None);
     assert_eq!(LinkType::parse("Arming"), None);
+}
+
+#[test]
+fn a_heartbeat_is_a_type_like_a_permit() {
+    let text = FULL.replace("type=arming", "type=heartbeat");
+    let catalog = read(&text);
+    let module = modules(&catalog).get("m").expect("module exists");
+    let output = &module.outputs[0].signal;
+    assert_eq!(output.link_type(), LinkType::Heartbeat);
+    assert_eq!((output.quantity(), output.measure()), (None, None));
+
+    let cases: &[Case<'_>] = &[
+        (
+            "output o type=heartbeat",
+            "output o type=heartbeat quantity=\"1\"",
+            &["8:29: [schema error]: Unexpected quantity on heartbeat output o"],
+        ),
+        (
+            "kind=const type=bool",
+            "kind=const type=heartbeat",
+            &["7:22: [schema error]: Invalid keyword heartbeat, expected float, bool, int"],
+        ),
+    ];
+    check(NAME, &text, cases);
+    let old = replace(&text, "version=2", "version=1");
+    let expected =
+        "8:14: [schema error]: Unexpected type heartbeat in version 1, expected version 2";
+    assert!(errors(NAME, &old).contains(&expected.to_owned()));
 }

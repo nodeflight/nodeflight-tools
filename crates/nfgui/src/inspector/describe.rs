@@ -67,6 +67,7 @@ pub(super) fn signal(signal: &Signal) -> String {
         Signal::Int(numeric) => list(int(numeric)),
         Signal::Bool => "bool".to_owned(),
         Signal::Arming => "arming".to_owned(),
+        Signal::Heartbeat => "heartbeat".to_owned(),
     }
 }
 

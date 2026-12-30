@@ -346,7 +346,7 @@ fn add_source(
     facts.extend(link_type.map(|link_type| link_type.to_string()));
     if matches!(
         link_type,
-        Some(LinkType::Arming | LinkType::Value(ValueType::Bool))
+        Some(LinkType::Arming | LinkType::Heartbeat | LinkType::Value(ValueType::Bool))
     ) {
         return;
     }

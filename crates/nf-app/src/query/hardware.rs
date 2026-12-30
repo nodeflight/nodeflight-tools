@@ -258,6 +258,7 @@ pub enum Signal {
     Int(Numeric<i32>),
     Bool,
     Arming,
+    Heartbeat,
 }
 
 /// Type of a constant with its quantity and range.
@@ -682,6 +683,7 @@ impl Signal {
             }
             catalog::Signal::Bool => Self::Bool,
             catalog::Signal::Arming => Self::Arming,
+            catalog::Signal::Heartbeat => Self::Heartbeat,
         }
     }
 }

@@ -98,8 +98,8 @@ fn two_directories_give_the_same_bytes() {
     let (code, out, err) = run(&first, &["bench.nfproj", "--out", "build"]);
     // Warnings and infos do not fail.
     assert_eq!((code, out.as_str()), (Some(0), ""), "{err}");
-    assert_eq!(err.lines().count(), 3, "{err}");
-    assert!(err.starts_with("system.nfgraph:36:5: warning: [rate warning]: "));
+    assert_eq!(err.lines().count(), 4, "{err}");
+    assert!(err.starts_with("system.nfgraph:36:5: info: [heartbeat info]: "));
 
     // Absolute paths, another working directory, and an empty directory.
     let project = second.join("bench.nfproj");

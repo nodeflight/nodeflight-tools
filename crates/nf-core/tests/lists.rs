@@ -19,7 +19,7 @@
 mod common;
 
 use common::descriptions::{errors, file, replace};
-use common::flat::{report, stage};
+use common::flat::{report_without_heartbeats as report, stage};
 use common::lists::{MODULES, files};
 use common::nested::lines;
 use common::projects::{Files, load, texts};

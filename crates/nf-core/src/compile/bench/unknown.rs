@@ -219,6 +219,7 @@ fn signal(link_type: LinkType) -> Signal {
         LinkType::Value(ValueType::Int) => Signal::Int(unlimited(quantity)),
         LinkType::Value(ValueType::Bool) => Signal::Bool,
         LinkType::Arming => Signal::Arming,
+        LinkType::Heartbeat => Signal::Heartbeat,
     }
 }
 

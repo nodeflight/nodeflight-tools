@@ -27,7 +27,8 @@
 //!    whose arguments refer to schedules, peripherals, blocks and params.
 //! 5. `variables`: values of the params.
 //! 6. `source`, `hardware`, `stages`, `vectors`, `quantity`: rules across the blocks.
-//! 7. `order`, `timing`: execution order, delays and rate transitions.
+//! 7. `order`, `timing`, `heartbeat`: execution order, delays, rate transitions, and
+//!    which schedules prove to another one that they run.
 //! 8. `write`, `manifest`: text and digests. The result is checked as the
 //!    loader of the device checks it.
 //!
@@ -42,6 +43,7 @@ mod device;
 mod flatten;
 mod graphs;
 mod hardware;
+mod heartbeat;
 mod loops;
 mod manifest;
 mod order;
@@ -170,6 +172,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let executions = order::order(&design, &stages, &project.order);
     let timing = timing::Timing::new(&design, &executions);
     timing.report(diagnostics);
+    heartbeat::report(&design, diagnostics);
 
     let context = write::Context {
         project: project.project(),

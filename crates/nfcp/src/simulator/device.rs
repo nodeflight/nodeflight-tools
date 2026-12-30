@@ -706,6 +706,7 @@ fn link_type(kind: LinkType) -> u8 {
     match kind {
         LinkType::Value(kind) => value_type(kind),
         LinkType::Arming => 4,
+        LinkType::Heartbeat => 5,
         LinkType::Floats(size) => 0x80 | size.get(),
     }
 }

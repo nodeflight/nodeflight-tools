@@ -38,6 +38,8 @@ pub enum WireQuantity {
     Bool,
     /// The wire carries a permit, which has none.
     Arming,
+    /// The wire carries a heartbeat, which has none.
+    Heartbeat,
     /// The compiler has not found one.
     Unknown,
 }
@@ -52,6 +54,7 @@ impl fmt::Display for WireQuantity {
             }
             Self::Bool => f.write_str("none, bool"),
             Self::Arming => f.write_str("none, arming"),
+            Self::Heartbeat => f.write_str("none, heartbeat"),
             Self::Unknown => f.write_str("unknown"),
         }
     }
@@ -70,6 +73,7 @@ impl WireQuantity {
             (None, _) => match link_type() {
                 Some(LinkType::Value(ValueType::Bool)) => Self::Bool,
                 Some(LinkType::Arming) => Self::Arming,
+                Some(LinkType::Heartbeat) => Self::Heartbeat,
                 Some(LinkType::Value(ValueType::Float | ValueType::Int) | LinkType::Floats(_))
                 | None => Self::Unknown,
             },
@@ -81,7 +85,12 @@ impl WireQuantity {
     pub(crate) fn label(&self) -> Option<&str> {
         match self {
             Self::Known(text) if text != ONE => Some(text),
-            Self::Known(_) | Self::Several(_) | Self::Bool | Self::Arming | Self::Unknown => None,
+            Self::Known(_)
+            | Self::Several(_)
+            | Self::Bool
+            | Self::Arming
+            | Self::Heartbeat
+            | Self::Unknown => None,
         }
     }
 }

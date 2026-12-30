@@ -267,7 +267,7 @@ it as well; a change of another file of the catalog does not.
 | - | - |
 | `peripheral` | `type` that it accepts |
 | `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of, then with the `rate` in Hz if the module fixes it |
-| `link` | `type`: `float`, `int`, `bool` or `arming`. For a number `quantity`, `min` and `max`. `size` for a [vector](formats/descriptions.md#vectors) of floats: the number of its values, without `min` and `max`. `unit`, see below. `"downsample": true` for an input that is meant to read single samples of a faster source |
+| `link` | `type`: `float`, `int`, `bool`, `arming` or `heartbeat`. For a number `quantity`, `min` and `max`. `size` for a [vector](formats/descriptions.md#vectors) of floats: the number of its values, without `min` and `max`. `unit`, see below. `"downsample": true` for an input that is meant to read single samples of a faster source |
 | `const` | `type`: `float`, `int` or `bool`. For a number `quantity`, `min` and `max`. `unit`, see below. `default` |
 | `string` | |
 

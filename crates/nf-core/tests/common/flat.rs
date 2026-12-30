@@ -178,6 +178,14 @@ pub fn report(files: &Files) -> (bool, Vec<String>) {
     }
 }
 
+/// Returns what [`report`] gives without the infos of schedules that read each other,
+/// for a test of something else.
+pub fn report_without_heartbeats(files: &Files) -> (bool, Vec<String>) {
+    let (compiles, mut found) = report(files);
+    found.retain(|line| !line.contains(" info: [heartbeat info]: "));
+    (compiles, found)
+}
+
 /// Returns the text of a file of the output.
 pub fn output(files: &Files, name: &str) -> String {
     let compiled = build(files).unwrap_or_else(|errors| panic!("{:#?}", texts(&errors)));

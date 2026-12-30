@@ -85,7 +85,8 @@ impl<'a, 'p> Timing<'a, 'p> {
     /// Returns whether a transition at the input `reader` loses values that it needs:
     /// the reader runs at a lower rate than the source, and is not meant to read
     /// single samples. A rate that is not known is not lower. No low-pass takes a
-    /// vector, whose transition is an error of its own.
+    /// vector, whose transition is an error of its own, or a heartbeat, whose readers are on
+    /// other schedules by design.
     ///
     /// The warning of the input and the mark at the instances around it follow
     /// from this one rule.
@@ -100,7 +101,7 @@ impl<'a, 'p> Timing<'a, 'p> {
                 downsample: true,
                 ..
             } | ArgumentKind::Link {
-                signal: Signal::Floats { .. },
+                signal: Signal::Floats { .. } | Signal::Heartbeat,
                 ..
             }
         ) {

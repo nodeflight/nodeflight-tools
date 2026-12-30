@@ -133,6 +133,7 @@ fn signal(signal: &Signal, units: Option<&Units>) -> Vec<String> {
         Signal::Int(n) => int(&n.quantity, &n.range, units),
         Signal::Bool => vec!["bool".to_owned()],
         Signal::Arming => vec!["arming".to_owned()],
+        Signal::Heartbeat => vec!["heartbeat".to_owned()],
     }
 }
 

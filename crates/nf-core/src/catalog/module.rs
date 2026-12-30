@@ -31,7 +31,7 @@ use super::units::Units;
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
 use crate::reader::{
-    Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, integer, property,
+    Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, integer, property, show,
 };
 use crate::schema::field::Keyword;
 use crate::schema::types::ArgumentValue;
@@ -230,6 +230,8 @@ pub enum LinkType {
     Floats(VectorSize),
     /// Permit to drive outputs, which comes from the output of a module only.
     Arming,
+    /// Sign that a schedule runs, which comes from the output of a module only.
+    Heartbeat,
 }
 
 /// Number of values of a vector, 2 to 16.
@@ -248,6 +250,7 @@ pub enum Signal {
     Int(Numeric<i32>),
     Bool,
     Arming,
+    Heartbeat,
 }
 
 /// Quantity and range of a number. The quantity of a float is a [`Measure`], since
@@ -650,6 +653,7 @@ impl Signal {
             Self::Int(_) => LinkType::Value(ValueType::Int),
             Self::Bool => LinkType::Value(ValueType::Bool),
             Self::Arming => LinkType::Arming,
+            Self::Heartbeat => LinkType::Heartbeat,
         }
     }
 
@@ -659,7 +663,7 @@ impl Signal {
             Self::Float(numeric) => Some(numeric.quantity.quantity()),
             Self::Floats { quantity, .. } => Some(quantity.quantity()),
             Self::Int(numeric) => Some(&numeric.quantity),
-            Self::Bool | Self::Arming => None,
+            Self::Bool | Self::Arming | Self::Heartbeat => None,
         }
     }
 
@@ -669,7 +673,7 @@ impl Signal {
         match self {
             Self::Float(numeric) => Some(&numeric.quantity),
             Self::Floats { quantity, .. } => Some(quantity),
-            Self::Int(_) | Self::Bool | Self::Arming => None,
+            Self::Int(_) | Self::Bool | Self::Arming | Self::Heartbeat => None,
         }
     }
 }
@@ -758,16 +762,17 @@ impl fmt::Display for VectorSize {
 
 impl LinkType {
     /// Every type of a link without a size.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Value(ValueType::Float),
         Self::Value(ValueType::Bool),
         Self::Value(ValueType::Int),
         Self::Arming,
+        Self::Heartbeat,
     ];
 
     /// Words of [`ALL`](Self::ALL), in its order.
-    pub const WORDS: [&'static str; 4] = {
-        let mut words = [""; 4];
+    pub const WORDS: [&'static str; 5] = {
+        let mut words = [""; 5];
         let mut index = 0;
         while index < words.len() {
             words[index] = Self::ALL[index].as_str();
@@ -788,6 +793,7 @@ impl LinkType {
             Self::Value(value_type) => value_type.as_str(),
             Self::Floats(_) => ValueType::Float.as_str(),
             Self::Arming => "arming",
+            Self::Heartbeat => "heartbeat",
         }
     }
 
@@ -795,7 +801,7 @@ impl LinkType {
     pub fn size(self) -> Option<VectorSize> {
         match self {
             Self::Floats(size) => Some(size),
-            Self::Value(_) | Self::Arming => None,
+            Self::Value(_) | Self::Arming | Self::Heartbeat => None,
         }
     }
 
@@ -811,6 +817,8 @@ impl LinkType {
         match (source, self) {
             (Self::Value(ValueType::Bool), Self::Arming) => Some("arming_gate"),
             (Self::Arming, Self::Value(ValueType::Bool)) => Some("arming_to_bool"),
+            (Self::Value(ValueType::Bool), Self::Heartbeat) => Some("heartbeat_source_gated"),
+            (Self::Heartbeat, Self::Value(ValueType::Bool)) => Some("heartbeat_monitor"),
             _ => None,
         }
     }
@@ -913,7 +921,7 @@ impl Modules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Version {
     One,
-    /// Adds the type `arming`, the properties `size`, `list` and `unit`, those of a
+    /// Adds the types `arming` and `heartbeat`, the properties `size`, `list` and `unit`, those of a
     /// peripheral for shared hardware, and the nodes `class`, `warning` and `symbol`.
     Two,
 }
@@ -1488,8 +1496,18 @@ impl<'n> Item<'n> {
 
     /// Reads type, size, quantity and range of a link or an output.
     fn signal(&mut self, reader: &mut Reader<'_>) -> Option<Signal> {
-        let types = LinkType::ALL.map(|link_type| (link_type.as_str(), link_type));
-        let link_type = self.property(reader, "type", &types)?;
+        let word = reader.required(self.node, "type")?;
+        let known = word.value.as_text().as_deref().and_then(LinkType::parse);
+        let Some(link_type) = known else {
+            // The word can also be a type of a firmware that is newer than this program.
+            let headline = format!(
+                "Unknown link type {}, expected {} or newer tools",
+                show(&word.value),
+                LinkType::WORDS.join(", ")
+            );
+            reader.error(word.span, SCHEMA, headline);
+            return None;
+        };
         let Some(size) = property(self.node, "size") else {
             return self.single(reader, link_type);
         };
@@ -1536,15 +1554,24 @@ impl<'n> Item<'n> {
             LinkType::Value(ValueType::Bool) => {
                 self.has_no_quantity(reader, "bool").then_some(Signal::Bool)
             }
-            LinkType::Arming => {
-                let key = property(self.node, "type").and_then(|value| value.span);
-                let is_known = self.version.has(reader, key, "type arming");
-                let is_plain = self.has_no_quantity(reader, "arming");
-                (is_known && is_plain).then_some(Signal::Arming)
-            }
+            LinkType::Arming => self.valueless(reader, link_type, Signal::Arming),
+            LinkType::Heartbeat => self.valueless(reader, link_type, Signal::Heartbeat),
             // No word of the file stands for a vector alone.
             LinkType::Floats(_) => None,
         }
+    }
+
+    /// Reads a link of a type of version 2 that has no value.
+    fn valueless(
+        &self,
+        reader: &mut Reader<'_>,
+        link_type: LinkType,
+        signal: Signal,
+    ) -> Option<Signal> {
+        let key = property(self.node, "type").and_then(|value| value.span);
+        let is_known = (self.version).has(reader, key, &format!("type {link_type}"));
+        let is_plain = self.has_no_quantity(reader, link_type.as_str());
+        (is_known && is_plain).then_some(signal)
     }
 
     /// Reports the properties of a number on an item of another type. Returns

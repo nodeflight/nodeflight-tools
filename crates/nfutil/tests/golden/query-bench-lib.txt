@@ -381,6 +381,14 @@ $ diagnostics
       "path": "system.nfgraph",
       "line": 15,
       "column": 5,
+      "severity": "info",
+      "code": "heartbeat info",
+      "headline": "filt.in on slow reads lp/int.out on fast, slow stops with fast"
+    },
+    {
+      "path": "system.nfgraph",
+      "line": 15,
+      "column": 5,
       "severity": "warning",
       "code": "rate warning",
       "headline": "filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass"

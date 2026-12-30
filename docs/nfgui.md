@@ -103,6 +103,7 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 | `different between instances: length, time` | The instances of the graph have these |
 | `none, bool` | A bool has no quantity |
 | `none, arming` | A permit has no quantity |
+| `none, heartbeat` | A heartbeat has no quantity |
 | `unknown` | The compiler reports none, as in a graph without an instance |
 
 For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as in

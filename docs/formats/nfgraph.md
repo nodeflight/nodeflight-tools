@@ -147,9 +147,10 @@ the hardware patch may hold primitives and params.
   then read the param.
 - A wire that passes instances only, from outport to inport, ends at an output
   or a param: it does not return to itself.
-- Both ends of a wire have the same structural type: `float`, `int`, `bool` or
-  [`arming`](descriptions.md#type-arming). No param and no value has the type
-  `arming`, so an input of the type takes a wire from an output of the type,
+- Both ends of a wire have the same structural type: `float`, `int`, `bool`,
+  [`arming`](descriptions.md#type-arming) or
+  [`heartbeat`](descriptions.md#type-heartbeat). No param and no value has one of the
+  last two, so an input of these types takes a wire from an output of the type,
   directly or through inports and outports.
 - The [size](descriptions.md#vectors) of a vector is part of its type: an input of
   4 floats takes a wire from an output of 4 floats only. Inports and outports have no
@@ -410,6 +411,25 @@ any block that reads no output, over the blocks of all stages and schedules. It
 counts the wires of the netlist, so instances, inports, outports and labels add
 nothing. A block that no such block reaches is furthest.
 
+### Heartbeats
+
+When a schedule stops, its outputs keep their last values, and a block of another
+schedule reads them on. The compiler reports where that can happen, so that the
+integrator can judge it:
+
+- Two schedules, of which one reads outputs of the other one, give one
+  `[heartbeat info]`, at the first input. It is absent with a monitor on the reading
+  schedule whose heartbeat comes from the other one. A module that runs on both
+  schedules, as `sch_monitor` of older firmware, counts as a monitor.
+- Permits do not count, as they end by themselves. Neither do the reads of a schedule
+  that triggers the other one, such as through `sch_decim`: that one stops only with it.
+- When the other schedule triggers the reading one, the info says `stops with`. Both
+  stop together, so no monitor on the reading schedule can report it.
+- A monitor on the schedule of its source, or on one that this schedule triggers, never
+  reports a stop. It gives a `[heartbeat warning]`. The project still compiles.
+
+The compiler does not judge whether the output of a monitor is used.
+
 ## Errors
 
 | Error | Severity | Condition |
@@ -456,6 +476,7 @@ nothing. A block that no such block reaches is furthest.
 | `[schedule error]: Invalid vector between schedules, <block>.<input> on <schedule> reads <output> on <schedule>` | E | A [vector](descriptions.md#vectors) goes to a block of another schedule; at the `input` of the block that reads it, once per instance |
 | `[type error]: Expected arming for <input>, found bool of <source>, expected arming_gate between` | E | As above. The module `arming_gate` makes a permit from bools |
 | `[type error]: Expected bool for <input>, found arming of <source>, expected arming_to_bool between` | E | As above. The module `arming_to_bool` gives the state of a permit |
+| `[type error]: Expected heartbeat for <input>, found bool of <source>, expected heartbeat_source_gated between` | E | As above. From a `heartbeat` to a `bool`, it is `heartbeat_monitor` |
 | `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |
 | `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; at `from` or `param`. For an end whose declaration has quantity variables, and for an inport without `quantity`, `<quantity>` is the one that the wires before give. When these leave a variable open, or the quantity has more than 64 factors, the declaration is written with its variables |
 | `[quantity error]: Expected <quantity> for <input>, given by <block>.<input>, found <quantity> of <source>, given by <block>.<input>` | E | As above. After an end whose declaration has one quantity variable, `<block>.<input>` is the input that completes its quantity, in the order of the wires. Each clause is left out when the end has no variable or several ones, when the variable is open, and when a `param` of an instance completes the quantity |
@@ -465,13 +486,15 @@ nothing. A block that no such block reaches is furthest.
 | `[name error]: Duplicate <node> <name>, also <path>` | E | A schedule, param or block of the netlist has the name of a `sch`, `var` or `mod` line of an `/int` file of the catalog that the load reaches |
 | `[name error]: Duplicate label <label>, also block` | E | A block has the name of the label; at the name of the label |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
-| `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate, at an input without [`downsample=#true`](descriptions.md#rates) |
+| `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate, at an input without [`downsample=#true`](descriptions.md#rates) that is no heartbeat |
 | `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
 | `[name error]: Duplicate show <name>` | E | `show` has a name twice; at the later one |
 | `[symbol info]: Unused size of <block>, fixed by symbol of <module>` | I | The block has a [symbol](nfsym.md#in-a-diagram); at the `size` node. Once per block of a graph file, as the module warning |
 | `[show info]: Unused <name> in show of <block>` | I | The module or graph has no such argument, param or inport, or it is a schedule; at the name. Once per block of a graph file, as the module warning. None for an unknown module or graph |
 | `[label info]: Unused label <label>` | I | No input and no outport reads the label; at its name. Once per graph file, as the module warning |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
+| `[heartbeat warning]: Invalid monitor <block> of <output>, <schedule> stops with <schedule>` | W | The schedule of the source triggers the one of the monitor; at the `input`. `both on <schedule>` for the same schedule |
+| `[heartbeat info]: <block>.<input> on <schedule> reads <output> on <schedule> without monitor, <n> inputs` | I | See [Heartbeats](#heartbeats). `<n>` is the number of inputs between the two schedules, left out for one. `, <schedule> stops with <schedule>` in place of `without monitor` when the other schedule triggers the reading one |
 | `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
 
 - `<rate>` in a diagnostic is `<n> Hz` or `unknown rate`: the rate of the

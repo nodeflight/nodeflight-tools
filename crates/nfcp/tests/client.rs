@@ -182,6 +182,11 @@ fn capabilities() {
                 "permit",
             ),
             argument(
+                ArgumentMode::Required,
+                ArgumentType::Link(LinkType::Heartbeat),
+                "beat",
+            ),
+            argument(
                 ArgumentMode::Optional,
                 ArgumentType::Link(vector(16)),
                 "coef",
@@ -202,6 +207,10 @@ fn capabilities() {
             Output {
                 kind: LinkType::Arming,
                 name: "armed".to_owned(),
+            },
+            Output {
+                kind: LinkType::Heartbeat,
+                name: "alive".to_owned(),
             },
             Output {
                 kind: vector(2),

@@ -23,7 +23,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use common::Random;
-use common::flat::{output, report, stage, with_graph};
+use common::flat::{output, report_without_heartbeats as report, stage, with_graph};
 
 /// Block of `sum` or `show` with the outputs that its inputs read. The name
 /// gives the module and the schedule: `x.` is a `show`, and a capital letter

@@ -437,7 +437,7 @@ fn description_files_suggest_their_words() {
         ("warning |", &[]),
         (
             "arg a kind=link type=|",
-            &["float", "int", "bool", "arming"],
+            &["float", "int", "bool", "arming", "heartbeat"],
         ),
         ("arg a kind=const type=|", &["float", "int", "bool"]),
         (
@@ -475,7 +475,10 @@ fn description_files_suggest_their_words() {
         ("arg a kind=scheduler dir=in |", &["optional"]),
         ("arg a kind=scheduler dir=|", &["in", "out"]),
         ("arg a kind=const type=bool |", &["default", "optional"]),
-        ("output o type=|", &["float", "int", "bool", "arming"]),
+        (
+            "output o type=|",
+            &["float", "int", "bool", "arming", "heartbeat"],
+        ),
         (
             "output o type=float quantity=\"|",
             &["time", "temperature", "angle", "acceleration", "1"],

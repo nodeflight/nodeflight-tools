@@ -53,7 +53,7 @@ pub enum SignalOutput {
     Float(fn(Run) -> f32),
     Bool(fn(Run) -> bool),
     Int(fn(Run) -> i32),
-    /// An `arming` or vector output. A monitor refuses it.
+    /// An `arming`, `heartbeat` or vector output. A monitor refuses it.
     NoValue,
 }
 

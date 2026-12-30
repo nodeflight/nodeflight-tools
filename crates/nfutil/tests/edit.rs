@@ -56,7 +56,7 @@ fn a_batch_changes_the_files_and_prints_them() {
     );
     // The usual form, with warnings and infos.
     let lines: Vec<_> = err.lines().collect();
-    assert_eq!(lines.len(), 3, "{err}");
+    assert_eq!(lines.len(), 4, "{err}");
     assert!(
         lines.contains(
             &"system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz from 1000 Hz without low-pass"
