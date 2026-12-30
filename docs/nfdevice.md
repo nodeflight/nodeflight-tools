@@ -417,6 +417,19 @@ cause:
 | `[stream warning]: Missing <n> samples, buffer of device full` | A larger decimation, fewer sources, or a monitor with a larger buffer |
 | `[stream warning]: Missing <n> samples, frames lost on link` | The link loses or damages bytes |
 
+A stream takes time of the processor for each sample, most of it outside the task of the
+schedule. Measured on a NUCLEO-F746ZG at 8000 samples per second over USB:
+
+| Sources | Load of the processor |
+| - | - |
+| No stream | 11 % |
+| 1 | 25 % |
+| 4 | 46 % |
+| 8 | 67 % |
+
+On a device with a high load, set `--decimation` so that the device samples less often. `info`
+prints the times of the schedules.
+
 `[stream warning]: No samples from schedule <name>` appears when a stream has no sample
 after 2 s. The schedule does not run, or its period times the decimation is longer. The command
 goes on.
