@@ -60,8 +60,8 @@ pub(super) struct Progress {
     pub start: UptimeSample,
     /// In the order of [`Build::files`].
     pub steps: Vec<Step>,
-    /// The restart was requested.
-    pub restart_sent: bool,
+    /// The request for the restart comes next, or was sent.
+    pub restart_begun: bool,
 }
 
 impl Progress {
@@ -69,7 +69,7 @@ impl Progress {
     /// device.
     fn has_effects(&self) -> bool {
         let is_change = |step: &Step| !matches!(step, Step::Current | Step::Old { .. });
-        self.restart_sent || self.steps.iter().any(is_change)
+        self.restart_begun || self.steps.iter().any(is_change)
     }
 }
 
@@ -137,8 +137,9 @@ pub struct Unreachable {
     pub error: Error,
     /// Files of the build, in the order of their renames.
     pub files: Vec<LastFile>,
-    /// The restart was requested, and its end is not known.
-    pub restart_requested: bool,
+    /// The deployment had come to the request for the restart. Whether the request left the
+    /// port, and whether the device restarted, is not known.
+    pub restart_possibly_requested: bool,
 }
 
 /// File of the build on a device that is out of reach.
@@ -218,7 +219,7 @@ pub(super) fn examine<T: Transport, C: Clock>(
             Left::Unreachable(Unreachable {
                 error,
                 files: files.collect(),
-                restart_requested: progress.restart_sent,
+                restart_possibly_requested: progress.restart_begun,
             })
         }
     }

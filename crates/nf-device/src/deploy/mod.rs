@@ -207,7 +207,7 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
         chip: observed.chip,
         start: observed.start,
         steps: steps.collect(),
-        restart_sent: false,
+        restart_begun: false,
     });
     let has_directory = observed.others.is_some();
     tidy(
@@ -258,7 +258,7 @@ fn run<T: Transport, C: Clock, O: Observer<Event>>(
     if let Basis::Seen(look) = basis {
         look.check_before_restart(session, &progress.start)?;
     }
-    progress.restart_sent = true;
+    progress.restart_begun = true;
     let Restarted { load, logs } = restart::restart(session)?;
     let messages = logs.iter().map(|logged| logged.message.clone()).collect();
     if !logs.is_empty() {

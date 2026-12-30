@@ -218,8 +218,10 @@ device: deploy can be repeated
 | `unknown` | The device did not answer after the rename was sent |
 
 `device: out of reach` heads the last known state of a device that does not come
-back within 30 s, three times, or whose place another chip has. `device: no file
-written` replaces the list when the failure came before the first upload.
+back within 30 s, three times, or whose place another chip has. The last line then
+tells of the restart: `device: restart possibly requested, end unknown` when the
+failure came at the request for it or later, and `device: restart unknown` before.
+`device: no file written` replaces the list when the failure came before the first upload.
 
 Repeating the command completes the deployment from every one of these states.
 

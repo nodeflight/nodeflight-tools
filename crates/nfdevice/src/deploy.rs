@@ -217,8 +217,8 @@ fn report_unreachable(last: &Unreachable, console: &mut Console<'_>) {
     if last.is_mixture_possible() {
         console.message("device: mixture of old and new files possible");
     }
-    console.message(if last.restart_requested {
-        "device: restart requested, end unknown"
+    console.message(if last.restart_possibly_requested {
+        "device: restart possibly requested, end unknown"
     } else {
         "device: restart unknown"
     });

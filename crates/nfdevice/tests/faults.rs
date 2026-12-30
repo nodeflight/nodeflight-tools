@@ -135,6 +135,10 @@ fn check_report(output: &Output, old: &Held, new: &Held, card: &Held, restarts: 
             assert!(named, "{at}: {path} left: {err}");
         }
     }
+    if !reaches && restarts > 0 {
+        let told = err.contains("device: restart possibly requested, end unknown\n");
+        assert!(told, "{at}: {err}");
+    }
     if reaches {
         let is_mixture = is_mixture(card, new);
         let told = err.contains("device: mixture of old and new files, loaded at every restart\n");

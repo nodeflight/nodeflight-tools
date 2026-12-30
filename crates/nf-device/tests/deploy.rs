@@ -270,7 +270,7 @@ fn a_lost_link_within_the_renames_leaves_the_last_steps() {
     let temporaries = last.files.iter().filter_map(|f| f.possible_temporary());
     let temporaries: Vec<&str> = temporaries.map(|path| path.as_str()).collect();
     assert_eq!(temporaries, ["/ext/nf/bench.tmp", "/ext/nf/main.tmp"]);
-    assert!(last.is_mixture_possible() && !last.restart_requested);
+    assert!(last.is_mixture_possible() && !last.restart_possibly_requested);
     assert_eq!(
         device.simulator().file("/ext/nf/bench.nfnet"),
         Some(build.files().nth(2).unwrap().bytes.clone())
