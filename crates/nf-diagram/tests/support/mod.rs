@@ -132,12 +132,12 @@ pub fn text(workspace: &Memory) -> String {
 
 /// Applies an edit and returns the changed lines, `-` before a removed and `+`
 /// before a new one. Checks that one undo brings the bytes back.
-pub fn apply(workspace: &mut Memory, edit: &Edit) -> Result<Vec<String>, String> {
+pub fn apply(workspace: &mut Memory, edit: &Edit) -> Result<Vec<String>, nf_app::Error> {
     let before = text(workspace);
     let basis = Basis::Complete(&edit.revisions);
     workspace
         .apply_from(Origin::User, &edit.label, &edit.commands, basis)
-        .map_err(|error| error.to_string())?;
+        .map_err(nf_app::BatchError::into_error)?;
     let after = text(workspace);
     workspace.undo(Origin::User).expect("step exists");
     assert_eq!(text(workspace), before);

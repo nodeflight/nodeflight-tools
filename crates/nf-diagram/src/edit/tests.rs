@@ -724,7 +724,7 @@ fn an_edit_of_an_outdated_picture_does_not_apply() {
             .expect("action is possible")
             .expect("action has an effect");
         let error = apply(&mut workspace, &edit).expect_err("file has changed");
-        assert!(error.starts_with("[conflict error]"), "{error}");
+        assert_eq!(error.code(), "conflict error");
         assert_eq!(support::text(&workspace), present);
     }
 }

@@ -119,7 +119,7 @@ impl Window {
                 self.picture = draw(&self.workspace);
                 self.canvas.applied(edit, &self.picture);
             }
-            Err(error) => self.canvas.report(error, at),
+            Err(error) => self.canvas.report_error(&error, at),
         }
     }
 
@@ -453,6 +453,7 @@ fn a_menu_offers_what_its_target_can_do() {
                 "Add note",
                 "Paste",
                 "Fit graph",
+                "Add tap",
             ]
             .map(str::to_owned)
             .to_vec(),
@@ -1286,7 +1287,7 @@ fn a_flag_is_selected_moved_and_deleted_as_a_block() {
     }
     test.press(places[1] + vec2(-30.0, 60.0), false);
     test.0.run();
-    assert_eq!(test.labels(), ["Move tag of label l"]);
+    assert_eq!(test.labels(), ["Move tap of label l"]);
 
     let places = flags(&test, "l");
     test.click(places[0]);
@@ -1339,6 +1340,7 @@ fn menus_of_flags_lead_to_the_other_ends() {
     entries.sort();
     let mut expected = [
         "Rename",
+        "Add tap",
         "Readers",
         "Replace by wires",
         "Rotate",
@@ -1355,7 +1357,7 @@ fn menus_of_flags_lead_to_the_other_ends() {
     test.choose("h.in");
     assert_eq!(test.selected(), [tag("t2")]);
     test.menu(flags(&test, "l")[2]);
-    assert!(test.has("Rename label") && test.has("Delete tag of label l"));
+    assert!(test.has("Rename label") && test.has("Delete tap of label l"));
     test.choose("Go to label");
     assert_eq!(test.selected(), [label("l")]);
     test.menu(flags(&test, "l")[0]);
@@ -1435,6 +1437,67 @@ fn labels_come_from_outputs_wires_and_empty_places() {
 }
 
 #[test]
+fn a_tap_without_readers_comes_from_three_menus() {
+    let mut test = Test::new(LABELS);
+    test.menu(flags(&test, "empty")[0] - vec2(30.0, 60.0));
+    test.0.get_by_label_contains("Add tap").click();
+    test.0.run();
+    assert!(test.has("Tap label empty"));
+    test.choose("Tap label l");
+    assert_eq!(test.selected(), [tag("t3")]);
+    test.menu(flags(&test, "l")[0]);
+    test.choose("Add tap");
+    assert_eq!(test.selected(), [tag("t4")]);
+    test.menu(flags(&test, "l")[2]);
+    test.choose("Add tap");
+    assert_eq!(test.selected(), [tag("t5")]);
+    assert_eq!(test.labels(), ["Add tap of label l"; 3]);
+    let edits = test.edits();
+    assert!(edits.iter().all(|edit| edit.commands.len() == 1));
+
+    // A graph without a label has none to tap.
+    let mut test = Test::new("schedule a\n");
+    test.menu(Pos2::new(200.0, 200.0));
+    assert!(dimmed(&test, "Add tap"));
+}
+
+#[test]
+fn a_label_tells_how_many_read_it() {
+    let mut test = Test::new(LABELS);
+    for (name, expected) in [
+        ("l", "l: label of g.out\n2 taps, 3 readers"),
+        ("empty", "empty: label without source\n0 taps, 0 readers"),
+    ] {
+        test.pointer(flags(&test, name)[0]);
+        test.0.run_steps(60);
+        let texts = painted(&test);
+        assert!(texts.contains(&expected.to_owned()), "{texts:?}");
+    }
+}
+
+#[test]
+fn a_message_leads_to_the_item_with_the_name() {
+    let mut test = Test::new(LABELS);
+    test.double_click(flags(&test, "l")[0]);
+    test.write("h");
+    test.key(Key::Enter);
+    assert!(test.has("[edit error]: Duplicate label h, used by block h"));
+    test.choose("Show block h");
+    assert_eq!(test.selected(), [ItemId::Block("h".into())]);
+    assert!(!test.has_part("used by"));
+
+    // The item can go while the message is open.
+    test.double_click(flags(&test, "l")[0]);
+    test.write("empty");
+    test.key(Key::Enter);
+    assert!(!dimmed(&test, "Show label empty"));
+    let other = LABELS.replace("label empty", "label other");
+    test.window().set(&other);
+    test.0.run();
+    assert!(dimmed(&test, "Show label empty"));
+}
+
+#[test]
 fn a_read_only_graph_takes_no_labels() {
     let mut test = Test::with_mode(LABELS, Mode::ReadOnly);
     let before = test.text();
@@ -1442,8 +1505,10 @@ fn a_read_only_graph_takes_no_labels() {
     test.choose("Replace by wires");
     test.menu(test.center("h: out"));
     test.choose("Add label");
+    test.menu(flags(&test, "l")[0]);
+    test.choose("Add tap");
     let events = std::mem::take(&mut test.window().events);
-    assert_eq!(events.len(), 2);
+    assert_eq!(events.len(), 3);
     let is_refused = |event: &CanvasEvent| matches!(event, CanvasEvent::Refused { .. });
     assert!(events.iter().all(is_refused));
     assert_eq!(test.text(), before);

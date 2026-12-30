@@ -55,7 +55,7 @@ const POINTER: &[(&str, &str)] = &[
     ),
     ("Drag of a segment", "Draw the route of a wire"),
     ("Double click on an instance", "Open its graph"),
-    ("Double click on a tag", "Go to the label"),
+    ("Double click on a tap", "Go to the label"),
     ("Double click in the catalog", "Add a block"),
     ("Right click", "Open the context menu"),
     ("Mouse wheel", "Zoom at the pointer"),

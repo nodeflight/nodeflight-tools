@@ -398,7 +398,7 @@ fn changes(pasted: &Pasted, left: &[LeftWire], lost: &[LostStage]) -> Vec<String
         ("New params, names in use", &numbered),
         ("Inputs without source", &inputs),
         ("Labels without source", &labels),
-        ("Tags left out, no such label", &pasted.left_tags),
+        ("Taps left out, no such label", &pasted.left_tags),
         ("Wires not restored", &left),
         ("Stages not restored, blocks in first stage", &lost),
     ] {

@@ -220,8 +220,8 @@ fn the_deletion_of_a_label_names_the_readers() {
 #[test]
 fn a_tag_goes_with_its_wire() {
     let lines = changed(LABELLED, |editor| {
-        editor.choose(flags(editor, "speed")[1], "Delete tag of label speed");
-        assert!(editor.has("Delete tag of label speed?"));
+        editor.choose(flags(editor, "speed")[1], "Delete tap of label speed");
+        assert!(editor.has("Delete tap of label speed?"));
         assert!(editor.has("Without a source afterwards: 1 reader") && editor.has("- mid.a"));
         editor.press("Delete");
     });
@@ -323,7 +323,7 @@ fn a_tag_stays_out_of_a_graph_without_its_label() {
     editor.paste(&text);
     assert!(editor.has("mid"));
     assert_eq!(flags(&editor, "speed").len(), 0);
-    assert!(editor.has_part("Tags left out, no such label: speed"));
+    assert!(editor.has_part("Taps left out, no such label: speed"));
     assert!(editor.has_part("Inputs without source: mid.a"));
 }
 
@@ -363,7 +363,7 @@ fn the_inspector_shows_a_label_and_a_tag() {
         assert_eq!(editor.value("Source of label"), "src.out");
         assert!(editor.has("2 readers"));
         editor.click_at(flags(editor, "speed")[1]);
-        assert!(editor.has("Tag of label") && editor.has("1 reader"));
+        assert!(editor.has("Tap of label") && editor.has("1 reader"));
         editor.click_at(flags(editor, "speed")[0]);
         editor.enter("Description of label", "Speed of the wheel.");
     });

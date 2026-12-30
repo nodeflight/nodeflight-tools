@@ -76,6 +76,10 @@ pub(crate) enum Choice {
     Note,
     /// Asks for the name of a new label.
     Label(Labelled),
+    /// Adds a tag of a label at the place of the menu.
+    Tag(Arc<str>),
+    /// Adds a tag near a label or a tag, for the same label.
+    TagBeside(ItemId),
     /// Lets an input or an outport read a label.
     Connect {
         label: Arc<str>,
@@ -101,6 +105,7 @@ pub(crate) fn lines(
         None => vec![
             line("Add block from catalog", None, Choice::Catalog),
             line("Add label", None, Choice::Label(Labelled::Place(at))),
+            add_tag(picture),
             line("Add note", None, Choice::Note),
             Line::Entry(of_items(Act::Paste, &[])),
             line("Fit graph", Some("Home"), Choice::Fit),
@@ -170,13 +175,18 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
         ItemId::Label(name) => {
             vec![
                 rename("Rename"),
+                line(ADD_TAG, None, Choice::TagBeside(id.clone())),
                 readers(picture, name),
                 to_wires(picture, name),
             ]
         }
         ItemId::Tag { label, .. } => {
             let show = Choice::Show(ItemId::Label(label.clone()));
-            vec![line("Go to label", None, show), rename("Rename label")]
+            vec![
+                line("Go to label", None, show),
+                line(ADD_TAG, None, Choice::TagBeside(id.clone())),
+                rename("Rename label"),
+            ]
         }
     };
     if matches!(id, ItemId::Block(_)) || id.label().is_some() {
@@ -204,6 +214,27 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
     };
     lines.extend(act(&label, "Delete", Verb::Delete));
     lines
+}
+
+/// Entry that adds a tag.
+const ADD_TAG: &str = "Add tap";
+
+/// Returns the line of an empty place with a new tag for each label.
+fn add_tag(picture: &Picture) -> Line {
+    let labels = picture.graph().into_iter().flat_map(|graph| &graph.labels);
+    let mut names: Vec<Arc<str>> = labels.map(|label| label.name().into()).collect();
+    if names.is_empty() {
+        return dimmed(ADD_TAG, "No label in graph");
+    }
+    names.sort_unstable();
+    let entries = names.into_iter().map(|label| {
+        let text = format!("Tap label {label}");
+        entry(text, None, Choice::Tag(label))
+    });
+    Line::Group {
+        label: ADD_TAG,
+        entries: entries.collect(),
+    }
 }
 
 /// Returns the line with the readers of a label, which leads to their tags.

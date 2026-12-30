@@ -110,7 +110,7 @@ pub(super) fn several(ui: &mut Ui, picture: &Picture, items: &[ItemId], wires: &
         ("inport", count(|item| matches!(item, ItemId::Inport(_)))),
         ("outport", count(|item| matches!(item, ItemId::Outport(_)))),
         ("label", count(|item| matches!(item, ItemId::Label(_)))),
-        ("tag", count(|item| matches!(item, ItemId::Tag { .. }))),
+        ("tap", count(|item| matches!(item, ItemId::Tag { .. }))),
         ("note", count(|item| matches!(item, ItemId::Note(_)))),
         ("wire", wires.len()),
     ];

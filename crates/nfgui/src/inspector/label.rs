@@ -84,7 +84,7 @@ pub(super) fn tag(form: &mut Form<'_>, ui: &mut Ui, label: &str, tag: &str) {
         label: label.into(),
         tag: tag.into(),
     };
-    ui.strong("Tag of label");
+    ui.strong("Tap of label");
     name_field(form, ui, item.clone());
     let own = picture.graph().and_then(|graph| graph.labels.get(label));
     let source = own.and_then(|label| label.source.as_ref());
@@ -100,7 +100,7 @@ pub(super) fn tag(form: &mut Form<'_>, ui: &mut Ui, label: &str, tag: &str) {
 fn name_field(form: &mut Form<'_>, ui: &mut Ui, item: ItemId) {
     let hints = Hints {
         caption: "Name",
-        doc: "Shared by the label and its tags",
+        doc: "Shared by the label and its taps",
         ..Hints::default()
     };
     form.text(ui, "Name of label", Target::Item(item), Shape::Line, hints);

@@ -36,7 +36,7 @@ fn named(item: &GraphItem) -> String {
         GraphItem::Inport(name) => format!("inport {name}"),
         GraphItem::Outport(name) => format!("outport {name}"),
         GraphItem::Label(name) => format!("label {name}"),
-        GraphItem::Tag { label, tag } => format!("tag {tag} of label {label}"),
+        GraphItem::Tag { label, tag } => format!("tap {tag} of label {label}"),
         GraphItem::Block(name) => format!("block {name}"),
         GraphItem::Input { block, input } => format!("input {input} of block {block}"),
         GraphItem::Note { .. } => "note".to_owned(),

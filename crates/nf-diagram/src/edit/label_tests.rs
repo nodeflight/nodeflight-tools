@@ -219,7 +219,7 @@ fn a_move_writes_the_ends_of_the_wires() {
         routes: Vec::new(),
     };
     let lines = ["-at 280 110", "+at 280 115"];
-    check(act(TEXT, &one), "Move tag of label l", &lines);
+    check(act(TEXT, &one), "Move tap of label l", &lines);
 }
 
 /// The flags of the names have a length of 20 and more.
@@ -283,7 +283,7 @@ fn a_label_takes_its_tags_and_their_wires_along() {
         "-input in from=\"l.t2\"",
         "+input in",
     ];
-    check(act(TEXT, &one), "Delete tag of label l", &expected);
+    check(act(TEXT, &one), "Delete tap of label l", &expected);
     assert_eq!(lost(&one), ["b.in"]);
 }
 
@@ -415,7 +415,10 @@ fn a_rename_reaches_every_reader() {
         .rename(&label("l"), "a")
         .expect("name is valid");
     let error = apply(&mut workspace, &edit.expect("name is new")).expect_err("name is taken");
-    assert_eq!(error, "[edit error]: Duplicate label a, used by block a");
+    assert_eq!(
+        error.to_string(),
+        "[edit error]: Duplicate label a, used by block a"
+    );
 }
 
 #[test]
@@ -552,7 +555,7 @@ fn copies_have_labels_and_tags() {
     assert_eq!((copied.count, copied.ports), (1, 0));
     let near = Point::new(400.0, 400.0);
     let (edit, pasted) = paste(&draw(&workspace), &copied.text, near).expect("is a copy");
-    assert_eq!(edit.label, "Paste tag of label l");
+    assert_eq!(edit.label, "Paste tap of label l");
     assert_eq!(edit.select, [tag("l", "t3")]);
     assert_eq!((pasted.count, pasted.left_tags.len()), (1, 0));
     apply(&mut workspace, &edit).expect("edit applies");
@@ -616,6 +619,53 @@ fn an_edit_of_a_label_needs_the_graph_that_the_user_saw() {
     for edit in edits {
         let edit = edit.expect("action has an effect");
         let error = apply(&mut other, &edit).expect_err("files have changed");
-        assert!(error.contains("[conflict error]"), "{error}");
+        assert_eq!(error.code(), "conflict error");
     }
+}
+
+#[test]
+fn a_tag_without_readers_has_a_free_place() {
+    let mut workspace = open(TEXT);
+    let before = draw(&workspace);
+    // On the block `a`.
+    let edit = add_tag(&before, "l", Point::new(120.0, 120.0)).expect("label exists");
+    assert_eq!(edit.label, "Add tap of label l");
+    assert_eq!(edit.select, [tag("l", "t3")]);
+    let lines = apply(&mut workspace, &edit).expect("edit applies");
+    assert!(lines.iter().all(|line| line.starts_with('+')), "{lines:?}");
+    assert_apart(&workspace);
+    for flag in [label("l"), tag("l", "t2"), label("free"), label("l")] {
+        let picture = draw(&workspace);
+        let edit = add_tag_beside(&picture, &flag).expect("flag exists");
+        apply(&mut workspace, &edit).expect("edit applies");
+        assert_apart(&workspace);
+        let picture = draw(&workspace);
+        let place = |id| picture.block(id).expect("item exists").rect.center();
+        let distance = place(&edit.select[0]) - place(&flag);
+        assert!(
+            distance.x.hypot(distance.y) < 150.0,
+            "{flag:?} {distance:?}"
+        );
+    }
+    assert_eq!(add_tag(&before, "none", Point::new(0.0, 0.0)), None);
+    assert_eq!(add_tag_beside(&before, &block("a")), None);
+
+    // At an empty place, the point of the flag is where the user asked for it.
+    let edit = add_tag(&before, "free", Point::new(602.0, 398.0)).expect("label exists");
+    let [Command::AddTag { at, orient, .. }] = edit.commands.as_slice() else {
+        panic!("{edit:?}");
+    };
+    assert_eq!(*at, Some(model::Point { x: 600, y: 400 }));
+    assert_eq!(*orient, Some(Orientation::Right));
+}
+
+#[test]
+fn an_outdated_picture_adds_no_tag() {
+    let mut workspace = open(TEXT);
+    let before = draw(&workspace);
+    let edit = add_tag_beside(&before, &label("l")).expect("label exists");
+    let other = before.rename(&label("l"), "level").expect("name is valid");
+    apply(&mut workspace, &other.expect("name is new")).expect("edit applies");
+    let error = apply(&mut workspace, &edit).expect_err("file has changed");
+    assert_eq!(error.code(), "conflict error");
 }

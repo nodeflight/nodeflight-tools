@@ -474,6 +474,21 @@ pub(crate) fn connect_label(picture: &Picture, label: &str, target: &WireId) -> 
     Writer(picture).connect_label(label, target)
 }
 
+/// Adds a tag without readers at the nearest free place to `near`.
+pub(crate) fn add_tag(picture: &Picture, label: &str, near: Point) -> Option<Edit> {
+    Writer(picture).add_tag(label, near, Orientation::Right)
+}
+
+/// Adds a tag without readers near a label or a tag, for the same label.
+pub(crate) fn add_tag_beside(picture: &Picture, flag: &ItemId) -> Option<Edit> {
+    let drawn = picture.block(flag)?;
+    // On the flag at first, with the point where the point of the flag is. The search for a
+    // free place goes to the closest side from there.
+    let near = middle(drawn.rect, drawn.orientation.canvas_side(geom::Side::Right));
+    let orientation = model_orientation(drawn.orientation);
+    Writer(picture).add_tag(flag.label()?, near, orientation)
+}
+
 /// Adds the empty graph `name` to a project.
 pub(crate) fn new_graph(project: &Snapshot, name: Name) -> Edit {
     Edit {
@@ -1023,13 +1038,7 @@ impl Writer<'_> {
             ItemId::Label(_) => orientation.canvas_side(geom::Side::Left),
             _ => orientation.canvas_side(geom::Side::Right),
         };
-        let (center, half) = (rect.center(), rect.size() * 0.5);
-        let at = whole(match side {
-            geom::Side::Left => center + Vec2::new(-half.x, 0.0),
-            geom::Side::Right => center + Vec2::new(half.x, 0.0),
-            geom::Side::Top => center + Vec2::new(0.0, -half.y),
-            geom::Side::Bottom => center + Vec2::new(0.0, half.y),
-        });
+        let at = whole(middle(rect, side));
         let orient = Some(model_orientation(orientation));
         Some(match id {
             ItemId::Label(name) => Command::ChangeLabel(ChangedLabel {
@@ -1280,38 +1289,69 @@ impl Writer<'_> {
         Some(self.with_routes(edit, &block_name(&target.block).into_iter().collect()))
     }
 
-    fn connect_label(&self, label: &str, target: &WireId) -> Option<Edit> {
-        let (at, side) = self.beside(target)?;
-        let add = |name| {
-            Some(Command::AddTag {
-                graph: self.graph(),
-                label: Name::new(label)?,
-                name,
-                at: Some(at),
-                // The tag points at the port.
-                orient: Some(model_orientation(facing(side).flipped())),
-                reader: Vec::new(),
-            })
-        };
-        // The command chooses the name, which the wire needs.
-        let graph = self.0.project().preview(self.0.path(), &[add(None)?])?;
+    /// Returns the command for a tag without readers. Without `tag`, the command chooses
+    /// the name.
+    fn tag_command(
+        &self,
+        label: &Name,
+        tag: Option<&Name>,
+        at: model::Point,
+        orient: Orientation,
+    ) -> Command {
+        Command::AddTag {
+            graph: self.graph(),
+            label: label.clone(),
+            name: tag.cloned(),
+            at: Some(at),
+            orient: Some(orient),
+            reader: Vec::new(),
+        }
+    }
+
+    /// Returns the name that the command chooses for a new tag of a label.
+    fn free_tag(&self, label: &Name) -> Option<Name> {
+        let at = model::Point { x: 0, y: 0 };
+        let add = self.tag_command(label, None, at, Orientation::Right);
+        let graph = self.0.project().preview(self.0.path(), &[add])?;
         let mut tags = graph.labels.get(label)?.tags.iter();
         let tag = tags.find(|tag| {
             let id = ItemId::Tag {
-                label: label.into(),
+                label: label.as_str().into(),
                 tag: tag.name().into(),
             };
             !self.0.has(&id)
         })?;
+        Some(tag.name.value.clone())
+    }
+
+    fn add_tag(&self, label: &str, near: Point, orient: Orientation) -> Option<Edit> {
+        let text = format!("Add tap of label {label}");
+        let label = Name::new(label)?;
+        let tag = self.free_tag(&label)?;
+        let id = ItemId::Tag {
+            label: label.as_str().into(),
+            tag: tag.as_str().into(),
+        };
+        self.placed(text, id, near, |at| {
+            self.tag_command(&label, Some(&tag), at, orient)
+        })
+    }
+
+    fn connect_label(&self, label: &str, target: &WireId) -> Option<Edit> {
+        let (at, side) = self.beside(target)?;
+        let name = Name::new(label)?;
+        let tag = self.free_tag(&name)?;
         let source = WireId::new(
             ItemId::Tag {
                 label: label.into(),
-                tag: tag.name().into(),
+                tag: tag.as_str().into(),
             },
-            PortId::Output(tag.name().into()),
+            PortId::Output(tag.as_str().into()),
         );
+        // The tag points at the port.
+        let orient = model_orientation(facing(side).flipped());
         let commands = vec![
-            add(Some(tag.name.value.clone()))?,
+            self.tag_command(&name, Some(&tag), at, orient),
             self.wire(&source, target)?,
         ];
         let label = format!("Connect label {label} to {}", shown_end(target));
@@ -1585,7 +1625,7 @@ pub(crate) fn shown(items: &[ItemId]) -> String {
         [ItemId::Note(_)] => "note".to_owned(),
         [ItemId::Block(name) | ItemId::Inport(name) | ItemId::Outport(name)] => name.to_string(),
         [ItemId::Label(label)] => format!("label {label}"),
-        [ItemId::Tag { label, .. }] => format!("tag of label {label}"),
+        [ItemId::Tag { label, .. }] => format!("tap of label {label}"),
         items => format!("{} items", items.len()),
     }
 }
@@ -1689,6 +1729,18 @@ fn model_orientation(orientation: geom::Orientation) -> Orientation {
         geom::Orientation::Up => Orientation::Up,
         geom::Orientation::Down => Orientation::Down,
     }
+}
+
+/// Returns the middle of a side of a rectangle.
+fn middle(rect: Rect, side: geom::Side) -> Point {
+    let (center, half) = (rect.center(), rect.size() * 0.5);
+    center
+        + match side {
+            geom::Side::Left => Vec2::new(-half.x, 0.0),
+            geom::Side::Right => Vec2::new(half.x, 0.0),
+            geom::Side::Top => Vec2::new(0.0, -half.y),
+            geom::Side::Bottom => Vec2::new(0.0, half.y),
+        }
 }
 
 /// Returns the orientation of a signal that leaves a block at a side.

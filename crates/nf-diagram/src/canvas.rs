@@ -26,7 +26,7 @@ use egui_flowgraph::egui::{
 };
 use egui_flowgraph::geom::{self, Hit, Point, Scene, Vec2};
 use egui_flowgraph::{Event, Flowgraph, FlowgraphState, Selection, Transform, View, Viewport};
-use nf_app::Revisions;
+use nf_app::{GraphItem, Revisions, Site};
 
 use crate::act::{Act, Copied, Labelling, Pasted, Subsystem};
 use crate::edit::{self, Action, Addition, Edit, Refusal, Translated};
@@ -103,8 +103,22 @@ enum Overlay {
     /// Reason why an action had no effect.
     Message {
         at: Point,
-        text: String,
+        message: Message,
     },
+}
+
+/// Text over the graph.
+#[derive(Debug)]
+struct Message {
+    text: String,
+    /// Item of the graph that the reader can go to.
+    item: Option<ItemId>,
+}
+
+/// What the user does with a message.
+enum Reply {
+    Dismiss,
+    Show(ItemId),
 }
 
 /// Field for the name of an item or the text of a note.
@@ -426,8 +440,27 @@ impl Canvas {
 
     /// Shows why an action had no effect, at a place of the graph.
     pub fn report(&mut self, text: impl ToString, at: Point) {
-        let text = text.to_string();
-        self.overlay = Overlay::Message { at, text };
+        let (text, item) = (text.to_string(), None);
+        self.show_message(Message { text, item }, at);
+    }
+
+    /// Shows why the project has not taken an edit of this graph, with a way to the item
+    /// that has a refused name.
+    pub fn report_error(&mut self, error: &nf_app::Error, at: Point) {
+        let item = match error.name_holder() {
+            Some(Site::Graph { item, .. }) => match item {
+                GraphItem::Block(name) => Some(ItemId::Block(name.as_str().into())),
+                GraphItem::Label(name) => Some(ItemId::Label(name.as_str().into())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let text = error.to_string();
+        self.show_message(Message { text, item }, at);
+    }
+
+    fn show_message(&mut self, message: Message, at: Point) {
+        self.overlay = Overlay::Message { at, message };
         self.awaited = Vec::new();
     }
 
@@ -793,23 +826,29 @@ impl Canvas {
                     }
                 }
             }
-            Overlay::Message { at, text } => {
-                let (mut is_open, mut is_dismissed) = (true, false);
+            Overlay::Message { at, message } => {
+                let (mut is_open, mut reply) = (true, None);
+                let shown = self.shown.as_deref();
+                let has = |item: &ItemId| shown.is_some_and(|shown| shown.has(item));
                 popup(ui, canvas, "message", transform.to_screen(at))
                     .close_behavior(PopupCloseBehavior::IgnoreClicks)
                     .open_bool(&mut is_open)
                     .show(|ui| {
-                        if show_message(ui, &text) {
-                            is_dismissed = true;
+                        reply = show_message(ui, &message, has);
+                        if reply.is_some() {
                             ui.close();
                         }
                     });
-                if is_open {
-                    self.overlay = Overlay::Message { at, text };
+                if let Some(Reply::Show(item)) = reply {
+                    self.select(item);
+                    canvas.request_focus();
+                    ui.ctx().request_repaint();
+                } else if is_open {
+                    self.overlay = Overlay::Message { at, message };
                 } else {
                     // The key has taken the focus from the graph as well.
                     let is_own = ui.memory(|memory| memory.had_focus_last_frame(canvas.id));
-                    if take_escape(ui) && is_own || is_dismissed {
+                    if take_escape(ui) && is_own || reply.is_some() {
                         canvas.request_focus();
                     }
                 }
@@ -839,7 +878,12 @@ impl Canvas {
                 self.select(item);
                 return ctx.request_repaint();
             }
-            Choice::Note | Choice::Label(_) | Choice::Connect { .. } | Choice::Wires(_)
+            Choice::Note
+            | Choice::Label(_)
+            | Choice::Tag(_)
+            | Choice::TagBeside(_)
+            | Choice::Connect { .. }
+            | Choice::Wires(_)
                 if mode == Mode::ReadOnly =>
             {
                 return events.push(CanvasEvent::Refused { at });
@@ -848,6 +892,8 @@ impl Canvas {
                 let labelling = Labelling::new(picture, subject);
                 return events.push(CanvasEvent::Label(labelling));
             }
+            Choice::Tag(label) => edit::add_tag(picture, &label, at),
+            Choice::TagBeside(flag) => edit::add_tag_beside(picture, &flag),
             Choice::Connect { label, target } => edit::connect_label(picture, &label, &target),
             Choice::Wires(label) => edit::label_to_wires(picture, &label),
             Choice::Note => picture.add_note(Some(at)),
@@ -1025,15 +1071,27 @@ fn show_entry(ui: &mut Ui, entry: &Entry) -> Response {
     button
 }
 
-/// Shows the text of a message. Returns whether the user takes it away.
-fn show_message(ui: &mut Ui, text: &str) -> bool {
+/// Shows a message. `has` tells whether the graph still has an item.
+fn show_message(ui: &mut Ui, message: &Message, has: impl Fn(&ItemId) -> bool) -> Option<Reply> {
     ui.set_max_width(MESSAGE_WIDTH);
     ui.horizontal_top(|ui| {
         let dismiss = ui.small_button("\u{00d7}").on_hover_text(DISMISS);
         dismiss.widget_info(|| WidgetInfo::labeled(Role::Button, true, DISMISS));
-        let text = RichText::new(text).color(ui.visuals().error_fg_color);
-        ui.add(Label::new(text).wrap());
-        dismiss.clicked()
+        let text = RichText::new(&message.text).color(ui.visuals().error_fg_color);
+        let reply = ui.vertical(|ui| {
+            ui.add(Label::new(text).wrap());
+            let item = message.item.as_ref()?;
+            let name = match item {
+                ItemId::Block(name) => format!("block {name}"),
+                item => edit::named(item),
+            };
+            let text = format!("Show {name}");
+            let show = ui.add_enabled(has(item), Button::new(text).small());
+            let show = show.on_disabled_hover_text("No longer in graph");
+            show.clicked().then(|| Reply::Show(item.clone()))
+        });
+        let dismissed = dismiss.clicked().then_some(Reply::Dismiss);
+        reply.inner.or(dismissed)
     })
     .inner
 }
@@ -1125,7 +1183,12 @@ fn describe(
         response.on_hover_text_at_pointer(format!("{fault}quantity {quantity}{vector}"));
         return;
     }
-    if let Some(Hit::Port(port)) = hovered {
+    // The port of a flag is a part of the flag for the user.
+    let port = match hovered {
+        Some(Hit::Port(port)) if port.block.label().is_none() => Some(port),
+        _ => None,
+    };
+    if let Some(port) = port {
         let block = picture.block(&port.block);
         let is_shortened = { shortened.iter() }.any(|(b, p)| (b, p) == (&port.block, &port.port));
         if let Some(name) = block.and_then(|block| block.hidden_name(&port.port, is_shortened)) {
@@ -1139,16 +1202,36 @@ fn describe(
         response.on_hover_text_at_pointer(format!("schedule {schedule}"));
         return;
     }
-    let Some(Hit::Block(id)) = hovered else {
-        return;
+    let id = match hovered {
+        Some(Hit::Block(id)) => id,
+        Some(Hit::Port(port)) => &port.block,
+        _ => return,
     };
     let Some(block) = picture.block(id) else {
         return;
     };
     let fault = block.fault.as_ref().map(|fault| fault.text.as_str());
-    let texts = [Some(block.title.as_str()), fault].into_iter().flatten();
+    let uses = match id {
+        ItemId::Label(label) => uses(picture, label),
+        _ => None,
+    };
+    let texts = [Some(block.title.as_str()), uses.as_deref(), fault];
+    let texts = texts.into_iter().flatten();
     let texts: Vec<&str> = texts.filter(|text| !text.is_empty()).collect();
     if !texts.is_empty() {
         response.on_hover_text_at_pointer(texts.join("\n"));
     }
+}
+
+/// Returns the numbers of the tags and of the readers of a label.
+fn uses(picture: &Picture, label: &str) -> Option<String> {
+    let tags = picture.graph()?.labels.get(label)?.tags.iter().count();
+    let readers = picture.readers(label).into_iter();
+    let readers = readers.map(|(_, readers)| readers.len()).sum();
+    let counted = |count: usize, noun: &str| match count {
+        1 => format!("1 {noun}"),
+        count => format!("{count} {noun}s"),
+    };
+    let (tags, readers) = (counted(tags, "tap"), counted(readers, "reader"));
+    Some(format!("{tags}, {readers}"))
 }
