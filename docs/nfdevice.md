@@ -11,7 +11,7 @@ the same after a restart of the device, while the number of `/dev/ttyACM0` can
 change. The program uses the port alone: a second program cannot open it
 meanwhile.
 
-`reset`, `deploy`, `log` and `update` find a USB device that restarts and comes back at
+`reset`, `deploy`, `log`, `monitor` and `update` find a USB device that restarts and comes back at
 another path, by its USB serial number and the number of its interface. They open no
 port of another USB device. A port without a serial number is expected at the same path.
 Another chip in place of the device is an error, `[device error]: Expected chip ID ...`,
@@ -25,6 +25,8 @@ nfdevice --port <port> vars
 nfdevice --port <port> vars get <name>
 nfdevice --port <port> vars set <name>=<value>...
 nfdevice --port <port> log [--for <seconds>]
+nfdevice --port <port> monitor [<schedule> <source>...] [--decimation <n>] [--monitor <name>] [--for <seconds>]
+nfdevice --port <port> record <file> <schedule> <source>... [--decimation <n>] [--monitor <name>] [--for <seconds>] [--force]
 nfdevice --port <port> reset
 nfdevice --port <port> ls <device path>
 nfdevice --port <port> get <device path> [<local>] [--force]
@@ -375,6 +377,76 @@ A device sends its log within a session only. These lines are missing:
 `reset` and `deploy` print the log lines of a load that stops, from the opening of
 the session on.
 
+## monitor
+
+Prints the values of module outputs and parameters, sampled in the task of a schedule,
+until it is interrupted, or for the seconds of `--for`.
+
+```console
+$ nfdevice --port <port> monitor
+name  channels  buffer  state
+fast  8         8192    free
+slow  4         2048    free
+$ nfdevice --port <port> monitor ctrl gyro.gyro_x @kp --decimation 10 --for 0.03
+number,time_us,gyro.gyro_x,@kp
+0,0,0.0125,1.5
+1,10002,0.015,1.5
+2,20001,0.0135,1.5
+```
+
+Without a schedule, the command lists the monitors of the device. `-` stands for the name
+of an unnamed instance, and `buffer` is in bytes.
+
+- A stream needs a `monitor` module in the configuration of the device. One module serves one
+  stream at a time.
+- A source is `<instance>.<output>` of a module, or `@<name>` of a parameter. It has at most
+  64 bytes, and each source is given once.
+- `--decimation` samples every n-th run of the schedule. The default is 1.
+- `--monitor` names the monitor to use. The default is the free one with enough channels and the
+  largest buffer, the first of equal ones.
+
+The output is the table of [`nfutil record to-csv`](nfutil.md): the number of the sample,
+its time since the first one in microseconds as the device measures it, and a column per source. The
+command writes nothing to the device and drops its log lines.
+
+The number counts missing samples too. At the end, a message tells how many are missing, by the
+cause:
+
+| Message | Remedy |
+| - | - |
+| `[stream warning]: Missing <n> samples, buffer of device full` | A larger decimation, fewer sources, or a monitor with a larger buffer |
+| `[stream warning]: Missing <n> samples, frames lost on link` | The link loses or damages bytes |
+
+`[stream warning]: No samples from schedule <name>` appears when a stream has no sample
+after 2 s. The schedule does not run, or its period times the decimation is longer. The command
+goes on.
+
+The command goes on after a restart or a removed port. It waits for the end of the load, chooses
+the monitor again and starts a new stream, with
+`[session warning]: Session opened anew, samples missed`. Numbers and times start
+from 0 again, without a second line of names. The command ends when the new
+configuration lacks the schedule, a source or a monitor, or when the device is away for 30 s.
+
+## record
+
+Writes the samples of a stream to a [record](formats/README.md).
+
+```console
+$ nfdevice --port <port> record flight.nfrec ctrl gyro.gyro_x @kp --for 10
+10000 samples -> flight.nfrec
+$ nfutil record to-csv flight.nfrec flight.csv
+```
+
+Schedule, sources, options and messages are those of [`monitor`](#monitor). The record also has the
+build ID, the digests of configuration and parameters at its start, and the nominal
+period of the schedule.
+
+- An existing file is an error without `--force`. The file is created, or
+  replaced, once the stream has started: a wrong source leaves everything as it was.
+- Samples go to the file as they arrive. An interrupted command leaves a readable record.
+- A restart or a lost link ends the record, with an error. The file has the samples from before.
+  A record has one start only, so the command does not go on.
+
 ## reset
 
 Restarts the device, waits for the end of the load, and prints it. The exit code
@@ -710,6 +782,7 @@ Diagnostics of project files and netlists have the
 | `port error` | The port cannot be opened: missing, in use, or without permission |
 | `transport error`, `timeout error` | The device is gone or does not answer |
 | `device error`, `reset error` | The device refuses a request |
+| `monitor error` | The configuration has no monitor, or none that is free and has enough channels |
 | `load error` | The load of the device stopped |
 | `digest error` | A local netlist is not the one of the manifest, or the device runs other digests than the build |
 | `manifest error`, `catalog error` | A manifest without `main.nfnet` or with an unexpected file; a catalog that is not the one of the build |
@@ -724,7 +797,7 @@ Diagnostics of project files and netlists have the
 | - | - |
 | 0 | The command did its work |
 | 1 | The device refuses a request, its load stopped, a comparison found a difference, or the input has errors or cannot be read |
-| 2 | Usage error, a port that cannot be opened, a device that does not answer, the directory of `--catalog` cannot be read, or output that cannot be written, an existing file of `get` included |
+| 2 | Usage error, a port that cannot be opened, a device that does not answer, the directory of `--catalog` cannot be read, or output that cannot be written, an existing file of `get` or `record` included |
 
 ## Limits
 

@@ -15,6 +15,7 @@ nf-core.workspace = true
 nf-device.workspace = true
 nf-dfu.workspace = true
 nf-kdl.workspace = true
+nf-record.workspace = true
 nfcp.workspace = true
 
 [dev-dependencies]

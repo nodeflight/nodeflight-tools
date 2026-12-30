@@ -2694,6 +2694,7 @@ dependencies = [
  "nf-device",
  "nf-dfu",
  "nf-kdl",
+ "nf-record",
  "nf-sim",
  "nfcp",
 ]

@@ -379,6 +379,9 @@ fn a_silent_device_is_an_io_error() {
         &["deploy", &out],
         &["pull", &file],
         &["log", "--for", "1"],
+        &["monitor"],
+        &["monitor", "fast", "a.b"],
+        &["record", &project.path("a.nfrec"), "fast", "a.b"],
     ] {
         let output = device.run(arguments).expect(2);
         assert_eq!(output.out, "", "{arguments:?}");

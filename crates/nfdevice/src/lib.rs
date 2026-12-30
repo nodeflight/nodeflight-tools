@@ -29,9 +29,12 @@ mod files;
 mod info;
 mod local;
 mod log;
+mod monitor;
 mod pull;
+mod record;
 mod reset;
 mod show;
+mod stream;
 mod update;
 mod vars;
 
@@ -93,8 +96,10 @@ fn execute<C: Connector>(
         Command::Info(arguments) => info::run(arguments, &port, console),
         Command::Log(arguments) => log::run(arguments, &port, console),
         Command::Ls(arguments) => files::ls(arguments, &port, console),
+        Command::Monitor(arguments) => monitor::run(arguments, &port, console),
         Command::Pull(arguments) => pull::run(arguments, &port, console),
         Command::Put(arguments) => files::put(arguments, &port, console),
+        Command::Record(arguments) => record::run(arguments, &port, console),
         Command::Reset => reset::run(&port, console),
         Command::Update(_) => unreachable!("update opens its port itself"),
         Command::Vars(arguments) => vars::run(arguments, &port, console),

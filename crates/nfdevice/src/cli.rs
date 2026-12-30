@@ -16,13 +16,16 @@
 
 //! Command line, and its errors in the form of the other messages.
 
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 
+use nf_record::Name;
 use nfcp::file::DevicePath;
+use nfcp::monitor::Source;
 use nfcp::param::ParameterName;
 
 use crate::console::Console;
@@ -50,10 +53,14 @@ pub enum Command {
     Log(LogArgs),
     /// Lists a directory of the device.
     Ls(LsArgs),
+    /// Prints samples of a schedule as CSV, or lists the monitors of the device.
+    Monitor(MonitorArgs),
     /// Takes the values of the device into the variables files of a project.
     Pull(PullArgs),
     /// Copies a file to the device, in place of an existing one.
     Put(PutArgs),
+    /// Writes samples of a schedule to a record.
+    Record(RecordArgs),
     /// Restarts the device and waits for the load of its configuration.
     Reset,
     /// Replaces the firmware over the USB port of the device.
@@ -113,6 +120,50 @@ pub struct LsArgs {
 pub enum Directory {
     Root,
     Path(DevicePath),
+}
+
+#[derive(Debug, Args)]
+pub struct MonitorArgs {
+    /// Schedule whose runs the device samples; without it, the command lists the
+    /// monitors.
+    #[arg(value_name = "SCHEDULE", value_parser = schedule, requires = "sources")]
+    pub schedule: Option<Name>,
+    /// `<instance>.<output>` of a module, or `@<parameter>`.
+    #[arg(value_name = "SOURCE", value_parser = source)]
+    pub sources: Vec<Source>,
+    #[command(flatten)]
+    pub options: StreamOptions,
+}
+
+#[derive(Debug, Args)]
+pub struct RecordArgs {
+    /// Record to write, `<name>.nfrec`.
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
+    /// Schedule whose runs the device samples.
+    #[arg(value_name = "SCHEDULE", value_parser = schedule)]
+    pub schedule: Name,
+    /// `<instance>.<output>` of a module, or `@<parameter>`.
+    #[arg(required = true, value_name = "SOURCE", value_parser = source)]
+    pub sources: Vec<Source>,
+    #[command(flatten)]
+    pub options: StreamOptions,
+    /// Replaces an existing file.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct StreamOptions {
+    /// Samples every n-th run of the schedule.
+    #[arg(long, value_name = "N", value_parser = decimation, default_value = "1", requires = "schedule")]
+    pub decimation: NonZeroU16,
+    /// Monitor to use. The default is the free one with the largest buffer.
+    #[arg(long, value_name = "NAME", requires = "schedule")]
+    pub monitor: Option<String>,
+    /// Ends after this time; without it, the stream runs until interrupted.
+    #[arg(long = "for", value_name = "SECONDS", value_parser = seconds, requires = "schedule")]
+    pub duration: Option<Duration>,
 }
 
 #[derive(Debug, Args)]
@@ -233,6 +284,19 @@ fn assignment(text: &str) -> Result<Assignment, String> {
         name: parameter_name(name)?,
         value: value.to_owned(),
     })
+}
+
+fn schedule(text: &str) -> Result<Name, String> {
+    Name::new(text).ok_or_else(|| format!("expected 1 to {} bytes", nf_record::MAX_NAME_BYTES))
+}
+
+fn source(text: &str) -> Result<Source, String> {
+    Source::new(text).map_err(|error| without_code(&error.to_string()))
+}
+
+fn decimation(text: &str) -> Result<NonZeroU16, String> {
+    let error = |_| format!("expected number from 1 to {}", u16::MAX);
+    text.parse().map_err(error)
 }
 
 fn seconds(text: &str) -> Result<Duration, String> {
