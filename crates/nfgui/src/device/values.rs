@@ -61,17 +61,25 @@ pub struct Row {
     pub since_start: SinceStart,
 }
 
+impl Row {
+    /// Returns whether both have the same values on the device and in the project.
+    fn has_values_of(&self, other: &Self) -> bool {
+        is_same(self.project, other.project) && is_same(self.seen.value, other.seen.value)
+    }
+
+    /// Returns whether an action does the same with both.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.seen.is_same(&other.seen) && self.has_values_of(other)
+    }
+}
+
 /// What the thread does for the user on the values of the device.
 #[derive(Debug)]
 pub enum Goal {
     /// Writes the entry of a field.
-    Field {
-        name: ParameterName,
-        new: Value,
-        entry: Entry,
-    },
+    Field { name: ParameterName, entry: Entry },
     /// Writes the value of the project.
-    Revert { name: ParameterName, new: Value },
+    Revert { name: ParameterName },
     /// Finds out whether the edit has the present values of the device.
     Keep {
         names: Vec<ParameterName>,
@@ -91,16 +99,6 @@ impl Pending {
         match &self.goal {
             Goal::Field { name: own, .. } | Goal::Revert { name: own, .. } => own.as_str() == name,
             Goal::Keep { names, .. } => names.iter().any(|own| own.as_str() == name),
-        }
-    }
-
-    /// Returns whether the user has asked for a value of a param.
-    fn is_for(&self, name: &str, value: Value) -> bool {
-        match &self.goal {
-            Goal::Field { name: own, new, .. } | Goal::Revert { name: own, new } => {
-                own.as_str() == name && is_same(*new, value)
-            }
-            Goal::Keep { .. } => false,
         }
     }
 }
@@ -158,8 +156,6 @@ pub struct Matched<'a> {
     pub difference: &'a Difference,
     is_current: bool,
     pending: &'a [Pending],
-    /// Why the user can have meant another value than the present one, just after a change.
-    hold: Option<&'static str>,
 }
 
 /// State of the comparison of the values.
@@ -265,35 +261,11 @@ impl Values {
             difference: own.difference.as_ref().ok()?,
             is_current: own.is_current,
             pending,
-            hold: None,
-        })
-    }
-
-    /// Returns whether `new` has a value that the window has not shown, and that is not the
-    /// result of a change in `pending`.
-    pub fn is_changed_by(&self, new: &DeviceParameters, pending: &[Pending]) -> bool {
-        let DeviceParameters::Known(new) = new else {
-            return false;
-        };
-        let last = match &self.parameters {
-            DeviceParameters::Known(last) => Some(last),
-            DeviceParameters::Unknown | DeviceParameters::Refused(_) => None,
-        };
-        new.iter().any(|own| {
-            let (name, value) = (own.name.as_str(), own.setting.value());
-            let last = last.and_then(|last| last.get(name));
-            let is_kept = last.is_some_and(|last| is_same(last.setting.value(), value));
-            !is_kept && !pending.iter().any(|own| own.is_for(name, value))
         })
     }
 }
 
 impl Matched<'_> {
-    /// Holds the actions on rows back, for a reason if there is one.
-    pub fn held(self, hold: Option<&'static str>) -> Self {
-        Self { hold, ..self }
-    }
-
     /// Returns the value of a param of the project on the device.
     pub fn seen(&self, name: &str) -> Option<Seen> {
         let own = self.parameters.get(name)?;
@@ -343,14 +315,9 @@ impl Matched<'_> {
         if !self.is_current {
             return Some("[conflict error]: Project changed, comparison with device not done");
         }
-        if self.hold.is_some() {
-            return self.hold;
-        }
         rows.iter().find_map(|row| {
             let present = self.row(row.seen.name.as_str());
-            let is_present = present.is_some_and(|present| {
-                is_same(present.project, row.project) && is_same(present.seen.value, row.seen.value)
-            });
+            let is_present = present.is_some_and(|present| present.has_values_of(row));
             let changed = "[conflict error]: Value changed since display";
             self.barrier(&row.seen).or((!is_present).then_some(changed))
         })

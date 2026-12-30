@@ -325,7 +325,7 @@ fn side<'a>(
     private: &'a mut Vec<Rect>,
     acts: &'a mut Vec<device::Act>,
 ) -> Option<Side<'a>> {
-    let matched = device.matched()?;
+    let matched = device.device.matched()?;
     Some(Side {
         matched,
         private,

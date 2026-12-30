@@ -194,8 +194,6 @@ pub enum Event {
     Confirmed(Box<Edit>),
     /// The device has refused the entry of a field. The reason can have values of the device.
     Refused { entry: Entry, reason: String },
-    /// Values of the device are others than before, and not by a change of the user.
-    Changed,
     /// A change of the panel was refused. The panel has the reason.
     NotDone(NotDone),
 }
@@ -488,9 +486,6 @@ impl Device {
                 }
                 _ => {}
             }
-            if self.has_foreign_values(&message) {
-                found.push(Event::Changed);
-            }
             let link = std::mem::replace(&mut self.link, Link::Disconnected(Cause::User));
             let last = link.path().map(Path::to_owned);
             let is_first = matches!(message, Message::Connected { .. });
@@ -504,19 +499,6 @@ impl Device {
             }
         }
         found
-    }
-
-    /// Returns whether a message changes the shown values other than by a change of the user.
-    fn has_foreign_values(&self, message: &Message) -> bool {
-        let Link::Connected { contents, .. } = &self.link else {
-            return false;
-        };
-        match message {
-            Message::Parameters(new) => contents.values.is_changed_by(new, &self.pending),
-            // The values appear beside the project.
-            Message::Answer(Answer::Running { running, .. }) => running.is_ok(),
-            _ => false,
-        }
     }
 
     /// Changes the state of the file that the window waits for.
@@ -615,7 +597,7 @@ impl Device {
         }
         let Write { seen, new } = write;
         let name = seen.name.clone();
-        self.set(seen, new, Goal::Field { name, new, entry });
+        self.set(seen, new, Goal::Field { name, entry });
         None
     }
 
@@ -635,7 +617,6 @@ impl Device {
         for Row { seen, project, .. } in rows {
             let goal = Goal::Revert {
                 name: seen.name.clone(),
-                new: project,
             };
             self.set(seen, project, goal);
         }

@@ -25,6 +25,7 @@ use nf_diagram::Picture;
 use super::device;
 use super::entry::{self, Target};
 use super::form::{Form, Hints, Shape, fact};
+use crate::steady;
 
 /// Returns the name of an item below an instance, which is empty for the top graph.
 pub(super) fn below(instance: &str, item: &str) -> String {
@@ -96,7 +97,7 @@ fn value(form: &mut Form<'_>, ui: &mut Ui, own: &str, param: &HierarchicalName, 
     form.refusal(ui, &name);
     if file.is_some() {
         let name = format!("Remove value of {param}");
-        use_default(form, ui, "Use default", &name, param, true);
+        use_default(form, ui, "Use default", &name, param);
         form.refusal(ui, &name);
     }
     device::show(form, ui, param, kind, &unit);
@@ -145,9 +146,15 @@ pub(super) fn use_default(
     text: &str,
     name: &str,
     param: &HierarchicalName,
-    is_possible: bool,
 ) -> Response {
-    form.button(ui, text, name, is_possible, |picture| {
+    // The row of another param can come to this place.
+    let id = ui.scope_id().with(name);
+    let barrier = steady::barrier(ui, id, &(), |_, _| true);
+    let response = form.button(ui, text, name, barrier.is_none(), |picture| {
         entry::set_value(picture, param, None)
-    })
+    });
+    match barrier {
+        Some(barrier) => response.on_disabled_hover_text(format!("{name}\n{barrier}")),
+        None => response,
+    }
 }

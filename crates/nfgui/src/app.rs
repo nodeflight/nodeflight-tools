@@ -1704,11 +1704,6 @@ impl App {
                 device::Event::Refused { entry, reason } => {
                     self.refuse(Sequel::Field(entry), reason)
                 }
-                device::Event::Changed => {
-                    self.guards.change(Scope::Device);
-                    // The time begins with the next frame.
-                    ctx.request_repaint();
-                }
                 device::Event::NotDone(what) => self.not_done(what),
             }
         }
@@ -2375,7 +2370,7 @@ impl App {
 }
 
 /// Returns whether the user sees no frame of the window.
-fn is_hidden(ctx: &Context) -> bool {
+pub(crate) fn is_hidden(ctx: &Context) -> bool {
     ctx.input(|input| input.viewport().visible() == Some(false))
 }
 
@@ -2445,10 +2440,6 @@ impl eframe::App for App {
         let device = device::View {
             device: &self.device,
             verdict: verdict.as_ref(),
-            hold: self
-                .guards
-                .is_on(Scope::Device)
-                .then_some("Value on device has just changed"),
         };
         self.private.clear();
         self.describes_value = false;

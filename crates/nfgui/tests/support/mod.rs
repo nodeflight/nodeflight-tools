@@ -481,9 +481,13 @@ impl Editor {
         self.settle();
     }
 
-    /// Clicks a button of a panel.
+    /// Clicks a button of a panel. One that has just moved is dimmed for a moment.
     pub fn push(&mut self, button: &str) {
         self.reveal(button);
+        let node = self.harness.get_by_label(button);
+        if node.accesskit_node().is_disabled() {
+            self.wait(0.6);
+        }
         self.click(button);
         self.settle();
     }

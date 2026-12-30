@@ -36,7 +36,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 use crate::support::{Editor, PROJECT, Place};
-use client::Client;
+pub use client::Client;
 
 /// Longest time for anything that a test waits for.
 const PATIENCE: Duration = Duration::from_secs(30);

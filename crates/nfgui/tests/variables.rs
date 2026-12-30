@@ -307,13 +307,15 @@ fn a_repeated_click_takes_one_value() {
     let mut editor = open(&place);
     editor.click("Changed only");
     assert_eq!(rows(&editor), ["hertz", "level", "count"]);
+    editor.wait(0.6);
     let button = editor.center("Use default of hertz");
     editor.click_at(button);
     assert_eq!(rows(&editor), ["level", "count"]);
     assert_eq!(editor.center("Use default of level"), button);
     editor.click_at(button);
     assert_eq!(rows(&editor), ["level", "count"]);
-    editor.pointer(button - vec2(200.0, 0.0));
+    // The user sees the other row by then.
+    editor.wait(0.6);
     editor.click_at(button);
     assert_eq!(rows(&editor), ["count"]);
 }

@@ -71,6 +71,7 @@ mod shortcuts;
 mod sight;
 mod stages;
 mod start;
+mod steady;
 mod tabs;
 mod theme;
 mod toasts;

@@ -34,6 +34,7 @@ use super::entry;
 use super::form::{Form, Hints};
 use super::values;
 use crate::device::{Act, Matched, Row, Seen, Write};
+use crate::steady;
 
 /// Side of the device in a panel with the params of the project.
 pub struct Side<'a> {
@@ -162,8 +163,8 @@ pub(crate) struct Labels<'a> {
     pub revert: [&'a str; 2],
 }
 
-/// Shows the two actions on values that differ. An action takes the values that the window
-/// showed at the press.
+/// Shows the two actions on values that differ. A change of these between the press and the
+/// release of a button drops the click.
 pub(crate) fn actions(
     ui: &mut Ui,
     matched: &Matched<'_>,
@@ -172,22 +173,10 @@ pub(crate) fn actions(
     labels: &Labels<'_>,
     acts: &mut Vec<Act>,
 ) {
-    // Rows go with their values, and those of another param take the place. A repeated click
-    // would act on it.
-    let resting = Id::unique("clicked action on values of device");
-    let pointer = ui.input(|input| input.pointer.latest_pos());
-    let clicked = ui.data(|data| data.get_temp::<Rect>(resting));
-    let is_there = |place: Rect| pointer.is_some_and(|pointer| place.contains(pointer));
-    let is_resting = clicked.is_some_and(is_there);
-    if clicked.is_some() && !is_resting {
-        ui.data_mut(|data| data.remove::<Rect>(resting));
-    }
-
     let barrier = matched.barrier_of(rows).map(|reason| {
         let text = reason.split_once("]: ").map(|(_, text)| text);
         text.unwrap_or(reason)
     });
-    let barrier = barrier.or(is_resting.then_some("Move the pointer away before the next click"));
     let has_files = !project.project().variables().is_empty();
     let keep_barrier = barrier.or((!has_files).then_some("Missing variables file"));
     let act = |ui: &mut Ui, [text, name]: [&str; 2], barrier: Option<&str>| {
@@ -196,16 +185,17 @@ pub(crate) fn actions(
             .wrap_mode(TextWrapMode::Extend);
         new_row_unless_fits(ui, text);
         let id = ui.scope_id().with(name);
+        // Rows go with their values, and lines come and go above them.
+        let is_same = |last: &Vec<Row>, rows: &Vec<Row>| {
+            last.len() == rows.len() && last.iter().zip(rows).all(|(last, row)| last.is_same(row))
+        };
+        let held = steady::barrier(ui, id, &rows.to_vec(), is_same);
+        let barrier = barrier.or(held);
         let response = crate::bars::keyed(ui, id, |ui| ui.add_enabled(barrier.is_none(), button));
         response.widget_info(|| WidgetInfo::labeled(Role::Button, barrier.is_none(), name));
-        let is_down = response.is_pointer_button_down_on();
-        let rows = since_begin(ui, id.with("rows"), is_down, rows.to_vec());
         let is_clicked = response.clicked();
-        if is_clicked && pointer.is_some() {
-            ui.data_mut(|data| data.insert_temp(resting, response.rect));
-        }
         hovered(response, name, barrier);
-        is_clicked.then_some(rows)
+        is_clicked.then(|| rows.to_vec())
     };
     acts.extend(act(ui, labels.keep, keep_barrier).map(Act::Keep));
     acts.extend(act(ui, labels.revert, barrier).map(Act::Revert));

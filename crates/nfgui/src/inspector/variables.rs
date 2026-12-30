@@ -19,15 +19,15 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, Button, Color32, Layout, Rect, Response, RichText, Role, ScrollArea, Sense,
-    TextEdit, TextStyle, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
+    Align, Align2, Button, Color32, Layout, Rect, RichText, Role, ScrollArea, Sense, TextEdit,
+    TextStyle, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use nf_app::{
     Snapshot, SortDirection, StrayReason, StrayValue, TunableParam, Variable, VariableColumn,
     VariableFilter, VariableOrder, VariableTable,
 };
-use nf_core::model::ParamKind;
+use nf_core::model::{HierarchicalName, ParamKind};
 use nf_diagram::Picture;
 
 use super::device::{self, Side, cover};
@@ -72,9 +72,6 @@ pub struct VariablePanel {
     filter: VariableFilter,
     /// Follows from the project and the filter.
     list: Option<List>,
-    /// Button that the pointer has clicked and not left. The one of another param can take
-    /// its place, so a repeated click would change that one.
-    clicked: Option<Rect>,
 }
 
 /// Rows for a state of the project.
@@ -98,8 +95,6 @@ struct Cells {
 /// Look of a row.
 struct Row {
     cells: Cells,
-    /// The pointer has not left a button since its click.
-    is_resting: bool,
 }
 
 impl List {
@@ -143,10 +138,6 @@ impl VariablePanel {
         device: Option<Side<'_>>,
         requests: &mut Vec<Request>,
     ) {
-        let pointer = ui.input(|input| input.pointer.latest_pos());
-        let is_there = |place: &Rect| pointer.is_some_and(|pointer| place.contains(pointer));
-        self.clicked = self.clicked.filter(is_there);
-
         self.show_bar(ui);
         let mut form = Form {
             inspector,
@@ -284,16 +275,10 @@ impl VariablePanel {
                     let mut ui = ui.new_child(builder);
                     let row = Row {
                         cells: Cells::new(rect, form.device.is_some()),
-                        is_resting: self.clicked.is_some(),
                     };
-                    let button = match variable {
+                    match variable {
                         Variable::Param(param) => row.param(&mut ui, form, param, requests),
                         Variable::Stray(stray) => row.stray(&mut ui, form, stray),
-                    };
-                    if let Some(button) = button
-                        && button.clicked_by(eframe::egui::PointerButton::Primary)
-                    {
-                        self.clicked = Some(button.rect);
                     }
                 }
             });
@@ -302,14 +287,14 @@ impl VariablePanel {
 }
 
 impl Row {
-    /// Shows a param. Returns the button that takes its value out of the file.
+    /// Shows a param.
     fn param(
         &self,
         ui: &mut Ui,
         form: &mut Form<'_>,
         param: &TunableParam,
         requests: &mut Vec<Request>,
-    ) -> Option<Response> {
+    ) {
         let name = param.name.as_str();
         let [first, value, default, kind, file, last] = self.cells.own;
         let button = Button::new(name).frame_when_inactive(false).truncate();
@@ -354,13 +339,14 @@ impl Row {
         let facts = [default_text.trim_end(), &kind_text, file_text];
         info(ui, default.union(file), name, &facts, "");
 
-        param.given.as_ref()?;
-        let name = format!("{USE_DEFAULT}{name}");
-        Some(self.button(ui, form, last, icon::ERASER, &name, &param.name))
+        if param.given.is_some() {
+            let name = format!("{USE_DEFAULT}{name}");
+            take_out(ui, form, last, icon::ERASER, &name, &param.name);
+        }
     }
 
-    /// Shows a value that no param takes. Returns the button that removes it.
-    fn stray(&self, ui: &mut Ui, form: &mut Form<'_>, stray: &StrayValue) -> Option<Response> {
+    /// Shows a value that no param takes.
+    fn stray(&self, ui: &mut Ui, form: &mut Form<'_>, stray: &StrayValue) {
         let name = stray.name.as_str();
         let [first, value, default, kind, file, last] = self.cells.own;
         let color = ui.visuals().warn_fg_color;
@@ -388,32 +374,25 @@ impl Row {
         info(ui, first.union(file), name, &facts, &help);
 
         // Without the graph, the value is not known to be superfluous.
-        if stray.reason == StrayReason::Unknown {
-            return None;
+        if stray.reason != StrayReason::Unknown {
+            let name = format!("{REMOVE}{name}");
+            take_out(ui, form, last, icon::TRASH, &name, &stray.name);
         }
-        let name = format!("{REMOVE}{name}");
-        Some(self.button(ui, form, last, icon::TRASH, &name, &stray.name))
     }
+}
 
-    fn button(
-        &self,
-        ui: &mut Ui,
-        form: &mut Form<'_>,
-        place: Rect,
-        icon: &str,
-        name: &str,
-        param: &nf_core::model::HierarchicalName,
-    ) -> Response {
-        let is_possible = !self.is_resting;
-        let response = within(ui, place, "button", |ui| {
-            values::use_default(form, ui, icon, name, param, is_possible)
-        });
-        if self.is_resting {
-            let help = format!("{name}\nMove the pointer away before the next click");
-            return response.on_disabled_hover_text(help);
-        }
-        response
-    }
+/// Shows the button of a row that takes a value out of its file.
+fn take_out(
+    ui: &mut Ui,
+    form: &mut Form<'_>,
+    place: Rect,
+    icon: &str,
+    name: &str,
+    param: &HierarchicalName,
+) {
+    within(ui, place, "button", |ui| {
+        values::use_default(form, ui, icon, name, param);
+    });
 }
 
 fn title(column: VariableColumn) -> &'static str {

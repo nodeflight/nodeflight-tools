@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Board, Cause, Device, Link, Live, Matched, files, params};
+use super::{Board, Cause, Device, Link, Live, files, params};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -48,15 +48,6 @@ pub struct View<'a> {
     pub device: &'a Device,
     /// Comparison with the open project; `None` without a present state.
     pub verdict: Option<&'a Verdict>,
-    /// Why the actions on values wait after a change of these.
-    pub hold: Option<&'static str>,
-}
-
-impl<'a> View<'a> {
-    /// Returns the values beside those of the project, as [`Device::matched`] does.
-    pub fn matched(&self) -> Option<Matched<'a>> {
-        Some(self.device.matched()?.held(self.hold))
-    }
 }
 
 /// Shows the connection.
@@ -117,7 +108,7 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
                 }
                 schedules(ui, board);
                 ui.separator();
-                let matched = view.matched();
+                let matched = view.device.matched();
                 let refusals = &device.refusals;
                 let relation = verdict.map(|verdict| &verdict.relation);
                 let values = &contents.values;

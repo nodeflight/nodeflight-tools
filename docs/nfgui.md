@@ -708,8 +708,8 @@ while the files have errors, the values are read-only.
 - An entry belongs to its param when the order changes. When the row leaves the view, by a
   scroll or a change of the project, the text is applied to that param, or a message tells why
   not.
-- After a click on the button of a row, these buttons are dimmed until the pointer leaves the
-  place of the click, since another row can be there now.
+- The button of a row that has moved is dimmed for 0.5 s, since that of another row was at its
+  place. [Values of the device](#values-of-the-device) has the rule.
 
 A value in a file that no param takes has a row in the warning color, before the params in
 every order. The project loads with such a value, and the netlist does not have it:
@@ -1157,10 +1157,11 @@ A frame in the warning color is around the field of a value that differs. The va
   of the param has changed since.
 - After `Device can have the new value`, the write was sent and its answer is missing. The field
   shows what the device has once it answers.
-- After a click on one of the buttons, they are all dimmed until the pointer leaves the
-  place of the click, since the button of another param can be there now.
-- When the values on the device change other than by an action in this window, these buttons are
-  dimmed for 0.5 s, those of the other params too, since their rows can move. An entry goes on.
+- A button of the table acts when it has been at its place in the window for 0.5 s, with the same
+  values of the device and the project. Until then it is dimmed. This holds for every change: a
+  value, the end of a check, a line above it that comes or goes, a scroll, another size of the
+  panel, and the user's own action before. An entry in a field goes on.
+- A button that is down when it moves or its values change has no effect.
 - The reason why a button has had no effect is in the panel Device. Messages name no value of
   the device.
 

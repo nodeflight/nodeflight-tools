@@ -22,7 +22,8 @@ mod ai;
 mod device;
 mod support;
 
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, Pos2, ViewportId, vec2};
@@ -31,6 +32,7 @@ use nfcp::param::Value;
 use nfcp::simulator::{Fault, Trigger};
 use nfgui::{PanelKind, ViewCommand};
 
+use ai::Client;
 use device::{Bench, PORT, usb};
 use support::{Editor, Place, TOP};
 
@@ -362,20 +364,16 @@ fn a_foreign_change_holds_the_actions_for_a_moment() {
     bench.pass_until(&mut editor, |editor| shows(editor, GAIN, "15.0"));
 }
 
-/// A write of the window shows the value that the user has entered.
+/// The actions have another effect after a write of the window too.
 #[test]
-fn an_own_change_holds_no_action() {
+fn an_own_change_holds_the_actions_for_a_moment() {
     let place = Place::new();
-    let (bench, mut editor) = connected("gui_params_no_hold", &place);
-    bench.pass(Duration::from_secs(1));
-    editor.wait(0.6);
+    let (bench, mut editor) = connected("gui_params_own_hold", &place);
     send(&mut editor, DEVICE_GAIN, "12.5");
-    // The new value can come a frame before the end of the write, which makes the field one to
-    // type in again.
-    bench.pass_until(&mut editor, |editor| {
-        editor.has(KEEP_GAIN) && editor.is_enabled_field(DEVICE_GAIN)
-    });
-    assert!(editor.is_enabled(KEEP_GAIN) && editor.is_enabled(REVERT_GAIN));
+    bench.pass_until(&mut editor, |editor| editor.has(KEEP_GAIN));
+    assert!(!editor.is_enabled(KEEP_GAIN) && !editor.is_enabled(REVERT_GAIN));
+    bench.pass_until(&mut editor, |editor| can_click(editor, KEEP_GAIN));
+    assert!(editor.is_enabled(REVERT_GAIN));
 }
 
 /// Lets the device have other values of two params, and changes one of them again before the
@@ -429,6 +427,287 @@ fn one_changed_value_leaves_the_others_to_be_reverted() {
     assert_eq!(on_device(&bench, "lp/gain"), "13.0");
     assert_eq!(on_device(&bench, "gen/amp"), "1.0");
     assert!(!editor.is_enabled("Undo"));
+}
+
+/// Opens the editor with a client that edits, and a device that has other values of `lp/gain`
+/// and `rate`. Both have a row in the panel Device, and one of `gen/amp` comes above them.
+fn with_two_rows(name: &str) -> (Place, Bench, Editor, Client) {
+    let place = with_rate();
+    let bench = Bench::running(name, &place);
+    let mut editor = bench.open(&place);
+    let client = ai::admit(&mut editor, "Edit");
+    // The message about the copied configuration can lie over the panels.
+    editor.wait(10.0);
+    bench.connect(&mut editor);
+    editor.harness.set_size(vec2(1900.0, 900.0));
+    show(&mut editor, PanelKind::Variables);
+    show(&mut editor, PanelKind::Device);
+    set_elsewhere(&bench, "lp/gain=12");
+    set_elsewhere(&bench, "rate=100");
+    bench.pass_until(&mut editor, |editor| {
+        editor.has("2 values differ from the project") && can_click(editor, "Keep rate in project")
+    });
+    (place, bench, editor, client)
+}
+
+/// Runs single frames until the panel Device has a number of rows. Returns whether the actions
+/// can be used in the first of these frames.
+#[track_caller]
+fn first_frame(editor: &mut Editor, count: usize) -> bool {
+    let end = Instant::now() + Duration::from_secs(20);
+    let title = format!("{count} value");
+    while !editor.has_part(&title) {
+        assert!(Instant::now() < end, "{}", editor.texts());
+        thread::sleep(Duration::from_millis(1));
+        editor.steps(1);
+    }
+    let names = ["Keep lp/gain in project", "Revert lp/gain on device"];
+    let [keep, revert] = names.map(|name| editor.is_enabled(name));
+    assert_eq!(keep, revert);
+    keep
+}
+
+/// Clicks where a button was before the rows have moved. Another one is there now, and the
+/// click has no effect.
+#[track_caller]
+fn click_before_notice(bench: &Bench, editor: &mut Editor, aim: Pos2, present: &str) {
+    let rect = editor.harness.get_by_label(present).rect();
+    assert!(rect.contains(aim), "{present} is at {rect:?}, not {aim:?}");
+    let writes = executed(bench, SET);
+    let before = kept(editor);
+    editor.pointer(aim);
+    editor.button(aim, true, Modifiers::NONE);
+    editor.button(aim, false, Modifiers::NONE);
+    bench.pass(Duration::from_secs(1));
+    editor.wait(0.6);
+    assert!(editor.is_enabled(present), "the hold has ended");
+    editor.settle();
+    assert_eq!(executed(bench, SET), writes);
+    assert_eq!(kept(editor), before);
+}
+
+/// Returns the values of the project.
+fn kept(editor: &Editor) -> [String; 3] {
+    ["gen/amp", "lp/gain", "rate"].map(|name| editor.value(&format!("Variable {name}")))
+}
+
+/// The rows move at the end of the check, which is some time after the edit.
+#[test]
+fn an_edit_that_moves_the_rows_holds_the_actions() {
+    let (_place, bench, mut editor, _client) = with_two_rows("gui_params_rows");
+    let revert = editor.center("Revert lp/gain on device");
+    editor.type_into("Variable gen/amp", "2");
+    editor.harness.key_press(Key::Enter);
+    assert!(!first_frame(&mut editor, 3));
+    click_before_notice(&bench, &mut editor, revert, "Revert gen/amp on device");
+
+    for (aimed, present, count) in [
+        ("Keep lp/gain in project", "Keep rate in project", 2),
+        ("Keep rate in project", "Keep lp/gain in project", 3),
+    ] {
+        let aim = editor.center(aimed);
+        let shift = if count == 3 {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::NONE
+        };
+        let keys = Modifiers::COMMAND | shift;
+        editor.harness.key_press_modifiers(keys, Key::Z);
+        assert!(!first_frame(&mut editor, count));
+        click_before_notice(&bench, &mut editor, aim, present);
+    }
+    assert_eq!(on_device(&bench, "gen/amp"), "1.0");
+    assert_eq!(on_device(&bench, "lp/gain"), "12.0");
+}
+
+/// The rows move at the end of the check, when the hold after the edit of a client can be over.
+#[test]
+fn an_edit_of_a_client_holds_the_actions_from_the_end_of_its_check() {
+    let (_place, bench, mut editor, client) = with_two_rows("gui_params_rows_client");
+    let aim = editor.center("Revert lp/gain on device");
+    let files = [VARIABLES, TOP, "lib/nf-wave/sine_gen.nfgraph"];
+    let batch = r#"[{"op": "set_value", "name": "gen/amp", "value": 2.0}]"#;
+    ai::during(&mut editor, || {
+        let edit = ai::batch(&client, &files, batch);
+        client.json("apply_commands", &edit)
+    });
+    // The hold after the edit is over in the second one of these frames.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !editor.has("3 values differ from the project") {
+        assert!(Instant::now() < end, "{}", editor.texts());
+        let time = editor.harness.ctx.input(|input| input.time);
+        editor.harness.input_mut().time = Some(time + 0.6);
+        editor.steps(1);
+    }
+    editor.harness.input_mut().time = None;
+    assert!(!first_frame(&mut editor, 3));
+    click_before_notice(&bench, &mut editor, aim, "Revert gen/amp on device");
+}
+
+/// The next row can come under the pointer, which a double click would reach.
+#[test]
+fn an_own_action_that_moves_the_rows_holds_the_others() {
+    for (action, name) in [
+        ("Keep rate in project", "keep"),
+        ("Revert rate on device", "revert"),
+    ] {
+        let (_place, bench, mut editor, _client) = with_two_rows(&format!("gui_params_own_{name}"));
+        editor.click(action);
+        bench.pass(Duration::from_secs(2));
+        assert!(!first_frame(&mut editor, 1), "{action}");
+        editor.wait(0.6);
+        assert!(first_frame(&mut editor, 1), "{action}");
+    }
+}
+
+#[test]
+fn a_release_on_a_row_that_has_moved_does_nothing() {
+    let (_place, bench, mut editor, _client) = with_two_rows("gui_params_release");
+    editor.type_into("Variable gen/amp", "2");
+    // The focus leaves the field, which has an undo of its own.
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.settle();
+    editor.undo();
+    editor.settle();
+    assert!(editor.has("2 values differ from the project"));
+    for (aimed, present, count) in [
+        ("Revert lp/gain on device", "Revert gen/amp on device", 3),
+        ("Keep lp/gain in project", "Keep rate in project", 2),
+    ] {
+        editor.wait(0.6);
+        let aim = editor.center(aimed);
+        editor.pointer(aim);
+        editor.button(aim, true, Modifiers::NONE);
+        let writes = executed(&bench, SET);
+        let shift = if count == 3 {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::NONE
+        };
+        let keys = Modifiers::COMMAND | shift;
+        editor.harness.key_press_modifiers(keys, Key::Z);
+        assert!(
+            !first_frame(&mut editor, count),
+            "{aimed}\n{}",
+            editor.texts()
+        );
+        let before = kept(&editor);
+        // The hold lasts as long as the button is down.
+        editor.wait(1.0);
+        assert!(!editor.is_enabled(present));
+        assert!(editor.harness.get_by_label(present).rect().contains(aim));
+        editor.button(aim, false, Modifiers::NONE);
+        bench.pass(Duration::from_secs(1));
+        editor.wait(0.6);
+        editor.settle();
+        assert_eq!(executed(&bench, SET), writes);
+        assert_eq!(kept(&editor), before);
+    }
+}
+
+/// The rule does not ask what has moved the buttons. Another size of the window does as well.
+#[test]
+fn another_size_of_the_window_holds_the_actions() {
+    let (_place, _bench, mut editor, _client) = with_two_rows("gui_params_size");
+    const NAMES: [&str; 2] = ["Keep lp/gain in project", "Revert lp/gain on device"];
+    let before = editor.center(NAMES[0]);
+    editor.harness.set_size(vec2(1700.0, 900.0));
+    editor.steps(1);
+    assert_ne!(editor.center(NAMES[0]), before);
+    for name in NAMES {
+        assert!(!editor.is_enabled(name), "{name}");
+    }
+    editor.wait(0.6);
+    for name in NAMES {
+        assert!(editor.is_enabled(name), "{name}");
+    }
+}
+
+/// Opens the panel Variables with a value of `gen/offset` and `lp/gain` in the project and
+/// others on the device. Their rows follow each other below the one of `gen/amp`.
+fn with_neighbours(name: &str) -> (Place, Bench, Editor) {
+    let place = Place::new();
+    let (bench, mut editor) = connected(name, &place);
+    // The panel has every row in view, so it does not scroll to a field or a reason.
+    editor.harness.set_size(vec2(1900.0, 1600.0));
+    editor.enter("Variable gen/offset", "3");
+    set_elsewhere(&bench, "gen/offset=1");
+    set_elsewhere(&bench, "lp/gain=12");
+    bench.pass_until(&mut editor, |editor| {
+        can_click(editor, REVERT_GAIN) && can_click(editor, "Revert variable gen/offset on device")
+    });
+    (place, bench, editor)
+}
+
+/// Clicks where a button of `lp/gain` was before the line of a reason has moved the rows. The
+/// same button of `gen/offset` is there now, and has no effect.
+#[track_caller]
+fn click_after_line(bench: &Bench, editor: &mut Editor, aim: Pos2, present: &str) {
+    let names = ["gen/offset", "lp/gain"].map(|name| format!("Variable {name}"));
+    let before = names.each_ref().map(|name| editor.value(name));
+    let writes = executed(bench, SET);
+    let rect = editor.harness.get_by_label(present).rect();
+    assert!(rect.contains(aim), "{present} is at {rect:?}, not {aim:?}");
+    for name in [present, REVERT_GAIN, KEEP_GAIN, "Use default of lp/gain"] {
+        assert!(!editor.is_enabled(name), "{name}");
+    }
+    editor.pointer(aim);
+    editor.button(aim, true, Modifiers::NONE);
+    editor.button(aim, false, Modifiers::NONE);
+    bench.pass(Duration::from_secs(1));
+    editor.wait(0.6);
+    assert!(editor.is_enabled(present), "the hold has ended");
+    editor.settle();
+    assert_eq!(executed(bench, SET), writes);
+    assert_eq!(names.each_ref().map(|name| editor.value(name)), before);
+}
+
+/// The line is as high as a row.
+#[test]
+fn the_line_of_a_reason_holds_the_buttons_of_the_rows() {
+    let (_place, bench, mut editor) = with_neighbours("gui_params_line");
+    for (aimed, present) in [
+        (REVERT_GAIN, "Revert variable gen/offset on device"),
+        (KEEP_GAIN, "Keep variable gen/offset in project"),
+        ("Use default of lp/gain", "Use default of gen/offset"),
+    ] {
+        let aim = editor.center(aimed);
+        editor.type_into("Device variable gen/amp", "abc");
+        editor.harness.key_press(Key::Enter);
+        editor.steps(1);
+        click_after_line(&bench, &mut editor, aim, present);
+
+        // The rows move back when the line goes.
+        editor.click("Device variable gen/amp");
+        editor.harness.key_press(Key::Escape);
+        editor.steps(1);
+        assert_eq!(editor.center(aimed), aim);
+        assert!(!editor.is_enabled(aimed));
+        editor.wait(0.6);
+        assert!(editor.is_enabled(aimed));
+    }
+}
+
+/// The answer of the device comes after the user has gone on.
+#[test]
+fn a_late_refusal_by_the_device_holds_the_buttons_of_the_rows() {
+    let (_place, bench, mut editor) = with_neighbours("gui_params_line_late");
+    let aim = editor.center(REVERT_GAIN);
+    let simulator = bench.device().simulator();
+    simulator.inject(Fault::Fail(1), Trigger::on(SET.0, SET.1));
+    editor.type_into("Device variable gen/amp", "2");
+    editor.key(Modifiers::NONE, Key::Enter);
+    editor.wait(1.0);
+    assert_eq!(editor.center(REVERT_GAIN), aim);
+    assert!(editor.is_enabled(REVERT_GAIN));
+    bench.pass_until(&mut editor, |editor| editor.center(REVERT_GAIN) != aim);
+    click_after_line(
+        &bench,
+        &mut editor,
+        aim,
+        "Revert variable gen/offset on device",
+    );
+    assert_eq!(on_device(&bench, "gen/offset"), "1.0");
 }
 
 /// Value of the gain in the Inspector, on the device and in the project.

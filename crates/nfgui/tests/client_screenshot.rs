@@ -139,13 +139,14 @@ fn a_picture_shows_the_window_after_the_last_answer() {
     let (_, edited) = edited.expect("window has a picture");
     assert!(edited != before);
     editor.settle();
-    let selected = ai::during(&mut editor, || {
+    ai::during(&mut editor, || {
         let revision = json!({TOP: ai::revision(&client, TOP)});
         let target = json!({"graph": TOP, "items": [{"block": "gen"}], "revision": revision});
-        client.json("show", &target);
-        call(&client)
+        client.json("show", &target)
     });
-    let (_, selected) = selected.expect("window has a picture");
+    // The buttons of the inspector are dimmed at first.
+    editor.wait(0.6);
+    let selected = shoot(&mut editor, &client);
     assert!(selected != edited && selected == shown(&mut editor));
 }
 
@@ -643,6 +644,8 @@ fn a_call_that_has_given_up_leaves_no_picture() {
         assert_eq!(answer.expect_err("window rests"), silent);
         editor.wait(0.5);
         editor.click("Variables");
+        // The buttons of the rows are dimmed at first.
+        editor.wait(0.6);
         let picture = shoot(&mut editor, &client);
         assert!(picture == shown(&mut editor));
         editor.click("Problems");
