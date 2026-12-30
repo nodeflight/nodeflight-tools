@@ -305,6 +305,36 @@ fn the_program_does_not_end_during_an_update() {
 }
 
 #[test]
+fn an_update_moves_no_button_of_the_panel() {
+    let mut bench = Bench::connected("steady");
+    let head = |editor: &Editor| {
+        ["Disconnect", OPEN, "Live values"].map(|name| editor.harness.get_by_label(name).rect())
+    };
+    let before = head(&bench.editor);
+    bench.open();
+    bench.choose();
+    bench.paced.hold(Step::Write);
+    bench.editor.press(START);
+    bench.until("write", |editor| !editor.is_enabled("Disconnect"));
+    assert_eq!(head(&bench.editor), before);
+
+    // The panel has the notice below its buttons once the window is closed.
+    bench.editor.key(Modifiers::NONE, Key::Escape);
+    let notice = bench
+        .editor
+        .harness
+        .get_by_label("Keep USB cable in")
+        .rect();
+    assert!(notice.top() > before[2].bottom());
+    assert_eq!(head(&bench.editor), before);
+    bench.paced.release();
+    bench.until("end", |editor| editor.has(UPDATED));
+    let id = bench.new.id();
+    bench.until("connection", |editor| editor.has(&id));
+    assert_eq!(head(&bench.editor), before);
+}
+
+#[test]
 fn the_end_of_the_program_asks_about_a_repair() {
     let mut bench = Bench::connected("repair");
     bench.open();

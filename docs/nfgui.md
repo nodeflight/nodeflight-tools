@@ -1040,6 +1040,12 @@ button, and the [firmware](#firmware-update) after a click on the button that na
 window has one device at a time, with or without a project, and keeps it
 when another project opens.
 
+The panel begins with `Connect...` or `Disconnect`, `Update firmware...` and `Live values`. They
+have the same place in every state of the connection, and a scroll leaves them there, except in a
+low panel. The progress of a firmware update and a board that needs repair are shown directly below
+them. The section [Files](#files-of-the-device) follows, and then the comparison, the state and the
+params, whose length changes without the user.
+
 ### Connect
 
 `Connect device` in the menu of the window, or `Connect...` in the panel Device, opens a

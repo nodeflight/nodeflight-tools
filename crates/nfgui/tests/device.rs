@@ -24,6 +24,7 @@ mod support;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use eframe::egui::Rect;
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Key, Modifiers, ViewportId, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -954,4 +955,88 @@ fn a_device_with_nothing_loaded_runs_no_project() {
     // The boot file includes a file that the card does not have.
     assert!(editor.has_part("stopped at "), "{}", editor.texts());
     assert!(editor.has("Load stopped, device runs no complete configuration"));
+}
+
+/// Returns the places of what the panel has in every state of a connection.
+fn head(editor: &Editor) -> [Rect; 3] {
+    ["Disconnect", "Update firmware...", "Live values"].map(|name| {
+        let nodes = editor.harness.query_all_by_label(name);
+        // The menu of the window is closed, so the panel has the only one.
+        let places: Vec<Rect> = nodes.map(|node| node.rect()).collect();
+        assert_eq!(places.len(), 1, "{name}");
+        places[0]
+    })
+}
+
+#[test]
+fn a_lost_link_moves_no_button() {
+    let place = Place::new();
+    let bench = Bench::running("gui_steady_lost", &place);
+    let mut editor = bench.connected(&place);
+    bench.pass_comparison(&mut editor);
+    let before = head(&editor);
+    let files = editor.harness.get_by_label("Open files").rect();
+    bench.device().unplug(Some(0));
+    bench.pass_until(&mut editor, |editor| editor.has_part("Link to device lost"));
+    editor.steps(2);
+    assert_eq!(head(&editor), before);
+    let lost = editor.harness.get_by_label_contains("Link to device lost");
+    assert!(lost.rect().top() > before[2].bottom());
+
+    bench.device().unplug(None);
+    bench.pass_until(&mut editor, |editor| editor.has(RUNS));
+    editor.steps(2);
+    assert_eq!(head(&editor), before);
+    let after = editor.harness.get_by_label("Open files").rect();
+    assert_eq!(after, files);
+
+    // The way to a connection has the place of the way out of it.
+    editor.press("Disconnect");
+    let connect = editor.harness.get_by_label("Connect...").rect();
+    assert_eq!(connect.min, before[0].min);
+    for (name, place) in [
+        ("Update firmware...", before[1]),
+        ("Live values", before[2]),
+    ] {
+        assert_eq!(editor.harness.get_by_label(name).rect(), place, "{name}");
+    }
+}
+
+#[test]
+fn the_end_of_the_comparison_moves_no_button() {
+    let place = Place::new();
+    let bench = Bench::running("gui_steady_compared", &place);
+    let mut editor = bench.connected(&place);
+    assert!(!editor.has("Device has the values of the project"));
+    let before = head(&editor);
+    let files = editor.harness.get_by_label("Open files").rect();
+    bench.pass_comparison(&mut editor);
+    editor.steps(2);
+    assert_eq!(head(&editor), before);
+    let after = editor.harness.get_by_label("Open files").rect();
+    assert_eq!(after, files);
+}
+
+/// The buttons stay when the user scrolls to the end of the panel. In a low panel, they would
+/// leave no place for the rest, and scroll with it.
+#[test]
+fn a_scroll_leaves_the_buttons() {
+    const LAST: &str = "Device has the values of the project";
+    let place = Place::new();
+    let bench = Bench::running("gui_steady_scroll", &place);
+    let mut editor = bench.connected(&place);
+    bench.pass_comparison(&mut editor);
+    for (height, stays) in [(480.0, true), (260.0, false)] {
+        editor.harness.set_size(vec2(1200.0, height));
+        editor.steps(3);
+        editor.reveal("Disconnect");
+        let before = head(&editor);
+        let files = editor.harness.get_by_label("Open files").rect();
+        editor.reveal(LAST);
+        let after = editor.harness.get_by_label("Open files").rect();
+        assert!(after.top() < files.top(), "no scroll at {height}");
+        assert_eq!(head(&editor) == before, stays, "{height}");
+        let last = editor.harness.get_by_label(LAST).rect();
+        assert!(last.bottom() < height, "{last} at {height}");
+    }
 }

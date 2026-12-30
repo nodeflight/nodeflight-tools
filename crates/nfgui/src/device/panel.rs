@@ -41,6 +41,8 @@ const NAMES: f32 = 64.0;
 const LEAST: f32 = 70.0;
 /// Greatest number of refused sources in a tooltip.
 const REFUSED: usize = 12;
+/// Height of the panel from which on its buttons stay when the content scrolls.
+const LOW: f32 = 280.0;
 
 /// Device as the window shows it in a frame.
 #[derive(Clone, Copy)]
@@ -51,114 +53,114 @@ pub struct View<'a> {
 }
 
 /// Shows the connection.
+///
+/// Lines come and go without the user, such as those about a lost link or the comparison with the
+/// project. No button is below one of them, except for those of the params, so that a click finds
+/// the button that the user has seen.
 pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: &mut Vec<Request>) {
-    let View {
-        device, verdict, ..
-    } = view;
+    let device = view.device;
+    // Shorter content moves a panel that the user has scrolled. In a low panel, the content would
+    // have no place beside the buttons.
+    let is_low = ui.available_height() < LOW;
+    if !is_low {
+        buttons(ui, device, requests);
+        ui.separator();
+    }
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        revealing(ui, |ui| match &device.link {
-            Link::Disconnected(cause) => {
-                ui.label("Not connected");
-                if let Cause::Ended(end) = cause {
-                    error(ui, ended(end));
-                    if let End::Silent { others, .. } = end {
-                        self::others(ui, others);
-                    }
-                }
-                ui.add_space(4.0);
-                let can_connect = !device.updates.is_working();
-                let button = ui.add_enabled(can_connect, Button::new("Connect..."));
-                let button = button.on_hover_text("Choose the port of a device");
-                let button = button.on_disabled_hover_text("Firmware update runs");
-                if button.clicked() {
-                    requests.push(Request::ChooseDevice);
-                }
-                updates(ui, device, requests);
+        revealing(ui, |ui| {
+            if is_low {
+                buttons(ui, device, requests);
                 ui.separator();
-                live(ui, &device.live, requests);
             }
-            Link::Opening { port, .. } => {
-                ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
-                ui.add_space(4.0);
-                disconnect(ui, device, requests);
-                updates(ui, device, requests);
-                ui.separator();
-                live(ui, &device.live, requests);
-            }
-            Link::Working { port, board, .. } => {
-                let path = port.path.display();
-                ui.add(
-                    Label::new(format!("Firmware update in place of connection at {path}")).wrap(),
-                );
-                ui.add_space(4.0);
-                disconnect(ui, device, requests);
-                updates(ui, device, requests);
-                ui.separator();
-                live(ui, &device.live, requests);
-                ui.separator();
-                ui.weak("Last state");
-                state(ui, port, board);
-            }
-            Link::Connected {
-                port,
-                board,
-                refusal,
-                contents,
-                ..
-            } => {
-                if let Some(verdict) = verdict {
-                    compared(ui, verdict);
-                }
-                if let Some(reason) = refusal {
-                    error(ui, format!("Device gives no state: {reason}"));
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    disconnect(ui, device, requests);
-                    age(ui, board);
-                });
-                updates(ui, device, requests);
-                ui.separator();
-                live(ui, &device.live, requests);
-                ui.separator();
-                state(ui, port, board);
-                if let Some(place) = verdict.and_then(|verdict| verdict.place.as_ref()) {
-                    self::place(ui, place, document, requests);
-                }
-                schedules(ui, board);
-                ui.separator();
-                let matched = view.device.matched();
-                let refusals = &device.refusals;
-                let relation = verdict.map(|verdict| &verdict.relation);
-                let values = &contents.values;
-                params::show(ui, values, matched, refusals, relation, document, requests);
-                ui.separator();
-                files::show(ui, &contents.folders, device.file(), requests);
-            }
-            Link::Lost {
-                port, board, error, ..
-            } => {
-                let place = match port.usb_serial() {
-                    Some(serial) => format!("USB device with serial {serial}"),
-                    None => port.path.display().to_string(),
-                };
-                self::error(ui, format!("Link to device lost, next attempts at {place}"));
-                ui.add(Label::new(RichText::new(error).weak()).wrap());
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    disconnect(ui, device, requests);
-                    age(ui, board);
-                });
-                updates(ui, device, requests);
-                ui.separator();
-                live(ui, &device.live, requests);
-                ui.separator();
-                ui.weak("Last state");
-                state(ui, port, board);
-                schedules(ui, board);
-            }
+            content(ui, view, document, requests);
         });
     });
+}
+
+/// Shows the buttons that are there in every state, each one always at the same place, and below
+/// them what the user has to know of an update.
+fn buttons(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+    ui.horizontal(|ui| match &device.link {
+        Link::Disconnected(_) => connect(ui, device, requests),
+        Link::Opening { .. } | Link::Working { .. } => disconnect(ui, device, requests),
+        Link::Connected { board, .. } | Link::Lost { board, .. } => {
+            disconnect(ui, device, requests);
+            age(ui, board);
+        }
+    });
+    // Work on the device as a whole. A button that cannot act now is dimmed and not left out, as
+    // the row would have others at its place.
+    ui.horizontal_wrapped(|ui| {
+        update(ui, requests);
+    });
+    live(ui, &device.live, requests);
+    device.updates.summary(ui);
+}
+
+/// Shows what is known of the device.
+fn content(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: &mut Vec<Request>) {
+    let View { device, verdict } = view;
+    match &device.link {
+        Link::Disconnected(cause) => {
+            ui.label("Not connected");
+            if let Cause::Ended(end) = cause {
+                error(ui, ended(end));
+                if let End::Silent { others, .. } = end {
+                    self::others(ui, others);
+                }
+            }
+        }
+        Link::Opening { port, .. } => {
+            ui.add(Label::new(format!("Connecting to {}", port.path.display())).wrap());
+        }
+        Link::Working { port, board, .. } => {
+            let path = port.path.display();
+            let text = format!("Firmware update in place of connection at {path}");
+            ui.add(Label::new(text).wrap());
+            ui.separator();
+            ui.weak("Last state");
+            state(ui, port, board);
+        }
+        Link::Connected {
+            port,
+            board,
+            refusal,
+            contents,
+            ..
+        } => {
+            files::show(ui, &contents.folders, device.file(), requests);
+            ui.separator();
+            if let Some(verdict) = verdict {
+                compared(ui, verdict, document, requests);
+            }
+            if let Some(reason) = refusal {
+                error(ui, format!("Device gives no state: {reason}"));
+            }
+            ui.separator();
+            state(ui, port, board);
+            schedules(ui, board);
+            ui.separator();
+            let matched = device.matched();
+            let refusals = &device.refusals;
+            let relation = verdict.map(|verdict| &verdict.relation);
+            let values = &contents.values;
+            params::show(ui, values, matched, refusals, relation, document, requests);
+        }
+        Link::Lost {
+            port, board, error, ..
+        } => {
+            let place = match port.usb_serial() {
+                Some(serial) => format!("USB device with serial {serial}"),
+                None => port.path.display().to_string(),
+            };
+            self::error(ui, format!("Link to device lost, next attempts at {place}"));
+            ui.add(Label::new(RichText::new(error).weak()).wrap());
+            ui.separator();
+            ui.weak("Last state");
+            state(ui, port, board);
+            schedules(ui, board);
+        }
+    }
 }
 
 /// Shows the switch for the values at the wires, and what keeps them away. The text comes and goes
@@ -196,6 +198,16 @@ fn error(ui: &mut Ui, text: String) {
     ui.add(Label::new(text).wrap());
 }
 
+fn connect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+    let can_connect = !device.updates.is_working();
+    let button = ui.add_enabled(can_connect, Button::new("Connect..."));
+    let button = button.on_hover_text("Choose the port of a device");
+    let button = button.on_disabled_hover_text("Firmware update runs");
+    if button.clicked() {
+        requests.push(Request::ChooseDevice);
+    }
+}
+
 fn disconnect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
     let button = ui.add_enabled(!device.updates.is_writing(), Button::new("Disconnect"));
     let button = button.on_disabled_hover_text("Firmware is being written");
@@ -204,14 +216,13 @@ fn disconnect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
     }
 }
 
-/// Shows the way to the window for updates, and what that window has while it is hidden.
-fn updates(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+/// Shows the way to the window for updates.
+fn update(ui: &mut Ui, requests: &mut Vec<Request>) {
     let button = ui.button("Update firmware...");
     let button = button.on_hover_text("Write a firmware build or a backup to the board");
     if button.clicked() {
         requests.push(Request::Device(Act::OpenUpdate));
     }
-    device.updates.summary(ui);
 }
 
 /// Shows the age of an old state in a line that is there in any case. It comes and goes with the
@@ -269,7 +280,12 @@ fn chip(chip: &Option<ChipId>) -> String {
 }
 
 /// Tells how the device compares with the project.
-fn compared(ui: &mut Ui, verdict: &Verdict) {
+fn compared(
+    ui: &mut Ui,
+    verdict: &Verdict,
+    document: Option<&Document>,
+    requests: &mut Vec<Request>,
+) {
     let relation = &verdict.relation;
     let color = match relation {
         Relation::Same(_) => ui.visuals().strong_text_color(),
@@ -286,6 +302,11 @@ fn compared(ui: &mut Ui, verdict: &Verdict) {
         | Relation::SameValues(_) => ui.visuals().text_color(),
     };
     ui.add(Label::new(RichText::new(relation.text()).color(color)).wrap());
+    // The text of a stopped load above this button is always the same.
+    if let Some(place) = &verdict.place {
+        self::place(ui, place, document, requests);
+        ui.add_space(4.0);
+    }
     if relation.basis() == Some(Basis::Unsaved) {
         let text = "Compared with the unsaved changes of the project";
         ui.add(Label::new(RichText::new(text).weak()).wrap());

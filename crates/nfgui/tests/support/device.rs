@@ -239,8 +239,8 @@ impl Bench {
 
     /// Clicks a button of the panel Device, and waits for a text or a button.
     ///
-    /// The comparison with the project has lines above the buttons. A click just before a change
-    /// of their number misses its button, see [`Bench::pass_comparison`].
+    /// The comparison with the project has lines above the buttons of the params. A click just
+    /// before a change of their number misses its button, see [`Bench::pass_comparison`].
     #[track_caller]
     pub fn act(&self, editor: &mut Editor, button: &str, next: &str) {
         editor.reveal(button);
