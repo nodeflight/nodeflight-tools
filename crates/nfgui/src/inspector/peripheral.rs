@@ -19,8 +19,8 @@
 
 use eframe::egui::{Label, RichText, Ui};
 use nf_app::{InstanceState, NamedPeripheral, TagState};
-use nf_core::catalog::{Instance, Resource, ResourceKind, Slot};
-use nf_core::compile::{AllocatedPeripheral, Availability};
+use nf_core::catalog::{Instance, Mismatch, Resource, ResourceKind, Slot};
+use nf_core::compile::{AllocatedPeripheral, Availability, Party};
 use nf_core::model::{Block, Named};
 
 use super::block::NONE;
@@ -138,6 +138,7 @@ fn tag(
                     TagState::Conflict { part, with } => {
                         (format!("{part} also in {}", with.tag), value)
                     }
+                    TagState::Mismatch(found) => (mismatch(&found), value),
                     TagState::Used(by) => (format!("used by {}", by.block), None),
                 };
                 Entry { text, note, value }
@@ -184,6 +185,7 @@ fn instance(form: &mut Form<'_>, ui: &mut Ui, site: Site<'_>, named: NamedPeriph
                     InstanceState::Blocked { slot, by } => {
                         format!("{slot} used by {}", user(by))
                     }
+                    InstanceState::Mismatch(found) => mismatch(&found),
                 };
                 let is_available = choice.state.is_available();
                 Entry {
@@ -315,6 +317,22 @@ pub(crate) fn user(peripheral: &AllocatedPeripheral) -> String {
         [] => format!("{tag} of the device"),
         [first, ..] if first.block == *tag => tag.clone(),
         [first, ..] => format!("{tag} of {}", first.block),
+    }
+}
+
+/// Returns for a list why an instance cannot share hardware with others in use.
+fn mismatch(found: &Mismatch<Party<'_>>) -> String {
+    match found {
+        Mismatch::Rate { holder, held, .. } => {
+            format!("timer at {held} Hz for {}", user(holder.peripheral))
+        }
+        Mismatch::Mode { holder, held, .. } => {
+            format!("timer in mode {held} for {}", user(holder.peripheral))
+        }
+        Mismatch::Interrupt { holder } => {
+            format!("edge interrupt used by {}", user(holder.peripheral))
+        }
+        Mismatch::Interrupts { .. } => "no edge interrupt left".to_owned(),
     }
 }
 

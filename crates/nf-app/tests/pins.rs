@@ -173,6 +173,7 @@ fn available_instances_have_no_conflict() {
                     blocked += 1;
                     assert!(!found.is_empty(), "{}", choice.name);
                 }
+                InstanceState::Mismatch(found) => panic!("{}: {found:?}", choice.name),
                 InstanceState::Used(_) => {
                     used += 1;
                     let is_duplicate = |text: &String| text.starts_with("Duplicate instance ");
@@ -192,6 +193,85 @@ fn available_instances_have_no_conflict() {
         free > 10 && blocked > 0 && used > 0,
         "{free} free, {blocked} blocked, {used} used"
     );
+}
+
+/// Returns the project with a schedule of 1000 Hz on `tim4_ch1`, and a catalog that tells
+/// the rate of the servos.
+fn shared_timers() -> Memory {
+    const HARDWARE: &str = "servo-wave.nfhw";
+    const TOP: &str = "system.nfgraph";
+    let mut files = projects::servo_wave();
+    let files = &mut files;
+    let servo = "catalog/modules/servo.nfmod";
+    let clock = "catalog/modules/sch_timer.nfmod";
+    projects::edit(files, servo, "version=1", "version=2");
+    projects::edit(files, clock, "version=1", "version=2");
+    projects::edit(files, servo, "type=pwm", "type=pwm rate=50");
+    projects::edit(files, clock, "type=pwm", "type=pwm rate=frequency");
+    let timer = "catalog/hw/timer.nfperiph";
+    projects::edit(files, timer, "first=1", "first=1 shared=#true");
+    let more = "peripheral clk instance=tim4_ch1\nperipheral motion_cs";
+    projects::edit(files, HARDWARE, "peripheral motion_cs", more);
+    let more = "schedule tick priority=1
+block tick module=sch_timer { at 500 0; arg timer=clk schedule=tick frequency=1000; }
+block accel_map";
+    projects::edit(files, TOP, "block accel_map", more);
+    support::open(files, SERVO)
+}
+
+#[test]
+fn channels_of_a_timer_with_another_rate_agree_with_the_compiler() {
+    let mut workspace = shared_timers();
+    let project = snapshot(&workspace);
+    let (block, argument) = (name("tick"), name("timer"));
+    let mut found = Vec::new();
+    for choice in project.instance_choices(&block, &argument) {
+        let edit = project.choose_instance(&block, &argument, &name(choice.name));
+        if edit.commands.is_empty() {
+            assert!(choice.state.is_available());
+            continue;
+        }
+        let errors = errors(&mut workspace, &edit);
+        let is_rate = |text: &String| text.starts_with("Different rates ");
+        let is_mismatch = matches!(choice.state, InstanceState::Mismatch(_));
+        // What the instance has besides hides the rate from the list.
+        if !matches!(
+            choice.state,
+            InstanceState::Used(_) | InstanceState::Blocked { .. }
+        ) {
+            assert_eq!(errors.iter().any(is_rate), is_mismatch, "{}", choice.name);
+        }
+        if is_mismatch {
+            assert!(!choice.state.is_available());
+            found.push(choice.name);
+        }
+        workspace.undo(Origin::User).expect("step is there");
+    }
+    // The servos have a channel of each of these timers.
+    let is_of = |timer: &str| found.iter().any(|name| name.starts_with(timer));
+    assert!(
+        is_of("tim2_") && is_of("tim3_") && !is_of("tim4_"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_tag_whose_timer_has_another_rate_says_so() {
+    let mut workspace = shared_timers();
+    let spare = r#"{"op": "add_peripheral", "name": "spare", "instance": "tim3_ch1"}"#;
+    support::apply(&mut workspace, Origin::User, spare).expect("tag is free");
+    let project = snapshot(&workspace);
+    let choices = project.tag_choices("tick", "timer");
+    let state = |tag: &str| {
+        let choice = choices.iter().find(|choice| choice.peripheral.tag == tag);
+        choice.expect("tag fits").state
+    };
+    assert_eq!(state("clk"), TagState::Free);
+    let TagState::Mismatch(found) = state("spare") else {
+        panic!("{:?}", state("spare"));
+    };
+    let holder = found.holder().expect("another one has the timer");
+    assert_eq!(holder.peripheral.tag, "pwm2");
 }
 
 #[test]

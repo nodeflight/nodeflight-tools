@@ -485,24 +485,45 @@ fn the_pins_of_a_block_are_under_the_pointer() {
     );
 }
 
-#[test]
-fn a_timer_with_two_rates_is_in_the_panel() {
-    let place = place(|files| {
-        let servo = "catalog/modules/servo.nfmod";
-        let clock = "catalog/modules/sch_timer.nfmod";
-        projects::edit(files, servo, "version=1", "version=2");
-        projects::edit(files, clock, "version=1", "version=2");
-        projects::edit(files, servo, "type=pwm", "type=pwm rate=50");
-        projects::edit(files, clock, "type=pwm", "type=pwm rate=frequency");
-        let timer = "catalog/hw/timer.nfperiph";
-        projects::edit(files, timer, "first=1", "first=1 shared=#true");
-        let more = "peripheral clk instance=tim4_ch1\nperipheral motion_cs";
-        projects::edit(files, HARDWARE, "peripheral motion_cs", more);
-        let more = "schedule tick priority=1
+/// Adds a schedule of 1000 Hz on `tim4_ch1`, and lets the catalog tell that the servos have
+/// 50 Hz.
+fn share_timers(files: &mut Files) {
+    let servo = "catalog/modules/servo.nfmod";
+    let clock = "catalog/modules/sch_timer.nfmod";
+    projects::edit(files, servo, "version=1", "version=2");
+    projects::edit(files, clock, "version=1", "version=2");
+    projects::edit(files, servo, "type=pwm", "type=pwm rate=50");
+    projects::edit(files, clock, "type=pwm", "type=pwm rate=frequency");
+    let timer = "catalog/hw/timer.nfperiph";
+    projects::edit(files, timer, "first=1", "first=1 shared=#true");
+    let more = "peripheral clk instance=tim4_ch1\nperipheral motion_cs";
+    projects::edit(files, HARDWARE, "peripheral motion_cs", more);
+    let more = "schedule tick priority=1
 block tick module=sch_timer { at 500 0; arg timer=clk schedule=tick frequency=1000; }
 block accel_map";
-        projects::edit(files, TOP, "block accel_map", more);
-    });
+    projects::edit(files, TOP, "block accel_map", more);
+}
+
+#[test]
+fn a_timer_with_another_rate_is_dimmed() {
+    let place = place(share_timers);
+    let mut editor = open(&place);
+    editor.select("tick");
+    editor.push("Instance of timer");
+    editor.write("tim3");
+    let rate = "timer at 50 Hz for pwm2 of servo_2".to_owned();
+    assert_eq!(reason(&editor, "tim3_ch1"), Some(rate));
+    editor.key(Modifiers::NONE, Key::Escape);
+    editor.select("servo_1");
+    editor.push("Instance of pwm_out");
+    editor.write("tim4");
+    let rate = "timer at 1000 Hz for clk of tick".to_owned();
+    assert_eq!(reason(&editor, "tim4_ch2"), Some(rate));
+}
+
+#[test]
+fn a_timer_with_two_rates_is_in_the_panel() {
+    let place = place(share_timers);
     let mut editor = open_with_panel(&place);
     assert!(!editor.has_part("Different rates"));
     editor.apply(r#"[{"op": "change_peripheral", "name": "clk", "instance": "tim3_ch1"}]"#);

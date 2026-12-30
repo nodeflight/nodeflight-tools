@@ -26,7 +26,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Snapshot, Version, natural};
-use nf_core::compile::{AllocatedPeripheral, Allocation, Clash, Conflict, PeripheralOwner};
+use nf_core::compile::{AllocatedPeripheral, Allocation, Conflict, PeripheralOwner};
 use nf_core::model::Name;
 use nf_diagram::{Edit, ItemId};
 
@@ -358,12 +358,10 @@ fn is_shared(conflicts: &[Conflict<'_>], own: &AllocatedPeripheral) -> bool {
         } => *peripheral == own || *holder == own,
         Conflict::Shared { peripheral, clash } => {
             *peripheral == own
-                || match clash {
-                    Clash::Rate { holder, .. }
-                    | Clash::Mode { holder, .. }
-                    | Clash::Interrupt { holder, .. } => holder.peripheral == own,
-                    Clash::Interrupts { .. } => false,
-                }
+                || clash
+                    .reason
+                    .holder()
+                    .is_some_and(|holder| holder.peripheral == own)
         }
         Conflict::Resource { .. } => false,
     })

@@ -58,6 +58,7 @@ mod peripheral;
 mod quantity;
 mod range;
 mod resource;
+mod sharing;
 pub mod symbol;
 mod units;
 
@@ -81,6 +82,8 @@ pub use module::{
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};
 pub use range::{Bounds, Number};
+pub(crate) use sharing::Usage;
+pub use sharing::{Demand, Mismatch};
 pub use units::{Unit, Units};
 
 pub use crate::reader::Location;

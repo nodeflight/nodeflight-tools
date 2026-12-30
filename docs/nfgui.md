@@ -622,6 +622,10 @@ which pins and DMA streams it has. The inspector shows these fields below the ar
   the block of the user. This covers the peripherals of the device itself, such as those of
   the SD card. A list with more than 10 lines has a filter, which finds the pins of an
   instance as well. The height of the list follows the lines that match.
+- An instance whose timer has another rate or mode for a block in use is dimmed too, with
+  the rate and the user: `timer at 50 Hz for pwm2 of servo_2`. So is a pin whose edge
+  interrupt another one has. A peripheral with such an instance has the same text, and can be
+  chosen, since its instance can change afterwards.
 - With `none` as the argument, the choice of an instance makes a new peripheral with the name
   of the block, and gives it to the block in the same step. A block with several peripherals
   has the name of the argument in it: `motion_cs`.
@@ -662,8 +666,9 @@ block or the instance: `tim3` with `Free pins` lists the free pins of this timer
 After a click on a button that removes a peripheral, these buttons are dimmed until the
 pointer leaves the place of the click, since another peripheral is there now.
 
-The editor does not know every limit of the chip. Two channels of a timer share its
-frequency, and two pins with the same number on different ports share an external interrupt.
+The editor does not know every limit of the chip. It knows what the
+[descriptions](formats/nfhw.md#shared-hardware) of the catalog tell about shared timers and
+edge interrupts, and not whether a timer can have a rate at all.
 
 ### Variables
 

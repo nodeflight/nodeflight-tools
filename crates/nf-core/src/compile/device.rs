@@ -21,8 +21,7 @@ use std::collections::BTreeMap;
 
 use nf_kdl::LineIndex;
 
-use super::allocation::Demand;
-use crate::catalog::{ArgumentKind, Catalog, Export, Instance, Resource, components};
+use crate::catalog::{ArgumentKind, Catalog, Demand, Export, Instance, Resource, components};
 use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::model::LoadedProject;
 use crate::netlist::{

@@ -22,8 +22,10 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use nf_core::catalog::{ArgumentKind, Instance, PeripheralFilter, Resource};
-use nf_core::compile::{AllocatedPeripheral, Allocation, Availability, PeripheralUse};
+use nf_core::catalog::{ArgumentKind, Demand, Instance, Mismatch, PeripheralFilter, Resource};
+use nf_core::compile::{
+    AllocatedPeripheral, Allocation, Availability, Party, PeripheralUse, demand,
+};
 use nf_core::model::{self, ArgumentValue, BlockKind, Name, Named};
 
 use crate::command::Command;
@@ -60,6 +62,8 @@ pub enum TagState<'a> {
         part: &'a str,
         with: &'a AllocatedPeripheral,
     },
+    /// Unused, and its instance cannot share hardware with others in use.
+    Mismatch(Mismatch<Party<'a>>),
     /// Another argument names it.
     Used(&'a PeripheralUse),
 }
@@ -83,6 +87,8 @@ pub enum InstanceState<'a> {
         slot: &'a str,
         by: &'a AllocatedPeripheral,
     },
+    /// It cannot share hardware with others in use, such as a timer with another rate.
+    Mismatch(Mismatch<Party<'a>>),
 }
 
 /// Resource that a slot accepts.
@@ -126,6 +132,8 @@ struct Site<'a> {
     block: &'a model::Block,
     argument: &'a str,
     accepts: PeripheralFilter,
+    /// What the module asks of the hardware that the peripheral shares.
+    demand: Demand,
     /// Whether the module takes no other peripheral.
     is_only: bool,
 }
@@ -221,17 +229,23 @@ impl Snapshot {
             return Vec::new();
         };
         let peripherals = module.arguments.iter().filter_map(|a| match &a.kind {
-            ArgumentKind::Peripheral { request, .. } => Some((a.name.as_str(), request.filter())),
+            ArgumentKind::Peripheral { request, .. } => {
+                let demand = demand(block, module, request);
+                Some((a.name.as_str(), request.filter(), demand))
+            }
             _ => None,
         });
         let peripherals: Vec<_> = peripherals.collect();
         let is_only = peripherals.len() == 1;
-        let sites = peripherals.into_iter().map(|(argument, accepts)| Site {
-            block,
-            argument,
-            accepts,
-            is_only,
-        });
+        let sites = peripherals
+            .into_iter()
+            .map(|(argument, accepts, demand)| Site {
+                block,
+                argument,
+                accepts,
+                demand,
+                is_only,
+            });
         sites.collect()
     }
 
@@ -252,14 +266,16 @@ impl Snapshot {
                 let is_other = |u: &&PeripheralUse| u.block != block || u.argument != argument;
                 let state = match peripheral.uses().iter().find(is_other) {
                     Some(other) => TagState::Used(other),
-                    None => conflict(allocation, peripheral).unwrap_or(TagState::Free),
+                    None => conflict(allocation, peripheral)
+                        .or_else(|| self.mismatch(peripheral, site.demand))
+                        .unwrap_or(TagState::Free),
                 };
                 TagChoice { peripheral, state }
             })
             .collect();
         let rank = |choice: &TagChoice<'_>| match choice.state {
             TagState::Free => 0,
-            TagState::Conflict { .. } => 1,
+            TagState::Conflict { .. } | TagState::Mismatch(_) => 1,
             TagState::Used(_) => 2,
         };
         choices.sort_by(|a, b| {
@@ -267,6 +283,20 @@ impl Snapshot {
             rank(a).cmp(&rank(b)).then_with(names)
         });
         choices
+    }
+
+    /// Returns why a peripheral that no other argument names cannot share its hardware.
+    fn mismatch<'a>(
+        &'a self,
+        own: &'a AllocatedPeripheral,
+        demand: Demand,
+    ) -> Option<TagState<'a>> {
+        let name = own.instance()?;
+        let instance = self.project().catalog().hardware.instance(name)?;
+        let found = self
+            .allocation()
+            .mismatch(name, instance, &own.tag, demand)?;
+        Some(TagState::Mismatch(found))
     }
 
     /// Returns the interface of a peripheral, also of one with an error in its slots.
@@ -300,11 +330,15 @@ impl Snapshot {
             .map(|(name, instance)| {
                 let state = match allocation.instance(name, tag) {
                     Availability::Used(by) => InstanceState::Used(by),
-                    free => match (allocation.obstacle(instance, tag), free) {
-                        (Some((slot, by)), _) => InstanceState::Blocked { slot, by },
-                        (None, Availability::Idle(by)) => InstanceState::Idle(by),
-                        (None, _) => InstanceState::Free,
-                    },
+                    free => {
+                        let mismatch = allocation.mismatch(name, instance, tag, site.demand);
+                        match (allocation.obstacle(instance, tag), mismatch, free) {
+                            (Some((slot, by)), ..) => InstanceState::Blocked { slot, by },
+                            (None, Some(found), _) => InstanceState::Mismatch(found),
+                            (None, None, Availability::Idle(by)) => InstanceState::Idle(by),
+                            (None, None, _) => InstanceState::Free,
+                        }
+                    }
                 };
                 InstanceChoice {
                     name,
