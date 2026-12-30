@@ -385,6 +385,8 @@ directory of the scenario.
   then derives the inputs of the module from the wires, in the order of their
   names. Where a loop has several places for its feedback delay at the same
   distance, the order in the description of the module decides on the device.
-- A record is held in memory, for each scenario that runs at the same time.
+- The values of the signals with a limit are held in memory, for each scenario that runs
+  at the same time: 4 bytes per sample of a float, 1 of a bool. The evaluation of a limit
+  of a bool takes 24 bytes per sample more. A signal that is only recorded takes none.
 - `variables` files apply by name, also when `test` names another graph than the
   top graph.

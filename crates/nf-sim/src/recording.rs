@@ -100,8 +100,9 @@ pub enum RecordingError {
 }
 
 impl Recording {
-    /// Reads the values of the channels `signals`, given by name and type, and
-    /// checks that the record has one sample for each run of the clock.
+    /// Checks that the record has the channels `signals`, given by name and type, and one
+    /// sample for each run of the clock. Keeps the values of the channels for which
+    /// `is_kept` is true, 4 bytes for a float and 1 for a bool.
     ///
     /// The times of a record count from its first sample, so the times of the
     /// values are those of [`Clock::runs`].
@@ -110,15 +111,25 @@ impl Recording {
         clock: &Clock,
         duration: SimulatedTime,
         signals: impl IntoIterator<Item = (&'n str, SignalType)>,
+        is_kept: impl Fn(&str) -> bool,
     ) -> Result<Self, RecordingError> {
         let mut indices = Vec::new();
         let mut channels = BTreeMap::new();
         for (name, signal_type) in signals {
-            let mut found = record.header().channels.iter();
-            let index = found.position(|channel| channel.name.as_str() == name);
-            let index = index.ok_or_else(|| RecordingError::Missing(name.to_owned()))?;
-            indices.push((name, index));
-            channels.insert(name.to_owned(), Values::new(signal_type));
+            let mut found = record.header().channels.iter().enumerate();
+            let found = found.find(|(_, channel)| channel.name.as_str() == name);
+            let (index, channel) = found.ok_or_else(|| RecordingError::Missing(name.to_owned()))?;
+            if channel.value_type != record_type(signal_type) {
+                return Err(RecordingError::Type {
+                    channel: name.to_owned(),
+                    expected: signal_type,
+                    found: channel.value_type,
+                });
+            }
+            if is_kept(name) {
+                indices.push((name, index));
+                channels.insert(name.to_owned(), Values::new(signal_type));
+            }
         }
         let mut runs = clock.run_times(duration);
         let mut start_us = None;

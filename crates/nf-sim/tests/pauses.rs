@@ -260,7 +260,7 @@ fn a_record_has_the_samples_of_the_runs_that_take_place() {
         let record = record(steps);
         let reader = Reader::new(&record[..]).expect("header is valid");
         let channels = [("y", SignalType::Float)];
-        let recording = Recording::read(reader, clock, microseconds(6000), channels);
+        let recording = Recording::read(reader, clock, microseconds(6000), channels, |_| true);
         recording.map(|recording| recording.floats("y").to_vec())
     };
     let middle = paused(1000, &[(1000, 3000)]);

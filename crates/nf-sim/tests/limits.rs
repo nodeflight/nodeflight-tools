@@ -442,7 +442,7 @@ fn a_record_has_one_sample_per_run() {
         let record = record(samples);
         let reader = Reader::new(&record[..]).expect("header is valid");
         let channels = [(channel, signal_type)];
-        let recording = Recording::read(reader, &clock, microseconds(12_000), channels);
+        let recording = Recording::read(reader, &clock, microseconds(12_000), channels, |_| true);
         recording.map_err(|error| error.to_string())
     };
     let read = |samples: &[(u32, u32, f32)], channel: &str| {
@@ -457,6 +457,18 @@ fn a_record_has_one_sample_per_run() {
         read(&good, "flag"),
         error("Invalid type of channel flag, expected float, found bool")
     );
+    // The values of the other channel are not kept, and its type counts.
+    let part = |flag| {
+        let record = record(&good);
+        let reader = Reader::new(&record[..]).expect("header is valid");
+        let channels = [("a", SignalType::Float), ("flag", flag)];
+        let is_kept = |name: &str| name == "a";
+        Recording::read(reader, &clock, microseconds(12_000), channels, is_kept)
+    };
+    let recording = part(SignalType::Bool).expect("record is complete");
+    assert_eq!(recording.floats("a"), [1.0, 2.0, 3.0]);
+    assert!(recording.bools("flag").is_empty());
+    assert!(part(SignalType::Float).is_err());
     let bools = read_as(&good, "flag", SignalType::Bool).expect("channel is a bool");
     assert_eq!(bools.bools("flag"), [true; 3]);
     assert!(bools.floats("flag").is_empty());

@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 
@@ -128,18 +128,14 @@ pub fn simulate(
         checks,
     };
     let text = report.to_text();
-    let mut files = vec![
+    let files = [
         file(TEXT_REPORT, text.clone().into_bytes()),
         file(JSON_REPORT, report.to_json().into_bytes()),
     ];
-    for path in &records {
-        let bytes = fs::read(path).map_err(|error| unreadable(path, &error))?;
-        files.push(file(&file_name(path), bytes));
-    }
     if stop.is_requested() {
         return Err(Failure::Stopped);
     }
-    output.write(&files).map_err(Failure::Run)?;
+    output.write_with(&files, &records).map_err(Failure::Run)?;
     Ok(Checked {
         verdict: report.verdict(),
         text,
@@ -253,7 +249,10 @@ fn read_records(
         let outputs = bench.outputs.iter();
         let outputs = outputs.filter(|output| *output.schedule == *schedule);
         let channels = outputs.map(|output| (output.channel.as_str(), output.limits.signal_type()));
-        let recording = Recording::read(reader, clock, duration, channels);
+        let recording = Recording::read(reader, clock, duration, channels, |channel| {
+            let mut outputs = bench.outputs.iter();
+            outputs.any(|output| output.channel == channel && !output.limits.is_empty())
+        });
         let recording = recording.map_err(|error| failed(&error))?;
         recordings.insert(schedule.into_owned(), recording);
     }

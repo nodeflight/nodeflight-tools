@@ -17,7 +17,7 @@
 //! Directory that a program fills with its output.
 
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -91,6 +91,12 @@ impl OutputDirectory {
     /// Writes the files in their order. After a failure, removes what it
     /// has written. The error is the text to print.
     pub fn write(&self, files: &[OutputFile]) -> Result<(), String> {
+        self.write_with(files, &[])
+    }
+
+    /// Writes files as [`Self::write`], then copies of the files at `sources` under their
+    /// names, without holding one in memory.
+    pub fn write_with(&self, files: &[OutputFile], sources: &[PathBuf]) -> Result<(), String> {
         if !self.exists {
             fs::create_dir(&self.path).map_err(|error| cannot_write(&self.path, &error))?;
         }
@@ -98,6 +104,13 @@ impl OutputDirectory {
         for file in files {
             let path = self.path.join(&file.name);
             if let Err(error) = write_new(&path, &file.bytes, &mut created) {
+                self.remove(&created);
+                return Err(cannot_write(&path, &error));
+            }
+        }
+        for source in sources {
+            let path = self.path.join(source.file_name().unwrap_or_default());
+            if let Err(error) = copy_new(source, &path, &mut created) {
                 self.remove(&created);
                 return Err(cannot_write(&path, &error));
             }
@@ -306,10 +319,23 @@ fn cannot_write(path: &Path, error: &io::Error) -> String {
 /// Writes a file that does not exist, and adds it to `created` as soon as it
 /// does.
 fn write_new(path: &Path, bytes: &[u8], created: &mut Vec<PathBuf>) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    created.push(path.to_owned());
+    let mut file = create_new(path, created)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Copies a file as [`write_new`] writes one.
+fn copy_new(source: &Path, path: &Path, created: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut source = File::open(source)?;
+    let mut file = create_new(path, created)?;
+    io::copy(&mut source, &mut file)?;
+    file.sync_all()
+}
+
+fn create_new(path: &Path, created: &mut Vec<PathBuf>) -> io::Result<File> {
+    let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    created.push(path.to_owned());
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -345,7 +371,15 @@ mod tests {
         let left = fs::read_dir(&empty).expect("directory exists");
         assert_eq!(left.count(), 1);
 
-        directory.write(&files[..2]).expect("files are written");
+        // A source that is missing fails after the files are written.
+        let sources = [root.join("source"), root.join("none")];
+        fs::write(&sources[0], "s").expect("file is written");
+        assert!(directory.write_with(&files[..2], &sources).is_err());
+        assert_eq!(fs::read_dir(&empty).expect("directory exists").count(), 1);
+
+        let written = directory.write_with(&files[..2], &sources[..1]);
+        written.expect("files are written");
+        assert_eq!(fs::read(empty.join("source")).expect("file exists"), b"s");
         assert_eq!(fs::read(empty.join("b")).expect("file exists"), b"a");
         assert!(OutputDirectory::check(&empty).is_err());
         assert!(OutputDirectory::check(&empty.join("b")).is_err());
