@@ -210,6 +210,18 @@ fn a_hover_in_a_netlist_tells_the_argument() {
     add(&mut memory, "/w/build", tree("examples/bench/build"));
     let found = hovered(&memory, "/w/build/bench.nfnet", "sch sl|ow");
     assert!(found.contains("rate 100 Hz"), "{found}");
+    // A firmware that calculates the rate has no argument for it.
+    let (path, rate) = (
+        "/w/catalog/modules/sch_decim.nfmod",
+        "    arg out_frequency",
+    );
+    let old = text(&memory, path).to_owned();
+    let end = old.find(rate).expect("module has the argument");
+    memory.insert(path.to_owned(), format!("{}}}\n", &old[..end]).into_bytes());
+    let netlist = text(&memory, "/w/build/bench.nfnet").replace("fast slow 10 100", "fast slow 4");
+    memory.insert("/w/build/bench.nfnet".to_owned(), netlist.into_bytes());
+    let found = hovered(&memory, "/w/build/bench.nfnet", "sch sl|ow");
+    assert!(found.contains("rate 250 Hz"), "{found}");
     let units = hovered(&firmware(), "/fw/src/module/math/calculus.nfmod", "x*ti|me");
     assert!(units.contains("unit s"), "{units}");
 }

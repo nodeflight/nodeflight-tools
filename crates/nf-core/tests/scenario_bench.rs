@@ -898,6 +898,34 @@ fn a_rate_of_a_module_is_the_rate_of_the_project() {
     assert_eq!(found(&wrong), (replaced.to_owned(), Vec::new()));
 }
 
+/// The firmware calculates the period of the schedule, so no argument can be wrong.
+#[test]
+fn a_divider_without_a_rate_of_its_own_follows_the_scenario() {
+    let top = DRIVEN.replace(" out_frequency=100", "");
+    let scenario = "schedule fast frequency=500 override=#true\nrecord b.out";
+    let mut files = files(&top, "", scenario);
+    let mut changed = 0;
+    for (path, bytes) in &mut files {
+        if path.ends_with("/sch_decim.nfmod") {
+            let text = String::from_utf8(bytes.clone()).expect("file is UTF-8");
+            let end = text.find("    arg out_frequency");
+            let end = end.expect("module has the argument");
+            *bytes = format!("{}}}\n", &text[..end]).into_bytes();
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    with_bench(&files, "s.nfscen", |bench| {
+        let files = compiled(bench).files;
+        let line = b" sch_decim fast slow 10\n";
+        let has_line = |bytes: &[u8]| bytes.windows(line.len()).any(|own| own == line);
+        assert!(files.iter().any(|file| has_line(&file.bytes)));
+        assert_eq!(texts(&bench.warnings), [""; 0]);
+        let slow = bench.schedule("slow").expect("bench has the schedule");
+        assert!((slow.clock.hertz() - 50.0).abs() < 1e-9);
+    });
+}
+
 #[test]
 fn a_rate_of_the_scenario_that_makes_out_frequency_wrong_is_a_warning() {
     let check = |top: &str, scenario: &str, expected: &[&str]| {

@@ -20,7 +20,7 @@
 use super::design::{Argument, Block, BlockId, Design, Link, ScheduleId, Slot, Transition};
 use super::order::Execution;
 use super::value::Constant;
-use crate::catalog::{self, ArgumentKind, Direction, RateSource, Signal};
+use crate::catalog::{self, ArgumentKind, Direction, Divider, RateSource, Signal};
 use crate::diagnostic::{Diagnostic, Severity};
 
 /// Code of the warnings about rates.
@@ -37,12 +37,6 @@ pub(super) struct Timing<'a, 'p> {
 
 impl<'a, 'p> Timing<'a, 'p> {
     pub(super) fn new(design: &'a Design<'p, Argument<'p>>, executions: &[Execution]) -> Self {
-        let mut rates = vec![None; design.schedules.len()];
-        for block in &design.blocks {
-            for (argument, schedule) in block.schedules(Direction::Out) {
-                rates[schedule.0] = rate(block, argument);
-            }
-        }
         // The blocks of an earlier stage run first in their schedule.
         let mut places = vec![0; design.blocks.len()];
         let blocks = executions.iter().flat_map(Execution::blocks);
@@ -51,7 +45,7 @@ impl<'a, 'p> Timing<'a, 'p> {
         }
         Self {
             design,
-            rates,
+            rates: rates(design),
             places,
         }
     }
@@ -148,19 +142,79 @@ impl<'a, 'p> Timing<'a, 'p> {
     }
 }
 
-/// Returns the rate of the schedule that a block drives by the argument
-/// `schedule`; `None` when it is not known.
-pub(super) fn rate<'p, A: Slot<'p>>(
-    block: &Block<'p, A>,
-    schedule: &catalog::Argument,
-) -> Option<Constant> {
+/// Rate of a schedule as its source tells it.
+#[derive(Clone, Copy)]
+enum Source {
+    Unknown,
+    Fixed(Constant),
+    Divided { by: i32, from: ScheduleId },
+}
+
+/// Returns the rate of each schedule in Hz; `None` when it is not known.
+pub(super) fn rates<'p, A: Slot<'p>>(design: &Design<'p, A>) -> Vec<Option<Constant>> {
+    let mut sources = vec![Source::Unknown; design.schedules.len()];
+    for block in &design.blocks {
+        for (argument, schedule) in block.schedules(Direction::Out) {
+            sources[schedule.0] = source(block, argument).unwrap_or(Source::Unknown);
+        }
+    }
+    let schedules = 0..sources.len();
+    schedules.map(|index| resolve(&sources, index)).collect()
+}
+
+fn source<'p, A: Slot<'p>>(block: &Block<'p, A>, schedule: &catalog::Argument) -> Option<Source> {
     match block.module.rate_source(schedule)? {
-        RateSource::Module(rate) => Some(Constant::Float(rate.hertz())),
+        RateSource::Module(rate) => Some(Source::Fixed(Constant::Float(rate.hertz()))),
         RateSource::Argument(index) => match block.arguments.get(index)?.value() {
-            Some(Argument::Constant(rate)) => Some(rate),
+            Some(Argument::Constant(rate)) => Some(Source::Fixed(rate)),
             _ => None,
         },
+        RateSource::Divided(divider) => {
+            let (from, by) = divided(block, divider)?;
+            Some(Source::Divided { by, from })
+        }
     }
+}
+
+/// Returns the schedule that a divider follows, and the factor.
+pub(super) fn divided<'p, A: Slot<'p>>(
+    block: &Block<'p, A>,
+    divider: Divider,
+) -> Option<(ScheduleId, i32)> {
+    let value = |index: usize| block.arguments.get(index)?.value();
+    match (value(divider.source)?, value(divider.factor)?) {
+        (Argument::Schedule(from), Argument::Constant(Constant::Int(by))) if by > 0 => {
+            Some((from, by))
+        }
+        _ => None,
+    }
+}
+
+/// Follows the dividers to a rate. An integer stays one where the factors divide it.
+fn resolve(sources: &[Source], index: usize) -> Option<Constant> {
+    let mut factor = 1_i64;
+    let mut index = index;
+    // A chain without a circle has at most one step per schedule.
+    for _ in sources {
+        match sources[index] {
+            Source::Unknown => return None,
+            Source::Fixed(rate) if factor == 1 => return Some(rate),
+            Source::Fixed(Constant::Int(rate)) if i64::from(rate) % factor == 0 => {
+                let rate = i64::from(rate) / factor;
+                return i32::try_from(rate).ok().map(Constant::Int);
+            }
+            Source::Fixed(rate) => {
+                #[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                let rate = (rate.number()? / factor as f64) as f32;
+                return Some(Constant::Float(rate));
+            }
+            Source::Divided { by, from } => {
+                factor = factor.checked_mul(by.into())?;
+                index = from.0;
+            }
+        }
+    }
+    None
 }
 
 fn shown(rate: Option<Constant>) -> String {

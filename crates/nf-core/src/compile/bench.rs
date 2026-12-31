@@ -63,7 +63,7 @@ use super::stages::Stages;
 use super::timing::RATE_WARNING;
 use super::value::Constant;
 use super::{Resolution, order, quantity, timing};
-use crate::catalog::{self, ArgumentKind, Direction, Module};
+use crate::catalog::{self, ArgumentKind, DIVIDER_FACTOR, DIVIDER_MODULE, Direction, Module};
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::model::simulation::{Pause, Pauses};
 use crate::model::{
@@ -85,10 +85,8 @@ const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
 /// Module that stops a schedule of [`SOURCE_MODULE`] for some time, with the
 /// arguments for the start and the end in microseconds.
 const PAUSE_MODULE: (&str, &str, &str) = ("sch_sim_pause", "after", "until");
-/// Module that drives a schedule by the runs of another one, with the argument
-/// for their number.
-const DIVIDER_MODULE: (&str, &str) = ("sch_decim", "decimation_factor");
-/// Argument of [`DIVIDER_MODULE`] with the rate of the schedule that it drives.
+/// Argument of [`DIVIDER_MODULE`] with the rate of the schedule that it drives, in
+/// descriptions of a firmware that does not calculate it.
 const DIVIDED_RATE: &str = "out_frequency";
 /// Argument of the modules of the simulation with their schedule.
 const SCHEDULE: &str = "schedule";
@@ -321,15 +319,21 @@ fn project_rate(draft: &Draft<'_>, schedule: &str) -> Option<f64> {
     let mut schedule = schedule;
     while seen.insert(schedule) {
         let mut blocks = draft.blocks.iter();
-        let (source, argument) =
-            blocks.find_map(|block| Some((block, driving_argument(draft, block, schedule)?)))?;
-        if source.module.name != DIVIDER_MODULE.0 {
-            return Some(timing::rate(source, argument)?.number()? / divisor);
+        let source = blocks.find(|block| driving_argument(draft, block, schedule).is_some())?;
+        if source.module.name != DIVIDER_MODULE {
+            return Some(rate_of(draft, schedule)?.number()? / divisor);
         }
-        divisor *= f64::from(integer(source, DIVIDER_MODULE.1)?);
+        divisor *= f64::from(integer(source, DIVIDER_FACTOR)?);
         schedule = &draft.schedule(source.run_by()?).name.value;
     }
     None
+}
+
+/// Returns the rate that the source of a schedule tells; `None` when it is not known.
+fn rate_of(draft: &Draft<'_>, schedule: &str) -> Option<Constant> {
+    let mut schedules = draft.schedules.iter();
+    let index = schedules.position(|own| *own.name.value == *schedule)?;
+    timing::rates(draft)[index]
 }
 
 /// Returns the argument by which a block is the source of a schedule; `None` when it
@@ -650,15 +654,9 @@ impl<'a, 's> Builder<'a, 's> {
             let frequency = match resolved.frequency {
                 ScheduleFrequency::Project => FrequencyOrigin::Project,
                 ScheduleFrequency::Scenario(_) => FrequencyOrigin::Scenario,
-                ScheduleFrequency::Override(_) => {
-                    let source = self.sources(draft, resolved.name).next();
-                    let rate = source.and_then(|source| {
-                        timing::rate(source, driving_argument(draft, source, resolved.name)?)
-                    });
-                    FrequencyOrigin::Override {
-                        project: rate.and_then(Constant::number),
-                    }
-                }
+                ScheduleFrequency::Override(_) => FrequencyOrigin::Override {
+                    project: rate_of(draft, resolved.name).and_then(Constant::number),
+                },
             };
             found.push(BenchSchedule {
                 name: Name::new(resolved.name).expect("schedule has a name"),
@@ -720,17 +718,17 @@ impl<'a, 's> Builder<'a, 's> {
                     None => unknown,
                 };
             }
-            if source.module.name != DIVIDER_MODULE.0 || is_loop {
+            if source.module.name != DIVIDER_MODULE || is_loop {
                 let headline = format!(
                     "Invalid source {} of schedule {schedule}, expected {} or {}",
-                    source.name, SOURCE_MODULE.0, DIVIDER_MODULE.0
+                    source.name, SOURCE_MODULE.0, DIVIDER_MODULE
                 );
                 let span = source.item.name.span;
                 let error = source.origin.graph.error(span, SCENARIO, headline);
                 self.errors.push(error);
                 return unknown;
             }
-            match (integer(source, DIVIDER_MODULE.1), source.run_by()) {
+            match (integer(source, DIVIDER_FACTOR), source.run_by()) {
                 (Some(factor), Some(id)) => {
                     factors.push(factor);
                     schedule = draft.schedule(id).name.value.to_string();
@@ -782,7 +780,7 @@ impl<'a, 's> Builder<'a, 's> {
             if schedules.any(|found| *found.name == *name && !found.clock.factors.is_empty()) {
                 let headline = format!(
                     "Invalid pause of schedule {name}, expected source {}, found {}",
-                    SOURCE_MODULE.0, DIVIDER_MODULE.0
+                    SOURCE_MODULE.0, DIVIDER_MODULE
                 );
                 let error = file.error(first.node.span, SCENARIO, headline);
                 self.errors.push(error);
@@ -840,7 +838,7 @@ impl<'a, 's> Builder<'a, 's> {
             let Some(nominal) = integer(block, DIVIDED_RATE).map(f64::from) else {
                 continue;
             };
-            if block.module.name != DIVIDER_MODULE.0 {
+            if block.module.name != DIVIDER_MODULE {
                 continue;
             }
             let Some(span) = self.given_rate(draft, divided.name) else {

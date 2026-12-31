@@ -17,6 +17,7 @@
 //! Sources of schedules.
 
 use super::design::{Block, Draft, ScheduleId};
+use super::timing;
 use crate::catalog::Direction;
 use crate::diagnostic::Diagnostic;
 use crate::model::{ArgumentValue, BlockKind, LoadedProject};
@@ -48,6 +49,33 @@ pub(super) fn check(project: &LoadedProject, draft: &Draft<'_>, diagnostics: &mu
         for (span, block) in own {
             let headline = format!("Duplicate source of schedule {name}, also {}", first.name);
             diagnostics.push(block.origin.graph.error(*span, GRAPH, headline));
+        }
+    }
+    check_circles(project, draft, diagnostics);
+}
+
+/// Reports each circle of schedules that follow each other, at its first schedule in the
+/// order of the graph: none of them would run, and the firmware stops the load.
+fn check_circles(project: &LoadedProject, draft: &Draft<'_>, diagnostics: &mut Vec<Diagnostic>) {
+    let mut followed = vec![None; draft.schedules.len()];
+    for block in &draft.blocks {
+        let source = block.module.divider();
+        let source = source.and_then(|divider| timing::divided(block, divider));
+        for (_, schedule) in block.schedules(Direction::Out) {
+            if let Some((source, _)) = source {
+                followed[schedule.0] = Some(source.0);
+            }
+        }
+    }
+    for (index, schedule) in draft.schedules.iter().enumerate() {
+        let next = |at: &usize| followed[*at];
+        let chain = std::iter::successors(next(&index), next).take(followed.len());
+        let circle: Vec<usize> = chain.take_while(|at| *at != index).collect();
+        let last = circle.last().copied().unwrap_or(index);
+        if followed[last] == Some(index) && circle.iter().all(|at| *at > index) {
+            let headline = format!("Schedule {} follows itself", schedule.name.value);
+            let error = project.top().error(schedule.name.span, GRAPH, headline);
+            diagnostics.push(error);
         }
     }
 }

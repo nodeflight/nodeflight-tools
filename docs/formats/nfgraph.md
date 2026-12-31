@@ -376,8 +376,9 @@ Annotations are comments directly above a line, words separated by one space:
 - Every schedule has one source.
 - The rate of a schedule, in Hz, is the [`rate`](descriptions.md#rates) of the
   argument of its source that names it. Without a `rate`, it is the value of the
-  `kind=const` argument with `quantity="1/time"` of the source. It is unknown when
-  the module does not have exactly one such argument.
+  `kind=const` argument with `quantity="1/time"` of the source. With no such argument,
+  a `sch_decim` has the rate of its `schedule_in` divided by `decimation_factor`, through
+  any number of `sch_decim`. Otherwise the rate is unknown, also with several such arguments.
 - A block is run by the schedule of its first argument of `kind=scheduler
   dir=in` that is not left out. The outputs of a block without one belong to the schedule that it
   is the source of; without that, to none.
@@ -453,6 +454,7 @@ The compiler does not judge whether the output of a monitor is used.
 | `[graph error]: Expected at most 10000 blocks, found <n>` | E | Blocks and instances of a graph with those of its instances; at the format node |
 | `[graph error]: Missing source of schedule <schedule>` | E | No block of the top graph is its source |
 | `[graph error]: Duplicate source of schedule <schedule>, also <block>` | E | At the `arg` of the later block |
+| `[graph error]: Schedule <schedule> follows itself` | E | Its `sch_decim` counts its own runs, directly or through others, so it would never run. Once per circle, at its first schedule |
 | `[graph error]: Missing source of outport <outport>` | E | The `outport` has no `from`; at its name. Once per graph file |
 | `[graph error]: Missing source of input <input> of <block>` | E | The `input` node has neither `from` nor `param`; as above |
 | `[graph error]: Missing source of label <label>` | E | The label has no `from`, and an input or an outport reads it; at the name of the label |

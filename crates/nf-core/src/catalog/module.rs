@@ -197,6 +197,11 @@ pub struct Rate(f32);
 // A rate is never NaN.
 impl Eq for Rate {}
 
+/// Module that drives a schedule by the runs of another one.
+pub const DIVIDER_MODULE: &str = "sch_decim";
+/// Argument of [`DIVIDER_MODULE`] with the runs of the source per run.
+pub const DIVIDER_FACTOR: &str = "decimation_factor";
+
 /// Where the rate of a schedule is, that a block of a module drives.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RateSource {
@@ -204,6 +209,17 @@ pub enum RateSource {
     Module(Rate),
     /// The value of the argument with this index is the rate.
     Argument(usize),
+    /// The rate is that of another schedule, divided by a factor.
+    Divided(Divider),
+}
+
+/// Arguments of a module that drives a schedule by the runs of another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Divider {
+    /// Index of the argument with the schedule whose runs count.
+    pub source: usize,
+    /// Index of the argument with the runs of the source per run.
+    pub factor: usize,
 }
 
 /// Relation of a module to a schedule.
@@ -401,8 +417,8 @@ impl Module {
 
     /// Returns where the rate is of the schedule that the argument `schedule` of the
     /// module drives: the rate of the argument, else the only constant with the
-    /// quantity `1/time`. `None` for a rate that the description does not tell, and
-    /// for an argument that drives no schedule.
+    /// quantity `1/time`, else the schedule that a divider follows. `None` for a rate
+    /// that the description does not tell, and for an argument that drives no schedule.
     pub fn rate_source(&self, schedule: &Argument) -> Option<RateSource> {
         let ArgumentKind::Schedule {
             port: SchedulePort::Out { rate },
@@ -425,8 +441,22 @@ impl Module {
         });
         match (constants.next(), constants.next()) {
             (Some((index, _)), None) => Some(RateSource::Argument(index)),
+            (None, _) => self.divider().map(RateSource::Divided),
             _ => None,
         }
+    }
+
+    /// Returns the arguments of a divider; `None` for another module. The description has no
+    /// mark for one, so the names of [`DIVIDER_MODULE`] count.
+    pub fn divider(&self) -> Option<Divider> {
+        if self.name != DIVIDER_MODULE {
+            return None;
+        }
+        let mut arguments = self.arguments.iter();
+        let source = arguments.position(|own| own.kind.direction() == Some(Direction::In))?;
+        let mut arguments = self.arguments.iter();
+        let factor = arguments.position(|own| own.name == DIVIDER_FACTOR)?;
+        Some(Divider { source, factor })
     }
 
     /// Returns the reasons why a control loop cannot have a block of the module; none for

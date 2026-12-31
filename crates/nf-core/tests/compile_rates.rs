@@ -187,3 +187,112 @@ block i graph=inner { at 0 0; arg loop=slow; input in from=\"t.t\"; }
     let samples = inner.replace("module=show", "module=log");
     assert_eq!(found(&samples), (Vec::new(), both));
 }
+
+/// `sch_decim` of a firmware that calculates the period.
+const DIVIDER: &str = r#"module sch_decim {
+    doc "Divider."
+    arg schedule_in kind=scheduler dir=in { doc "I."; }
+    arg schedule_out kind=scheduler dir=out { doc "O."; }
+    arg decimation_factor kind=const type=int quantity="1" min=1 { doc "D."; }
+}
+"#;
+
+/// Adds the divider and the sensor to the catalog of a project.
+fn with_divider(top: &str) -> Files {
+    let mut files = with_sensor(with_graph(top));
+    let bytes = files.get_mut(MODULES).expect("file exists");
+    bytes.extend_from_slice(DIVIDER.as_bytes());
+    files
+}
+
+/// Each source comes later in the file than the divider that follows it.
+const DIVIDED: &str = "schedule last priority=0
+schedule slow priority=1
+schedule fast priority=2
+block again module=sch_decim { at 0 0; arg schedule_in=slow schedule_out=last decimation_factor=3; }
+block divide module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=4; }
+block gyro module=sensor { at 0 0; arg s=fast cut=98.0; }
+block view module=show { at 0 0; arg s=slow; input in from=\"gyro.n\"; }
+";
+
+#[test]
+fn a_divider_has_the_rate_of_its_source_divided_by_the_factor() {
+    let files = with_divider(DIVIDED);
+    let found = rates(&files);
+    assert_eq!(
+        (&*found["fast"], &*found["slow"], &*found["last"]),
+        ("8000", "2000", "666.6667")
+    );
+    let (compiles, found) = report(&files);
+    assert!(compiles, "{found:#?}");
+    let text = "view.in reads gyro.n at 2000 Hz from 8000 Hz without low-pass";
+    let warnings: Vec<_> = found
+        .iter()
+        .filter(|line| line.contains("warning"))
+        .collect();
+    assert_eq!(
+        warnings,
+        [&format!(
+            "top.nfgraph:8:46: warning: [rate warning]: {text}"
+        )]
+    );
+    assert_eq!(
+        lines(&files, "flat.nfnet", &["mod"])
+            .iter()
+            .filter(|line| line.contains("sch_decim"))
+            .collect::<Vec<_>>(),
+        [
+            "mod again sch_decim slow last 3",
+            "mod divide sch_decim fast slow 4"
+        ]
+    );
+}
+
+/// An argument for the rate, as descriptions of an older firmware have it, counts.
+#[test]
+fn a_divider_with_a_rate_of_its_own_keeps_it() {
+    let mut files = with_divider(&replace(DIVIDED, "factor=4", "factor=4 out_frequency=100"));
+    let from =
+        "    arg decimation_factor kind=const type=int quantity=\"1\" min=1 { doc \"D.\"; }\n";
+    let own = "    arg out_frequency kind=const type=int quantity=\"1/time\" optional=#true { doc \"F.\"; }\n";
+    change(&mut files, from, &format!("{from}{own}"));
+    assert_eq!(rates(&files)["slow"], "100");
+}
+
+#[test]
+fn a_divider_of_an_unknown_rate_has_none() {
+    let files = with_divider(DIVIDED);
+    let mut unknown = files.clone();
+    change(&mut unknown, " rate=8000", "");
+    change(
+        &mut unknown,
+        "    arg cut kind=const type=float quantity=\"1/time\" {",
+        "    arg cut kind=const type=float quantity=\"1\" {",
+    );
+    assert_eq!(rates(&unknown), BTreeMap::new());
+}
+
+/// None of the schedules would run, and the firmware refuses them. Each circle has one error.
+#[test]
+fn schedules_that_follow_each_other_are_an_error() {
+    let own = |top: &str| {
+        let (compiles, mut found) = report(&with_divider(top));
+        found.retain(|line| line.contains("graph error"));
+        (compiles, found)
+    };
+    let error = |place: &str, name: &str| {
+        format!("top.nfgraph:{place}: error: [graph error]: Schedule {name} follows itself")
+    };
+    let one = "schedule slow priority=0\nblock divide module=sch_decim { at 0 0; arg schedule_in=slow schedule_out=slow decimation_factor=1; }\n";
+    assert_eq!(own(one), (false, vec![error("2:10", "slow")]));
+    // `last` only hangs on the circle.
+    let two = "schedule last priority=0
+schedule a priority=1
+schedule b priority=2
+block x module=sch_decim { at 0 0; arg schedule_in=a schedule_out=b decimation_factor=2; }
+block y module=sch_decim { at 0 0; arg schedule_in=b schedule_out=a decimation_factor=2; }
+block z module=sch_decim { at 0 0; arg schedule_in=b schedule_out=last decimation_factor=2; }
+";
+    assert_eq!(own(two), (false, vec![error("3:10", "a")]));
+    assert_eq!(own(DIVIDED), (true, Vec::new()));
+}

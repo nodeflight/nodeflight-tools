@@ -16,6 +16,8 @@
 
 //! Documentation of the name at a position.
 
+use std::collections::BTreeSet;
+
 use nf_core::Span;
 use nf_core::catalog::{
     Argument, ArgumentKind, Direction, DisplayUnit, LinkType, Measure, Module, Quantity,
@@ -23,7 +25,7 @@ use nf_core::catalog::{
 };
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{Orientation, Side};
-use nf_core::netlist::Keyword;
+use nf_core::netlist::{Keyword, format_float};
 use nf_kdl::Node;
 
 use super::describe::{self, section};
@@ -576,6 +578,16 @@ fn netlist_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
     Some(text)
 }
 
+/// Rate of a schedule of a netlist as its source tells it.
+enum NetlistRate {
+    /// In Hz, as it is written.
+    Fixed(String),
+    Divided {
+        by: u32,
+        from: String,
+    },
+}
+
 impl Snapshot {
     /// Returns the top-level node of a name in the description files of the
     /// catalog of `path`.
@@ -591,8 +603,30 @@ impl Snapshot {
     }
 
     /// Returns the rate in Hz of a schedule of a netlist, from the instance that
-    /// drives it.
+    /// drives it, or from the source of the schedule that it follows.
     fn netlist_rate(&self, path: &str, schedule: &str) -> Option<String> {
+        let mut schedule = schedule.to_owned();
+        let mut factor = 1.0;
+        let mut seen = BTreeSet::new();
+        while seen.insert(schedule.clone()) {
+            match self.netlist_source(path, &schedule)? {
+                NetlistRate::Fixed(rate) if seen.len() == 1 => return Some(rate),
+                NetlistRate::Fixed(rate) => {
+                    let rate: f64 = rate.parse().ok()?;
+                    #[expect(clippy::cast_possible_truncation)]
+                    return format_float((rate / factor) as f32);
+                }
+                NetlistRate::Divided { by, from } => {
+                    factor *= f64::from(by);
+                    schedule = from;
+                }
+            }
+        }
+        None
+    }
+
+    /// Returns what the instance that drives a schedule of a netlist tells about its rate.
+    fn netlist_source(&self, path: &str, schedule: &str) -> Option<NetlistRate> {
         let load = self.load_of(path);
         let catalog = self.catalog_of(path)?;
         let rates = self.statements(&load.files(), |_, statement| {
@@ -608,8 +642,15 @@ impl Snapshot {
                 argument.kind.direction() == Some(Direction::Out) && word.value == schedule
             })?;
             match module.rate_source(driver)? {
-                RateSource::Module(rate) => Some(rate.to_string()),
-                RateSource::Argument(index) => Some(words.get(index)?.value.clone()),
+                RateSource::Module(rate) => Some(NetlistRate::Fixed(rate.to_string())),
+                RateSource::Argument(index) => {
+                    Some(NetlistRate::Fixed(words.get(index)?.value.clone()))
+                }
+                RateSource::Divided(divider) => {
+                    let by = words.get(divider.factor)?.value.parse().ok()?;
+                    let from = words.get(divider.source)?.value.clone();
+                    (by > 0).then_some(NetlistRate::Divided { by, from })
+                }
             }
         });
         rates.into_iter().next()

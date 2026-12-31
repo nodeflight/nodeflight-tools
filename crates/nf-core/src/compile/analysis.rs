@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::flatten::Flat;
 use super::stages::Stages;
 use super::{Resolution, order, quantity, timing};
-use crate::catalog::{Direction, Quantity};
+use crate::catalog::Quantity;
 use crate::model::{HierarchicalName, LoadedProject, Name, ParamKind, QuantityText};
 
 /// Values of a project that no file stores.
@@ -92,12 +92,9 @@ pub fn computed(project: &LoadedProject) -> Computed {
     let flat = resolution.flat(project, &mut Vec::new());
     let draft = &flat.draft;
     let mut rates = BTreeMap::new();
-    for block in &draft.blocks {
-        for (argument, schedule) in block.schedules(Direction::Out) {
-            if let Some(rate) = timing::rate(block, argument) {
-                let name = draft.schedule(schedule).name.value.clone();
-                rates.insert(name, rate.to_string());
-            }
+    for (schedule, rate) in draft.schedules.iter().zip(timing::rates(draft)) {
+        if let Some(rate) = rate {
+            rates.insert(schedule.name.value.clone(), rate.to_string());
         }
     }
     let quantities = quantity::of_ports(&flat, &project.catalog().units);
