@@ -59,6 +59,16 @@ impl Unit {
     }
 }
 
+impl Unit {
+    /// Returns the symbol of the unit of the samples.
+    fn stored(&self) -> &str {
+        match self {
+            Self::Stored(symbol) => symbol,
+            Self::AngularVelocity(_) => "rad/s",
+        }
+    }
+}
+
 /// Values that share an axis.
 #[derive(Debug, PartialEq, Eq)]
 enum Group {
@@ -82,6 +92,16 @@ impl Values {
         match self {
             Self::Float(Unit::AngularVelocity(unit)) => unit.number(value),
             Self::Float(Unit::Stored(_)) | Self::Int | Self::Bool => value,
+        }
+    }
+
+    /// Returns whether samples of both have the same type and unit, also when the window shows
+    /// them in different ones.
+    pub fn is_comparable(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Float(own), Self::Float(other)) => own.stored() == other.stored(),
+            (Self::Int, Self::Int) | (Self::Bool, Self::Bool) => true,
+            _ => false,
         }
     }
 
@@ -214,6 +234,18 @@ mod tests {
                 .collect()
         })
         .collect()
+    }
+
+    #[test]
+    fn values_of_one_stored_unit_are_comparable() {
+        let stored = |symbol: &str| Values::Float(Unit::Stored(symbol.to_owned()));
+        let shown = |unit| Values::Float(Unit::AngularVelocity(unit));
+        assert!(stored("m").is_comparable(&stored("m")));
+        assert!(!stored("m").is_comparable(&stored("rad")));
+        assert!(shown(DisplayUnit::Hertz).is_comparable(&stored("rad/s")));
+        assert!(!shown(DisplayUnit::Hertz).is_comparable(&stored("rad")));
+        assert!(!Values::Int.is_comparable(&stored("")));
+        assert!(Values::Bool.is_comparable(&Values::Bool));
     }
 
     #[test]

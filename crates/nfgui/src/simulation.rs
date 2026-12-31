@@ -35,8 +35,6 @@ use crate::document::Document;
 use crate::host::{FirmwareStart, Wake};
 use run::{Failure, Finished, Run, Subject};
 
-#[cfg(test)]
-pub use curves::ScheduleCurves;
 pub use curves::{Curves, Recorded, is_type};
 pub use view::show;
 

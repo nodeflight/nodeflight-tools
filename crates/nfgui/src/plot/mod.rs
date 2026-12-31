@@ -29,6 +29,8 @@ mod drawing;
 mod format;
 mod legend;
 mod pace;
+mod reading;
+mod samples;
 mod save;
 mod signals;
 mod view;
@@ -40,14 +42,17 @@ use eframe::egui::{
     WidgetInfo, WidgetText,
 };
 use nf_record::{Header, Name};
-use nf_trace::{File, History, PushError, Run, Sample, SampleRef, Trace};
+use nf_trace::{File, PushError, Run, Sample, Trace};
 
 use crate::bars::{self, counted, keyed};
 use draw::{Layout, RowView};
 use drawing::Drawing;
+use reading::{Moment, Reading};
+use samples::nearest;
 use view::{Part, Range, Source};
 
 pub use pace::Clock;
+pub use samples::{Behind, Files, Histories};
 pub use save::{Excerpt, SaveError};
 pub use signals::{Full, MAX_SIGNALS, PLACES, Row, Signal, Signals, Unit, Values};
 
@@ -65,7 +70,7 @@ pub enum Act {
     Removed(Name),
 }
 
-/// Panel with the signals of a device or a record.
+/// Panel with the signals of a device or of records.
 #[derive(Debug)]
 pub struct PlotPanel {
     source: Source,
@@ -90,8 +95,17 @@ impl PlotPanel {
 
     /// Returns a panel whose computations take the time of another clock.
     pub fn with_clock(trace: Trace, clock: Clock) -> Self {
+        Self::of(Source::new(trace), clock)
+    }
+
+    /// Returns a panel without signals for records side by side.
+    pub fn of_files(files: Files) -> Self {
+        Self::of(Source::of_files(files), Clock::default())
+    }
+
+    fn of(source: Source, clock: Clock) -> Self {
         Self {
-            source: Source::new(trace),
+            source,
             signals: Signals::default(),
             drawing: None,
             clock,
@@ -104,18 +118,50 @@ impl PlotPanel {
         self.drawing = None;
     }
 
-    /// Shows the times that another panel shows, both with a record. Times that the own record
-    /// does not have are left out.
+    /// Returns the records that the panel shows; `None` for samples of a device.
+    pub fn into_files(self) -> Option<Files> {
+        match self.source {
+            Source::Live(_) => None,
+            Source::Files { files, .. } => Some(files),
+        }
+    }
+
+    /// Returns whether the lines of the run before are shown; `None` without such a run.
+    pub fn shows_behind(&self) -> Option<bool> {
+        self.source.behind().map(Behind::is_shown)
+    }
+
+    /// Places an earlier run behind records. Samples of a device take none.
+    pub fn set_behind(&mut self, new: Option<Behind>) {
+        if let Source::Files { behind, .. } = &mut self.source {
+            *behind = new;
+            self.drawing = None;
+        }
+    }
+
+    pub fn show_behind(&mut self, is_shown: bool) {
+        if let Source::Files {
+            behind: Some(behind),
+            ..
+        } = &mut self.source
+        {
+            behind.show(is_shown);
+            self.drawing = None;
+        }
+    }
+
+    /// Shows the times that another panel shows, both with records. Times that the own records
+    /// do not have are left out.
     pub fn view_as(&mut self, other: &Self) {
-        let (Source::File { file, part }, Source::File { part: own, .. }) =
+        let (Source::Files { files, part, .. }, Source::Files { part: own, .. }) =
             (&mut self.source, &other.source)
         else {
             return;
         };
         let has_times = match own {
             Part::Whole => true,
-            Part::Range(shown) => file
-                .history()
+            Part::Range(shown) => files
+                .histories()
                 .range()
                 .is_some_and(|whole| shown.start() < whole.end() && whole.start() < shown.end()),
         };
@@ -128,7 +174,7 @@ impl PlotPanel {
     /// Shows a part of a record.
     #[cfg(test)]
     pub fn zoom(&mut self, range: Range) {
-        if let Source::File { part, .. } = &mut self.source {
+        if let Source::Files { part, .. } = &mut self.source {
             *part = Part::Range(range);
             self.drawing = None;
         }
@@ -160,20 +206,20 @@ impl PlotPanel {
     pub fn push(&mut self, sample: &Sample) -> Result<(), PushError> {
         match &mut self.source {
             Source::Live(stream) => stream.push(sample),
-            Source::File { .. } => Err(PushError::Run),
+            Source::Files { .. } => Err(PushError::Run),
         }
     }
 
     /// Returns the samples that the panel shows.
-    pub fn history(&self) -> &History {
+    pub fn history(&self) -> Histories<'_> {
         self.source.history()
     }
 
-    /// Returns the record that the panel shows; `None` for samples of a device.
-    pub fn file(&self) -> Option<&File> {
+    /// Returns the records that the panel shows; none for samples of a device.
+    pub fn files(&self) -> &[File] {
         match &self.source {
-            Source::Live(_) => None,
-            Source::File { file, .. } => Some(file),
+            Source::Live(_) => &[],
+            Source::Files { files, .. } => files.as_slice(),
         }
     }
 
@@ -289,12 +335,13 @@ impl PlotPanel {
             acts.push(Act::Save(excerpt));
         }
         if count > 1 {
+            let files = counted(count, "file");
+            let text = match self.history() {
+                Histories::One(_) => format!("{} in {files}", counted(count, "run")),
+                Histories::Files(_) => format!("in {files}"),
+            };
             keyed(ui, "runs", |ui| {
-                ui.weak(format!(
-                    "{} in {}",
-                    counted(count, "run"),
-                    counted(count, "file")
-                ));
+                ui.weak(text);
             });
         }
     }
@@ -302,12 +349,14 @@ impl PlotPanel {
     /// Shows the rate of the samples.
     fn show_rate(&self, ui: &mut Ui) {
         let shown = self.range();
-        let mut runs = self.history().runs().rev();
-        let run = runs.find(|run| {
-            let run = run.range();
-            run.is_some_and(|run| run.start() <= shown.end() && shown.start() <= run.end())
+        let sources = self.history().shown(&self.signals);
+        let runs = sources.into_iter().filter_map(|source| {
+            source.runs().rev().find(|run| {
+                let run = run.range();
+                run.is_some_and(|run| run.start() <= shown.end() && shown.start() <= run.end())
+            })
         });
-        let Some(rate) = run.and_then(rate) else {
+        let Some(rate) = rates(&runs.collect::<Vec<_>>()) else {
             return;
         };
         ui.label(rate).on_hover_text(
@@ -319,7 +368,16 @@ impl PlotPanel {
     /// Shows the rows. Returns the text of the line above them.
     fn show_rows(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) -> String {
         let rows = self.signals.rows();
-        let counts = rows.iter().map(|row| row.signals().count());
+        let counts = rows.iter().map(|row| {
+            let has_before = |signal: &Signal| {
+                let behind = self.source.behind();
+                behind.is_some_and(|behind| behind.of(&signal.name).is_some())
+            };
+            let lines = row
+                .signals()
+                .map(|(_, own)| 1 + usize::from(has_before(own)));
+            lines.sum()
+        });
         let list_height = legend::height(ui, counts.max().unwrap_or(0));
         let layout = Layout::new(ui, rows.len(), list_height);
         let columns = layout.columns(ui.ctx().pixels_per_point());
@@ -340,8 +398,24 @@ impl PlotPanel {
         let history = self.source.history();
         let pointer = (0..rows.len()).find_map(|row| pointer(ui, layout.frame(row), drawing));
         let time = pointer.as_ref().map(|pointer| pointer.time);
-        let sample = time.or(drawing.latest).and_then(|time| history.at(time));
-        let marked = time.map(|time| sample.map_or(time, |sample| sample.time()));
+        let sample = match time {
+            Some(time) => nearest(&history.shown(&self.signals), time),
+            None => drawing.latest,
+        };
+        let marked = time.map(|time| sample.unwrap_or(time));
+        let moment = match (time, sample) {
+            (Some(_), Some(sample)) => Moment::Sample(sample),
+            (Some(time), None) => Moment::Empty(time),
+            (None, _) => {
+                let (start, end) = drawing.range.clone().into_inner();
+                Moment::Last(start..=sample.unwrap_or(end))
+            }
+        };
+        let reading = Reading {
+            samples: history,
+            behind: self.source.behind(),
+            moment,
+        };
         let unit_width = legend::unit_width(ui, &self.signals);
         let mut change = None;
         let mut removed = None;
@@ -368,11 +442,11 @@ impl PlotPanel {
                 view.show(ui, &layout, id.with("axes"), frame);
             }
             let list = layout.list(index);
-            let gone = legend::show(ui, list, row, lines, sample.as_ref(), unit_width);
+            let gone = legend::show(ui, list, row, lines, &reading, unit_width);
             removed = removed.or(gone);
         }
 
-        let text = status(history, drawing, pointer, sample.as_ref());
+        let text = status(history, drawing, pointer, sample);
         let shown = drawing.range.clone();
         if let Some(change) = change {
             change.apply(&mut self.source, &shown);
@@ -458,12 +532,12 @@ fn pointer(ui: &Ui, frame: Rect, drawing: &Drawing) -> Option<Pointer> {
 }
 
 /// Returns the text of the line above the rows: the time of the values, and the gap at the
-/// pointer.
+/// pointer. `sample` is the time of the sample that they are of.
 fn status(
-    history: &History,
+    history: Histories<'_>,
     drawing: &Drawing,
     pointer: Option<Pointer>,
-    sample: Option<&SampleRef<'_>>,
+    sample: Option<Duration>,
 ) -> String {
     if history.is_empty() {
         return "No samples yet".to_owned();
@@ -472,9 +546,9 @@ fn status(
     let text = |time| format::time(time, width);
     match (pointer, sample) {
         (None, None) => "No samples in view".to_owned(),
-        (None, Some(sample)) => format!("Values at {}, last in view", text(sample.time())),
+        (None, Some(sample)) => format!("Values at {}, last in view", text(sample)),
         (Some(Pointer { time, gap }), sample) => {
-            let time = text(sample.map_or(time, |sample| sample.time()));
+            let time = text(sample.unwrap_or(time));
             match (gap, sample) {
                 (Some(gap), Some(_)) => format!("Values at {time}, near it {gap}"),
                 (Some(gap), None) => format!("No values at {time}: {gap}"),
@@ -483,6 +557,23 @@ fn status(
             }
         }
     }
+}
+
+/// Returns the rates of the samples of runs at the same time, each once; `None` when no period is
+/// known.
+fn rates(runs: &[&Run]) -> Option<String> {
+    if let [run] = runs {
+        return rate(run);
+    }
+    let own = |run: &&Run| {
+        let header = run.header();
+        Some(1.0 / f64::from(header.period?.seconds()) / f64::from(header.decimation.get()))
+    };
+    let mut rates: Vec<_> = runs.iter().filter_map(own).collect();
+    rates.sort_by(f64::total_cmp);
+    let mut rates: Vec<_> = rates.into_iter().map(format::rate).collect();
+    rates.dedup();
+    (!rates.is_empty()).then(|| format!("{} Hz", rates.join(", ")))
 }
 
 /// Returns the rate of the samples of a run with that of its schedule; `None` when the period
@@ -515,7 +606,7 @@ fn button_width(ui: &Ui, text: &str) -> f32 {
 mod tests {
     use std::num::{NonZeroU32, NonZeroUsize};
 
-    use nf_record::{Channel, Channels, Period, Type, Value};
+    use nf_record::{Channel, Channels, Period, Type, Value, Writer};
     use nf_trace::Live;
 
     use super::*;
@@ -554,6 +645,77 @@ mod tests {
             live.push(&sample(time)).expect("sample fits");
         }
         live
+    }
+
+    /// Returns a record of the channel `name` with the numbers of its samples. Run `number` is due
+    /// at `first_us` + `number` * `step_us`, and `value` gives its value for that time in seconds.
+    pub fn file(
+        channel: &str,
+        [first_us, step_us]: [u32; 2],
+        numbers: &[u32],
+        value: impl Fn(f64) -> f64,
+    ) -> File {
+        let mut header = header();
+        header.channels = Channels::new(vec![Channel {
+            name: name(channel),
+            value_type: Type::Float,
+        }])
+        .expect("channels are valid");
+        header.period = Period::from_seconds(step_us as f32 / 1e6);
+        let mut writer = Writer::new(Vec::new(), &header).expect("header is written");
+        let mut last = numbers[0];
+        for number in numbers {
+            let time = f64::from(first_us + number * step_us) / 1e6;
+            let sample = nf_record::Sample {
+                number: *number,
+                time_us: (number - last) * step_us,
+                values: vec![Value::Float(value(time) as f32)],
+            };
+            writer.write(&sample).expect("sample is written");
+            last = *number;
+        }
+        let bytes = writer.finish().expect("record is flushed");
+        let limit = NonZeroUsize::new(100_000).expect("limit is above 0");
+        let file = File::read(channel, &bytes[..], limit).expect("record is valid");
+        file.begin_at(Duration::from_micros(first_us.into()))
+    }
+
+    /// Returns records of 1 s at 250, 2000 and 8000 Hz. Each value is the time of its sample, and
+    /// the slow schedule has its first run at the end of its period.
+    pub fn three_rates() -> Files {
+        let all = |count: u32| (0..count).collect::<Vec<_>>();
+        let files = vec![
+            file("slow", [3875, 4000], &all(250), |time| time),
+            file("middle", [375, 500], &all(2000), |time| time),
+            file("fast", [0, 125], &all(8000), |time| time),
+        ];
+        Files::new(files).expect("there are files")
+    }
+
+    pub fn signals(names: &[&str]) -> Signals {
+        let mut signals = Signals::default();
+        for own in names {
+            let values = Values::Float(Unit::Stored("s".to_owned()));
+            let signal = Signal {
+                name: name(own),
+                values,
+            };
+            signals.add(signal).expect("there is room");
+        }
+        signals
+    }
+
+    #[test]
+    fn several_rates_are_sorted() {
+        let files = three_rates();
+        let text = |names: &[&str]| {
+            let sources = files.histories().shown(&signals(names));
+            let runs = sources.iter().flat_map(|own| own.runs());
+            rates(&runs.collect::<Vec<_>>())
+        };
+        let all = text(&["fast", "slow", "middle"]);
+        assert_eq!(all.as_deref(), Some("250, 2000, 8000 Hz"));
+        assert_eq!(text(&["middle"]).as_deref(), Some("2000 Hz"));
     }
 
     #[test]

@@ -393,14 +393,12 @@ fn the_plot_shows_a_run_with_units() {
     editor.wait_for(SCALED);
     editor.settle();
     assert!(editor.has(PASSED) && editor.has(SOURCE));
-    assert!(editor.has_part("u.out: 0.5") && !editor.has_part("v.out: 2.25"));
-
-    // The other schedule has a record of its own.
-    editor.pick("Schedule of records", "odd");
-    editor.steps(2);
-    assert!(editor.has_part("v.out: 2.25") && !editor.has(SCALED));
+    // `v.out` is in the record of another schedule.
+    assert!(editor.has_part("u.out: 0.5") && editor.has_part("v.out: 2.25"));
+    tick(&mut editor, "scaled.out");
+    assert!(!editor.has(SCALED) && editor.has_part("v.out: 2.25"));
     plot(&mut editor, "scaled: out");
-    assert!(editor.has(SCALED) && !editor.has_part("v.out: 2.25"));
+    assert!(editor.has(SCALED) && editor.has_part("v.out: 2.25"));
     plot(&mut editor, "w: out");
     assert!(editor.has_part("[plot error]: Missing signal w.out in records of simulation"));
 
@@ -421,8 +419,8 @@ fn a_divided_schedule_begins_at_its_first_run() {
     let Window { mut editor, .. } = with_stand_in(&bench);
     run_in_plot(&mut editor);
     editor.steps(2);
-    editor.pick("Schedule of records", "slow");
-    editor.steps(2);
+    tick(&mut editor, "scaled.out");
+    assert!(editor.has_part("w.out: 1.0"));
     assert!(editor.has_part("Values at 0.01900 s, last in view"));
 }
 
@@ -490,12 +488,57 @@ fn the_next_run_keeps_the_choice_of_signals() {
     editor.press("Run");
     editor.wait_for("scaled.out: 3.000 rad");
     assert!(!editor.has_part("u.out: 1.0"));
+    assert!(editor.has_part("v.out: 4.5"));
+}
 
-    editor.pick("Schedule of records", "odd");
+/// Values of the run before.
+const BEFORE: &str = "scaled.out before: 1.500 rad";
+
+#[test]
+fn the_run_before_is_beside_the_present_one() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run_in_plot(&mut editor);
+    editor.wait_for(SCALED);
+    assert!(!editor.has_part(" before: "));
+    let twice = |name: &str, time| 2.0 * value(name, time);
+    bench.prepare(twice, |_| {});
+    editor.press("Run");
+    editor.wait_for("scaled.out: 3.000 rad");
+    assert!(editor.has(BEFORE) && editor.has_part("v.out before: 2.25"));
+
+    editor.press("Show run before");
+    editor.steps(2);
+    assert!(!editor.has_part(" before: "));
+    editor.press("Show run before");
+    editor.steps(2);
+    assert!(editor.has(BEFORE));
+}
+
+/// An error between two good runs is the ordinary case of somebody who tunes.
+#[test]
+fn a_run_without_results_keeps_the_run_before() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run_in_plot(&mut editor);
+    editor.wait_for(SCALED);
+    let path = "project/scenarios/s.nfscen";
+    let good = bench.read(path);
+    bench.write(path, &good.replace("duration", "duratio"));
+    editor.press("Run");
+    editor.wait_for(ERROR);
+    editor.steps(2);
+    assert!(!editor.has(SCALED) && !editor.has(CLOSE) && !editor.has(SHOW));
+
+    bench.write(path, &good);
+    let twice = |name: &str, time| 2.0 * value(name, time);
+    bench.prepare(twice, |_| {});
     editor.press("Run");
     editor.wait_for(FAILED);
     editor.settle();
-    assert!(editor.has_part("v.out: 4.5"));
+    editor.press(SHOW);
+    editor.steps(2);
+    assert!(editor.has("scaled.out: 3.000 rad") && editor.has(BEFORE));
 }
 
 #[test]

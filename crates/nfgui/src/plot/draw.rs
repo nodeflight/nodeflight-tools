@@ -44,6 +44,9 @@ const MARKS: [f64; 2] = [90.0, 26.0];
 /// Size of the numbers of the axes and of the words on gaps.
 const NUMBERS: f32 = 10.5;
 const LINE_WIDTH: f32 = 1.5;
+/// Part of the colour of a signal that a line of the run before has, on a light and on a dark
+/// ground. The same part is harder to see on a dark one.
+const FAINT: [f32; 2] = [0.4, 0.55];
 /// Radius of a sample without neighbors.
 const DOT: f32 = 1.75;
 
@@ -153,6 +156,10 @@ impl RowView<'_> {
         }
         let colors = theme::signals(visuals);
         let mut shapes = Vec::new();
+        for line in &self.row.behind {
+            let stroke = Stroke::new(LINE_WIDTH, faint(visuals, colors[line.place]));
+            self.add_lines(&mut shapes, &line.pieces, stroke, frame);
+        }
         for line in &self.row.lines {
             let stroke = Stroke::new(LINE_WIDTH, colors[line.place]);
             self.add_lines(&mut shapes, &line.pieces, stroke, frame);
@@ -265,6 +272,12 @@ impl RowView<'_> {
                 plot.set_plot_bounds_y(low..=high);
             });
     }
+}
+
+/// Returns the colour of the run before for that of a signal.
+pub fn faint(visuals: &Visuals, color: Color32) -> Color32 {
+    let [light, dark] = FAINT;
+    color.gamma_multiply(if visuals.dark_mode { dark } else { light })
 }
 
 fn grid_color(visuals: &Visuals) -> Color32 {

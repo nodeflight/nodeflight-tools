@@ -16,93 +16,52 @@
 
 //! Recorded signals of a simulation that the plot shows in place of the samples of the device.
 
-use eframe::egui::{ComboBox, Label, RichText, Ui};
+use eframe::egui::{Button, Label, Response, RichText, Role, Ui, WidgetInfo};
 use nf_core::Shown;
 use nf_record::Name;
-use nf_trace::Trace;
 
-use super::record::{AddError, Asked, Attempt, Fault, channels, entries, plain, show_list};
-use crate::bars;
-use crate::plot::{Act, MAX_SIGNALS, PlotPanel, Signal, Signals};
+use super::record::{AddError, Asked, Attempt, Fault, channels, groups, plain, show_list};
+use crate::plot::{Act, Behind, Files, MAX_SIGNALS, PlotPanel, Signal, Signals};
 use crate::simulation::{Curves, Recorded, is_type};
 
-/// Last completed run of a scenario.
+/// Completed run of a scenario.
 pub struct Simulated {
     /// Path of the scenario, relative to the directory of the project.
     scenario: String,
-    /// At least one.
-    schedules: Vec<Schedule>,
-    /// Index of the schedule on the screen.
-    shown: usize,
-}
-
-/// Record of one schedule with the signals that the user sees of it.
-struct Schedule {
-    name: String,
-    /// Its samples are those of a file.
+    /// Its samples are those of files, one per schedule. The run before is behind them.
     panel: PlotPanel,
-    /// Signals of the scenario in the record.
+    /// Signals of the scenario in the records, the checked ones first.
     recorded: Vec<Recorded>,
 }
 
 impl Simulated {
-    /// Shows the curves of a run; `None` when it has recorded nothing. A schedule that `last`
-    /// has for the same scenario keeps its signals and times. Any other one shows the signals
-    /// `plotted` of the project first.
+    /// Shows the curves of a run; `None` when it has recorded nothing. When `last` is of the same
+    /// scenario, the plot keeps its signals and times, and shows its lines behind the new ones.
+    /// Otherwise, the plot begins with the signals `plotted` of the project.
     pub fn new(curves: Curves, last: Option<Self>, plotted: &Signals) -> Option<Self> {
         let Curves {
             scenario,
-            schedules,
+            files,
+            signals: recorded,
         } = curves;
-        let last = last.filter(|last| last.scenario == scenario);
-        let (mut left, shown) = match last {
-            Some(mut last) => {
-                let shown = last.schedules.get(last.shown).map(|own| own.name.clone());
-                (std::mem::take(&mut last.schedules), shown)
-            }
-            None => (Vec::new(), None),
-        };
-        let schedules: Vec<_> = schedules
-            .into_iter()
-            .map(|own| {
-                let last = left.iter().position(|last| last.name == own.name);
-                let trace = Trace::File(own.file);
-                let mut schedule = Schedule {
-                    name: own.name,
-                    panel: PlotPanel::new(trace),
-                    recorded: own.signals,
-                };
-                match last {
-                    Some(last) => schedule.follow(left.swap_remove(last)),
-                    None => schedule.choose(plotted),
-                }
-                schedule
-            })
-            .collect();
-        let shown = shown.and_then(|name| schedules.iter().position(|own| own.name == name));
-        let is_plotted = |own: &Schedule| own.sources(plotted).next().is_some();
-        let shown = shown.or_else(|| schedules.iter().position(is_plotted));
-        let has_own = |own: &Schedule| !own.recorded.is_empty();
-        let shown = shown.or_else(|| schedules.iter().position(has_own));
-        (!schedules.is_empty()).then(|| Self {
+        let mut own = Self {
             scenario,
-            schedules,
-            shown: shown.unwrap_or(0),
-        })
+            panel: PlotPanel::of_files(Files::new(files)?),
+            recorded,
+        };
+        match last.filter(|last| last.scenario == own.scenario) {
+            Some(last) => own.follow(last, plotted),
+            None => own.choose(plotted),
+        }
+        Some(own)
     }
 
-    /// Adds the signal of a source of the project, and shows its schedule.
+    /// Adds the signal of a source of the project.
     pub fn add(&mut self, source: &Name) -> Result<(), AddError> {
-        for (index, schedule) in self.schedules.iter_mut().enumerate() {
-            let recorded = schedule.recorded.iter().find(|own| own.is_of(source));
-            if let Some(recorded) = recorded {
-                let signal = recorded.signal.clone();
-                schedule.panel.add(signal).map_err(AddError::Full)?;
-                self.shown = index;
-                return Ok(());
-            }
-        }
-        Err(AddError::NotRecorded(source.clone()))
+        let recorded = self.recorded.iter().find(|own| own.is_of(source));
+        let recorded = recorded.ok_or_else(|| AddError::NotRecorded(source.clone()))?;
+        let signal = recorded.signal.clone();
+        self.panel.add(signal).map_err(AddError::Full)
     }
 
     /// Shows the panel with the controls of the simulation. `is_current` tells that the project
@@ -113,63 +72,50 @@ impl Simulated {
         attempt: &mut Attempt,
         is_current: bool,
     ) -> (Vec<Act>, Asked) {
-        let names: Vec<_> = self.schedules.iter().map(|own| own.name.clone()).collect();
-        let schedule = &mut self.schedules[self.shown];
-        let (entries, fault) = (entries(&schedule.panel), Fault::of(&schedule.panel));
-        let (mut asked, mut chosen, mut shown) = (Asked::default(), None, self.shown);
+        let groups = groups(&self.panel);
+        let faults = self.panel.files().iter().filter_map(|file| {
+            let fault = Fault::of(file)?;
+            Some(fault.of_schedule(file.name()))
+        });
+        let faults: Vec<_> = faults.collect();
+        let behind = self.panel.shows_behind();
+        let (mut asked, mut chosen, mut toggles) = (Asked::default(), None, false);
         let controls = |ui: &mut Ui| {
             let hint = "Return to the samples of the device";
             let close = ui.button("Close simulation").on_hover_text(hint);
             asked.closes = close.clicked();
             asked.show_open(ui);
-            show_schedules(ui, &names, &mut shown);
-            (chosen, asked.list) = show_list(ui, &entries);
+            (chosen, asked.list) = show_list(ui, &groups);
+            toggles = show_behind(ui, behind).clicked();
         };
         let notes = |ui: &mut Ui| {
             attempt.show(ui);
-            if let Some(fault) = fault {
+            for fault in faults {
                 fault.show(ui);
             }
             show_source(ui, &self.scenario, is_current);
         };
-        let acts = if schedule.panel.signals().is_empty() {
+        let acts = if self.panel.signals().is_empty() {
             ui.horizontal_wrapped(controls);
             ui.horizontal(notes);
             ui.weak("No signals to plot. The list Signals has those of the record");
             Vec::new()
         } else {
-            schedule.panel.show_with(ui, controls, notes)
+            self.panel.show_with(ui, controls, notes)
         };
         if let Some(name) = chosen {
-            schedule.toggle(&name);
+            self.toggle(&name);
         }
-        self.shown = shown;
+        if let Some(is_shown) = behind.filter(|_| toggles) {
+            self.panel.show_behind(!is_shown);
+        }
         (acts, asked)
-    }
-}
-
-#[cfg(test)]
-impl Simulated {
-    pub fn range(&self) -> std::ops::RangeInclusive<std::time::Duration> {
-        self.schedules[self.shown].panel.range()
-    }
-
-    pub fn zoom(&mut self, range: std::ops::RangeInclusive<std::time::Duration>) {
-        self.schedules[self.shown].panel.zoom(range);
-    }
-}
-
-impl Schedule {
-    /// Returns the signals of the scenario that a plot of the project has.
-    fn sources(&self, plotted: &Signals) -> impl Iterator<Item = &Recorded> {
-        let recorded = self.recorded.iter();
-        recorded.filter(|own| plotted.iter().any(|signal| own.is_of(&signal.name)))
     }
 
     /// Returns the channel with a name as a signal, with the unit in the scenario. A graph can
     /// record channels of its own, which have none.
     fn signal(&self, name: &Name) -> Option<Signal> {
-        let mut channels = channels(&self.panel).iter();
+        let mut channels = self.panel.files().iter().flat_map(channels);
         let channel = channels.find(|channel| channel.name == *name)?;
         let mut recorded = self.recorded.iter().map(|own| &own.signal);
         let recorded = recorded.find(|own| own.name == *name);
@@ -177,37 +123,54 @@ impl Schedule {
         Some(recorded.cloned().unwrap_or_else(|| plain(channel)))
     }
 
+    /// Returns the names of all channels.
+    fn names(&self) -> Vec<Name> {
+        let channels = self.panel.files().iter().flat_map(channels);
+        channels.map(|channel| channel.name.clone()).collect()
+    }
+
     /// Shows the signals of the project, then those of the scenario, then the other channels,
     /// as many as fit.
     fn choose(&mut self, plotted: &Signals) {
-        let first = self.sources(plotted).map(|own| own.signal.name.clone());
-        let own = self.recorded.iter().map(|own| own.signal.name.clone());
-        let all = channels(&self.panel).iter().map(|own| own.name.clone());
-        let names: Vec<_> = first.chain(own).chain(all).collect();
+        let is_plotted = |own: &&Recorded| plotted.iter().any(|signal| own.is_of(&signal.name));
+        let first = self.recorded.iter().filter(is_plotted);
+        let recorded = first.chain(&self.recorded);
+        let recorded = recorded.map(|own| own.signal.name.clone());
+        let names: Vec<_> = recorded.chain(self.names()).collect();
         for name in names {
             if self.panel.signals().iter().count() == MAX_SIGNALS {
                 break;
             }
-            self.show(&name);
+            self.add_channel(&name);
         }
     }
 
-    /// Shows the signals and the times of the run before.
-    fn follow(&mut self, last: Self) {
-        let names: Vec<_> = last
-            .panel
-            .signals()
-            .iter()
-            .map(|own| own.name.clone())
-            .collect();
-        for name in names {
-            self.show(&name);
+    /// Shows the signals and the times of the run before, and its lines behind the own ones.
+    fn follow(&mut self, last: Self, plotted: &Signals) {
+        let shown = last.panel.signals().iter().map(|own| own.name.clone());
+        let shown: Vec<_> = shown.collect();
+        let is_comparable = |name: &Name| {
+            let signals = self.signal(name).zip(last.signal(name));
+            signals.is_some_and(|(own, last)| own.values.is_comparable(&last.values))
+        };
+        let mut comparable = self.names();
+        comparable.retain(is_comparable);
+        let shows_behind = last.panel.shows_behind().unwrap_or(true);
+        for name in &shown {
+            self.add_channel(name);
+        }
+        // The scenario can have lost every one of them.
+        if self.panel.signals().is_empty() && !shown.is_empty() {
+            self.choose(plotted);
         }
         self.panel.view_as(&last.panel);
+        let files = last.panel.into_files();
+        let behind = files.and_then(|files| Behind::new(files, comparable, shows_behind));
+        self.panel.set_behind(behind);
     }
 
     /// Adds a channel. One that the plot has stays as it is.
-    fn show(&mut self, name: &Name) {
+    fn add_channel(&mut self, name: &Name) {
         if let Some(signal) = self.signal(name) {
             // The callers add no more than fit.
             let _ = self.panel.add(signal);
@@ -218,23 +181,30 @@ impl Schedule {
         if self.panel.signals().iter().any(|own| own.name == *name) {
             self.panel.remove(name);
         } else {
-            self.show(name);
+            self.add_channel(name);
         }
     }
 }
 
-/// Shows the list of the schedules.
-fn show_schedules(ui: &mut Ui, names: &[String], shown: &mut usize) {
-    let present = names.get(*shown).map_or("", String::as_str);
-    let list = ComboBox::from_id_salt("schedule").selected_text(present);
-    let list = list.show_ui(ui, |ui| {
-        for (index, name) in names.iter().enumerate() {
-            ui.selectable_value(shown, index, name);
-        }
-    });
-    bars::name(&list.response, "Schedule of records");
-    let hint = "Schedule whose signals the plot shows. A run has one record per schedule";
-    list.response.on_hover_text(hint);
+#[cfg(test)]
+impl Simulated {
+    pub fn panel(&mut self) -> &mut PlotPanel {
+        &mut self.panel
+    }
+}
+
+/// Shows the button for the lines of the run before. `is_shown` is `None` without such a run.
+fn show_behind(ui: &mut Ui, is_shown: Option<bool>) -> Response {
+    let is_chosen = is_shown.unwrap_or(false);
+    let button = Button::selectable(is_chosen, "Run before");
+    let button = ui.add_enabled(is_shown.is_some(), button);
+    let name = "Show run before";
+    button.widget_info(|| WidgetInfo::selected(Role::Button, is_shown.is_some(), is_chosen, name));
+    button
+        .on_hover_text("Show the completed run of the same scenario before this one as faint lines")
+        .on_disabled_hover_text(
+            "No completed run of the same scenario before this one with these signals",
+        )
 }
 
 /// Tells that the samples are of no device.

@@ -1458,26 +1458,37 @@ A file with a fault shows the samples before it:
 the scenario checks and records, in place of the device or a record. `Simulation <scenario>` stands
 above the rows. The samples of the device end while the simulation is shown.
 
+The signals of all schedules share the time axis, whose 0 is the start of the simulation. The
+value of a signal at the pointer is that of the nearest run of its own schedule. The rates at the
+right are those of the shown schedules.
+
 Later runs of any scenario replace the simulation in the plot. A run neither opens the panel nor
 brings it to the front, and it leaves samples of the device and an open record in the plot.
 
 | Element | Effect |
 | - | - |
-| List with a schedule | Shows the signals of another schedule. A run has one record per schedule, and the plot shows one at a time |
-| `Signals` | List of the recorded signals of the schedule. A tick shows a signal in the plot, up to 16 |
+| `Signals` | List of the recorded signals by schedule. A tick shows a signal in the plot, up to 16 |
+| `Run before` | Shows or hides the last completed run of the same scenario before this one, as faint lines in the colours of the signals |
 | `Close simulation` | Returns to the samples of the device from before. `Show in plot` shows the simulation again |
 | `Open record...` | Shows a [record](#records-in-the-plot) in place of the simulation |
 
 - The signals have the names of the scenario and the units of the project.
 - The plot begins with the signals of the project that the scenario records, then has the checked
   ones and the other recorded ones, as many as fit.
-- `Plot signal` at a wire shows the signal, and the schedule that records it. A scenario with a
-  graph of its own runs other blocks than the project, so no wire of the project has a signal in
-  it.
-- The next run of the same scenario keeps the schedule, the signals and the visible times.
+- `Plot signal` at a wire adds the signal. A scenario with a graph of its own runs other blocks
+  than the project, so no wire of the project has a signal in it.
+- The next run of the same scenario keeps the signals and the visible times.
+- The list has the value of the run before below each signal, at the same time. A signal that the
+  run before does not have, or has in another unit, has no faint line. `Fit` shows the times of
+  the present run.
 - `Outdated` stands beside the scenario once the project or the scenario has changed, and during
   another run. A run that ends with an error or by `Stop` closes the simulation in the plot.
-- `Save...` saves the visible samples of the schedule. The editor keeps no other file of the run.
+  The last completed run stays for the comparison with the next one.
+- `Save...` saves the visible samples of the present run, one file per schedule. `in <n> files` is
+  beside it when there are several, with the names `<name>-1.nfrec`, `<name>-2.nfrec` and so on.
+  The editor keeps no other file of the run.
+- A record with a [fault](#records-in-the-plot) has the name of its schedule behind the text, as in
+  `Only first 300000 samples, schedule <name>`.
 
 ### Files of the device
 

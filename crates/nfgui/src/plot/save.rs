@@ -25,16 +25,17 @@ use nf_device::local;
 use nf_record::WriteError;
 use nf_trace::{History, Run};
 
+use super::samples::{Histories, runs_in};
 use super::view::Range;
 
 /// Suffix of the files.
 const SUFFIX: &str = "nfrec";
 
-/// Part of a history to save. It shares the samples, so that a thread can write them while the
+/// Part of the samples of a plot to save. It shares the samples, so that a thread can write them while the
 /// plot goes on.
 #[derive(Debug, Clone)]
 pub struct Excerpt {
-    history: History,
+    histories: Vec<History>,
     range: Range,
 }
 
@@ -66,10 +67,11 @@ impl fmt::Display for SaveError {
 impl Error for SaveError {}
 
 impl Excerpt {
-    /// Returns the samples of a history in `range`; `None` when there are none.
-    pub fn new(history: &History, range: Range) -> Option<Self> {
-        (count(history, &range) > 0).then(|| Self {
-            history: history.clone(),
+    /// Returns the samples in `range`; `None` when there are none.
+    pub fn new<'a>(samples: impl Into<Histories<'a>>, range: Range) -> Option<Self> {
+        let samples = samples.into();
+        (count(samples, &range) > 0).then(|| Self {
+            histories: samples.iter().cloned().collect(),
             range,
         })
     }
@@ -79,7 +81,7 @@ impl Excerpt {
     /// dialog has asked, so none of them may exist. An error leaves no new file. Returns the
     /// paths of the files.
     pub fn save(&self, path: &Path) -> Result<Vec<PathBuf>, SaveError> {
-        let runs: Vec<&Run> = runs(&self.history, &self.range).collect();
+        let runs: Vec<&Run> = runs_in(self.histories.iter(), &self.range).collect();
         if let [run] = runs[..] {
             local::write(path, &self.record(run)?).map_err(SaveError::Io)?;
             return Ok(vec![path.to_owned()]);
@@ -117,14 +119,8 @@ impl Excerpt {
 }
 
 /// Returns the number of files for the samples in `range`.
-pub fn count(history: &History, range: &Range) -> usize {
-    runs(history, range).count()
-}
-
-/// Returns the runs with samples in `range`.
-fn runs<'a>(history: &'a History, range: &'a Range) -> impl Iterator<Item = &'a Run> {
-    let runs = history.runs();
-    runs.filter(|run| run.samples(range.clone()).next().is_some())
+pub fn count(samples: Histories<'_>, range: &Range) -> usize {
+    runs_in(samples.iter(), range).count()
 }
 
 fn numbered(path: &Path, number: usize) -> PathBuf {
@@ -145,7 +141,7 @@ mod tests {
     use nf_record::Reader;
 
     use super::*;
-    use crate::plot::tests::{header, live, sample, seconds};
+    use crate::plot::tests::{header, live, sample, seconds, three_rates};
 
     /// Returns the numbers of the samples of a record.
     fn numbers(path: &Path) -> Vec<u32> {
@@ -205,6 +201,20 @@ mod tests {
             "[file error]: Cannot write record, file -2 exists"
         );
         assert_eq!(files(directory.path()), 1);
+    }
+
+    #[test]
+    fn each_schedule_gets_a_file() {
+        let directory = tempfile::tempdir().expect("directory is new");
+        let path = directory.path().join("log.nfrec");
+        let files = three_rates();
+        let excerpt = Excerpt::new(files.histories(), seconds(0.5)..=seconds(0.501));
+        let paths = excerpt.expect("has samples").save(&path);
+        let paths = paths.expect("directory is writable");
+        // The slow schedule has no run in view.
+        assert_eq!(paths.len(), 2);
+        assert_eq!(numbers(&paths[0]), [1000, 1001]);
+        assert_eq!(numbers(&paths[1]), (4000..=4008).collect::<Vec<_>>());
     }
 
     #[test]

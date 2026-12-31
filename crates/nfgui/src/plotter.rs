@@ -70,20 +70,44 @@ pub enum Act {
     OpenRecord,
 }
 
-/// What the panel shows. A last run that it does not show waits until the user asks for it.
+/// What the panel shows.
 enum Shown {
     /// Samples of the device.
-    Device(Option<Simulated>),
-    Record(Box<Record>, Option<Simulated>),
-    Simulation(Simulated),
+    Device(Last),
+    Record(Box<Record>, Last),
+    Simulation(Box<Simulated>),
+}
+
+/// Last completed run while the panel shows something else.
+#[derive(Default)]
+enum Last {
+    #[default]
+    None,
+    /// It waits until the user asks for it.
+    Waiting(Box<Simulated>),
+    /// A later run has no results. The next completed one of the scenario is compared with it.
+    Past(Box<Simulated>),
+}
+
+impl Last {
+    fn into_run(self) -> Option<Box<Simulated>> {
+        match self {
+            Self::None => None,
+            Self::Waiting(run) | Self::Past(run) => Some(run),
+        }
+    }
+
+    fn into_past(self) -> Self {
+        self.into_run().map_or(Self::None, Self::Past)
+    }
 }
 
 impl Shown {
     /// Returns the last run, and leaves the samples of the device.
-    fn take_simulation(&mut self) -> Option<Simulated> {
-        match std::mem::replace(self, Self::Device(None)) {
-            Self::Device(waiting) | Self::Record(_, waiting) => waiting,
-            Self::Simulation(simulated) => Some(simulated),
+    fn take_last(&mut self) -> Last {
+        match std::mem::replace(self, Self::Device(Last::None)) {
+            Self::Device(last) | Self::Record(_, last) => last,
+            Self::Simulation(run) => Last::Waiting(run),
         }
     }
 }
@@ -114,7 +138,7 @@ impl Plotter {
     pub fn new(left: Vec<PlottedSignal>) -> Self {
         Self {
             panel: PlotPanel::new(Trace::Live(Live::new(MAX_SAMPLES))),
-            shown: Shown::Device(None),
+            shown: Shown::Device(Last::None),
             attempt: Attempt::None,
             left,
             version: None,
@@ -144,7 +168,7 @@ impl Plotter {
     pub fn follow_record(&mut self, document: Option<&Document>) {
         if let Some(file) = self.attempt.take() {
             let record = Box::new(Record::new(file, self.panel.signals()));
-            self.shown = Shown::Record(record, self.shown.take_simulation());
+            self.shown = Shown::Record(record, self.shown.take_last());
         }
         if let (Shown::Record(record, _), Some(document)) = (&mut self.shown, document) {
             record.follow(document);
@@ -154,42 +178,46 @@ impl Plotter {
     /// Takes the signals of a run. The panel shows them if it has a simulation. Samples of the
     /// device and a record stay, and the run waits for [`Self::show_simulation`].
     pub fn take_run(&mut self, curves: Curves) {
-        let last = match &mut self.shown {
-            Shown::Device(waiting) | Shown::Record(_, waiting) => waiting.take(),
-            Shown::Simulation(_) => {
-                let last = self.shown.take_simulation();
-                let new = Simulated::new(curves, last, self.panel.signals());
-                self.shown = new.map_or(Shown::Device(None), Shown::Simulation);
-                return;
-            }
+        let plotted = self.panel.signals();
+        let new = |last: Last| {
+            let last = last.into_run().map(|last| *last);
+            Simulated::new(curves, last, plotted).map(Box::new)
         };
-        let new = Simulated::new(curves, last, self.panel.signals());
-        if let Shown::Device(waiting) | Shown::Record(_, waiting) = &mut self.shown {
-            *waiting = new;
+        match &mut self.shown {
+            Shown::Device(last) | Shown::Record(_, last) => {
+                *last = new(std::mem::take(last)).map_or(Last::None, Last::Waiting);
+            }
+            Shown::Simulation(_) => {
+                let new = new(self.shown.take_last());
+                self.shown = new.map_or(Shown::Device(Last::None), Shown::Simulation);
+            }
         }
     }
 
     /// Returns whether the last run has signals to show.
     pub fn has_simulation(&self) -> bool {
         match &self.shown {
-            Shown::Device(waiting) | Shown::Record(_, waiting) => waiting.is_some(),
+            Shown::Device(last) | Shown::Record(_, last) => matches!(last, Last::Waiting(_)),
             Shown::Simulation(_) => true,
         }
     }
 
     /// Shows the last run in place of what the panel has.
     pub fn show_simulation(&mut self) {
-        if self.has_simulation() {
-            let simulated = self.shown.take_simulation();
-            self.shown = simulated.map_or(Shown::Device(None), Shown::Simulation);
+        if self.has_simulation()
+            && let Some(run) = self.shown.take_last().into_run()
+        {
+            self.shown = Shown::Simulation(run);
         }
     }
 
-    /// Forgets the last run, once a later one has no results.
+    /// Ends the view of the last run, once a later one has no results.
     pub fn end_simulation(&mut self) {
         match &mut self.shown {
-            Shown::Device(waiting) | Shown::Record(_, waiting) => *waiting = None,
-            Shown::Simulation(_) => self.shown = Shown::Device(None),
+            Shown::Device(last) | Shown::Record(_, last) => {
+                *last = std::mem::take(last).into_past();
+            }
+            Shown::Simulation(_) => self.shown = Shown::Device(self.shown.take_last().into_past()),
         }
     }
 
@@ -285,7 +313,7 @@ impl Plotter {
             self.acts.push(Act::OpenRecord);
         }
         if asked.closes {
-            self.shown = Shown::Device(self.shown.take_simulation());
+            self.shown = Shown::Device(self.shown.take_last());
             self.attempt = Attempt::None;
         }
         asked.list
@@ -426,7 +454,7 @@ mod tests {
 
     use super::*;
     use crate::plot::MAX_SIGNALS;
-    use crate::simulation::{Recorded, ScheduleCurves};
+    use crate::simulation::Recorded;
 
     /// Returns curves of one signal with a sample per second.
     fn curves(scenario: &str, seconds: u64) -> Curves {
@@ -451,14 +479,19 @@ mod tests {
         let values = plot::Values::Bool;
         Curves {
             scenario: scenario.to_owned(),
-            schedules: vec![ScheduleCurves {
-                name: "fast".to_owned(),
-                file: file.expect("record is valid"),
-                signals: vec![Recorded {
-                    signal: Signal { name, values },
-                    sources: Vec::new(),
-                }],
+            files: vec![file.expect("record is valid")],
+            signals: vec![Recorded {
+                signal: Signal { name, values },
+                sources: Vec::new(),
             }],
+        }
+    }
+
+    /// Returns the panel of the shown simulation.
+    fn simulation(plotter: &mut Plotter) -> &mut PlotPanel {
+        match &mut plotter.shown {
+            Shown::Simulation(simulated) => simulated.panel(),
+            _ => panic!("the plot shows no simulation"),
         }
     }
 
@@ -488,26 +521,55 @@ mod tests {
     #[test]
     fn the_next_run_of_a_scenario_keeps_the_times() {
         let mut plotter = Plotter::new(Vec::new());
-        let shown = |plotter: &Plotter| match &plotter.shown {
-            Shown::Simulation(simulated) => simulated.range(),
-            _ => panic!("the plot shows no simulation"),
-        };
         plotter.take_run(curves("a.nfscen", 10));
         plotter.show_simulation();
-        assert_eq!(shown(&plotter), seconds(0, 10));
-        if let Shown::Simulation(simulated) = &mut plotter.shown {
-            simulated.zoom(seconds(4, 6));
-        }
+        assert_eq!(simulation(&mut plotter).range(), seconds(0, 10));
+        simulation(&mut plotter).zoom(seconds(4, 6));
         plotter.take_run(curves("a.nfscen", 20));
-        assert_eq!(shown(&plotter), seconds(4, 6));
+        assert_eq!(simulation(&mut plotter).range(), seconds(4, 6));
         // The record ends before.
         plotter.take_run(curves("a.nfscen", 3));
-        assert_eq!(shown(&plotter), seconds(0, 3));
-        if let Shown::Simulation(simulated) = &mut plotter.shown {
-            simulated.zoom(seconds(1, 2));
-        }
+        assert_eq!(simulation(&mut plotter).range(), seconds(0, 3));
+        simulation(&mut plotter).zoom(seconds(1, 2));
         plotter.take_run(curves("b.nfscen", 10));
-        assert_eq!(shown(&plotter), seconds(0, 10));
+        assert_eq!(simulation(&mut plotter).range(), seconds(0, 10));
+    }
+
+    #[test]
+    fn the_run_before_is_the_last_completed_one_of_the_scenario() {
+        let mut plotter = Plotter::new(Vec::new());
+        let mut run = |scenario, is_completed| {
+            if is_completed {
+                plotter.take_run(curves(scenario, 10));
+                plotter.show_simulation();
+            } else {
+                plotter.end_simulation();
+                assert!(!plotter.has_simulation());
+                return None;
+            }
+            simulation(&mut plotter).shows_behind()
+        };
+        assert_eq!(run("a.nfscen", true), None);
+        assert_eq!(run("a.nfscen", true), Some(true));
+        // Several runs without results keep it.
+        run("a.nfscen", false);
+        run("a.nfscen", false);
+        assert_eq!(run("a.nfscen", true), Some(true));
+        assert_eq!(run("b.nfscen", true), None);
+        assert_eq!(run("a.nfscen", true), None);
+    }
+
+    #[test]
+    fn a_hidden_run_before_stays_hidden() {
+        let mut plotter = Plotter::new(Vec::new());
+        plotter.take_run(curves("a.nfscen", 10));
+        plotter.take_run(curves("a.nfscen", 10));
+        plotter.show_simulation();
+        simulation(&mut plotter).show_behind(false);
+        plotter.end_simulation();
+        plotter.take_run(curves("a.nfscen", 10));
+        plotter.show_simulation();
+        assert_eq!(simulation(&mut plotter).shows_behind(), Some(false));
     }
 
     #[test]

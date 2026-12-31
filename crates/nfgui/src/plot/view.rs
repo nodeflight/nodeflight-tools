@@ -20,7 +20,9 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use nf_record::Header;
-use nf_trace::{File, History, Live, PushError, Run, Sample, Trace};
+use nf_trace::{History, Live, PushError, Run, Sample, Trace};
+
+use super::samples::{Behind, Files, Histories};
 
 /// Times on the axis of the samples, both included.
 pub type Range = RangeInclusive<Duration>;
@@ -60,7 +62,7 @@ pub enum View {
 
 impl View {
     /// Returns the visible times.
-    pub fn range(&self, history: &History) -> Range {
+    pub fn range(&self, history: Histories<'_>) -> Range {
         let Some(whole) = history.range() else {
             return Duration::ZERO..=FIRST;
         };
@@ -87,7 +89,12 @@ impl View {
 #[derive(Debug)]
 pub enum Source {
     Live(Stream),
-    File { file: File, part: Part },
+    /// The view fits `files` alone.
+    Files {
+        files: Files,
+        part: Part,
+        behind: Option<Behind>,
+    },
 }
 
 /// Samples of a device with their view.
@@ -165,17 +172,30 @@ impl Source {
                     received: 0,
                 })
             }
-            Trace::File(file) => Self::File {
-                file,
-                part: Part::Whole,
-            },
+            Trace::File(file) => Self::of_files(file.into()),
         }
     }
 
-    pub fn history(&self) -> &History {
+    pub fn of_files(files: Files) -> Self {
+        Self::Files {
+            files,
+            part: Part::Whole,
+            behind: None,
+        }
+    }
+
+    pub fn history(&self) -> Histories<'_> {
         match self {
-            Self::Live(stream) => stream.live.history(),
-            Self::File { file, .. } => file.history(),
+            Self::Live(stream) => stream.live.history().into(),
+            Self::Files { files, .. } => files.histories(),
+        }
+    }
+
+    /// Returns the earlier run behind the samples; `None` for samples of a device.
+    pub fn behind(&self) -> Option<&Behind> {
+        match self {
+            Self::Live(_) => None,
+            Self::Files { behind, .. } => behind.as_ref(),
         }
     }
 
@@ -189,7 +209,7 @@ impl Source {
                 state: State::Paused { part, .. },
                 ..
             })
-            | Self::File { part, .. } => View::Held(part.clone()),
+            | Self::Files { part, .. } => View::Held(part.clone()),
         }
     }
 
@@ -198,7 +218,7 @@ impl Source {
     pub fn received(&self) -> Option<u64> {
         match self {
             Self::Live(stream) if !stream.is_paused() => Some(stream.received),
-            Self::Live(_) | Self::File { .. } => None,
+            Self::Live(_) | Self::Files { .. } => None,
         }
     }
 
@@ -215,7 +235,7 @@ impl Source {
                     *resume = Span::Last(span);
                 }
             },
-            Self::File { part, .. } => *part = Part::Range(range),
+            Self::Files { part, .. } => *part = Part::Range(range),
         }
     }
 
@@ -230,7 +250,7 @@ impl Source {
                 state: State::Paused { part, .. },
                 ..
             })
-            | Self::File { part, .. } => *part = Part::Whole,
+            | Self::Files { part, .. } => *part = Part::Whole,
         }
     }
 
@@ -281,7 +301,7 @@ impl Source {
             state: State::Paused { part, .. },
             ..
         })
-        | Self::File { part, .. } = self
+        | Self::Files { part, .. } = self
         {
             *part = new;
         }
@@ -294,7 +314,7 @@ pub fn width(range: &Range) -> f64 {
 }
 
 /// Returns a range of `width` seconds near `start` that has samples, with a margin.
-fn within(history: &History, start: f64, width: f64) -> Range {
+fn within(history: Histories<'_>, start: f64, width: f64) -> Range {
     let (first, last) = history.range().map_or((0.0, 0.0), |whole| {
         (whole.start().as_secs_f64(), whole.end().as_secs_f64())
     });
@@ -306,15 +326,15 @@ fn within(history: &History, start: f64, width: f64) -> Range {
 }
 
 /// Returns the width of the narrowest view in seconds.
-fn least(history: &History) -> f64 {
-    let run = history.runs().rev().find(|run| !run.is_empty());
-    let interval = run.and_then(interval);
+fn least(history: Histories<'_>) -> f64 {
+    let last = |own: &History| interval(own.runs().rev().find(|run| !run.is_empty())?);
+    let interval = history.iter().filter_map(last).min_by(f64::total_cmp);
     interval.map_or(LEAST.as_secs_f64(), |interval| interval * LEAST_SAMPLES)
 }
 
 /// Returns the time between two samples in seconds; `None` for less than two samples without
 /// a period.
-fn interval(run: &Run) -> Option<f64> {
+pub fn interval(run: &Run) -> Option<f64> {
     let header = run.header();
     let nominal = header
         .period

@@ -76,6 +76,13 @@ pub struct Record {
     origin: Origin,
 }
 
+/// Part of the list with the channels of one record.
+pub struct Group {
+    /// Heading when the list has several.
+    pub name: String,
+    pub entries: Vec<Entry>,
+}
+
 /// Line of the list with the channels of a record.
 pub struct Entry {
     name: Name,
@@ -211,12 +218,13 @@ impl Record {
     }
 
     fn channels(&self) -> &[Channel] {
-        channels(&self.panel)
+        self.panel.files().first().map_or(&[], channels)
     }
 
     /// Lets the units follow the project while the record is of its configuration.
     pub fn follow(&mut self, document: &Document) {
-        let digest = header(&self.panel).and_then(|header| header.config_digest);
+        let digest = self.panel.files().first().and_then(header);
+        let digest = digest.and_then(|header| header.config_digest);
         let (origin, project) = match (document.compiled(), document.shown()) {
             // The next result tells more.
             (Compiled::Checking(_), _) => return,
@@ -281,13 +289,13 @@ impl Record {
 
     /// Shows the panel with the controls of the record.
     pub fn show(&mut self, ui: &mut Ui, attempt: &mut Attempt) -> (Vec<Act>, Asked) {
-        let (entries, state) = (entries(&self.panel), self.state());
+        let (groups, state) = (groups(&self.panel), self.state());
         let (mut asked, mut chosen) = (Asked::default(), None);
         let controls = |ui: &mut Ui| {
             let hint = "Return to the samples of the device";
             asked.closes = ui.button("Close record").on_hover_text(hint).clicked();
             asked.show_open(ui);
-            (chosen, asked.list) = show_list(ui, &entries);
+            (chosen, asked.list) = show_list(ui, &groups);
         };
         let notes = |ui: &mut Ui| {
             attempt.show(ui);
@@ -308,30 +316,39 @@ impl Record {
     }
 
     fn state(&self) -> Description {
-        let name = self.panel.file().map_or("", File::name);
+        let file = self.panel.files().first();
+        let name = file.map_or("", File::name);
         Description {
             name: Shown(name).to_string(),
-            fault: Fault::of(&self.panel),
+            fault: file.and_then(Fault::of),
             has_units: self.origin != Origin::Other,
         }
     }
 }
 
-/// Returns the header of the open file. It has one run, also without samples.
-fn header(panel: &PlotPanel) -> Option<&Header> {
-    panel.history().runs().next().map(nf_trace::Run::header)
+/// Returns the header of a file. It has one run, also without samples.
+fn header(file: &File) -> Option<&Header> {
+    file.history().runs().next().map(nf_trace::Run::header)
 }
 
-/// Returns the channels of the open file.
-pub fn channels(panel: &PlotPanel) -> &[Channel] {
-    header(panel).map_or(&[], |header| &header.channels)
+/// Returns the channels of a file.
+pub fn channels(file: &File) -> &[Channel] {
+    header(file).map_or(&[], |header| &header.channels)
 }
 
-/// Returns the lines of the list with the channels of the open file.
-pub fn entries(panel: &PlotPanel) -> Vec<Entry> {
+/// Returns the list with the channels of the open files.
+pub fn groups(panel: &PlotPanel) -> Vec<Group> {
+    let groups = panel.files().iter().map(|file| Group {
+        name: file.name().to_owned(),
+        entries: entries(panel, file),
+    });
+    groups.collect()
+}
+
+fn entries(panel: &PlotPanel, file: &File) -> Vec<Entry> {
     let signals = panel.signals();
     let is_full = signals.iter().count() >= MAX_SIGNALS;
-    let entries = channels(panel).iter().map(|channel| {
+    let entries = channels(file).iter().map(|channel| {
         let is_shown = signals.iter().any(|signal| signal.name == channel.name);
         Entry {
             name: channel.name.clone(),
@@ -343,16 +360,22 @@ pub fn entries(panel: &PlotPanel) -> Vec<Entry> {
 }
 
 impl Fault {
-    /// Returns the fault of the open file; `None` for a complete one.
-    pub fn of(panel: &PlotPanel) -> Option<Self> {
-        let count = panel.history().len();
-        let text = match panel.file()?.ending() {
+    /// Returns the fault of a file; `None` for a complete one.
+    pub fn of(file: &File) -> Option<Self> {
+        let count = file.history().len();
+        let text = match file.ending() {
             Ending::Complete => return None,
             Ending::Limit => format!("Only first {count} samples"),
             Ending::Cut => "[format error]: Truncated last sample".to_owned(),
             Ending::Damaged(error) => error.to_string(),
         };
         Some(Self { text, count })
+    }
+
+    /// Names the schedule of the file.
+    pub fn of_schedule(self, name: &str) -> Self {
+        let text = format!("{}, schedule {name}", self.text);
+        Self { text, ..self }
     }
 
     pub fn show(self, ui: &mut Ui) {
@@ -382,19 +405,24 @@ impl Description {
 
 /// Shows the button for the list of the channels. Returns the one that the user chooses, and the
 /// place of the open list.
-pub fn show_list(ui: &mut Ui, entries: &[Entry]) -> (Option<Name>, Option<Rect>) {
+pub fn show_list(ui: &mut Ui, groups: &[Group]) -> (Option<Name>, Option<Rect>) {
     let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     let button = MenuButton::new("Signals").config(config);
     let mut chosen = None;
     let (button, list) = button.ui(ui, |ui| {
         let scrolled = ScrollArea::vertical().max_height(LIST_HEIGHT);
         scrolled.show(ui, |ui| {
-            for entry in entries {
-                let mut is_shown = entry.is_shown;
-                let text = Shown(entry.name.as_str()).to_string();
-                let line = ui.add_enabled(entry.is_enabled, Checkbox::new(&mut is_shown, text));
-                if line.on_disabled_hover_text(Full.to_string()).changed() {
-                    chosen = Some(entry.name.clone());
+            for group in groups {
+                if groups.len() > 1 {
+                    ui.weak(format!("Schedule {}", Shown(&group.name)));
+                }
+                for entry in &group.entries {
+                    let mut is_shown = entry.is_shown;
+                    let text = Shown(entry.name.as_str()).to_string();
+                    let line = ui.add_enabled(entry.is_enabled, Checkbox::new(&mut is_shown, text));
+                    if line.on_disabled_hover_text(Full.to_string()).changed() {
+                        chosen = Some(entry.name.clone());
+                    }
                 }
             }
         });

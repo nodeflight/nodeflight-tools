@@ -22,6 +22,7 @@ use std::time::Duration;
 use nf_trace::{Blank, Cause, History, Piece, Reason};
 
 use super::pace::{Clock, Pace};
+use super::samples::{Behind, Histories};
 use super::signals::{Row, Signal, Signals};
 use super::view::{Range, Source, View, width};
 
@@ -63,6 +64,8 @@ pub struct RowDrawing {
     /// Lowest and highest number of the axis.
     pub heights: [f64; 2],
     pub lines: Vec<Line>,
+    /// Lines of the same places from the run before.
+    pub behind: Vec<Line>,
 }
 
 /// Lines of a signal.
@@ -106,11 +109,15 @@ impl Drawing {
         let history = source.history();
         let range = key.asked.view.range(history);
         let rows = signals.rows().iter();
-        let rows = rows.map(|row| RowDrawing::new(row, history, &range, columns));
+        let rows = rows.map(|row| RowDrawing::new(row, history, source.behind(), &range, columns));
+        let shown = history.shown(signals);
+        let gaps = shown.iter().flat_map(|own| own.gaps(range.clone()));
+        let mut gaps: Vec<_> = gaps.collect();
+        gaps.sort_by_key(|gap| *gap.range.start());
         *drawing = Some(Self {
-            latest: latest(history, &range),
+            latest: shown.iter().filter_map(|own| latest(own, &range)).max(),
             rows: rows.collect(),
-            bands: bands(history.gaps(range.clone()), &range, columns),
+            bands: bands(gaps.into_iter(), &range, columns),
             range,
             key,
             pace: Pace {
@@ -128,19 +135,41 @@ impl Drawing {
 }
 
 impl RowDrawing {
-    fn new(row: &Row, history: &History, range: &Range, columns: NonZeroU32) -> Self {
-        let lines = row.signals().map(|(place, signal)| {
+    fn new(
+        row: &Row,
+        history: Histories<'_>,
+        behind: Option<&Behind>,
+        range: &Range,
+        columns: NonZeroU32,
+    ) -> Self {
+        let line = |place, signal: &Signal, source: &History| {
             let name = signal.name.as_str();
-            let pieces = history.outline(name, range.clone(), columns);
+            let pieces = source.outline(name, range.clone(), columns);
             Line::new(place, signal, pieces, row.is_bool())
+        };
+        let lines = row.signals().map(|(place, signal)| {
+            let source = history.of(&signal.name);
+            source.map_or_else(
+                || Line::new(place, signal, Vec::new(), row.is_bool()),
+                |source| line(place, signal, source),
+            )
         });
         let lines: Vec<_> = lines.collect();
+        let behind = row.signals().filter_map(|(place, signal)| {
+            let source = behind?.of(&signal.name)?;
+            Some(line(place, signal, source))
+        });
+        let behind: Vec<_> = behind.collect();
         let heights = if row.is_bool() {
             [-0.15, 1.15]
         } else {
-            fit(&lines)
+            fit(lines.iter().chain(&behind))
         };
-        Self { heights, lines }
+        Self {
+            heights,
+            lines,
+            behind,
+        }
     }
 }
 
@@ -172,8 +201,10 @@ impl Line {
 }
 
 /// Returns the ends of an axis for lines, with a margin.
-fn fit(lines: &[Line]) -> [f64; 2] {
-    let points = lines.iter().flat_map(|line| line.pieces.iter().flatten());
+fn fit<'a>(lines: impl IntoIterator<Item = &'a Line>) -> [f64; 2] {
+    let points = lines
+        .into_iter()
+        .flat_map(|line| line.pieces.iter().flatten());
     let [low, high] = points.fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], point| {
         [low.min(point[1]), high.max(point[1])]
     });
@@ -194,7 +225,7 @@ fn fit(lines: &[Line]) -> [f64; 2] {
 }
 
 /// Returns the time of the last sample in a range.
-fn latest(history: &History, range: &Range) -> Option<Duration> {
+pub fn latest(history: &History, range: &Range) -> Option<Duration> {
     let end = *range.end();
     let runs = history.runs().rev().filter_map(|run| {
         let (first, last) = run.range()?.into_inner();
@@ -333,8 +364,9 @@ mod tests {
     use nf_trace::{Gap, Trace};
 
     use super::*;
+    use crate::plot::samples::Files;
     use crate::plot::signals::{Unit, Values};
-    use crate::plot::tests::{live, name, sample, seconds};
+    use crate::plot::tests::{file, live, name, sample, seconds, signals};
 
     fn columns(count: u32) -> NonZeroU32 {
         NonZeroU32::new(count).expect("count is above 0")
@@ -441,6 +473,53 @@ mod tests {
         assert_eq!(of(0.0, 0.506), Some(seconds(0.5)));
         assert_eq!(of(0.0, 1.5), Some(seconds(1.0)));
         assert_eq!(of(1.2, 1.5), None);
+    }
+
+    fn drawing(source: &Source, names: &[&str]) -> Drawing {
+        let mut drawing = None;
+        let clock = Clock::default();
+        Drawing::update(&mut drawing, source, &signals(names), columns(100), &clock);
+        drawing.expect("drawing is made")
+    }
+
+    #[test]
+    fn gaps_are_those_of_the_shown_schedules() {
+        let whole: Vec<_> = (0..100).collect();
+        let cut: Vec<_> = (0..100).filter(|n| !(50..60).contains(n)).collect();
+        let files = vec![
+            file("whole", [0, 1000], &whole, |time| time),
+            file("cut", [0, 1000], &cut, |time| time),
+        ];
+        let source = Source::of_files(Files::new(files).expect("there are files"));
+        assert!(drawing(&source, &["whole"]).bands.is_empty());
+        let both = drawing(&source, &["whole", "cut"]);
+        assert_eq!(both.bands.len(), 1);
+        assert_eq!(both.bands[0].text(), "10 samples missing, unknown cause");
+        let pieces = both.rows[0].lines.iter().map(|line| line.pieces.len());
+        assert_eq!(pieces.collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn an_axis_fits_the_run_before_and_the_times_do_not() {
+        let numbers: Vec<_> = (0..100).collect();
+        let of = |step, height| file("a", [0, step], &numbers, move |_| height);
+        let mut source = Source::of_files(of(1000, 0.0).into());
+        let range = drawing(&source, &["a"]).range;
+        let Source::Files { behind, .. } = &mut source else {
+            unreachable!()
+        };
+        *behind = Behind::new(of(2000, 100.0).into(), vec![name("a")], true);
+        let shown = drawing(&source, &["a"]);
+        assert_eq!(shown.range, range);
+        assert_eq!(shown.rows[0].behind.len(), 1);
+        assert_eq!(shown.rows[0].heights, [-8.0, 108.0]);
+        let Source::Files { behind, .. } = &mut source else {
+            unreachable!()
+        };
+        behind.as_mut().expect("run before is there").show(false);
+        let shown = drawing(&source, &["a"]);
+        assert!(shown.rows[0].behind.is_empty());
+        assert_eq!(shown.rows[0].heights, [-1.0, 1.0]);
     }
 
     /// The clock goes on by 10 ms at each look, so that a computation takes 10 ms.

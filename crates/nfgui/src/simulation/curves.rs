@@ -43,15 +43,9 @@ const VALUE: &str = "value";
 pub struct Curves {
     /// Path of the scenario, relative to the directory of the project.
     pub scenario: String,
-    /// Schedules with a record, in the order of the graph. At least one.
-    pub schedules: Vec<ScheduleCurves>,
-}
-
-/// Record of a schedule.
-pub struct ScheduleCurves {
-    pub name: String,
-    pub file: File,
-    /// Signals of the scenario in it, the checked ones first.
+    /// One record per schedule that has one, with its name, in the order of the graph.
+    pub files: Vec<File>,
+    /// Signals of the scenario in the records, the checked ones first.
     pub signals: Vec<Recorded>,
 }
 
@@ -94,7 +88,7 @@ pub fn read(
         computed: computed(&bench.project),
         signals: signals(&bench.project),
     };
-    let mut schedules = Vec::new();
+    let mut files = Vec::new();
     for schedule in &bench.schedules {
         let name = schedule.name.to_string();
         let own = |path: &&PathBuf| path.file_stem().is_some_and(|stem| *stem == *name);
@@ -112,20 +106,18 @@ pub fn read(
         // of the simulation.
         let clock = Clock::of_schedule(&schedule.clock).map_err(|error| failed(&error))?;
         let first_us = clock.run_times(duration).next().unwrap_or(0);
-        let file = file.begin_at(Duration::from_micros(first_us));
-        let outputs = bench.outputs.iter();
-        let outputs = outputs.filter(|output| output.schedule == schedule.name);
-        schedules.push(ScheduleCurves {
-            signals: outputs
-                .filter_map(|output| known.recorded(output, is_top))
-                .collect(),
-            name,
-            file,
-        });
+        files.push(file.begin_at(Duration::from_micros(first_us)));
     }
+    let outputs = bench.outputs.iter();
+    let outputs = outputs.filter(|output| {
+        let schedule = output.schedule.as_str();
+        files.iter().any(|file| file.name() == schedule)
+    });
+    let signals = outputs.filter_map(|output| known.recorded(output, is_top));
     Ok(Curves {
         scenario,
-        schedules,
+        signals: signals.collect(),
+        files,
     })
 }
 
