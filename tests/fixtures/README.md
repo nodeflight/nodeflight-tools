@@ -9,11 +9,16 @@
 | `filters/` | Copies of `lowpass2.nfmod`, `notch.nfmod`, `bandpass.nfmod` and `units.nfunits` of `nodeflight-fw`, whose coefficients are [vectors](../../docs/formats/descriptions.md#vectors) |
 | `cards/` | The `/ext/nf/` netlists on the SD cards of the NUCLEO-F722ZE and NUCLEO-F746ZG test beds, as `<board>/ext/nf/<file>` |
 
-The files in `firmware/`, `filters/` and `cards/` are byte-exact copies; do not edit
-them. Comments in the card netlists name files with the former suffix of
-netlists.
+The files in `firmware/`, `filters/` and `cards/` are byte-exact copies, except for
+`sch_decim` as below; do not edit them. Comments in the card netlists name
+files with the former suffix of netlists.
 
 ## Source revision
+
+`sch_decim` has no argument `out_frequency` since commit
+`24848f312ca22934fad97fe2258e09758e0c4b0e`. In `firmware/` and in both
+catalogs, the argument is removed from `sch_decim.nfmod`, and in `cards/` its value
+from the lines of the module.
 
 `firmware/` holds the files of `nodeflight-fw` commit
 `7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea`.

@@ -31,7 +31,7 @@ fn digest_prints_hex() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(
         out,
-        "289b7ce88abe6550dca1c7e01595cbc50086a4e1775f77573be9ff7f116c2d91\n"
+        "f5f66034c281dd8c4d492e68df351cf8be4db4c817b7ffb8a85c1a28e4598a66\n"
     );
 }
 

@@ -12,7 +12,7 @@ block accel_map module=map_f {
 }
 block decim module=sch_decim {
     at 40 300
-    arg schedule_in=gyro schedule_out=pid decimation_factor=2 out_frequency=4000
+    arg schedule_in=gyro schedule_out=pid decimation_factor=2
 }
 block gen graph="wave/sine_gen" {
     at 200 280

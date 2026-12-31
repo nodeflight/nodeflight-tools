@@ -354,7 +354,7 @@ outport at_paused from=\"twice.out\" { at 0 0; }
 outport at_slow from=\"twice_slow.out\" { at 0 0; }
 outport step from=\"since.out\" { at 0 0; }
 block copy module=add_f { at 0 0; arg schedule=steady; input a from=\"ramp\"; input b from=\"ramp\"; }
-block divide module=sch_decim { at 0 0; arg schedule_in=paused schedule_out=slow decimation_factor=7 out_frequency=429; }
+block divide module=sch_decim { at 0 0; arg schedule_in=paused schedule_out=slow decimation_factor=7; }
 block since module=time_diff_f { at 0 0; arg schedule=paused; }
 block twice module=add_f { at 0 0; arg schedule=paused; input a from=\"ramp\"; input b from=\"ramp\"; }
 block twice_slow module=add_f { at 0 0; arg schedule=slow; input a from=\"ramp\"; input b from=\"ramp\"; }

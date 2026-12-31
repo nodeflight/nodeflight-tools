@@ -599,8 +599,7 @@ fn replaced_rates_and_priorities_are_reported() {
     let bench = bench(&nodes);
     bench.prepare(|_, _| 2.5, |_| {});
     let (code, out, err) = bench.run("out");
-    let warning = "s.nfscen:7:15: warning: [rate warning]: divider drives slow at 500 Hz, out_frequency is 250 Hz\n";
-    assert_eq!((code, err.as_str()), (Some(0), warning));
+    assert_eq!((code, err.as_str()), (Some(0), ""));
     let start = out.find("\nschedules\n").expect("report has schedules");
     let end = out.find("\ninputs\n").expect("report has inputs");
     assert_eq!(

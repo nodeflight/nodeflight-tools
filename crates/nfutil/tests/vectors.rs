@@ -117,7 +117,7 @@ fn a_netlist_with_vectors_becomes_a_project() {
     let netlist = root.join("a.nfnet");
     let lines = |schedule: &str| {
         format!(
-            "begin a 0.1\nsch fast 4\nsch slow 2\nper t tim4_ch1 pin_none dma_none\nmod src sch_timer t fast 1000\nmod div sch_decim fast slow 10 100\nvar speed float 1257\nmod w time_diff_f fast\nmod nc notch_coef_f fast @speed 126 300\nmod n notch_apply_f {schedule} w.out nc.coef\nend a\n"
+            "begin a 0.1\nsch fast 4\nsch slow 2\nper t tim4_ch1 pin_none dma_none\nmod src sch_timer t fast 1000\nmod div sch_decim fast slow 10\nvar speed float 1257\nmod w time_diff_f fast\nmod nc notch_coef_f fast @speed 126 300\nmod n notch_apply_f {schedule} w.out nc.coef\nend a\n"
         )
     };
     let import = |out: &str| {

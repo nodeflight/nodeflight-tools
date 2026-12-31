@@ -574,7 +574,7 @@ fn another_execution_order_is_a_warning() {
     // A schedule with a higher priority interrupts the one that triggers it.
     let decimated = |priority: u8| {
         format!(
-            "{FAST}sch slow {priority}\nmod - sch_decim fast slow 10 100\n\
+            "{FAST}sch slow {priority}\nmod - sch_decim fast slow 10\n\
              mod d time_diff_f fast\nmod p print_f slow d.out 1\n"
         )
     };

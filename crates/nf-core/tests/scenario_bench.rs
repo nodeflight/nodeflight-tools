@@ -224,7 +224,7 @@ fn a_cut_project_keeps_its_other_blocks() {
                 "mod lp_err sub_f fast gen.out lp.out",
                 "mod lp_rate mul_f fast lp_err.out @lp_gain",
                 "mod lp int_f fast lp_rate.out",
-                "mod slow_src sch_decim fast slow 10 100",
+                "mod slow_src sch_decim fast slow 10",
                 "mod out_lp_out sim_out_f fast lp.out lp.out",
                 "mod out_tf_out sim_out_f fast tf.out tf.out",
                 "mod gen_ph int_wrap_f slow @gen_omega -3.1415927 3.1415927",
@@ -279,7 +279,7 @@ module board_fixed {
 const TWO: &str = "schedule fast priority=2
 schedule slow priority=1
 block clock module=board_clock { at 0 0; arg s=fast f=1000; }
-block divide module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=10 out_frequency=100; }
+block divide module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=10; }
 ";
 
 /// Graph with a block on each of two schedules.
@@ -652,7 +652,7 @@ record clock_fast.out
             "mod clock_fast sum fast far.out - -",
             "mod LONG sim_in_f fast LONG",
             "mod out_clock_fast_out show fast clock_fast.out -",
-            "mod divide sch_decim fast slow 10 100",
+            "mod divide sch_decim fast slow 10",
             "mod out_clock_fast_out_2 sim_out_f fast clock_fast.out_2 clock_fast.out",
             "mod far sim_in_f slow far.out",
             "mod own sim_out_f slow clock_fast.out LONG.out",
@@ -676,7 +676,7 @@ record clock_fast.out
 const DRIVEN: &str = "schedule fast priority=2
 schedule slow priority=1
 block clock module=sch_sim { at 0 0; arg schedule=fast frequency=1000; }
-block divide module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=10 out_frequency=100; }
+block divide module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=10; }
 block a module=sum { at 0 0; arg s=fast; }
 block b module=sum { at 0 0; arg s=slow; }
 ";
@@ -693,7 +693,7 @@ fn an_override_takes_the_place_of_the_source() {
         })
     };
     let own = "mod clock sch_sim fast 1000";
-    let divide = "mod divide sch_decim fast slow 10 100";
+    let divide = "mod divide sch_decim fast slow 10";
     let expect = |scenario: &str, blocks: &[&str], schedules: &[&str]| {
         let (found, rates) = rates(scenario);
         assert_eq!(found, blocks, "{scenario}");
@@ -742,7 +742,7 @@ fn pauses_follow_the_source_of_their_schedule() {
         })
     };
     let own = "mod clock sch_sim fast 1000";
-    let divide = "mod divide sch_decim fast slow 10 100";
+    let divide = "mod divide sch_decim fast slow 10";
     let two = "{ pause after=0.5 until=0.8; pause after=0 until=0.000001; }";
     // Blocks of a schedule are in the order of their names.
     let pauses = [
@@ -884,125 +884,25 @@ fn a_rate_of_a_module_is_the_rate_of_the_project() {
         files.insert("sim/modules/board.nfmod".to_owned(), BOARD.into());
         with_bench(&files, "s.nfscen", |bench| {
             compiled(bench);
-            (schedules(bench).swap_remove(0), texts(&bench.warnings))
+            schedules(bench).swap_remove(0)
         })
     };
     let replaced = "fast 500/[]=500 Override { project: Some(1000.0) } Project(2)";
-    let warning = "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz";
-    assert_eq!(
-        found(&fixed),
-        (replaced.to_owned(), vec![warning.to_owned()])
-    );
-    // The project has the wrong rate itself.
-    let wrong = fixed.replace("out_frequency=100", "out_frequency=200");
-    assert_eq!(found(&wrong), (replaced.to_owned(), Vec::new()));
+    assert_eq!(found(&fixed), replaced);
 }
 
-/// The firmware calculates the period of the schedule, so no argument can be wrong.
 #[test]
-fn a_divider_without_a_rate_of_its_own_follows_the_scenario() {
-    let top = DRIVEN.replace(" out_frequency=100", "");
+fn a_divider_follows_the_rate_of_the_scenario() {
     let scenario = "schedule fast frequency=500 override=#true\nrecord b.out";
-    let mut files = files(&top, "", scenario);
-    let mut changed = 0;
-    for (path, bytes) in &mut files {
-        if path.ends_with("/sch_decim.nfmod") {
-            let text = String::from_utf8(bytes.clone()).expect("file is UTF-8");
-            let end = text.find("    arg out_frequency");
-            let end = end.expect("module has the argument");
-            *bytes = format!("{}}}\n", &text[..end]).into_bytes();
-            changed += 1;
-        }
-    }
-    assert!(changed > 0);
+    let files = files(DRIVEN, "", scenario);
     with_bench(&files, "s.nfscen", |bench| {
         let files = compiled(bench).files;
         let line = b" sch_decim fast slow 10\n";
         let has_line = |bytes: &[u8]| bytes.windows(line.len()).any(|own| own == line);
         assert!(files.iter().any(|file| has_line(&file.bytes)));
-        assert_eq!(texts(&bench.warnings), [""; 0]);
         let slow = bench.schedule("slow").expect("bench has the schedule");
         assert!((slow.clock.hertz() - 50.0).abs() < 1e-9);
     });
-}
-
-#[test]
-fn a_rate_of_the_scenario_that_makes_out_frequency_wrong_is_a_warning() {
-    let check = |top: &str, scenario: &str, expected: &[&str]| {
-        let files = files(top, "", &format!("{scenario}\nrecord b.out"));
-        let found = with_bench(&files, "s.nfscen", |bench| {
-            compiled(bench);
-            texts(&bench.warnings)
-        });
-        assert_eq!(found, expected, "{scenario}");
-    };
-    let half = "schedule fast frequency=500 override=#true";
-    check(
-        DRIVEN,
-        half,
-        &[
-            "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz",
-        ],
-    );
-    for scenario in [
-        "",
-        "schedule fast frequency=1000 override=#true",
-        "schedule fast priority=1 override=#true",
-        // The scenario replaces `divide`.
-        "schedule slow frequency=70 override=#true",
-        "schedule fast frequency=500 override=#true\nschedule slow frequency=50 override=#true",
-        "cut divide\nschedule fast frequency=500 override=#true\nschedule slow frequency=50",
-        "cut clock\nschedule fast frequency=1000",
-    ] {
-        check(DRIVEN, scenario, &[]);
-    }
-    // The project has the wrong rate itself.
-    let wrong = DRIVEN.replace("out_frequency=100", "out_frequency=200");
-    check(&wrong, half, &[]);
-    check(&wrong, "cut clock\nschedule fast frequency=500", &[]);
-    // 1000 / 3, as near as an integer can be.
-    let third = DRIVEN.replace("factor=10 out_frequency=100", "factor=3 out_frequency=333");
-    check(&third, "schedule fast frequency=1001 override=#true", &[]);
-    check(
-        &third,
-        "schedule fast frequency=2000 override=#true",
-        &[
-            "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 666.6666666666666 Hz, out_frequency is 333 Hz",
-        ],
-    );
-    // A source that is left out has its rate in the project; one that does not
-    // tell it, or a missing one, is no reason to be silent.
-    let expected = [
-        "s.nfscen:6:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz",
-    ];
-    check(DRIVEN, "cut clock\nschedule fast frequency=500", &expected);
-    let missing = DRIVEN.replace("module=sch_sim", "module=trigger");
-    let missing = missing.replace("schedule=fast frequency=1000", "p=ser s=fast");
-    check(
-        &missing,
-        "cut clock\nschedule fast frequency=500",
-        &expected,
-    );
-
-    // Each `sch_decim` behind the rate has a warning.
-    let chain = format!(
-        "schedule last priority=0\n{DRIVEN}block again module=sch_decim {{ at 0 0; arg schedule_in=slow schedule_out=last decimation_factor=2 out_frequency=50; }}\nblock c module=sum {{ at 0 0; arg s=last; }}\n"
-    );
-    check(
-        &chain,
-        half,
-        &[
-            "s.nfscen:5:15: warning: [rate warning]: again drives last at 25 Hz, out_frequency is 50 Hz",
-            "s.nfscen:5:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz",
-        ],
-    );
-    check(
-        &chain,
-        "schedule slow frequency=10 override=#true",
-        &[
-            "s.nfscen:5:15: warning: [rate warning]: again drives last at 5 Hz, out_frequency is 50 Hz",
-        ],
-    );
 }
 
 #[test]

@@ -200,10 +200,9 @@ impl<'s> Simulation<'s> {
         &self.configuration
     }
 
-    /// Returns the warnings of the test bench, then those of the compiler.
+    /// Returns the warnings of the compiler.
     pub fn warnings(&self) -> impl Iterator<Item = &Diagnostic> {
-        let compiler = &self.configuration.diagnostics;
-        self.bench.warnings.iter().chain(compiler)
+        self.configuration.diagnostics.iter()
     }
 
     /// Runs the scenario, and checks the recorded signals against their limits.

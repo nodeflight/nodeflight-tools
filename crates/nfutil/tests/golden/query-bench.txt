@@ -165,7 +165,6 @@ $ graph
       "at": [200, 380],
       "arg": {
         "decimation_factor": 10,
-        "out_frequency": 100,
         "schedule_in": "fast",
         "schedule_out": "slow"
       }
@@ -193,7 +192,7 @@ $ graph
       "mul_f": {"arg": ["schedule"], "input": ["a", "b"], "output": ["out"]},
       "print_f": {"arg": ["schedule", "every"], "input": ["in"]},
       "sch_decim": {
-        "arg": ["schedule_in", "schedule_out", "decimation_factor", "out_frequency"]
+        "arg": ["schedule_in", "schedule_out", "decimation_factor"]
       },
       "sch_timer": {"arg": ["timer", "schedule", "frequency"]},
       "sin_f": {"arg": ["schedule"], "input": ["in"], "output": ["out"]},
@@ -258,7 +257,7 @@ $ graph
     }
   ],
   "revision": {
-    "system.nfgraph": "c3b1061e0d8b"
+    "system.nfgraph": "0b26fd4dc45b"
   }
 }
 $ block system.nfgraph lp
@@ -308,7 +307,7 @@ $ block system.nfgraph lp
     }
   ],
   "revision": {
-    "system.nfgraph": "c3b1061e0d8b"
+    "system.nfgraph": "0b26fd4dc45b"
   }
 }
 $ params
@@ -368,7 +367,7 @@ $ params
     }
   ],
   "revision": {
-    "system.nfgraph": "c3b1061e0d8b",
+    "system.nfgraph": "0b26fd4dc45b",
     "variables.nfvars": "e0c653e95a12"
   }
 }

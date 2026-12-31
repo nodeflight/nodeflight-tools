@@ -14,7 +14,7 @@ sch slow 2
 
 per bench_tim tim4_ch1 pin_none dma_none
 mod - sch_timer bench_tim fast 1000
-mod - sch_decim fast slow 10 100
+mod - sch_decim fast slow 10
 
 # Parameters: the angular frequency of the sine in rad/s (2 pi is 1 Hz),
 # its amplitude and offset, and the gain of the low-pass in 1/s (cut-off

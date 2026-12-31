@@ -60,11 +60,10 @@ use super::scenario::{
     ScenarioOutput, ScheduleFrequency, SchedulePriority, SignalLimits, SignalType,
 };
 use super::stages::Stages;
-use super::timing::RATE_WARNING;
 use super::value::Constant;
 use super::{Resolution, order, quantity, timing};
 use crate::catalog::{self, ArgumentKind, DIVIDER_FACTOR, DIVIDER_MODULE, Direction, Module};
-use crate::diagnostic::{self, Diagnostic, Severity};
+use crate::diagnostic::{self, Diagnostic};
 use crate::model::simulation::{Pause, Pauses};
 use crate::model::{
     ArgumentValue, At, BlockKind, BlockOrder, File, Graph, GraphReference, HierarchicalName, Items,
@@ -85,9 +84,6 @@ const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
 /// Module that stops a schedule of [`SOURCE_MODULE`] for some time, with the
 /// arguments for the start and the end in microseconds.
 const PAUSE_MODULE: (&str, &str, &str) = ("sch_sim_pause", "after", "until");
-/// Argument of [`DIVIDER_MODULE`] with the rate of the schedule that it drives, in
-/// descriptions of a firmware that does not calculate it.
-const DIVIDED_RATE: &str = "out_frequency";
 /// Argument of the modules of the simulation with their schedule.
 const SCHEDULE: &str = "schedule";
 
@@ -104,8 +100,6 @@ pub struct Bench<'s> {
     pub outputs: Vec<BenchOutput<'s>>,
     /// In the order of the graph that runs.
     pub schedules: Vec<BenchSchedule>,
-    /// Effects of the scenario that the compiler does not see, sorted.
-    pub warnings: Vec<Diagnostic>,
 }
 
 /// Input of a test bench, a `sim_in_f` or `sim_in_b`.
@@ -311,24 +305,6 @@ fn pause_of(block: &FlatBlock<'_, Option<Argument<'_>>>) -> Option<Pause> {
     Pause::new(time(after)?, time(until)?)
 }
 
-/// Returns the rate in Hz that a schedule has in the project, from the blocks
-/// that are left out too; `None` when its source does not tell one.
-fn project_rate(draft: &Draft<'_>, schedule: &str) -> Option<f64> {
-    let mut divisor = 1.0;
-    let mut seen = BTreeSet::new();
-    let mut schedule = schedule;
-    while seen.insert(schedule) {
-        let mut blocks = draft.blocks.iter();
-        let source = blocks.find(|block| driving_argument(draft, block, schedule).is_some())?;
-        if source.module.name != DIVIDER_MODULE {
-            return Some(rate_of(draft, schedule)?.number()? / divisor);
-        }
-        divisor *= f64::from(integer(source, DIVIDER_FACTOR)?);
-        schedule = &draft.schedule(source.run_by()?).name.value;
-    }
-    None
-}
-
 /// Returns the rate that the source of a schedule tells; `None` when it is not known.
 fn rate_of(draft: &Draft<'_>, schedule: &str) -> Option<Constant> {
     let mut schedules = draft.schedules.iter();
@@ -405,7 +381,6 @@ struct Builder<'a, 's> {
     channels: BTreeMap<&'s str, String>,
     /// One per schedule of the graph, in its order.
     schedules: Vec<BenchSchedule>,
-    warnings: Vec<Diagnostic>,
     errors: Vec<Diagnostic>,
 }
 
@@ -427,7 +402,6 @@ impl<'a, 's> Builder<'a, 's> {
             names: Names::new(own.chain(device_blocks(project))),
             channels: input_channels(&resolved.inputs),
             schedules: Vec::new(),
-            warnings: Vec::new(),
             errors: Vec::new(),
         }
     }
@@ -439,7 +413,6 @@ impl<'a, 's> Builder<'a, 's> {
             self.schedules = self.clocks(&flat.draft);
             self.check_overrides(&flat.draft);
             self.check_pauses(&flat.draft);
-            self.check_divided_rates(&flat.draft);
             own_inputs(&flat.draft)
         });
         self.follow_readers(&mut project, &inputs);
@@ -501,7 +474,6 @@ impl<'a, 's> Builder<'a, 's> {
                 })
                 .collect(),
             schedules: self.schedules.clone(),
-            warnings: std::mem::take(&mut self.warnings),
             project,
         }
     }
@@ -821,64 +793,6 @@ impl<'a, 's> Builder<'a, 's> {
                 }
             }
         }
-    }
-
-    /// Warns of each `sch_decim` whose `out_frequency` is wrong by a rate of the
-    /// scenario. The firmware takes the nominal period of the schedule from it.
-    fn check_divided_rates(&mut self, draft: &Draft<'_>) {
-        let file = self.loaded.scenario();
-        for divided in &self.resolved.schedules {
-            // Without a source of the project, the scenario drives it.
-            if divided.frequency != ScheduleFrequency::Project {
-                continue;
-            }
-            let Some(block) = self.sources(draft, divided.name).next() else {
-                continue;
-            };
-            let Some(nominal) = integer(block, DIVIDED_RATE).map(f64::from) else {
-                continue;
-            };
-            if block.module.name != DIVIDER_MODULE {
-                continue;
-            }
-            let Some(span) = self.given_rate(draft, divided.name) else {
-                continue;
-            };
-            let mut schedules = self.schedules.iter();
-            let schedule = schedules.find(|schedule| *schedule.name == *divided.name);
-            let rate = schedule.map(|schedule| schedule.clock.hertz());
-            // The argument is an integer, which a rate need not be.
-            let is_nominal = |rate: f64| (rate - nominal).abs() < 1.0;
-            let project = project_rate(draft, divided.name);
-            if let Some(rate) = rate.filter(|rate| !is_nominal(*rate))
-                && project.is_none_or(is_nominal)
-            {
-                let headline = format!(
-                    "{} drives {} at {rate} Hz, {DIVIDED_RATE} is {nominal} Hz",
-                    block.name, divided.name
-                );
-                let warning = file.diagnostic(span, Severity::Warning, RATE_WARNING, headline);
-                self.warnings.push(warning);
-            }
-        }
-        diagnostic::sort(&mut self.warnings);
-    }
-
-    /// Returns the place in the scenario of the rate that a schedule follows
-    /// through any number of `sch_decim`; `None` when the project has that rate.
-    fn given_rate(&self, draft: &Draft<'_>, schedule: &str) -> Option<Option<Span>> {
-        let schedules = &self.loaded.scenario().content().schedules;
-        let mut seen = BTreeSet::new();
-        let mut schedule = schedule;
-        while seen.insert(schedule) {
-            let given = schedules.get(schedule);
-            if let Some(rate) = given.and_then(|given| given.frequency()) {
-                return Some(rate.span);
-            }
-            let source = self.sources(draft, schedule).next()?;
-            schedule = &draft.schedule(source.run_by()?).name.value;
-        }
-        None
     }
 
     /// Moves each added input to the schedule of its readers: the fastest one, of

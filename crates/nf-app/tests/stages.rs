@@ -619,7 +619,7 @@ fn a_batch_adds_a_block_to_a_stage_in_one_step() {
     let mut w = servo();
     let before = texts(&w);
     let add = r#"{"op": "add_block", "in": "system.nfgraph", "name": "slow", "module": "sch_decim", "at": [0, 0],
-        "arg": {"schedule_in": "pid", "schedule_out": "log", "decimation_factor": 4, "out_frequency": 1000}}"#;
+        "arg": {"schedule_in": "pid", "schedule_out": "log", "decimation_factor": 4}}"#;
     let batch = commands(&format!(
         r#"[{{"op": "add_schedule", "in": "system.nfgraph", "name": "log", "priority": 1}},
             {add},

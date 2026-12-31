@@ -69,7 +69,7 @@ fn graph(size: GridSize) -> String {
     graph += "block fast_src module=sch_timer {\n    at 0 -100\n    \
               arg timer=bench_tim schedule=fast frequency=1000\n}\n";
     graph += "block slow_src module=sch_decim {\n    at 160 -100\n    arg schedule_in=fast \
-              schedule_out=slow decimation_factor=10 out_frequency=100\n}\n";
+              schedule_out=slow decimation_factor=10\n}\n";
     let mut block = |name: &str, kind: &str, column: usize, row: usize, inputs: &[String]| {
         let (x, y) = (column * 160, row * 100);
         writeln!(graph, "block {name} {kind} {{\n    at {x} {y}").expect("a string takes any text");

@@ -22,7 +22,7 @@ use std::path::Path;
 
 use common::{Device, ID_FILE, Output, Project, bench};
 
-const CONFIG: &str = "038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5";
+const CONFIG: &str = "a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc";
 const PARAMETERS: &str = "a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5";
 
 /// Reports whether an operation changes files or restarts the device.
@@ -394,7 +394,7 @@ fn refuses_another_boot_file_of_the_firmware() {
         output.err.contains(
             "[compatibility error]: Changed /int/boot.nfnet on device, other than \
              catalog/int/boot.nfnet of build\n\
-             [compatibility error]: Expected config digest 038da299"
+             [compatibility error]: Expected config digest a6ef65a7"
         ),
         "{}",
         output.err

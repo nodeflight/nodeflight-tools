@@ -287,7 +287,7 @@ fn simulated(top: &str, scenario: &str) -> Vec<String> {
         ),
         (
             "module=divide { at 0 0; arg in=fast out=slow f=100; }",
-            "module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=10 out_frequency=100; }",
+            "module=sch_decim { at 0 0; arg schedule_in=fast schedule_out=slow decimation_factor=10; }",
         ),
     ] {
         edit(&mut files, "top.nfgraph", from, to);

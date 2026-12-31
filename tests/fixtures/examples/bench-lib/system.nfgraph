@@ -30,5 +30,5 @@ block sine module=print_f {
 }
 block slow_src module=sch_decim {
     at 200 200
-    arg schedule_in=fast schedule_out=slow decimation_factor=10 out_frequency=100
+    arg schedule_in=fast schedule_out=slow decimation_factor=10
 }

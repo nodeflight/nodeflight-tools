@@ -28,7 +28,7 @@ mod lp_rate mul_f fast lp_err.out @lp_gain
 #@ origin system.nfgraph block=lp
 mod lp int_f fast lp_rate.out
 #@ origin system.nfgraph block=slow_src
-mod slow_src sch_decim fast slow 10 100
+mod slow_src sch_decim fast slow 10
 
 # Schedule slow, 100 Hz, in execution order
 

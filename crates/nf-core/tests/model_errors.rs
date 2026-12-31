@@ -372,10 +372,10 @@ fn manifests_and_indexes_have_checked_identities() {
         &manifest,
         &[
             (
-                "sha256:03",
-                "03",
+                "sha256:a6",
+                "a6",
                 &[
-                    "8:15: [schema error]: Invalid digest 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5",
+                    "8:15: [schema error]: Invalid digest a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc",
                 ],
             ),
             (

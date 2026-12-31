@@ -16,7 +16,7 @@ block clock_odd module=sch_sim {
 }
 block divider module=sch_decim {
     at 0 400
-    arg schedule_in=fast schedule_out=slow decimation_factor=4 out_frequency=250
+    arg schedule_in=fast schedule_out=slow decimation_factor=4
 }
 block out_scaled module=sim_out_f {
     at 400 100

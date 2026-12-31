@@ -935,7 +935,7 @@ fn manifests() {
     let old = std::fs::read_to_string(root).expect("fixture is readable");
     let new = old
         .replace("nucleo-f746zg", "other")
-        .replace("sha256:038d", "sha256:0000")
+        .replace("sha256:a6ef", "sha256:0000")
         .replace("sha256=\"9d8b", "sha256=\"0000");
     let (old, new) = (
         read_model(&old, Manifest::parse),

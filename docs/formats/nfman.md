@@ -96,12 +96,12 @@ tool nfbuild version="0.1.0"
 catalog deployment=nucleo-f746zg firmware-commit="82c84b5895c389c1e0c59c3bacf104f50ae45e21" build-id="1b477265ed75637bcef5fc917911a7baf21b9d98"
 
 // Over /int/boot.nfnet, /int/defaults.nfnet and the files below, as the firmware computes it
-config-digest "sha256:038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5"
+config-digest "sha256:a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc"
 param-digest "sha256:a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5"
 
 file "/ext/nf/main.nfnet" sha256="6605c1b7f0bd546425862ac5a298270c9f6eb0f560ddd64166bc08e2dc6c0001"
 file "/ext/nf/vars.nfnet" sha256="1d49e88dcc10b9d5af1b2e9d012440f9024f8cc3ca22b3e2f1265a933ee33a87"
-file "/ext/nf/bench.nfnet" sha256="6f53ee9e54cf9b6a7bbef0bc22dbf0fd91f4451e09ad588c4ed4e637931c0ad3"
+file "/ext/nf/bench.nfnet" sha256="bfb1703b0ac7cb8a3844edda515067894668d04f156d1289180d489418959b9c"
 
 // Every input file, relative to bench.nfproj, sorted by path; no commit, no time stamp.
 source "bench.nfhw" sha256="9d8b4c009bf0e9bc0ac065af00d418203346ac625cf85c6396f8a14f48f081d2"

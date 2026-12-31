@@ -68,7 +68,7 @@ target: nodeflight-stm32f746xg
 build: 1b477265ed75637bcef5fc917911a7baf21b9d98
 commit: 82c84b5895c389c1e0c59c3bacf104f50ae45e21
 load: complete
-config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
+config: a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
 uptime: 12.541 s
 reset: power-on
@@ -154,7 +154,7 @@ have to be equal; the text of the documentation does not count.
 ```console
 $ nfdevice --port <port> deploy build
 [compatibility error]: Changed /int/boot.nfnet on device, other than catalog/int/boot.nfnet of build
-[compatibility error]: Expected config digest 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5, found f1b0996533147f843ee3e4a0929a5d10cb3ff0e69eb35d999ccfec3056449b71 with /int of device
+[compatibility error]: Expected config digest a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc, found f1b0996533147f843ee3e4a0929a5d10cb3ff0e69eb35d999ccfec3056449b71 with /int of device
 device: no file written
 ```
 
@@ -496,7 +496,7 @@ Device paths are absolute, such as `/ext/nf/main.nfnet`. `ls /` lists the volume
 
 ```console
 $ nfdevice --port <port> ls /ext/nf
-file  rw  1447  bench.nfnet
+file  rw  1443  bench.nfnet
 file  rw  5470  main.nfman
 file  rw  130   main.nfnet
 file  rw  509   vars.nfnet

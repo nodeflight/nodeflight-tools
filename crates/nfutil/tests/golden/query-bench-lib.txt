@@ -95,7 +95,6 @@ $ graph
       "at": [200, 200],
       "arg": {
         "decimation_factor": 10,
-        "out_frequency": 100,
         "schedule_in": "fast",
         "schedule_out": "slow"
       }
@@ -105,7 +104,7 @@ $ graph
     "module": {
       "print_f": {"arg": ["schedule", "every"], "input": ["in"]},
       "sch_decim": {
-        "arg": ["schedule_in", "schedule_out", "decimation_factor", "out_frequency"]
+        "arg": ["schedule_in", "schedule_out", "decimation_factor"]
       },
       "sch_timer": {"arg": ["timer", "schedule", "frequency"]}
     },
@@ -142,7 +141,7 @@ $ graph
   "revision": {
     "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",
     "lib/nf-wave/sine_gen.nfgraph": "098c3e12fab5",
-    "system.nfgraph": "5fdcab4602e6"
+    "system.nfgraph": "a4977b3094a3"
   }
 }
 $ graph wave/lowpass1
@@ -282,7 +281,7 @@ $ block system.nfgraph lp
   ],
   "revision": {
     "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",
-    "system.nfgraph": "5fdcab4602e6"
+    "system.nfgraph": "a4977b3094a3"
   }
 }
 $ params
@@ -335,7 +334,7 @@ $ params
   "revision": {
     "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",
     "lib/nf-wave/sine_gen.nfgraph": "098c3e12fab5",
-    "system.nfgraph": "5fdcab4602e6",
+    "system.nfgraph": "a4977b3094a3",
     "variables.nfvars": "70aff2be1ed1"
   }
 }

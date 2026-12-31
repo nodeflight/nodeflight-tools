@@ -524,11 +524,11 @@ fn digests_of_the_deployments_equal_those_of_the_firmware() {
         ),
         (
             "nucleo-f722ze",
-            "289b7ce88abe6550dca1c7e01595cbc50086a4e1775f77573be9ff7f116c2d91",
+            "f5f66034c281dd8c4d492e68df351cf8be4db4c817b7ffb8a85c1a28e4598a66",
         ),
         (
             "nucleo-f746zg",
-            "e154a72c5032ec17b01b0253b8524d7fe4bbeda5e9159b8efda135884bc2b4c1",
+            "1ed78d1287ac61d6c33c4a446183b805299d8677b9cabdab6b823efb0aa4cc49",
         ),
     ] {
         let int = common::root().join("firmware/deployments").join(deployment);

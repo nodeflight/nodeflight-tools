@@ -58,7 +58,7 @@ target: nodeflight-stm32f746xg
 build: 1b477265ed75637bcef5fc917911a7baf21b9d98
 commit: abababababababababababababababababababab
 load: complete
-config: 038da299cbe1f2984aaac6cd17c02e37bfe32982940055f5ff0f859f08b186c5
+config: a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
 uptime: ";
     let output = device.run(&["info"]).expect(0);
@@ -180,7 +180,7 @@ fn ls_lists_volumes_and_directories() {
         "",
     );
     let files = "\
-file  rw  1447  bench.nfnet
+file  rw  1443  bench.nfnet
 file  rw  5470  main.nfman
 file  rw  130   main.nfnet
 file  rw  509   vars.nfnet

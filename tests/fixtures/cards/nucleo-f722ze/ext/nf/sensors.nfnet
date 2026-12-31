@@ -12,7 +12,7 @@ begin sensors 0.1
 sch gyro 4
 sch pid 3
 
-mod - sch_decim gyro pid 2 4000
+mod - sch_decim gyro pid 2
 
 # Motion
 

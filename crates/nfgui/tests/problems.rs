@@ -248,7 +248,7 @@ fn a_problem_of_a_peripheral_leads_to_its_block_or_its_pins() {
 fn swapped_blocks_keep_their_problems() {
     const SLOW: &str = "block slow_src module=sch_decim {
     at 200 200
-    arg schedule_in=fast schedule_out=slow decimation_factor=10 out_frequency=100
+    arg schedule_in=fast schedule_out=slow decimation_factor=10
 }
 ";
     let place = Place::new();

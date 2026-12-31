@@ -22,7 +22,7 @@ mod lp/rate mul_f fast lp/err.out @lp/gain
 #@ origin nf-wave/lowpass1.nfgraph block=int instance=lp
 mod lp/int int_f fast lp/rate.out
 #@ origin system.nfgraph block=slow_src
-mod slow_src sch_decim fast slow 10 100
+mod slow_src sch_decim fast slow 10
 
 # Schedule slow, 100 Hz, in execution order
 

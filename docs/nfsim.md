@@ -131,19 +131,6 @@ the schedule a `frequency`.
 A `sch_decim` keeps its `decimation_factor` when the scenario replaces the rate of
 its source, and the firmware calculates the nominal period of its schedule from both.
 
-An older catalog has the argument `out_frequency`, from which its firmware takes the
-nominal period. The schedule then runs at another rate than the argument says, and a
-warning at the rate in the scenario names the block:
-
-```
-loop.nfscen:12:15: warning: [rate warning]: divide drives slow at 50 Hz, out_frequency is 100 Hz
-```
-
-The run goes on. A difference below 1 Hz counts as equal, since `out_frequency` is
-an integer. There is no warning when `out_frequency` is wrong in the project too.
-A source whose rate the program cannot read, such as a `cut` block of a module
-that the catalog lacks, does not suppress the warning.
-
 ## Evaluation
 
 The firmware records each signal at every run of its schedule, after the last
