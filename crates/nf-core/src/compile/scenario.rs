@@ -28,11 +28,11 @@ use nf_kdl::{Shown, Span};
 
 use super::graphs::{GraphId, Graphs};
 use super::{value, variables};
-use crate::catalog::{ArgumentKind, Direction, LinkType, Modules, ValueType};
+use crate::catalog::{ArgumentKind, DIVIDER_MODULE, Direction, LinkType, Modules, ValueType};
 use crate::diagnostic::{self, Diagnostic};
 use crate::model::{
     ArgumentValue, At, Block, BlockKind, BoolLimit, BoolWaveform, Check, File, FloatLimit,
-    FloatWaveform, Graph, Limit, LoadedScenario, Named, RecordedChannel, Scenario,
+    FloatWaveform, Graph, Limit, LoadedScenario, Name, Named, RecordedChannel, Scenario,
     ScenarioSchedule, SchedulePause, ScheduleRole, SignalParts, SignalReference, Stimulus,
     VariableValue, Waveform, WireReference,
 };
@@ -41,6 +41,9 @@ use crate::reader::{NAME, REFERENCE, SCENARIO, SCHEMA, TYPE};
 /// Argument of the modules that take a value from outside with the name of the
 /// signal. The names of all of them are unique together.
 pub(super) const INPUT_NAME: &str = "name";
+/// Module that drives a schedule in simulated time, with the argument for the
+/// rate.
+pub(super) const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
 
 /// Type of a signal that a scenario can set, record and check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +87,12 @@ impl SignalType {
     pub fn of_input_module(module: &str) -> Option<Self> {
         let mut types = Self::ALL.into_iter();
         types.find(|signal_type| signal_type.input_module() == module)
+    }
+
+    /// Returns whether the module records its input.
+    pub fn is_output_module(module: &str) -> bool {
+        let mut types = Self::ALL.into_iter();
+        types.any(|signal_type| signal_type.output_module() == module)
     }
 }
 
@@ -241,6 +250,129 @@ pub enum SchedulePriority {
     },
 }
 
+/// What a scenario has to give the graph that runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// Signals that need a stimulus, sorted by name.
+    pub inputs: Vec<NeededInput>,
+    /// Every schedule of the graph, in its order.
+    pub schedules: Vec<NeededSchedule>,
+    /// Results that a scenario can record: the outports of the graph, then the outputs that
+    /// blocks in `cut` or blocks for a record (`sim_out_f`, `sim_out_b`) read.
+    pub results: Vec<SignalReference>,
+    /// Every signal of the graph itself that a scenario can record: its outports, the outputs of
+    /// the running blocks, and the inputs.
+    pub signals: Vec<SignalReference>,
+}
+
+/// Signal that needs a stimulus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeededInput {
+    pub signal: SignalReference,
+    pub origin: InputOrigin,
+    pub signal_type: NeededType,
+}
+
+/// Type of a [`NeededInput`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeededType {
+    Known(SignalType),
+    /// The waveform tells it, since nothing else does.
+    Open,
+    /// No stimulus can have the type.
+    Unsupported(LinkType),
+}
+
+/// Schedule with the values that only a scenario can give it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeededSchedule {
+    pub name: Name,
+    /// No running block is its source.
+    pub needs_frequency: bool,
+    /// The graph has it as a schedule port.
+    pub needs_priority: bool,
+}
+
+/// Finds what a scenario has to give the graph that runs, whatever it gives. Fails with the
+/// sorted errors that keep the graph from being known: those of the files, of `test` and `cut`,
+/// and of the references between graphs.
+pub fn needs(loaded: &LoadedScenario) -> Result<Needs, Vec<Diagnostic>> {
+    let mut errors = loaded.check();
+    let graphs = Graphs::read(loaded.project(), &mut errors);
+    let mut needs = Needs::default();
+    if let Some(mut resolver) = Resolver::new(loaded, &graphs, &mut errors) {
+        resolver.cut();
+        let signals = resolver.signals();
+        needs.inputs = signals.iter().filter_map(NeededInput::of).collect();
+        let schedules = resolver.graph(resolver.test).schedules.iter();
+        let schedules = schedules.map(|schedule| NeededSchedule {
+            name: schedule.name.value.clone(),
+            needs_frequency: !resolver.is_driven(&schedule.name.value),
+            needs_priority: matches!(schedule.role, ScheduleRole::Port),
+        });
+        needs.schedules = schedules.collect();
+        needs.results = resolver.results(&signals);
+        needs.signals = resolver.own_signals(&signals);
+    }
+    if errors.is_empty() {
+        return Ok(needs);
+    }
+    diagnostic::sort(&mut errors);
+    Err(errors)
+}
+
+/// Blocks of the graph that runs, those in `cut` among them. Both lists are sorted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlockSupport {
+    /// A simulation can run them.
+    pub simulated: Vec<Name>,
+    /// No simulation can run them: those of a module that the catalog lacks, those that drive a
+    /// schedule by other means than simulated time, and instances of a graph with such a block.
+    pub foreign: Vec<Name>,
+}
+
+/// Returns which blocks of the graph a simulation can run; none for a graph that is not known,
+/// whose errors [`needs`] returns.
+pub fn block_support(loaded: &LoadedScenario) -> BlockSupport {
+    let mut ignored = Vec::new();
+    let graphs = Graphs::read(loaded.project(), &mut ignored);
+    let Some(resolver) = Resolver::new(loaded, &graphs, &mut ignored) else {
+        return BlockSupport::default();
+    };
+    let mut known = BTreeMap::new();
+    let mut support = BlockSupport::default();
+    for block in &resolver.graph(resolver.test).blocks {
+        let is_foreign = resolver.is_foreign(resolver.test, block, &mut known);
+        let names = if is_foreign {
+            &mut support.foreign
+        } else {
+            &mut support.simulated
+        };
+        names.push(block.name.value.clone());
+    }
+    support.simulated.sort();
+    support.foreign.sort();
+    support
+}
+
+impl NeededInput {
+    /// Returns a collected signal; `None` for a name that no scenario can have, which the
+    /// rules of its graph report.
+    fn of((name, needed): (&String, &Needed)) -> Option<Self> {
+        let signal_type = match needed.kind {
+            Found::Type(kind) => {
+                SignalType::of(kind).map_or(NeededType::Unsupported(kind), NeededType::Known)
+            }
+            Found::Untyped | Found::Missing => NeededType::Open,
+        };
+        Some(Self {
+            signal: SignalReference::new(name)?,
+            origin: needed.origin,
+            signal_type,
+        })
+    }
+}
+
 /// Finds what the names of a scenario mean, or returns the sorted errors of the
 /// scenario, of the files of its project and of the references between its
 /// graphs.
@@ -261,32 +393,10 @@ fn find<'s>(
     graphs: &Graphs<'s>,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<ResolvedScenario<'s>> {
-    let file = loaded.scenario();
-    let scenario = file.content();
-    let project = loaded.project();
-    let (test, graph) = match &scenario.test {
-        None => (Graphs::TOP, project.top()),
-        Some(test) => {
-            let Some(id) = graphs.get(&test.value) else {
-                let headline = format!("Unknown graph {}", test.value);
-                errors.push(file.error(test.span, REFERENCE, headline));
-                return None;
-            };
-            (id, graphs.source(id).file())
-        }
-    };
-    if graphs.is_oversized(test) {
-        return None;
-    }
-    let mut resolver = Resolver {
-        file,
-        scenario,
-        graphs,
-        modules: &project.catalog().modules,
-        test,
-        cut: BTreeSet::new(),
-        has_unknown_module: false,
-        errors,
+    let mut resolver = Resolver::new(loaded, graphs, errors)?;
+    let graph = match resolver.test {
+        Graphs::TOP => loaded.project().top(),
+        test => graphs.source(test).file(),
     };
     let cut = resolver.cut();
     let signals = resolver.signals();
@@ -349,7 +459,147 @@ enum Instance {
 
 type Signals = BTreeMap<String, Needed>;
 
-impl<'s> Resolver<'_, 's> {
+impl<'a, 's> Resolver<'a, 's> {
+    /// Returns the signals that leave the running blocks and have a type that a scenario can
+    /// record.
+    fn results(&self, signals: &Signals) -> Vec<SignalReference> {
+        let graph = self.graph(self.test);
+        let outports = graph
+            .outports
+            .iter()
+            .map(|port| port.name.value.to_string());
+        // The input of a block for a record is a result of the graph. A scenario cannot name the
+        // channel of that block, only the output that it reads.
+        let is_output = |block: &Block| match &block.kind {
+            BlockKind::Module(module) => SignalType::is_output_module(&module.value),
+            BlockKind::Graph { .. } => false,
+        };
+        let readers = graph
+            .blocks
+            .iter()
+            .filter(|block| self.cut.contains(block.name()) || is_output(block));
+        let read = readers.flat_map(|block| &block.inputs).filter_map(|input| {
+            match graph.direct(&input.source.wire()?.value) {
+                WireReference::Output { block, .. } if self.is_cut(self.test, block) => None,
+                wire @ WireReference::Output { .. } => Some(wire.to_string()),
+                WireReference::Inport(_) => None,
+            }
+        });
+        self.recordable(outports.chain(read), signals)
+    }
+
+    /// Returns the signals of the graph itself that a scenario can record. Those inside of
+    /// instances are not there.
+    fn own_signals(&self, signals: &Signals) -> Vec<SignalReference> {
+        let graph = self.graph(self.test);
+        let outports = graph
+            .outports
+            .iter()
+            .map(|port| port.name.value.to_string());
+        let outputs = self.blocks(self.test).flat_map(|block| {
+            let outputs: Vec<&str> = match &block.kind {
+                BlockKind::Module(module) => {
+                    let module = self.modules.get(&module.value).into_iter();
+                    let outputs = module.flat_map(|module| &module.outputs);
+                    outputs.map(|output| output.name.as_str()).collect()
+                }
+                BlockKind::Graph { .. } => {
+                    let target = self.graphs.target(self.test, block.name()).into_iter();
+                    let ports = target.flat_map(|target| &self.graph(target).outports);
+                    ports.map(|port| port.name()).collect()
+                }
+            };
+            let outputs = outputs.into_iter();
+            outputs.map(move |output| format!("{}.{output}", block.name.value))
+        });
+        let names = outports.chain(outputs).chain(signals.keys().cloned());
+        self.recordable(names, signals)
+    }
+
+    /// Returns the signals among `names` that have a type which a scenario can record, each once.
+    fn recordable(
+        &self,
+        names: impl Iterator<Item = String>,
+        signals: &Signals,
+    ) -> Vec<SignalReference> {
+        let mut results = Vec::new();
+        for name in names {
+            let Some(signal) = SignalReference::new(&name) else {
+                continue;
+            };
+            let (_, kind) = self.output(&signal, signals);
+            let is_recordable = match kind {
+                Found::Type(kind) => SignalType::of(kind).is_some(),
+                Found::Untyped => true,
+                Found::Missing => false,
+            };
+            if is_recordable && !results.contains(&signal) {
+                results.push(signal);
+            }
+        }
+        results
+    }
+
+    /// Finds the graph that runs; `None` with an error when there is none that can be read.
+    fn new(
+        loaded: &'s LoadedScenario,
+        graphs: &'a Graphs<'s>,
+        errors: &'a mut Vec<Diagnostic>,
+    ) -> Option<Self> {
+        let file = loaded.scenario();
+        let scenario = file.content();
+        let test = match &scenario.test {
+            None => Graphs::TOP,
+            Some(test) => {
+                let Some(id) = graphs.get(&test.value) else {
+                    let headline = format!("Unknown graph {}", test.value);
+                    errors.push(file.error(test.span, REFERENCE, headline));
+                    return None;
+                };
+                id
+            }
+        };
+        (!graphs.is_oversized(test)).then(|| Self {
+            file,
+            scenario,
+            graphs,
+            modules: &loaded.project().catalog().modules,
+            test,
+            cut: BTreeSet::new(),
+            has_unknown_module: false,
+            errors,
+        })
+    }
+
+    /// Returns whether no simulation can run a block. `known` has the graphs with the answer.
+    fn is_foreign(
+        &self,
+        graph: GraphId,
+        block: &Block,
+        known: &mut BTreeMap<GraphId, bool>,
+    ) -> bool {
+        let BlockKind::Module(module) = &block.kind else {
+            let Some(target) = self.graphs.target(graph, &block.name.value) else {
+                return false;
+            };
+            if let Some(is_foreign) = known.get(&target) {
+                return *is_foreign;
+            }
+            // A graph comes after those that it instantiates, so the search ends.
+            let mut blocks = self.graph(target).blocks.iter();
+            let is_foreign = blocks.any(|block| self.is_foreign(target, block, known));
+            known.insert(target, is_foreign);
+            return is_foreign;
+        };
+        let name = module.value.as_str();
+        let Some(module) = self.modules.get(name) else {
+            return true;
+        };
+        let mut arguments = module.arguments.iter();
+        let is_source = arguments.any(|argument| argument.kind.direction() == Some(Direction::Out));
+        is_source && ![SOURCE_MODULE.0, DIVIDER_MODULE].contains(&name)
+    }
+
     fn error(&mut self, span: Option<Span>, code: &'static str, headline: String) {
         self.errors.push(self.file.error(span, code, headline));
     }

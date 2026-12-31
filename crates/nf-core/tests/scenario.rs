@@ -21,11 +21,12 @@ mod common;
 use common::descriptions::{Case, file, lines, replace};
 use common::projects::{Files, edit, texts};
 use common::scenarios::{add, bench_files, load, loop_files};
+use nf_core::catalog::LinkType;
 use nf_core::compile::bench::build;
 use nf_core::compile::compile;
 use nf_core::compile::scenario::{
-    InputOrigin, InputValues, OutputOrigin, ScenarioInput, ScheduleFrequency, SchedulePriority,
-    SignalLimits, SignalType, ValueSource, resolve,
+    InputOrigin, InputValues, NeededType, OutputOrigin, ScenarioInput, ScheduleFrequency,
+    SchedulePriority, SignalLimits, SignalType, ValueSource, block_support, needs, resolve,
 };
 use nf_core::format::Format;
 use nf_core::model::{
@@ -1151,6 +1152,199 @@ fn a_graph_with_modules_of_the_simulation_resolves() {
             ),
         ],
     );
+}
+
+/// Removes the nodes `name` with their children from a scenario.
+fn without(files: &mut Files, file: &str, name: &str) {
+    let text = String::from_utf8(files[file].clone()).expect("fixture is text");
+    let mut is_inside = false;
+    let kept = text.lines().filter(|line| {
+        let is_start = line.split(' ').next() == Some(name);
+        let is_dropped = is_inside || is_start;
+        is_inside = is_dropped && !line.ends_with('}') && (is_inside || line.ends_with('{'));
+        !is_dropped
+    });
+    let kept: Vec<_> = kept.collect();
+    files.insert(file.to_owned(), kept.join("\n").into_bytes());
+}
+
+#[test]
+fn a_scenario_needs_the_inputs_that_it_has() {
+    let cases = [
+        (loop_files(), "loop.nfscen"),
+        (bench_files(), "lowpass.nfscen"),
+        (bool_files(), "loop.nfscen"),
+    ];
+    for (mut files, name) in cases {
+        let whole = load(&files, name).expect("scenario loads");
+        let whole = resolve(&whole).expect("scenario is valid");
+        without(&mut files, name, "stimulus");
+        let bare = load(&files, name).expect("scenario loads");
+        assert!(resolve(&bare).is_err());
+        let needs = needs(&bare).expect("graph is known");
+        let needed = needs.inputs.iter();
+        let needed: Vec<_> = needed
+            .map(|input| (&input.signal, input.origin, input.signal_type))
+            .collect();
+        let given = whole.inputs.iter();
+        let given: Vec<_> = given
+            .map(|input| {
+                let signal_type = NeededType::Known(input.values.signal_type());
+                (&input.signal.value, input.origin, signal_type)
+            })
+            .collect();
+        assert_eq!(needed, given, "{name}");
+    }
+}
+
+#[test]
+fn results_leave_the_blocks_that_run() {
+    let results = |files: &Files, name: &str| {
+        let loaded = load(files, name).expect("scenario loads");
+        let results = needs(&loaded).expect("graph is known").results.into_iter();
+        results.map(|name| name.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(results(&loop_files(), "loop.nfscen"), ["y"]);
+    // The block `probe` of the top graph records it.
+    let mut files = loop_files();
+    let step = files.remove("../step.nfscen").expect("fixture exists");
+    files.insert("step.nfscen".to_owned(), step);
+    let project = "project \"../loop-sim.nfproj\"";
+    edit(
+        &mut files,
+        "step.nfscen",
+        "project \"loop-sim.nfproj\"",
+        project,
+    );
+    edit(&mut files, "step.nfscen", "catalog \"", "catalog \"../");
+    assert_eq!(results(&files, "step.nfscen"), ["plant.out"]);
+    let loaded = load(&loop_files(), "loop.nfscen").expect("scenario loads");
+    let signals = needs(&loaded).expect("graph is known").signals;
+    let signals: Vec<_> = signals.iter().map(|name| name.as_str()).collect();
+    assert_eq!(signals, ["y", "ctrl.u", "err.out", "plant.out", "setpoint"]);
+    let mut files = bench_files();
+    // The block `gen` reads others that run.
+    assert_eq!(results(&files, "lowpass.nfscen"), ["gen_amp_m.out"]);
+    // `lp_err` reads `gen`, which does not run, and `lp`.
+    let cut = "cut fast_src gen lp_err";
+    edit(&mut files, "lowpass.nfscen", "cut fast_src gen", cut);
+    assert_eq!(
+        results(&files, "lowpass.nfscen"),
+        ["gen_amp_m.out", "lp.out"]
+    );
+}
+
+#[test]
+fn a_scenario_needs_the_values_of_schedules_that_the_graph_lacks() {
+    let schedules = |mut files: Files, name: &str| {
+        without(&mut files, name, "schedule");
+        let loaded = load(&files, name).expect("scenario loads");
+        let needs = needs(&loaded).expect("graph is known");
+        let schedules = needs.schedules.into_iter();
+        let schedules = schedules.map(|own| {
+            (
+                own.name.to_string(),
+                own.needs_frequency,
+                own.needs_priority,
+            )
+        });
+        schedules.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        schedules(loop_files(), "loop.nfscen"),
+        [
+            ("loop".to_owned(), true, true),
+            ("plant".to_owned(), true, true)
+        ]
+    );
+    assert_eq!(
+        schedules(bench_files(), "lowpass.nfscen"),
+        [
+            ("fast".to_owned(), true, false),
+            ("slow".to_owned(), false, false)
+        ]
+    );
+}
+
+#[test]
+fn a_permit_of_a_cut_block_is_no_possible_input() {
+    let mut files = loop_files();
+    edit(
+        &mut files,
+        "loop.nfgraph",
+        "block ctrl",
+        "block gate module=arming_always {\n    at 0 0\n    arg schedule=loop\n}
+block shown module=arming_to_bool {\n    at 0 0\n    arg schedule=loop\n    input in from=\"gate.out\"\n}
+block ctrl",
+    );
+    edit(
+        &mut files,
+        "loop.nfscen",
+        "duration 1.0",
+        "cut gate\nduration 1.0",
+    );
+    let loaded = load(&files, "loop.nfscen").expect("scenario loads");
+    let needs = needs(&loaded).expect("graph is known");
+    let inputs = needs.inputs.iter();
+    let types: Vec<_> = inputs
+        .map(|input| (input.signal.as_str(), input.signal_type))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("gate.out", NeededType::Unsupported(LinkType::Arming)),
+            ("setpoint", NeededType::Known(SignalType::Float)),
+        ]
+    );
+}
+
+#[test]
+fn needs_of_an_unknown_graph_are_errors() {
+    let mut files = loop_files();
+    edit(
+        &mut files,
+        "loop.nfscen",
+        "test \"loop_test\"",
+        "test other",
+    );
+    let loaded = load(&files, "loop.nfscen").expect("scenario loads");
+    let errors = needs(&loaded).expect_err("graph is not known");
+    assert!(
+        texts(&errors)
+            .iter()
+            .any(|error| error.contains("[reference error]: Unknown graph other")),
+        "{errors:?}"
+    );
+    assert!(block_support(&loaded).simulated.is_empty());
+}
+
+#[test]
+fn blocks_that_need_a_device_are_foreign() {
+    // The timer drives a schedule by other means than simulated time.
+    let foreign = |files: &Files, name: &str| {
+        let loaded = load(files, name).expect("scenario loads");
+        let names = block_support(&loaded).foreign.into_iter();
+        names.map(|name| name.to_string()).collect::<Vec<_>>()
+    };
+    let mut files = bench_files();
+    assert_eq!(foreign(&files, "lowpass.nfscen"), ["fast_src"]);
+    edit(
+        &mut files,
+        "../system.nfgraph",
+        "block gen module=add_f",
+        "block gen module=no_such",
+    );
+    assert_eq!(foreign(&files, "lowpass.nfscen"), ["fast_src", "gen"]);
+    // An instance is foreign with a block inside of it.
+    let mut files = loop_files();
+    assert!(foreign(&files, "loop.nfscen").is_empty());
+    edit(
+        &mut files,
+        "../lib/nf-wave/lowpass1.nfgraph",
+        "block int module=int_f",
+        "block int module=no_such",
+    );
+    assert_eq!(foreign(&files, "loop.nfscen"), ["plant"]);
 }
 
 #[test]

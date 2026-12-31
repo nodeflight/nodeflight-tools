@@ -56,8 +56,8 @@ use super::device::Internal;
 use super::flatten::{End, Flat, flatten};
 use super::graphs::{GraphId, Graphs};
 use super::scenario::{
-    INPUT_NAME, InputOrigin, InputValues, OutputOrigin, ResolvedScenario, ScenarioInput,
-    ScenarioOutput, ScheduleFrequency, SchedulePriority, SignalLimits, SignalType,
+    INPUT_NAME, InputOrigin, InputValues, OutputOrigin, ResolvedScenario, SOURCE_MODULE,
+    ScenarioInput, ScenarioOutput, ScheduleFrequency, SchedulePriority, SignalLimits, SignalType,
 };
 use super::stages::Stages;
 use super::value::Constant;
@@ -78,9 +78,6 @@ const INPUT_OUTPUT: &str = "out";
 /// channel and the value. The names of all of them are unique together.
 const OUTPUT_NAME: &str = "name";
 const OUTPUT_VALUE: &str = "value";
-/// Module that drives a schedule in simulated time, with the argument for the
-/// rate.
-const SOURCE_MODULE: (&str, &str) = ("sch_sim", "frequency");
 /// Module that stops a schedule of [`SOURCE_MODULE`] for some time, with the
 /// arguments for the start and the end in microseconds.
 const PAUSE_MODULE: (&str, &str, &str) = ("sch_sim_pause", "after", "until");

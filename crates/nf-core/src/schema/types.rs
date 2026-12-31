@@ -562,6 +562,11 @@ impl Real {
         Float::from_f32(value).map(|float| Self(Literal(Digits::Float(float))))
     }
 
+    /// Returns the number with its spelling; `None` when no finite binary32 value is near.
+    pub fn from_literal(literal: Literal) -> Option<Self> {
+        literal.to_f32().is_some().then_some(Self(literal))
+    }
+
     /// Returns the nearest binary32 value.
     pub fn get(&self) -> f32 {
         // The value is finite, so the default is not used.
