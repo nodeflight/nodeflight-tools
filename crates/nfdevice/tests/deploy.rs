@@ -505,6 +505,10 @@ fn reports_a_refused_restart() {
             .contains("device: /ext/nf/main.nfnet: new\ndevice: not restarted\n")
     );
     assert!(device.holds(&project.built()));
+    // The next attempt writes no file.
+    let output = device.run(&["deploy", &project.out()]).expect(1);
+    assert_eq!(output.err.matches(": unchanged\n").count(), 4);
+    assert!(!output.err.contains(": new\n"), "{}", output.err);
     device.simulator().set_prohibit_write(false);
     let output = device.run(&["deploy", &project.out()]).expect(0);
     assert_eq!(output.out.matches(": unchanged\n").count(), 4);

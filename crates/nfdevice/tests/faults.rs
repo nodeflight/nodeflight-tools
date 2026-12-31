@@ -120,6 +120,10 @@ fn check_report(output: &Output, old: &Held, new: &Held, card: &Held, restarts: 
         let state = err.lines().find_map(|line| line.strip_prefix(&prefix));
         match state {
             Some("new") => assert_eq!(held, content(new, path), "{at}: {err}"),
+            Some("unchanged") => {
+                assert_eq!(held, content(new, path), "{at}: {err}");
+                assert_eq!(held, content(old, path), "{at}: {err}");
+            }
             Some("old") => {
                 assert_eq!(held, content(old, path), "{at}: {err}");
                 assert!(held.is_some(), "{at}: {err}");

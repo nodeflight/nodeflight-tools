@@ -212,7 +212,8 @@ device: deploy can be repeated
 
 | State of a file | Meaning |
 | - | - |
-| `new` | Content of the build |
+| `new` | Content of the build, written by this deployment |
+| `unchanged` | Content of the build, as before the deployment |
 | `old` | Other content |
 | `missing` | No file |
 | `unknown` | The device did not answer after the rename was sent |

@@ -165,7 +165,8 @@ fn report(left: &Left, console: &mut Console<'_>) {
 fn report_known(known: &Known, console: &mut Console<'_>) {
     for file in &known.files {
         let content = match file.content {
-            Content::Kept | Content::New => "new",
+            Content::Kept => "unchanged",
+            Content::New => "new",
             Content::Old => "old",
             Content::Missing => "missing",
         };
@@ -204,7 +205,8 @@ fn report_unreachable(last: &Unreachable, console: &mut Console<'_>) {
     console.message("device: out of reach, state before the failure:");
     for file in &last.files {
         let content = match file.step {
-            Step::Current | Step::Renamed => "new",
+            Step::Current => "unchanged",
+            Step::Renamed => "new",
             Step::Old { exists: true } | Step::Staged { exists: true } => "old",
             Step::Old { exists: false } | Step::Staged { exists: false } => "missing",
             Step::Renaming => "unknown",
