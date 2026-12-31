@@ -1325,7 +1325,8 @@ one goes. The axis of a row fits the values in view.
 
 | Element | Effect |
 | - | - |
-| `500 samples/s` | Largest rate of the samples, up to 8000 per second. Another project and the next start of the editor begin with 500 again |
+| `500 samples/s` | Largest rate of the samples, up to 8000 per second. Another project and the next start of the editor begin with 500 again. With more signals, the largest rate is lower |
+| `limited from <rate>` | The number of signals permits only the shown rate. The chosen one returns with fewer signals |
 | `<n> signals without a value` | The device has no value for these signals. The tooltip has the reasons. The others go on |
 | `Pause`, `Resume` | Holds the samples and the view. The samples of the device still arrive, and `Resume` shows the last ones with the width from before |
 | `1 s` to `60 s` | Width of the view |
@@ -1351,7 +1352,19 @@ The samples need a monitor in the configuration of the device, with a channel pe
   Closing the panel or removing the last signal ends them.
 - A deployment, an update and a restart end the samples. They come back as a new run when the
   device runs the project again.
-- Every sample takes time of the processor of the device, and more at a higher rate.
+- Every sample takes time of the processor of the device, and more with more signals. The number
+  of signals times the rate is therefore at most 8000 per second:
+
+  | Signals | Largest rate |
+  | - | - |
+  | 1 | 8000 |
+  | 2 | 4000 |
+  | 3 or 4 | 2000 |
+  | 5 to 8 | 1000 |
+  | 9 to 16 | 500 |
+
+  On an STM32F746, 1 signal at 8000 samples per second took 14 percentage points of the processor,
+  and 16 signals at 500 took 9.
 
 Without samples, the line above the rows has the reason:
 

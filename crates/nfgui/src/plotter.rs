@@ -51,6 +51,14 @@ const RATES: [NonZeroU32; 5] = [
     NonZeroU32::new(8000).expect("rate is above 0"),
 ];
 
+/// Largest number of signals times samples per second.
+///
+/// Each signal of a sample takes time of the processor of the device. Both ends of this limit
+/// are measured on an STM32F746: one signal at 8000 samples per second takes 14 percentage
+/// points, and 16 signals at 500 take 9. Without the limit, 16 signals at 8000 would take
+/// more than the whole processor, by calculation.
+const MAX_VALUES_PER_SECOND: u32 = 8000;
+
 /// What the user asks for in the panel.
 #[derive(Debug)]
 pub enum Act {
@@ -73,7 +81,7 @@ pub struct Plotter {
     version: Option<Version>,
     /// What the user has asked for in the last frame.
     acts: Vec<Act>,
-    /// Largest rate of the samples.
+    /// Largest rate that the user has chosen. The number of signals can [limit](limited) it.
     rate: NonZeroU32,
     /// The panel was on the screen. A device gives no samples for one that nobody has seen.
     was_shown: bool,
@@ -172,7 +180,7 @@ impl Plotter {
         let is_wanted = self.was_shown && self.record.is_none() && !signals.is_empty();
         is_wanted.then(|| Wanted {
             signals: signals.iter().map(|own| own.name.to_string()).collect(),
-            rate: self.rate,
+            rate: self.rate.min(limited(signals.iter().count())),
         })
     }
 
@@ -225,8 +233,9 @@ impl Plotter {
             ui.weak("No signals to plot. The menu of a wire has the entry Plot signal");
             return (Vec::new(), asked);
         }
+        let count = self.panel.signals().iter().count();
         let controls = |ui: &mut Ui| {
-            show_rates(ui, rate);
+            show_rates(ui, rate, count);
             asked.show_open(ui);
         };
         let notes = |ui: &mut Ui| {
@@ -243,15 +252,38 @@ impl Plotter {
     }
 }
 
-/// Shows the list with the largest rate.
-fn show_rates(ui: &mut Ui, present: &mut NonZeroU32) {
+/// Returns the largest rate of [`RATES`] for a number of signals.
+fn limited(signals: usize) -> NonZeroU32 {
+    let is_permitted = |rate: &NonZeroU32| {
+        let values = usize::try_from(rate.get()).map(|rate| rate.saturating_mul(signals));
+        values.is_ok_and(|values| values <= MAX_VALUES_PER_SECOND as usize)
+    };
+    let permitted = RATES.into_iter().rev().find(is_permitted);
+    permitted.unwrap_or(DEFAULT_RATE)
+}
+
+/// Shows the list with the largest rate, and whether the number of signals limits the choice.
+/// The choice stays, and applies again when the plot has fewer signals.
+fn show_rates(ui: &mut Ui, chosen: &mut NonZeroU32, signals: usize) {
     let text = |rate: NonZeroU32| format!("{rate} samples/s");
-    let list = ComboBox::from_id_salt("rate").selected_text(text(*present));
+    let limit = limited(signals);
+    let reason = format!(
+        "{} permit at most {limit} samples/s",
+        counted(signals, "signal")
+    );
+    let list = ComboBox::from_id_salt("rate").selected_text(text((*chosen).min(limit)));
     let list = list.show_ui(ui, |ui| {
         for rate in RATES {
-            ui.selectable_value(present, rate, text(rate));
+            ui.add_enabled_ui(rate <= limit, |ui| {
+                let entry = ui.selectable_value(chosen, rate, text(rate));
+                entry.on_disabled_hover_text(&reason);
+            });
         }
     });
+    if *chosen > limit {
+        ui.weak(format!("limited from {chosen}"))
+            .on_hover_text(&reason);
+    }
     name(&list.response, "Largest rate of samples");
     list.response.on_hover_text(
         "Largest rate. The device takes every n-th run without a filter, and each sample takes \
@@ -312,5 +344,28 @@ impl Saves {
             false
         });
         ended
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plot::MAX_SIGNALS;
+
+    #[test]
+    fn the_rate_falls_with_the_number_of_signals() {
+        let limits = [1, 2, 3, 4, 5, 8, 9, MAX_SIGNALS].map(|signals| limited(signals).get());
+        assert_eq!(limits, [8000, 4000, 2000, 2000, 1000, 1000, 500, 500]);
+    }
+
+    #[test]
+    fn every_number_of_signals_keeps_the_limit() {
+        for signals in 1..=MAX_SIGNALS {
+            let values = limited(signals).get() as usize * signals;
+            assert!(
+                values <= MAX_VALUES_PER_SECOND as usize,
+                "{signals} signals"
+            );
+        }
     }
 }

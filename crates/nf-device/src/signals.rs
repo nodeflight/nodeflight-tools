@@ -33,10 +33,9 @@ use crate::monitor::{MonitorError, choose_beside};
 
 /// Largest rate of a stream without a choice of the user, in samples per second.
 ///
-/// Every sample takes time of the processor of the device. At this rate, a stream takes
-/// about 1 to 6 percentage points for 1 to 16 values. The numbers are not measured at this
-/// rate: they are calculated in proportion from the measurement at 8000 samples per second
-/// in `docs/nfdevice.md`, and the one for 16 values is extrapolated from up to 8 sources.
+/// Every sample takes time of the processor of the device. At this rate, a stream took 1
+/// percentage point for 1 value and 9 for 16 values, measured on an STM32F746 in a schedule of
+/// 8000 Hz.
 pub const DEFAULT_RATE: NonZeroU32 = NonZeroU32::new(500).expect("rate is above 0");
 
 /// Time without a sample after which the schedule seems not to run.

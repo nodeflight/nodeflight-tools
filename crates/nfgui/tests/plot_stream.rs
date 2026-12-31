@@ -57,6 +57,9 @@ fn plot(editor: &mut Editor, port: &str) {
     editor.choose(editor.center(port), "Plot signal");
 }
 
+/// List with the largest rate of the samples.
+const RATE: &str = "Largest rate of samples";
+
 /// Turns the live values on, and waits for one at its wire.
 fn show_live(bench: &Bench, editor: &mut Editor) {
     view(editor, ViewCommand::OpenPanel(PanelKind::Device));
@@ -276,9 +279,41 @@ fn a_higher_rate_starts_another_stream() {
     let mut editor = bench.connected(&place);
     plot(&mut editor, "gen: out");
     bench.pass_until(&mut editor, |editor| editor.has("500 of 8000 Hz"));
-    editor.pick("Largest rate of samples", "2000 samples/s");
+    editor.pick(RATE, "2000 samples/s");
     bench.pass_until(&mut editor, |editor| editor.has("2000 of 8000 Hz"));
     assert!(editor.has_part(VALUE));
+}
+
+/// The chosen rate stays while more signals permit a lower one only.
+#[test]
+fn more_signals_limit_the_rate() {
+    let place = Place::new();
+    let bench = Bench::running("gui_plot_limit", &place);
+    let simulator = bench.device().simulator();
+    simulator.configure(|setup| setup.nominal_period = Some(Duration::from_micros(125)));
+    bench.monitor(&[16, 16], &SIGNALS);
+    let mut editor = bench.connected(&place);
+    plot(&mut editor, "gen: out");
+    editor.pick(RATE, "8000 samples/s");
+    bench.pass_until(&mut editor, |editor| editor.has("8000 Hz"));
+    assert!(!editor.has_part("limited from"));
+
+    editor.double_click("gen");
+    editor.settle();
+    plot(&mut editor, "ph: out");
+    bench.pass_until(&mut editor, |editor| editor.has("4000 of 8000 Hz"));
+    assert!(editor.has("limited from 8000"));
+    assert_eq!(editor.value(RATE), "4000 samples/s");
+    editor.click(RATE);
+    assert!(editor.is_enabled("4000 samples/s"));
+    assert!(!editor.is_enabled("8000 samples/s"));
+    // A click beside an open list only closes it.
+    editor.click(RATE);
+    editor.settle();
+
+    editor.push("Remove gen/ph.out");
+    bench.pass_until(&mut editor, |editor| editor.has("8000 Hz"));
+    assert!(!editor.has_part("limited from"));
 }
 
 /// The thread gets the end of the stream and the next request for the same signals at once. The
