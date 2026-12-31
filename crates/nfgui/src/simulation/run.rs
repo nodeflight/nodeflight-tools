@@ -165,7 +165,8 @@ fn simulate(
     let simulated = simulation.run(firmware, directory, stop)?;
     let is_top = loaded.scenario().content().test.is_none();
     let paths = simulated.records.paths();
-    let curves = curves::read(name, simulation.bench(), paths, is_top, MAX_SAMPLES)?;
+    let (bench, duration) = (simulation.bench(), simulated.duration);
+    let curves = curves::read(name, bench, paths, is_top, duration, MAX_SAMPLES)?;
     let checks = simulated.checks.iter().map(|check| Check {
         signal: check.signal.to_string(),
         limit: check.result.limit().to_string(),

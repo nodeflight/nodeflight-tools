@@ -188,3 +188,14 @@ fn damage_keeps_the_samples_before_it() {
     let error = File::read("a", &b"text"[..], limit(10)).expect_err("header is invalid");
     assert!(matches!(error, ReadError::Format { offset: 0, .. }));
 }
+
+#[test]
+fn a_file_begins_at_its_place() {
+    let bytes = record(&[4, 5, 6]);
+    let file = read(&bytes[..], 5000).begin_at(ms(3));
+    let run = file.history().runs().next().expect("file has a run");
+    let times: Vec<_> = run.samples(ALL).map(|sample| sample.time()).collect();
+    assert_eq!(times, [3, 4, 5].map(ms));
+    // A record counts from its first sample again.
+    assert_eq!(write(file.history(), ms(0), ms(10)), bytes);
+}

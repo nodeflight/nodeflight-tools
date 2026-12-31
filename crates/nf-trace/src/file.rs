@@ -71,7 +71,16 @@ impl File {
         &self.name
     }
 
-    /// Returns a history of one run, which starts at 0.
+    /// Places the first sample at a time of the axis. A record does not tell when its
+    /// source has begun.
+    #[must_use]
+    pub fn begin_at(mut self, start: Duration) -> Self {
+        self.history.begin_at(start);
+        self
+    }
+
+    /// Returns a history of one run, which starts at 0 unless
+    /// [`begin_at`](Self::begin_at) has placed it.
     pub fn history(&self) -> &History {
         &self.history
     }

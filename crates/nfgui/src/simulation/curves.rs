@@ -20,6 +20,7 @@ use std::fs;
 use std::io::BufReader;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use nf_app::Snapshot;
 use nf_core::compile::bench::{Bench, BenchOutput};
@@ -27,7 +28,7 @@ use nf_core::compile::scenario::SignalType;
 use nf_core::compile::{Computed, Signals, computed, signals};
 use nf_core::model::{ArgumentValue, BlockKind, HierarchicalName, Source};
 use nf_record::{Name, Type};
-use nf_sim::SimulationError;
+use nf_sim::{Clock, SimulatedTime, SimulationError};
 use nf_trace::File;
 
 use crate::device;
@@ -78,12 +79,13 @@ struct Known<'a> {
 }
 
 /// Reads the records of a run. `is_top` tells that the scenario runs the top graph of the
-/// project.
+/// project, and `duration` is the simulated time of the run.
 pub fn read(
     scenario: String,
     bench: &Bench<'_>,
     paths: &[PathBuf],
     is_top: bool,
+    duration: SimulatedTime,
     limit: NonZeroUsize,
 ) -> Result<Curves, SimulationError> {
     let known = Known {
@@ -106,6 +108,11 @@ pub fn read(
         let file = file.map_err(|error| failed(&format!("[io error]: Cannot read: {error}")))?;
         let file = File::read(name.clone(), BufReader::new(file), limit);
         let file = file.map_err(|error| failed(&error))?;
+        // The times of a record count from its first sample, those of the checks from the begin
+        // of the simulation.
+        let clock = Clock::of_schedule(&schedule.clock).map_err(|error| failed(&error))?;
+        let first_us = clock.run_times(duration).next().unwrap_or(0);
+        let file = file.begin_at(Duration::from_micros(first_us));
         let outputs = bench.outputs.iter();
         let outputs = outputs.filter(|output| output.schedule == schedule.name);
         schedules.push(ScheduleCurves {

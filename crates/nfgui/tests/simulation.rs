@@ -413,6 +413,19 @@ fn the_plot_shows_a_run_with_units() {
     assert!(editor.has(SCALED));
 }
 
+/// The schedule `slow` takes every fourth run of 1000 Hz, so its first one is due at 3 ms.
+#[test]
+fn a_divided_schedule_begins_at_its_first_run() {
+    let bench = Bench::new(&format!("{SCENARIO}record \"w.out\"\n"));
+    bench.prepare(|_, _| 1.0, |_| {});
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run_in_plot(&mut editor);
+    editor.steps(2);
+    editor.pick("Schedule of records", "slow");
+    editor.steps(2);
+    assert!(editor.has_part("Values at 0.01900 s, last in view"));
+}
+
 #[test]
 fn a_run_leaves_a_closed_panel_closed() {
     let bench = bench_with_units();

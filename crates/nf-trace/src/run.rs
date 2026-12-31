@@ -61,6 +61,11 @@ impl Run {
         self.start
     }
 
+    /// Moves the run to another place on the time axis.
+    pub(crate) fn begin_at(&mut self, start: Duration) {
+        self.start = start;
+    }
+
     /// Returns the number of samples.
     pub fn len(&self) -> usize {
         let last = self.blocks.back().map_or(0, |block| block.times().len());

@@ -133,6 +133,14 @@ impl History {
             .push_back(Run::new(header, start.max(end), number));
     }
 
+    /// Moves the only run of a file to another place on the time axis.
+    pub(crate) fn begin_at(&mut self, start: Duration) {
+        debug_assert_eq!(self.runs.len(), 1, "several runs have an order");
+        if let Some(run) = self.runs.front_mut() {
+            run.begin_at(start);
+        }
+    }
+
     /// Adds a sample to the last run. An error leaves the history as it is.
     pub(crate) fn push(&mut self, sample: &Sample) -> Result<(), PushError> {
         self.runs.back_mut().ok_or(PushError::Run)?.push(sample)?;
