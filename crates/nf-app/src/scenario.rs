@@ -17,6 +17,7 @@
 //! Scenarios of a project: those that use the old name of a renamed item, and the load of one
 //! over the open texts.
 
+mod draft;
 mod open;
 mod search;
 
@@ -35,6 +36,7 @@ use crate::storage::Storage;
 use crate::workspace::{OpenFile, Overlay};
 use search::join;
 
+pub use draft::{Draft, DraftNeeds, Extent, Missing, Recorded};
 pub use open::{ProjectScenarios, ScenarioList};
 
 /// Scenario that a rename leaves as it is, although it has the old name.
@@ -151,10 +153,19 @@ fn graphs_of(scenario: &[u8]) -> Vec<ProjectPath> {
 
 /// Returns the path that the node `project` has, also in a file with an error elsewhere.
 fn project_of(scenario: &[u8]) -> Option<ProjectPath> {
+    path_of(scenario, "project")
+}
+
+fn path_of(scenario: &[u8], name: &str) -> Option<ProjectPath> {
     let parsed = nf_kdl::parse(nf_kdl::decode(scenario).ok()?);
     let mut nodes = parsed.document.nodes().iter();
-    let node = nodes.find(|node| node.name().value.as_str() == "project")?;
+    let node = nodes.find(|node| node.name().value.as_str() == name)?;
     ProjectPath::new(&node.args().next()?.value.as_text()?)
+}
+
+/// Returns the path that the node `catalog` has, as [`project_of`] does.
+fn catalog_of(scenario: &[u8]) -> Option<ProjectPath> {
+    path_of(scenario, "catalog")
 }
 
 /// Own files of a project before and after a batch.

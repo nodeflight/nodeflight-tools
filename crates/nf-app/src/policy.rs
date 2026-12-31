@@ -124,8 +124,8 @@ impl Naming {
 }
 
 /// Returns the path that leads from the directory `root` to `path`, both
-/// absolute.
-fn relative(root: &str, path: &str) -> String {
+/// absolute or relative to one directory. `root` does not lead out of that one.
+pub(crate) fn relative(root: &str, path: &str) -> String {
     let parts = |path: &str| -> Vec<String> {
         let parts = path.split('/').filter(|part| !part.is_empty());
         parts.map(str::to_owned).collect()

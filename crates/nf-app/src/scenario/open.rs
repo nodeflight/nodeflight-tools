@@ -16,13 +16,14 @@
 
 //! Scenarios over the open texts of their project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{LoadedScenario, ProjectPath, SourceFile};
 
-use super::search::with_ignored;
-use super::{OwnFiles, ScenarioView};
+use super::search::{join, with_ignored};
+use super::{OwnFiles, ScenarioView, catalog_of};
+use crate::policy::relative;
 use crate::snapshot::Version;
 use crate::storage::Storage;
 use crate::workspace::{OpenFile, Overlay, Workspace};
@@ -35,7 +36,7 @@ use crate::workspace::{OpenFile, Overlay, Workspace};
 pub struct ProjectScenarios {
     version: Version,
     /// Path of the project file.
-    project: ProjectPath,
+    pub(super) project: ProjectPath,
     files: BTreeMap<ProjectPath, OpenFile>,
 }
 
@@ -54,6 +55,17 @@ impl ScenarioList {
 
     pub fn iter(&self) -> impl Iterator<Item = &SourceFile> {
         self.sources.iter().chain(&self.ignored)
+    }
+
+    /// Returns the catalogs that the scenarios name, each once and sorted, relative to the
+    /// directory of the project.
+    pub fn catalogs(&self) -> Vec<ProjectPath> {
+        let paths = self.iter().filter_map(|file| {
+            let (directory, _) = file.name.rsplit_once('/').unwrap_or(("", &file.name));
+            ProjectPath::new(&join(directory, &catalog_of(&file.bytes)?))
+        });
+        let paths: BTreeSet<_> = paths.collect();
+        paths.into_iter().collect()
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut SourceFile> {
@@ -94,6 +106,13 @@ impl ProjectScenarios {
             sources: found.sources.into_iter().filter_map(read).collect(),
             ignored: found.ignored.into_iter().filter_map(read).collect(),
         }
+    }
+
+    /// Returns the path that leads from the directory of the project to `path`, which exists;
+    /// `None` when no file of a project can have it.
+    pub fn path_to(&self, storage: &impl Storage, path: &str) -> Option<ProjectPath> {
+        let root = storage.resolve("").ok()?;
+        ProjectPath::new(&relative(&root, &storage.resolve(path).ok()?))
     }
 
     /// Loads a scenario, `file` with a path as [`list`](Self::list) gives it, with the open
