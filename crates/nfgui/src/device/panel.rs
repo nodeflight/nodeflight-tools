@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Act, Board, Cause, Device, Link, Live, files, params};
+use super::{Act, Board, Cause, DeployWanted, Device, Link, Live, files, params};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -63,13 +63,13 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
     // have no place beside the buttons.
     let is_low = ui.available_height() < LOW;
     if !is_low {
-        buttons(ui, device, requests);
+        buttons(ui, device, document, requests);
         ui.separator();
     }
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         revealing(ui, |ui| {
             if is_low {
-                buttons(ui, device, requests);
+                buttons(ui, device, document, requests);
                 ui.separator();
             }
             content(ui, view, document, requests);
@@ -78,8 +78,8 @@ pub fn show(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: 
 }
 
 /// Shows the buttons that are there in every state, each one always at the same place, and below
-/// them what the user has to know of an update.
-fn buttons(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+/// them what the user has to know of an update or a deployment.
+fn buttons(ui: &mut Ui, device: &Device, document: Option<&Document>, requests: &mut Vec<Request>) {
     ui.horizontal(|ui| match &device.link {
         Link::Disconnected(_) => connect(ui, device, requests),
         Link::Opening { .. } | Link::Working { .. } => disconnect(ui, device, requests),
@@ -92,9 +92,25 @@ fn buttons(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
     // the row would have others at its place.
     ui.horizontal_wrapped(|ui| {
         update(ui, requests);
+        let deploy = (
+            "Deploy...",
+            "Write the project to the device. A question comes first",
+        );
+        let barrier = device.deployment_barrier(document);
+        ask(ui, DeployWanted::Deployment, deploy, barrier, requests);
+        let restart = (
+            "Restart device...",
+            "Start the device again with its files. A question comes first",
+        );
+        let barrier = device.restart_barrier();
+        ask(ui, DeployWanted::Restart, restart, barrier, requests);
     });
     live(ui, &device.live, requests);
     device.updates.summary(ui);
+    if device.deployments.is_leaving() {
+        let text = "Deployment failed. The device is asked for its state, which can take minutes";
+        ui.add(Label::new(text).wrap());
+    }
 }
 
 /// Shows what is known of the device.
@@ -213,8 +229,15 @@ fn connect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
 }
 
 fn disconnect(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
-    let button = ui.add_enabled(!device.updates.is_writing(), Button::new("Disconnect"));
-    let button = button.on_disabled_hover_text("Firmware is being written");
+    let barrier = if device.updates.is_writing() {
+        Some("Firmware is being written")
+    } else if device.deployments.is_replacing() {
+        Some("Files are being replaced")
+    } else {
+        None
+    };
+    let button = ui.add_enabled(barrier.is_none(), Button::new("Disconnect"));
+    let button = button.on_disabled_hover_text(barrier.unwrap_or_default());
     if button.clicked() {
         requests.push(Request::Disconnect);
     }
@@ -226,6 +249,22 @@ fn update(ui: &mut Ui, requests: &mut Vec<Request>) {
     let button = button.on_hover_text("Write a firmware build or a backup to the board");
     if button.clicked() {
         requests.push(Request::Device(Act::OpenUpdate));
+    }
+}
+
+/// Shows the way to the question before a deployment or a restart, or why there is none now.
+fn ask(
+    ui: &mut Ui,
+    wanted: DeployWanted,
+    (label, hint): (&str, &str),
+    barrier: Option<&'static str>,
+    requests: &mut Vec<Request>,
+) {
+    let button = ui.add_enabled(barrier.is_none(), Button::new(label));
+    let button = button.on_hover_text(hint);
+    let button = button.on_disabled_hover_text(barrier.unwrap_or_default());
+    if button.clicked() {
+        requests.push(Request::Device(Act::Open(wanted)));
     }
 }
 

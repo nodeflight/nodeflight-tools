@@ -16,9 +16,11 @@
 
 //! State of a deployment or a restart, from the look to the end.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use nf_device::Failure;
+use nf_device::build::Build;
 use nf_device::cancel::{Cancel, Moment, Request, WorkEvent};
 use nf_device::deploy::{Changed, Deployed, Event, Left, LookedParameters};
 use nf_device::observer::Reason;
@@ -31,7 +33,6 @@ use super::super::worker::{Run, Ticket};
 use super::assignment::RESTART_POSSIBLE;
 use super::{Failed, Fault, Looked, Purpose, Report, Source, Subject, Unfinished};
 
-const NOT_READ: &str = "[device error]: Configuration of device not read yet";
 const NOT_LOADED: &str = "[load error]: Load of device not complete";
 const NO_BUILD: &str = "[deploy error]: Missing build of project";
 
@@ -75,6 +76,17 @@ pub struct Question {
     dropped: Dropped,
 }
 
+/// Work that the program does not leave behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Barrier {
+    /// A deployment that can still be cancelled.
+    Deploying,
+    /// The new files get their names.
+    Replacing,
+    /// The device restarts, also as the end of a deployment.
+    Restarting,
+}
+
 /// Reason for a look.
 #[derive(Debug)]
 pub enum Cause {
@@ -93,11 +105,20 @@ pub enum Cause {
 /// Values of the running device that a restart drops.
 #[derive(Debug)]
 pub enum Dropped {
-    Known(Changes),
+    /// The window has not all that a comparison needs.
+    Reading {
+        /// Writes since the start; `None` when the device does not tell.
+        writes: Option<u32>,
+    },
+    Known {
+        /// Build that the changes tell of whether it can keep them.
+        project: Arc<Build>,
+        changes: Changes,
+    },
     Unknown {
         /// Lines.
         reasons: Vec<String>,
-        /// Writes since the start; `None` when the device does not tell.
+        /// As for `Reading`.
         writes: Option<u32>,
     },
 }
@@ -138,8 +159,13 @@ pub struct End {
 
 #[derive(Debug)]
 pub enum Outcome {
-    /// There is no question, for the reasons in these lines.
-    NoQuestion(Vec<String>),
+    /// There is no question.
+    NoQuestion {
+        /// Why the device was looked at, with what an earlier deployment has left.
+        cause: Cause,
+        /// Lines.
+        reasons: Vec<String>,
+    },
     Deployed {
         deployed: Deployed,
         events: Vec<Event>,
@@ -168,6 +194,30 @@ impl Deployments {
     /// Returns whether a deployment or a restart runs, also after its window has closed.
     pub fn is_working(&self) -> bool {
         self.has_port() || matches!(self.phase, Phase::Restarting(_))
+    }
+
+    /// Returns whether the thread still asks the device after a failure whose window has closed.
+    pub fn is_leaving(&self) -> bool {
+        matches!(self.phase, Phase::Leaving(_))
+    }
+
+    /// Returns why the end of the program has to wait. A deployment that has failed writes
+    /// nothing more, and does not hold the program.
+    pub fn barrier(&self) -> Option<Barrier> {
+        match &self.phase {
+            Phase::Working(working) if working.is_replacing() => Some(Barrier::Replacing),
+            Phase::Working(working) if working.can_cancel() || working.is_cancelling() => {
+                Some(Barrier::Deploying)
+            }
+            Phase::Working(_) | Phase::Restarting(_) => Some(Barrier::Restarting),
+            Phase::Idle
+            | Phase::Looking(_)
+            | Phase::Question(_)
+            | Phase::Failing(_)
+            | Phase::Returning(_)
+            | Phase::Leaving(_)
+            | Phase::Ended(_) => None,
+        }
     }
 
     /// Returns whether a deployment has the port, or gets it.
@@ -251,14 +301,14 @@ impl Deployments {
                     run: looking.run,
                     cause: looking.cause,
                     subject,
-                    dropped: Dropped::Unknown {
-                        reasons: vec![NOT_READ.to_owned()],
-                        writes,
-                    },
+                    dropped: Dropped::Reading { writes },
                 }),
                 Err(reasons) => Phase::Ended(End {
                     purpose: looking.purpose,
-                    outcome: Outcome::NoQuestion(reasons),
+                    outcome: Outcome::NoQuestion {
+                        cause: looking.cause,
+                        reasons,
+                    },
                 }),
             },
             phase => phase,
@@ -315,7 +365,11 @@ impl Deployments {
         let (purpose, outcome) = match std::mem::take(&mut self.phase) {
             Phase::Looking(looking) => {
                 let reason = format!("[device error]: {what} before end of look");
-                (looking.purpose, Outcome::NoQuestion(vec![reason]))
+                let outcome = Outcome::NoQuestion {
+                    cause: looking.cause,
+                    reasons: vec![reason],
+                };
+                (looking.purpose, outcome)
             }
             Phase::Restarting(restarting) => {
                 let reason = format!("[device error]: {what} before end of restart");
@@ -339,7 +393,10 @@ impl Deployments {
                 let reason = "[device error]: Connection ended since look";
                 Phase::Ended(End {
                     purpose: question.subject.purpose(),
-                    outcome: Outcome::NoQuestion(vec![reason.to_owned()]),
+                    outcome: Outcome::NoQuestion {
+                        cause: question.cause,
+                        reasons: vec![reason.to_owned()],
+                    },
                 })
             }
             Phase::Returning(returning) => Phase::Ended(returning.end()),
@@ -377,6 +434,15 @@ impl Deployments {
             question.compare(values, load);
         }
     }
+
+    /// Lets the values that a restart drops follow the project, which can have got some of them.
+    pub(super) fn follow(&mut self, run: &Run, values: &Values, present: &Arc<Build>) {
+        if let Phase::Question(question) = &mut self.phase
+            && question.run == *run
+        {
+            question.follow(values, present);
+        }
+    }
 }
 
 impl Phase {
@@ -404,6 +470,12 @@ impl Phase {
     }
 }
 
+impl Looking {
+    pub fn purpose(&self) -> &Purpose {
+        &self.purpose
+    }
+}
+
 impl Question {
     pub fn cause(&self) -> &Cause {
         &self.cause
@@ -421,32 +493,57 @@ impl Question {
         &self.run
     }
 
-    fn compare(&mut self, values: &Values, load: &LoadStatus) {
-        let Dropped::Unknown { reasons, .. } = &mut self.dropped else {
-            return;
-        };
-        let parameters = match &self.subject {
+    fn parameters(&self, load: &LoadStatus) -> LookedParameters<'_> {
+        match &self.subject {
             Subject::Deployment { look, .. } => look.parameters(),
             Subject::Restart { seen, .. } => match (&seen.parameters, load) {
                 (Listing::Known(all), LoadStatus::Complete) => LookedParameters::Complete(all),
                 (Listing::Known(all), _) => LookedParameters::BeforeStop(all),
                 (Listing::Refused(error), _) => LookedParameters::Refused(error),
             },
+        }
+    }
+
+    fn compare(&mut self, values: &Values, load: &LoadStatus) {
+        let (Dropped::Reading { writes } | Dropped::Unknown { writes, .. }) = self.dropped else {
+            return;
         };
         let build = self.subject.purpose().build().cloned();
-        *reasons = match (parameters, build) {
+        let reasons = match (self.parameters(load), build) {
             (LookedParameters::Refused(error), _) => vec![error.to_string()],
             (LookedParameters::BeforeStop(_), _) => vec![NOT_LOADED.to_owned()],
             (LookedParameters::Complete(_), None) => vec![NO_BUILD.to_owned()],
-            (LookedParameters::Complete(all), Some(build)) => match values.running() {
+            (LookedParameters::Complete(all), Some(project)) => match values.running() {
                 Ok(running) => {
-                    self.dropped = Dropped::Known(running.changes_since_start(&build, all));
+                    let changes = running.changes_since_start(&project, all);
+                    self.dropped = Dropped::Known { project, changes };
                     return;
                 }
-                Err(None) => vec![NOT_READ.to_owned()],
+                Err(None) => {
+                    self.dropped = Dropped::Reading { writes };
+                    return;
+                }
                 Err(Some(reasons)) => reasons.to_vec(),
             },
         };
+        self.dropped = Dropped::Unknown { reasons, writes };
+    }
+
+    fn follow(&mut self, values: &Values, present: &Arc<Build>) {
+        let Dropped::Known { project, .. } = &self.dropped else {
+            return;
+        };
+        if Arc::ptr_eq(project, present) {
+            return;
+        }
+        // Changes are known for a complete load only.
+        if let (LookedParameters::Complete(all), Ok(running)) =
+            (self.parameters(&LoadStatus::Complete), values.running())
+        {
+            let changes = running.changes_since_start(present, all);
+            let project = present.clone();
+            self.dropped = Dropped::Known { project, changes };
+        }
     }
 }
 

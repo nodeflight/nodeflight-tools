@@ -22,19 +22,12 @@
 mod chooser;
 mod compare;
 mod content;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "the window has no dialog for a deployment yet"
-    )
-)]
 mod deploy;
 mod files;
 mod job;
 mod live;
 mod log;
+mod note;
 mod panel;
 mod params;
 mod plot;
@@ -70,6 +63,10 @@ use worker::{Answer, End, Job, Leaving, Message, Reading, Request, Sought, Task,
 pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
+pub use deploy::{
+    Act as DeployAct, Barrier as DeployBarrier, Confirmed, Present, Source as DeploySource,
+    Wanted as DeployWanted,
+};
 pub use job::Kind as JobKind;
 pub use live::{Live, Scene, plotted, plotted_again, plotted_by_name};
 pub use log::LogPanel;
@@ -85,7 +82,7 @@ const FRESH: Duration = Duration::from_secs(3);
 const MESSAGES: usize = 256;
 
 /// What the user does with the device. Only [`Act::Revert`] and the start of an update change
-/// it.
+/// it. The dialog for a deployment has acts of its own.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     /// Opens a directory in the tree, or reads an open one again.
@@ -110,6 +107,8 @@ pub enum Act {
     OpenUpdate,
     /// Presses a button in that window.
     Update(UpdateAct),
+    /// Asks before a deployment or a restart.
+    Open(DeployWanted),
 }
 
 const VALUE_LINK_LOST: &str =
@@ -314,9 +313,9 @@ impl Device {
         &mut self.updates
     }
 
-    /// Reads what the window for updates shows of the device. Nothing is read before the user
-    /// opens that window.
-    pub fn prepare_update(&mut self) {
+    /// Reads the name of the board for the window for updates and the dialog for a deployment.
+    /// Nothing is read before the user opens one of them.
+    pub fn read_name(&mut self) {
         if let Link::Connected {
             worker, contents, ..
         } = &mut self.link
@@ -464,12 +463,8 @@ impl Device {
             board, contents, ..
         } = &self.link
         else {
-            return Some(Barrier::Other(match self.link {
-                Link::Opening { .. } => "Connecting to the device",
-                Link::Lost { .. } => "Link to the device lost",
-                Link::Working { kind, .. } => kind.barrier(),
-                Link::Disconnected(_) | Link::Connected { .. } => NO_DEVICE,
-            }));
+            let reason = self.link.barrier();
+            return Some(Barrier::Other(reason.unwrap_or(NO_DEVICE)));
         };
         let reason = match (document.map(Document::compiled), &board.state().load) {
             (None, _) => "No open project",
@@ -928,6 +923,17 @@ impl Device {
 }
 
 impl Link {
+    /// Returns why no device answers; `None` for one that does.
+    fn barrier(&self) -> Option<&'static str> {
+        match self {
+            Self::Disconnected(_) => Some(NO_DEVICE),
+            Self::Opening { .. } => Some("Connecting to the device"),
+            Self::Working { kind, .. } => Some(kind.barrier()),
+            Self::Lost { .. } => Some("Link to the device lost"),
+            Self::Connected { .. } => None,
+        }
+    }
+
     fn path(&self) -> Option<&Path> {
         match self {
             Self::Disconnected(_) => None,

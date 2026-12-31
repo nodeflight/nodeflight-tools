@@ -213,8 +213,9 @@ fn the_panel_shows_the_state_in_the_words_of_nfdevice() {
         .simulator()
         .configure(|setup| setup.heap_used = 2048);
     bench.pass_until(&mut editor, |editor| editor.has("2048 of 65536 bytes"));
-    editor.press("Menu");
+    editor.open_device_menu();
     assert!(!editor.is_enabled_field("Connect device"));
+    editor.key(Modifiers::NONE, Key::Escape);
     editor.key(Modifiers::NONE, Key::Escape);
     editor.press("Disconnect");
     assert!(has_status(&editor, "Not connected"));
@@ -958,8 +959,15 @@ fn a_device_with_nothing_loaded_runs_no_project() {
 }
 
 /// Returns the places of what the panel has in every state of a connection.
-fn head(editor: &Editor) -> [Rect; 3] {
-    ["Disconnect", "Update firmware...", "Live values"].map(|name| {
+fn head(editor: &Editor) -> [Rect; 5] {
+    let names = [
+        "Disconnect",
+        "Update firmware...",
+        "Live values",
+        "Deploy...",
+        "Restart device...",
+    ];
+    names.map(|name| {
         let nodes = editor.harness.query_all_by_label(name);
         // The menu of the window is closed, so the panel has the only one.
         let places: Vec<Rect> = nodes.map(|node| node.rect()).collect();
@@ -981,7 +989,7 @@ fn a_lost_link_moves_no_button() {
     editor.steps(2);
     assert_eq!(head(&editor), before);
     let lost = editor.harness.get_by_label_contains("Link to device lost");
-    assert!(lost.rect().top() > before[2].bottom());
+    assert!(lost.rect().top() > before[4].bottom());
 
     bench.device().unplug(None);
     bench.pass_until(&mut editor, |editor| editor.has(RUNS));

@@ -71,7 +71,7 @@ first. The request waits for the answer. It changes no file and is no step of th
 
 | Part | Content |
 | - | - |
-| Button bar | Menu with every action, and buttons for the frequent ones. In a low window the menu scrolls. Its submenu `Panels` has the panels, with a mark at the open ones, and the steps between them. A disabled button gives the reason under the pointer |
+| Button bar | Menu with every action, and buttons for the frequent ones. In a low window the menu scrolls. Its submenu `Device` has the actions for a [device](#device), and its submenu `Panels` has the panels, with a mark at the open ones, and the steps between them. A disabled button gives the reason under the pointer |
 | Panel Project | Graphs, other files and libraries of the project. A click on a graph opens it in a tab, and `New graph` adds one. `*` marks a file with unsaved changes |
 | Panel Catalog | Modules, graphs of the project and graphs of its libraries, for new blocks. The search looks for every word in names and descriptions. A graph that contains the open graph, at any depth, is dimmed with the reason: a graph cannot contain itself. So is what [only the top graph](#parts-for-the-top-graph) can have. Two buttons at the search field choose the [view](#views-of-the-catalog). The panel is a tab behind the panel Project at first |
 | Panel Stages | [Stages](#stages) of the netlist in the order of loading, with their blocks. The panel is a tab behind the panel Project at first |
@@ -198,9 +198,11 @@ change of a setting counts.
 | Open project | `Ctrl+O` |
 | Save | `Ctrl+S` |
 | [Build](#build) into a directory | `Build` in the button bar or in the menu of the window |
+| [Deploy](#deployment-and-restart) the project to the device | `Deploy to device` in the button bar or in the submenu `Device`, or `Deploy...` in the panel Device |
+| [Restart](#deployment-and-restart) the device | `Restart connected device` in the button bar or in the submenu `Device`, or `Restart device...` in the panel Device |
 | List the [unsaved changes](#unsaved-changes) | `Show changes` in the menu of the window, or the panel Changes |
-| Connect a [device](#device) | `Connect device` in the menu of the window, or `Connect...` in the panel Device |
-| Show the [present values](#live-values) of the device at the wires | `Live values` in the menu of the window or in the panel Device |
+| Connect a [device](#device) | `Connect device` in the submenu `Device`, or `Connect...` in the panel Device |
+| Show the [present values](#live-values) of the device at the wires | `Live values` in the submenu `Device` or in the panel Device |
 | Read the [log](#log-of-the-device) of the device | The panel Log |
 | Choose a signal for the [plot](#plot) | `Plot signal` in the context menu of a wire, an output or an inport |
 | Show a [file of the device](#files-of-the-device), save a copy | `Files` in the panel Device |
@@ -1035,26 +1037,27 @@ until it is dismissed or another build ends.
 | `[output error]: Changed files in <directory>, not replaced` | The earlier output has changed since the question |
 | `[output error]`, `[io error]` | The directory or a file cannot be written, see [nfbuild](nfbuild.md#diagnostics) |
 
-A build does not send anything to a device.
+A build does not send anything to a device. A [deployment](#deployment-and-restart) does.
 
 ## Device
 
 The editor connects to a device over a serial port, shows its state, its log, its files and the
-[values at the wires](#live-values), and compares it with the open project. It writes two things to
-the device: the [value of a param](#values-of-the-device) that the user enters or sends with a
-button, and the [firmware](#firmware-update) after a click on the button that names the board. A
-window has one device at a time, with or without a project, and keeps it
-when another project opens.
+[values at the wires](#live-values), and compares it with the open project. It writes three things
+to the device: the [value of a param](#values-of-the-device) that the user enters or sends with a
+button, the files of the [project](#deployment-and-restart) after a click in the question, and the
+[firmware](#firmware-update) after a click on the button that names the board. A window has one
+device at a time, with or without a project, and keeps it when another project opens.
 
-The panel begins with `Connect...` or `Disconnect`, `Update firmware...` and `Live values`. They
-have the same place in every state of the connection, and a scroll leaves them there, except in a
-low panel. The progress of a firmware update and a board that needs repair are shown directly below
+The panel begins with `Connect...` or `Disconnect`, `Update firmware...`, `Deploy...`,
+`Restart device...` and `Live values`. They have the same place in every state of the connection,
+and a scroll leaves them there, except in a low panel. The progress of a firmware update, a board
+that needs repair, and a failed deployment whose device is still asked are shown directly below
 them. The section [Files](#files-of-the-device) follows, and then the comparison, the state and the
 params, whose length changes without the user.
 
 ### Connect
 
-`Connect device` in the menu of the window, or `Connect...` in the panel Device, opens a
+`Connect device` in the submenu `Device`, or `Connect...` in the panel Device, opens a
 dialog with the serial ports of the computer by path, manufacturer, product and serial number.
 Those of USB devices come first. The ports of a device with several ones, such as a second one
 for its log, also have the number of their USB interface. `List again` reads the list anew.
@@ -1070,7 +1073,8 @@ that another program has open gives an error in the panel.
 
 `Disconnect` ends the connection at once, also while the device is silent. So does the end of
 the program, which waits less than a second for the device to end its session. Neither is possible
-while a [firmware update](#firmware-update) changes the flash.
+while a [firmware update](#firmware-update) changes the flash, or while a
+[deployment](#deployment-and-restart) replaces files.
 
 ### State of the device
 
@@ -1197,7 +1201,7 @@ and tells the reason:
 
 ### Live values
 
-`Live values` in the panel Device or in the menu of the window shows the present value of each
+`Live values` in the panel Device or in the submenu `Device` shows the present value of each
 wire in the graph area. It is off at the start of the editor, and no file keeps it. While it is
 off, the editor asks the device for no value of a wire.
 
@@ -1292,6 +1296,7 @@ nearly the same time.
 | `-- Connected --` | A connection begins |
 | `-- Link lost --` | The device is silent, or the port is gone |
 | `-- Connected again, log lines missed --` | The device answers again. Its lines from between are lost |
+| `-- Firmware update --`, `-- Deployment --` | The work takes the port. The lines during it can be missing |
 | `-- Device restarted, first log lines missed --` | The device has restarted. Its lines from before the new session are lost |
 
 Lines that arrive before the device has given its ID and its state wait for them, so the mark
@@ -1511,6 +1516,98 @@ asks before it replaces a file.
   the log and the values of params go on during a read.
 - The log and the state can be a little later during a read, since a device answers one request
   at a time.
+
+### Deployment and restart
+
+`Deploy...` in the panel Device writes the build of the open project to the device and restarts it,
+as [`nfdevice deploy`](nfdevice.md#deploy) does. `Restart device...` starts the device again with
+the files that it has. Both first read the device and show a question. The button bar and the submenu
+`Device` have the same actions as `Deploy to device` and `Restart connected device`. No shortcut
+exists. A button that is dimmed has its reason in its tooltip.
+
+A deployment uses the present state of the project, without errors, and the catalog of the project
+file. Unsaved changes are saved first, after the question
+`Save changes of <project> to deploy?`. A restart needs no project.
+
+| Part of the question | Meaning |
+| - | - |
+| Board | Name, chip ID, port and firmware of the connected device |
+| Files | Those that are new or changed, with their sizes, and those that stay. Files in the directory of the project that it does not use stay on the device. Only for a deployment |
+| Values | Each param that was set since the start of the device, with its value on the device, at the start and in the project |
+| `Keep in project` | Writes the value of the device into the project, as one step for Undo. `Keep all <n> in project` does so for all values that can be kept |
+| Summary | Number of the values that the restart loses |
+| Warning | Everything on the board stops, then it starts again |
+| `Look again` | Reads the device again and compares it with the present project |
+
+The restart loses every value that was set since the start. After a deployment, the device has the
+values of the project, and after a restart those of its files. A value that cannot be kept has one
+of these reasons:
+
+| Text after `Cannot be kept:` | Condition |
+| - | - |
+| `belongs to the firmware, not to the project` | A file of `/int` has the param |
+| `the project has no param of this name` | A renamed block counts as another one |
+| `the param has another type in the project, value <value>` | |
+| `the module that uses it is not known` | A block without a name uses the param on the device, or no block does |
+| `used by <uses> on the device, by <uses> in the project` | Other blocks, or other inputs of them, use the param. A renamed block counts as another one |
+| `outside of the range in the project, <min> to <max>` | |
+
+When the values cannot be compared, such as after a stopped load, the question says so with the
+reason, and with the number of writes since the start if the device tells it.
+
+The editor cannot know whether a vehicle is armed. The question has this warning directly above its
+buttons, with `the files that it has` before a restart:
+
+> Everything on the board stops, then it starts again with the files of the project. Vehicle has to
+> be safe to approach: no propellers, or no motor power
+
+Only a click with the pointer on `Deploy and restart` or `Restart device` starts the work. No key
+does, and nothing starts by itself. The question holds for the present run of the device and for
+the present state of the project. After a restart of the device or a change of the project, also by
+`Keep in project`, the button is dimmed until `Look again` has compared both. A device that runs the
+project already has no such button.
+
+The device is compared once more after the click. When it is not as in the question, nothing is
+written, and another question names the difference. A value that changes during the upload is found
+before the restart. The new files are then on the device, which has not restarted, and the next
+question says so.
+
+#### During the deployment
+
+The deployment takes the port of the connection, and the log has the line `-- Deployment --`. The
+dialog has the present step, the number of uploaded files and the steps so far. The upload of one
+file has no progress of its own.
+
+| Action | Before the replacement | During the replacement | After it |
+| - | - | - | - |
+| `Cancel` | Stops after the present file. The device keeps its files | Not available | Not available |
+| End of the program | Refused until the deployment is cancelled | Refused | Refused until the device is back |
+
+An AI client can edit the project meanwhile. The deployment keeps the state that the user has
+confirmed, and its end tells that the project has changed.
+
+#### End of the deployment
+
+`Device runs this project` appears after the device has confirmed the configuration, with the
+project and the digest. The values from before the restart are gone. Log lines from the time of the
+restart can be missing.
+
+A failure appears at once. The editor then asks the device what it has, which can take minutes.
+`Close` ends the dialog at once, and the panel Device tells that the device is still asked. The
+result then does not appear. Otherwise the dialog tells what the device has: each file as new, old,
+missing or unknown, or as unchanged when it had the content of the project before, whether the
+device has restarted, and what it runs. `Restart possibly requested, end unknown` means that the
+link was lost around the request for the restart. `Try again` leads to a new
+question.
+
+[AI clients](#ai-client) cannot deploy or restart, and see nothing of the dialog.
+
+| Text | Condition |
+| - | - |
+| `[deploy error]: Cannot deploy, files changed on disk` | Others have changed files, and the user has not answered |
+| `[deploy error]: Link to device lost before start of deployment` | Nothing was written |
+| `[deploy error]: Device restarted before start of deployment` | Nothing was written |
+| `[deploy error]: Missing build of project` | In the question before a restart. Without a project, or with one that has errors, the values are not compared |
 
 ### Firmware update
 
@@ -1823,8 +1920,9 @@ client, like everything that the client reads.
   not in it.
 - The [device](#device) is not in it: the panels Device, Log and Plot, the windows with a file of the
   device and for a [firmware update](#firmware-update), its text in the status bar, their tooltips,
-  the dialog with the ports and the one about an update at the end of the program are covered in
-  grey, and so are the [values of the device](#values-of-the-device) in the panels Inspector and
+  the dialog with the ports, the one for a [deployment or a restart](#deployment-and-restart) and
+  the one about work on a board at the end of the program are covered in grey, and so are the
+  [values of the device](#values-of-the-device) in the panels Inspector and
   Variables and the [live values](#live-values) at the wires and in their tooltips. The mark of a
   block at which a load has stopped or with another value on the device is there, without its
   text.

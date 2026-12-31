@@ -16,6 +16,7 @@
 
 //! State of the window.
 
+mod deploying;
 mod plotting;
 
 use std::path::{Path, PathBuf};
@@ -52,11 +53,11 @@ use crate::claim::{self, Attempt, Elsewhere, Lease};
 use crate::client::{self, Call, EditAnswer, Link, ViewAnswer};
 use crate::command::{ActiveGraph, ProjectState, Request, Situation, ViewCommand};
 use crate::consent::{Consent, ConsentAnswer};
-use crate::device::{self, Chooser, Device, NotDone, UpdateStep, Verdict};
+use crate::device::{self, Chooser, DeployWanted, Device, NotDone, Present, UpdateStep, Verdict};
 use crate::dialogs::{
-    self, AdditionAnswer, AdditionQuestion, BuildSaveAnswer, ClientAnswer, ClientDialog,
-    ConflictAnswer, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
-    RemovalQuestion, UnsavedAnswer, UpdateAnswer, UpdateBarrier,
+    self, AdditionAnswer, AdditionQuestion, ClientAnswer, ClientDialog, ConflictAnswer, EndAnswer,
+    EndBarrier, LeftAnswer, LossAnswer, LossQuestion, NameAnswer, NameField, RemovalAnswer,
+    RemovalQuestion, SaveFirstAnswer, SavedUse, UnsavedAnswer,
 };
 use crate::dock::{Dock, PanelKind};
 use crate::document::{Access, Document, Question, SaveError, ShownGraph};
@@ -199,8 +200,8 @@ struct Asking {
 enum Dialog {
     /// Unsaved changes are in the way.
     Unsaved(Next),
-    /// Unsaved changes are in the way of a build, into this directory if it is chosen.
-    SaveToBuild(Option<PathBuf>),
+    /// Unsaved changes are in the way of a use of the files.
+    SaveFirst(SavedUse),
     /// A build waits for its directory.
     Build(BuildQuestion),
     /// An earlier run has left unsaved texts.
@@ -223,8 +224,12 @@ enum Dialog {
     Client(ClientDialog),
     /// The user chooses the port of a device.
     Connect(Chooser),
-    /// An update of a board is in the way of the end of the program.
-    Update,
+    /// A deployment or a restart waits for the compiler, before its question.
+    Checking(DeployWanted),
+    /// Deployment or restart, from the look at the device to the end. The device has its state.
+    Deploy,
+    /// Work on a board is in the way of the end of the program.
+    End,
 }
 
 /// Edit that waits for the user to confirm which inputs lose their source.
@@ -808,8 +813,8 @@ impl App {
         if ctx.input(|input| input.viewport().close_requested()) && !self.is_closing {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             // The answers about unsaved changes would end the program.
-            if self.update_barrier().is_some() {
-                self.dialog = Some(Dialog::Update);
+            if self.end_barrier().is_some() {
+                self.dialog = Some(Dialog::End);
                 return;
             }
             // The user has to see why a text is not taken before the window is gone.
@@ -819,29 +824,31 @@ impl App {
         }
     }
 
-    /// Returns why the program does not end because of an update.
-    fn update_barrier(&self) -> Option<UpdateBarrier> {
+    /// Returns why the program does not end because of work on a board.
+    fn end_barrier(&self) -> Option<EndBarrier> {
         let updates = self.device.updates();
         if updates.is_writing() {
-            Some(UpdateBarrier::Writing)
+            Some(EndBarrier::Writing)
         } else if updates.is_working() {
-            Some(UpdateBarrier::Working)
+            Some(EndBarrier::Updating)
+        } else if let Some(barrier) = self.device.deployments().barrier() {
+            Some(EndBarrier::Deployment(barrier))
         } else {
-            updates.has_repair().then_some(UpdateBarrier::Repair)
+            updates.has_repair().then_some(EndBarrier::Repair)
         }
     }
 
-    /// Tells why the program does not end. The reason follows the update.
-    fn ask_about_update(&mut self, ctx: &Context) {
-        let Some(barrier) = self.update_barrier() else {
+    /// Tells why the program does not end. The reason follows the work.
+    fn ask_about_end(&mut self, ctx: &Context) {
+        let Some(barrier) = self.end_barrier() else {
             return;
         };
-        let (answer, place) = dialogs::updating(ctx, barrier);
+        let (answer, place) = dialogs::ending(ctx, barrier);
         self.private.push(place);
         match answer {
-            None => self.dialog = Some(Dialog::Update),
-            Some(UpdateAnswer::Stay) => {}
-            Some(UpdateAnswer::End) => self.proceed(ctx, Next::Close),
+            None => self.dialog = Some(Dialog::End),
+            Some(EndAnswer::Stay) => {}
+            Some(EndAnswer::End) => self.proceed(ctx, Next::Close),
         }
     }
 
@@ -938,19 +945,26 @@ impl App {
     /// Compares the files on the disk with those of the window. Returns whether a build of
     /// them is one of the state that the user sees, and leads the user to the obstacle
     /// otherwise.
-    fn is_saved(&mut self, directory: Option<&PathBuf>) -> bool {
+    fn is_saved(&mut self, of: SavedUse) -> bool {
         let Some(document) = &mut self.document else {
             return false;
         };
         document.compare_with_disk();
         if document.question().is_some() {
             document.ask_again();
-            let error = "[build error]: Cannot build, files changed on disk";
+            let error = match of {
+                SavedUse::Build(_) => "[build error]: Cannot build, files changed on disk",
+                SavedUse::Deployment => {
+                    // The question about these files waits for the end of every other one.
+                    self.device.close_deployment();
+                    "[deploy error]: Cannot deploy, files changed on disk"
+                }
+            };
             self.toasts.error(error);
             return false;
         }
         if !document.unsaved().is_empty() {
-            self.dialog = Some(Dialog::SaveToBuild(directory.cloned()));
+            self.dialog = Some(Dialog::SaveFirst(of));
             return false;
         }
         true
@@ -959,7 +973,7 @@ impl App {
     /// Asks where the output of a build goes. Without `directory`, the one of the last
     /// build is offered.
     fn ask_directory(&mut self, directory: Option<PathBuf>) {
-        if self.dialog.is_some() || !self.is_saved(directory.as_ref()) {
+        if self.dialog.is_some() || !self.is_saved(SavedUse::Build(directory.clone())) {
             return;
         }
         let Some(document) = &self.document else {
@@ -1076,6 +1090,8 @@ impl App {
             } else {
                 has_errors.then_some("The project has errors")
             },
+            deployment_barrier: self.device.deployment_barrier(document),
+            restart_barrier: self.device.restart_barrier(),
             undo: document.and_then(Document::undo_step),
             redo: document.and_then(Document::redo_step),
             tab: tab.map(|tab| (tab.id(), tab.instances().len())),
@@ -1670,7 +1686,7 @@ impl App {
     fn show_dialog(&mut self, ctx: &Context, now: f64) {
         match self.dialog.take() {
             Some(Dialog::Unsaved(next)) => self.ask_unsaved(ctx, next, now),
-            Some(Dialog::SaveToBuild(directory)) => self.ask_save_to_build(ctx, directory, now),
+            Some(Dialog::SaveFirst(of)) => self.ask_save_first(ctx, of, now),
             Some(Dialog::Build(question)) => self.ask_build(ctx, question),
             Some(Dialog::Left { texts, changed }) => self.ask_left(ctx, texts, changed, now),
             Some(Dialog::Name { subject, name }) => self.ask_name(ctx, subject, name, now),
@@ -1680,10 +1696,13 @@ impl App {
             Some(Dialog::NewProject(dialog)) => self.ask_new_project(ctx, dialog, now),
             Some(Dialog::Client(dialog)) => self.ask_client(ctx, dialog, now),
             Some(Dialog::Connect(chooser)) => self.ask_port(ctx, chooser, now),
-            Some(Dialog::Update) => self.ask_about_update(ctx),
+            Some(Dialog::Checking(wanted)) => self.wait_for_build(ctx, wanted),
+            Some(Dialog::Deploy) => self.ask_deployment(ctx),
+            Some(Dialog::End) => self.ask_about_end(ctx),
             None if self.has_own_dialog() => self.ask_conflict(ctx, now),
             None => self.ask_consent(ctx, now),
         }
+        self.return_to_deployment();
     }
 
     /// Opens the port that the user confirms.
@@ -1740,20 +1759,29 @@ impl App {
                 }
             }
             device::Act::Keep(rows) => {
-                if !self.is_seen(&rows, NotDone::Keep) {
-                    return;
-                }
-                let edit = self.document.as_mut().and_then(|document| {
-                    let top = document.shown()?.project().top().path().to_owned();
-                    let picture = document.graph(&top)?.picture;
-                    Some(inspector::keep(&picture, &rows))
-                });
-                match edit {
-                    Some(Ok(edit)) => self.device.keep(rows, edit),
-                    Some(Err(reason)) => self.refuse(Sequel::Kept, reason),
-                    None => {}
+                if self.is_seen(&rows, NotDone::Keep) {
+                    self.keep(rows);
                 }
             }
+            device::Act::Open(wanted) => {
+                if self.dialog.is_none() {
+                    self.ask_device(wanted);
+                }
+            }
+        }
+    }
+
+    /// Takes values of the device into the project, once the device has confirmed them.
+    fn keep(&mut self, rows: Vec<device::Row>) {
+        let edit = self.document.as_mut().and_then(|document| {
+            let top = document.shown()?.project().top().path().to_owned();
+            let picture = document.graph(&top)?.picture;
+            Some(inspector::keep(&picture, &rows))
+        });
+        match edit {
+            Some(Ok(edit)) => self.device.keep(rows, edit),
+            Some(Err(reason)) => self.refuse(Sequel::Kept, reason),
+            None => {}
         }
     }
 
@@ -1821,11 +1849,13 @@ impl App {
     }
 
     fn poll_device(&mut self, ctx: &Context, now: f64) {
-        if self.windows.is_open(SideWindow::Firmware) {
-            self.device.prepare_update();
+        if self.windows.is_open(SideWindow::Firmware) || !self.device.deployments().is_idle() {
+            self.device.read_name();
         }
         let events = self.device.poll();
         self.follow_device(ctx, events, now);
+        let present = Present::of(self.document.as_ref()).build().cloned();
+        self.device.follow_project(present.as_ref());
     }
 
     /// Lets the window follow what the device has answered. The open project remembers the board
@@ -1885,18 +1915,20 @@ impl App {
         }
     }
 
-    fn ask_save_to_build(&mut self, ctx: &Context, directory: Option<PathBuf>, now: f64) {
+    fn ask_save_first(&mut self, ctx: &Context, of: SavedUse, now: f64) {
         let Some(document) = &self.document else {
             return;
         };
-        match dialogs::save_to_build(ctx, &document.name(), &document.unsaved()) {
-            None => self.dialog = Some(Dialog::SaveToBuild(directory)),
-            Some(BuildSaveAnswer::Cancel) => {}
-            Some(BuildSaveAnswer::Save) => {
-                if self.save(now) {
-                    self.ask_directory(directory);
-                }
-            }
+        match dialogs::save_first(ctx, &document.name(), &document.unsaved(), &of) {
+            None => self.dialog = Some(Dialog::SaveFirst(of)),
+            Some(SaveFirstAnswer::Cancel) => {}
+            Some(SaveFirstAnswer::Save) => match (self.save(now), of) {
+                (true, SavedUse::Build(directory)) => self.ask_directory(directory),
+                (true, SavedUse::Deployment) => self.ask_device(DeployWanted::Deployment),
+                // The question about changed files waits for the end of every other one.
+                (false, SavedUse::Deployment) => self.device.close_deployment(),
+                (false, SavedUse::Build(_)) => {}
+            },
         }
     }
 
@@ -1920,7 +1952,7 @@ impl App {
                 }
             }
             Some(BuildAnswer::Build) => {
-                if !self.is_saved(Some(&question.path)) {
+                if !self.is_saved(SavedUse::Build(Some(question.path.clone()))) {
                     return;
                 }
                 // The user agrees to what the question shows, which can be old by now.
@@ -2215,10 +2247,7 @@ impl App {
 
     /// Returns whether the user is asked what happens with the present changes.
     fn asks_to_save(&self) -> bool {
-        matches!(
-            self.dialog,
-            Some(Dialog::Unsaved(_) | Dialog::SaveToBuild(_))
-        )
+        matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::SaveFirst(_)))
     }
 
     /// Opens the question of an AI client once the user is free for it, and puts it back
@@ -2704,7 +2733,9 @@ impl eframe::App for App {
                     | Request::Act { .. }
                     | Request::NewGraph
                     | Request::Stage { .. }
-                    | Request::Device(device::Act::Keep(_) | device::Act::Revert(_))
+                    | Request::Device(
+                        device::Act::Keep(_) | device::Act::Revert(_) | device::Act::Open(_)
+                    )
             );
             if is_taken || !needs_text {
                 self.perform(&ctx, request, now);

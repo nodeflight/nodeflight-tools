@@ -261,13 +261,18 @@ fn a_question_ends_with_its_connection() {
     let (mark, run) = (window.mark(), window.run());
     window.device.disconnect();
     let expected = ["[device error]: Connection ended since look"];
-    assert!(matches!(window.outcome(), Outcome::NoQuestion(lines) if *lines == expected));
+    assert!(
+        matches!(window.outcome(), Outcome::NoQuestion { reasons, .. } if *reasons == expected)
+    );
     window.connect();
     assert_eq!(window.run(), run);
     assert_eq!(window.start(), Confirmed::Refused("No question"));
     window.pass();
     window.assert_untouched(mark);
-    window.device.look_again(Some(&window.source)).unwrap();
+    window
+        .device
+        .open_deployment(window.source.clone())
+        .unwrap();
     window.until_question();
 }
 
@@ -305,7 +310,10 @@ fn a_cancel_before_the_renames_leaves_the_old_files() {
 
     // The connection goes on, and the request is not one for the next deployment.
     window.until_back();
-    window.device.look_again(Some(&window.source)).unwrap();
+    window
+        .device
+        .open_deployment(window.source.clone())
+        .unwrap();
     window.until_question();
     window.begin();
     window.assert_deployed();

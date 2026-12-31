@@ -26,12 +26,11 @@ use nf_device::update::{Event, InternalFiles};
 
 use super::job::{Board, Source};
 use super::state::{Act, Choice, Contents, End, Phase, Question, Update, Way, Working};
-use super::text::{self, Line, Tone};
+use super::text;
 use crate::bars::{keyed, name};
+use crate::device::note::{Line, Tone, fact, lines, messages};
 use crate::device::{start_warning, stop_warning};
 
-/// Width of the names of the facts.
-const NAMES: f32 = 64.0;
 /// Room for the button beside a field.
 const CHOOSE: f32 = 80.0;
 
@@ -118,12 +117,7 @@ fn board(ui: &mut Ui, board: Option<&Board>) -> Option<Act> {
         return act;
     };
     for (name, value) in text::facts(board) {
-        ui.horizontal_top(|ui| {
-            let start = ui.cursor().left();
-            ui.weak(name);
-            ui.add_space((start + NAMES - ui.cursor().left()).max(0.0));
-            ui.add(Label::new(value).wrap());
-        });
+        fact(ui, name, &value);
     }
     lines(ui, &text::condition(board));
     let warning = match board {
@@ -184,7 +178,7 @@ fn source(
         Contents::Reading(_) => {
             ui.weak("Reading source");
         }
-        Contents::Unusable(messages) => lines(ui, &text::messages(messages)),
+        Contents::Unusable(reasons) => lines(ui, &messages(reasons)),
     }
     if let Source::Deployment { internal, .. } = question.source() {
         let mut chosen = *internal;
@@ -402,18 +396,4 @@ fn note(text: &str) -> Line {
 
 fn weak(ui: &mut Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).weak()).wrap());
-}
-
-fn lines(ui: &mut Ui, lines: &[Line]) {
-    let visuals = ui.visuals();
-    let (warning, error) = (visuals.warn_fg_color, visuals.error_fg_color);
-    for Line { tone, text } in lines {
-        let text = RichText::new(text);
-        let text = match tone {
-            Tone::Plain | Tone::Note => text,
-            Tone::Warning => text.color(warning),
-            Tone::Error => text.color(error),
-        };
-        ui.add(Label::new(text).wrap());
-    }
 }

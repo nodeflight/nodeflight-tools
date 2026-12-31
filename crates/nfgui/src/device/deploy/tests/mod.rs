@@ -37,6 +37,7 @@ mod restart;
 mod run;
 mod session;
 mod state;
+mod text;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,10 +55,8 @@ use nfcp::{Clock, Transport};
 
 use common::{Device as Simulated, EmptyBus, Held, Project};
 
-use super::{
-    Cause, Confirmed, Deployments, Dropped, End, Outcome, Phase, Question, Source, Unfinished,
-    Unstarted,
-};
+use super::state::{Cause, Deployments, Dropped, End, Outcome, Phase, Question};
+use super::{Confirmed, Source, Unfinished, Unstarted};
 use crate::device::worker::{End as Closed, Run};
 use crate::device::{Board, Cause as Reason, Contents, Device, Link};
 

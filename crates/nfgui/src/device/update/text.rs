@@ -24,11 +24,11 @@ use nf_device::update::{
     Changed, ChipUnknown, DifferenceKind, Event, InternalFiles, Left, LoaderChip, OtherBoard,
     Program, Refused, Unchecked, Updated,
 };
-use nfcp::state::LoadStatus;
 
 use super::job::{Board, Cancelled, Chip, Exception, Source, Summary, Unfinished, Unstarted};
 use super::state::{Outcome, Task, Way};
 use crate::bars::counted;
+use crate::device::note::{Line, Tone, line, loaded, messages, new_deployment};
 
 pub const NO_BACKUP: &str = "Present firmware cannot be restored from this computer";
 pub const NO_FIRMWARE: &str = "Flash has no whole firmware, and its backup cannot be restored";
@@ -38,33 +38,9 @@ pub const NO_OFFER: &str = "Device without chip ID, so it cannot be recognised f
 pub const NEEDS_REPAIR: &str = "Interrupted update, board needs repair";
 pub const FIRST_INSTALLATION: &str =
     "First installation in place of another firmware: nfdevice update --dfu";
-const NEW_DEPLOYMENT: &str = "Configuration needs new deployment";
 const POWER: &str = "Reset or power cycle starts firmware";
 const BUTTON: &str = "After loss of power, first start boot loader with boot button";
 const HOLD_BUTTON: &str = "Hold boot button while board gets its power";
-
-/// How a line stands out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    /// Result of a step.
-    Plain,
-    /// Fact that the user has to know, and that stays visible at the end.
-    Note,
-    Warning,
-    Error,
-}
-
-/// Line of the window. Control characters of its text are escaped.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
-    pub tone: Tone,
-    pub text: String,
-}
-
-fn line(tone: Tone, text: impl AsRef<str>) -> Line {
-    let text = Shown(text.as_ref()).to_string();
-    Line { tone, text }
-}
 
 /// Returns the name of a board for a title or a button.
 pub fn board(board: &Board) -> String {
@@ -177,11 +153,6 @@ pub fn exception(exception: Exception) -> &'static str {
     }
 }
 
-/// Returns the messages of a failure, a line each.
-pub fn messages(messages: &[String]) -> Vec<Line> {
-    messages.iter().map(|m| line(Tone::Error, m)).collect()
-}
-
 pub fn refusal(refused: &Refused) -> Vec<Line> {
     let messages = Failure::from(refused.clone()).messages();
     messages.iter().map(|m| line(Tone::Note, m)).collect()
@@ -223,7 +194,7 @@ pub fn event(event: &Event) -> Vec<Line> {
             let mut lines = one(Tone::Warning, headline);
             let errors = errors.iter();
             lines.extend(errors.map(|error| line(Tone::Warning, error.to_string())));
-            lines.push(line(Tone::Warning, NEW_DEPLOYMENT));
+            lines.push(new_deployment());
             lines
         }
         Event::CardUnreadable(unreadable) => {
@@ -374,23 +345,6 @@ pub fn outcome(outcome: &Outcome) -> Vec<Line> {
             }
             lines
         }
-    }
-}
-
-fn loaded(load: &LoadStatus) -> Vec<Line> {
-    match load {
-        LoadStatus::Complete => vec![line(Tone::Plain, "Configuration loaded")],
-        LoadStatus::Loading => vec![line(Tone::Warning, "Configuration still loads")],
-        LoadStatus::StoppedAtFile { .. }
-        | LoadStatus::StoppedAtLine { .. }
-        | LoadStatus::StoppedAtLink { .. }
-        | LoadStatus::StoppedAtSchedule { .. } => vec![
-            line(
-                Tone::Warning,
-                format!("Load of configuration {}", show::load(load)),
-            ),
-            line(Tone::Warning, NEW_DEPLOYMENT),
-        ],
     }
 }
 

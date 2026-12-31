@@ -76,7 +76,8 @@ pub fn top(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mu
         });
         focus::leave_menu(&menu, list, was_open);
         for group in [
-            &[Action::Open, Action::Save, Action::Build][..],
+            &[Action::Open, Action::Save][..],
+            &[Action::Build, Action::Deploy, Action::Restart],
             &[Action::Undo, Action::Redo],
             &[Action::Up, Action::Fit],
         ] {
@@ -159,8 +160,16 @@ fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut V
             Action::NextPanel | Action::PreviousPanel | Action::Panel(_)
         )
     };
+    let is_of_device = |action: &Action| {
+        matches!(
+            action,
+            Action::Connect | Action::LiveValues | Action::Deploy | Action::Restart
+        )
+    };
+    let is_inside =
+        |action: &Action| is_arrangement(action) || is_panel(action) || is_of_device(action);
     let actions = Action::ALL.into_iter();
-    for action in actions.filter(|action| !is_arrangement(action) && !is_panel(action)) {
+    for action in actions.filter(|action| !is_inside(action)) {
         if matches!(
             action,
             Action::Undo | Action::Act(Act::Cut) | Action::Up | Action::Settings
@@ -176,6 +185,10 @@ fn menu(ui: &mut Ui, situation: &Situation, recent: &[PathBuf], requests: &mut V
             submenu(ui, title, is_panel, situation, requests);
         }
         entry(ui, action, situation, requests);
+        if action == Action::ShowChanges {
+            let title = format!("{}  Device", icon::PLUGS_CONNECTED);
+            submenu(ui, title, is_of_device, situation, requests);
+        }
         if action == Action::Open {
             let title = format!("{}  Recent projects", icon::CLOCK_COUNTER_CLOCKWISE);
             ui.add_enabled_ui(!recent.is_empty(), |ui| {

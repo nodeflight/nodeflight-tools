@@ -125,7 +125,7 @@ fn a_restart_of_the_device_during_a_look_ends_it() {
         .open_deployment(window.source.clone())
         .unwrap();
     let outcome = window.finish();
-    assert!(matches!(outcome, Outcome::NoQuestion(_)), "{outcome:?}");
+    assert!(matches!(outcome, Outcome::NoQuestion { .. }), "{outcome:?}");
     window.pass();
     assert_eq!(window.count(0, WRITE), 0);
 }
@@ -142,7 +142,7 @@ fn a_look_for_an_earlier_run_is_refused() {
     window.site.device.restart();
     stopped.release();
     let outcome = window.finish();
-    assert!(matches!(outcome, Outcome::NoQuestion(_)), "{outcome:?}");
+    assert!(matches!(outcome, Outcome::NoQuestion { .. }), "{outcome:?}");
     window.pass();
 }
 
@@ -174,14 +174,10 @@ fn a_question_tells_the_values_that_the_restart_drops() {
     stopped.release();
     // The look sees the write from before it.
     window.ask();
-    let Dropped::Unknown { reasons, writes } = window.question().dropped() else {
+    let Dropped::Reading { writes } = window.question().dropped() else {
         panic!("configuration was not asked for");
     };
-    let expected = ["[device error]: Configuration of device not read yet"];
-    assert_eq!(
-        (&reasons[..], *writes),
-        (&expected.map(String::from)[..], Some(1))
-    );
+    assert_eq!(*writes, Some(1));
 
     let Link::Connected {
         worker, contents, ..
@@ -196,10 +192,10 @@ fn a_question_tells_the_values_that_the_restart_drops() {
         deployed: None,
     });
     window.until("values", |device| match device.deployments().phase() {
-        Phase::Question(question) => matches!(question.dropped(), Dropped::Known(_)),
+        Phase::Question(question) => matches!(question.dropped(), Dropped::Known { .. }),
         _ => false,
     });
-    let Dropped::Known(changes) = window.question().dropped() else {
+    let Dropped::Known { changes, .. } = window.question().dropped() else {
         unreachable!()
     };
     let changed = changes.changed.iter();

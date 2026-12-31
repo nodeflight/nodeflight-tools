@@ -92,7 +92,7 @@ impl Bench {
     }
 
     fn connect(&mut self) {
-        self.editor.press("Menu");
+        self.editor.open_device_menu();
         self.editor.press("Connect device");
         self.until("ports", |editor| {
             editor
@@ -348,7 +348,14 @@ fn a_window_opens_with_a_new_question_after_an_update() {
 fn an_update_moves_no_button_of_the_panel() {
     let mut bench = Bench::connected("steady");
     let head = |editor: &Editor| {
-        ["Disconnect", OPEN, "Live values"].map(|name| editor.harness.get_by_label(name).rect())
+        let names = [
+            "Disconnect",
+            OPEN,
+            "Live values",
+            "Deploy...",
+            "Restart device...",
+        ];
+        names.map(|name| editor.harness.get_by_label(name).rect())
     };
     let before = head(&bench.editor);
     bench.open();
@@ -365,7 +372,7 @@ fn an_update_moves_no_button_of_the_panel() {
         .harness
         .get_by_label("Keep USB cable in")
         .rect();
-    assert!(notice.top() > before[2].bottom());
+    assert!(notice.top() > before[4].bottom());
     assert_eq!(head(&bench.editor), before);
     bench.paced.release();
     bench.until("end", |editor| editor.has(UPDATED));

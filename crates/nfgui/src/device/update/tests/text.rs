@@ -29,9 +29,10 @@ use nf_device::update::{
 use nfcp::state::LoadStatus;
 
 use super::*;
+use crate::device::note::{Line, Tone};
 use crate::device::update::job::{Cancelled, Unfinished, Unstarted, Unusable};
 use crate::device::update::state::{Outcome, Task};
-use crate::device::update::text::{self, Line, Tone};
+use crate::device::update::text;
 
 fn texts(lines: &[Line]) -> Vec<&str> {
     lines.iter().map(|line| line.text.as_str()).collect()

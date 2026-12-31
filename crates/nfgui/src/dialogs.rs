@@ -17,6 +17,7 @@
 //! Questions that the user answers before anything else happens.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
@@ -30,6 +31,7 @@ use nf_mcp::http::{self, StartError};
 
 use crate::bars::counted;
 use crate::client::{self, ClientAccess, ClientError, Level};
+use crate::device::DeployBarrier;
 use crate::document::Document;
 use crate::reason::Reason;
 use crate::stages::{Choice, Fate, Removal};
@@ -42,9 +44,17 @@ pub enum UnsavedAnswer {
     Cancel,
 }
 
-/// Answer to the question about unsaved changes before a build.
+/// What uses the saved files of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedUse {
+    /// A build, into this directory if it is chosen.
+    Build(Option<PathBuf>),
+    Deployment,
+}
+
+/// Answer to the question about unsaved changes before a use of the files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuildSaveAnswer {
+pub enum SaveFirstAnswer {
     Save,
     Cancel,
 }
@@ -148,20 +158,21 @@ fn ask_at<T: Clone>(
     (modal.inner.or(closed), modal.response.rect)
 }
 
-/// Reason why the program does not end without a word about an update of a board.
+/// Reason why the program does not end without a word about the work on a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateBarrier {
+pub enum EndBarrier {
     /// The flash of the board is being changed.
     Writing,
-    /// A job runs that can still be cancelled.
-    Working,
+    /// An update runs that can still be cancelled.
+    Updating,
+    Deployment(DeployBarrier),
     /// The memory of the program has the only description of a board that needs a repair.
     Repair,
 }
 
-/// Answer to the end of the program during an update.
+/// Answer to the end of the program during work on a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateAnswer {
+pub enum EndAnswer {
     /// The program goes on.
     Stay,
     /// The program ends, and forgets the board.
@@ -170,21 +181,37 @@ pub enum UpdateAnswer {
 
 /// Tells why the program does not end. Returns the answer and the place of the dialog, which AI
 /// clients do not see.
-pub fn updating(ctx: &Context, barrier: UpdateBarrier) -> (Option<UpdateAnswer>, Rect) {
-    let stay = ("Back", "Escape", UpdateAnswer::Stay);
-    let end = ("End program", "Forget the update", UpdateAnswer::End);
+pub fn ending(ctx: &Context, barrier: EndBarrier) -> (Option<EndAnswer>, Rect) {
+    let stay = ("Back", "Escape", EndAnswer::Stay);
+    let end = ("End program", "Forget the update", EndAnswer::End);
     let (title, text, answers) = match barrier {
-        UpdateBarrier::Writing => (
+        EndBarrier::Writing => (
             "Firmware is being written",
             "The program can end after the update. An end now would leave a board without firmware.",
             &[stay][..],
         ),
-        UpdateBarrier::Working => (
+        EndBarrier::Updating => (
             "Firmware update runs",
             "Cancel the update in its window before the end of the program.",
             &[stay][..],
         ),
-        UpdateBarrier::Repair => (
+        EndBarrier::Deployment(DeployBarrier::Deploying) => (
+            "Deployment runs",
+            "Cancel the deployment before the end of the program.",
+            &[stay][..],
+        ),
+        EndBarrier::Deployment(DeployBarrier::Replacing) => (
+            "Files of the device are being replaced",
+            "The program can end after the deployment. An end now could leave old and new files \
+             together on the device.",
+            &[stay][..],
+        ),
+        EndBarrier::Deployment(DeployBarrier::Restarting) => (
+            "Device restarts",
+            "The program can end when the device is back.",
+            &[stay][..],
+        ),
+        EndBarrier::Repair => (
             "End with a board that needs repair?",
             "The program forgets the interrupted update. The board can then need nfdevice update \
              --dfu.",
@@ -194,7 +221,7 @@ pub fn updating(ctx: &Context, barrier: UpdateBarrier) -> (Option<UpdateAnswer>,
     let text = |ui: &mut Ui| {
         ui.label(text);
     };
-    ask_at(ctx, title, text, answers, Some(UpdateAnswer::Stay))
+    ask_at(ctx, title, text, answers, Some(EndAnswer::Stay))
 }
 
 fn files(ui: &mut Ui, files: &[String]) {
@@ -218,25 +245,56 @@ pub fn unsaved(ctx: &Context, project: &str, unsaved: &[String]) -> Option<Unsav
     )
 }
 
-/// Asks whether the project is saved before a build.
-pub fn save_to_build(ctx: &Context, project: &str, unsaved: &[String]) -> Option<BuildSaveAnswer> {
+/// Asks whether the project is saved before a use of its files.
+pub fn save_first(
+    ctx: &Context,
+    project: &str,
+    unsaved: &[String],
+    of: &SavedUse,
+) -> Option<SaveFirstAnswer> {
+    let (verb, text, save, hint) = match of {
+        SavedUse::Build(_) => (
+            "build",
+            "A build uses the saved files. These have unsaved changes:",
+            "Save and build",
+            "Write the files first",
+        ),
+        SavedUse::Deployment => (
+            "deploy",
+            "A deployment uses the saved files. These have unsaved changes:",
+            "Save and continue",
+            "Write the files. The question before the deployment comes next",
+        ),
+    };
     ask(
         ctx,
-        &format!("Save changes of {project} to build?"),
+        &format!("Save changes of {project} to {verb}?"),
         |ui| {
-            ui.label("A build uses the saved files. These have unsaved changes:");
+            ui.label(text);
             files(ui, unsaved);
         },
         &[
-            (
-                "Save and build",
-                "Write the files first",
-                BuildSaveAnswer::Save,
-            ),
-            ("Cancel", "Escape", BuildSaveAnswer::Cancel),
+            (save, hint, SaveFirstAnswer::Save),
+            ("Cancel", "Escape", SaveFirstAnswer::Cancel),
         ],
-        Some(BuildSaveAnswer::Cancel),
+        Some(SaveFirstAnswer::Cancel),
     )
+}
+
+/// Answer while the compiler checks the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopWaiting;
+
+/// Tells that the question about a device waits for the compiler.
+pub fn checking(ctx: &Context) -> (Option<StopWaiting>, Rect) {
+    let text = |ui: &mut Ui| {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("The question comes when the project is checked.");
+        });
+    };
+    let answers = [("Cancel", "Escape", StopWaiting)];
+    ask_at(ctx, "Checking project", text, &answers, Some(StopWaiting))
 }
 
 /// Asks what happens with files that others have changed beside unsaved changes.

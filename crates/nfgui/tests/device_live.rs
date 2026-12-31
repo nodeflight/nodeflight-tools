@@ -149,13 +149,13 @@ fn the_switch_shows_one_value_per_output() {
 fn the_menu_has_the_switch() {
     let place = Place::new();
     let mut editor = place.open();
-    editor.press("Menu");
+    editor.open_device_menu();
     editor.press(LIVE);
     editor.settle();
     assert!(editor.has_part("Live values: No connected device"));
     // A project keeps nothing of it.
     assert!(!editor.has_part("Unsaved"));
-    editor.press("Menu");
+    editor.open_device_menu();
     editor.press(LIVE);
     editor.settle();
     assert!(!editor.has_part("Live values: "));

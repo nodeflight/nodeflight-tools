@@ -59,6 +59,8 @@ struct State {
     /// The device answers nothing.
     is_silent: Mutex<bool>,
     open_ports: AtomicUsize,
+    /// Class and operation of the request after which the thread waits.
+    held: Mutex<Option<(u8, u8)>>,
 }
 
 /// Computer with a simulated device. Clones refer to the same one.
@@ -107,6 +109,7 @@ impl Bench {
             opened: Mutex::default(),
             is_silent: Mutex::default(),
             open_ports: AtomicUsize::default(),
+            held: Mutex::default(),
         }))
     }
 
@@ -179,6 +182,27 @@ impl Bench {
 
     pub fn silence(&self, is_silent: bool) {
         *self.0.is_silent.lock().unwrap() = is_silent;
+    }
+
+    /// Holds the thread with the port after the next request of a class and an operation, whose
+    /// answer it has not read.
+    pub fn hold(&self, class: u8, operation: u8) {
+        *self.0.held.lock().unwrap() = Some((class, operation));
+    }
+
+    pub fn release(&self) {
+        *self.0.held.lock().unwrap() = None;
+    }
+
+    fn wait_after(&self, start: usize) {
+        let sent = self.device().operations(start);
+        let is_held = || {
+            let held = *self.0.held.lock().unwrap();
+            held.is_some_and(|held| sent.contains(&held))
+        };
+        while is_held() {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Lets some time of the simulation pass.
@@ -304,7 +328,7 @@ pub fn project(name: &str, place: &Place) -> Project {
 
 /// Opens the dialog for the port, and waits for the list.
 pub fn ask(editor: &mut Editor) {
-    editor.press("Menu");
+    editor.open_device_menu();
     editor.press("Connect device");
     editor.until(|editor| editor.has("List again") && !editor.has("Listing the ports"));
 }
@@ -375,7 +399,14 @@ impl Transport for Wire {
         if self.is_silent || *self.bench.0.is_silent.lock().unwrap() {
             return Ok(());
         }
-        self.inner.write(bytes)
+        // The list of the requests is copied, which is too slow for each part of a large file.
+        if self.bench.0.held.lock().unwrap().is_none() {
+            return self.inner.write(bytes);
+        }
+        let start = self.bench.device().simulator().requests().len();
+        self.inner.write(bytes)?;
+        self.bench.wait_after(start);
+        Ok(())
     }
 
     fn reopen(&mut self) -> io::Result<()> {

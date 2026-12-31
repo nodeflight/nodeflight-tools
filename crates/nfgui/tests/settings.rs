@@ -517,7 +517,7 @@ fn the_menu_fits_into_a_small_window() {
             found += 1;
         }
     }
-    assert_eq!(found, Action::ALL.len() - 10 - PanelKind::ALL.len());
+    assert_eq!(found, Action::ALL.len() - 14 - PanelKind::ALL.len());
     editor.key(Modifiers::NONE, Key::Escape);
     editor.open_panel_menu();
     for kind in PanelKind::ALL {

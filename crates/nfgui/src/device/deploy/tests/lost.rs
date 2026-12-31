@@ -66,7 +66,7 @@ fn a_link_that_is_lost_during_the_look() {
         .open_deployment(window.source.clone())
         .unwrap();
     let outcome = window.finish();
-    assert!(matches!(outcome, Outcome::NoQuestion(_)), "{outcome:?}");
+    assert!(matches!(outcome, Outcome::NoQuestion { .. }), "{outcome:?}");
     window.plug();
     window.pass();
     window.assert_untouched(mark);

@@ -27,7 +27,7 @@ use nf_diagram::{
 };
 
 use crate::catalog::CatalogView;
-use crate::device::{self, JobKind};
+use crate::device::{self, DeployWanted, JobKind};
 use crate::dock::PanelKind;
 use crate::focus::Step;
 use crate::stages::StageAct;
@@ -215,6 +215,10 @@ pub enum Action {
     Open,
     Save,
     Build,
+    /// Asks before the project goes to the device.
+    Deploy,
+    /// Asks before the device starts again.
+    Restart,
     ShowChanges,
     Connect,
     LiveValues,
@@ -272,6 +276,10 @@ pub struct Situation {
     pub has_unsaved: bool,
     /// Reason why the project cannot be built.
     pub build_barrier: Option<&'static str>,
+    /// Reason why the project cannot be deployed.
+    pub deployment_barrier: Option<&'static str>,
+    /// Reason why the device cannot restart.
+    pub restart_barrier: Option<&'static str>,
     /// Steps with their labels.
     pub undo: Option<(StepId, String)>,
     pub redo: Option<(StepId, String)>,
@@ -283,7 +291,7 @@ pub struct Situation {
 
 impl Action {
     /// Every action, in the order of the menu.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::NewProject,
         Self::Open,
         Self::Save,
@@ -291,6 +299,8 @@ impl Action {
         Self::ShowChanges,
         Self::Connect,
         Self::LiveValues,
+        Self::Deploy,
+        Self::Restart,
         Self::Client,
         Self::Undo,
         Self::Redo,
@@ -341,6 +351,8 @@ impl Action {
             Self::Open => "Open project",
             Self::Save => "Save",
             Self::Build => "Build",
+            Self::Deploy => "Deploy to device",
+            Self::Restart => "Restart connected device",
             Self::ShowChanges => "Show changes",
             Self::Connect => "Connect device",
             Self::LiveValues => "Live values",
@@ -378,6 +390,8 @@ impl Action {
             Self::Open => icon::FOLDER_OPEN,
             Self::Save => icon::FLOPPY_DISK,
             Self::Build => icon::HAMMER,
+            Self::Deploy => icon::UPLOAD_SIMPLE,
+            Self::Restart => icon::POWER,
             Self::ShowChanges | Self::Panel(PanelKind::Changes) => icon::GIT_DIFF,
             Self::Connect => icon::PLUGS_CONNECTED,
             Self::LiveValues => icon::PULSE,
@@ -449,6 +463,8 @@ impl Action {
             Self::Fit => vec![KeyboardShortcut::new(Modifiers::NONE, Key::Home)],
             Self::NewProject
             | Self::Build
+            | Self::Deploy
+            | Self::Restart
             | Self::ShowChanges
             | Self::Connect
             | Self::LiveValues
@@ -477,6 +493,7 @@ impl Action {
             Self::NewProject
                 | Self::Open
                 | Self::Connect
+                | Self::Restart
                 | Self::LiveValues
                 | Self::NextPanel
                 | Self::PreviousPanel
@@ -495,6 +512,14 @@ impl Action {
             Self::Build => match situation.build_barrier {
                 Some(reason) => return Err(reason),
                 None => Request::Build,
+            },
+            Self::Deploy => match situation.deployment_barrier {
+                Some(reason) => return Err(reason),
+                None => Request::Device(device::Act::Open(DeployWanted::Deployment)),
+            },
+            Self::Restart => match situation.restart_barrier {
+                Some(reason) => return Err(reason),
+                None => Request::Device(device::Act::Open(DeployWanted::Restart)),
             },
             Self::ShowChanges if !situation.has_unsaved => return Err("No unsaved changes"),
             Self::ShowChanges => Request::View(ViewCommand::OpenPanel(PanelKind::Changes)),
@@ -604,7 +629,10 @@ mod tests {
 
     #[test]
     fn an_empty_window_opens_projects_and_panels() {
-        let situation = Situation::default();
+        let situation = Situation {
+            restart_barrier: Some("No connected device"),
+            ..Situation::default()
+        };
         let possible = Action::ALL.into_iter();
         let possible = possible.filter(|action| action.request(&situation).is_ok());
         let possible: Vec<Action> = possible.collect();

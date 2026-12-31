@@ -73,7 +73,7 @@ impl Editor {
     fn until(&mut self, what: &str, is_true: impl Fn(&Device) -> bool) {
         let start = Instant::now();
         loop {
-            self.device.prepare_update();
+            self.device.read_name();
             self.device.poll();
             if is_true(&self.device) {
                 return;

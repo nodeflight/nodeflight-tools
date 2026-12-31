@@ -24,6 +24,8 @@ mod assignment;
 mod device;
 mod errand;
 mod state;
+mod text;
+mod view;
 
 #[cfg(test)]
 mod tests;
@@ -36,16 +38,36 @@ use nf_device::deploy::Look;
 use nf_device::parameters::Listing;
 use nfcp::state::ChipId;
 
+use crate::document::{Compiled, Document};
+
 pub use assignment::{Assignment, Deployment, Failed, Fault, Report, Unfinished, Unstarted};
 pub use device::Confirmed;
 pub use errand::{Errand, Looked, look};
-pub use state::{Cause, Deployments, Dropped, End, Outcome, Phase, Question};
+pub use state::{Barrier, Deployments};
+pub use view::Act;
 
 /// Build of the project with the catalog that it was compiled with.
 #[derive(Debug, Clone)]
 pub struct Source {
     pub build: Arc<Build>,
     pub catalog: PathBuf,
+}
+
+/// State of the open project for a deployment.
+#[derive(Debug, Clone, Copy)]
+pub enum Present<'a> {
+    Closed,
+    /// The compiler has no result for the present texts yet.
+    Checking,
+    Errors,
+    Built(&'a Arc<Build>),
+}
+
+/// Work that the user asks for with a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    Deployment,
+    Restart,
 }
 
 /// What the user wants to do with the device.
@@ -78,7 +100,42 @@ pub struct Seen {
     pub parameters: Listing,
 }
 
+impl<'a> Present<'a> {
+    pub fn of(document: Option<&'a Document>) -> Self {
+        match document.map(Document::compiled) {
+            None => Self::Closed,
+            Some(Compiled::Checking(_)) => Self::Checking,
+            Some(Compiled::Errors | Compiled::Invalid(_)) => Self::Errors,
+            Some(Compiled::Built(build)) => Self::Built(build),
+        }
+    }
+
+    pub fn build(self) -> Option<&'a Arc<Build>> {
+        match self {
+            Self::Built(build) => Some(build),
+            Self::Closed | Self::Checking | Self::Errors => None,
+        }
+    }
+
+    /// Returns why there is no build.
+    pub fn barrier(self) -> Option<&'static str> {
+        match self {
+            Self::Closed => Some("No open project"),
+            Self::Checking => Some("The project is being checked"),
+            Self::Errors => Some("The project has errors"),
+            Self::Built(_) => None,
+        }
+    }
+}
+
 impl Purpose {
+    pub fn wanted(&self) -> Wanted {
+        match self {
+            Self::Deployment(_) => Wanted::Deployment,
+            Self::Restart(_) => Wanted::Restart,
+        }
+    }
+
     /// Returns the build of the project.
     pub fn build(&self) -> Option<&Arc<Build>> {
         match self {
@@ -97,9 +154,9 @@ impl Purpose {
     }
 
     /// Returns whether the project still has the same build.
-    fn is_of(&self, present: Option<&Source>) -> bool {
+    fn is_of(&self, present: Option<&Arc<Build>>) -> bool {
         match (self.build(), present) {
-            (Some(own), Some(present)) => Arc::ptr_eq(own, &present.build),
+            (Some(own), Some(present)) => Arc::ptr_eq(own, present),
             (None, None) => true,
             _ => false,
         }

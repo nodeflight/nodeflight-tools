@@ -386,6 +386,13 @@ impl Editor {
         self.steps(3);
     }
 
+    /// Opens the submenu with the actions for a device.
+    pub fn open_device_menu(&mut self) {
+        self.press("Menu");
+        self.harness.get_by_label_contains("  Device").click();
+        self.steps(3);
+    }
+
     /// Clicks a button in the next frame, whatever happens before.
     pub fn press_later(&mut self, name: &str) {
         self.harness

@@ -106,7 +106,7 @@ fn another_chip_does_not_restart() {
         )
     });
     let outcome = window.finish();
-    assert!(matches!(outcome, Outcome::NoQuestion(_)), "{outcome:?}");
+    assert!(matches!(outcome, Outcome::NoQuestion { .. }), "{outcome:?}");
     window.assert_untouched(mark);
 }
 
