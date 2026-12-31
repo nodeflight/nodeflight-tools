@@ -439,7 +439,20 @@ fn the_list_has_the_scenarios_of_the_project() {
     let list = scenarios.list(workspace.storage());
     let paths: Vec<_> = list.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(paths, expected);
-    assert_eq!(list[1].bytes, files[PI]);
+    assert_eq!(list.sources[1].bytes, files[PI]);
+
+    // A rename has nothing to do with the generated ones.
+    files.insert(".gitignore".to_owned(), "scenarios/graphs/\n".into());
+    let mut workspace = open(&files);
+    let list = workspace.project_scenarios().list(workspace.storage());
+    let paths = |list: &[SourceFile]| -> Vec<String> {
+        list.iter().map(|file| file.name.clone()).collect()
+    };
+    assert_eq!(paths(&list.sources), ["broken.nfscen", LOOP, STEP]);
+    assert_eq!(paths(&list.ignored), [PI]);
+    let applied = apply(&mut workspace, &[rename("outport", "pi", "u", "command")]);
+    let uses = applied.scenarios(workspace.storage());
+    assert!(uses.iter().all(|found| found.path != PI));
 }
 
 #[test]

@@ -296,6 +296,44 @@ fn a_program_that_does_not_start_is_an_error() {
     assert!(editor.has_part("[io error]: Cannot start"));
 }
 
+#[test]
+fn ignored_scenarios_have_a_group() {
+    const GROUP: &str = "Not in Git";
+    const IGNORED: &str = "sim/out/s.nfscen";
+    let bench = bench();
+    let text = bench.read("project/scenarios/s.nfscen");
+    let text = text.replace("\"../", "\"../../");
+    fs::create_dir_all(bench.path("project/sim/out")).expect("directory is created");
+    bench.write("project/sim/out/s.nfscen", &text);
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    // An output that no file names is left out.
+    editor.wait_for(PATH);
+    assert!(!editor.has(GROUP) && !editor.has(IGNORED));
+
+    bench.write("project/.gitignore", "sim/out/\n");
+    editor.press("Search again");
+    editor.wait_for(GROUP);
+    assert!(editor.has(PATH) && !editor.has(IGNORED));
+    editor.click(GROUP);
+    editor.wait(1.0);
+    editor.click(IGNORED);
+    editor.press("Run");
+    editor.wait_for("sim/out/s.nfscen: passed");
+    assert!(!editor.has_part(OUTDATED));
+
+    // The only group is open.
+    fs::remove_dir_all(bench.path("project/scenarios")).expect("directory is removed");
+    editor.press("Search again");
+    editor.steps(3);
+    let end = Instant::now() + Duration::from_secs(20);
+    while editor.has(PATH) {
+        assert!(Instant::now() < end, "the list has the removed scenario");
+        std::thread::sleep(Duration::from_millis(2));
+        editor.steps(1);
+    }
+    assert!(editor.has(GROUP) && editor.has(IGNORED));
+}
+
 /// Makes the output `scaled.out` an angle, and records `v.out` of another schedule and `u.out`.
 fn bench_with_units() -> Bench {
     let bench = Bench::new(&format!("{SCENARIO}record \"v.out\" \"u.out\"\n"));

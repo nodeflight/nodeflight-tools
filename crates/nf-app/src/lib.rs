@@ -200,7 +200,7 @@ pub use policy::Origin;
 pub use problem::{Fault, Faults, GraphItem, Problem, Site, Unplaced};
 pub use recovery::Recovery;
 pub use revision::{Basis, Revision, Revisions, StepId};
-pub use scenario::{ProjectScenarios, ScenarioSearch, ScenarioState, ScenarioUse};
+pub use scenario::{ProjectScenarios, ScenarioList, ScenarioSearch, ScenarioState, ScenarioUse};
 pub use shown::Scope;
 pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;

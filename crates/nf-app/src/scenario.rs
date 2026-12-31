@@ -35,7 +35,7 @@ use crate::storage::Storage;
 use crate::workspace::{OpenFile, Overlay};
 use search::join;
 
-pub use open::ProjectScenarios;
+pub use open::{ProjectScenarios, ScenarioList};
 
 /// Scenario that a rename leaves as it is, although it has the old name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

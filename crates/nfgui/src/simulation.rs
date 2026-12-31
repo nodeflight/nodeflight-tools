@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
+use nf_app::ScenarioList;
 use nf_core::Shown;
 use nf_core::model::SourceFile;
 use nf_core::netlist::Directory;
@@ -46,7 +47,7 @@ pub struct SimulationPanel {
     start: FirmwareStart,
     wake: Wake,
     /// Scenarios as of the last search, by path relative to the directory of the project.
-    scenarios: Vec<SourceFile>,
+    scenarios: ScenarioList,
     search: Search,
     /// Path of the selected scenario.
     chosen: Option<String>,
@@ -66,7 +67,7 @@ pub enum Ended {
 enum Search {
     /// The files can be others by now. The search begins when the panel shows the list.
     Due,
-    Running(Receiver<Vec<SourceFile>>),
+    Running(Receiver<ScenarioList>),
     Done,
 }
 
@@ -85,7 +86,7 @@ impl SimulationPanel {
             program,
             start,
             wake,
-            scenarios: Vec::new(),
+            scenarios: ScenarioList::default(),
             search: Search::Due,
             chosen: None,
             activity: Activity::Idle,
@@ -113,7 +114,7 @@ impl SimulationPanel {
             Activity::Idle => Activity::Idle,
             Activity::Running(run) | Activity::Leaving(run) => Activity::Leaving(run),
         };
-        self.scenarios = Vec::new();
+        self.scenarios = ScenarioList::default();
         self.search = Search::Due;
         self.chosen = None;
         self.last = None;

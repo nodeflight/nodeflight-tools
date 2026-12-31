@@ -16,75 +16,155 @@
 
 //! Search for the scenarios below the directory of a project.
 
+use std::collections::VecDeque;
+
 use nf_core::catalog::INDEX_FILE;
 use nf_core::format::{FileKind, Format};
 
 use crate::storage::Storage;
 
-/// Directories that hold output or packages, never sources.
-const SKIPPED: [&str; 4] = ["build", "node_modules", "out", "target"];
+/// Directories that hold the output of a build or packages, never scenarios.
+const SKIPPED: [&str; 3] = ["build", "node_modules", "target"];
+
+/// Directory with output, which can be scenarios that a program has written.
+const OUTPUT: &str = "out";
 
 /// Limit of a search, for a project in a directory such as a home directory.
 const MAX_DIRECTORIES: usize = 20_000;
+
+/// Limit for ignored directories, which can hold the output of any program. The editor searches
+/// each time its window gets the focus.
+const MAX_IGNORED: usize = 2000;
 
 /// Repository of others, or the one of the project: a directory, or a file in a submodule.
 const REPOSITORY: &str = ".git";
 
 const IGNORE_FILE: &str = ".gitignore";
 
-/// Returns the paths of the scenarios in the directory of the project file and those below
-/// it, sorted. Leaves out what the language server leaves out:
+/// Directory that a search has not read yet, with the rules that count in it.
+#[derive(Debug, Clone)]
+struct Pending {
+    path: String,
+    ignored: Vec<Ignored>,
+}
+
+/// Search in the directory of the project file and those below it. Leaves out:
 ///
 /// - hidden directories, those of [`SKIPPED`], and symbolic links to directories
-/// - directories that a `.gitignore` above them names, without patterns, up to the
-///   repository of the project
 /// - other repositories
 /// - exported catalogs
-/// - what is beyond [`MAX_DIRECTORIES`]
+/// - what is beyond the limit
 ///
 /// A directory that cannot be read is skipped.
+struct Search<'a, S> {
+    storage: &'a S,
+    /// Absolute path of the directory of the project.
+    root: String,
+    /// Number of directories that it can still read.
+    left: usize,
+}
+
+/// Paths of scenarios, sorted.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Found {
+    /// Without what the language server leaves out as well: directories named [`OUTPUT`], and
+    /// those that a `.gitignore` above them names, without patterns, up to the repository of
+    /// the project.
+    pub sources: Vec<String>,
+    /// In the directories that a `.gitignore` names.
+    pub ignored: Vec<String>,
+}
+
+/// Returns the scenarios that are sources.
 pub(super) fn scenarios(storage: &impl Storage) -> Vec<String> {
-    let Ok(root) = storage.resolve("") else {
-        return Vec::new();
+    let search = Search::new(storage);
+    search.map_or_else(Vec::new, |(mut search, first)| search.sources(first).0)
+}
+
+/// Returns the scenarios that are sources, and those in ignored directories. The latter have a
+/// limit of their own, so they displace no source.
+pub(super) fn with_ignored(storage: &impl Storage) -> Found {
+    let Some((mut search, first)) = Search::new(storage) else {
+        return Found::default();
     };
-    let mut found = Vec::new();
-    let mut count = 0;
-    let mut pending = vec![(String::new(), ignored_above(storage, &root))];
-    while let Some((directory, mut ignored)) = pending.pop() {
-        if count == MAX_DIRECTORIES {
-            break;
-        }
-        let (Ok(files), Ok(mut directories)) =
-            (storage.list(&directory), storage.directories(&directory))
-        else {
-            continue;
+    let (sources, left) = search.sources(first);
+    let ignored = search.ignored(left);
+    Found { sources, ignored }
+}
+
+impl<'a, S: Storage> Search<'a, S> {
+    /// Returns the search with its first directory; `None` when that has no path.
+    fn new(storage: &'a S) -> Option<(Self, Pending)> {
+        let root = storage.resolve("").ok()?;
+        let first = Pending {
+            path: String::new(),
+            ignored: ignored_above(storage, &root),
         };
+        let search = Self {
+            storage,
+            root,
+            left: MAX_DIRECTORIES,
+        };
+        Some((search, first))
+    }
+
+    /// Returns the scenarios that are sources, and the ignored directories.
+    fn sources(&mut self, first: Pending) -> (Vec<String>, Vec<String>) {
+        let mut left = Vec::new();
+        let mut found = Vec::new();
+        let mut pending = vec![first];
+        while let Some(Pending { path, mut ignored }) = pending.pop() {
+            let Some(directories) = self.read(&path, &mut found) else {
+                continue;
+            };
+            ignored.extend(Ignored::read(self.storage, &self.root, &path));
+            for name in directories {
+                let path = join(&path, &name);
+                let place = join(&self.root, &path);
+                if ignored.iter().any(|rule| rule.matches(&place, &name)) {
+                    left.push(path);
+                } else if name != OUTPUT {
+                    let ignored = ignored.clone();
+                    pending.push(Pending { path, ignored });
+                }
+            }
+        }
+        found.sort_unstable();
+        (found, left)
+    }
+
+    /// Returns the scenarios in ignored directories and below them. A level comes after the one
+    /// above it, so a deep tree hides no scenario of a flat directory beside it.
+    fn ignored(&mut self, directories: Vec<String>) -> Vec<String> {
+        self.left = MAX_IGNORED;
+        let mut pending = VecDeque::from(directories);
+        let mut found = Vec::new();
+        while let Some(path) = pending.pop_front() {
+            let directories = self.read(&path, &mut found).unwrap_or_default();
+            pending.extend(directories.iter().map(|name| join(&path, name)));
+        }
+        found.sort_unstable();
+        found
+    }
+
+    /// Adds the scenarios of a directory to `found`. Returns the names of the directories in it
+    /// that count, sorted; `None` for a directory that the search leaves out.
+    fn read(&mut self, directory: &str, found: &mut Vec<String>) -> Option<Vec<String>> {
+        self.left = self.left.checked_sub(1)?;
+        let files = self.storage.list(directory).ok()?;
+        let mut directories = self.storage.directories(directory).ok()?;
         let has = |name: &str| files.iter().chain(&directories).any(|other| other == name);
         if has(INDEX_FILE) || (!directory.is_empty() && has(REPOSITORY)) {
-            continue;
-        }
-        count += 1;
-        if has(IGNORE_FILE) {
-            ignored.extend(Ignored::read(storage, &root, &directory));
+            return None;
         }
         let scenarios = files
             .iter()
             .filter(|name| FileKind::of_path(name) == Some(FileKind::Kdl(Format::Scenario)));
-        found.extend(scenarios.map(|name| join(&directory, name)));
+        found.extend(scenarios.map(|name| join(directory, name)));
+        directories.retain(|name| !name.starts_with('.') && !SKIPPED.contains(&name.as_str()));
         directories.sort_unstable();
-        for name in directories {
-            let path = join(&directory, &name);
-            let place = join(&root, &path);
-            let is_left_out = name.starts_with('.')
-                || SKIPPED.contains(&name.as_str())
-                || ignored.iter().any(|rule| rule.matches(&place, &name));
-            if !is_left_out {
-                pending.push((path, ignored.clone()));
-            }
-        }
+        Some(directories)
     }
-    found.sort_unstable();
-    found
 }
 
 /// Returns the rules of the directories above the project in its repository; none without a
@@ -166,7 +246,7 @@ impl Ignored {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{join, scenarios};
+    use super::{Found, MAX_IGNORED, join, scenarios, with_ignored};
 
     #[test]
     fn paths_have_one_form() {
@@ -221,8 +301,59 @@ mod tests {
         assert_eq!(scenarios(&files), with_above);
         files.insert("../.git/HEAD".to_owned(), Vec::new());
         assert_eq!(scenarios(&files), expected);
+        let ignored = [
+            "assets/no.nfscen",
+            "tests/above/no.nfscen",
+            "tests/gen/no.nfscen",
+        ];
+        let found = Found {
+            sources: expected.map(str::to_owned).to_vec(),
+            ignored: ignored.map(str::to_owned).to_vec(),
+        };
+        assert_eq!(with_ignored(&files), found);
         // The directory of the project is a repository of its own.
         files.insert(".git/HEAD".to_owned(), Vec::new());
         assert_eq!(scenarios(&files), with_above);
+    }
+    #[test]
+    fn a_large_ignored_directory_hides_no_other_one() {
+        let deep = (0..MAX_IGNORED).map(|index| format!("gen/a/{index}/no.nfscen"));
+        let others = ["a.nfscen", "sim/gen/b.nfscen", "z/c.nfscen"].map(str::to_owned);
+        let files = deep.chain(others).map(|path| (path, Vec::new()));
+        let mut files: BTreeMap<_, _> = files.collect();
+        files.insert(".gitignore".to_owned(), b"gen/\n".to_vec());
+        let found = with_ignored(&files);
+        assert_eq!(found.sources, ["a.nfscen", "z/c.nfscen"]);
+        assert!(found.ignored.contains(&"sim/gen/b.nfscen".to_owned()));
+        // Three of the directories above the scenarios count as well.
+        assert_eq!(found.ignored.len(), MAX_IGNORED - 3 + 1);
+    }
+
+    #[test]
+    fn an_ignored_directory_keeps_the_other_exclusions() {
+        let paths = [
+            "a.nfscen",
+            "sim/out/b.nfscen",
+            "sim/out/deep/out/c.nfscen",
+            "sim/out/build/no.nfscen",
+            "sim/out/target/no.nfscen",
+            "sim/out/.cache/no.nfscen",
+            "sim/out/export/catalog.nfcat",
+            "sim/out/export/no.nfscen",
+            "sim/out/clone/.git/HEAD",
+            "sim/out/clone/no.nfscen",
+            "target/no.nfscen",
+            "tests/out/no.nfscen",
+        ];
+        let mut files = BTreeMap::from(paths.map(|path| (path.to_owned(), Vec::new())));
+        let rules = b"sim/out/\ntarget/\n".to_vec();
+        files.insert(".gitignore".to_owned(), rules);
+        let found = with_ignored(&files);
+        assert_eq!(found.sources, ["a.nfscen"]);
+        assert_eq!(
+            found.ignored,
+            ["sim/out/b.nfscen", "sim/out/deep/out/c.nfscen"]
+        );
+        assert_eq!(scenarios(&files), ["a.nfscen"]);
     }
 }

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use nf_core::diagnostic::Diagnostic;
 use nf_core::model::{LoadedScenario, ProjectPath, SourceFile};
 
-use super::search::scenarios;
+use super::search::with_ignored;
 use super::{OwnFiles, ScenarioView};
 use crate::snapshot::Version;
 use crate::storage::Storage;
@@ -37,6 +37,28 @@ pub struct ProjectScenarios {
     /// Path of the project file.
     project: ProjectPath,
     files: BTreeMap<ProjectPath, OpenFile>,
+}
+
+/// Scenarios of a project, each group sorted by path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScenarioList {
+    pub sources: Vec<SourceFile>,
+    /// In directories that a `.gitignore` names, such as scenarios that a program has written.
+    pub ignored: Vec<SourceFile>,
+}
+
+impl ScenarioList {
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty() && self.ignored.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &SourceFile> {
+        self.sources.iter().chain(&self.ignored)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut SourceFile> {
+        self.sources.iter_mut().chain(&mut self.ignored)
+    }
 }
 
 impl<S: Storage> Workspace<S> {
@@ -57,17 +79,21 @@ impl ProjectScenarios {
     }
 
     /// Returns the scenarios in the directory of the project file and below it,
-    /// sorted by path, without those of other projects. A scenario with an error in its text can
-    /// be one of this project. `storage` is the one of the project.
-    pub fn list(&self, storage: &impl Storage) -> Vec<SourceFile> {
+    /// without those of other projects. A scenario with an error in its text can be one of this
+    /// project. `storage` is the one of the project.
+    pub fn list(&self, storage: &impl Storage) -> ScenarioList {
         let own = OwnFiles::new(storage, self.files.keys());
-        let files = scenarios(storage).into_iter().filter_map(|name| {
+        let read = |name: String| {
             let bytes = storage.read(&name).ok()?;
             let (directory, _) = name.rsplit_once('/').unwrap_or(("", &name));
             let is_own = own.is_of(&self.project, directory, &bytes);
             is_own.then_some(SourceFile { name, bytes })
-        });
-        files.collect()
+        };
+        let found = with_ignored(storage);
+        ScenarioList {
+            sources: found.sources.into_iter().filter_map(read).collect(),
+            ignored: found.ignored.into_iter().filter_map(read).collect(),
+        }
     }
 
     /// Loads a scenario, `file` with a path as [`list`](Self::list) gives it, with the open

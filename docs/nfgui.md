@@ -1629,9 +1629,14 @@ project does not name the program.
 | `Search again` | Reads the list again. The editor also does so when its window gets the focus |
 
 - The list has the scenarios in the directory of the project file and below it that name the
-  project. It leaves out hidden and ignored directories, output, other repositories and exported
-  catalogs. A scenario with an error in its text can be in the list of a project that it does not
-  belong to.
+  project. The group `Not in Git` below them has those in directories that a `.gitignore` names,
+  such as scenarios that a program has written. It is closed at first, unless it is the only one.
+- The list leaves out hidden directories, `build`, `node_modules`, `target`, an `out` that no
+  `.gitignore` names, symbolic links to directories, other repositories and exported catalogs. It
+  ends after 20000 directories, and the group after 2000, where deeper ones come later. A
+  `.gitignore` counts as for the
+  [search after a rename](commands.md#scenarios-after-a-rename), which leaves out the group.
+- A scenario with an error in its text can be in the list of a project that it does not belong to.
 - The project runs as it is on the screen, also when it is not saved. The scenario and the files
   that only it names come from the disk.
 - The run changes no file of the project. The firmware ends with the editor, also after a crash,

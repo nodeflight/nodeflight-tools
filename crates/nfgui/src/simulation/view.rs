@@ -18,7 +18,9 @@
 
 use eframe::egui::{Button, CollapsingHeader, Label, RichText, ScrollArea, Spinner, Ui};
 use egui_phosphor::regular as icon;
+use nf_app::ScenarioList;
 use nf_core::diagnostic::Diagnostic;
+use nf_core::model::SourceFile;
 use nf_sim::SimulationError;
 
 use super::run::{Check, Failure, Finished, Results};
@@ -102,18 +104,33 @@ fn list(ui: &mut Ui, panel: &mut SimulationPanel) {
     let area = ScrollArea::vertical().id_salt("list").max_height(height);
     area.auto_shrink([false, true]).show(ui, |ui| {
         revealing(ui, |ui| {
-            for scenario in &panel.scenarios {
-                let path = &scenario.name;
-                let is_chosen = panel.chosen.as_ref() == Some(path);
-                let entry = keyed(ui, path, |ui| {
-                    ui.add(Button::selectable(is_chosen, path).truncate())
-                });
-                if entry.clicked() {
-                    panel.chosen = Some(path.clone());
-                }
+            let ScenarioList { sources, ignored } = &panel.scenarios;
+            entries(ui, sources, &mut panel.chosen);
+            if ignored.is_empty() {
+                return;
             }
+            let is_only = sources.is_empty();
+            // The user opens and closes the group by itself in each of the two cases.
+            let group = CollapsingHeader::new("Not in Git").id_salt(("ignored", is_only));
+            let group = group.default_open(is_only);
+            let group = group.show(ui, |ui| entries(ui, ignored, &mut panel.chosen));
+            let hint = "Scenarios in directories that a .gitignore names, such as generated ones";
+            group.header_response.on_hover_text(hint);
         });
     });
+}
+
+fn entries(ui: &mut Ui, scenarios: &[SourceFile], chosen: &mut Option<String>) {
+    for scenario in scenarios {
+        let path = &scenario.name;
+        let is_chosen = chosen.as_ref() == Some(path);
+        let entry = keyed(ui, path, |ui| {
+            ui.add(Button::selectable(is_chosen, path).truncate())
+        });
+        if entry.clicked() {
+            *chosen = Some(path.clone());
+        }
+    }
 }
 
 fn result(
