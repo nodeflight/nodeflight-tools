@@ -198,6 +198,8 @@ pub enum Request {
     Simulate(String),
     /// Ends the run of the scenario.
     StopSimulation,
+    /// Shows the signals of the last run in the panel Plot.
+    PlotSimulation,
     /// Shows the dialog for the native firmware.
     ChooseFirmware,
     /// Shows the window in this theme, also in later runs.

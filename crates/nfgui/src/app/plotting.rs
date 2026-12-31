@@ -53,15 +53,13 @@ impl App {
         self.dock.open(PanelKind::Plot);
     }
 
-    /// Shows the signals of a run that has ended. One without results leaves none of an earlier
-    /// run, which the panel Simulation has no longer.
+    /// Gives the plot the signals of a run that has ended. The panel stays closed or covered. A
+    /// run without results leaves none of an earlier one, which the panel Simulation has no
+    /// longer.
     pub(super) fn follow_simulation(&mut self, ended: Option<Ended>) {
         match ended {
             None => {}
-            Some(Ended::Completed(curves)) => {
-                self.plotter.show_simulation(curves);
-                self.dock.open(PanelKind::Plot);
-            }
+            Some(Ended::Completed(curves)) => self.plotter.take_run(curves),
             Some(Ended::Failed) => self.plotter.end_simulation(),
         }
     }

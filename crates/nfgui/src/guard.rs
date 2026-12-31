@@ -185,6 +185,7 @@ impl Guards {
             // Their results do not depend on the state.
             | Request::Step(_)
             | Request::StopSimulation
+            | Request::PlotSimulation
             | Request::ChooseFirmware
             | Request::ChooseTheme(_)
             | Request::RestorePanels => return None,

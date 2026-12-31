@@ -323,6 +323,15 @@ const SOURCE: &str = "Simulation scenarios/s.nfscen";
 const CLOSE: &str = "Close simulation";
 const NOT_OF_PROJECT: &str = "[plot error]: Missing signal";
 
+const SHOW: &str = "Show in plot";
+
+/// Runs the scenario, and shows its signals.
+fn run_in_plot(editor: &mut Editor) {
+    run(editor);
+    editor.wait_for(PASSED);
+    editor.press(SHOW);
+}
+
 fn plot(editor: &mut Editor, port: &str) {
     editor.choose(editor.center(port), "Plot signal");
 }
@@ -339,10 +348,10 @@ fn tick(editor: &mut Editor, name: &str) {
 }
 
 #[test]
-fn a_run_shows_its_curves_with_units() {
+fn the_plot_shows_a_run_with_units() {
     let bench = bench_with_units();
     let Window { mut editor, .. } = with_stand_in(&bench);
-    run(&mut editor);
+    run_in_plot(&mut editor);
     editor.wait_for(SCALED);
     editor.settle();
     assert!(editor.has(PASSED) && editor.has(SOURCE));
@@ -361,13 +370,67 @@ fn a_run_shows_its_curves_with_units() {
     editor.steps(2);
     assert!(editor.has_part("No signals to plot") && !editor.has(SOURCE));
     assert!(editor.has(PASSED));
+    editor.press(SHOW);
+    editor.steps(2);
+    assert!(editor.has(SCALED));
+}
+
+#[test]
+fn a_run_leaves_a_closed_panel_closed() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run_in_plot(&mut editor);
+    editor.wait_for(SCALED);
+    editor.open_panel_menu();
+    editor.press("Panel Plot");
+    editor.steps(3);
+    assert!(!editor.has(CLOSE));
+    editor.press("Run");
+    editor.wait_for(PASSED);
+    editor.settle();
+    assert!(!editor.has(CLOSE) && !editor.has("Plot"));
+    editor.press(SHOW);
+    editor.steps(3);
+    assert!(editor.has(SCALED));
+}
+
+#[test]
+fn a_run_leaves_another_tab_in_front() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run_in_plot(&mut editor);
+    editor.wait_for(SCALED);
+    editor.click("Log");
+    assert!(!editor.has(CLOSE));
+    editor.press("Run");
+    editor.wait_for(PASSED);
+    editor.settle();
+    assert!(!editor.has(CLOSE));
+}
+
+#[test]
+fn a_run_leaves_an_open_record() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    editor.click("Plot");
+    let record = bench.path("records/odd.nfrec");
+    editor.choice.replace(Some(record));
+    editor.press("Open record...");
+    wait_part(&mut editor, "Record odd.nfrec");
+    run(&mut editor);
+    editor.wait_for(PASSED);
+    editor.settle();
+    assert!(editor.has_part("Record odd.nfrec") && !editor.has(CLOSE));
+    editor.press(SHOW);
+    editor.steps(2);
+    assert!(editor.has(SCALED) && !editor.has_part("Record odd.nfrec"));
 }
 
 #[test]
 fn the_next_run_keeps_the_choice_of_signals() {
     let bench = bench_with_units();
     let Window { mut editor, .. } = with_stand_in(&bench);
-    run(&mut editor);
+    run_in_plot(&mut editor);
     editor.wait_for(SCALED);
     tick(&mut editor, "u.out");
     assert!(!editor.has_part("u.out: 0.5"));
@@ -393,17 +456,31 @@ fn a_run_shows_the_signals_of_the_plot() {
     run(&mut editor);
     editor.wait_for(PASSED);
     editor.settle();
+    // The plot keeps what it has until the user asks for the run.
+    editor.click("Plot");
+    assert!(editor.has_part("v.out: –") && !editor.has(CLOSE));
+    editor.press(SHOW);
+    editor.steps(2);
     assert!(editor.has_part("v.out: 2.25"));
     editor.press(CLOSE);
     editor.steps(2);
     assert!(editor.has_part("v.out: –"));
+
+    // The next run leaves the device in the plot as well.
+    editor.press("Run");
+    editor.wait_for(PASSED);
+    editor.settle();
+    assert!(editor.has_part("v.out: –") && !editor.has(CLOSE));
+    editor.press(SHOW);
+    editor.steps(2);
+    assert!(editor.has_part("v.out: 2.25"));
 }
 
 #[test]
 fn a_change_marks_the_curves_and_a_run_without_results_removes_them() {
     let bench = bench_with_units();
     let Window { mut editor, .. } = with_stand_in(&bench);
-    run(&mut editor);
+    run_in_plot(&mut editor);
     editor.wait_for(SCALED);
     editor.settle();
     assert!(!editor.has(OUTDATED));
@@ -427,7 +504,7 @@ fn a_change_marks_the_curves_and_a_run_without_results_removes_them() {
 fn a_scenario_that_is_gone_removes_the_curves() {
     let bench = bench_with_units();
     let Window { mut editor, .. } = with_stand_in(&bench);
-    run(&mut editor);
+    run_in_plot(&mut editor);
     editor.wait_for(SCALED);
     fs::remove_file(bench.path("project/scenarios/s.nfscen")).expect("file is removed");
     editor.press("Run");
@@ -460,6 +537,8 @@ fn the_native_firmware_runs_a_scenario() {
     editor.wait_for("scenarios/loop.nfscen: passed");
     assert!(editor.has_part("3 of 3 checks passed"));
     editor.settle();
+    editor.press(SHOW);
+    editor.steps(2);
     assert!(editor.has_part("ctrl.u: ") && editor.has_part("y: "));
     // The blocks of the top graph are not those of the scenario.
     plot(&mut editor, "ctrl: u");

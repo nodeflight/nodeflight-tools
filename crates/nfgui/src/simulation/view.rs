@@ -31,11 +31,13 @@ use crate::focus::revealing;
 /// Part of the height that the list of the scenarios has at most.
 const LIST: f32 = 0.4;
 
-/// Shows the scenarios of the project and the last result.
+/// Shows the scenarios of the project and the last result. `has_signals` tells that the plot can
+/// show the last run.
 pub fn show(
     ui: &mut Ui,
     document: &Document,
     panel: &mut SimulationPanel,
+    has_signals: bool,
     requests: &mut Vec<Request>,
 ) {
     panel.search(document);
@@ -55,7 +57,9 @@ pub fn show(
     ScrollArea::vertical()
         .id_salt("result")
         .auto_shrink(false)
-        .show(ui, |ui| revealing(ui, |ui| result(ui, document, panel)));
+        .show(ui, |ui| {
+            revealing(ui, |ui| result(ui, document, panel, has_signals, requests));
+        });
 }
 
 fn buttons(ui: &mut Ui, panel: &mut SimulationPanel, requests: &mut Vec<Request>) {
@@ -112,7 +116,13 @@ fn list(ui: &mut Ui, panel: &mut SimulationPanel) {
     });
 }
 
-fn result(ui: &mut Ui, document: &Document, panel: &SimulationPanel) {
+fn result(
+    ui: &mut Ui,
+    document: &Document,
+    panel: &SimulationPanel,
+    has_signals: bool,
+    requests: &mut Vec<Request>,
+) {
     if let Activity::Running(run) = &panel.activity {
         ui.horizontal(|ui| {
             ui.add(Spinner::new());
@@ -146,7 +156,20 @@ fn result(ui: &mut Ui, document: &Document, panel: &SimulationPanel) {
         ui.add(Label::new(text).wrap());
     }
     match outcome {
-        Ok(results) => completed(ui, results),
+        Ok(results) => {
+            keyed(ui, "plot", |ui| {
+                let button = ui.add_enabled(has_signals, Button::new("Show in plot"));
+                let hint = "Show the recorded signals in place of what the panel Plot has";
+                let button = button.on_hover_text(hint);
+                if button
+                    .on_disabled_hover_text("No recorded signals")
+                    .clicked()
+                {
+                    requests.push(Request::PlotSimulation);
+                }
+            });
+            completed(ui, results);
+        }
         Err(failure) => failed(ui, failure),
     }
 }

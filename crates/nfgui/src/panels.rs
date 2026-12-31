@@ -182,7 +182,9 @@ impl Panels<'_> {
         if kind == PanelKind::Simulation {
             // Errors can name the native firmware.
             self.private.push(ui.max_rect().expand(FRAME));
-            return simulation::show(ui, document, self.simulation, self.requests);
+            let has_signals = self.plotter.has_simulation();
+            let panel = &mut *self.simulation;
+            return simulation::show(ui, document, panel, has_signals, self.requests);
         }
         if kind == PanelKind::Catalog {
             return parts(ui, document, self.tabs, self.catalog, self.requests);

@@ -1449,15 +1449,18 @@ A file with a fault shows the samples before it:
 
 #### Simulation in the plot
 
-A run of a [scenario](#simulation) that passes or fails opens the panel Plot with the signals that
-the scenario checks and records. `Simulation <scenario>` stands above the rows. The samples of the
-device end while the simulation is shown.
+`Show in plot` at the result of a [scenario](#simulation) opens the panel Plot with the signals that
+the scenario checks and records, in place of the device or a record. `Simulation <scenario>` stands
+above the rows. The samples of the device end while the simulation is shown.
+
+Later runs of any scenario replace the simulation in the plot. A run neither opens the panel nor
+brings it to the front, and it leaves samples of the device and an open record in the plot.
 
 | Element | Effect |
 | - | - |
 | List with a schedule | Shows the signals of another schedule. A run has one record per schedule, and the plot shows one at a time |
 | `Signals` | List of the recorded signals of the schedule. A tick shows a signal in the plot, up to 16 |
-| `Close simulation` | Returns to the samples of the device from before. The result stays in the panel Simulation |
+| `Close simulation` | Returns to the samples of the device from before. `Show in plot` shows the simulation again |
 | `Open record...` | Shows a [record](#records-in-the-plot) in place of the simulation |
 
 - The signals have the names of the scenario and the units of the project.
@@ -1647,8 +1650,8 @@ earlier state. The editor compares the open project and the file of the scenario
 notice a change of another file that only the scenario names, such as a graph, a record or its
 catalog.
 
-The recorded signals of a run that has passed or failed appear in the
-[panel Plot](#simulation-in-the-plot).
+`Show in plot` above the checks opens the [panel Plot](#simulation-in-the-plot) with the recorded
+signals of the run. They stay with the result until the next run ends or the project closes.
 
 `[identity error]: Expected build ID ...` appears when the firmware is of another build than the
 catalog of the scenario.

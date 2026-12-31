@@ -1155,6 +1155,10 @@ impl App {
                 }
             }
             Request::StopSimulation => self.simulation.stop(),
+            Request::PlotSimulation => {
+                self.plotter.show_simulation();
+                self.dock.open(PanelKind::Plot);
+            }
             Request::ChooseFirmware => {
                 // One dialog of the system at a time.
                 if self.choice.is_none() {

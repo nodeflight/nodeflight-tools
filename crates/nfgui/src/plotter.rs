@@ -70,12 +70,22 @@ pub enum Act {
     OpenRecord,
 }
 
-/// What the panel shows.
+/// What the panel shows. A last run that it does not show waits until the user asks for it.
 enum Shown {
     /// Samples of the device.
-    Device,
-    Record(Box<Record>),
+    Device(Option<Simulated>),
+    Record(Box<Record>, Option<Simulated>),
     Simulation(Simulated),
+}
+
+impl Shown {
+    /// Returns the last run, and leaves the samples of the device.
+    fn take_simulation(&mut self) -> Option<Simulated> {
+        match std::mem::replace(self, Self::Device(None)) {
+            Self::Device(waiting) | Self::Record(_, waiting) => waiting,
+            Self::Simulation(simulated) => Some(simulated),
+        }
+    }
 }
 
 /// Plot with the signals of one project.
@@ -104,7 +114,7 @@ impl Plotter {
     pub fn new(left: Vec<PlottedSignal>) -> Self {
         Self {
             panel: PlotPanel::new(Trace::Live(Live::new(MAX_SAMPLES))),
-            shown: Shown::Device,
+            shown: Shown::Device(None),
             attempt: Attempt::None,
             left,
             version: None,
@@ -118,7 +128,7 @@ impl Plotter {
     /// Returns whether the panel shows something of a device, or of a file that can come from
     /// one.
     pub fn is_private(&self) -> bool {
-        let is_device = matches!(self.shown, Shown::Device);
+        let is_device = matches!(self.shown, Shown::Device(_));
         let has_file = !is_device || !matches!(self.attempt, Attempt::None);
         has_file || !self.panel.history().is_empty()
     }
@@ -133,27 +143,53 @@ impl Plotter {
     /// project.
     pub fn follow_record(&mut self, document: Option<&Document>) {
         if let Some(file) = self.attempt.take() {
-            self.shown = Shown::Record(Box::new(Record::new(file, self.panel.signals())));
+            let record = Box::new(Record::new(file, self.panel.signals()));
+            self.shown = Shown::Record(record, self.shown.take_simulation());
         }
-        if let (Shown::Record(record), Some(document)) = (&mut self.shown, document) {
+        if let (Shown::Record(record, _), Some(document)) = (&mut self.shown, document) {
             record.follow(document);
         }
     }
 
-    /// Shows a run of a scenario in place of what the panel has.
-    pub fn show_simulation(&mut self, curves: Curves) {
-        let last = match std::mem::replace(&mut self.shown, Shown::Device) {
-            Shown::Simulation(last) => Some(last),
-            Shown::Device | Shown::Record(_) => None,
+    /// Takes the signals of a run. The panel shows them if it has a simulation. Samples of the
+    /// device and a record stay, and the run waits for [`Self::show_simulation`].
+    pub fn take_run(&mut self, curves: Curves) {
+        let last = match &mut self.shown {
+            Shown::Device(waiting) | Shown::Record(_, waiting) => waiting.take(),
+            Shown::Simulation(_) => {
+                let last = self.shown.take_simulation();
+                let new = Simulated::new(curves, last, self.panel.signals());
+                self.shown = new.map_or(Shown::Device(None), Shown::Simulation);
+                return;
+            }
         };
-        let simulated = Simulated::new(curves, last, self.panel.signals());
-        self.shown = simulated.map_or(Shown::Device, Shown::Simulation);
+        let new = Simulated::new(curves, last, self.panel.signals());
+        if let Shown::Device(waiting) | Shown::Record(_, waiting) = &mut self.shown {
+            *waiting = new;
+        }
     }
 
-    /// Returns from the last simulation to the device, once a later run has no results.
+    /// Returns whether the last run has signals to show.
+    pub fn has_simulation(&self) -> bool {
+        match &self.shown {
+            Shown::Device(waiting) | Shown::Record(_, waiting) => waiting.is_some(),
+            Shown::Simulation(_) => true,
+        }
+    }
+
+    /// Shows the last run in place of what the panel has.
+    pub fn show_simulation(&mut self) {
+        if self.has_simulation() {
+            let simulated = self.shown.take_simulation();
+            self.shown = simulated.map_or(Shown::Device(None), Shown::Simulation);
+        }
+    }
+
+    /// Forgets the last run, once a later one has no results.
     pub fn end_simulation(&mut self) {
-        if matches!(self.shown, Shown::Simulation(_)) {
-            self.shown = Shown::Device;
+        match &mut self.shown {
+            Shown::Device(waiting) | Shown::Record(_, waiting) => *waiting = None,
+            Shown::Simulation(_) => self.shown = Shown::Device(None),
         }
     }
 
@@ -187,9 +223,9 @@ impl Plotter {
     /// that the plot has stays as it is.
     pub fn add(&mut self, signal: Signal) -> Result<(), AddError> {
         match &mut self.shown {
-            Shown::Record(record) => record.add(&signal.name),
+            Shown::Record(record, _) => record.add(&signal.name),
             Shown::Simulation(simulated) => simulated.add(&signal.name),
-            Shown::Device => self.panel.add(signal).map_err(AddError::Full),
+            Shown::Device(_) => self.panel.add(signal).map_err(AddError::Full),
         }
     }
 
@@ -206,7 +242,7 @@ impl Plotter {
     /// simulation need none, so the plot never mixes them with samples of a device.
     pub fn wanted(&self) -> Option<Wanted> {
         let signals = self.panel.signals();
-        let is_device = matches!(self.shown, Shown::Device);
+        let is_device = matches!(self.shown, Shown::Device(_));
         let is_wanted = self.was_shown && is_device && !signals.is_empty();
         is_wanted.then(|| Wanted {
             signals: signals.iter().map(|own| own.name.to_string()).collect(),
@@ -240,16 +276,16 @@ impl Plotter {
         self.was_shown = true;
         let attempt = &mut self.attempt;
         let (acts, asked) = match &mut self.shown {
-            Shown::Record(record) => record.show(ui, attempt),
+            Shown::Record(record, _) => record.show(ui, attempt),
             Shown::Simulation(simulated) => simulated.show(ui, attempt, is_current),
-            Shown::Device => self.show_device(ui, plotting),
+            Shown::Device(_) => self.show_device(ui, plotting),
         };
         self.acts.extend(acts.into_iter().map(Act::Plot));
         if asked.opens {
             self.acts.push(Act::OpenRecord);
         }
         if asked.closes {
-            self.shown = Shown::Device;
+            self.shown = Shown::Device(self.shown.take_simulation());
             self.attempt = Attempt::None;
         }
         asked.list
@@ -440,10 +476,13 @@ mod tests {
         plotter.add(signal).expect("plot has space");
         plotter.was_shown = true;
         assert!(!plotter.is_private() && plotter.wanted().is_some());
-        plotter.show_simulation(curves("a.nfscen", 10));
+        plotter.take_run(curves("a.nfscen", 10));
+        assert!(!plotter.is_private() && plotter.wanted().is_some());
+        plotter.show_simulation();
         assert!(plotter.is_private() && plotter.wanted().is_none());
         plotter.end_simulation();
         assert!(!plotter.is_private() && plotter.wanted().is_some());
+        assert!(!plotter.has_simulation());
     }
 
     #[test]
@@ -453,20 +492,21 @@ mod tests {
             Shown::Simulation(simulated) => simulated.range(),
             _ => panic!("the plot shows no simulation"),
         };
-        plotter.show_simulation(curves("a.nfscen", 10));
+        plotter.take_run(curves("a.nfscen", 10));
+        plotter.show_simulation();
         assert_eq!(shown(&plotter), seconds(0, 10));
         if let Shown::Simulation(simulated) = &mut plotter.shown {
             simulated.zoom(seconds(4, 6));
         }
-        plotter.show_simulation(curves("a.nfscen", 20));
+        plotter.take_run(curves("a.nfscen", 20));
         assert_eq!(shown(&plotter), seconds(4, 6));
         // The record ends before.
-        plotter.show_simulation(curves("a.nfscen", 3));
+        plotter.take_run(curves("a.nfscen", 3));
         assert_eq!(shown(&plotter), seconds(0, 3));
         if let Shown::Simulation(simulated) = &mut plotter.shown {
             simulated.zoom(seconds(1, 2));
         }
-        plotter.show_simulation(curves("b.nfscen", 10));
+        plotter.take_run(curves("b.nfscen", 10));
         assert_eq!(shown(&plotter), seconds(0, 10));
     }
 
