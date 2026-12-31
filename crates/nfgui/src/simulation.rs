@@ -16,6 +16,7 @@
 
 //! Panel with the scenarios of the project, which runs one at a time with the native firmware.
 
+mod curves;
 mod run;
 mod view;
 
@@ -33,6 +34,9 @@ use crate::document::Document;
 use crate::host::{FirmwareStart, Wake};
 use run::{Failure, Finished, Run, Subject};
 
+#[cfg(test)]
+pub use curves::ScheduleCurves;
+pub use curves::{Curves, Recorded, is_type};
 pub use view::show;
 
 /// Scenarios of the open project, and the last result of one.
@@ -49,6 +53,13 @@ pub struct SimulationPanel {
     activity: Activity,
     /// Last run that has ended, unless another one runs.
     last: Option<Finished>,
+}
+
+/// End of a run.
+pub enum Ended {
+    Completed(Curves),
+    /// The run has no results.
+    Failed,
 }
 
 /// State of the list.
@@ -124,12 +135,14 @@ impl SimulationPanel {
         }
     }
 
-    /// Takes what the threads have done.
-    pub fn poll(&mut self) {
+    /// Takes what the threads have done. Returns the end of a run of the open project.
+    pub fn poll(&mut self) -> Option<Ended> {
+        let mut ended = None;
         match &self.activity {
             Activity::Idle => {}
             Activity::Running(run) => {
-                if let Some(finished) = run.poll() {
+                if let Some((finished, curves)) = run.poll() {
+                    ended = Some(curves.map_or(Ended::Failed, Ended::Completed));
                     self.last = Some(finished);
                     self.activity = Activity::Idle;
                 }
@@ -150,12 +163,20 @@ impl SimulationPanel {
                 Err(TryRecvError::Disconnected) => self.search = Search::Done,
             }
         }
+        ended
     }
 
-    /// Runs a scenario with the present texts of the project, unless another one runs.
-    pub fn run(&mut self, document: &Document, path: &str) {
+    /// Returns whether the last result is of the present project and scenario.
+    pub fn is_current(&self, document: &Document) -> bool {
+        let last = self.last.as_ref();
+        last.is_some_and(|last| !self.is_outdated(document, &last.subject))
+    }
+
+    /// Runs a scenario with the present texts of the project, unless another one runs. Returns
+    /// the end of a run that does not start.
+    pub fn run(&mut self, document: &Document, path: &str) -> Option<Ended> {
         let (Activity::Idle, Some(program)) = (&self.activity, &self.program) else {
-            return;
+            return None;
         };
         let scenarios = document.scenarios();
         let version = scenarios.version();
@@ -168,7 +189,7 @@ impl SimulationPanel {
             let error = format!("[io error]: Cannot read {}: {error}", Shown(path));
             let outcome = Err(Failure::Simulation(SimulationError::Other(error)));
             self.last = Some(Finished { subject, outcome });
-            return;
+            return Some(Ended::Failed);
         }
         // The list has the text that runs. A search that is under way can have read an older one.
         let mut listed = self.scenarios.iter_mut();
@@ -187,6 +208,7 @@ impl SimulationPanel {
             self.start.clone(),
             self.wake.clone(),
         ));
+        None
     }
 
     /// Begins a search that is due.

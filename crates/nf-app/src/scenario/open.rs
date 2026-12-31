@@ -57,8 +57,8 @@ impl ProjectScenarios {
     }
 
     /// Returns the scenarios in the directory of the project file and below it,
-    /// sorted by path, without those of other projects. A scenario with an error in its text can be one
-    /// of this project. `storage` is the one of the project.
+    /// sorted by path, without those of other projects. A scenario with an error in its text can
+    /// be one of this project. `storage` is the one of the project.
     pub fn list(&self, storage: &impl Storage) -> Vec<SourceFile> {
         let own = OwnFiles::new(storage, self.files.keys());
         let files = scenarios(storage).into_iter().filter_map(|name| {

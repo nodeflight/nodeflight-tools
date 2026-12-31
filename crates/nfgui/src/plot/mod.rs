@@ -45,7 +45,7 @@ use nf_trace::{File, History, PushError, Run, Sample, SampleRef, Trace};
 use crate::bars::{self, counted, keyed};
 use draw::{Layout, RowView};
 use drawing::Drawing;
-use view::{Range, Source};
+use view::{Part, Range, Source};
 
 pub use pace::Clock;
 pub use save::{Excerpt, SaveError};
@@ -102,6 +102,36 @@ impl PlotPanel {
     pub fn open(&mut self, trace: Trace) {
         self.source = Source::new(trace);
         self.drawing = None;
+    }
+
+    /// Shows the times that another panel shows, both with a record. Times that the own record
+    /// does not have are left out.
+    pub fn view_as(&mut self, other: &Self) {
+        let (Source::File { file, part }, Source::File { part: own, .. }) =
+            (&mut self.source, &other.source)
+        else {
+            return;
+        };
+        let has_times = match own {
+            Part::Whole => true,
+            Part::Range(shown) => file
+                .history()
+                .range()
+                .is_some_and(|whole| shown.start() < whole.end() && whole.start() < shown.end()),
+        };
+        if has_times {
+            part.clone_from(own);
+            self.drawing = None;
+        }
+    }
+
+    /// Shows a part of a record.
+    #[cfg(test)]
+    pub fn zoom(&mut self, range: Range) {
+        if let Source::File { part, .. } = &mut self.source {
+            *part = Part::Range(range);
+            self.drawing = None;
+        }
     }
 
     pub fn signals(&self) -> &Signals {

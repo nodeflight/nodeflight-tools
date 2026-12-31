@@ -64,6 +64,14 @@ pub struct Snapshot {
     top_only: Arc<OnceLock<TopOnly>>,
 }
 
+/// Gives a project of no workspace, such as one that exists in memory only. Its version says
+/// nothing.
+impl From<LoadedProject> for Snapshot {
+    fn from(project: LoadedProject) -> Self {
+        Self::new(Version::default(), Arc::new(project))
+    }
+}
+
 /// Tells whether both are the same state of the same workspace.
 impl PartialEq for Snapshot {
     fn eq(&self, other: &Self) -> bool {

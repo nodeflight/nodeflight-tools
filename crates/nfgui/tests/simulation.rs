@@ -26,6 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
 use nf_record::BuildId;
 use programs::Bench;
 use serde_json::{Value, json};
@@ -293,6 +296,146 @@ fn a_program_that_does_not_start_is_an_error() {
     assert!(editor.has_part("[io error]: Cannot start"));
 }
 
+/// Makes the output `scaled.out` an angle, and records `v.out` of another schedule and `u.out`.
+fn bench_with_units() -> Bench {
+    let bench = Bench::new(&format!("{SCENARIO}record \"v.out\" \"u.out\"\n"));
+    let graph = bench.read("project/top.nfgraph");
+    let graph = graph.replace(
+        "param gain ",
+        "param turn type=float quantity=\"angle\" default=1.0\nparam gain ",
+    );
+    let graph = graph.replace("input a from=\"u.out\"", "input a param=turn");
+    bench.write("project/top.nfgraph", &graph);
+    bench.prepare(value, |_| {});
+    bench
+}
+
+fn value(name: &str, _: u64) -> f32 {
+    match name {
+        "scaled.out" => 1.5,
+        "v.out" => 2.25,
+        _ => 0.5,
+    }
+}
+
+const SCALED: &str = "scaled.out: 1.500 rad";
+const SOURCE: &str = "Simulation scenarios/s.nfscen";
+const CLOSE: &str = "Close simulation";
+const NOT_OF_PROJECT: &str = "[plot error]: Missing signal";
+
+fn plot(editor: &mut Editor, port: &str) {
+    editor.choose(editor.center(port), "Plot signal");
+}
+
+/// Clicks on the entry of a signal in the list, and closes the list.
+fn tick(editor: &mut Editor, name: &str) {
+    editor.press("Signals");
+    editor.steps(2);
+    let entry = editor.harness.get_by_role_and_label(Role::CheckBox, name);
+    let place = entry.rect().center();
+    editor.click_at(place);
+    editor.key(Modifiers::NONE, Key::Escape);
+    editor.steps(2);
+}
+
+#[test]
+fn a_run_shows_its_curves_with_units() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run(&mut editor);
+    editor.wait_for(SCALED);
+    editor.settle();
+    assert!(editor.has(PASSED) && editor.has(SOURCE));
+    assert!(editor.has_part("u.out: 0.5") && !editor.has_part("v.out: 2.25"));
+
+    // The other schedule has a record of its own.
+    editor.pick("Schedule of records", "odd");
+    editor.steps(2);
+    assert!(editor.has_part("v.out: 2.25") && !editor.has(SCALED));
+    plot(&mut editor, "scaled: out");
+    assert!(editor.has(SCALED) && !editor.has_part("v.out: 2.25"));
+    plot(&mut editor, "w: out");
+    assert!(editor.has_part("[plot error]: Missing signal w.out in records of simulation"));
+
+    editor.press(CLOSE);
+    editor.steps(2);
+    assert!(editor.has_part("No signals to plot") && !editor.has(SOURCE));
+    assert!(editor.has(PASSED));
+}
+
+#[test]
+fn the_next_run_keeps_the_choice_of_signals() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run(&mut editor);
+    editor.wait_for(SCALED);
+    tick(&mut editor, "u.out");
+    assert!(!editor.has_part("u.out: 0.5"));
+    let value = |name: &str, time| 2.0 * value(name, time);
+    bench.prepare(value, |_| {});
+    editor.press("Run");
+    editor.wait_for("scaled.out: 3.000 rad");
+    assert!(!editor.has_part("u.out: 1.0"));
+
+    editor.pick("Schedule of records", "odd");
+    editor.press("Run");
+    editor.wait_for(FAILED);
+    editor.settle();
+    assert!(editor.has_part("v.out: 4.5"));
+}
+
+#[test]
+fn a_run_shows_the_signals_of_the_plot() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    plot(&mut editor, "v: out");
+    editor.click("Simulation");
+    run(&mut editor);
+    editor.wait_for(PASSED);
+    editor.settle();
+    assert!(editor.has_part("v.out: 2.25"));
+    editor.press(CLOSE);
+    editor.steps(2);
+    assert!(editor.has_part("v.out: –"));
+}
+
+#[test]
+fn a_change_marks_the_curves_and_a_run_without_results_removes_them() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run(&mut editor);
+    editor.wait_for(SCALED);
+    editor.settle();
+    assert!(!editor.has(OUTDATED));
+    editor.apply(r#"[{"op": "rename_block", "in": "top.nfgraph", "name": "w", "to": "other"}]"#);
+    editor.settle();
+    assert!(editor.has(OUTDATED) && editor.has(SCALED));
+    editor.undo();
+    editor.settle();
+
+    hang(&bench);
+    editor.press("Run");
+    editor.wait_for(RUNNING);
+    assert!(editor.has(OUTDATED) && editor.has(SCALED));
+    editor.press("Stop");
+    editor.wait_for("scenarios/s.nfscen: stopped");
+    editor.steps(2);
+    assert!(!editor.has(SCALED) && !editor.has(CLOSE));
+}
+
+#[test]
+fn a_scenario_that_is_gone_removes_the_curves() {
+    let bench = bench_with_units();
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run(&mut editor);
+    editor.wait_for(SCALED);
+    fs::remove_file(bench.path("project/scenarios/s.nfscen")).expect("file is removed");
+    editor.press("Run");
+    editor.wait_for(ERROR);
+    editor.steps(2);
+    assert!(!editor.has(SCALED) && !editor.has(CLOSE));
+}
+
 /// The environment variables `NF_SIM_FIRMWARE` and `NF_SIM_CATALOG` name a native build and
 /// its catalog. The test is skipped without them.
 #[test]
@@ -316,4 +459,19 @@ fn the_native_firmware_runs_a_scenario() {
     editor.press("Run");
     editor.wait_for("scenarios/loop.nfscen: passed");
     assert!(editor.has_part("3 of 3 checks passed"));
+    editor.settle();
+    assert!(editor.has_part("ctrl.u: ") && editor.has_part("y: "));
+    // The blocks of the top graph are not those of the scenario.
+    plot(&mut editor, "ctrl: u");
+    assert!(editor.has_part(NOT_OF_PROJECT));
+
+    // The signal of an output of a subsystem has the name of the block inside.
+    editor.click("step.nfscen");
+    editor.press("Run");
+    editor.wait_for("step.nfscen: passed");
+    editor.settle();
+    tick(&mut editor, "ctrl.u");
+    assert!(!editor.has_part("ctrl.u: "));
+    plot(&mut editor, "ctrl: u");
+    assert!(editor.has_part("ctrl.u: "));
 }

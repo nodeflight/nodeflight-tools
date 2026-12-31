@@ -39,6 +39,7 @@ use crate::device;
 use crate::document::{Compiled, Document};
 use crate::host::Wake;
 use crate::plot::{Act, Full, MAX_SIGNALS, PlotPanel, Signal, Signals, Unit, Values};
+use crate::simulation::is_type;
 
 /// Distance between the entries of a list and the edge of its window.
 const LIST_MARGIN: f32 = 8.0;
@@ -76,7 +77,7 @@ pub struct Record {
 }
 
 /// Line of the list with the channels of a record.
-struct Entry {
+pub struct Entry {
     name: Name,
     is_shown: bool,
     /// The plot has no space for another signal otherwise.
@@ -86,9 +87,15 @@ struct Entry {
 /// What the user has to know about an open record.
 struct Description {
     name: String,
-    /// Reason why samples of the file are missing, with an explanation.
-    fault: Option<(String, String)>,
+    fault: Option<Fault>,
     has_units: bool,
+}
+
+/// Reason why samples of a file are missing.
+pub struct Fault {
+    text: String,
+    /// Number of samples before it.
+    count: usize,
 }
 
 /// Relation of a record to the project.
@@ -108,6 +115,8 @@ pub enum AddError {
     Full(Full),
     /// The open record has no channel with the name.
     Missing(Name),
+    /// The scenario of the shown simulation does not record the source with the name.
+    NotRecorded(Name),
 }
 
 impl Attempt {
@@ -201,22 +210,13 @@ impl Record {
         own
     }
 
-    fn header(&self) -> Option<&Header> {
-        // A file has one run, also without samples.
-        self.panel
-            .history()
-            .runs()
-            .next()
-            .map(nf_trace::Run::header)
-    }
-
     fn channels(&self) -> &[Channel] {
-        self.header().map_or(&[], |header| &header.channels)
+        channels(&self.panel)
     }
 
     /// Lets the units follow the project while the record is of its configuration.
     pub fn follow(&mut self, document: &Document) {
-        let digest = self.header().and_then(|header| header.config_digest);
+        let digest = header(&self.panel).and_then(|header| header.config_digest);
         let (origin, project) = match (document.compiled(), document.shown()) {
             // The next result tells more.
             (Compiled::Checking(_), _) => return,
@@ -255,13 +255,7 @@ impl Record {
         };
         let found = project.and_then(|project| {
             let found = device::plotted_by_name(project, channel.name.as_str())?;
-            let is_same = matches!(
-                (&found.values, channel.value_type),
-                (Values::Float(_), Type::Float)
-                    | (Values::Int, Type::Int)
-                    | (Values::Bool, Type::Bool)
-            );
-            is_same.then_some(found)
+            is_type(&found.values, channel.value_type).then_some(found)
         });
         found.unwrap_or_else(|| plain(channel))
     }
@@ -287,7 +281,7 @@ impl Record {
 
     /// Shows the panel with the controls of the record.
     pub fn show(&mut self, ui: &mut Ui, attempt: &mut Attempt) -> (Vec<Act>, Asked) {
-        let (entries, state) = (self.entries(), self.state());
+        let (entries, state) = (entries(&self.panel), self.state());
         let (mut asked, mut chosen) = (Asked::default(), None);
         let controls = |ui: &mut Ui| {
             let hint = "Return to the samples of the device";
@@ -313,44 +307,66 @@ impl Record {
         (acts, asked)
     }
 
-    fn entries(&self) -> Vec<Entry> {
-        let signals = self.panel.signals();
-        let is_full = signals.iter().count() >= MAX_SIGNALS;
-        let entries = self.channels().iter().map(|channel| {
-            let is_shown = signals.iter().any(|signal| signal.name == channel.name);
-            Entry {
-                name: channel.name.clone(),
-                is_shown,
-                is_enabled: is_shown || !is_full,
-            }
-        });
-        entries.collect()
-    }
-
     fn state(&self) -> Description {
-        let count = self.panel.history().len();
-        let file = self.panel.file();
-        let fault = file.and_then(|file| match file.ending() {
-            Ending::Complete => None,
-            Ending::Limit => Some(format!("Only first {count} samples")),
-            Ending::Cut => Some("[format error]: Truncated last sample".to_owned()),
-            Ending::Damaged(error) => Some(error.to_string()),
-        });
-        let name = file.map_or("", File::name);
+        let name = self.panel.file().map_or("", File::name);
         Description {
             name: Shown(name).to_string(),
-            fault: fault.map(|text| (text, format!("The plot has the {count} samples before it"))),
+            fault: Fault::of(&self.panel),
             has_units: self.origin != Origin::Other,
         }
     }
 }
 
+/// Returns the header of the open file. It has one run, also without samples.
+fn header(panel: &PlotPanel) -> Option<&Header> {
+    panel.history().runs().next().map(nf_trace::Run::header)
+}
+
+/// Returns the channels of the open file.
+pub fn channels(panel: &PlotPanel) -> &[Channel] {
+    header(panel).map_or(&[], |header| &header.channels)
+}
+
+/// Returns the lines of the list with the channels of the open file.
+pub fn entries(panel: &PlotPanel) -> Vec<Entry> {
+    let signals = panel.signals();
+    let is_full = signals.iter().count() >= MAX_SIGNALS;
+    let entries = channels(panel).iter().map(|channel| {
+        let is_shown = signals.iter().any(|signal| signal.name == channel.name);
+        Entry {
+            name: channel.name.clone(),
+            is_shown,
+            is_enabled: is_shown || !is_full,
+        }
+    });
+    entries.collect()
+}
+
+impl Fault {
+    /// Returns the fault of the open file; `None` for a complete one.
+    pub fn of(panel: &PlotPanel) -> Option<Self> {
+        let count = panel.history().len();
+        let text = match panel.file()?.ending() {
+            Ending::Complete => return None,
+            Ending::Limit => format!("Only first {count} samples"),
+            Ending::Cut => "[format error]: Truncated last sample".to_owned(),
+            Ending::Damaged(error) => error.to_string(),
+        };
+        Some(Self { text, count })
+    }
+
+    pub fn show(self, ui: &mut Ui) {
+        let text = RichText::new(self.text).color(ui.visuals().warn_fg_color);
+        let hint = format!("The plot has the {} samples before it", self.count);
+        ui.add(Label::new(text).truncate()).on_hover_text(hint);
+        ui.separator();
+    }
+}
+
 impl Description {
     fn show(self, ui: &mut Ui) {
-        if let Some((text, hint)) = self.fault {
-            let text = RichText::new(text).color(ui.visuals().warn_fg_color);
-            ui.add(Label::new(text).truncate()).on_hover_text(hint);
-            ui.separator();
+        if let Some(fault) = self.fault {
+            fault.show(ui);
         }
         let text = format!("Record {} in place of device", self.name);
         let label = ui.add(Label::new(RichText::new(text).weak()).truncate());
@@ -366,7 +382,7 @@ impl Description {
 
 /// Shows the button for the list of the channels. Returns the one that the user chooses, and the
 /// place of the open list.
-fn show_list(ui: &mut Ui, entries: &[Entry]) -> (Option<Name>, Option<Rect>) {
+pub fn show_list(ui: &mut Ui, entries: &[Entry]) -> (Option<Name>, Option<Rect>) {
     let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     let button = MenuButton::new("Signals").config(config);
     let mut chosen = None;
@@ -389,7 +405,7 @@ fn show_list(ui: &mut Ui, entries: &[Entry]) -> (Option<Name>, Option<Rect>) {
 }
 
 /// Returns the signal of a channel without a unit.
-fn plain(channel: &Channel) -> Signal {
+pub fn plain(channel: &Channel) -> Signal {
     Signal {
         name: channel.name.clone(),
         values: match channel.value_type {
@@ -407,6 +423,13 @@ impl fmt::Display for AddError {
             Self::Missing(name) => {
                 let name = Shown(name.as_str());
                 write!(f, "[plot error]: Missing signal {name} in open record")
+            }
+            Self::NotRecorded(name) => {
+                let name = Shown(name.as_str());
+                write!(
+                    f,
+                    "[plot error]: Missing signal {name} in records of simulation"
+                )
             }
         }
     }

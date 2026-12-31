@@ -174,7 +174,9 @@ impl Panels<'_> {
             if self.device.device.is_private() || self.plotter.is_private() {
                 self.private.push(ui.max_rect().expand(FRAME));
             }
-            let list = self.plotter.show(ui, self.device.device.plotting());
+            let is_current = self.simulation.is_current(document);
+            let plotting = self.device.device.plotting();
+            let list = self.plotter.show(ui, plotting, is_current);
             return self.private.extend(list);
         }
         if kind == PanelKind::Simulation {

@@ -17,6 +17,7 @@
 //! Plot of the signals that the user has chosen in the graphs of the project.
 
 mod record;
+mod simulated;
 
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
@@ -35,12 +36,14 @@ use crate::document::Document;
 use crate::host::Wake;
 use crate::kept::PlottedSignal;
 use crate::plot::{self, Excerpt, PlotPanel, Signal};
+use crate::simulation::Curves;
 use record::{Asked, Attempt, Record};
+use simulated::Simulated;
 
 pub use record::AddError;
 
 /// Samples that the plot holds. The oldest ones go first.
-const MAX_SAMPLES: NonZeroUsize = NonZeroUsize::new(300_000).expect("limit is above 0");
+pub const MAX_SAMPLES: NonZeroUsize = NonZeroUsize::new(300_000).expect("limit is above 0");
 
 /// Rates that the user can choose, in samples per second.
 const RATES: [NonZeroU32; 5] = [
@@ -67,12 +70,19 @@ pub enum Act {
     OpenRecord,
 }
 
+/// What the panel shows.
+enum Shown {
+    /// Samples of the device.
+    Device,
+    Record(Box<Record>),
+    Simulation(Simulated),
+}
+
 /// Plot with the signals of one project.
 pub struct Plotter {
-    /// Samples of the device. They stay while a record is open.
+    /// Samples of the device. They stay while the panel shows something else.
     panel: PlotPanel,
-    /// Shown in place of the samples of the device.
-    record: Option<Record>,
+    shown: Shown,
     /// Last file that the user has chosen, unless it is open.
     attempt: Attempt,
     /// Signals of the last run of the program, until a state of the project has loaded.
@@ -94,7 +104,7 @@ impl Plotter {
     pub fn new(left: Vec<PlottedSignal>) -> Self {
         Self {
             panel: PlotPanel::new(Trace::Live(Live::new(MAX_SAMPLES))),
-            record: None,
+            shown: Shown::Device,
             attempt: Attempt::None,
             left,
             version: None,
@@ -108,7 +118,8 @@ impl Plotter {
     /// Returns whether the panel shows something of a device, or of a file that can come from
     /// one.
     pub fn is_private(&self) -> bool {
-        let has_file = self.record.is_some() || !matches!(self.attempt, Attempt::None);
+        let is_device = matches!(self.shown, Shown::Device);
+        let has_file = !is_device || !matches!(self.attempt, Attempt::None);
         has_file || !self.panel.history().is_empty()
     }
 
@@ -122,10 +133,27 @@ impl Plotter {
     /// project.
     pub fn follow_record(&mut self, document: Option<&Document>) {
         if let Some(file) = self.attempt.take() {
-            self.record = Some(Record::new(file, self.panel.signals()));
+            self.shown = Shown::Record(Box::new(Record::new(file, self.panel.signals())));
         }
-        if let (Some(record), Some(document)) = (&mut self.record, document) {
+        if let (Shown::Record(record), Some(document)) = (&mut self.shown, document) {
             record.follow(document);
+        }
+    }
+
+    /// Shows a run of a scenario in place of what the panel has.
+    pub fn show_simulation(&mut self, curves: Curves) {
+        let last = match std::mem::replace(&mut self.shown, Shown::Device) {
+            Shown::Simulation(last) => Some(last),
+            Shown::Device | Shown::Record(_) => None,
+        };
+        let simulated = Simulated::new(curves, last, self.panel.signals());
+        self.shown = simulated.map_or(Shown::Device, Shown::Simulation);
+    }
+
+    /// Returns from the last simulation to the device, once a later run has no results.
+    pub fn end_simulation(&mut self) {
+        if matches!(self.shown, Shown::Simulation(_)) {
+            self.shown = Shown::Device;
         }
     }
 
@@ -155,12 +183,13 @@ impl Plotter {
         }
     }
 
-    /// Adds a signal to the open record, or else to the plot of the device. One that the plot
-    /// has stays as it is.
+    /// Adds a signal to the open record or simulation, or else to the plot of the device. One
+    /// that the plot has stays as it is.
     pub fn add(&mut self, signal: Signal) -> Result<(), AddError> {
-        match &mut self.record {
-            Some(record) => record.add(&signal.name),
-            None => self.panel.add(signal).map_err(AddError::Full),
+        match &mut self.shown {
+            Shown::Record(record) => record.add(&signal.name),
+            Shown::Simulation(simulated) => simulated.add(&signal.name),
+            Shown::Device => self.panel.add(signal).map_err(AddError::Full),
         }
     }
 
@@ -173,11 +202,12 @@ impl Plotter {
         present.chain(self.left.iter().cloned()).collect()
     }
 
-    /// Returns what the panel wants of a device, once it was on the screen. An open record needs
-    /// none, so the plot has no samples of both.
+    /// Returns what the panel wants of a device, once it was on the screen. A record and a
+    /// simulation need none, so the plot never mixes them with samples of a device.
     pub fn wanted(&self) -> Option<Wanted> {
         let signals = self.panel.signals();
-        let is_wanted = self.was_shown && self.record.is_none() && !signals.is_empty();
+        let is_device = matches!(self.shown, Shown::Device);
+        let is_wanted = self.was_shown && is_device && !signals.is_empty();
         is_wanted.then(|| Wanted {
             signals: signals.iter().map(|own| own.name.to_string()).collect(),
             rate: self.rate.min(limited(signals.iter().count())),
@@ -203,20 +233,23 @@ impl Plotter {
         }
     }
 
-    /// Shows the panel. `plotting` is the state of the samples. Returns the place of an open
-    /// list, which can lie outside of the panel.
-    pub fn show(&mut self, ui: &mut Ui, plotting: &Plotting) -> Option<Rect> {
+    /// Shows the panel. `plotting` is the state of the samples of the device. `is_current` tells
+    /// that the last simulation is of the present project and scenario. Returns the place of an
+    /// open list, which can lie outside of the panel.
+    pub fn show(&mut self, ui: &mut Ui, plotting: &Plotting, is_current: bool) -> Option<Rect> {
         self.was_shown = true;
-        let (acts, asked) = match &mut self.record {
-            Some(record) => record.show(ui, &mut self.attempt),
-            None => self.show_device(ui, plotting),
+        let attempt = &mut self.attempt;
+        let (acts, asked) = match &mut self.shown {
+            Shown::Record(record) => record.show(ui, attempt),
+            Shown::Simulation(simulated) => simulated.show(ui, attempt, is_current),
+            Shown::Device => self.show_device(ui, plotting),
         };
         self.acts.extend(acts.into_iter().map(Act::Plot));
         if asked.opens {
             self.acts.push(Act::OpenRecord);
         }
         if asked.closes {
-            self.record = None;
+            self.shown = Shown::Device;
             self.attempt = Attempt::None;
         }
         asked.list
@@ -349,8 +382,93 @@ impl Saves {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::RangeInclusive;
+    use std::time::Duration;
+
+    use nf_record::{Channel, Channels, Header, Name, Sample, Type, Value, Writer};
+    use nf_trace::File;
+
     use super::*;
     use crate::plot::MAX_SIGNALS;
+    use crate::simulation::{Recorded, ScheduleCurves};
+
+    /// Returns curves of one signal with a sample per second.
+    fn curves(scenario: &str, seconds: u64) -> Curves {
+        let name = Name::new("x").expect("name is valid");
+        let channel = Channel {
+            name: name.clone(),
+            value_type: Type::Bool,
+        };
+        let channels = Channels::new(vec![channel]).expect("channels are valid");
+        let header = Header::new(channels);
+        let mut writer = Writer::new(Vec::new(), &header).expect("header is written");
+        for number in 0..=seconds {
+            let sample = Sample {
+                number: number.try_into().expect("number fits"),
+                time_us: if number == 0 { 0 } else { 1_000_000 },
+                values: vec![Value::Bool(true)],
+            };
+            writer.write(&sample).expect("sample is written");
+        }
+        let bytes = writer.finish().expect("record is flushed");
+        let file = File::read("fast".to_owned(), bytes.as_slice(), MAX_SAMPLES);
+        let values = plot::Values::Bool;
+        Curves {
+            scenario: scenario.to_owned(),
+            schedules: vec![ScheduleCurves {
+                name: "fast".to_owned(),
+                file: file.expect("record is valid"),
+                signals: vec![Recorded {
+                    signal: Signal { name, values },
+                    sources: Vec::new(),
+                }],
+            }],
+        }
+    }
+
+    fn seconds(start: u64, end: u64) -> RangeInclusive<Duration> {
+        Duration::from_secs(start)..=Duration::from_secs(end)
+    }
+
+    #[test]
+    fn a_simulation_is_private_and_wants_no_samples() {
+        let mut plotter = Plotter::new(Vec::new());
+        let signal = Signal {
+            name: Name::new("x").expect("name is valid"),
+            values: plot::Values::Bool,
+        };
+        plotter.add(signal).expect("plot has space");
+        plotter.was_shown = true;
+        assert!(!plotter.is_private() && plotter.wanted().is_some());
+        plotter.show_simulation(curves("a.nfscen", 10));
+        assert!(plotter.is_private() && plotter.wanted().is_none());
+        plotter.end_simulation();
+        assert!(!plotter.is_private() && plotter.wanted().is_some());
+    }
+
+    #[test]
+    fn the_next_run_of_a_scenario_keeps_the_times() {
+        let mut plotter = Plotter::new(Vec::new());
+        let shown = |plotter: &Plotter| match &plotter.shown {
+            Shown::Simulation(simulated) => simulated.range(),
+            _ => panic!("the plot shows no simulation"),
+        };
+        plotter.show_simulation(curves("a.nfscen", 10));
+        assert_eq!(shown(&plotter), seconds(0, 10));
+        if let Shown::Simulation(simulated) = &mut plotter.shown {
+            simulated.zoom(seconds(4, 6));
+        }
+        plotter.show_simulation(curves("a.nfscen", 20));
+        assert_eq!(shown(&plotter), seconds(4, 6));
+        // The record ends before.
+        plotter.show_simulation(curves("a.nfscen", 3));
+        assert_eq!(shown(&plotter), seconds(0, 3));
+        if let Shown::Simulation(simulated) = &mut plotter.shown {
+            simulated.zoom(seconds(1, 2));
+        }
+        plotter.show_simulation(curves("b.nfscen", 10));
+        assert_eq!(shown(&plotter), seconds(0, 10));
+    }
 
     #[test]
     fn the_rate_falls_with_the_number_of_signals() {

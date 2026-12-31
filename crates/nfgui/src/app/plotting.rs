@@ -24,6 +24,7 @@ use crate::dock::PanelKind;
 use crate::document::{Document, ShownGraph};
 use crate::plot;
 use crate::plotter::Act;
+use crate::simulation::Ended;
 use crate::tabs::TabId;
 
 /// Name of the file that the dialog for a record suggests.
@@ -50,6 +51,19 @@ impl App {
         }
         self.keep_plot();
         self.dock.open(PanelKind::Plot);
+    }
+
+    /// Shows the signals of a run that has ended. One without results leaves none of an earlier
+    /// run, which the panel Simulation has no longer.
+    pub(super) fn follow_simulation(&mut self, ended: Option<Ended>) {
+        match ended {
+            None => {}
+            Some(Ended::Completed(curves)) => {
+                self.plotter.show_simulation(curves);
+                self.dock.open(PanelKind::Plot);
+            }
+            Some(Ended::Failed) => self.plotter.end_simulation(),
+        }
     }
 
     /// Lets the plot follow the project, and takes the samples of the device. A covered panel

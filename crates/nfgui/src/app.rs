@@ -877,7 +877,8 @@ impl App {
         }
         self.had_focus = has_focus;
         self.poll_build();
-        self.simulation.poll();
+        let ended = self.simulation.poll();
+        self.follow_simulation(ended);
         self.poll_choice(ctx, now);
     }
 
@@ -1149,7 +1150,8 @@ impl App {
             Request::Device(act) => self.act_on_device(ctx, act, now),
             Request::Simulate(path) => {
                 if let Some(document) = &self.document {
-                    self.simulation.run(document, &path);
+                    let ended = self.simulation.run(document, &path);
+                    self.follow_simulation(ended);
                 }
             }
             Request::StopSimulation => self.simulation.stop(),

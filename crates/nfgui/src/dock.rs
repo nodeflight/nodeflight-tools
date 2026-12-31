@@ -252,7 +252,8 @@ impl Dock {
     /// Adds a panel at its place in the default arrangement: the files, the catalog,
     /// the stages and the pins as tabs at the left of the window, the diagnostics, the
     /// variables, the unsaved changes, the log and the plot as tabs below the graphs, the
-    /// inspector, the device and the simulation as tabs at the right of both. Its tab comes to the front.
+    /// inspector, the device and the simulation as tabs at the right of both. Its tab comes to
+    /// the front.
     pub fn open(&mut self, kind: PanelKind) {
         if self.is_open(kind) {
             self.tree

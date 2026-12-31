@@ -1318,7 +1318,8 @@ The entry `Plot signal` in the menu of a wire, an output or an inport adds its s
 panel Plot and shows the panel. A connected device that runs the project sends samples of the
 signals from then on.
 
-A plot shows up to 16 signals of a device or of a [record](formats/README.md) over time. Signals
+A plot shows up to 16 signals of a device, a [record](formats/README.md) or a
+[simulation](#simulation-in-the-plot) over time. Signals
 with the same unit share a row with one axis, up to 8 in a row. Values of the type bool have rows
 of their own. The colour belongs to the place in the row, so the other signals keep theirs when
 one goes. The axis of a row fits the values in view.
@@ -1404,14 +1405,15 @@ samples. A signal that the project has no longer stays in the plot until the pro
 - A vector, a permit and a heartbeat have no single value, so their entry is dimmed.
 - A name that is too long for the list has `…` in place of its beginning. The tooltip has all of
   it.
-- Pictures for an [AI client](#ai-client) cover the panel while it has samples, the window has a
-  device, or a record is open, is read or could not be read.
+- Pictures for an [AI client](#ai-client) cover the panel while it has samples or a simulation,
+  the window has a device, or a record is open, is read or could not be read.
 
 | Text | Condition |
 | - | - |
 | `[plot error]: Cannot plot <output>` | The next line has the reason, such as a wire without a source or a project with errors |
 | `[limit error]: Too many signals, limit 16` | The plot takes no further signal |
 | `[plot error]: Missing signal <name> in open record` | `Plot signal` looks for the signal in the open record |
+| `[plot error]: Missing signal <name> in records of simulation` | The scenario of the shown simulation does not record the signal. A `record` line in it does |
 | `[file error]: Cannot write record, file -<n> exists` | One of several files exists. None is written |
 | `[io error]: Cannot write record, <reason>` | No new file is left, and an existing one stays as it was |
 
@@ -1433,7 +1435,7 @@ sample of the record.
 - `Plot signal` at a wire shows the signal in the record.
 - Values have units while the record is of the configuration that the open project has. For any
   other record, `No units, other configuration` stands above the rows. A record of `nfsim` has the
-  configuration of its scenario, so it has no units.
+  configuration of its scenario, so it has no units when it is opened from a file.
 - `1 s` to `60 s`, `Fit`, the wheel, a drag and `Save...` work as for a device. There is no
   `Pause`.
 
@@ -1444,6 +1446,30 @@ A file with a fault shows the samples before it:
 | `Only first 300000 samples` | The record has more samples than the plot holds |
 | `[format error]: Truncated last sample` | The file ends within a sample, as after a loss of power |
 | `[format error]: <reason>, byte <offset>`, `[io error]: Cannot read record: <reason>` | The file is damaged or cannot be read further. With `file <name>` behind it, no part of the file could be shown, and `✕` hides the text |
+
+#### Simulation in the plot
+
+A run of a [scenario](#simulation) that passes or fails opens the panel Plot with the signals that
+the scenario checks and records. `Simulation <scenario>` stands above the rows. The samples of the
+device end while the simulation is shown.
+
+| Element | Effect |
+| - | - |
+| List with a schedule | Shows the signals of another schedule. A run has one record per schedule, and the plot shows one at a time |
+| `Signals` | List of the recorded signals of the schedule. A tick shows a signal in the plot, up to 16 |
+| `Close simulation` | Returns to the samples of the device from before. The result stays in the panel Simulation |
+| `Open record...` | Shows a [record](#records-in-the-plot) in place of the simulation |
+
+- The signals have the names of the scenario and the units of the project.
+- The plot begins with the signals of the project that the scenario records, then has the checked
+  ones and the other recorded ones, as many as fit.
+- `Plot signal` at a wire shows the signal, and the schedule that records it. A scenario with a
+  graph of its own runs other blocks than the project, so no wire of the project has a signal in
+  it.
+- The next run of the same scenario keeps the schedule, the signals and the visible times.
+- `Outdated` stands beside the scenario once the project or the scenario has changed, and during
+  another run. A run that ends with an error or by `Stop` closes the simulation in the plot.
+- `Save...` saves the visible samples of the schedule. The editor keeps no other file of the run.
 
 ### Files of the device
 
@@ -1620,6 +1646,9 @@ A run ends with one of these results behind the path of the scenario:
 earlier state. The editor compares the open project and the file of the scenario. It does not
 notice a change of another file that only the scenario names, such as a graph, a record or its
 catalog.
+
+The recorded signals of a run that has passed or failed appear in the
+[panel Plot](#simulation-in-the-plot).
 
 `[identity error]: Expected build ID ...` appears when the firmware is of another build than the
 catalog of the scenario.

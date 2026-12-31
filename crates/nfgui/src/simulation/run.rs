@@ -26,7 +26,9 @@ use nf_core::model::SourceFile;
 use nf_core::netlist::Directory;
 use nf_sim::{Firmware, SimulatedTime, Simulation, SimulationError, Stop};
 
+use super::curves::{self, Curves};
 use crate::host::{FirmwareStart, Wake};
+use crate::plotter::MAX_SAMPLES;
 
 /// What a run is of.
 #[derive(Debug, Clone)]
@@ -71,7 +73,7 @@ pub enum Failure {
 pub struct Run {
     pub subject: Subject,
     stop: Stop,
-    result: Receiver<Result<Results, SimulationError>>,
+    result: Receiver<Result<(Results, Curves), SimulationError>>,
 }
 
 impl Run {
@@ -108,15 +110,21 @@ impl Run {
         self.stop.is_requested()
     }
 
-    /// Returns the result; `None` while the scenario runs.
-    pub fn poll(&self) -> Option<Finished> {
+    /// Returns the result, and the recorded signals of a completed run; `None` while the
+    /// scenario runs.
+    pub fn poll(&self) -> Option<(Finished, Option<Curves>)> {
+        let mut curves = None;
         let outcome = match self.result.try_recv() {
-            Ok(outcome) => outcome.map_err(Failure::Simulation),
+            Ok(Ok((results, own))) => {
+                curves = Some(own);
+                Ok(results)
+            }
+            Ok(Err(error)) => Err(Failure::Simulation(error)),
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err(Failure::Lost),
         };
         let subject = self.subject.clone();
-        Some(Finished { subject, outcome })
+        Some((Finished { subject, outcome }, curves))
     }
 
     /// Waits for the end.
@@ -132,8 +140,9 @@ fn simulate(
     program: &Path,
     start: &FirmwareStart,
     stop: &Stop,
-) -> Result<Results, SimulationError> {
-    let scenario = directory.join(&file.name);
+) -> Result<(Results, Curves), SimulationError> {
+    let name = file.name.clone();
+    let scenario = directory.join(&name);
     let loaded = scenarios.load(&Directory(directory), file);
     let loaded = loaded.map_err(SimulationError::Files)?;
     let simulation = Simulation::new(&loaded)?;
@@ -154,15 +163,19 @@ fn simulate(
     // A path of a file has a directory.
     let directory = scenario.parent().unwrap_or(Path::new(""));
     let simulated = simulation.run(firmware, directory, stop)?;
+    let is_top = loaded.scenario().content().test.is_none();
+    let paths = simulated.records.paths();
+    let curves = curves::read(name, simulation.bench(), paths, is_top, MAX_SAMPLES)?;
     let checks = simulated.checks.iter().map(|check| Check {
         signal: check.signal.to_string(),
         limit: check.result.limit().to_string(),
         is_passed: check.result.is_passed(),
         details: check.result.details(),
     });
-    Ok(Results {
+    let results = Results {
         duration: simulated.duration,
         checks: checks.collect(),
         warnings: simulation.warnings().cloned().collect(),
-    })
+    };
+    Ok((results, curves))
 }
