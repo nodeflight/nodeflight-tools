@@ -469,12 +469,13 @@ schedule. Measured on a NUCLEO-F746ZG at 8000 samples per second over USB:
 | Sources | Load of the processor |
 | - | - |
 | No stream | 11 % |
-| 1 | 25 % |
-| 4 | 46 % |
-| 8 | 67 % |
+| 1 | 22 % |
+| 4 | 38 % |
+| 8 | 55 % |
 
-On a device with a high load, set `--decimation` so that the device samples less often. `info`
-prints the times of the schedules.
+16 sources at this rate need more time than the processor has, so the device drops samples. With
+`--decimation 2` they fit, by calculation. On any device with a high load, set `--decimation` so
+that the device samples less often. `info` prints the times of the schedules.
 
 `[stream warning]: No samples from schedule <name>` appears when a stream has no sample
 after 2 s. The schedule does not run, or its period times the decimation is longer. The command
