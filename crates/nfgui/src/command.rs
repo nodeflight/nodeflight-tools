@@ -202,6 +202,8 @@ pub enum Request {
     PlotSimulation,
     /// Shows the dialog for the native firmware.
     ChooseFirmware,
+    /// Shows the dialog for the directory of the firmware builds.
+    ChooseFirmwareBuilds,
     /// Shows the window in this theme, also in later runs.
     ChooseTheme(ThemePreference),
     /// Puts every panel at its default place.

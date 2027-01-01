@@ -185,6 +185,11 @@ text_type!(
     |text| text == "unknown" || is_hash(text.strip_suffix("-dirty").unwrap_or(text))
 );
 text_type!(
+    /// Time of a commit in UTC, `YYYY-MM-DDThh:mm:ssZ`. The order is the one of the times.
+    CommitTime,
+    is_time
+);
+text_type!(
     /// Build ID of a firmware image: 40 hexadecimal digits.
     BuildId,
     is_hash
@@ -289,6 +294,36 @@ fn is_project_path(text: &str) -> bool {
 
 fn is_hash(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Returns whether the text is a time of the form `YYYY-MM-DDThh:mm:ssZ`. A day after the end
+/// of a short month passes, since only the order counts.
+fn is_time(text: &str) -> bool {
+    const FORM: &[u8] = b"dddd-dd-ddTdd:dd:ddZ";
+    let fits = |(byte, form): (u8, &u8)| match form {
+        b'd' => byte.is_ascii_digit(),
+        form => byte == *form,
+    };
+    let part = |start: usize| text[start..start + 2].parse().unwrap_or(u8::MAX);
+    text.len() == FORM.len()
+        && text.bytes().zip(FORM).all(fits)
+        && (1..=12).contains(&part(5))
+        && (1..=31).contains(&part(8))
+        && part(11) < 24
+        && part(14) < 60
+        && part(17) <= 60
+}
+
+impl CommitTime {
+    /// Returns the date, `YYYY-MM-DD`.
+    pub fn day(&self) -> &str {
+        &self.0[..10]
+    }
+
+    /// Returns the time of the day to the second, `hh:mm:ss`.
+    pub fn time_of_day(&self) -> &str {
+        &self.0[11..19]
+    }
 }
 
 /// Reference to a graph.

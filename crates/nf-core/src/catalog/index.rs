@@ -19,7 +19,7 @@
 use nf_kdl::Node;
 
 use crate::netlist::Version;
-use crate::schema::types::{BuildId, Commit, Word};
+use crate::schema::types::{BuildId, Commit, CommitTime, Word};
 use crate::schema::{Build, Model, Schema, View, tables};
 
 /// Firmware build that a catalog comes from.
@@ -32,6 +32,8 @@ pub struct Index {
     pub format: Version,
     /// As the firmware reports it.
     pub commit: Commit,
+    /// `None` for firmware that does not record it, or that was built without git.
+    pub time: Option<CommitTime>,
     pub build_id: BuildId,
 }
 
@@ -45,6 +47,7 @@ impl Model for Index {
             target: file.child_argument("target")?.value,
             format: file.child_argument("format")?.value,
             commit: firmware.property("commit")?.value,
+            time: firmware.property("date").map(|time| time.value),
             build_id: firmware.property("build-id")?.value,
         })
     }
@@ -56,6 +59,7 @@ impl Model for Index {
             Node::build("format").argument(&self.format),
             Node::build("firmware")
                 .with("commit", &self.commit)
+                .with_optional("date", self.time.as_ref())
                 .with("build-id", &self.build_id),
         ]
     }

@@ -73,8 +73,8 @@ pub use variables::{VariableValue, Variables};
 pub use crate::digest::Digest;
 pub use crate::netlist::SourceFile;
 pub use crate::schema::types::{
-    Access, ArgumentValue, At, BuildId, ChannelName, Commit, DevicePath, GraphReference,
-    HierarchicalName, InnerPath, Literal, MAX_NAME_BYTES, Name, Orientation, ParamValue, Place,
-    ProjectPath, QuantityText, Real, Release, Requirement, Side, SignalParts, SignalReference,
-    WireReference, Word,
+    Access, ArgumentValue, At, BuildId, ChannelName, Commit, CommitTime, DevicePath,
+    GraphReference, HierarchicalName, InnerPath, Literal, MAX_NAME_BYTES, Name, Orientation,
+    ParamValue, Place, ProjectPath, QuantityText, Real, Release, Requirement, Side, SignalParts,
+    SignalReference, WireReference, Word,
 };

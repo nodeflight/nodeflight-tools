@@ -381,6 +381,16 @@ fn invalid_indexes_are_errors() {
             "5:10: error: [schema error]: Invalid commit E059299000000000000000000000000000000000-dirty",
         ),
         (
+            " build-id",
+            " date=\"2026-02-30 10:00:00Z\" build-id",
+            "5:66: error: [schema error]: Invalid time 2026-02-30 10:00:00Z",
+        ),
+        (
+            " build-id",
+            " date=\"2026-13-01T10:00:00Z\" build-id",
+            "5:66: error: [schema error]: Invalid time 2026-13-01T10:00:00Z",
+        ),
+        (
             "5d0c",
             "",
             "5:66: error: [schema error]: Invalid hex 9a1f3be8e2e6a0f4d1c27b8a90e3f1c4b2d7",

@@ -187,6 +187,7 @@ impl Guards {
             | Request::StopSimulation
             | Request::PlotSimulation
             | Request::ChooseFirmware
+            | Request::ChooseFirmwareBuilds
             | Request::ChooseTheme(_)
             | Request::RestorePanels => return None,
         };

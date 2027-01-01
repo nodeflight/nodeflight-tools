@@ -19,6 +19,7 @@ Types, paths and the canonical form: [Common rules](common.md).
 | - | - | - | - | - |
 | `nodeflight-catalog` | `version` | int | yes | `1` |
 | `firmware` | `commit` | commit | yes | Commit of `nodeflight-fw`, as the firmware reports it |
+| `firmware` | `date` | time | no | Time of that commit, not of the build. Missing in firmware that does not record it, or that was built without git. With `-dirty`, the time of the commit that the changes are on |
 | `firmware` | `build-id` | hex | yes | Build ID of the firmware image, 40 digits |
 
 All nodes form one group of the canonical form.
@@ -71,5 +72,5 @@ nodeflight-catalog version=1
 deployment nucleo-f746zg
 target stm32f746xg
 format "0.1"
-firmware commit="82c84b5895c389c1e0c59c3bacf104f50ae45e21" build-id="1b477265ed75637bcef5fc917911a7baf21b9d98"
+firmware commit="82c84b5895c389c1e0c59c3bacf104f50ae45e21" date="2026-12-28T15:35:50Z" build-id="1b477265ed75637bcef5fc917911a7baf21b9d98"
 ```

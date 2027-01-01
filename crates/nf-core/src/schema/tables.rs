@@ -312,6 +312,7 @@ pub(crate) static CATALOG: Schema = Schema {
         node("format", &[Type::Version]).at_least(1),
         node("firmware", &[]).at_least(1).properties(&[
             required("commit", Type::Commit),
+            optional("date", Type::CommitTime),
             required("build-id", Type::BuildId),
         ]),
     ],

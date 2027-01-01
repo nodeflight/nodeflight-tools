@@ -51,6 +51,7 @@ file. The suffix matches it; the pairs are in the [index](README.md).
 | version | Decimal integers without leading zeros, joined by `.`; the format gives their number | quoted |
 | device path | See [Paths](#paths) | quoted |
 | commit | 40 lowercase hexadecimal digits, optionally followed by `-dirty`; or `unknown` | quoted |
+| time | Time in UTC, `YYYY-MM-DDThh:mm:ssZ` | quoted |
 | digest | `sha256:` and 64 lowercase hexadecimal digits | quoted |
 | hex | Lowercase hexadecimal digits; the format gives their number | quoted |
 | int | Integer in the range of `int32_t` | number |

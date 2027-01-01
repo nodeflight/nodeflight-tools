@@ -55,6 +55,7 @@ mod measure;
 mod memory;
 mod module;
 mod nearest;
+mod newer;
 mod peripheral;
 mod quantity;
 mod range;
@@ -82,6 +83,7 @@ pub use module::{
     SchedulePort, Signal, TopRole, ValueType, VectorSize,
 };
 pub use nearest::family_depth;
+pub use newer::{NewerDescriptions, Part};
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};
 pub use range::{Bounds, Number};

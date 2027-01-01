@@ -604,6 +604,63 @@ fn a_picture_has_nothing_of_the_native_firmware() {
     assert!(color_of(&picture, text).is_some(), "the panel is covered");
 }
 
+/// The paths of the firmware builds belong to the computer.
+#[test]
+fn a_picture_has_nothing_of_the_firmware_builds() {
+    let place = ai::place();
+    let (catalog, builds) = (place.path("catalog"), place.state.path().join("secret"));
+    let index = place.read("catalog/catalog.nfcat");
+    let (_, rest) = index
+        .split_once("\ndeployment ")
+        .expect("index has a deployment");
+    let deployment = rest.lines().next().expect("line has an end");
+    let build = builds.join(deployment).join("catalog");
+    for directory in ["", "hw", "int", "modules"] {
+        std::fs::create_dir_all(build.join(directory)).expect("directory is writable");
+        for entry in std::fs::read_dir(catalog.join(directory)).expect("directory is readable") {
+            let path = entry.expect("entry is readable").path();
+            if path.is_file() {
+                let name = path.file_name().expect("file has a name");
+                let copied = std::fs::copy(&path, build.join(directory).join(name));
+                copied.expect("file is writable");
+            }
+        }
+    }
+    let (start, _) = index
+        .split_once("firmware commit")
+        .expect("index has a commit");
+    let (commit, id) = ("2".repeat(40), "3".repeat(40));
+    let firmware =
+        format!("firmware commit=\"{commit}\" date=\"2030-01-01T00:00:00Z\" build-id=\"{id}\"\n");
+    std::fs::write(build.join("catalog.nfcat"), format!("{start}{firmware}"))
+        .expect("index is writable");
+    std::fs::write(build.join("units.nfunits"), "// other\n").expect("file is writable");
+
+    let mut editor = place.open();
+    let client = admit(&mut editor, "Read");
+    editor.wait(10.0);
+    editor.click("Menu");
+    editor.press("Settings");
+    editor.choice.replace(Some(builds.clone()));
+    editor.press("Choose firmware builds...");
+    editor.settle();
+    let path = place_of(&editor, &builds.display().to_string());
+    let command = place_of(&editor, "nfutil catalog import");
+    let headline = place_of(&editor, "Newer descriptions");
+    // The line goes on behind the edge of the panel.
+    let command = command.with_max_x(command.left() + 200.0);
+    let picture = shoot(&mut editor, &client);
+    assert!(color_of(&picture, path).is_some(), "the setting is covered");
+    assert!(
+        color_of(&picture, command).is_some(),
+        "the command is covered"
+    );
+    assert!(
+        color_of(&picture, headline).is_none(),
+        "the finding is shown"
+    );
+}
+
 fn button_place(editor: &Editor, name: &str) -> Option<Rect> {
     let mut found = editor
         .harness

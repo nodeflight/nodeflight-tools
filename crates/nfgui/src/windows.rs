@@ -86,6 +86,8 @@ pub struct Shown<'a> {
     pub device: &'a mut device::Device,
     /// Native firmware for simulations.
     pub firmware: Option<&'a Path>,
+    /// Output directory of the firmware.
+    pub firmware_builds: Option<&'a Path>,
     /// Gets the places that AI clients do not see.
     pub private: &'a mut Vec<Rect>,
 }
@@ -216,8 +218,12 @@ fn show(
         }),
         SideWindow::Settings => frame.resizable(false).show(ctx, |ui| {
             let has_focus = place(ui);
-            let place = settings::content(ui, shown.catalog, shown.firmware, requests);
-            shown.private.push(place);
+            let paths = settings::Paths {
+                firmware: shown.firmware,
+                firmware_builds: shown.firmware_builds,
+            };
+            let places = settings::content(ui, shown.catalog, paths, requests);
+            shown.private.extend(places);
             has_focus
         }),
         SideWindow::File => frame.default_size([640.0, 480.0]).show(ctx, |ui| {

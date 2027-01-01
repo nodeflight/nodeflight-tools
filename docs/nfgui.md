@@ -163,6 +163,7 @@ the work. Each choice applies at once and for all projects:
 | `Theme` | `System`, the default, `Light` or `Dark`. On Linux the window system does not report a theme to the editor, and `System` is dark there. The window says so |
 | `Catalog view` | `List`, the default, or `Blocks`, as the buttons in the [panel Catalog](#views-of-the-catalog) |
 | `Native firmware for simulations` | Program that runs the scenarios in the [panel Simulation](#simulation). `Choose native firmware...` shows a dialog of the system. None is chosen at first |
+| `Firmware builds` | Directory with the firmware builds of the computer, such as `out` of `nodeflight-fw`. The editor looks there for a [newer build](#newer-firmware-build). `Choose firmware builds...` shows a dialog of the system. None is chosen at first |
 | `Panels` | `Restore default places` opens every panel at its default place |
 
 The editor stores the open panels, their places, their sizes and the active tabs after each
@@ -179,6 +180,7 @@ The settings are in the file `settings.json` of the [state directory](#recovery)
 | `catalog` | `list` or `blocks` |
 | `panels` | Arrangement of the panels |
 | `firmware` | Path of the native firmware for [simulations](#simulation) |
+| `firmware_builds` | Directory with the [firmware builds](#newer-firmware-build) |
 | `client_port` | Port for an [AI client](#ai-client), from its dialog |
 | `backups` | Directory for backups, from the window for a [firmware update](#firmware-update). Written when it differs from the last one |
 
@@ -783,6 +785,31 @@ Problems:
 After an edit, the marks of blocks, outports and wires are those of the last check until the
 next one is done. While the files have errors, they are those of the last state that loaded.
 `nfutil render` draws no marks.
+
+#### Newer firmware build
+
+The first info of the panel tells that the catalog of the project is older than a firmware build
+on the computer, and that the build has other descriptions of modules, symbols, hardware or
+quantities:
+
+`[catalog info]: Newer descriptions in firmware build of 2026-12-31, catalog of 2026-12-29`
+
+The lines below it name the files that differ and the
+[command](nfutil.md#catalog-import) that imports the catalog of the build. The line is an info:
+it changes neither the build nor a deployment. It is only in the editor, since the results of
+`nfutil check` and `nfbuild` do not depend on the computer.
+
+The editor compares the catalog with `<directory>/<deployment>/catalog`. The directory is the
+[setting](#settings) `Firmware builds`, and the deployment is the one that the
+[catalog](formats/nfcat.md) of the project names. The editor compares when the project opens,
+when files of the project change on the disk, when the window gets the focus, and after a choice
+of the directory.
+
+- The dates are those of the firmware commits in UTC, so a later commit of another branch counts
+  as newer. For two commits of one day, the line has their times as well.
+- A catalog without a date counts as older than a build with one:
+  `firmware build of 2026-12-31, catalog without date`. A build without a date gives no line.
+- A build of the same commit, or one with the same descriptions, gives no line.
 
 ## Inspector
 
@@ -1995,6 +2022,8 @@ client, like everything that the client reads.
   Variables and the [live values](#live-values) at the wires and in their tooltips. The mark of a
   block at which a load has stopped or with another value on the device is there, without its
   text.
+- The paths in the window with the [settings](#settings) and in the command for a
+  [newer firmware build](#newer-firmware-build) are covered in grey.
 - The window neither comes to the front nor shows a sign of it. The focus of the keyboard stays,
   and nothing else changes.
 - The token of the client is never in it: the dialog `AI client` puts the token on the clipboard

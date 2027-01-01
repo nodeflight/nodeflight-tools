@@ -35,7 +35,7 @@ use crate::format::Format;
 use crate::netlist::Version;
 use field::{Field, Keyword, Tagged};
 use types::{
-    Access, ArgumentValue, BuildId, ChannelName, Commit, DevicePath, GraphReference,
+    Access, ArgumentValue, BuildId, ChannelName, Commit, CommitTime, DevicePath, GraphReference,
     HierarchicalName, InnerPath, Name, Orientation, ParamType, ParamValue, ProjectPath,
     QuantityText, Real, Release, Requirement, Side, SignalReference, WireReference, Word, is_name,
 };
@@ -183,6 +183,7 @@ pub(crate) enum Type {
     Requirement,
     DevicePath,
     Commit,
+    CommitTime,
     /// Digest with its prefix.
     Digest,
     /// SHA-256 without a prefix.
@@ -484,6 +485,7 @@ impl Type {
             Self::Version | Self::Release | Self::Requirement => "version",
             Self::DevicePath => "device path",
             Self::Commit => "commit",
+            Self::CommitTime => "time",
             Self::Digest => "digest",
             Self::Sha256 | Self::BuildId => "hex",
             Self::Int | Self::IntWithin(..) => "int",
@@ -538,6 +540,7 @@ impl Type {
             Self::Requirement => is::<Requirement>(value),
             Self::DevicePath => is::<DevicePath>(value),
             Self::Commit => is::<Commit>(value),
+            Self::CommitTime => is::<CommitTime>(value),
             Self::Digest => is::<Tagged>(value),
             Self::Sha256 => is::<Digest>(value),
             Self::BuildId => is::<BuildId>(value),

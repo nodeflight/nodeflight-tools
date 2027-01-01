@@ -213,7 +213,7 @@ impl Panels<'_> {
             return self.requests.extend(acts.into_iter().map(Request::Device));
         }
         if kind == PanelKind::Problems {
-            return problems::show(ui, document, self.requests);
+            return problems::show(ui, document, self.private, self.requests);
         }
         if kind == PanelKind::Changes {
             return changes::show(ui, document, self.requests);

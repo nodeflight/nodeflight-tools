@@ -39,6 +39,7 @@ mod app;
 mod arrangement;
 mod bars;
 mod build;
+mod builds;
 mod catalog;
 mod changes;
 mod channel;

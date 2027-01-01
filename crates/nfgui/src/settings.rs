@@ -29,14 +29,22 @@ const THEMES: [(ThemePreference, &str); 3] = [
     (ThemePreference::Dark, "Dark"),
 ];
 
-/// Shows the settings. Each one applies with the click. `firmware` is the program for
-/// simulations. Returns the place that AI clients do not see.
+/// Paths on this computer that the user has chosen.
+pub struct Paths<'a> {
+    /// Program for simulations.
+    pub firmware: Option<&'a Path>,
+    /// Output directory of the firmware.
+    pub firmware_builds: Option<&'a Path>,
+}
+
+/// Shows the settings. Each one applies with the click. Returns the places that AI clients do
+/// not see.
 pub fn content(
     ui: &mut Ui,
     view: CatalogView,
-    firmware: Option<&Path>,
+    paths: Paths<'_>,
     requests: &mut Vec<Request>,
-) -> Rect {
+) -> [Rect; 2] {
     let theme = ui.options(|options| options.theme_preference);
     if let Some(theme) = choice(ui, "Theme", THEMES, theme) {
         requests.push(Request::ChooseTheme(theme));
@@ -49,19 +57,29 @@ pub fn content(
         requests.push(Request::View(ViewCommand::ShowCatalog(view)));
     }
     heading(ui, "Native firmware for simulations");
-    let path = firmware.map(|path| path.display().to_string());
-    let path = ui.add(match &path {
-        Some(path) => Label::new(path).truncate(),
-        None => Label::new(RichText::new("None").weak()),
-    });
+    let firmware = path(ui, paths.firmware);
     if ui.button("Choose native firmware...").clicked() {
         requests.push(Request::ChooseFirmware);
+    }
+    heading(ui, "Firmware builds");
+    let firmware_builds = path(ui, paths.firmware_builds);
+    if ui.button("Choose firmware builds...").clicked() {
+        requests.push(Request::ChooseFirmwareBuilds);
     }
     heading(ui, "Panels");
     if ui.button("Restore default places").clicked() {
         requests.push(Request::RestorePanels);
     }
-    path.rect
+    [firmware, firmware_builds]
+}
+
+/// Shows a path, and returns its place.
+fn path(ui: &mut Ui, path: Option<&Path>) -> Rect {
+    let label = match path {
+        Some(path) => Label::new(path.display().to_string()).truncate(),
+        None => Label::new(RichText::new("None").weak()),
+    };
+    ui.add(label).rect
 }
 
 fn heading(ui: &mut Ui, title: &str) {

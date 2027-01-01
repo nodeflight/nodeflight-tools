@@ -48,6 +48,8 @@ pub enum DirectoryUse {
     Catalog,
     /// Has a firmware build for a board.
     Firmware,
+    /// Has the builds of the firmware, each in a directory with the name of its deployment.
+    FirmwareBuilds,
     /// Takes the backups of boards.
     Backups,
 }
@@ -128,6 +130,7 @@ impl Host for System {
             // A new directory has no catalog.
             DirectoryUse::Catalog => ("Directory of the catalog", false),
             DirectoryUse::Firmware => ("Output directory of firmware build", false),
+            DirectoryUse::FirmwareBuilds => ("Directory of firmware builds", false),
             DirectoryUse::Backups => ("Directory for backups", true),
         };
         let mut dialog = rfd::AsyncFileDialog::new()

@@ -117,6 +117,7 @@ mod setting {
     pub const CATALOG: &str = "catalog";
     pub const CLIENT_PORT: &str = "client_port";
     pub const FIRMWARE: &str = "firmware";
+    pub const FIRMWARE_BUILDS: &str = "firmware_builds";
     pub const PANELS: &str = "panels";
     pub const THEME: &str = "theme";
 }
@@ -269,6 +270,20 @@ impl Kept {
     pub fn write_firmware(&self, program: &Path) -> Result<(), KeepError> {
         match program.to_str() {
             Some(program) => self.write_setting(setting::FIRMWARE, program),
+            None => Ok(()),
+        }
+    }
+
+    /// Returns the output directory of the firmware; `None` until the user chooses one.
+    pub fn firmware_builds(&self) -> Option<PathBuf> {
+        self.setting(setting::FIRMWARE_BUILDS)
+            .filter(|path: &PathBuf| path.is_absolute())
+    }
+
+    /// A path that is no Unicode is not kept.
+    pub fn write_firmware_builds(&self, directory: &Path) -> Result<(), KeepError> {
+        match directory.to_str() {
+            Some(directory) => self.write_setting(setting::FIRMWARE_BUILDS, directory),
             None => Ok(()),
         }
     }

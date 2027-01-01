@@ -104,6 +104,8 @@ pub struct App {
     /// Belongs to the open project.
     plotter: Plotter,
     simulation: SimulationPanel,
+    /// Output directory of the firmware.
+    firmware_builds: Option<PathBuf>,
     saves: Saves,
     /// Places in the last frame that show the device or can name the native firmware. Pictures
     /// for AI clients leave them out.
@@ -174,6 +176,8 @@ enum Purpose {
     OpenRecord,
     /// Native firmware for simulations.
     Firmware,
+    /// Output directory of the firmware.
+    FirmwareBuilds,
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -377,6 +381,7 @@ impl App {
             plotter: Plotter::new(Vec::new()),
             saves: Saves::default(),
             simulation: SimulationPanel::new(kept.firmware(), host.firmware_start(), wake.clone()),
+            firmware_builds: kept.firmware_builds(),
             private: Vec::new(),
             describes_value: false,
             host,
@@ -596,8 +601,16 @@ impl App {
             }
         };
         self.document = Some(document);
+        self.look_for_build();
         self.sought = start.destination;
         self.follow();
+    }
+
+    /// Looks for a firmware build that is newer than the catalog of the project.
+    fn look_for_build(&mut self) {
+        if let Some(document) = &mut self.document {
+            document.look_for_build(self.firmware_builds.as_deref());
+        }
     }
 
     /// Shows what a start of the program asks for, as far as the project has it, and tells
@@ -859,7 +872,9 @@ impl App {
             self.toasts.result("Project is already open here", now);
         }
         if let Some(document) = &mut self.document {
-            document.poll();
+            if document.poll() {
+                document.look_for_build(self.firmware_builds.as_deref());
+            }
             for renamed in document.renamed() {
                 self.toasts.renamed(&renamed);
             }
@@ -880,6 +895,7 @@ impl App {
             && let Some(document) = &mut self.document
         {
             document.compare_with_disk();
+            document.look_for_build(self.firmware_builds.as_deref());
             self.simulation.outdate();
         }
         self.had_focus = has_focus;
@@ -923,7 +939,13 @@ impl App {
                     self.toasts.error(error);
                 }
             },
-            (Purpose::Record(_) | Purpose::OpenRecord | Purpose::Firmware, None) => {}
+            (
+                Purpose::Record(_)
+                | Purpose::OpenRecord
+                | Purpose::Firmware
+                | Purpose::FirmwareBuilds,
+                None,
+            ) => {}
             (Purpose::Record(excerpt), Some(path)) => {
                 self.saves.start(excerpt, path, self.wake.clone());
             }
@@ -933,6 +955,13 @@ impl App {
                     self.toasts.error(error);
                 }
                 self.simulation.set_program(program);
+            }
+            (Purpose::FirmwareBuilds, Some(directory)) => {
+                if let Err(error) = self.kept.write_firmware_builds(&directory) {
+                    self.toasts.error(error);
+                }
+                self.firmware_builds = Some(directory);
+                self.look_for_build();
             }
             (Purpose::Update(choice), path) => self.device.updates_mut().chosen(choice, path),
             (Purpose::NewProject { mut dialog, target }, path) => {
@@ -1182,6 +1211,16 @@ impl App {
                     self.choice = Some(Choice {
                         purpose: Purpose::Firmware,
                         answer: self.host.choose_firmware(directory),
+                    });
+                }
+            }
+            Request::ChooseFirmwareBuilds => {
+                if self.choice.is_none() {
+                    let purpose = DirectoryUse::FirmwareBuilds;
+                    let directory = self.firmware_builds.as_deref();
+                    self.choice = Some(Choice {
+                        purpose: Purpose::FirmwareBuilds,
+                        answer: self.host.choose_directory(purpose, directory),
                     });
                 }
             }
@@ -2529,6 +2568,7 @@ impl App {
             Some(ConflictAnswer::Later) => document.put_off(changes),
             Some(ConflictAnswer::Reload) => {
                 self.change(|document| document.reload(&changes, now));
+                self.look_for_build();
             }
             Some(ConflictAnswer::KeepMine) => {
                 self.change(|document| document.keep_mine(&changes, now));
@@ -2712,6 +2752,7 @@ impl eframe::App for App {
             catalog: self.catalog.view(),
             device: &mut self.device,
             firmware: self.simulation.program(),
+            firmware_builds: self.firmware_builds.as_deref(),
             private: &mut self.private,
         };
         let is_covered = has_dialog || had_menu;
@@ -2772,7 +2813,10 @@ impl eframe::App for App {
         }
         match answer {
             None => {}
-            Some(OfferAnswer::Reload(seen)) => self.change(|document| document.reload(&seen, now)),
+            Some(OfferAnswer::Reload(seen)) => {
+                self.change(|document| document.reload(&seen, now));
+                self.look_for_build();
+            }
             Some(OfferAnswer::Later(seen)) => {
                 if let Some(document) = &mut self.document {
                     document.put_off(seen);

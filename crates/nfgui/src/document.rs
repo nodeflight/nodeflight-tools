@@ -29,6 +29,7 @@ use nf_app::{
     Version, Workspace,
 };
 use nf_core::compile::{Computed, Signals};
+use nf_core::diagnostic::Diagnostic;
 use nf_core::format::FileKind;
 use nf_core::model::Graph;
 use nf_core::netlist::Directory;
@@ -38,6 +39,7 @@ use nf_mcp::{Held, Sight};
 use nf_watch::{Status, Target, Watch};
 
 use crate::analyst::{Analysed, Analyst};
+use crate::builds::NewerBuild;
 use crate::changes::{Changes, Comparison};
 use crate::claim::Lease;
 use crate::client::{self, ClientAccess, EditAnswer, Inquiry, Level, Project, Proposal};
@@ -70,6 +72,7 @@ pub struct Document {
     analysis: Option<Analysed>,
     analyst: Analyst,
     marks: Marks,
+    newer_build: Option<NewerBuild>,
     comparison: Comparison,
     searches: Searches,
     watcher: Box<dyn Watch>,
@@ -259,6 +262,7 @@ impl Document {
             analysis: None,
             analyst: Analyst::new(wake.clone()),
             marks: Marks::default(),
+            newer_build: None,
             comparison: Comparison::new(wake.clone()),
             searches: Searches::new(wake.clone()),
             watcher: host.watcher(wake),
@@ -372,6 +376,20 @@ impl Document {
             version: shown.filter(|shown| analysis.is_some_and(|a| a.version == *shown)),
             list: analysis.map_or(&[], |analysis| &analysis.problems),
         }
+    }
+
+    /// Looks in the output directory `builds` of the firmware for a newer build than the
+    /// catalog. The files are those on the disk.
+    pub fn look_for_build(&mut self, builds: Option<&Path>) {
+        let project = builds.zip(self.shown.as_ref());
+        self.newer_build =
+            project.and_then(|(builds, shown)| NewerBuild::find(builds, &self.directory, shown));
+    }
+
+    /// Returns the newer build that the last look has found, with its finding.
+    pub fn newer_build(&self) -> Option<(&NewerBuild, Diagnostic)> {
+        let build = self.newer_build.as_ref()?;
+        Some((build, build.diagnostic(self.shown.as_ref()?)))
     }
 
     /// Returns the output of the compiler for the present texts.
@@ -800,14 +818,17 @@ impl Document {
         Ok(())
     }
 
-    /// Takes the results of the watch and of the compiler.
-    pub fn poll(&mut self) {
-        if self.watcher.poll().is_some() {
+    /// Takes the results of the watch and of the compiler. Returns whether files of the
+    /// project have changed on the disk.
+    pub fn poll(&mut self) -> bool {
+        let has_changed = self.watcher.poll().is_some();
+        if has_changed {
             self.compare_with_disk();
         }
         if let Some(analysis) = self.analyst.poll() {
             self.analysis = Some(analysis);
         }
+        has_changed
     }
 
     /// Returns whether changes by others are noticed.
