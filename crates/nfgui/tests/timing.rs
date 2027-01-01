@@ -28,13 +28,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::{Key, Modifiers, Vec2, vec2};
 use serde_json::json;
 use support::common::large::{self, GridSize};
 use support::common::projects::complete;
 use support::{Editor, PROJECT, Place, TOP};
 
 const FRAMES: usize = 300;
+/// Ways of a block at the left edge of the graph. To the right, wires would cover it, and the
+/// next press would be one on a wire.
+const AWAY_AND_BACK: [f32; 2] = [-30.0, 30.0];
 /// Longest time of a frame without a change.
 const BUDGET: Duration = Duration::from_millis(4);
 /// Longest time of a frame without a change of a graph with 1000 blocks: a display with
@@ -71,6 +74,28 @@ fn bare_frame(editor: &mut Editor, event: Option<eframe::egui::Event>) -> Durati
     let time = start.elapsed();
     assert!(!triangles.is_empty());
     ctx.enable_accesskit();
+    time
+}
+
+/// Drags a block by `offset` and drops it. Returns the time of the frame that applies the edit
+/// together with the first one that shows it.
+fn drop_block(editor: &mut Editor, name: &str, offset: Vec2) -> Duration {
+    let before = editor.center(name);
+    let end = editor.grab(name, offset);
+    editor.harness.event(eframe::egui::Event::PointerButton {
+        pos: end,
+        button: eframe::egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    let time = frame(editor) + frame(editor);
+    editor.settle();
+    // A drop without an edit takes less time. The grid changes the length of the way.
+    let way = editor.center(name) - before;
+    assert!(
+        way.dot(offset) > offset.length_sq() / 2.0,
+        "{name} moved by {way:?} in place of {offset:?}"
+    );
     time
 }
 
@@ -138,20 +163,13 @@ fn frames_with_150_blocks() {
         }
     }
     report("frame of a drag", dragged);
-    for (round, offset) in [30.0, -30.0].into_iter().cycle().take(10).enumerate() {
-        if round > 0 {
-            editor.grab("gen0", vec2(offset, 0.0));
-        }
-        let position = editor.center("gen0");
-        editor.harness.event(eframe::egui::Event::PointerButton {
-            pos: position,
-            button: eframe::egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: Default::default(),
-        });
-        // The frame that applies the edit, and the first one that shows it.
-        released.push(frame(&mut editor) + frame(&mut editor));
-        editor.settle();
+    // Back at its place, the block does not cover another one in the rounds below.
+    let origin = start + vec2(20.0, 0.0);
+    editor.pointer(origin);
+    editor.release(origin);
+    assert!(!editor.is_enabled("Undo"));
+    for offset in AWAY_AND_BACK.into_iter().cycle().take(10) {
+        released.push(drop_block(&mut editor, "gen0", vec2(offset, 0.0)));
     }
     report("two frames of a drop", released);
     for time in [still, graph, block, typed] {
@@ -342,17 +360,8 @@ fn frames_with_100_problems() {
         let times = (0..FRAMES).map(|_| frame(&mut editor)).collect();
         let still = report(&format!("frame with {count} problems"), times);
         let mut dropped = Vec::new();
-        for offset in [30.0, -30.0].into_iter().cycle().take(10) {
-            editor.grab("gen0", vec2(offset, 0.0));
-            let position = editor.center("gen0");
-            editor.harness.event(eframe::egui::Event::PointerButton {
-                pos: position,
-                button: eframe::egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Default::default(),
-            });
-            dropped.push(frame(&mut editor) + frame(&mut editor));
-            editor.settle();
+        for offset in AWAY_AND_BACK.into_iter().cycle().take(10) {
+            dropped.push(drop_block(&mut editor, "gen0", vec2(offset, 0.0)));
         }
         let name = format!("two frames of a drop with {count} problems");
         report(&name, dropped);
@@ -436,17 +445,8 @@ fn frames_with_a_client() {
     };
     let drops = |name: &str, editor: &mut Editor| {
         let mut times = Vec::new();
-        for offset in [30.0, -30.0].into_iter().cycle().take(20) {
-            editor.grab("gen0", vec2(offset, 0.0));
-            let position = editor.center("gen0");
-            editor.harness.event(eframe::egui::Event::PointerButton {
-                pos: position,
-                button: eframe::egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Default::default(),
-            });
-            times.push(frame(editor) + frame(editor));
-            editor.settle();
+        for offset in AWAY_AND_BACK.into_iter().cycle().take(20) {
+            times.push(drop_block(editor, "gen0", vec2(offset, 0.0)));
         }
         report(name, times)
     };
