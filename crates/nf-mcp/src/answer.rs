@@ -60,6 +60,8 @@ pub(crate) enum Failure {
     Device(DeviceFailure),
     /// The answer has no JSON form.
     Internal,
+    /// The program has panicked in the call. The reason is on stderr.
+    Panic,
     /// The answer is beyond the limit.
     Large {
         size: usize,
@@ -209,6 +211,7 @@ impl fmt::Display for Failure {
             Self::Picture(failure) => failure.fmt(f),
             Self::Device(failure) => failure.fmt(f),
             Self::Internal => f.write_str("[internal error]: Cannot write answer"),
+            Self::Panic => f.write_str("[internal error]: Fault in tool, read the files again"),
             Self::Large { size, hint } => {
                 write!(
                     f,

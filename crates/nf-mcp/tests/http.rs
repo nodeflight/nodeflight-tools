@@ -82,8 +82,9 @@ impl Editor for Memory {
         Err(EditError::Held(Held::Silent))
     }
 
+    /// Stands for a fault of the program.
     fn screenshot(&mut self) -> Result<Picture, PictureError> {
-        Err(PictureError::Silent)
+        panic!("fault of the test");
     }
 
     fn read_device(&mut self, _question: DeviceQuestion) -> Result<DeviceAnswer, DeviceError> {
@@ -188,6 +189,20 @@ fn a_session_reads_and_edits() {
     let mut other = Client::new(running.address, &secret('a'));
     other.open().expect("server answers");
     assert_eq!(other.json("get_steps", &json!({})), steps);
+}
+
+#[test]
+fn a_panic_in_a_tool_is_an_error_of_the_call() {
+    let running = start();
+    let mut client = Client::new(running.address, &secret('a'));
+    client.open().expect("server answers");
+    let before = client.json("get_graph", &json!({}));
+    for _ in 0..2 {
+        let answer = client.call("get_screenshot", &json!({}));
+        let error = "[internal error]: Fault in tool, read the files again";
+        assert_eq!(answer.expect("server answers"), Err(error.to_owned()));
+    }
+    assert_eq!(client.json("get_graph", &json!({})), before);
 }
 
 #[test]

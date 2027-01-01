@@ -384,5 +384,6 @@ A call that fails is a result with `isError` and the text
 | `[size error]: Answer of <size> bytes, limit 60000: <hint>` | The answer is too large for the context of a client. The hint names the arguments for a smaller one |
 | `[save error]: <reason>, edit dropped, read the files again` | A file changed during the edit |
 | `[io error]: <reason>, edit dropped, read the files again` | A file cannot be written. Files that were written before it stay |
+| `[internal error]: Fault in tool, read the files again` | A fault of the program. The reason is on stderr. The server goes on with the next call |
 
 An unknown tool and a malformed request are errors of the protocol.

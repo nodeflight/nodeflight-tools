@@ -15,13 +15,21 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //! Tools of the server.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 
 use nf_app::View;
 use nf_app::query::Diagnostics;
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::handler::server::tool::ToolCallContext;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde_json::Value;
 
 use crate::answer::{Answer, BuildAnswer, Failure, FilePart, result};
@@ -549,7 +557,7 @@ impl<H: Editor> Server<H> {
             let question = arguments?.parse()?;
             Answer::json(&server.project.values(question)?)?.limited("use a lower rate")
         });
-        result(read.await.unwrap_or(Err(Failure::Internal)))
+        result(read.await.unwrap_or(Err(Failure::Panic)))
     }
 }
 
@@ -557,6 +565,17 @@ impl<H: Editor> Server<H> {
     fn view(&self) -> Result<Answer, Failure> {
         Answer::json(&self.project.sight()?)?.limited("ask the user to select less")
     }
+}
+
+/// Returns the value of `future`; `None` when it panics.
+async fn caught<T>(future: impl Future<Output = T>) -> Option<T> {
+    let mut future = pin!(future);
+    std::future::poll_fn(|context| {
+        // The future is not polled again, and a host is consistent after a panic.
+        let poll = AssertUnwindSafe(|| future.as_mut().poll(context));
+        catch_unwind(poll).map_or(Poll::Ready(None), |poll| poll.map(Some))
+    })
+    .await
 }
 
 /// Steps of a list at most.
@@ -572,6 +591,20 @@ impl<H: Host> ServerHandler for Server<H> {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(format!("{INSTRUCTIONS}{}", self.program.instructions()))
+    }
+
+    /// Calls a tool. Without the answer to a panic, the client waits forever: `rmcp` runs
+    /// each call in a task of its own and drops the panic.
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let call = self
+            .tools
+            .call(ToolCallContext::new(self, request, context));
+        let answer = caught(call).await;
+        answer.unwrap_or_else(|| Ok(result(Err(Failure::Panic)).into()))
     }
 }
 
