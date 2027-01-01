@@ -1,0 +1,134 @@
+// Module descriptions of logic.c, see docs/module_description_format.md
+nodeflight-modules version=2
+
+module and_b {
+    doc "Combines one or more bool links with a logical and on each run of a schedule."
+    symbol and_gate
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the operation."
+    }
+    arg in kind=link type=bool list=1 {
+        doc "Operands."
+    }
+    output out type=bool {
+        doc "True if all operands are true, from the last run; false before the first."
+    }
+}
+
+module or_b {
+    doc "Combines one or more bool links with a logical or on each run of a schedule."
+    symbol or_gate
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the operation."
+    }
+    arg in kind=link type=bool list=1 {
+        doc "Operands."
+    }
+    output out type=bool {
+        doc "True if at least one operand is true, from the last run; false before the first."
+    }
+}
+
+module not_b {
+    doc "Inverts a bool link on each run of a schedule."
+    symbol not_gate
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the operation."
+    }
+    arg in kind=link type=bool {
+        doc "Value to invert."
+    }
+    output out type=bool {
+        doc "True if `in` is false, from the last run; false before the first."
+    }
+}
+
+module threshold_f {
+    doc "Tells on each run of a schedule whether a float link is above a level: true above, false below. In a band around the level, the hysteresis, the output keeps its last value, so noise at the level does not toggle it. Turns a switch on an analog channel into a bool."
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the comparison."
+    }
+    arg in kind=link type=float quantity="x" {
+        doc "Value to compare. A NaN gives false."
+    }
+    arg level kind=const type=float quantity="x" {
+        doc "Level to compare with, the center of the band. The output is true above the band and false below it."
+    }
+    arg hysteresis kind=const type=float quantity="x" min=0.0 {
+        doc "Width of the band in which the output keeps its last value, from level - hysteresis / 2 to level + hysteresis / 2, both limits included. Below 0, the load stops."
+    }
+    output out type=bool {
+        doc "True above level + hysteresis / 2, false below level - hysteresis / 2, unchanged between, from the last run; false before the first."
+    }
+}
+
+module select_f {
+    doc "Passes one of two float links on each run of a schedule: `on` while the bool link `sel` is true, `off` while it is false."
+    symbol selection
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the selection."
+    }
+    arg sel kind=link type=bool {
+        doc "Chooses the input: on if true, off if false."
+    }
+    arg on kind=link type=float quantity="x" {
+        doc "Value while sel is true."
+    }
+    arg off kind=link type=float quantity="x" {
+        doc "Value while sel is false."
+    }
+    output out type=float quantity="x" {
+        doc "The chosen value unchanged, a NaN included, from the last run; 0 before the first. The other input has no effect, also if it is NaN."
+    }
+}
+
+module hold_f {
+    doc "Follows a float link while a bool link is true, and keeps the last value while it is false, on each run of a schedule."
+    symbol hold
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the block."
+    }
+    arg in kind=link type=float quantity="x" {
+        doc "Value to follow."
+    }
+    arg follow kind=link type=bool {
+        doc "True: the output is the input. False: the output keeps its value."
+    }
+    output out type=float quantity="x" {
+        doc "The input unchanged, a NaN included, from the last run with follow true; 0 before the first such run."
+    }
+}
+
+module hold_b {
+    doc "Follows a bool link while a bool link is true, and keeps the last value while it is false, on each run of a schedule."
+    symbol hold
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the block."
+    }
+    arg in kind=link type=bool {
+        doc "Value to follow."
+    }
+    arg follow kind=link type=bool {
+        doc "True: the output is the input. False: the output keeps its value."
+    }
+    output out type=bool {
+        doc "The input unchanged, from the last run with follow true; false before the first such run."
+    }
+}
+
+module hold_i {
+    doc "Follows an int link while a bool link is true, and keeps the last value while it is false, on each run of a schedule."
+    symbol hold
+    arg schedule kind=scheduler dir=in {
+        doc "Schedule that runs the block."
+    }
+    arg in kind=link type=int quantity="x" {
+        doc "Value to follow."
+    }
+    arg follow kind=link type=bool {
+        doc "True: the output is the input. False: the output keeps its value."
+    }
+    output out type=int quantity="x" {
+        doc "The input unchanged, from the last run with follow true; 0 before the first such run."
+    }
+}

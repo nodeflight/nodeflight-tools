@@ -8,8 +8,8 @@ $ project
     "target": "stm32f746xg",
     "format": "0.1",
     "firmware": {
-      "commit": "82c84b5895c389c1e0c59c3bacf104f50ae45e21",
-      "build-id": "1b477265ed75637bcef5fc917911a7baf21b9d98"
+      "commit": "<commit>",
+      "build-id": "<build-id>"
     }
   },
   "top": "system.nfgraph",
@@ -211,7 +211,7 @@ $ graph wave/lowpass1
       "sub_f": {"arg": ["schedule"], "input": ["pos", "neg"], "output": ["out"]}
     }
   },
-  "default_size": {"err": [40, 40], "int": [120, 40], "rate": [80, 40]},
+  "default_size": {"err": [40, 40], "int": [60, 40], "rate": [80, 40]},
   "computed": [
     {
       "name": "lp",
@@ -342,20 +342,21 @@ $ peripherals
 {
   "in": "bench.nfhw",
   "doc": "No peripherals wired. Timer 4 drives schedule fast; it drives no pin and uses no DMA.",
-  "peripheral": [
-    {"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}
-  ],
+  "peripheral": [{"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}],
   "board": [],
-  "computed": {"resource": [
-    {"name": "dma_1_4", "peripheral": "uart_st", "slot": "dma_tx"},
-    {"name": "pin_a05", "peripheral": "sdcard_spi", "slot": "pin_sck"},
-    {"name": "pin_a06", "peripheral": "sdcard_spi", "slot": "pin_miso"},
-    {"name": "pin_b05", "peripheral": "sdcard_spi", "slot": "pin_mosi"},
-    {"name": "pin_d08", "peripheral": "uart_st", "slot": "pin_tx"},
-    {"name": "pin_d14", "peripheral": "sdcard_cs", "slot": "pin"}]},
-  "revision": {
-    "bench.nfhw": "85285c275bff"
-  }
+  "computed": {
+    "resource": [
+      {"name": "dma_1_4", "peripheral": "uart_st", "slot": "dma_tx"},
+      {"name": "dma_2_0", "peripheral": "sdcard_spi", "slot": "dma_rx"},
+      {"name": "dma_2_3", "peripheral": "sdcard_spi", "slot": "dma_tx"},
+      {"name": "pin_a05", "peripheral": "sdcard_spi", "slot": "pin_sck"},
+      {"name": "pin_a06", "peripheral": "sdcard_spi", "slot": "pin_miso"},
+      {"name": "pin_b05", "peripheral": "sdcard_spi", "slot": "pin_mosi"},
+      {"name": "pin_d08", "peripheral": "uart_st", "slot": "pin_tx"},
+      {"name": "pin_d14", "peripheral": "sdcard_cs", "slot": "pin"}
+    ]
+  },
+  "revision": {"bench.nfhw": "85285c275bff"}
 }
 $ diagnostics
 {
@@ -388,9 +389,9 @@ $ diagnostics
       "path": "system.nfgraph",
       "line": 15,
       "column": 5,
-      "severity": "warning",
-      "code": "rate warning",
-      "headline": "filt.in reads lp/int.out at 100 Hz from 1000 Hz without low-pass"
+      "severity": "info",
+      "code": "rate info",
+      "headline": "filt.in reads lp/int.out at 100 Hz from 1000 Hz"
     }
   ]
 }

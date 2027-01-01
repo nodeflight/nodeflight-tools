@@ -4,11 +4,11 @@ nodeflight-peripherals version=1
 peripheral timer type=pwm {
     doc "One channel of a timer of the STM32 as a pulse output. The channels of one timer share its rate."
     // TIMER_DEF(timer, channel, irq): timers[] of timer.c is indexed by timer - 1
-    unit storage=1 first=1
+    unit storage=1 first=1 shared=#true
     arg pin kind=pin {
         doc "Output pin of the channel, CHx or CHxN by the instance, or `pin_none` for no output."
     }
     arg dma kind=dma {
-        doc "DMA stream that loads the pulse widths, or `dma_none` for one pulse width set by software. A module that sends bursts, such as `dshot`, needs a stream."
+        doc "DMA stream that loads the pulse widths of a burst, for a module that sends bursts, such as `dshot`, or `dma_none`. `servo` and `sch_timer` use no stream."
     }
 }

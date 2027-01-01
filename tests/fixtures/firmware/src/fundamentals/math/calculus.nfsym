@@ -1,0 +1,25 @@
+// Symbols of calculus.nfmod, see docs/symbol_format.md
+nodeflight-symbols version=1
+
+symbol integral width=60 height=40 {
+    rectangle -30 -20 30 20 radius=4
+    curve 6 -11 3 -14 0 -12 -0.5 -7
+    line -0.5 -7 -0.5 7
+    curve -0.5 7 -1 12 -4 14 -7 11
+}
+
+// The integral, and the sawtooth of the phase
+symbol integral_wrap width=60 height=40 {
+    rectangle -30 -20 30 20 radius=4
+    curve -3 -11 -6 -14 -9 -12 -9.5 -7
+    line -9.5 -7 -9.5 7
+    curve -9.5 7 -10 12 -13 14 -16 11
+    line 2 8 9 -8 9 8 16 -8 16 8
+}
+
+symbol derivative width=60 height=40 {
+    rectangle -30 -20 30 20 radius=4
+    text 0 -9 "d"
+    line -9 0 9 0
+    text 0 9 "dt"
+}

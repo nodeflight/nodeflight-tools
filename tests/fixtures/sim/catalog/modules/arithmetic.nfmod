@@ -16,7 +16,7 @@ module add_f {
 }
 
 module sub_f {
-    doc "Subtracts one float link from another on each run of a schedule."
+    doc "Subtracts the float link `neg` from `pos` on each run of a schedule."
     symbol difference
     arg schedule kind=scheduler dir=in {
         doc "Schedule that runs the subtraction."
@@ -51,7 +51,7 @@ module mul_f {
 }
 
 module div_f {
-    doc "Divides one float link by another on each run of a schedule."
+    doc "Divides the float link `num` by `den` on each run of a schedule."
     symbol quotient
     arg schedule kind=scheduler dir=in {
         doc "Schedule that runs the division."
@@ -140,7 +140,7 @@ module map_f {
         doc "Schedule that runs the mapping."
     }
     arg in kind=link type=float quantity="x" {
-        doc "Value to map. A NaN gives the lower bound of the output interval."
+        doc "Value to map. A NaN gives a NaN. An infinity gives the bound of the output interval in its direction."
     }
     arg in_min kind=const type=float quantity="x" {
         doc "Input value that maps to out_min. Differs from in_max, or the load stops. in_min greater than in_max is allowed."
@@ -155,6 +155,6 @@ module map_f {
         doc "Output value at in_max."
     }
     output out type=float quantity="y" {
-        doc "out_min + (in - in_min) * (out_max - out_min) / (in_max - in_min), clipped to the interval between out_min and out_max, from the last run; 0 before the first."
+        doc "out_min + (in - in_min) * (out_max - out_min) / (in_max - in_min), clipped to the interval between out_min and out_max. NaN if in is NaN, or if in is an infinity and out_min equals out_max. From the last run; 0 before the first."
     }
 }

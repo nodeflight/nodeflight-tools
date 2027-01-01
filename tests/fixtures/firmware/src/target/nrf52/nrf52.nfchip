@@ -1,0 +1,908 @@
+// Hardware description of the nRF52 family, see docs/hardware_descriptions.md
+nodeflight-hardware version=1
+
+// Source: nRF52840 Product Specification v1.7 ("PS"). Pages are the printed page numbers.
+//
+// The family has no dma kind: each peripheral has an EasyDMA of its own, so there is no stream to claim.
+//
+// memory=flash: each chip has a flash node and ram nodes, from which the build
+// generates memory.ld, the MEMORY block of the link
+family nrf52 memory=flash {
+    // Resources pin_0_00 .. pin_0_31 and pin_1_00 .. pin_1_15 (P0.00 to P0.31, P1.00 to P1.15), and pin_none
+    pin name="pin_{unit}_{member:02}" {
+        units "0" members=32
+        units "1" members=16
+    }
+
+    // One gpio instance per pin of the ports that a chip selects with `with gpio`: gpio_0_00 on pin_0_00, ...
+    // The UICR and the board can take a pin for the reset (P0.18) or NFC (P0.09, P0.10); the firmware does not write
+    // the UICR
+    gpio
+
+    // uart <tag> <reg> <id> <irq>: UART_DEF(reg, id, irq) of uart.h, the register block, its index and its interrupt.
+    // A UART reaches every pin. pin_tx offers those without the note "low frequency I/O", which limits the signal to
+    // 10 kHz (PS, 7.1.1, table 145, page 580), and so does pin_rx. Only uart0 receives: it is also a UART without DMA,
+    // which hands over each byte (PS, 6.33.5, page 504). uart1 is a UARTE only
+    uart uart0 NRF_UARTE0 0 UART0_UARTE0_IRQn {
+        pin_tx pin_none
+        pin_tx pin_0_00
+        pin_tx pin_0_01
+        pin_tx pin_0_04
+        pin_tx pin_0_05
+        pin_tx pin_0_06
+        pin_tx pin_0_07
+        pin_tx pin_0_08
+        pin_tx pin_0_11
+        pin_tx pin_0_12
+        pin_tx pin_0_13
+        pin_tx pin_0_14
+        pin_tx pin_0_15
+        pin_tx pin_0_16
+        pin_tx pin_0_17
+        pin_tx pin_0_18
+        pin_tx pin_0_19
+        pin_tx pin_0_20
+        pin_tx pin_0_21
+        pin_tx pin_0_22
+        pin_tx pin_0_23
+        pin_tx pin_0_24
+        pin_tx pin_0_25
+        pin_tx pin_0_26
+        pin_tx pin_0_27
+        pin_tx pin_1_00
+        pin_tx pin_1_08
+        pin_tx pin_1_09
+
+        pin_rx pin_none
+        pin_rx pin_0_00
+        pin_rx pin_0_01
+        pin_rx pin_0_04
+        pin_rx pin_0_05
+        pin_rx pin_0_06
+        pin_rx pin_0_07
+        pin_rx pin_0_08
+        pin_rx pin_0_11
+        pin_rx pin_0_12
+        pin_rx pin_0_13
+        pin_rx pin_0_14
+        pin_rx pin_0_15
+        pin_rx pin_0_16
+        pin_rx pin_0_17
+        pin_rx pin_0_18
+        pin_rx pin_0_19
+        pin_rx pin_0_20
+        pin_rx pin_0_21
+        pin_rx pin_0_22
+        pin_rx pin_0_23
+        pin_rx pin_0_24
+        pin_rx pin_0_25
+        pin_rx pin_0_26
+        pin_rx pin_0_27
+        pin_rx pin_1_00
+        pin_rx pin_1_08
+        pin_rx pin_1_09
+    }
+    uart uart1 NRF_UARTE1 1 UARTE1_IRQn {
+        pin_tx pin_none
+        pin_tx pin_0_00
+        pin_tx pin_0_01
+        pin_tx pin_0_04
+        pin_tx pin_0_05
+        pin_tx pin_0_06
+        pin_tx pin_0_07
+        pin_tx pin_0_08
+        pin_tx pin_0_11
+        pin_tx pin_0_12
+        pin_tx pin_0_13
+        pin_tx pin_0_14
+        pin_tx pin_0_15
+        pin_tx pin_0_16
+        pin_tx pin_0_17
+        pin_tx pin_0_18
+        pin_tx pin_0_19
+        pin_tx pin_0_20
+        pin_tx pin_0_21
+        pin_tx pin_0_22
+        pin_tx pin_0_23
+        pin_tx pin_0_24
+        pin_tx pin_0_25
+        pin_tx pin_0_26
+        pin_tx pin_0_27
+        pin_tx pin_1_00
+        pin_tx pin_1_08
+        pin_tx pin_1_09
+
+        pin_rx pin_none
+    }
+
+    // pwm <tag> <unit> <channel>: PWM_DEF(unit, channel) of pwm.h, numbered from 0 as in the PS. A channel reaches every
+    // pin; offered are those without the note "low frequency I/O", as for pin_tx of uart
+    pwm pwm0_ch0 0 0 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm0_ch1 0 1 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm0_ch2 0 2 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm0_ch3 0 3 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm1_ch0 1 0 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm1_ch1 1 1 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm1_ch2 1 2 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm1_ch3 1 3 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm2_ch0 2 0 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm2_ch1 2 1 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm2_ch2 2 2 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm2_ch3 2 3 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm3_ch0 3 0 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm3_ch1 3 1 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm3_ch2 3 2 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+    pwm pwm3_ch3 3 3 {
+        pin pin_none
+        pin pin_0_00
+        pin pin_0_01
+        pin pin_0_04
+        pin pin_0_05
+        pin pin_0_06
+        pin pin_0_07
+        pin pin_0_08
+        pin pin_0_11
+        pin pin_0_12
+        pin pin_0_13
+        pin pin_0_14
+        pin pin_0_15
+        pin pin_0_16
+        pin pin_0_17
+        pin pin_0_18
+        pin pin_0_19
+        pin pin_0_20
+        pin pin_0_21
+        pin pin_0_22
+        pin pin_0_23
+        pin pin_0_24
+        pin pin_0_25
+        pin pin_0_26
+        pin pin_0_27
+        pin pin_1_00
+        pin pin_1_08
+        pin pin_1_09
+    }
+
+    // spi <tag> <reg> <id> <irq>: SPI_DEF(reg, id, irq) of spi.h, the register block, its index and its interrupt. A
+    // SPIM reaches every pin (PS, 6.25.3, page 412). Offered are those without the note "low frequency I/O", as for the
+    // UART, and P1.13 to P1.15, which have it: the nRF52840-DK routes the SPI of its Arduino header there. SPIM3 is not
+    // offered: it can send corrupted data (Errata, 198). SPIM0 and SPIM1 share their registers with TWIM0 and TWIM1
+    spi spi0 NRF_SPIM0 0 SPI0_SPIM0_SPIS0_TWI0_TWIM0_TWIS0_IRQn {
+        pin_sck pin_0_00
+        pin_sck pin_0_01
+        pin_sck pin_0_04
+        pin_sck pin_0_05
+        pin_sck pin_0_06
+        pin_sck pin_0_07
+        pin_sck pin_0_08
+        pin_sck pin_0_11
+        pin_sck pin_0_12
+        pin_sck pin_0_13
+        pin_sck pin_0_14
+        pin_sck pin_0_15
+        pin_sck pin_0_16
+        pin_sck pin_0_17
+        pin_sck pin_0_18
+        pin_sck pin_0_19
+        pin_sck pin_0_20
+        pin_sck pin_0_21
+        pin_sck pin_0_22
+        pin_sck pin_0_23
+        pin_sck pin_0_24
+        pin_sck pin_0_25
+        pin_sck pin_0_26
+        pin_sck pin_0_27
+        pin_sck pin_1_00
+        pin_sck pin_1_08
+        pin_sck pin_1_09
+        pin_sck pin_1_13
+        pin_sck pin_1_14
+        pin_sck pin_1_15
+
+        pin_mosi pin_0_00
+        pin_mosi pin_0_01
+        pin_mosi pin_0_04
+        pin_mosi pin_0_05
+        pin_mosi pin_0_06
+        pin_mosi pin_0_07
+        pin_mosi pin_0_08
+        pin_mosi pin_0_11
+        pin_mosi pin_0_12
+        pin_mosi pin_0_13
+        pin_mosi pin_0_14
+        pin_mosi pin_0_15
+        pin_mosi pin_0_16
+        pin_mosi pin_0_17
+        pin_mosi pin_0_18
+        pin_mosi pin_0_19
+        pin_mosi pin_0_20
+        pin_mosi pin_0_21
+        pin_mosi pin_0_22
+        pin_mosi pin_0_23
+        pin_mosi pin_0_24
+        pin_mosi pin_0_25
+        pin_mosi pin_0_26
+        pin_mosi pin_0_27
+        pin_mosi pin_1_00
+        pin_mosi pin_1_08
+        pin_mosi pin_1_09
+        pin_mosi pin_1_13
+        pin_mosi pin_1_14
+        pin_mosi pin_1_15
+
+        pin_miso pin_0_00
+        pin_miso pin_0_01
+        pin_miso pin_0_04
+        pin_miso pin_0_05
+        pin_miso pin_0_06
+        pin_miso pin_0_07
+        pin_miso pin_0_08
+        pin_miso pin_0_11
+        pin_miso pin_0_12
+        pin_miso pin_0_13
+        pin_miso pin_0_14
+        pin_miso pin_0_15
+        pin_miso pin_0_16
+        pin_miso pin_0_17
+        pin_miso pin_0_18
+        pin_miso pin_0_19
+        pin_miso pin_0_20
+        pin_miso pin_0_21
+        pin_miso pin_0_22
+        pin_miso pin_0_23
+        pin_miso pin_0_24
+        pin_miso pin_0_25
+        pin_miso pin_0_26
+        pin_miso pin_0_27
+        pin_miso pin_1_00
+        pin_miso pin_1_08
+        pin_miso pin_1_09
+        pin_miso pin_1_13
+        pin_miso pin_1_14
+        pin_miso pin_1_15
+    }
+    spi spi1 NRF_SPIM1 1 SPI1_SPIM1_SPIS1_TWI1_TWIM1_TWIS1_IRQn {
+        pin_sck pin_0_00
+        pin_sck pin_0_01
+        pin_sck pin_0_04
+        pin_sck pin_0_05
+        pin_sck pin_0_06
+        pin_sck pin_0_07
+        pin_sck pin_0_08
+        pin_sck pin_0_11
+        pin_sck pin_0_12
+        pin_sck pin_0_13
+        pin_sck pin_0_14
+        pin_sck pin_0_15
+        pin_sck pin_0_16
+        pin_sck pin_0_17
+        pin_sck pin_0_18
+        pin_sck pin_0_19
+        pin_sck pin_0_20
+        pin_sck pin_0_21
+        pin_sck pin_0_22
+        pin_sck pin_0_23
+        pin_sck pin_0_24
+        pin_sck pin_0_25
+        pin_sck pin_0_26
+        pin_sck pin_0_27
+        pin_sck pin_1_00
+        pin_sck pin_1_08
+        pin_sck pin_1_09
+        pin_sck pin_1_13
+        pin_sck pin_1_14
+        pin_sck pin_1_15
+
+        pin_mosi pin_0_00
+        pin_mosi pin_0_01
+        pin_mosi pin_0_04
+        pin_mosi pin_0_05
+        pin_mosi pin_0_06
+        pin_mosi pin_0_07
+        pin_mosi pin_0_08
+        pin_mosi pin_0_11
+        pin_mosi pin_0_12
+        pin_mosi pin_0_13
+        pin_mosi pin_0_14
+        pin_mosi pin_0_15
+        pin_mosi pin_0_16
+        pin_mosi pin_0_17
+        pin_mosi pin_0_18
+        pin_mosi pin_0_19
+        pin_mosi pin_0_20
+        pin_mosi pin_0_21
+        pin_mosi pin_0_22
+        pin_mosi pin_0_23
+        pin_mosi pin_0_24
+        pin_mosi pin_0_25
+        pin_mosi pin_0_26
+        pin_mosi pin_0_27
+        pin_mosi pin_1_00
+        pin_mosi pin_1_08
+        pin_mosi pin_1_09
+        pin_mosi pin_1_13
+        pin_mosi pin_1_14
+        pin_mosi pin_1_15
+
+        pin_miso pin_0_00
+        pin_miso pin_0_01
+        pin_miso pin_0_04
+        pin_miso pin_0_05
+        pin_miso pin_0_06
+        pin_miso pin_0_07
+        pin_miso pin_0_08
+        pin_miso pin_0_11
+        pin_miso pin_0_12
+        pin_miso pin_0_13
+        pin_miso pin_0_14
+        pin_miso pin_0_15
+        pin_miso pin_0_16
+        pin_miso pin_0_17
+        pin_miso pin_0_18
+        pin_miso pin_0_19
+        pin_miso pin_0_20
+        pin_miso pin_0_21
+        pin_miso pin_0_22
+        pin_miso pin_0_23
+        pin_miso pin_0_24
+        pin_miso pin_0_25
+        pin_miso pin_0_26
+        pin_miso pin_0_27
+        pin_miso pin_1_00
+        pin_miso pin_1_08
+        pin_miso pin_1_09
+        pin_miso pin_1_13
+        pin_miso pin_1_14
+        pin_miso pin_1_15
+    }
+    spi spi2 NRF_SPIM2 2 SPI2_SPIM2_SPIS2_IRQn {
+        pin_sck pin_0_00
+        pin_sck pin_0_01
+        pin_sck pin_0_04
+        pin_sck pin_0_05
+        pin_sck pin_0_06
+        pin_sck pin_0_07
+        pin_sck pin_0_08
+        pin_sck pin_0_11
+        pin_sck pin_0_12
+        pin_sck pin_0_13
+        pin_sck pin_0_14
+        pin_sck pin_0_15
+        pin_sck pin_0_16
+        pin_sck pin_0_17
+        pin_sck pin_0_18
+        pin_sck pin_0_19
+        pin_sck pin_0_20
+        pin_sck pin_0_21
+        pin_sck pin_0_22
+        pin_sck pin_0_23
+        pin_sck pin_0_24
+        pin_sck pin_0_25
+        pin_sck pin_0_26
+        pin_sck pin_0_27
+        pin_sck pin_1_00
+        pin_sck pin_1_08
+        pin_sck pin_1_09
+        pin_sck pin_1_13
+        pin_sck pin_1_14
+        pin_sck pin_1_15
+
+        pin_mosi pin_0_00
+        pin_mosi pin_0_01
+        pin_mosi pin_0_04
+        pin_mosi pin_0_05
+        pin_mosi pin_0_06
+        pin_mosi pin_0_07
+        pin_mosi pin_0_08
+        pin_mosi pin_0_11
+        pin_mosi pin_0_12
+        pin_mosi pin_0_13
+        pin_mosi pin_0_14
+        pin_mosi pin_0_15
+        pin_mosi pin_0_16
+        pin_mosi pin_0_17
+        pin_mosi pin_0_18
+        pin_mosi pin_0_19
+        pin_mosi pin_0_20
+        pin_mosi pin_0_21
+        pin_mosi pin_0_22
+        pin_mosi pin_0_23
+        pin_mosi pin_0_24
+        pin_mosi pin_0_25
+        pin_mosi pin_0_26
+        pin_mosi pin_0_27
+        pin_mosi pin_1_00
+        pin_mosi pin_1_08
+        pin_mosi pin_1_09
+        pin_mosi pin_1_13
+        pin_mosi pin_1_14
+        pin_mosi pin_1_15
+
+        pin_miso pin_0_00
+        pin_miso pin_0_01
+        pin_miso pin_0_04
+        pin_miso pin_0_05
+        pin_miso pin_0_06
+        pin_miso pin_0_07
+        pin_miso pin_0_08
+        pin_miso pin_0_11
+        pin_miso pin_0_12
+        pin_miso pin_0_13
+        pin_miso pin_0_14
+        pin_miso pin_0_15
+        pin_miso pin_0_16
+        pin_miso pin_0_17
+        pin_miso pin_0_18
+        pin_miso pin_0_19
+        pin_miso pin_0_20
+        pin_miso pin_0_21
+        pin_miso pin_0_22
+        pin_miso pin_0_23
+        pin_miso pin_0_24
+        pin_miso pin_0_25
+        pin_miso pin_0_26
+        pin_miso pin_0_27
+        pin_miso pin_1_00
+        pin_miso pin_1_08
+        pin_miso pin_1_09
+        pin_miso pin_1_13
+        pin_miso pin_1_14
+        pin_miso pin_1_15
+    }
+
+    // usb_vcp <tag> <id>: USB_VCP_DEF(id) of usb_vcp.h
+    usb_vcp usb_vcp 0
+    usb_vcp usb_vcp2 1
+}
+
+chip nrf52840 family=nrf52 {
+    with pin 0 1
+    with gpio 0 1
+    with uart uart0 uart1
+    with spi spi0 spi1 spi2
+    with pwm pwm0_ch0 pwm0_ch1 pwm0_ch2 pwm0_ch3
+    with pwm pwm1_ch0 pwm1_ch1 pwm1_ch2 pwm1_ch3
+    with pwm pwm2_ch0 pwm2_ch1 pwm2_ch2 pwm2_ch3
+    with pwm pwm3_ch0 pwm3_ch1 pwm3_ch2 pwm3_ch3
+    with usb_vcp usb_vcp usb_vcp2
+
+    // PS, 4.2.2, page 21: 256 pages of 4K. /int takes the last 32: one page is too small for the disk
+    flash origin=0x00000000 size="1M" sectors="4K*256" l1conf="128K"
+    // RAM0 to RAM8 are contiguous (PS, 4.2.1, page 21)
+    ram ram origin=0x20000000 size="256K"
+}

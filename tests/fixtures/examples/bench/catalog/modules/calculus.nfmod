@@ -8,10 +8,10 @@ module int_f {
         doc "Schedule that runs the integration. Its nominal period, set by its source, is the time step."
     }
     arg in kind=link type=float quantity="x" {
-        doc "Value to integrate."
+        doc "Value to integrate. A step in * period that makes the sum a NaN, an infinity or an overflow is skipped: the sum holds."
     }
     output out type=float quantity="x*time" {
-        doc "Sum of in * period over all runs, starting at 0. Never reset."
+        doc "Sum of in * period over all runs, starting at 0. Always finite. Never reset."
     }
 }
 
@@ -22,7 +22,7 @@ module int_wrap_f {
         doc "Schedule that runs the integration. Its nominal period, set by its source, is the time step."
     }
     arg in kind=link type=float quantity="x" {
-        doc "Value to integrate. A step in * period that makes the sum a NaN, an infinity or an overflow is skipped: the sum holds."
+        doc "Value to integrate. A step in * period that makes the sum a NaN, an infinity or an overflow is skipped, as is one of more than 2^24 times max - min: the sum holds."
     }
     arg min kind=const type=float quantity="x*time" {
         doc "Lower bound of the interval, inclusive. Finite and below max, and max - min finite, or the load stops."
@@ -69,8 +69,8 @@ module der_f {
     arg in kind=link type=float quantity="x" {
         doc "Value to differentiate. A run with a NaN or an infinity is skipped: the output holds."
     }
-    arg cutoff kind=const type=float quantity="1/time" min=0.0 {
-        doc "Cut-off frequency of the low-pass, above 0, or the load stops. At most a fifth of the rate of the schedule. A lower one gives less noise and more delay."
+    arg cutoff kind=const type=float quantity="angle/time" unit="Hz" min=0.0 {
+        doc "Cut-off frequency of the low-pass. From 0.000016 to 0.45 of the rate of the schedule, or the load stops; at most a fifth of the rate is recommended. A lower one gives less noise and more delay."
     }
     output out type=float quantity="x/time" {
         doc "Derivative of the filtered value, from the last run; 0 before the first run and in it."

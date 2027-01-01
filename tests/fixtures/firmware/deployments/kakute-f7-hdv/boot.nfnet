@@ -1,0 +1,61 @@
+# Holybro Kakute F7 HDV: NFCP and the log on USB, SD card.
+# The pins are those of the Betaflight unified target HBRO-KAKUTEF7HDV.
+# The configuration of /int holds what is on the board. What is wired to its
+# UARTs, such as a receiver, belongs to the project on the card (/ext).
+# int and ext are exported over USB; the host gets a disk on NFCP FILE EXPORT.
+
+# USB, NFCP and the log come first, alone in their stage: a fault in a later
+# stage or on the card leaves them running, so the firmware can be updated over
+# USB. The boot button of the board is hard to reach in an aircraft.
+
+begin boot 0.1
+
+# NFCP on the USB connector. nfcp_lock true blocks PARAM SET and MGMT RESET
+# until a hardware reset
+
+per ser_usb usb_vcp
+var nfcp_lock bool false
+mod - nfcp ser_usb @nfcp_lock
+
+# Log on the second USB port, after NFCP so NFCP stays interface 0 (-if00)
+# and the log is -if02
+
+per usb_log usb_vcp2
+mod - stdout usb_log
+
+end boot
+
+begin board 0.1
+
+# SD card, mounted as /ext
+
+# cs = a04
+# sck = a05
+# mosi = a07
+# miso = a06
+
+per sdcard_cs gpio_a04 pin_a04
+per sdcard_spi spi1 pin_a05 pin_a07 pin_a06 dma_2_5 dma_2_0
+
+mod ext sdcard sdcard_spi sdcard_cs
+
+# The faults of each start in a file, /ext/fault/<number>.txt
+
+mod - fault_report ext
+
+# Disks over USB, LUN 0 int and LUN 1 ext. Both stay with the target until
+# NFCP FILE EXPORT
+
+mod - usb_msc int
+mod - usb_msc ext
+
+# Monitors for NFCP: up to 16 channels in 8 KiB for a fast schedule, up to 4
+# in 1 KiB for a slow one
+
+mod mon_fast monitor 16 8192
+mod mon_slow monitor 4 1024
+
+end board
+
+# Load external configuration
+inc /ext/nf/main.nfnet

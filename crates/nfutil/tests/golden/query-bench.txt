@@ -8,8 +8,8 @@ $ project
     "target": "stm32f746xg",
     "format": "0.1",
     "firmware": {
-      "commit": "82c84b5895c389c1e0c59c3bacf104f50ae45e21",
-      "build-id": "1b477265ed75637bcef5fc917911a7baf21b9d98"
+      "commit": "<commit>",
+      "build-id": "<build-id>"
     }
   },
   "top": "system.nfgraph",
@@ -206,9 +206,9 @@ $ graph
     "filt": [120, 40],
     "gen": [40, 40],
     "gen_amp_m": [80, 40],
-    "gen_ph": [120, 40],
+    "gen_ph": [60, 40],
     "gen_sin": [120, 40],
-    "lp": [120, 40],
+    "lp": [60, 40],
     "lp_err": [40, 40],
     "lp_rate": [80, 40],
     "sine": [120, 40],
@@ -285,7 +285,7 @@ $ block system.nfgraph lp
         "kind": "link",
         "type": "float",
         "quantity": "x",
-        "doc": "Value to integrate."
+        "doc": "Value to integrate. A step in * period that makes the sum a NaN, an infinity or an overflow is skipped: the sum holds."
       }
     ],
     "output": [
@@ -293,12 +293,12 @@ $ block system.nfgraph lp
         "name": "out",
         "type": "float",
         "quantity": "x*time",
-        "doc": "Sum of in * period over all runs, starting at 0. Never reset."
+        "doc": "Sum of in * period over all runs, starting at 0. Always finite. Never reset."
       }
     ]
   },
   "reader": {"out": ["filt.in", "lp_err.neg"]},
-  "default_size": [120, 40],
+  "default_size": [60, 40],
   "computed": [
     {
       "rate": {"fast": 1000, "slow": 100},
@@ -306,9 +306,7 @@ $ block system.nfgraph lp
       "quantity": {"lp.in": "1/time"}
     }
   ],
-  "revision": {
-    "system.nfgraph": "0b26fd4dc45b"
-  }
+  "revision": {"system.nfgraph": "0b26fd4dc45b"}
 }
 $ params
 {
@@ -375,41 +373,173 @@ $ peripherals
 {
   "in": "bench.nfhw",
   "doc": "No peripherals wired. Timer 4 drives schedule fast; it drives no pin and uses no DMA. TIM7 is the system time.",
-  "peripheral": [
-    {"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}
-  ],
+  "peripheral": [{"name": "bench_tim", "instance": "tim4_ch1", "type": "pwm", "block": ["fast_src"]}],
   "board": [],
-  "computed": {"resource": [
-    {"name": "dma_1_4", "peripheral": "uart_st", "slot": "dma_tx"},
-    {"name": "pin_a05", "peripheral": "sdcard_spi", "slot": "pin_sck"},
-    {"name": "pin_a06", "peripheral": "sdcard_spi", "slot": "pin_miso"},
-    {"name": "pin_b05", "peripheral": "sdcard_spi", "slot": "pin_mosi"},
-    {"name": "pin_d08", "peripheral": "uart_st", "slot": "pin_tx"},
-    {"name": "pin_d14", "peripheral": "sdcard_cs", "slot": "pin"}]},
-  "revision": {
-    "bench.nfhw": "9d8b4c009bf0"
-  }
+  "computed": {
+    "resource": [
+      {"name": "dma_1_4", "peripheral": "uart_st", "slot": "dma_tx"},
+      {"name": "dma_2_0", "peripheral": "sdcard_spi", "slot": "dma_rx"},
+      {"name": "dma_2_3", "peripheral": "sdcard_spi", "slot": "dma_tx"},
+      {"name": "pin_a05", "peripheral": "sdcard_spi", "slot": "pin_sck"},
+      {"name": "pin_a06", "peripheral": "sdcard_spi", "slot": "pin_miso"},
+      {"name": "pin_b05", "peripheral": "sdcard_spi", "slot": "pin_mosi"},
+      {"name": "pin_d08", "peripheral": "uart_st", "slot": "pin_tx"},
+      {"name": "pin_d14", "peripheral": "sdcard_cs", "slot": "pin"}
+    ]
+  },
+  "revision": {"bench.nfhw": "9d8b4c009bf0"}
 }
 $ catalog
 {
   "module": [
     {"name": "add_f", "doc": "Adds any number of float links on each run of a schedule."},
     {
+      "name": "and_b",
+      "doc": "Combines one or more bool links with a logical and on each run of a schedule."
+    },
+    {
+      "name": "arming_always",
+      "doc": "Gives a permit on each run of a schedule, without any condition. Writes a line to the log at the load.",
+      "class": "dangerous",
+      "warning": "Permit without an arming sequence: motors and other outputs can start as soon as the netlist is loaded."
+    },
+    {
+      "name": "arming_from_bool",
+      "doc": "Gives a permit on each run of a schedule while a bool is true. Writes a line to the log at the load.",
+      "class": "dangerous",
+      "warning": "Permit in one step, without an arming sequence: a switch that is on when the netlist is loaded or the receiver connects can start motors and other outputs at once."
+    },
+    {
+      "name": "arming_gate",
+      "doc": "Gives a permit on each run of a schedule while armed. Arms by a sequence: both switches off, then `pre_arm` on, then `arm` on while `arm_criteria` is true. `arm` or `run_criteria` false disarms at the next run. After a disarm, a refused arming, or 200 ms or more without a run, the whole sequence is needed again. True is good for every input."
+    },
+    {
+      "name": "arming_to_bool",
+      "doc": "Tells on each run of a schedule whether a permit is valid: true if it is, else false. For a graph, a recorder or an LED."
+    },
+    {
+      "name": "bandpass_apply_f",
+      "doc": "Band-pass: passes a narrow band around a frequency with the coefficients of a bandpass_coef_f, for a frequency that moves. The rest of the signal is removed, also a constant part."
+    },
+    {
+      "name": "bandpass_coef_f",
+      "doc": "Computes the coefficients of bandpass_apply_f from a frequency that moves, in each run and with the same operations for every value. One instance serves several bandpass_apply_f, such as the axes of a gyro."
+    },
+    {
+      "name": "bandpass_f",
+      "doc": "Band-pass: passes a narrow band around a frequency with a fixed frequency. The rest of the signal is removed, also a constant part."
+    },
+    {
       "name": "clamp_f",
       "doc": "Limits a float link to the interval between two other links, on each run of a schedule."
     },
-    {"name": "div_f", "doc": "Divides one float link by another on each run of a schedule."},
+    {
+      "name": "crsf",
+      "doc": "CRSF receiver, such as ExpressLRS, on a serial port with normal levels at 420000 baud. Decodes the channels and the link statistics; no telemetry. Tested with an ExpressLRS receiver at 250 Hz (2026-12-28)."
+    },
+    {
+      "name": "der_f",
+      "doc": "Derivative of a float link over time, on each run of a schedule. A low-pass of first order filters the value before, since a derivative amplifies noise at high frequencies."
+    },
+    {
+      "name": "div_f",
+      "doc": "Divides the float link `num` by `den` on each run of a schedule."
+    },
+    {
+      "name": "dshot",
+      "doc": "Drives an ESC with DShot: one frame on each run of a schedule, or on every second, third and so on if the schedule is faster than the frames. A throttle of 0 is the lowest speed, not stop: the motor stops without a valid permit on `armed`. Sends only stop for the first 3 s, on which the ESC arms. Without a running schedule there are no frames, and the ESC stops after its own timeout."
+    },
+    {
+      "name": "dshot_bidir",
+      "doc": "Drives an ESC as `dshot`, with bidirectional DShot: the ESC answers each frame on the same wire with the speed of the motor. The ESC has to support it. Only the STM32 captures the answer; on other chips the module stops the load."
+    },
+    {
+      "name": "fault_report",
+      "doc": "Keeps the faults of this start in a text file: `/<disk>/fault/<number>.txt`, with the next number after the highest in the directory. The file begins with the cause of the reset, the identity of firmware and configuration and the result of the load. A line follows for each new fault, and one every 10 s while it goes on. The first line comes after the load, also without faults. A missing or full disk disturbs nothing: the lines come once it can take them."
+    },
     {
       "name": "fport",
-      "doc": "FrSky FPort receiver on an inverted half-duplex serial port at 115200 baud. Decodes control frames into 18 channels; no telemetry."
+      "doc": "FrSky FPort receiver on a serial port with inverted levels at 115200 baud. Decodes control frames into 16 analog and 2 digital channels; no telemetry."
+    },
+    {
+      "name": "gpio_in",
+      "doc": "Reads a pin as a bool on each run of a schedule, such as a button: true for a high pin, or for a low one with `active_low`. Without interrupt and debouncing: a pulse between two runs is lost, and a bouncing contact shows as it is at each run."
+    },
+    {
+      "name": "gpio_out",
+      "doc": "Sets a pin from a bool link on each run of a schedule, such as an LED or a relay: high for true and low for false, or the reverse with `active_low`. The pin is off, as for false, from the load until the first run."
+    },
+    {
+      "name": "heartbeat_monitor",
+      "doc": "Tells on each run of a schedule whether a heartbeat is younger than `max_age`, and so whether the schedule of its source still runs. If the schedule of the monitor stops, the output keeps its last value, also true: a schedule that the monitored one triggers, such as through `sch_decim`, stops with it, so it cannot monitor it. True does not mean that the values of the monitored schedule are right, only that its source ran."
+    },
+    {
+      "name": "heartbeat_source",
+      "doc": "Issues a heartbeat on each run of a schedule, for a `heartbeat_monitor` in another schedule, also of another stage. It proves that the schedule runs. It does not prove that the values of the schedule are right; `heartbeat_source_gated` adds a condition."
+    },
+    {
+      "name": "heartbeat_source_gated",
+      "doc": "Issues a heartbeat on each run of a schedule in which `healthy` is true, and revokes it on a run in which it is false. As `heartbeat_source`, it proves that the schedule runs. Beyond that it proves what `healthy` checks, and nothing else about the values of the schedule."
+    },
+    {
+      "name": "highpass_apply_f",
+      "doc": "High-pass of first order with the coefficients of a highpass_coef_f, for a frequency that moves. Removes a constant part of the value."
+    },
+    {
+      "name": "highpass_coef_f",
+      "doc": "Computes the coefficients of highpass_apply_f from a frequency that moves, in each run and with the same operations for every value. One instance serves several highpass_apply_f, such as the axes of a gyro."
+    },
+    {
+      "name": "highpass_f",
+      "doc": "High-pass of first order with a fixed frequency. Removes a constant part of the value."
+    },
+    {
+      "name": "hold_b",
+      "doc": "Follows a bool link while a bool link is true, and keeps the last value while it is false, on each run of a schedule."
+    },
+    {
+      "name": "hold_f",
+      "doc": "Follows a float link while a bool link is true, and keeps the last value while it is false, on each run of a schedule."
+    },
+    {
+      "name": "hold_i",
+      "doc": "Follows an int link while a bool link is true, and keeps the last value while it is false, on each run of a schedule."
     },
     {
       "name": "int_f",
       "doc": "Integrates a float link over time: adds in times the nominal period of the schedule on each run."
     },
     {
+      "name": "int_limit_f",
+      "doc": "Integrates a float link over time like int_f, between two limits and with a reset. The limits hold the sum itself, so it leaves a limit in the first run with a step in the other direction."
+    },
+    {
       "name": "int_wrap_f",
       "doc": "Integrates a float link over time like int_f, and wraps the sum into the interval [min, max). Generates the phase of a wave: the sum stays below max, where a sum from int_f grows without bound and loses resolution in single precision."
+    },
+    {
+      "name": "lowpass2_apply_f",
+      "doc": "Low-pass of second order with the coefficients of a lowpass2_coef_f, for a frequency that moves. Flat below the cut-off frequency (Butterworth), and falls by 40 dB per decade above."
+    },
+    {
+      "name": "lowpass2_coef_f",
+      "doc": "Computes the coefficients of lowpass2_apply_f from a frequency that moves, in each run and with the same operations for every value. One instance serves several lowpass2_apply_f, such as the axes of a gyro."
+    },
+    {
+      "name": "lowpass2_f",
+      "doc": "Low-pass of second order with a fixed frequency. Flat below the cut-off frequency (Butterworth), and falls by 40 dB per decade above."
+    },
+    {
+      "name": "lowpass_apply_f",
+      "doc": "Low-pass of first order with the coefficients of a lowpass_coef_f, for a frequency that moves. Falls by 20 dB per decade above the cut-off frequency."
+    },
+    {
+      "name": "lowpass_coef_f",
+      "doc": "Computes the coefficients of lowpass_apply_f from a frequency that moves, in each run and with the same operations for every value. One instance serves several lowpass_apply_f, such as the axes of a gyro."
+    },
+    {
+      "name": "lowpass_f",
+      "doc": "Low-pass of first order with a fixed frequency. Falls by 20 dB per decade above the cut-off frequency."
     },
     {
       "name": "map_f",
@@ -424,22 +554,57 @@ $ catalog
       "doc": "Gives the smaller of two float links on each run of a schedule."
     },
     {
+      "name": "monitor",
+      "doc": "A buffer for streaming values to a host: samples up to `channels` module outputs and `var` parameters on one schedule at a time. The host picks the schedule and the values at run time, over any `nfcp` instance, with the NFCP class MONITOR; until then the module does nothing. The line holds all memory of the stream: the buffer, 8 bytes per channel and about 1.4 KB for its task. See docs/nfcp-specification.md, section 7.4."
+    },
+    {
+      "name": "motion_mpu6000",
+      "doc": "InvenSense MPU-6000 gyroscope and accelerometer on SPI, read at 8 kHz on its data ready interrupt. Ranges ±2000 °/s and ±8 g, g standard gravity: ±78.45 m/s². The accelerometer has a new value at 1 kHz only."
+    },
+    {
       "name": "motion_mpu6500",
-      "doc": "InvenSense MPU-6500 gyroscope and accelerometer on SPI, read at 8 kHz on its data ready interrupt. Ranges ±2000 °/s and ±8 g, g standard gravity: ±78.45 m/s²."
+      "doc": "InvenSense MPU-6500 gyroscope and accelerometer on SPI, also that of the MPU-9250 and MPU-9255, without their magnetometer, read at 8 kHz on its data ready interrupt. Ranges ±2000 °/s and ±8 g, g standard gravity: ±78.45 m/s²."
     },
     {"name": "mul_f", "doc": "Multiplies two float links on each run of a schedule."},
     {"name": "neg_f", "doc": "Negates a float link on each run of a schedule."},
     {
       "name": "nfcp",
-      "doc": "NodeFlight Control Protocol to a host on a serial port, HDLC framed with CRC-16; classes MGMT, CAP, FILE, STATE and PARAM. See docs/nfcp-specification.md."
+      "doc": "NodeFlight Control Protocol to a host on a serial port, HDLC framed with CRC-16; classes MGMT, CAP, FILE, MONITOR, STATE and PARAM. See docs/nfcp-specification.md."
+    },
+    {"name": "not_b", "doc": "Inverts a bool link on each run of a schedule."},
+    {
+      "name": "notch_apply_f",
+      "doc": "Notch: removes a narrow band around a frequency with the coefficients of a notch_coef_f, for a frequency that moves. The rest of the signal passes."
+    },
+    {
+      "name": "notch_coef_f",
+      "doc": "Computes the coefficients of notch_apply_f from a frequency that moves, in each run and with the same operations for every value. One instance serves several notch_apply_f, such as the axes of a gyro."
+    },
+    {
+      "name": "notch_f",
+      "doc": "Notch: removes a narrow band around a frequency with a fixed frequency. The rest of the signal passes."
+    },
+    {
+      "name": "or_b",
+      "doc": "Combines one or more bool links with a logical or on each run of a schedule."
     },
     {
       "name": "print_f",
-      "doc": "Logs a float link on every n-th run of a schedule, as one line `<instance> <value>`; `-` names an unnamed instance. The value has 3 decimals, rounded to 0.001; a magnitude of 2^32 or more reads `ovf`, and an infinity or a NaN `inf` or `nan`, each with its sign. A line that finds the log queue full is dropped: the schedule never waits for the log."
+      "doc": "Logs a float link on every n-th run of a schedule, as one line `<instance> <value>`; `-` names an unnamed instance. The value has 3 decimals, rounded to 0.001; a magnitude of 2^32 or more reads `ovf`, and an infinity or a NaN `inf` or `nan`, each with its sign. A line that finds the log queue full is dropped: the schedule never waits for the log. A line takes about 18 us on the STM32F746 at 216 MHz, without interruptions."
+    },
+    {"name": "rec_b", "doc": "Adds a bool to the samples of a recorder, as `rec_f`."},
+    {
+      "name": "rec_f",
+      "doc": "Adds a float to the samples of a recorder of the same stage, named as the link. The channels have the order of the lines."
+    },
+    {"name": "rec_i", "doc": "Adds an int to the samples of a recorder, as `rec_f`."},
+    {
+      "name": "recorder",
+      "doc": "Records samples of a schedule on a disk, one file per recording: `/<disk>/rec/<number>.nfrec`, with the next number after the highest in the directory. Lines of `rec_f`, `rec_b` and `rec_i` name the values. The line holds all memory: the buffer, 12 bytes per channel and about 20 KB for its task and a write. The instance needs a name. See docs/configuration.md, section Recorders."
     },
     {
       "name": "sch_decim",
-      "doc": "Triggers a schedule on every n-th run of another schedule."
+      "doc": "Triggers a schedule on every n-th run of another schedule. Its nominal period is that of the other schedule times `decimation_factor`."
     },
     {
       "name": "sch_timer",
@@ -450,8 +615,12 @@ $ catalog
       "doc": "SD card on SPI, mounted under the instance name, which is required: `mod ext sdcard ...` gives /ext. The card initializes on the first access, with tries for up to 1 s. Standard capacity, SDHC and SDXC cards, read and written in blocks of 512 bytes."
     },
     {
+      "name": "select_f",
+      "doc": "Passes one of two float links on each run of a schedule: `on` while the bool link `sel` is true, `off` while it is false."
+    },
+    {
       "name": "servo",
-      "doc": "Drives a servo with 50 Hz PWM: pulses of 1 ms to 2 ms, 1.5 ms until the first run."
+      "doc": "Drives a servo with 50 Hz PWM: pulses of 1 ms to 2 ms, none before the first run."
     },
     {
       "name": "sin_f",
@@ -463,11 +632,15 @@ $ catalog
     },
     {
       "name": "sub_f",
-      "doc": "Subtracts one float link from another on each run of a schedule."
+      "doc": "Subtracts the float link `neg` from `pos` on each run of a schedule."
+    },
+    {
+      "name": "threshold_f",
+      "doc": "Tells on each run of a schedule whether a float link is above a level: true above, false below. In a band around the level, the hysteresis, the output keeps its last value, so noise at the level does not toggle it. Turns a switch on an analog channel into a bool."
     },
     {
       "name": "time_diff_f",
-      "doc": "Measures the time between the runs of a schedule, from the microsecond counter of the system time."
+      "doc": "Measures the time between the runs of a schedule, in model time, with a resolution of 1 us."
     },
     {
       "name": "usb_msc",
@@ -481,6 +654,31 @@ $ catalog
       "doc": "Acceleration, in metres per second squared."
     },
     {"name": "angle", "symbol": "rad", "doc": "Plane angle, in radians."},
+    {
+      "name": "bandpass_coef",
+      "symbol": "1",
+      "doc": "Coefficients of bandpass_apply_f, from bandpass_coef_f. Without a unit."
+    },
+    {
+      "name": "highpass_coef",
+      "symbol": "1",
+      "doc": "Coefficients of highpass_apply_f, from highpass_coef_f. Without a unit."
+    },
+    {
+      "name": "lowpass2_coef",
+      "symbol": "1",
+      "doc": "Coefficients of lowpass2_apply_f, from lowpass2_coef_f. Without a unit."
+    },
+    {
+      "name": "lowpass_coef",
+      "symbol": "1",
+      "doc": "Coefficients of lowpass_apply_f, from lowpass_coef_f. Without a unit."
+    },
+    {
+      "name": "notch_coef",
+      "symbol": "1",
+      "doc": "Coefficients of notch_apply_f, from notch_coef_f. Without a unit."
+    },
     {"name": "temperature", "symbol": "°C", "doc": "Temperature, in degrees Celsius."},
     {"name": "time", "symbol": "s", "doc": "Time, in seconds."}
   ],
@@ -488,7 +686,7 @@ $ catalog
     {
       "name": "gpio",
       "type": "gpio",
-      "doc": "One pin of the STM32 as a digital input or output, with an edge interrupt on its EXTI line.",
+      "doc": "One pin of the STM32 as a digital input or output, with an edge interrupt on its EXTI line. The pins with the same number, such as `pin_a04` and `pin_c04`, share one line: one of them at a time waits for an edge.",
       "instance": [
         "gpio_a00",
         "gpio_a01",
@@ -657,15 +855,7 @@ $ catalog
         "gpio_k04",
         "gpio_k05",
         "gpio_k06",
-        "gpio_k07",
-        "gpio_k08",
-        "gpio_k09",
-        "gpio_k10",
-        "gpio_k11",
-        "gpio_k12",
-        "gpio_k13",
-        "gpio_k14",
-        "gpio_k15"
+        "gpio_k07"
       ]
     },
     {
@@ -677,7 +867,7 @@ $ catalog
     {
       "name": "timer",
       "type": "pwm",
-      "doc": "One channel of a timer of the STM32 as a pulse output. The channels of one timer share its clock rate and period.",
+      "doc": "One channel of a timer of the STM32 as a pulse output. The channels of one timer share its rate.",
       "instance": [
         "tim10_ch1",
         "tim11_ch1",
@@ -736,7 +926,7 @@ $ module sch_timer
       "name": "timer",
       "kind": "peripheral",
       "type": "pwm",
-      "doc": "Timer that generates the rate, clocked at 1000 times frequency, with a period of 1000 ticks."
+      "doc": "Timer that generates the rate, with its pin as `pin_none`."
     },
     {
       "name": "schedule",
@@ -750,12 +940,10 @@ $ module sch_timer
       "type": "int",
       "quantity": "1/time",
       "min": 1,
-      "doc": "Rate of the schedule in Hz. Sets the nominal period of the schedule to 1/frequency."
+      "doc": "Rate of the schedule in Hz. The timer runs at the closest rate that it has, within 0.5 %, and the log shows it. A rate that the timer does not have stops the load. The nominal period of the schedule is that of the rate the timer runs at."
     }
   ],
-  "revision": {
-    "catalog/modules/sch_timer.nfmod": "0ed61238cf9f"
-  }
+  "revision": {"catalog/modules/sch_timer.nfmod": "479ec6838963"}
 }
 $ chip spi1
 {
@@ -801,9 +989,9 @@ $ diagnostics
       "path": "system.nfgraph",
       "line": 36,
       "column": 5,
-      "severity": "warning",
-      "code": "rate warning",
-      "headline": "filt.in reads lp.out at 100 Hz from 1000 Hz without low-pass"
+      "severity": "info",
+      "code": "rate info",
+      "headline": "filt.in reads lp.out at 100 Hz from 1000 Hz"
     },
     {
       "path": "system.nfgraph",

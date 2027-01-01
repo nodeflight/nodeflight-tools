@@ -4,6 +4,10 @@
 # No sensors in this file: they are on a breadboard, so their setup is
 # application configuration on the card, loaded by /ext/nf/main.nfnet.
 
+# USB, NFCP and the log come first, alone in their stage: a fault in a later
+# stage or on the card leaves them running, so the firmware can be updated over
+# USB.
+
 begin boot 0.1
 
 # Log on USART3, the ST-LINK VCOM. First, so the log shows the later lines
@@ -26,6 +30,10 @@ mod - nfcp ser_usb @nfcp_lock
 per usb_log usb_vcp2
 mod - stdout usb_log
 
+end boot
+
+begin board 0.1
+
 # SD card, mounted as /ext
 
 # cs = d02
@@ -34,9 +42,13 @@ mod - stdout usb_log
 # miso = c11
 
 per sdcard_cs gpio_d02 pin_d02
-per sdcard_spi spi3 pin_c10 pin_c12 pin_c11 dma_none dma_none
+per sdcard_spi spi3 pin_c10 pin_c12 pin_c11 dma_1_5 dma_1_0
 
 mod ext sdcard sdcard_spi sdcard_cs
+
+# The faults of each start in a file, /ext/fault/<number>.txt
+
+mod - fault_report ext
 
 # Disks over USB, LUN 0 int and LUN 1 ext. Both stay with the target until
 # NFCP FILE EXPORT
@@ -44,7 +56,13 @@ mod ext sdcard sdcard_spi sdcard_cs
 mod - usb_msc int
 mod - usb_msc ext
 
-end boot
+# Monitors for NFCP: up to 16 channels in 8 KiB for a fast schedule, up to 4
+# in 1 KiB for a slow one
+
+mod mon_fast monitor 16 8192
+mod mon_slow monitor 4 1024
+
+end board
 
 # Load external configuration
 inc /ext/nf/main.nfnet
