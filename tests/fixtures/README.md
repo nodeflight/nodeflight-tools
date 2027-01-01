@@ -5,7 +5,7 @@
 | `examples/` | Example projects with their expected compiler output and diagnostics; see [examples/README.md](examples/README.md) |
 | `free/` | Project with a small catalog of its own, whose modules `feed` and `feed_rate` have outputs that take the quantity of what they feed |
 | `sim/` | Project for the native firmware with three schedules, each with a `sim_in_f` and a `sim_out_f`, and the catalog of that firmware |
-| `firmware/` | Copies of the description files (`.nfmod`, `.nfsym`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`) and of `boot.nfnet` and `defaults.nfnet` of `nodeflight-fw`, at their paths in that repository |
+| `firmware/` | Copies of the description files (`.nfmod`, `.nfsym`, `.nfunits`, `.nfperiph`, `.nfchip`, `.nfboard`) and of `boot.nfnet` and `defaults.nfnet` of `nodeflight-fw`, at their paths in that repository. Without `src/target/driver_test/`, which is firmware for tests of the drivers |
 | `cards/` | The `/ext/nf/` netlists on the SD cards of the NUCLEO-F722ZE and NUCLEO-F746ZG test beds, as `<board>/ext/nf/<file>` |
 
 The files in `firmware/` and `cards/`, and the two catalogs, are byte-exact copies; do not
@@ -15,7 +15,7 @@ and comments name files with the former suffix of netlists.
 
 ## Source revision
 
-Firmware commit: `28935b28031c7fa4f1c0a46e3dcc823791f1f041`
+Firmware commit: `52121a5ba92be8e7ef19b973617b067c4f421d4a`
 
 `firmware/`, `examples/bench/catalog/` and `sim/catalog/` come from this commit of
 `nodeflight-fw`. The two catalogs are those that the builds for the NUCLEO-F746ZG and for

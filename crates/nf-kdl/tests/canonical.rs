@@ -107,12 +107,13 @@ const CATALOG: Table = Table(&[
 ]);
 
 /// Properties with a fixed place, in canonical order; others keep theirs.
-const PROPERTIES: [&str; 19] = [
+const PROPERTIES: [&str; 20] = [
     "path",
     "version",
     "deployment",
     "firmware-commit",
     "commit",
+    "date",
     "build-id",
     "priority",
     "type",
@@ -128,10 +129,11 @@ const PROPERTIES: [&str; 19] = [
     "from",
     "side",
 ];
-const QUOTED: [&str; 10] = [
+const QUOTED: [&str; 11] = [
     "version",
     "firmware-commit",
     "commit",
+    "date",
     "build-id",
     "quantity",
     "graph",

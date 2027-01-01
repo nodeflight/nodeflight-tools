@@ -416,7 +416,7 @@ fn manifests_and_indexes_have_checked_identities() {
                 &build_id[..4],
                 "",
                 &[&format!(
-                    "6:60: [schema error]: Invalid hex {}",
+                    "6:88: [schema error]: Invalid hex {}",
                     &build_id[4..]
                 )],
             ),

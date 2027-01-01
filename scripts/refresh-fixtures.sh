@@ -62,10 +62,12 @@ run() {
 }
 
 # The sources come from the commit of the builds, not from the files of the checkout.
+# The firmware of the driver tests has a second chip `native`, and no project uses it.
 new=$(mktemp -d "$fixtures/.firmware.XXXXXX")
 trap 'rm -rf "$new"' EXIT
 git -C "$fw" ls-tree -r --name-only "$commit" |
     grep -E '^src/.*\.(nfmod|nfsym|nfunits|nfperiph|nfchip)$|^deployments/.*/(board\.nfboard|boot\.nfnet|defaults\.nfnet)$' |
+    grep -v '^src/target/driver_test/' |
     while read -r path; do
         mkdir -p "$new/$(dirname "$path")"
         git -C "$fw" show "$commit:$path" > "$new/$path"

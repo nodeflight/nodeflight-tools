@@ -583,6 +583,10 @@ $ catalog
       "name": "nfcp",
       "doc": "NodeFlight Control Protocol to a host on a serial port, HDLC framed with CRC-16; classes MGMT, CAP, FILE, MONITOR, STATE and PARAM. See docs/nfcp-specification.md."
     },
+    {
+      "name": "nfcp_armed",
+      "doc": "Blocks PARAM SET, MGMT RESET and MGMT BOOTLOADER on every NFCP port while a permit is valid, in addition to the input `prohibit_write` of `nfcp`. Belongs to the stage of the arming gate. With several instances, one valid permit is enough. Blocks nothing if its stage does not load, and no longer than 200 ms after the source of the permit stops."
+    },
     {"name": "not_b", "doc": "Inverts a bool link on each run of a schedule."},
     {
       "name": "notch_apply_f",
@@ -612,11 +616,11 @@ $ catalog
     {"name": "rec_i", "doc": "Adds an int to the samples of a recorder, as `rec_f`."},
     {
       "name": "recorder",
-      "doc": "Records samples of a schedule on a disk, one file per recording: `/<disk>/rec/<number>.nfrec`, with the next number after the highest in the directory. Lines of `rec_f`, `rec_b` and `rec_i` name the values. The line holds all memory: the buffer, 12 bytes per channel and about 20 KB for its task and a write. The instance needs a name. See docs/configuration.md, section Recorders."
+      "doc": "Records samples of a schedule on a disk, one file per recording: `/<disk>/rec/<number>.nfrec`, with the next number after the highest in the directory. Lines of `rec_f`, `rec_b` and `rec_i` name the values. The line holds all memory: the buffer, 12 bytes per channel and about 20 KB for its task and a write. The instance needs a name. See docs/modules/recorder.md."
     },
     {
       "name": "sch_decim",
-      "doc": "Triggers a schedule on every n-th run of another schedule. Its nominal period is that of the other schedule times `decimation_factor`."
+      "doc": "Triggers a schedule on every n-th run of another schedule. Its nominal period is that of the other schedule times `decimation_factor`, and its rate is as accurate as that of the other schedule."
     },
     {
       "name": "sch_timer",
@@ -952,10 +956,10 @@ $ module sch_timer
       "type": "int",
       "quantity": "1/time",
       "min": 1,
-      "doc": "Rate of the schedule in Hz. The timer runs at the closest rate that it has, within 0.5 %, and the log shows it. A rate that the timer does not have stops the load. The nominal period of the schedule is that of the rate the timer runs at."
+      "doc": "Rate of the schedule in Hz. The timer runs at the closest rate that it has, within 0.5 %, and the log shows it. A rate that the timer does not have stops the load. The nominal period of the schedule is that of the rate the timer runs at. The timer runs from the clock of the processor, so the rate is as accurate as the crystal or clock input of the board, which the module does not know."
     }
   ],
-  "revision": {"catalog/modules/sch_timer.nfmod": "479ec6838963"}
+  "revision": {"catalog/modules/sch_timer.nfmod": "e06a83430d43"}
 }
 $ chip spi1
 {

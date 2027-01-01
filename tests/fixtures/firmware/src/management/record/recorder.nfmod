@@ -2,7 +2,7 @@
 nodeflight-modules version=2
 
 module recorder privileged=#true {
-    doc "Records samples of a schedule on a disk, one file per recording: `/<disk>/rec/<number>.nfrec`, with the next number after the highest in the directory. Lines of `rec_f`, `rec_b` and `rec_i` name the values. The line holds all memory: the buffer, 12 bytes per channel and about 20 KB for its task and a write. The instance needs a name. See docs/configuration.md, section Recorders."
+    doc "Records samples of a schedule on a disk, one file per recording: `/<disk>/rec/<number>.nfrec`, with the next number after the highest in the directory. Lines of `rec_f`, `rec_b` and `rec_i` name the values. The line holds all memory: the buffer, 12 bytes per channel and about 20 KB for its task and a write. The instance needs a name. See docs/modules/recorder.md."
     arg schedule kind=scheduler dir=in any_stage=#true {
         doc "Schedule that is sampled, after its last module. Also one of an earlier stage."
     }
@@ -25,7 +25,7 @@ module recorder privileged=#true {
 
 module rec_f {
     doc "Adds a float to the samples of a recorder of the same stage, named as the link. The channels have the order of the lines."
-    arg recorder kind=string {
+    arg recorder kind=string instance=recorder {
         doc "Instance name of a `recorder` line before."
     }
     arg value kind=link type=float quantity="x" {
@@ -35,7 +35,7 @@ module rec_f {
 
 module rec_b {
     doc "Adds a bool to the samples of a recorder, as `rec_f`."
-    arg recorder kind=string {
+    arg recorder kind=string instance=recorder {
         doc "Instance name of a `recorder` line before."
     }
     arg value kind=link type=bool {
@@ -45,7 +45,7 @@ module rec_b {
 
 module rec_i {
     doc "Adds an int to the samples of a recorder, as `rec_f`."
-    arg recorder kind=string {
+    arg recorder kind=string instance=recorder {
         doc "Instance name of a `recorder` line before."
     }
     arg value kind=link type=int quantity="x" {
