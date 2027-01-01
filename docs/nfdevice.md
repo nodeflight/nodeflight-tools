@@ -723,7 +723,7 @@ for the ways back.
 | `program possibly incomplete` | Same. The device was gone before it told whether a change took place |
 | `flash complete, boot loader runs` | A reset or a power cycle starts the new firmware |
 | `firmware written and checked, but no reply after start` | The flash has the new content. The firmware can have another version of the protocol, which this `nfdevice` does not detect: run [`info`](#info) of the `nfdevice` that belongs to the release of the firmware. Without an answer there, check the USB cable and the name of the port, and reset the board. If the update wrote a backup, it can be restored after the boot button |
-| `flash complete, firmware started` | The firmware has another build ID. Check the name of the port, reset the board, or, if the update wrote a backup, restore it after the boot button |
+| `flash complete, firmware started` | The firmware has another build ID, or the command was interrupted after the start. Check the build ID with [`info`](#info). If it is another one, check the name of the port, reset the board, or, if the update wrote a backup, restore it after the boot button |
 
 The start of the program is erased first and written last, so an interrupted update
 leaves no firmware that starts and is incomplete. A killed `nfdevice` prints
