@@ -516,6 +516,10 @@ fn client(ui: &mut Ui, document: &Document, requests: &mut Vec<Request>) {
         ClientAccess::Starting { .. } => "starting".to_owned(),
         ClientAccess::Running { link, .. } => {
             let level = document.client_level().map_or("", client::name);
+            let level = match document.is_device_shared() {
+                true => format!("{level}, device"),
+                false => level.to_owned(),
+            };
             if document.consent().is_some_and(|consent| !consent.is_open()) {
                 hint = "An edit of the client needs your consent. The question opens once no \
                         entry, dialog or choice about changed files is open."

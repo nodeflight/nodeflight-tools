@@ -31,8 +31,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
-use eframe::egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use eframe::egui::accesskit::{Role, Toggled};
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::support::{Editor, PROJECT, Place};
@@ -99,6 +99,25 @@ pub fn switch_on(editor: &mut Editor, level: &str) {
 pub fn choose(editor: &mut Editor, level: &str) {
     editor.press_radio(level);
     editor.steps(3);
+}
+
+/// Name of the switch for the device in the dialog.
+pub const DEVICE: &str = "Read connected device";
+
+/// Returns whether the switch for the device is on in the open dialog.
+pub fn reads_device(editor: &Editor) -> bool {
+    let harness = &editor.harness;
+    let switch = harness.get_by_role_and_label(Role::CheckBox, DEVICE);
+    switch.accesskit_node().toggled() == Some(Toggled::True)
+}
+
+/// Presses the switch for the device through the dialog.
+pub fn switch_device(editor: &mut Editor) {
+    show(editor);
+    let before = reads_device(editor);
+    editor.click(DEVICE);
+    assert_ne!(reads_device(editor), before);
+    close(editor);
 }
 
 /// Closes the dialog with its button, which each panel has as well.

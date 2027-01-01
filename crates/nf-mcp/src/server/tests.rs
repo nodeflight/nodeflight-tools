@@ -30,6 +30,10 @@ use serde_json::{Value, json};
 use super::{GraphField, Server};
 use crate::answer::LIMIT;
 use crate::arguments::Parameters;
+use crate::device::{
+    DeviceAnswer, DeviceError, DeviceLog, DeviceParam, DeviceParams, DeviceQuestion, DeviceState,
+    DeviceValue, LogContent, LogLine, LogRange,
+};
 use crate::editor::{
     ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Picture, PictureError, Question, Sight,
     Target, ViewError,
@@ -45,6 +49,8 @@ struct Window(
     Arc<Mutex<Sight>>,
     /// The user has not answered it.
     Arc<Mutex<Option<Question>>>,
+    /// The user lets clients read the device.
+    Arc<Mutex<bool>>,
 );
 
 impl Window {
@@ -54,6 +60,7 @@ impl Window {
         workspace.set_ai_consent(Some(Access::Edit));
         Self(
             Arc::new(Mutex::new(workspace)),
+            Arc::default(),
             Arc::default(),
             Arc::default(),
         )
@@ -140,6 +147,47 @@ impl Editor for Window {
         }
         *open = Some(find(&self.workspace()).map_err(EditError::Refused)?);
         Ok(())
+    }
+
+    /// The device has two params, and a log that tells which lines were asked for.
+    fn read_device(&mut self, question: DeviceQuestion) -> Result<DeviceAnswer, DeviceError> {
+        if !*self.3.lock().expect("no test panics with the lock") {
+            return Err(DeviceError::Denied);
+        }
+        let param = |name: &str, value, project| DeviceParam {
+            name: name.to_owned(),
+            value_type: "float",
+            value: DeviceValue::Float(value),
+            project,
+        };
+        Ok(match question {
+            DeviceQuestion::State => DeviceAnswer::State(DeviceState::None),
+            DeviceQuestion::Params => DeviceAnswer::Params(DeviceParams {
+                run: 1,
+                compared: true,
+                param: vec![
+                    param("lp/gain", 0.1, Some(DeviceValue::Float(2.0))),
+                    param("lpx/gain", 1.0, None),
+                ],
+            }),
+            DeviceQuestion::Log(range) => {
+                let (number, count) = match range {
+                    LogRange::Last(count) => (0, count),
+                    LogRange::After { number, count } => (number + 1, count),
+                };
+                let line = |number| LogLine {
+                    number,
+                    at: 0.5,
+                    content: LogContent::Text("x".repeat(200)),
+                };
+                DeviceAnswer::Log(DeviceLog {
+                    run: 1,
+                    last: Some(999),
+                    missed: 0,
+                    line: (number..).map(line).take(count).collect(),
+                })
+            }
+        })
     }
 
     /// The window is hidden while it has no graph open.
@@ -517,7 +565,15 @@ fn the_schema_of_all_commands_is_within_the_limit() {
     assert!(size < LIMIT / 2, "{size} bytes");
 }
 
-const VIEW_TOOLS: [&str; 4] = ["get_screenshot", "get_view", "set_panel", "show"];
+const VIEW_TOOLS: [&str; 7] = [
+    "get_device",
+    "get_device_log",
+    "get_device_params",
+    "get_screenshot",
+    "get_view",
+    "set_panel",
+    "show",
+];
 
 #[test]
 fn only_an_editor_has_tools_for_the_window() {
@@ -539,7 +595,13 @@ fn only_an_editor_has_tools_for_the_window() {
     assert_eq!(others.len() + VIEW_TOOLS.len(), names(&editor).len());
     assert_eq!(names(&headless), others);
     let text = |server: &Server<Window>| server.get_info().instructions.expect("server has some");
-    for tool in ["get_view", "get_screenshot", "set_panel", "show points"] {
+    for tool in [
+        "get_view",
+        "get_screenshot",
+        "set_panel",
+        "show points",
+        "get_device",
+    ] {
         assert!(text(&editor).contains(tool) && !text(&headless).contains(tool));
     }
     // None of them needs the right to edit, and none changes the project.
@@ -622,4 +684,59 @@ fn items_belong_to_the_revision_that_a_client_has_read() {
     assert_eq!(show(many), Err(error));
     let unknown = show(json!({"graph": "none", "revision": {}}));
     assert_eq!(unknown, Err("[query error]: Unknown graph none".to_owned()));
+}
+
+#[test]
+fn the_device_needs_a_permission_of_its_own() {
+    let window = Window::new(&files());
+    let server = Server::of_editor(window.clone());
+    let no_arguments = || Parameters::new(json!({}));
+    let denied = "[access error]: Cannot read device, not allowed in editor".to_owned();
+    assert_eq!(
+        text_of(server.get_device(no_arguments())),
+        Err(denied.clone())
+    );
+    let params = server.get_device_params(Parameters::new(json!({})));
+    assert_eq!(text_of(params), Err(denied.clone()));
+    let log = server.get_device_log(Parameters::new(json!({})));
+    assert_eq!(text_of(log), Err(denied));
+
+    *window.3.lock().expect("no test panics with the lock") = true;
+    window.workspace().set_ai_consent(Some(Access::Read));
+    assert_eq!(
+        json(server.get_device(no_arguments())),
+        json!({"link": "none"})
+    );
+    window.workspace().set_ai_consent(None);
+    let error = text_of(server.get_device(no_arguments())).expect_err("client has no access");
+    assert!(error.starts_with("[access error]"), "{error}");
+}
+
+#[test]
+fn the_reads_of_the_device_have_limits() {
+    let window = Window::new(&files());
+    let server = Server::of_editor(window.clone());
+    *window.3.lock().expect("no test panics with the lock") = true;
+    let below = server.get_device_params(Parameters::new(json!({"below": "lp"})));
+    // A number is the shortest text of its own type.
+    let expected = r#"{"run":1,"compared":true,"param":[{"name":"lp/gain","type":"float","value":0.1,"project":2.0}]}"#;
+    assert_eq!(text_of(below), Ok(expected.to_owned()));
+
+    let log = |arguments: Value| text_of(server.get_device_log(Parameters::new(arguments)));
+    let lines = |arguments: Value| {
+        let text = log(arguments).expect("call has an answer");
+        let answer: Value = serde_json::from_str(&text).expect("answer is JSON");
+        answer["line"].as_array().expect("answer has lines").len()
+    };
+    assert_eq!(lines(json!({})), 100);
+    assert_eq!(lines(json!({"after": 7, "count": 3})), 3);
+    for count in [0, 501] {
+        let error = format!("[argument error]: Invalid count {count}, range 1 to 500");
+        assert_eq!(log(json!({"count": count})), Err(error));
+    }
+    let error = log(json!({"count": 500})).expect_err("answer is too large");
+    assert!(
+        error.ends_with("limit 60000: use a smaller count"),
+        "{error}"
+    );
 }

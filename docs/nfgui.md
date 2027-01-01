@@ -1611,7 +1611,8 @@ device has restarted, and what it runs. `Restart possibly requested, end unknown
 link was lost around the request for the restart. `Try again` leads to a new
 question.
 
-[AI clients](#ai-client) cannot deploy or restart, and see nothing of the dialog.
+[AI clients](#ai-client) cannot deploy or restart, and see nothing of the dialog. With the switch
+for the [device](#device-for-a-client), they learn that a deployment runs.
 
 | Text | Condition |
 | - | - |
@@ -1712,7 +1713,8 @@ before. `Give up repair` forgets it as well. The board can then need
 Two boards with the same content cannot be told apart during a repair when their boot loader does
 not tell the chip ID, and both were at the same USB port.
 
-[AI clients](#ai-client) cannot start or stop an update, and see nothing of it.
+[AI clients](#ai-client) cannot start or stop an update. With the switch for the
+[device](#device-for-a-client), they learn that one runs, and nothing else of it.
 
 | Text | Condition |
 | - | - |
@@ -1777,7 +1779,7 @@ path of the firmware. The panel is covered in a [picture](#picture-for-a-client)
 An AI client on the same computer can work on the open project beside the user. It sees the
 present state with the unsaved changes, and its edits show in the window at once. The editor
 is a server for the Model Context Protocol then, with the [tools](nfmcp.md#tools) of `nfmcp`
-and [some for the window](#view-of-a-client).
+and some for [the window](#view-of-a-client) and [the connected device](#device-for-a-client).
 For a project that is not open in an editor, there is [`nfmcp`](nfmcp.md).
 
 The access is off when a project opens, and the editor does not store it. It ends with the
@@ -1789,6 +1791,7 @@ the dialog:
 | `Off` | No access, and no server |
 | `Read` | The client reads every input file of the project, and sees and changes [what the window shows](#view-of-a-client), also as a [picture](#picture-for-a-client). What it reads goes to the service behind the client |
 | `Edit` | The client also changes the files that the [`ai` node](formats/nfproj.md#ai-access) of the project file gives the level `edit` |
+| `Read connected device` | The client also reads the [device](#device-for-a-client). Off at each start of the access |
 | `Address` | Address of the server, `http://127.0.0.1:<port>/mcp` |
 | `Port` | 17613 by default, 1024 to 65535. The editor keeps another choice. It changes while the access is off |
 | `Copy configuration` | Puts the configuration of the client on the clipboard, with the token |
@@ -1799,8 +1802,8 @@ A choice of the level applies at once. Sessions stay when it changes between `Re
 `Edit`. The dialog tells when the project file gives no file the level `edit`, as without an
 `ai` node, with the error that a change gets. A client reads everything and changes nothing then.
 
-The status bar shows `AI client` with the level and the time since the last call while
-the access is on, `question waits` for an [edit that needs
+The status bar shows `AI client` with the level, `device` when the client reads the device,
+and the time since the last call while the access is on, `question waits` for an [edit that needs
 consent](#question-of-a-client), and `failed` when the server cannot start. The reason
 is under the pointer, and a click opens the dialog.
 
@@ -1892,8 +1895,8 @@ panel, with the [tools for the window](nfmcp.md#tools-for-the-window). This is n
 the project and no step of the undo history.
 
 - The window does not come to the front, and the keyboard stays where it is.
-- A client learns nothing of a connected [device](#device), does not know the panels Device,
-  Log and Plot, and cannot change a value on it. It does not know the panel
+- These tools tell nothing of a connected [device](#device). A client does not know the panels
+  Device, Log and Plot, and cannot change a value on the device. It does not know the panel
   [Simulation](#simulation) either.
 - Items that the client selects come into view as after a click in `Problems`. After 0.5 s, the
   keys act on this selection, as on one of the user. See
@@ -1917,6 +1920,25 @@ something:
 | `[view error]: Cannot select <item> beside other items` | A param and a schedule are in a list of the inspector, one at a time |
 | `[conflict error]: Cannot change view, project changed during each attempt` | The project changed during five attempts |
 | `[editor error]: Missing answer of window, view unchanged` | The window has not answered for 5 s. The view does not change later |
+
+### Device for a client
+
+`Read connected device` in the dialog lets a client read the [device](#device), with
+[tools of its own](nfmcp.md#tools-for-the-device): its state with the schedules, the present
+values of its params, and its log since the connection.
+
+- The switch is off at every start of the editor, and is not stored. It goes off when the access
+  ends, as with another project, and after `New token`. A change between `Read` and `Edit` keeps
+  it. It applies to any device that is connected meanwhile.
+- While it is off, each of these tools gives an error, which does not tell whether a device is
+  connected.
+- The client gets neither the chip ID nor the port, and no names or serial number of the USB
+  device.
+- The log goes to the client, and so to the service behind it, as it is. When the firmware logs a
+  chip ID or anything else, the client reads it.
+- The client gets no files of the device, and cannot connect, change, restart, deploy or update
+  it.
+- A [picture](#picture-for-a-client) covers the device also while the switch is on.
 
 ### Picture for a client
 

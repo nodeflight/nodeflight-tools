@@ -50,8 +50,8 @@ use nf_core::netlist::Directory;
 use nf_mcp::Server;
 use nf_mcp::http::{HttpServer, StartError};
 use nf_mcp::{
-    Busy, EditError, Editor, Held, Panel, Picture, PictureError, Question, Sight, Target,
-    Unavailable, ViewError,
+    Busy, DeviceAnswer, DeviceError, DeviceQuestion, EditError, Editor, Held, Panel, Picture,
+    PictureError, Question, Sight, Target, Unavailable, ViewError,
 };
 use serde_json::json;
 
@@ -177,6 +177,7 @@ impl ClientAccess {
                     waiting,
                     consent: None,
                     shots: Vec::new(),
+                    reads_device: false,
                     _server: server,
                 },
                 started,
@@ -230,6 +231,8 @@ pub struct Link {
     pub consent: Option<Consent>,
     /// Pictures that calls wait for.
     pub shots: Vec<DueShot>,
+    /// The user lets clients read the connected device. Ends with the access.
+    pub reads_device: bool,
     /// Ends the sessions, a moment later.
     _server: HttpServer,
 }
@@ -264,6 +267,7 @@ impl Link {
             Call::View(request) => request.claim(),
             Call::Ask(inquiry) => inquiry.claim(),
             Call::Picture(request) => request.claim(),
+            Call::Device(request) => request.claim(),
         })
     }
 
@@ -281,6 +285,7 @@ pub enum Call {
     Ask(Waiting<Inquiry, EditAnswer>),
     /// The answer is where the picture arrives.
     Picture(Waiting<(), Receiver<Shot>>),
+    Device(Waiting<DeviceQuestion, Result<DeviceAnswer, DeviceError>>),
 }
 
 /// Request of a call to the window, with the way back.
@@ -581,6 +586,16 @@ impl Editor for Served {
             Ok(Shot::Hidden) => Err(PictureError::Hidden),
             Err(_) => Err(PictureError::Silent),
         }
+    }
+
+    fn read_device(&mut self, question: DeviceQuestion) -> Result<DeviceAnswer, DeviceError> {
+        self.enter().map_err(DeviceError::Unavailable)?;
+        let end = Instant::now() + PATIENCE;
+        let answer = self.request(question, Call::Device, end);
+        let answer = answer.map_err(DeviceError::Unavailable)?;
+        // The access can have ended in the meantime.
+        self.project().map_err(DeviceError::Unavailable)?;
+        answer.ok_or(DeviceError::Silent)?
     }
 }
 

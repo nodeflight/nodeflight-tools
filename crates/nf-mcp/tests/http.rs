@@ -32,8 +32,8 @@ use common::projects::{self, Files};
 use nf_app::{Access, Workspace};
 use nf_mcp::http::{HttpServer, MAX_BODY, MAX_SESSIONS, StartError, Token};
 use nf_mcp::{
-    EditError, Editor, Held, Host, Panel, Picture, PictureError, Question, Server, Sight, Target,
-    Unavailable, ViewError,
+    DeviceAnswer, DeviceError, DeviceQuestion, EditError, Editor, Held, Host, Panel, Picture,
+    PictureError, Question, Server, Sight, Target, Unavailable, ViewError,
 };
 use serde_json::json;
 
@@ -84,6 +84,10 @@ impl Editor for Memory {
 
     fn screenshot(&mut self) -> Result<Picture, PictureError> {
         Err(PictureError::Silent)
+    }
+
+    fn read_device(&mut self, _question: DeviceQuestion) -> Result<DeviceAnswer, DeviceError> {
+        Err(DeviceError::Silent)
     }
 }
 

@@ -42,7 +42,7 @@ use nf_device::connect::PortInfo;
 use nf_device::local;
 use nf_device::port::PortIdentity;
 use nf_diagram::{Act, Copied, Edit, ItemId, Labelling, NewGraph, Pasted, Point, Subsystem};
-use nf_mcp::Busy;
+use nf_mcp::{Busy, DeviceError};
 
 use crate::arrangement::Arrangement;
 use crate::bars;
@@ -2141,6 +2141,7 @@ impl App {
                 }
                 document.admit_client(level, port, &self.kept);
             }
+            Some(ClientAnswer::ShareDevice(is_shared)) => document.share_device(is_shared),
             // The system chooses one.
             Some(ClientAnswer::FreePort(level)) => document.admit_client(level, 0, &self.kept),
             Some(ClientAnswer::Copy(address)) => match self.kept.token_or_new() {
@@ -2208,6 +2209,14 @@ impl App {
                         .send();
                     // The window can have a frame for the call only.
                     ctx.request_repaint();
+                }
+                Call::Device(question) => {
+                    let is_shared = document.is_device_shared();
+                    let read = |question| match is_shared {
+                        true => self.device.read(question, self.document.as_ref()),
+                        false => Err(DeviceError::Denied),
+                    };
+                    question.answer(read).send();
                 }
                 Call::View(command) => {
                     let reply = command.answer(|command| self.view_for_client(ctx, command));

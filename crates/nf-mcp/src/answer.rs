@@ -31,6 +31,7 @@ use nf_core::model::SourceFile;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
+use crate::device::DeviceError;
 use crate::editor::{Busy, Picture, PictureError, Sight, ViewError};
 use crate::host::{EditError, Held, Unavailable};
 
@@ -56,6 +57,7 @@ pub(crate) enum Failure {
     /// The window of the editor is as before.
     View(ViewFailure),
     Picture(PictureFailure),
+    Device(DeviceFailure),
     /// The answer has no JSON form.
     Internal,
     /// The answer is beyond the limit.
@@ -82,6 +84,41 @@ pub(crate) enum ViewFailure {
 pub(crate) enum PictureFailure {
     Hidden,
     Silent,
+}
+
+/// Reason why a client reads nothing of a device.
+#[derive(Debug)]
+pub(crate) enum DeviceFailure {
+    Denied,
+    Silent,
+    Missing,
+    Unread,
+    Refused,
+}
+
+impl fmt::Display for DeviceFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Denied => "[access error]: Cannot read device, not allowed in editor",
+            Self::Silent => "[editor error]: Missing answer of window about device",
+            Self::Missing => "[device error]: No connected device",
+            Self::Unread => "[device error]: Params of device not known yet",
+            Self::Refused => "[device error]: Cannot read params, refused by device",
+        })
+    }
+}
+
+impl From<DeviceError> for Failure {
+    fn from(error: DeviceError) -> Self {
+        Self::Device(match error {
+            DeviceError::Unavailable(reason) => return Self::Unavailable(reason),
+            DeviceError::Denied => DeviceFailure::Denied,
+            DeviceError::Silent => DeviceFailure::Silent,
+            DeviceError::Missing => DeviceFailure::Missing,
+            DeviceError::Unread => DeviceFailure::Unread,
+            DeviceError::Refused => DeviceFailure::Refused,
+        })
+    }
 }
 
 impl fmt::Display for PictureFailure {
@@ -155,6 +192,7 @@ impl fmt::Display for Failure {
             Self::NotSaved(error) => write!(f, "{error}, edit dropped, read the files again"),
             Self::View(failure) => failure.fmt(f),
             Self::Picture(failure) => failure.fmt(f),
+            Self::Device(failure) => failure.fmt(f),
             Self::Internal => f.write_str("[internal error]: Cannot write answer"),
             Self::Large { size, hint } => {
                 write!(

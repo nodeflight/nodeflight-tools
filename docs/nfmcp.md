@@ -3,7 +3,8 @@
 MCP server for one NodeFlight project. An AI client reads the whole project, checks
 the build, and edits the files that the user allows with [edit commands](commands.md).
 A project that is open in the editor has a server [there](nfgui.md#ai-client), with the
-same tools, [some more](#tools-for-the-window) and [some differences](#server-of-the-editor).
+same tools, some more for [the window](#tools-for-the-window) and
+[a connected device](#tools-for-the-device), and [some differences](#server-of-the-editor).
 
 ```sh
 nfmcp --access <read|edit> <project.nfproj>
@@ -223,6 +224,74 @@ An item is one of these:
 
 `get_view` does not wait for the window, and also answers while it is hidden. The others
 wait up to 5 s.
+
+### Tools for the device
+
+Only the server of the editor has these tools. They read what the editor has of the
+[device](nfgui.md#device) that is connected to it, and need the switch
+[`Read connected device`](nfgui.md#device-for-a-client) beside the consent `Read`. No tool
+changes the device, connects it, or reads one of its files.
+
+| Tool | Arguments | Answer |
+| - | - | - |
+| `get_device` | | State of the connection and of the device, with its schedules |
+| `get_device_params` | `below`, the name of an instance | Present values of the params |
+| `get_device_log` | `after`, the number of a line; `count`, 1 to 500, by default 100 | Lines of the log |
+
+```json
+{"link": "connected", "run": 1, "age": 0.412, "target": "nodeflight-stm32f746xg",
+ "build": "1b477265ed75637bcef5fc917911a7baf21b9d98", "load": "complete", "uptime": 12.541,
+ "reset": "power-on", "restarts": 0, "heap": {"used": 1024, "size": 65536},
+ "project": "Device runs this configuration, 1 value differs",
+ "schedule": [{"name": "fast", "runs": 12001, "period_us": {"last": 1000, "max": 1012},
+               "execution_us": {"last": 41, "max": 58}}]}
+```
+
+- `link` is `none`, `connecting`, `connected`, `lost`, or the work that has the port: `update` or
+  `deployment`. Only `connected` and `lost` have the other fields, and `lost` those of the last
+  state without `project`.
+- `run` is a number that the editor counts up at each start, each interruption of the link and
+  each new connection. Answers with different numbers can be about different boards.
+- `age`, `uptime` and the times of the log are in seconds. The editor reads the state once per
+  second.
+- `project` is the text of the [comparison](nfgui.md#comparison-with-the-project). `other_firmware`
+  is there when the catalog of the project is one of another firmware.
+- A schedule has no `period_us` before its second run, and no `execution_us` before the first one.
+
+```json
+{"run": 1, "compared": true, "param": [
+  {"name": "gen/amp", "type": "float", "value": 1.5, "project": 2.0},
+  {"name": "gen/offset", "type": "float", "value": 0.0}]}
+```
+
+- The values are in SI units. `project` is the value of the project where it differs.
+- `compared` is `false` when the device runs another configuration than the project, or the
+  comparison has not ended. No param has `project` then.
+
+```json
+{"run": 1, "last": 42, "missed": 3, "line": [
+  {"number": 41, "at": 8.25, "mark": "Device restarted, first log lines missed"},
+  {"number": 42, "at": 8.301, "text": "main: ready"}]}
+```
+
+- The log begins with the present connection. It has the lines of the panel
+  [Log](nfgui.md#log-of-the-device), and `Clear` removes them for a client as well.
+- Without `after`, the answer has the newest lines. With it, it has the oldest ones after that
+  number. `last` is the number of the newest line, so more lines follow while it is larger than
+  the last one of the answer.
+- `missed` counts the lines after `after` that are gone. It is left out when there is none.
+- The text of a line is the one of the device. It can name the chip, when the firmware logs that.
+
+No answer has the chip ID, the path of the port, or the names and the serial number of the USB
+device.
+
+| Error | Condition |
+| - | - |
+| `[access error]: Cannot read device, not allowed in editor` | The switch is off. The error is the same with and without a device |
+| `[device error]: No connected device` | `get_device_params` and `get_device_log` need the link `connected` |
+| `[device error]: Params of device not known yet` | The device loads its configuration, or the editor reads the params |
+| `[device error]: Cannot read params, refused by device` | |
+| `[editor error]: Missing answer of window about device` | The window has not answered for 5 s |
 
 ### Picture of the window
 

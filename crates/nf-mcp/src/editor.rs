@@ -22,6 +22,7 @@ use nf_app::{Additions, Revisions, Workspace};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
+use crate::device::{DeviceAnswer, DeviceError, DeviceQuestion};
 use crate::host::{EditError, Host, Unavailable};
 
 /// Host with a window, which clients look at and point the user to items in.
@@ -60,6 +61,11 @@ pub trait Editor: Host {
     /// Takes a picture of the content of the window, in a state that is at least as new as
     /// the last answer to a client. The user sees nothing of it.
     fn screenshot(&mut self) -> Result<Picture, PictureError>;
+
+    /// Reads what the window has of the connected device, with the variant of the question.
+    /// Without the permission of the user for the device, each question has
+    /// [`DeviceError::Denied`], also when there is no device.
+    fn read_device(&mut self, question: DeviceQuestion) -> Result<DeviceAnswer, DeviceError>;
 }
 
 /// Picture of the content of a window.

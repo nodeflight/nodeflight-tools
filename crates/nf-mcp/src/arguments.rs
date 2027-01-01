@@ -30,6 +30,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::answer::Failure;
+use crate::device::LogRange;
 use crate::editor::{Item, Panel};
 use crate::schema;
 
@@ -149,6 +150,48 @@ pub(crate) struct BlockArguments {
 pub(crate) struct ParamsArguments {
     /// Hierarchical name of an instance: only its params, at any depth.
     pub(crate) below: Option<String>,
+}
+
+impl ParamsArguments {
+    /// Returns whether the answer has the param or the instance with the name.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        let Some(instance) = &self.below else {
+            return true;
+        };
+        let rest = name.strip_prefix(instance);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LogArguments {
+    /// Number of a line: only later ones, the oldest first. Default: the newest lines.
+    after: Option<u64>,
+    /// Largest number of lines.
+    #[serde(default = "lines")]
+    #[schemars(range(min = 1, max = 500))]
+    count: usize,
+}
+
+fn lines() -> usize {
+    100
+}
+
+impl LogArguments {
+    const LINES: usize = 500;
+
+    pub(crate) fn parse(self) -> Result<LogRange, Failure> {
+        let Self { after, count } = self;
+        if !(1..=Self::LINES).contains(&count) {
+            let headline = format!("Invalid count {count}, range 1 to {}", Self::LINES);
+            return Err(Failure::Argument(headline));
+        }
+        Ok(match after {
+            Some(number) => LogRange::After { number, count },
+            None => LogRange::Last(count),
+        })
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -977,11 +977,11 @@ fn a_client_starts_no_deployment() {
     let list = json!({"jsonrpc": "2.0", "id": 900, "method": "tools/list"});
     let reply = ai::during(&mut window.editor, || client.post(&list));
     let tools = reply.expect("server answers").message();
-    let tools = tools.to_string().to_lowercase();
-    assert!(tools.contains("get_screenshot"));
-    assert!(
-        !tools.contains("deploy") && !tools.contains("restart"),
-        "{tools}"
-    );
+    let tools = tools["result"]["tools"].as_array().expect("list of tools");
+    let names = tools.iter().map(|tool| tool["name"].as_str());
+    let names: Vec<_> = names.map(|name| name.expect("tool has a name")).collect();
+    assert!(names.contains(&"get_screenshot"));
+    let is_work = |name: &&str| name.contains("deploy") || name.contains("restart");
+    assert!(!names.iter().any(is_work), "{names:?}");
     window.assert_untouched();
 }

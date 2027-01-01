@@ -653,6 +653,19 @@ impl Document {
         }
     }
 
+    /// Returns whether AI clients read the connected device.
+    pub fn is_device_shared(&self) -> bool {
+        self.client.link().is_some_and(|link| link.reads_device)
+    }
+
+    /// Lets AI clients read the connected device, until the access ends. Does nothing without
+    /// access.
+    pub fn share_device(&mut self, is_shared: bool) {
+        if let Some(link) = self.client.link_mut() {
+            link.reads_device = is_shared;
+        }
+    }
+
     /// Ends the access of AI clients.
     pub fn dismiss_client(&mut self) {
         self.client = ClientAccess::Off;

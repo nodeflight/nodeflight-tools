@@ -26,6 +26,7 @@ use eframe::egui::{
 };
 use nf_core::Shown;
 use nf_device::show;
+use nf_mcp::{DeviceLog, LogContent, LogLine, LogRange};
 use nfcp::mgmt::LogMessage;
 
 use super::job::Kind as Job;
@@ -99,6 +100,18 @@ impl Entry {
         }
     }
 
+    /// Returns the entry for an AI client.
+    fn read(&self, number: u64) -> LogLine {
+        LogLine {
+            number,
+            at: (self.at.as_secs_f64() * 1000.0).round() / 1000.0,
+            content: match &self.kind {
+                Kind::Line(text) => LogContent::Text(text.clone()),
+                Kind::Gap(gap) => LogContent::Mark(gap.text().trim_matches(['-', ' ']).to_owned()),
+            },
+        }
+    }
+
     fn time(&self) -> String {
         format!("{:>9.3}", self.at.as_secs_f64())
     }
@@ -112,6 +125,8 @@ pub struct Buffer {
     first: u64,
     /// Number of entries that have gone for later ones, since the last [`Buffer::clear`].
     gone: usize,
+    /// Number of the first entry of the present connection.
+    connection: u64,
 }
 
 impl Buffer {
@@ -132,6 +147,34 @@ impl Buffer {
     #[cfg(test)]
     pub fn times(&self) -> impl Iterator<Item = Duration> {
         self.entries.iter().map(|entry| entry.at)
+    }
+
+    /// Returns the number that the next entry gets.
+    fn end(&self) -> u64 {
+        self.first + self.entries.len() as u64
+    }
+
+    /// Begins a connection, whose entries follow.
+    pub fn begin_connection(&mut self) {
+        self.connection = self.end();
+    }
+
+    /// Returns lines of the present connection for an AI client. `run` is the one of the device.
+    pub fn read(&self, range: LogRange, run: u64) -> DeviceLog {
+        let (begin, end) = (self.first.max(self.connection), self.end());
+        let (wanted, count) = match range {
+            LogRange::Last(count) => (end.saturating_sub(count as u64).max(begin), count),
+            LogRange::After { number, count } => (number.saturating_add(1), count),
+        };
+        let start = wanted.clamp(begin, end);
+        let entries = self.entries.iter().skip((start - self.first) as usize);
+        let line = (start..).zip(entries.take(count));
+        DeviceLog {
+            run,
+            last: (begin < end).then(|| end - 1),
+            missed: start.saturating_sub(wanted),
+            line: line.map(|(number, entry)| entry.read(number)).collect(),
+        }
     }
 
     pub fn clear(&mut self) {
@@ -477,6 +520,36 @@ mod tests {
             (CAPACITY, 3 * CAPACITY + 2)
         );
         assert_eq!(texts(&buffer)[0], format!("line {}", 2 * CAPACITY));
+    }
+
+    #[test]
+    fn a_client_reads_the_lines_of_the_connection_by_their_numbers() {
+        let mut buffer = Buffer::default();
+        let read = |buffer: &Buffer, range| {
+            let log = buffer.read(range, 1);
+            let numbers: Vec<u64> = log.line.iter().map(|line| line.number).collect();
+            (numbers, log.last, log.missed)
+        };
+        let after = |number| LogRange::After { number, count: 2 };
+        assert_eq!(read(&buffer, LogRange::Last(2)), (vec![], None, 0));
+        buffer.extend((0..3).map(line).collect());
+        buffer.begin_connection();
+        // The lines of another board stay in the panel only.
+        assert_eq!(read(&buffer, LogRange::Last(9)), (vec![], None, 0));
+        buffer.extend((3..7).map(line).collect());
+        assert_eq!(read(&buffer, LogRange::Last(2)), (vec![5, 6], Some(6), 0));
+        assert_eq!(
+            read(&buffer, LogRange::Last(9)),
+            (vec![3, 4, 5, 6], Some(6), 0)
+        );
+        assert_eq!(read(&buffer, after(0)), (vec![3, 4], Some(6), 2));
+        assert_eq!(read(&buffer, after(4)), (vec![5, 6], Some(6), 0));
+        assert_eq!(read(&buffer, after(6)), (vec![], Some(6), 0));
+        assert_eq!(read(&buffer, after(u64::MAX)), (vec![], Some(6), 0));
+        buffer.clear();
+        assert_eq!(read(&buffer, after(4)), (vec![], None, 2));
+        buffer.extend((0..CAPACITY + 1).map(line).collect());
+        assert_eq!(read(&buffer, after(6)), (vec![8, 9], Some(10_007), 1));
     }
 
     #[test]

@@ -24,6 +24,7 @@ use nf_app::{Additions, Applied, Basis, BatchError, Origin, View, Workspace};
 
 use crate::answer::{EditAnswer, Failure, PreviewAnswer, ViewAnswer, ViewFailure};
 use crate::arguments::{Batch, Edit, Pointer, StepArguments};
+use crate::device::{DeviceAnswer, DeviceQuestion};
 use crate::editor::{Editor, Panel, Picture, Question, Target};
 use crate::host::{Held, Host};
 
@@ -154,6 +155,14 @@ impl<H: Editor> Project<H> {
         self.with_host(|host| {
             host.read(|workspace| workspace.view(Origin::Ai).map(|_| ()))??;
             Ok(host.screenshot()?)
+        })
+    }
+
+    /// Reads the device of the window, whose values are no part of the project.
+    pub(crate) fn device(&self, question: DeviceQuestion) -> Result<DeviceAnswer, Failure> {
+        self.with_host(|host| {
+            host.read(|workspace| workspace.view(Origin::Ai).map(|_| ()))??;
+            Ok(host.read_device(question)?)
         })
     }
 

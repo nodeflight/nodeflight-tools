@@ -210,7 +210,7 @@ fn color_of(picture: &RgbImage, place: Rect) -> Option<[u8; 3]> {
     colors.all(|color| color == first).then_some(first)
 }
 
-/// Clients learn nothing of the device. The panel, the text in the status bar and the dialog
+/// A picture has nothing of the device. The panel, the text in the status bar and the dialog
 /// with the ports are covered, and the rest of the window is not.
 #[test]
 fn a_picture_has_nothing_of_the_device() {
@@ -219,6 +219,8 @@ fn a_picture_has_nothing_of_the_device() {
     let bench = Bench::running("gui_picture", &place);
     let mut editor = bench.open(&place);
     let client = admit(&mut editor, "Read");
+    // The switch for the reads of the device uncovers nothing.
+    ai::switch_device(&mut editor);
     editor.wait(10.0);
     let button = |editor: &Editor, name: &str| {
         let node = editor.harness.get_by_role_and_label(Role::Button, name);

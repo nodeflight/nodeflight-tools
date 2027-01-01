@@ -20,6 +20,7 @@
 //! frames, and never waits for it, except for a moment at the end of the program.
 
 mod chooser;
+mod client;
 mod compare;
 mod content;
 mod deploy;
@@ -157,6 +158,9 @@ pub struct Device {
     updates: Updates,
     deployments: Deployments,
     last_ticket: u64,
+    /// Number of runs that the window has seen, for AI clients: it tells two runs apart
+    /// without the ID of the chip.
+    runs: u64,
 }
 
 /// State of the connection.
@@ -279,6 +283,7 @@ impl Device {
             pending: Vec::new(),
             refusals: Vec::new(),
             last_ticket: 0,
+            runs: 0,
         }
     }
 
@@ -566,6 +571,7 @@ impl Device {
             return Vec::new();
         }
         let ended = self.end_link();
+        self.log.begin_connection();
         self.refusals.clear();
         let last = self.leaving.take();
         let (access, wake) = (self.access.clone(), self.wake.clone());
@@ -712,6 +718,11 @@ impl Device {
             let link = std::mem::replace(&mut self.link, Link::Disconnected(Cause::User));
             let last = link.path().map(Path::to_owned);
             let is_first = matches!(message, Message::Connected { .. });
+            if let Message::State { run, .. } | Message::Connected { run, .. } = &message
+                && (is_first || self.link.board().is_none_or(|board| board.run != *run))
+            {
+                self.runs += 1;
+            }
             self.link = link.after(message);
             if let Link::Connected { port, .. } = &self.link {
                 if is_first {
@@ -941,6 +952,15 @@ impl Link {
             | Self::Connected { port, .. }
             | Self::Working { port, .. }
             | Self::Lost { port, .. } => Some(&port.path),
+        }
+    }
+
+    fn board(&self) -> Option<&Board> {
+        match self {
+            Self::Disconnected(_) | Self::Opening { .. } => None,
+            Self::Connected { board, .. }
+            | Self::Working { board, .. }
+            | Self::Lost { board, .. } => Some(board),
         }
     }
 

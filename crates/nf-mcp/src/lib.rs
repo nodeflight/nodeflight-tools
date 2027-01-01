@@ -34,6 +34,7 @@
 
 mod answer;
 mod arguments;
+mod device;
 mod editor;
 mod host;
 #[cfg(feature = "http")]
@@ -42,6 +43,10 @@ mod project;
 mod schema;
 mod server;
 
+pub use device::{
+    DeviceAnswer, DeviceError, DeviceLog, DeviceParam, DeviceParams, DeviceQuestion, DeviceReport,
+    DeviceState, DeviceValue, Heap, LogContent, LogLine, LogRange, Micros, ScheduleReport,
+};
 pub use editor::{
     ActiveGraph, Busy, Editor, Item, OpenGraph, OpenInstance, Panel, Picture, PictureError,
     Question, Sight, Target, ViewError,

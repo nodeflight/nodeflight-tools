@@ -21,8 +21,8 @@ use std::path::PathBuf;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    Atom, Button, Context, Id, Key, Label, Modal, RadioButton, Rect, RichText, ScrollArea,
-    TextEdit, Ui, vec2,
+    Atom, Button, Checkbox, Context, Id, Key, Label, Modal, RadioButton, Rect, RichText,
+    ScrollArea, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Addition, Additions, Site};
@@ -728,6 +728,8 @@ pub enum ClientAnswer {
     /// Copies the configuration for this address.
     Copy(SocketAddr),
     NewToken,
+    /// Lets clients read the connected device, or ends that.
+    ShareDevice(bool),
 }
 
 /// Dialog for the access of AI clients.
@@ -762,6 +764,7 @@ impl ClientDialog {
                         The access ends with the project.";
             ui.add(Label::new(text).wrap());
             let mut answer = self.levels(ui, document);
+            answer = Self::device(ui, document).or(answer);
             answer = self.server(ui, document).or(answer);
             if let Some(text) = document.client_limit() {
                 ui.add_space(8.0);
@@ -829,6 +832,21 @@ impl ClientDialog {
             ui.indent(client::name(level), |ui| ui.add(Label::new(effect).wrap()));
         }
         answer
+    }
+
+    /// Shows the switch for the device, which needs the access.
+    fn device(ui: &mut Ui, document: &Document) -> Option<ClientAnswer> {
+        ui.add_space(12.0);
+        let mut is_shared = document.is_device_shared();
+        let switch = Checkbox::new(&mut is_shared, "Read connected device");
+        let switch = ui.add_enabled(document.client().link().is_some(), switch);
+        let is_changed = switch.changed();
+        switch.on_disabled_hover_text("Choose Read or Edit first");
+        let effect = "State, schedules, params and log of any device that you connect. No chip ID \
+                      and no port, but the log goes to the client as it is. Off again when the \
+                      access ends";
+        ui.indent("device", |ui| ui.add(Label::new(effect).wrap()));
+        is_changed.then_some(ClientAnswer::ShareDevice(is_shared))
     }
 
     /// Shows the address, the port, and why there is no server.
