@@ -45,6 +45,7 @@ pub mod show;
 pub mod signals;
 pub mod since_start;
 pub mod state;
+pub mod stored;
 pub mod update;
 pub mod values;
 

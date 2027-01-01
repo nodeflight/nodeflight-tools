@@ -78,6 +78,7 @@ heap: 1024 of 65536 bytes
 schedule  runs   period us  max   exec us  max
 fast      12001  1000       1012  41       58
 slow      1200   10000      10009 63       71
+files of /ext/nf/main.nfman: equal
 firmware of build: equal
 config of build: equal
 parameters of build: equal
@@ -93,11 +94,30 @@ parameters of build: equal
 | `parameters` | Digest of the present values of all parameters |
 | `reset` | Cause of the last start of the device: `power-on`, `brown-out`, `pin`, `software`, `watchdog` or `unknown`. The documentation of the firmware tells which ones a chip can report. After `deploy`, `reset` and `update` it is `software` |
 | `schedule` | Last and longest period and execution time; `-` before the first run |
+| `files of` | Netlists of the device, compared with the [manifest](formats/nfman.md) on the device. See below |
+
+The device does not read a manifest, and loads netlists of two builds together without a
+warning. `info` reads the manifest `main.nfman` in the directory of each netlist that
+`/int/boot.nfnet` includes, and compares the SHA-256 of its netlists. It reads the whole
+files, which takes seconds at a UART:
+
+| Line | Meaning |
+| - | - |
+| `manifest: none` | No manifest, such as with netlists that were copied by hand. Nothing is compared |
+| `files of <manifest>: equal` | The device has every netlist of the manifest |
+| `files of <manifest>: <file> differs`, `missing` | The netlist is another one or missing, such as after an interrupted [`deploy`](#failures) or a change by hand |
+| `files of <manifest>: <file> not checked, <reason>` | The device did not give the file, such as one of a card that the USB host has |
+| `files of <manifest>: not checked, <reason>` | The manifest cannot be read |
+| `config of <manifest>: not running, loaded at next restart` | The netlists are equal, and the device still runs another configuration |
+| `config of <manifest>: not running, other files in /int` | The netlists are equal, and the files of `/int` are not those of the build |
+| `config of <manifest>: not running, next restart not checked, <reason>` | The device did not give the files that a restart loads |
+
+There is no line `config of` during a load or after one that stopped, which `load` tells.
 
 `<build>` names the output directory of `nfbuild` or its `main.nfman`, and adds
 the last three lines. `differs` is followed by the digest of the build. The
-exit code is 1 when anything differs, also for the firmware alone, and when the
-load stopped. `vars set` changes the digest of the parameters only.
+exit code is 1 when anything differs or is not checked, also for the firmware alone,
+and when the load stopped. `vars set` changes the digest of the parameters only.
 
 `info`, `reset` and `deploy` need a firmware that reports the cause of its last start,
 and end with `[protocol error]: Firmware too old for this program` at an older one.
@@ -194,6 +214,9 @@ firmware, or import the catalog of the running firmware into the project and
 build again. `--catalog` does not replace the descriptions on the device.
 
 ### Failures
+
+After an interruption, such as with Ctrl-C, [`info`](#info) shows whether the device has files
+of two builds, and a second `deploy` repairs it.
 
 After a failure, the command opens a new session if the device is there, and
 prints what the device has. It removes temporary files, apart from those whose

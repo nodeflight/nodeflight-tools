@@ -46,6 +46,7 @@ fn run(port: &Path, build: &Path) -> Result<(), Box<dyn std::error::Error>> {
 | `build` | `Build`: the output of `nfbuild`, or of the compiler, with every file checked against the manifest; `Origin` of a line of a netlist |
 | `cancel` | `Cancel`: requests of another thread to stop work or to end its connection; `Cancellable`, the observer, and `Interruptible`, the port, that obey them |
 | `state` | `State`: target, load, identity, health and schedules; `Comparison` with a manifest |
+| `stored` | `Stored`: netlists and running configuration of a device, compared with the manifest on the device |
 | `deploy` | `deploy`, its events and its outcome; `look` at a device before a deployment |
 | `update` | `update`, the content that it writes, its events and its outcome; `look` at a board in the boot loader |
 | `difference` | `compare`: the values of a device and of a project with the same configuration |

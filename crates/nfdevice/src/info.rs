@@ -23,12 +23,13 @@ use nf_core::model::Manifest;
 use nf_device::build;
 use nf_device::connect::{Connector, Port};
 use nf_device::state::{Compared, Comparison, Digests, State};
+use nf_device::stored::{self, DifferenceKind, Stored, StoredComparison, StoredRunning};
 use nfcp::state::{LoadStatus, Schedule};
 
 use crate::cli::InfoArgs;
 use crate::connect;
 use crate::console::Console;
-use crate::failure::Failure;
+use crate::failure::{self, Failure};
 use crate::{Status, local, show};
 
 pub fn run<C: Connector>(
@@ -71,6 +72,15 @@ pub fn run<C: Connector>(
                 console.line(line)?;
             }
         }
+        let stored = stored::compare(session, &identity)?;
+        for line in stored_lines(&stored) {
+            console.line(line)?;
+        }
+        let is_stored = stored.iter().all(|own| {
+            own.comparison
+                .as_ref()
+                .is_ok_and(StoredComparison::is_equal)
+        });
         let is_equal = match &manifest {
             Some(manifest) => {
                 let comparison = Comparison::new(manifest, &identity);
@@ -80,7 +90,7 @@ pub fn run<C: Connector>(
             None => true,
         };
         let is_loaded = matches!(load, LoadStatus::Complete | LoadStatus::Loading);
-        Ok(if is_equal && is_loaded {
+        Ok(if is_equal && is_stored && is_loaded {
             Status::Success
         } else {
             Status::Findings
@@ -104,6 +114,47 @@ fn print(comparison: &Comparison, console: &mut Console<'_>) -> Result<(), Failu
     console.line(compared("firmware", &comparison.firmware))?;
     console.line(compared("config", &configuration.config))?;
     console.line(compared("parameters", &configuration.parameters))
+}
+
+/// Returns what the files of the device and its configuration are, compared with the manifests
+/// on the device.
+fn stored_lines(stored: &[Stored]) -> Vec<String> {
+    if stored.is_empty() {
+        return vec!["manifest: none".to_owned()];
+    }
+    stored.iter().flat_map(lines_of).collect()
+}
+
+fn lines_of(stored: &Stored) -> Vec<String> {
+    let Stored { path, comparison } = stored;
+    let reason = |failure: &nf_device::Failure| failure::messages(failure).join("; ");
+    let running = match comparison {
+        Err(failure) => return vec![format!("files of {path}: not checked, {}", reason(failure))],
+        Ok(StoredComparison::Different(files)) => {
+            let line = |file: &stored::StoredDifference| {
+                let kind = match &file.kind {
+                    DifferenceKind::Content => "differs".to_owned(),
+                    DifferenceKind::Missing => "missing".to_owned(),
+                    DifferenceKind::NotChecked(error) => format!("not checked, {error}"),
+                };
+                format!("files of {path}: {} {kind}", file.path)
+            };
+            return files.iter().map(line).collect();
+        }
+        Ok(StoredComparison::Equal(running)) => running,
+    };
+    let state = match running {
+        StoredRunning::Manifest | StoredRunning::Incomplete => None,
+        StoredRunning::BeforeRestart => Some("not running, loaded at next restart".to_owned()),
+        StoredRunning::OtherInternal => Some("not running, other files in /int".to_owned()),
+        StoredRunning::NotChecked(failure) => Some(format!(
+            "not running, next restart not checked, {}",
+            reason(failure)
+        )),
+    };
+    let files = format!("files of {path}: equal");
+    let state = state.map(|state| format!("config of {path}: {state}"));
+    [files].into_iter().chain(state).collect()
 }
 
 fn compared<E: Display, F>(name: &str, compared: &Compared<E, F>) -> String {

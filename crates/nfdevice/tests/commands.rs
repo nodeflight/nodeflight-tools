@@ -79,6 +79,7 @@ heap: 1024 of 65536 bytes
 schedule  runs  period us  max  exec us  max
 fast      0     -          -    -        -
 slow      0     -          -    -        -
+files of /ext/nf/main.nfman: equal
 "
         ),
         "{}",
