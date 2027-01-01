@@ -238,7 +238,9 @@ starts the firmware again. `Setup::has_boot_loader` turns off the operation.
 | `DecodeError` | Decoding of a packet. `OldFirmware`: the reply to `STATE GET_HEALTH` ends before the cause of the last start, so the firmware needs an update |
 | `Failure`, `ResetRefusal`, `BootLoaderRefusal` | The device; `Unknown` keeps a number that the specification does not define |
 
-`NoReply` leaves open whether the device executed the request.
+`NoReply` leaves open whether the device executed the request. `NotOpened` is the missing reply to
+the request that opens a session. A device with another protocol version can be silent as well;
+the client does not detect this.
 
 ## Limits
 

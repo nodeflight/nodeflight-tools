@@ -121,6 +121,7 @@ fn is_in_boot_loader(left: &Left) -> bool {
         | Left::Running
         | Left::Refused { .. }
         | Left::Restarted
+        | Left::Mute(_)
         | Left::Started(_) => false,
     }
 }

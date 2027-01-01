@@ -722,7 +722,8 @@ for the ways back.
 | `program incomplete, only boot loader runs` | Repeat with the printed command, or restore the backup if the update wrote one. After a loss of power, the boot button is needed first |
 | `program possibly incomplete` | Same. The device was gone before it told whether a change took place |
 | `flash complete, boot loader runs` | A reset or a power cycle starts the new firmware |
-| `flash complete, firmware started` | The firmware did not answer or has another build ID. Check the USB cable and the name of the port, reset the board, or, if the update wrote a backup, restore it after the boot button |
+| `firmware written and checked, but no reply after start` | The flash has the new content. The firmware can have another version of the protocol, which this `nfdevice` does not detect: run [`info`](#info) of the `nfdevice` that belongs to the release of the firmware. Without an answer there, check the USB cable and the name of the port, and reset the board. If the update wrote a backup, it can be restored after the boot button |
+| `flash complete, firmware started` | The firmware has another build ID. Check the name of the port, reset the board, or, if the update wrote a backup, restore it after the boot button |
 
 The start of the program is erased first and written last, so an interrupted update
 leaves no firmware that starts and is incomplete. A killed `nfdevice` prints
@@ -839,7 +840,7 @@ Diagnostics of project files and netlists have the
 | - | - |
 | `usage error` | Wrong arguments; the usage follows where it is known |
 | `port error` | The port cannot be opened: missing, in use, or without permission |
-| `transport error`, `timeout error` | The device is gone or does not answer |
+| `transport error`, `timeout error` | The device is gone or does not answer. `No reply to MGMT SESSION_ID`: nothing answered the first request. The port can be a wrong one, or the firmware can have another version of the protocol: use the tool of its release |
 | `device error`, `reset error` | The device refuses a request |
 | `protocol error` | The device sends a packet that does not follow the protocol. `Firmware too old for this program`: the firmware does not report the cause of its last start. Update the firmware with [`update`](#update) |
 | `remove error` | See [rm](#rm): the file is missing, is a directory, or needs `--used` |

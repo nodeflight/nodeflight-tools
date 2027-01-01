@@ -590,7 +590,7 @@ fn a_firmware_that_does_not_answer() {
     case.start(&mut update);
     let within = Duration::from_secs(20);
     assert_refused(&update, &Refused::NoAnswer { within });
-    assert!(matches!(end(&update).left(), Some(Left::Started(_))));
+    assert!(matches!(end(&update).left(), Some(Left::Mute(_))));
     assert_eq!(end(&update).ways(), [Way::TryAgain, Way::RestoreBackup]);
     case.board.conditions().hangs.set(false);
     case.board.press_button();

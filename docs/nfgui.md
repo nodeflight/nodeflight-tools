@@ -1101,7 +1101,7 @@ The editor reads the state once per second. The panel has the values of
 | The device is silent, or the port is gone | The panel shows `Link to device lost` with the reason and the last state. The editor looks for the device each second until `Disconnect` |
 | The device comes back | The connection goes on, also at another path. A restart counts in `Restarts` |
 | Another chip answers at the port, such as another board at the same debug probe | `[device error]: Connection ended, other chip at <port>: expected ID <id>, found <id>`. The editor asks the other device for nothing but the ID |
-| The port does not open, or nothing answers at the first attempt | The connection ends, and the panel has the reason. Below a silent port, it names the other ports of the same USB device |
+| The port does not open, or nothing answers at the first attempt | The connection ends, and the panel has the reason. A firmware with another version of the protocol can be silent as well: use the editor of its release. Below a silent port, the panel names the other ports of the same USB device |
 
 A USB device that restarts can get another path. The editor therefore looks for a lost device at
 the port with its USB serial number and interface number, and opens no port of another device.
@@ -1706,6 +1706,10 @@ The window tells the reason and what the board has now, and has buttons for the 
 | `Try again` | Back to the question. The source is read again |
 | `Restore backup` | Back to the question, with the backup of the failed update as the source |
 | `Board in boot loader` | Reads the board that is in the boot loader now |
+
+`Firmware written and checked, but no reply after start` tells that the flash has the new content.
+The firmware can have another version of the protocol, which the editor does not detect: connect
+with the tools of its release before a repair.
 
 A board that stays in the boot loader ends the connection. After an interrupted write, no firmware
 starts. The window then keeps what it needs for a repair, also while it is closed, and the panel

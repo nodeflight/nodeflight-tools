@@ -359,6 +359,7 @@ loader](#boards-in-the-boot-loader):
 | `Restarted` | Not changed: the old firmware was started again |
 | `Changing` | The program is incomplete, or possibly so. `recovery` has the target, and the backup if it restores the old firmware |
 | `Complete` | In the boot loader, with the new content |
+| `Mute` | The new content was compared and started, and no firmware answered |
 | `Started` | The new content was started, and the firmware did not answer as expected |
 
 ## Values

@@ -312,6 +312,7 @@ fn ways_can_work() {
         (Left::Restarted, &[Way::TryAgain]),
         (changing, &[Way::Look]),
         (Left::Complete, both),
+        (Left::Mute(recovery()), both),
         (Left::Started(recovery()), both),
     ] {
         let mut update = case.question();

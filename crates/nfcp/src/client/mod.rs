@@ -146,7 +146,10 @@ impl<T: Transport, C: Clock> Client<T, C> {
             let id = self.session_ids.u32(1..);
             let refreshed = self.clock.now();
             self.transport.write(&frame::ABORT)?;
-            let reply = self.request(&SessionId(id))?;
+            let reply = self.request(&SessionId(id)).map_err(|error| match error {
+                Error::NoReply { .. } => Error::NotOpened,
+                error => error,
+            })?;
             self.log_source = LogSource::Own;
             match reply {
                 SessionReply::Opened(information) => {

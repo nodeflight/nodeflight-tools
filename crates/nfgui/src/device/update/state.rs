@@ -844,7 +844,9 @@ impl End {
     /// Returns the backup that a repair can bring back.
     fn backup(&self) -> Option<&Path> {
         let recovery = match self.left()? {
-            Left::Changing { recovery, .. } | Left::Started(recovery) => recovery,
+            Left::Changing { recovery, .. } | Left::Mute(recovery) | Left::Started(recovery) => {
+                recovery
+            }
             Left::Absent
             | Left::Silent
             | Left::Running
@@ -886,6 +888,7 @@ impl End {
                     | Left::Unanswered { .. }
                     | Left::Changing { .. }
                     | Left::Complete
+                    | Left::Mute(_)
                     | Left::Started(_),
                 ),
             ) => (true, !is_repair),

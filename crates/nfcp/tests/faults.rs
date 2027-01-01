@@ -116,6 +116,19 @@ fn request_is_given_up_after_three_attempts() {
 }
 
 #[test]
+fn a_silent_device_does_not_open() {
+    let simulator = Simulator::new(setup());
+    simulator.inject(Fault::LoseRequest, on(SESSION_ID).times(10));
+    let error = client(&simulator).open().unwrap_err();
+    assert!(matches!(error, Error::NotOpened), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "[timeout error]: No reply to MGMT SESSION_ID: other protocol version possible, \
+         try tool of firmware release"
+    );
+}
+
+#[test]
 fn late_replies_are_dropped() {
     let simulator = Simulator::new(setup());
     let mut client = client(&simulator);

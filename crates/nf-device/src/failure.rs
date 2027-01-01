@@ -178,6 +178,7 @@ pub fn is_silent(error: &Error) -> bool {
         error,
         Error::Transport(_)
             | Error::NoReply { .. }
+            | Error::NotOpened
             | Error::LinkLost
             | Error::NoSessionInformation
             | Error::RestartTimeout

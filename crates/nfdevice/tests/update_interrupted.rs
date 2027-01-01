@@ -123,6 +123,7 @@ impl Case {
             // The device was gone before it told the end of the change.
             (says("device: program possibly incomplete"), true),
             (says("device: flash complete"), is_new),
+            (says("device: firmware written and checked"), is_new),
         ];
         let named: Vec<_> = states.iter().filter(|(is_named, _)| *is_named).collect();
         assert_eq!(named.len(), 1, "{place}");

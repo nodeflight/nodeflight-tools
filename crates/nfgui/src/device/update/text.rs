@@ -400,6 +400,12 @@ pub fn left(left: &Left) -> Vec<Line> {
             warning(BUTTON),
         ],
         Left::Complete => vec![note("Flash complete, boot loader runs"), note(POWER)],
+        Left::Mute(_) => vec![
+            note("Firmware written and checked, but no reply after start"),
+            note("Other protocol version possible, try tools of firmware release"),
+            note("Or check USB cable. Reset or power cycle starts firmware again"),
+            note("Another write needs boot loader, started with boot button"),
+        ],
         Left::Started(_) => vec![
             note("Flash complete, firmware started"),
             note("Check USB cable. Reset or power cycle starts firmware again"),

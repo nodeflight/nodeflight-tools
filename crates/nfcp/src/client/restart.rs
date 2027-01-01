@@ -38,6 +38,7 @@ fn is_transient(error: &Error) -> bool {
         error,
         Error::Transport(_)
             | Error::NoReply { .. }
+            | Error::NotOpened
             | Error::LinkLost
             | Error::SessionRestarted
             | Error::NoSessionInformation

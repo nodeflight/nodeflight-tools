@@ -305,8 +305,16 @@ impl<C: Connector> Job<'_, C> {
             }
         };
         client.leave()?;
-        *left = Left::Started(recovery);
-        self.verify(firmware, observer)
+        let result = self.verify(firmware, observer);
+        *left = match &result {
+            Err(Reason::Failed(Failure::Update(refused)))
+                if matches!(**refused, Refused::NoAnswer { .. }) =>
+            {
+                Left::Mute(recovery)
+            }
+            _ => Left::Started(recovery),
+        };
+        result
     }
 
     /// Starts the unchanged firmware after a stop that came before the boot loader was

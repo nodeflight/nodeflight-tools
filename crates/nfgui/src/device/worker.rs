@@ -1017,7 +1017,7 @@ impl<K: Clock> Server<K> {
         let patience = self.patience.clone();
         let mut client = Client::new(port, &*patience);
         let session = client.open().map_err(|error| match error {
-            Error::NoReply { .. } => Miss::Silent(error.to_string()),
+            Error::NotOpened => Miss::Silent(error.to_string()),
             error => Miss::Failed(error.to_string()),
         })?;
         self.port.path = path;

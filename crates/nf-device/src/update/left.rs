@@ -63,6 +63,9 @@ pub enum Left {
     },
     /// In the boot loader, with the new content.
     Complete,
+    /// Left the boot loader for the new content, which did not answer over NFCP.
+    /// The flash was compared before the start.
+    Mute(Recovery),
     /// Left the boot loader for the new content.
     Started(Recovery),
 }

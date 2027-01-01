@@ -105,6 +105,15 @@ pub fn print(left: &Left, content: &str, console: &mut Console<'_>) {
             line("device: flash complete, boot loader runs"),
             line(POWER),
         ],
+        Left::Mute(recovery) => vec![
+            line("device: firmware written and checked, but no reply after start"),
+            line("device: other protocol version possible, try nfdevice of firmware release"),
+            line("device: or check USB cable, reset or power cycle starts firmware again"),
+            restore(
+                "or start boot loader with boot button, and restore old firmware",
+                recovery,
+            ),
+        ],
         Left::Started(recovery) => vec![
             line("device: flash complete, firmware started"),
             line("device: check USB cable, reset or power cycle starts firmware again"),

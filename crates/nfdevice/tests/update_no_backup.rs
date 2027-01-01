@@ -249,8 +249,9 @@ fn a_firmware_that_does_not_return_offers_no_restore() {
     let case = Case::new("no_backup_hangs");
     case.board.conditions().hangs.set(true);
     let output = case.update(&[&case.deployment]).expect(1);
-    let expected = "device: flash complete, firmware started\n\
-                    device: check USB cable, reset or power cycle starts firmware again\n";
+    let expected = "device: firmware written and checked, but no reply after start\n\
+                    device: other protocol version possible, try nfdevice of firmware release\n\
+                    device: or check USB cable, reset or power cycle starts firmware again\n";
     assert!(output.err.ends_with(expected), "{}", output.err);
     assert!(!output.err.contains("--restore"), "{}", output.err);
 }

@@ -19,8 +19,9 @@
 use std::{fmt, io};
 
 use crate::file::{DevicePath, PathError};
-use crate::mgmt::{BootLoaderRefusal, RejectionKind, ResetRefusal};
+use crate::mgmt::{BootLoaderRefusal, RejectionKind, ResetRefusal, SessionId};
 use crate::monitor::Source;
+use crate::operation::Operation;
 use crate::state::ChipId;
 
 /// Status code of a response other than `OK` (section 6 of the
@@ -149,6 +150,9 @@ pub enum Error {
     /// The device did not answer a request in any of the attempts. Whether it
     /// executed the request is unknown.
     NoReply { operation: &'static str },
+    /// Nothing answered the request that opens a session. A device with another protocol
+    /// version can be silent as well, and the client cannot tell the causes apart.
+    NotOpened,
     /// The device did not answer the requests that keep the session alive.
     LinkLost,
     /// The device opened the session anew, after a restart or a timeout. The
@@ -224,6 +228,12 @@ impl fmt::Display for Error {
         match self {
             Self::Transport(error) => write!(f, "[transport error]: {error}"),
             Self::NoReply { operation } => write!(f, "[timeout error]: No reply to {operation}"),
+            Self::NotOpened => write!(
+                f,
+                "[timeout error]: No reply to {}: other protocol version possible, \
+                 try tool of firmware release",
+                SessionId::NAME
+            ),
             Self::LinkLost => f.write_str("[link error]: No reply from device"),
             Self::SessionRestarted => {
                 f.write_str("[session error]: Session state lost, device restarted or timed out")

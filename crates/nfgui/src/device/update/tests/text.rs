@@ -116,6 +116,12 @@ fn every_state_that_is_left() {
             "Flash complete, boot loader runs|Reset or power cycle starts firmware",
         ),
         (
+            Left::Mute(recovery()),
+            "Firmware written and checked, but no reply after start|Other protocol version \
+             possible, try tools of firmware release|Or check USB cable. Reset or power cycle \
+             starts firmware again|Another write needs boot loader, started with boot button",
+        ),
+        (
             Left::Started(recovery()),
             "Flash complete, firmware started|Check USB cable. Reset or power cycle starts \
              firmware again|Another write needs boot loader, started with boot button",

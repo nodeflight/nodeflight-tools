@@ -812,7 +812,8 @@ fn a_silent_port_names_the_other_one_of_the_device() {
         editor.press("Connect");
     };
     let mut editor = bench.open(&place);
-    let silent = "[timeout error]: No reply to MGMT SESSION_ID";
+    let silent = "[timeout error]: No reply to MGMT SESSION_ID: other protocol version possible, \
+                  try tool of firmware release";
     for (ports, line) in [
         (
             vec![port("log", 2), port(PORT, 0)],

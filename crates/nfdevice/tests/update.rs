@@ -814,8 +814,9 @@ fn a_firmware_that_does_not_return() {
     let output = case.update(&[]).expect(1);
     let expected = format!(
         "[update error]: No answer over NFCP within 20 s after start\n\
-         device: flash complete, firmware started\n\
-         device: check USB cable, reset or power cycle starts firmware again\n\
+         device: firmware written and checked, but no reply after start\n\
+         device: other protocol version possible, try nfdevice of firmware release\n\
+         device: or check USB cable, reset or power cycle starts firmware again\n\
          device: or start boot loader with boot button, and restore old firmware: nfdevice update \
          --restore {} --dfu --target stm32f746xg\n",
         case.backup.display()
