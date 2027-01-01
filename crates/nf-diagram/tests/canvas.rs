@@ -728,8 +728,8 @@ fn a_read_only_graph_refuses_changes_and_opens_instances() {
 #[test]
 fn stripes_follow_the_theme() {
     for (theme, colours) in [
-        (Theme::Light, [[0x1f, 0x5f, 0xa8], [0xd9, 0x6c, 0x06]]),
-        (Theme::Dark, [[0x6c, 0xb0, 0xf5], [0xff, 0x9f, 0x45]]),
+        (Theme::Light, [[0x2d, 0x5a, 0xd2], [0xc3, 0x87, 0x3c]]),
+        (Theme::Dark, [[0x78, 0x87, 0xff], [0xb4, 0x78, 0x5a]]),
     ] {
         let mut test = Test::new(TEXT);
         test.0.ctx.set_theme(theme);
@@ -1226,7 +1226,7 @@ fn a_dot_names_its_schedule() {
     let scale = block.width() / 40.0;
     // At 45 degrees, 5.5 units from the circle.
     let away = (20.0 + 5.5) * scale * std::f32::consts::FRAC_1_SQRT_2;
-    let blue = Color32::from_rgb(0x1f, 0x5f, 0xa8);
+    let blue = Color32::from_rgb(0x2d, 0x5a, 0xd2);
     test.0.ctx.set_theme(Theme::Light);
     test.0.run();
     let place = block.center() + vec2(away, -away);

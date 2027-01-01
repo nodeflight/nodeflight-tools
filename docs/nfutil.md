@@ -870,11 +870,11 @@ graph.
   when a wire or a text is there.
 - Blocks without schedule or of an unknown module have no stripe, nor have blocks
   that are too small for one.
-- The schedules of a graph take eight colours in the order of the file: blue,
-  orange, green, purple, red, teal, olive, brown. The pattern of the stripe tells
-  them apart without colours: solid, dashed, dotted, dash-dotted, and again from
-  the fifth. The ninth schedule is blue again, but dashed. The 33rd has the look
-  of the first.
+- The schedules of a graph take eight colours in the order of the file. The colours
+  stay apart with the common kinds of colour blindness: deuteranopia, protanopia and
+  tritanopia. The pattern of the stripe tells schedules apart without colours: solid,
+  dashed, dotted, dash-dotted, and again from the fifth. The ninth schedule has the
+  colour of the first again, but is dashed. The 33rd has the look of the first.
 - The dot has a form per pattern: a disc for solid, a ring for dashed, a ring with a
   point for dotted, and a half-filled ring for dash-dotted.
 - A triangle with an exclamation mark at a corner of a block is the sign of a module of the

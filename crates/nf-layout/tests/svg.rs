@@ -128,7 +128,7 @@ block u module=none { at 0 200; input a from=\"b.out\"; input b from=\"u.x\"; }"
     assert_eq!(svg.matches("stroke-dasharray").count(), 1);
     assert_eq!(svg.matches("<polyline").count(), 4);
     // The two blocks and the legend have the stripe of the schedule.
-    assert_eq!(svg.matches("fill=\"#1f5fa8\"").count(), 3);
+    assert_eq!(svg.matches("fill=\"#2d5ad2\"").count(), 3);
     assert_eq!(svg.matches("<title>schedule s</title>").count(), 2);
 }
 
