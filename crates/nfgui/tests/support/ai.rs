@@ -169,12 +169,23 @@ pub fn admit(editor: &mut Editor, level: &str) -> Client {
 /// Runs calls while the window shows frames.
 #[track_caller]
 pub fn during<T: Send>(editor: &mut Editor, calls: impl FnOnce() -> T + Send) -> T {
+    during_with(editor, calls, |_| {})
+}
+
+/// Runs calls while the window shows frames, and does a step after each of them.
+#[track_caller]
+pub fn during_with<T: Send>(
+    editor: &mut Editor,
+    calls: impl FnOnce() -> T + Send,
+    mut step: impl FnMut(&mut Editor),
+) -> T {
     thread::scope(|scope| {
         let calls = scope.spawn(calls);
         let end = Instant::now() + PATIENCE;
         while !calls.is_finished() {
             assert!(Instant::now() < end, "call has no end");
             editor.steps(1);
+            step(editor);
             thread::sleep(Duration::from_millis(1));
         }
         calls.join().expect("calls have a result")

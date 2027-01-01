@@ -438,6 +438,7 @@ fn a_client_learns_nothing_of_an_update() {
     // The harness starts its renderer with the first picture, which can take seconds.
     bench.editor.harness.render().expect("window has a picture");
     let client = ai::admit(&mut bench.editor, "Edit");
+    ai::switch_device(&mut bench.editor);
     bench.connect();
     bench.open();
     bench.choose();
@@ -480,6 +481,10 @@ fn a_client_learns_nothing_of_an_update() {
     let title = title.last().expect("dialog has a title").rect();
     assert!(is_covered(&shoot(&mut bench.editor, &client), title));
     bench.editor.press("Back");
+    let link = ai::during(&mut bench.editor, || {
+        client.json("get_device", &serde_json::json!({}))
+    });
+    assert_eq!(link, serde_json::json!({"link": "update"}));
 
     bench.paced.release();
     bench.until("end", |editor| editor.has(UPDATED));

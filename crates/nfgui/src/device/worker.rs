@@ -17,9 +17,10 @@
 //! Thread that owns the port of a device and does everything on it, one action after
 //! another.
 
+mod capture;
 mod plot;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -57,8 +58,10 @@ use super::job::{Assignment, Kind};
 use super::log::{self, Gap};
 use super::update::{self, Aftermath};
 use crate::host::Wake;
+use capture::Capture;
 use plot::Plot;
 
+pub use capture::{Abort, Captured, Wanted as WantedCapture};
 pub use plot::{News, Plotted};
 
 /// Time between two readings of the state.
@@ -87,7 +90,8 @@ const BOARD: &str = "/int/board.nfboard";
 pub struct Ticket(pub u64);
 
 /// Work of the thread for the window. Each one except [`Request::Cancel`],
-/// [`Request::Show`], [`Request::Plot`] and [`Request::Job`] has its [`Answer`].
+/// [`Request::Show`], [`Request::Plot`], [`Request::Capture`], [`Request::EndCapture`] and
+/// [`Request::Job`] has its [`Answer`].
 /// Only a [`Job::Set`], a job and an [`Errand::Restart`] change the device.
 #[derive(Debug)]
 pub enum Request {
@@ -119,6 +123,11 @@ pub enum Request {
     /// Streams these signals from now on, in place of the last ones. `None` ends the stream. The
     /// thread sends [`Message::Plot`].
     Plot(Option<Plotted>),
+    /// Reads samples for an AI client. The thread sends [`Message::Captured`]. The start of a
+    /// plot ends the read.
+    Capture(WantedCapture),
+    /// Ends the read for a client, if it still runs.
+    EndCapture,
     Errand(Errand),
     /// Gives up the port for a job, and looks for the device again after it. The job has its own
     /// way for reports. A deployment that comes while there is no session ends without a start.
@@ -313,6 +322,11 @@ pub enum Message {
         ticket: Ticket,
         news: Result<News, String>,
     },
+    /// End of a [`Request::Capture`].
+    Captured {
+        ticket: Ticket,
+        result: Result<Captured, Abort>,
+    },
     /// A job of this kind has the port. The thread looks for the device after it.
     Working(Kind),
     /// The device is out of reach. The thread tries again.
@@ -385,6 +399,7 @@ impl<C: Connector + Send + Sync> DeviceAccess for C {
             waiting: VecDeque::new(),
             sought: None,
             plotted: None,
+            capture: None,
             restarts: 0,
             losses: 0,
         };
@@ -815,6 +830,8 @@ struct Server<K> {
     sought: Option<Sought>,
     /// Signals of the plot of the window. They outlive a session.
     plotted: Option<Plotted>,
+    /// Read for an AI client, which ends with the session.
+    capture: Option<Capture<K>>,
     /// Restarts of the device since the connection.
     restarts: usize,
     losses: usize,
@@ -902,6 +919,7 @@ impl<K: Clock> Server<K> {
                 let answer = errand.refuse(Change::Interrupted.since_request());
                 self.outbox.send(Message::Answer(answer));
             }
+            Request::Capture(wanted) => self.refuse_capture(&wanted, Abort::LinkLost),
             // An assignment reports its end by itself.
             request => drop(request),
         }
@@ -1102,6 +1120,14 @@ impl<K: Clock> Server<K> {
         };
         let mut plot = Plot::default();
         let mut result = self.serve(session, chip, &mut work, &mut live, &mut plot);
+        if let Err(halt) = &result {
+            self.lose_capture(match halt {
+                Halt::Error(Error::SessionRestarted) | Halt::Restarted => Abort::Restart,
+                Halt::Error(_) => Abort::LinkLost,
+                // The session closes before the job, which ends the stream as well.
+                Halt::Job(assignment) => Abort::Job(assignment.kind()),
+            });
+        }
         if let Err(Halt::Job(assignment)) = result {
             let ended = end_streams(session, &mut live, &mut plot);
             result = Err(match (assignment, ended) {
@@ -1188,6 +1214,9 @@ impl<K: Clock> Server<K> {
                             stage: Stage::Unloaded,
                         };
                         *plot = Plot::default();
+                        self.lose_capture(Abort::Restart);
+                    } else if !is_complete {
+                        self.end_capture(session, Abort::Load)?;
                     }
                     live.follow_load(session, is_complete)?;
                     plot.follow_load(session, is_complete)?;
@@ -1256,10 +1285,10 @@ impl<K: Clock> Server<K> {
         }
     }
 
-    /// Reads the samples of the plot and the present values for the window until `timeout`, or
+    /// Reads the samples of the plot and of a client and the present values until `timeout`, or
     /// ends them. Returns `false` without a complete wait when there is nothing to read.
     fn show_streams<T: Transport, C: Clock>(
-        &self,
+        &mut self,
         session: &mut Session<'_, T, C>,
         chip: &Option<ChipId>,
         live: &mut Live<K>,
@@ -1267,22 +1296,25 @@ impl<K: Clock> Server<K> {
         timeout: Duration,
     ) -> Result<bool, Error> {
         // The session keeps the samples that arrive during the wait for the values.
-        let is_last = self.sought.is_none();
-        let own = if is_last { timeout } else { Duration::ZERO };
-        let has_plot = self.show_plot(session, chip, plot, live.monitor(), own)?;
-        let claimed = plot.monitor();
-        let has_live = self.show_live(session, chip, live, claimed, timeout)?;
-        Ok(has_live || (has_plot && is_last))
+        let wait = |is_last| if is_last { timeout } else { Duration::ZERO };
+        let has_sources = self.sought.is_some();
+        let is_last = !has_sources && self.capture.is_none();
+        let has_plot = self.show_plot(session, chip, plot, live.monitor(), wait(is_last))?;
+        let has_capture = self.show_capture(session, plot, live.monitor(), wait(!has_sources))?;
+        let claimed = plot.monitor().into_iter().chain(self.capture_monitor());
+        let has_live = self.show_live(session, chip, live, claimed.collect(), timeout)?;
+        Ok(has_live || (has_capture && !has_sources) || (has_plot && is_last))
     }
 
     /// Reads present values for the window until `timeout`, or ends them. Returns `false`
-    /// without any wait when there is nothing to read. `claimed` is the monitor of the plot.
+    /// without any wait when there is nothing to read. `claimed` has the monitors of the plot and
+    /// of a client.
     fn show_live<T: Transport, C: Clock>(
         &self,
         session: &mut Session<'_, T, C>,
         chip: &Option<ChipId>,
         live: &mut Live<K>,
-        claimed: Option<u8>,
+        claimed: BTreeSet<u8>,
         timeout: Duration,
     ) -> Result<bool, Error> {
         let run = self.run_of(chip);
@@ -1309,7 +1341,7 @@ impl<K: Clock> Server<K> {
             },
             Stage::Running(values) => {
                 values.show(sought.sources.iter().cloned());
-                values.advance(session, &claimed.into_iter().collect(), timeout)
+                values.advance(session, &claimed, timeout)
             }
         };
         match result {
@@ -1377,7 +1409,14 @@ impl<K: Clock> Server<K> {
                 Request::Show(sought) => {
                     self.sought = Some(sought).filter(|own| !own.sources.is_empty());
                 }
-                Request::Plot(plotted) => self.plotted = plotted,
+                Request::Plot(plotted) => {
+                    self.plotted = plotted;
+                    if self.plotted.is_some() {
+                        self.end_capture(session, Abort::Plot)?;
+                    }
+                }
+                Request::Capture(wanted) => self.begin_capture(wanted),
+                Request::EndCapture => self.cancel_capture(session)?,
                 Request::List { ticket, folder } => work.listings.push_back(Listing {
                     ticket,
                     folder,
@@ -1478,7 +1517,8 @@ impl<K: Clock> Server<K> {
     ) -> (Result<LoadStatus, Fault>, Option<Halt>) {
         // The restart drops the lines from before.
         self.pass_log(session);
-        if let Err(error) = end_streams(session, live, plot) {
+        let ended = self.end_capture(session, Abort::Restart);
+        if let Err(error) = ended.and_then(|()| end_streams(session, live, plot)) {
             let fault = Fault::Failed(vec![error.to_string()]);
             return (Err(fault), Some(Halt::Error(error)));
         }

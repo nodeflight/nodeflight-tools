@@ -27,7 +27,7 @@ use nfcp::state::ChipId;
 
 use super::compare::{Basis, Place, Relation, Verdict};
 use super::worker::End;
-use super::{Act, Board, Cause, DeployWanted, Device, Link, Live, files, params};
+use super::{Act, Board, Cause, DeployWanted, Device, Link, files, params};
 use crate::bars::counted;
 use crate::command::{Request, ViewCommand};
 use crate::dock::PanelKind;
@@ -105,7 +105,7 @@ fn buttons(ui: &mut Ui, device: &Device, document: Option<&Document>, requests: 
         let barrier = device.restart_barrier();
         ask(ui, DeployWanted::Restart, restart, barrier, requests);
     });
-    live(ui, &device.live, requests);
+    live(ui, device, requests);
     device.updates.summary(ui);
     if device.deployments.is_leaving() {
         let text = "Deployment failed. The device is asked for its state, which can take minutes";
@@ -183,7 +183,8 @@ fn content(ui: &mut Ui, view: View<'_>, document: Option<&Document>, requests: &
 
 /// Shows the switch for the values at the wires, and what keeps them away. The text comes and goes
 /// without the user: in a line of its own, it would move the buttons below.
-fn live(ui: &mut Ui, live: &Live, requests: &mut Vec<Request>) {
+fn live(ui: &mut Ui, device: &Device, requests: &mut Vec<Request>) {
+    let live = device.live();
     ui.horizontal(|ui| {
         let mut is_on = live.is_on();
         let switch = ui.checkbox(&mut is_on, "Live values");
@@ -192,10 +193,12 @@ fn live(ui: &mut Ui, live: &Live, requests: &mut Vec<Request>) {
             requests.push(Request::View(ViewCommand::ShowLiveValues(is_on)));
         }
         let refused = live.refused().count();
-        let text = match (live.reason(), refused) {
-            (Some(reason), _) => reason.to_owned(),
-            (None, 0) => return,
-            (None, _) => format!("{} without a value", counted(refused, "source")),
+        let capture = device.capture_text(ui.ctx());
+        let text = match (capture, live.reason(), refused) {
+            (Some(text), ..) => text,
+            (None, Some(reason), _) => reason.to_owned(),
+            (None, None, 0) => return,
+            (None, None, _) => format!("{} without a value", counted(refused, "source")),
         };
         let label = Label::new(RichText::new(&text).weak()).truncate();
         let label = ui.add(label.show_tooltip_when_elided(false));

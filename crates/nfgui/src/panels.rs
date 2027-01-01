@@ -138,8 +138,11 @@ impl Panels<'_> {
         });
         self.private.extend(shown.inner.places);
         *self.describes_value = shown.inner.describes_value;
-        if let Some(reason) = live.reason() {
-            let place = note(ui, shown.response.rect, reason);
+        // A client can have taken the monitor of the values.
+        let device = self.device.device;
+        let capture = live.is_on().then(|| device.capture_text(ui.ctx()));
+        if let Some(text) = capture.flatten().as_deref().or(live.reason()) {
+            let place = note(ui, shown.response.rect, text);
             if self.device.device.is_private() {
                 self.private.push(place);
             }

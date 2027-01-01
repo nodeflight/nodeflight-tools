@@ -22,7 +22,7 @@ use nf_app::{Additions, Revisions, Workspace};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
-use crate::device::{DeviceAnswer, DeviceError, DeviceQuestion};
+use crate::device::{DeviceAnswer, DeviceError, DeviceQuestion, PendingValues, ValuesQuestion};
 use crate::host::{EditError, Host, Unavailable};
 
 /// Host with a window, which clients look at and point the user to items in.
@@ -66,6 +66,10 @@ pub trait Editor: Host {
     /// Without the permission of the user for the device, each question has
     /// [`DeviceError::Denied`], also when there is no device.
     fn read_device(&mut self, question: DeviceQuestion) -> Result<DeviceAnswer, DeviceError>;
+
+    /// Begins a read of live values, under the same permission. The caller waits for the values
+    /// with the result, while the host is free for other calls.
+    fn begin_values(&mut self, question: ValuesQuestion) -> Result<PendingValues, DeviceError>;
 }
 
 /// Picture of the content of a window.

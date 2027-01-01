@@ -24,7 +24,7 @@ use nf_app::{Additions, Applied, Basis, BatchError, Origin, View, Workspace};
 
 use crate::answer::{EditAnswer, Failure, PreviewAnswer, ViewAnswer, ViewFailure};
 use crate::arguments::{Batch, Edit, Pointer, StepArguments};
-use crate::device::{DeviceAnswer, DeviceQuestion};
+use crate::device::{DeviceAnswer, DeviceQuestion, DeviceValues, ValuesQuestion};
 use crate::editor::{Editor, Panel, Picture, Question, Target};
 use crate::host::{Held, Host};
 
@@ -164,6 +164,15 @@ impl<H: Editor> Project<H> {
             host.read(|workspace| workspace.view(Origin::Ai).map(|_| ()))??;
             Ok(host.read_device(question)?)
         })
+    }
+
+    /// Reads live values of the device. Other calls go on in the meantime.
+    pub(crate) fn values(&self, question: ValuesQuestion) -> Result<DeviceValues, Failure> {
+        let values = self.with_host(|host| {
+            host.read(|workspace| workspace.view(Origin::Ai).map(|_| ()))??;
+            Ok::<_, Failure>(host.begin_values(question)?)
+        })?;
+        Ok(values()?)
     }
 
     /// Points the user to items of a graph.

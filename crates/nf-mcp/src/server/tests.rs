@@ -20,6 +20,7 @@ mod common;
 
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use common::projects::{self, Files};
 use nf_app::command::from_json;
@@ -29,10 +30,11 @@ use serde_json::{Value, json};
 
 use super::{GraphField, Server};
 use crate::answer::LIMIT;
-use crate::arguments::Parameters;
+use crate::arguments::{Parameters, ValuesArguments};
 use crate::device::{
     DeviceAnswer, DeviceError, DeviceLog, DeviceParam, DeviceParams, DeviceQuestion, DeviceState,
-    DeviceValue, LogContent, LogLine, LogRange,
+    DeviceValue, DeviceValues, GapCause, LogContent, LogLine, LogRange, PendingValues, ValueGap,
+    ValueSample, ValueSource, ValuesQuestion,
 };
 use crate::editor::{
     ActiveGraph, Busy, Editor, Item, OpenGraph, Panel, Picture, PictureError, Question, Sight,
@@ -188,6 +190,48 @@ impl Editor for Window {
                 })
             }
         })
+    }
+
+    /// Everything in the answer has the longest text that it can have.
+    fn begin_values(&mut self, question: ValuesQuestion) -> Result<PendingValues, DeviceError> {
+        if !*self.3.lock().expect("no test panics with the lock") {
+            return Err(DeviceError::Denied);
+        }
+        let host = self.0.clone();
+        Ok(Box::new(move || {
+            // Another call can have the host while this one waits.
+            drop(host.try_lock().expect("host is free"));
+            let ValuesQuestion {
+                sources, samples, ..
+            } = question;
+            let at = |index: usize| Duration::from_micros(9_000_001 + index as u64);
+            let sample = (0..samples).map(|index| ValueSample {
+                at: at(index),
+                values: vec![DeviceValue::Float(-f32::MIN_POSITIVE); sources.len()],
+            });
+            let gap = (0..DeviceValues::GAPS).map(|index| ValueGap {
+                at: at(index),
+                missing: u32::MAX,
+                cause: GapCause::Device,
+            });
+            Ok(DeviceValues {
+                run: u64::MAX,
+                schedule: "s".repeat(123),
+                period_us: Some(u64::MAX),
+                decimation: u16::MAX,
+                refused: Vec::new(),
+                sample: sample.collect(),
+                missing: u64::MAX,
+                gap: gap.collect(),
+                source: sources
+                    .into_iter()
+                    .map(|name| ValueSource {
+                        name,
+                        value_type: "float",
+                    })
+                    .collect(),
+            })
+        }))
     }
 
     /// The window is hidden while it has no graph open.
@@ -565,10 +609,11 @@ fn the_schema_of_all_commands_is_within_the_limit() {
     assert!(size < LIMIT / 2, "{size} bytes");
 }
 
-const VIEW_TOOLS: [&str; 7] = [
+const VIEW_TOOLS: [&str; 8] = [
     "get_device",
     "get_device_log",
     "get_device_params",
+    "get_device_values",
     "get_screenshot",
     "get_view",
     "set_panel",
@@ -739,4 +784,97 @@ fn the_reads_of_the_device_have_limits() {
         error.ends_with("limit 60000: use a smaller count"),
         "{error}"
     );
+}
+
+fn values(server: &Server<Window>, arguments: Value) -> Result<String, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    let runtime = runtime.expect("system has a runtime");
+    text_of(runtime.block_on(server.get_device_values(Parameters::new(arguments))))
+}
+
+#[test]
+fn a_read_of_live_values_has_limits() {
+    let window = Window::new(&files());
+    let server = Server::of_editor(window.clone());
+    let denied = "[access error]: Cannot read device, not allowed in editor".to_owned();
+    assert_eq!(values(&server, json!({"sources": ["a.out"]})), Err(denied));
+    *window.3.lock().expect("no test panics with the lock") = true;
+
+    let names = |count: usize| (0..count).map(|own| format!("b{own}.out")).collect();
+    for (sources, seconds, rate, headline) in [
+        (
+            names(0),
+            1.0,
+            1,
+            "Invalid number of sources 0, range 1 to 16",
+        ),
+        (
+            names(17),
+            1.0,
+            1,
+            "Invalid number of sources 17, range 1 to 16",
+        ),
+        (vec!["a.out".to_owned(); 2], 1.0, 1, "Repeated source a.out"),
+        (names(1), 0.0, 1, "Invalid seconds 0, range above 0 to 10"),
+        (
+            names(1),
+            10.5,
+            1,
+            "Invalid seconds 10.5, range above 0 to 10",
+        ),
+        (names(1), 1.0, 0, "Invalid rate, range 1 to 500"),
+        (names(1), 1.0, 501, "Invalid rate, range 1 to 500"),
+        (
+            names(1),
+            3.01,
+            500,
+            "Too many numbers, 1505 samples of 1 values and time: 3010 of 3000",
+        ),
+    ] {
+        let arguments = json!({"sources": sources, "seconds": seconds, "rate": rate});
+        let error = format!("[argument error]: {headline}");
+        assert_eq!(values(&server, arguments), Err(error));
+    }
+}
+
+/// No choice within the limits of the arguments is refused for its size after the read.
+#[test]
+fn the_largest_read_of_live_values_is_an_answer() {
+    let window = Window::new(&files());
+    let server = Server::of_editor(window.clone());
+    *window.3.lock().expect("no test panics with the lock") = true;
+    for count in 1..=16 {
+        // The longest name of a source, with characters that JSON writes as two.
+        let sources: Vec<_> = (0..count)
+            .map(|own| format!("{own:02}{}", "\"".repeat(121)))
+            .collect();
+        let samples = ValuesArguments::NUMBERS / (count + 1);
+        // At most 500 samples per second.
+        let seconds = if samples > 300 { 10.0 } else { 1.0 };
+        let rate = samples as u32 / seconds as u32;
+        let arguments = json!({"sources": sources, "seconds": seconds, "rate": rate});
+        let text = values(&server, arguments).expect("read is an answer");
+        assert!(
+            text.len() > LIMIT / 2 && text.len() < LIMIT,
+            "{count}: {}",
+            text.len()
+        );
+    }
+}
+
+#[test]
+fn a_sample_is_a_row_with_its_time() {
+    let row = ValueSample {
+        at: Duration::from_nanos(2_000_400),
+        values: vec![
+            DeviceValue::Float(0.1),
+            DeviceValue::Bool(true),
+            DeviceValue::Int(-7),
+            DeviceValue::Float(f32::NAN),
+            DeviceValue::Float(f32::INFINITY),
+            DeviceValue::Float(f32::NEG_INFINITY),
+        ],
+    };
+    let text = serde_json::to_string(&row).expect("row has a JSON form");
+    assert_eq!(text, r#"[0.002,0.1,true,-7,"NaN","inf","-inf"]"#);
 }

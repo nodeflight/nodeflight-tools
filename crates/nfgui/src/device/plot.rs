@@ -248,7 +248,7 @@ impl Plotting {
 }
 
 /// Returns the sources of the signals with the schedules that compute them. A param has none.
-fn selection(computed: &Computed, wanted: &Wanted) -> Selection {
+pub(super) fn selection(computed: &Computed, wanted: &Wanted) -> Selection {
     let schedule = |name: &String| {
         let (block, _) = name.rsplit_once('.')?;
         let place = computed.places.get(&HierarchicalName::new(block)?)?;

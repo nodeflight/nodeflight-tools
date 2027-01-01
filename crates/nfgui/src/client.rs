@@ -50,13 +50,14 @@ use nf_core::netlist::Directory;
 use nf_mcp::Server;
 use nf_mcp::http::{HttpServer, StartError};
 use nf_mcp::{
-    Busy, DeviceAnswer, DeviceError, DeviceQuestion, EditError, Editor, Held, Panel, Picture,
-    PictureError, Question, Sight, Target, Unavailable, ViewError,
+    Busy, DeviceAnswer, DeviceError, DeviceQuestion, EditError, Editor, Held, Panel, PendingValues,
+    Picture, PictureError, Question, Sight, Target, Unavailable, ValuesQuestion, ViewError,
 };
 use serde_json::json;
 
 use crate::command::ViewCommand;
 use crate::consent::Consent;
+use crate::device::CapturedValues;
 use crate::host::Wake;
 use crate::kept::{KeepError, Kept};
 use crate::picture::{self, DueShot, Shot};
@@ -268,6 +269,7 @@ impl Link {
             Call::Ask(inquiry) => inquiry.claim(),
             Call::Picture(request) => request.claim(),
             Call::Device(request) => request.claim(),
+            Call::Values(request) => request.claim(),
         })
     }
 
@@ -286,6 +288,8 @@ pub enum Call {
     /// The answer is where the picture arrives.
     Picture(Waiting<(), Receiver<Shot>>),
     Device(Waiting<DeviceQuestion, Result<DeviceAnswer, DeviceError>>),
+    /// The answer is where the values arrive.
+    Values(Waiting<ValuesQuestion, Result<Receiver<CapturedValues>, DeviceError>>),
 }
 
 /// Request of a call to the window, with the way back.
@@ -400,6 +404,12 @@ impl Desk {
         // Nothing panics while it has the lock.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn project(&self) -> Result<Arc<Project>, Unavailable> {
+        let sheet = self.sheet();
+        let project = sheet.as_ref().map(|sheet| sheet.project.clone());
+        project.ok_or(Unavailable::Ended)
+    }
 }
 
 /// Side of the server.
@@ -425,9 +435,7 @@ impl Served {
     }
 
     fn project(&self) -> Result<Arc<Project>, Unavailable> {
-        let sheet = self.desk.sheet();
-        let project = sheet.as_ref().map(|sheet| sheet.project.clone());
-        project.ok_or(Unavailable::Ended)
+        self.desk.project()
     }
 
     /// Lets the window answer a request until `end`; `None` when it does not.
@@ -596,6 +604,21 @@ impl Editor for Served {
         // The access can have ended in the meantime.
         self.project().map_err(DeviceError::Unavailable)?;
         answer.ok_or(DeviceError::Silent)?
+    }
+
+    fn begin_values(&mut self, question: ValuesQuestion) -> Result<PendingValues, DeviceError> {
+        self.enter().map_err(DeviceError::Unavailable)?;
+        let patience = question.duration + PATIENCE;
+        let answer = self.request(question, Call::Values, Instant::now() + PATIENCE);
+        let answer = answer.map_err(DeviceError::Unavailable)?;
+        let values = answer.ok_or(DeviceError::Silent)??;
+        let desk = self.desk.clone();
+        Ok(Box::new(move || {
+            let result = values.recv_timeout(patience);
+            // The access can have ended in the meantime, also as the reason for no values.
+            desk.project().map_err(DeviceError::Unavailable)?;
+            result.map_err(|_| DeviceError::Silent)?
+        }))
     }
 }
 

@@ -45,7 +45,9 @@ mod server;
 
 pub use device::{
     DeviceAnswer, DeviceError, DeviceLog, DeviceParam, DeviceParams, DeviceQuestion, DeviceReport,
-    DeviceState, DeviceValue, Heap, LogContent, LogLine, LogRange, Micros, ScheduleReport,
+    DeviceState, DeviceValue, DeviceValues, GapCause, Heap, LogContent, LogLine, LogRange, Micros,
+    PendingValues, RefusedSource, ScheduleReport, ValueGap, ValueSample, ValueSource,
+    ValuesQuestion,
 };
 pub use editor::{
     ActiveGraph, Busy, Editor, Item, OpenGraph, OpenInstance, Panel, Picture, PictureError,

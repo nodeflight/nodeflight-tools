@@ -2160,6 +2160,15 @@ impl App {
             },
         }
         self.dialog = Some(Dialog::Client(dialog));
+        // A window that is covered next has no frame for it.
+        self.restrict_client();
+    }
+
+    /// Ends a read of the device that the user does not allow any more, such as with the access.
+    fn restrict_client(&mut self) {
+        let document = self.document.as_ref();
+        let is_allowed = document.is_some_and(Document::is_device_shared);
+        self.device.restrict_capture(is_allowed);
     }
 
     /// Carries out what AI clients ask of the window.
@@ -2217,6 +2226,16 @@ impl App {
                         false => Err(DeviceError::Denied),
                     };
                     question.answer(read).send();
+                }
+                Call::Values(question) => {
+                    let is_shared = document.is_device_shared();
+                    let begin = |question| match is_shared {
+                        true => self.device.begin_capture(question, self.document.as_ref()),
+                        false => Err(DeviceError::Denied),
+                    };
+                    question.answer(begin).send();
+                    // The window tells of the read.
+                    ctx.request_repaint();
                 }
                 Call::View(command) => {
                     let reply = command.answer(|command| self.view_for_client(ctx, command));
@@ -2595,6 +2614,7 @@ impl eframe::App for App {
         let now = ctx.input(|input| input.time);
         self.poll_device(ctx, now);
         self.answer_clients(ctx);
+        self.restrict_client();
         if is_hidden(ctx) {
             self.refuse_shots();
             if let Some(consent) = self.document.as_mut().and_then(Document::consent_mut) {

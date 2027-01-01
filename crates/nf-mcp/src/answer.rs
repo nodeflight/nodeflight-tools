@@ -94,6 +94,9 @@ pub(crate) enum DeviceFailure {
     Missing,
     Unread,
     Refused,
+    Busy,
+    Barred(&'static str),
+    Failed(String),
 }
 
 impl fmt::Display for DeviceFailure {
@@ -104,6 +107,11 @@ impl fmt::Display for DeviceFailure {
             Self::Missing => "[device error]: No connected device",
             Self::Unread => "[device error]: Params of device not known yet",
             Self::Refused => "[device error]: Cannot read params, refused by device",
+            Self::Busy => "[device error]: Cannot read values, other read in progress",
+            Self::Barred(reason) => {
+                return write!(f, "[device error]: Cannot read values: {reason}");
+            }
+            Self::Failed(error) => error,
         })
     }
 }
@@ -117,6 +125,13 @@ impl From<DeviceError> for Failure {
             DeviceError::Missing => DeviceFailure::Missing,
             DeviceError::Unread => DeviceFailure::Unread,
             DeviceError::Refused => DeviceFailure::Refused,
+            DeviceError::Source(name) => {
+                let name = nf_core::Shown(&name);
+                return Self::Argument(format!("Invalid source {name}"));
+            }
+            DeviceError::Busy => DeviceFailure::Busy,
+            DeviceError::Barred(reason) => DeviceFailure::Barred(reason),
+            DeviceError::Failed(error) => DeviceFailure::Failed(error),
         })
     }
 }

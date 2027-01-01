@@ -237,6 +237,7 @@ changes the device, connects it, or reads one of its files.
 | `get_device` | | State of the connection and of the device, with its schedules |
 | `get_device_params` | `below`, the name of an instance | Present values of the params |
 | `get_device_log` | `after`, the number of a line; `count`, 1 to 500, by default 100 | Lines of the log |
+| `get_device_values` | `sources`, 1 to 16 names; `seconds`, above 0 to 10, by default 1; `rate`, 1 to 500 samples per second, by default 10 | [Live values](#live-values-of-the-device) of these sources for that time |
 
 ```json
 {"link": "connected", "run": 1, "age": 0.412, "target": "nodeflight-stm32f746xg",
@@ -264,7 +265,8 @@ changes the device, connects it, or reads one of its files.
   {"name": "gen/offset", "type": "float", "value": 0.0}]}
 ```
 
-- The values are in SI units. `project` is the value of the project where it differs.
+- The values are in SI units. `project` is the value of the project where it differs. A float
+  without a number in JSON is one of the texts `"NaN"`, `"inf"` and `"-inf"`.
 - `compared` is `false` when the device runs another configuration than the project, or the
   comparison has not ended. No param has `project` then.
 
@@ -288,10 +290,60 @@ device.
 | Error | Condition |
 | - | - |
 | `[access error]: Cannot read device, not allowed in editor` | The switch is off. The error is the same with and without a device |
-| `[device error]: No connected device` | `get_device_params` and `get_device_log` need the link `connected` |
+| `[device error]: No connected device` | Every tool except `get_device` needs the link `connected` |
 | `[device error]: Params of device not known yet` | The device loads its configuration, or the editor reads the params |
 | `[device error]: Cannot read params, refused by device` | |
 | `[editor error]: Missing answer of window about device` | The window has not answered for 5 s |
+
+#### Live values of the device
+
+`get_device_values` reads samples of outputs, such as `lp/err.out`, and of params, such as
+`@lp/gain`, by their hierarchical names in the project. The answer comes at the end of the time.
+Other calls go on meanwhile.
+
+```json
+{"run": 1, "schedule": "fast", "period_us": 1000, "decimation": 100,
+ "source": [{"name": "gen.out", "type": "float"}, {"name": "@lp/gain", "type": "float"}],
+ "refused": [{"name": "gate.out", "reason": "Not found"}],
+ "sample": [[0.0, 0.25, 10.0], [0.1, 0.31, 10.0], [0.3, 0.44, 10.0]],
+ "missing": 1, "gap": [{"at": 0.3, "missing": 1, "cause": "device"}]}
+```
+
+- `sample` has a row per sample: the time since the first one in seconds, then a value per
+  `source` in the same order, in SI units. The special floats are the texts of the params.
+- One schedule takes all samples: the fastest one of the sources that runs. A value of another
+  schedule is the last one at that time. The device takes every `decimation`-th run without a
+  filter, so a vibration above half of the rate of the samples appears as a slower one.
+- `period_us` is missing for a schedule without a nominal period.
+- `refused` has the sources that the device has no value for, such as a permit or a vector.
+- `missing` counts the samples that are missing, and `gap` has the first 50 places: the time of the
+  sample after the gap, and the `cause`, `device` for a full buffer or `link` for lost frames.
+- The samples times the number of sources plus one, for the time, are at most 3000. The server
+  checks this before the read. So 16 sources have 17 samples per second for 10 s, and one source
+  has 150.
+- The read costs time of the processor of the device. At 500 samples per second, a stream took 1
+  percentage point for 1 value and 9 for 16 values, measured on an STM32F746 in a schedule of
+  8000 Hz. It changes nothing else on the device.
+- It needs a [monitor](nf-device.md#live-values) with enough channels: a free one, or the one of the
+  live values of the user, which [make room](nfgui.md#device-for-a-client). The plot of the user
+  keeps its monitor.
+
+| Error | Condition |
+| - | - |
+| `[argument error]: ...` | The arguments are outside of their limits, a source is there twice, or it cannot be a name |
+| `[device error]: Cannot read values: <reason>` | The device does not run the configuration of the project, with the reason as for the [live values](nfgui.md#live-values) |
+| `[device error]: Cannot read values, other read in progress` | One read of live values goes on at a time, over all clients |
+| `[device error]: Missing source with a value: <sources>` | The device refuses every source |
+| `[monitor error]: Missing free monitor with <n> channels` | Every monitor is in use, or has fewer channels |
+| `[monitor error]: Missing free monitor, plot of user waits for one` | |
+| `[schedule error]: Schedule <name> not running` | |
+| `[device error]: No samples, schedule of sources not running` | No sample has come for 1 s, or for two samples of a slower schedule |
+| `[device error]: Read ended by <cause>` | A plot that the user starts, a restart or a load of the device, a firmware update or a deployment |
+| `[device error]: Read ended, link to device lost` | Also after a restart of a device whose port goes with it |
+| `[device error]: Read ended with connection` | The user has ended the connection, or another chip has answered |
+| `[device error]: Stream refused by device: <reason>`, `[device error]: Cannot read stream of device` | |
+
+The read also ends when the user switches `Read connected device` off or ends the access.
 
 ### Picture of the window
 

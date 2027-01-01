@@ -33,6 +33,7 @@ use eframe::egui::{Key, Modifiers, Rect, ViewportCommand, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use image::RgbImage;
 use nfcp::param::Value;
+use nfcp::simulator::SignalOutput;
 use nfgui::Start;
 use serde_json::json;
 
@@ -932,6 +933,7 @@ fn a_client_learns_nothing_of_a_deployment() {
         .render()
         .expect("window has a picture");
     let client = ai::admit(&mut window.editor, "Edit");
+    ai::switch_device(&mut window.editor);
     window.bench.connect(&mut window.editor);
     window.editor.wait(10.0);
     window.set("gen_amp", 2.5);
@@ -952,6 +954,8 @@ fn a_client_learns_nothing_of_a_deployment() {
     let place = rect(&window.editor, "Back");
     assert!(is_covered(&shoot(&mut window.editor, &client), place));
     window.editor.press("Back");
+    let link = ai::during(&mut window.editor, || client.json("get_device", &json!({})));
+    assert_eq!(link, json!({"link": "deployment"}));
     // An edit of the project during the work does not change what is written.
     let moved = r#"[{"op": "move_block", "in": "system.nfgraph", "name": "gen", "at": [530, 70]}]"#;
     ai::edit(&mut window.editor, &client, &["system.nfgraph"], moved);
@@ -984,4 +988,51 @@ fn a_client_starts_no_deployment() {
     let is_work = |name: &&str| name.contains("deploy") || name.contains("restart");
     assert!(!names.iter().any(is_work), "{names:?}");
     window.assert_untouched();
+}
+
+/// The work of the user comes before a read of a client, which needs the same port.
+#[test]
+fn a_deployment_and_a_restart_end_a_read_of_a_client() {
+    for (name, open, start, error) in [
+        (
+            "client_restart",
+            RESTART,
+            START_RESTART,
+            "[device error]: Read ended by restart of device",
+        ),
+        (
+            "client_deploy",
+            DEPLOY,
+            START,
+            "[device error]: Read ended by deployment",
+        ),
+    ] {
+        let mut window = Window::apart(name, |project| {
+            project.edit("variables.nfvars", "lp_gain 10.0", "lp_gain 20.0");
+        });
+        window
+            .bench
+            .monitor(&[16], &[("gen.out", SignalOutput::Float(|_| 1.5))]);
+        let client = ai::admit(&mut window.editor, "Read");
+        ai::switch_device(&mut window.editor);
+        window.editor.wait(10.0);
+        window.bench.connect(&mut window.editor);
+        window.until(|editor| editor.has_part("1 value differs"));
+        window.ask(open, start);
+
+        let arguments = json!({"sources": ["gen.out"], "seconds": 10});
+        let call = || client.call("get_device_values", &arguments);
+        let bench = window.bench.clone();
+        let mut is_begun = false;
+        let answer = ai::during_with(&mut window.editor, call, |editor| {
+            bench.pass(Duration::from_millis(10));
+            if editor.has_part("AI client reads") && !is_begun {
+                is_begun = true;
+                editor.press(start);
+            }
+        });
+        let answer = answer.expect("server answers");
+        assert_eq!(answer, Err(error.to_owned()), "{name}");
+        assert!(!window.editor.has_part("AI client reads"));
+    }
 }

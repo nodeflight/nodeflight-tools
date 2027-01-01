@@ -19,6 +19,7 @@
 //! A thread owns the port. The window sends it requests, takes its messages between two
 //! frames, and never waits for it, except for a moment at the end of the program.
 
+mod capture;
 mod chooser;
 mod client;
 mod compare;
@@ -46,6 +47,7 @@ use nf_device::connect::PortInfo;
 use nf_device::port::PortIdentity;
 use nf_device::state::{Comparison, State};
 use nf_diagram::Edit;
+use nf_mcp::DeviceError;
 use nfcp::file::DevicePath;
 use nfcp::param::Value;
 use nfcp::state::LoadStatus;
@@ -53,6 +55,7 @@ use nfcp::state::LoadStatus;
 use crate::document::{Compiled, Document};
 use crate::host::Wake;
 use crate::inspector::Entry;
+use capture::Capture;
 use content::{FileState, OpenFile, Progress};
 use deploy::Deployments;
 use files::{Folder, Folders};
@@ -61,6 +64,7 @@ use update::{Connected, Demand, Updates};
 use values::{Goal, Match, Pending, Source, Values};
 use worker::{Answer, End, Job, Leaving, Message, Reading, Request, Sought, Task, Ticket, Worker};
 
+pub use capture::Values as CapturedValues;
 pub use chooser::{Choice, Chooser};
 pub use compare::Verdict;
 pub use content::{Content, show as show_file};
@@ -120,6 +124,7 @@ const NO_DEVICE: &str = "No connected device";
 const NOT_MATCHED: &str = "[device error]: No device with configuration of project";
 const LINK_LOST: &str = "[file error]: Read ended, link to device lost";
 const CONNECTION_ENDED: &str = "[file error]: Read ended with connection";
+const CAPTURE_CONNECTION_ENDED: &str = "[device error]: Read ended with connection";
 
 /// Condition for work after which a board starts. The editor cannot know whether a vehicle is
 /// armed.
@@ -161,6 +166,8 @@ pub struct Device {
     /// Number of runs that the window has seen, for AI clients: it tells two runs apart
     /// without the ID of the chip.
     runs: u64,
+    /// Read of live values for an AI client.
+    capture: Option<Capture>,
 }
 
 /// State of the connection.
@@ -284,6 +291,7 @@ impl Device {
             refusals: Vec::new(),
             last_ticket: 0,
             runs: 0,
+            capture: None,
         }
     }
 
@@ -592,6 +600,7 @@ impl Device {
 
     fn end_link(&mut self) -> Vec<Event> {
         self.stop_read(CONNECTION_ENDED);
+        self.end_capture(DeviceError::Failed(CAPTURE_CONNECTION_ENDED.to_owned()));
         let ended = self.end_tasks(VALUE_CONNECTION_ENDED);
         self.expire_file();
         self.live.interrupt();
@@ -683,6 +692,10 @@ impl Device {
                     }
                     continue;
                 }
+                Message::Captured { ticket, result } => {
+                    self.take_capture(ticket, result);
+                    continue;
+                }
                 message => message,
             };
             if self.link.is_outdated_by(&message) {
@@ -711,6 +724,7 @@ impl Device {
                     self.live.interrupt();
                     self.plotting.interrupt();
                     self.stop_read(CONNECTION_ENDED);
+                    self.end_capture(DeviceError::Failed(CAPTURE_CONNECTION_ENDED.to_owned()));
                     found.extend(self.end_tasks(VALUE_CONNECTION_ENDED));
                 }
                 _ => {}

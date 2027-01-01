@@ -17,6 +17,8 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::time::Duration;
 
 use nf_app::command::{Command, from_values};
 use nf_app::{Revisions, StepId};
@@ -30,7 +32,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::answer::Failure;
-use crate::device::LogRange;
+use crate::device::{LogRange, ValuesQuestion};
 use crate::editor::{Item, Panel};
 use crate::schema;
 
@@ -190,6 +192,86 @@ impl LogArguments {
         Ok(match after {
             Some(number) => LogRange::After { number, count },
             None => LogRange::Last(count),
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ValuesArguments {
+    /// Different outputs `<block>.<output>` or params `@<name>`, by hierarchical names, such as
+    /// `lp/err.out` and `@lp/gain`.
+    #[schemars(length(min = 1, max = 16))]
+    sources: Vec<String>,
+    /// Time of the samples.
+    #[serde(default = "one_second")]
+    #[schemars(range(max = 10))]
+    seconds: f64,
+    /// Largest number of samples per second.
+    #[serde(default = "ten_samples")]
+    #[schemars(range(min = 1, max = 500))]
+    rate: u32,
+}
+
+fn one_second() -> f64 {
+    1.0
+}
+
+fn ten_samples() -> u32 {
+    10
+}
+
+impl ValuesArguments {
+    const SOURCES: usize = 16;
+    const SECONDS: f64 = 10.0;
+    const RATE: u32 = 500;
+    /// Numbers of an answer at most, with the time of each sample. More can exceed the limit of
+    /// the text.
+    pub(crate) const NUMBERS: usize = 3000;
+
+    pub(crate) fn parse(self) -> Result<ValuesQuestion, Failure> {
+        self.check().map_err(Failure::Argument)
+    }
+
+    fn check(self) -> Result<ValuesQuestion, String> {
+        let Self {
+            sources,
+            seconds,
+            rate,
+        } = self;
+        let count = sources.len();
+        if !(1..=Self::SOURCES).contains(&count) {
+            let most = Self::SOURCES;
+            return Err(format!(
+                "Invalid number of sources {count}, range 1 to {most}"
+            ));
+        }
+        for (index, source) in sources.iter().enumerate() {
+            if sources[..index].contains(source) {
+                return Err(format!("Repeated source {}", Shown(source)));
+            }
+        }
+        if !(seconds > 0.0 && seconds <= Self::SECONDS) {
+            let most = Self::SECONDS;
+            return Err(format!(
+                "Invalid seconds {seconds}, range above 0 to {most}"
+            ));
+        }
+        let rate = NonZeroU32::new(rate).filter(|rate| rate.get() <= Self::RATE);
+        let rate = rate.ok_or_else(|| format!("Invalid rate, range 1 to {}", Self::RATE))?;
+        let samples = (seconds * f64::from(rate.get())).ceil() as usize;
+        let numbers = samples * (count + 1);
+        if numbers > Self::NUMBERS {
+            let most = Self::NUMBERS;
+            return Err(format!(
+                "Too many numbers, {samples} samples of {count} values and time: {numbers} of {most}"
+            ));
+        }
+        Ok(ValuesQuestion {
+            sources,
+            duration: Duration::from_secs_f64(seconds),
+            rate,
+            samples,
         })
     }
 }

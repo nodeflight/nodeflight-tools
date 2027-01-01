@@ -114,11 +114,7 @@ impl Device {
         let project: BTreeMap<_, _> = rows.map(|row| (row.seen.name, row.project)).collect();
         let params = parameters.iter().map(|own| DeviceParam {
             name: own.name.to_string(),
-            value_type: match own.setting.value().value_type() {
-                ValueType::Float => "float",
-                ValueType::Bool => "bool",
-                ValueType::Int => "int",
-            },
+            value_type: type_name(own.setting.value().value_type()),
             value: value(own.setting.value()),
             project: project.get(&own.name).copied().map(value),
         });
@@ -130,7 +126,15 @@ impl Device {
     }
 }
 
-fn value(own: Value) -> DeviceValue {
+pub(super) fn type_name(own: ValueType) -> &'static str {
+    match own {
+        ValueType::Float => "float",
+        ValueType::Bool => "bool",
+        ValueType::Int => "int",
+    }
+}
+
+pub(super) fn value(own: Value) -> DeviceValue {
     match own {
         Value::Float(own) => DeviceValue::Float(own),
         Value::Bool(own) => DeviceValue::Bool(own),

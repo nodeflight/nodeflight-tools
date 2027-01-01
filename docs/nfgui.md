@@ -1252,6 +1252,7 @@ tell why there are no values:
 | `No fresh values from the device` | All values are older than 2 s, and the link does not count as lost yet |
 | `No values: a schedule of the device does not run` | |
 | `No values: every monitor of the device is in use` | |
+| `AI client reads <n> values, <s> s` | A [client](#device-for-a-client) reads live values. Those at the wires can go on |
 | `[monitor error]: Missing monitor in configuration` | The project has no block of a monitor module |
 | `[schedule error]: Missing running schedule` | No schedule has run twice |
 
@@ -1925,17 +1926,26 @@ something:
 
 `Read connected device` in the dialog lets a client read the [device](#device), with
 [tools of its own](nfmcp.md#tools-for-the-device): its state with the schedules, the present
-values of its params, and its log since the connection.
+values of its params, its log since the connection, and [live values](#live-values).
 
 - The switch is off at every start of the editor, and is not stored. It goes off when the access
   ends, as with another project, and after `New token`. A change between `Read` and `Edit` keeps
-  it. It applies to any device that is connected meanwhile.
+  it. It applies to any device that is connected meanwhile. A read that runs ends with it.
 - While it is off, each of these tools gives an error, which does not tell whether a device is
   connected.
 - The client gets neither the chip ID nor the port, and no names or serial number of the USB
   device.
 - The log goes to the client, and so to the service behind it, as it is. When the firmware logs a
   chip ID or anything else, the client reads it.
+- A read of live values has up to 16 values for up to 10 s, one read at a time. Beside the switch
+  `Live values` and, while that is on, in the corner of the graph area stands
+  `AI client reads <n> values, <s> s` with the rest of the time.
+- Such a read takes a free monitor of the device, or the one of the live values at the wires. These
+  go on with another monitor, in turns when it has fewer channels, or are away until the end of the
+  read. They come back by themselves. A [plot](#plot) keeps its monitor, and one that begins ends
+  the read.
+- The read [costs time of the processor](nfmcp.md#live-values-of-the-device) of the device, as a
+  plot does.
 - The client gets no files of the device, and cannot connect, change, restart, deploy or update
   it.
 - A [picture](#picture-for-a-client) covers the device also while the switch is on.

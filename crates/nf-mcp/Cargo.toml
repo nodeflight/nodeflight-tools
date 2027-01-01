@@ -11,7 +11,13 @@ workspace = true
 
 [features]
 # Server on a local port, for a program that has the project open.
-http = ["dep:axum", "dep:tokio", "dep:tokio-util", "rmcp/transport-streamable-http-server"]
+http = [
+    "dep:axum",
+    "dep:tokio-util",
+    "rmcp/transport-streamable-http-server",
+    "tokio/net",
+    "tokio/rt-multi-thread",
+]
 
 [dependencies]
 axum = { workspace = true, optional = true }
@@ -21,7 +27,7 @@ nf-core.workspace = true
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, optional = true, features = ["net", "rt-multi-thread"] }
+tokio.workspace = true
 tokio-util = { workspace = true, optional = true }
 
 [[test]]
