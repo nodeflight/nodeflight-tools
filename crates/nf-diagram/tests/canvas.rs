@@ -1379,6 +1379,31 @@ fn a_flag_is_selected_moved_and_deleted_as_a_block() {
     assert_eq!(edits[1].lost, ["g.in", "g.k", "h.in"]);
 }
 
+/// The edges of the note `k` are beside the grid, and a block aligns with them.
+#[test]
+fn a_dragged_note_stays_on_the_grid_beside_others() {
+    for (item, start, expected) in [("n", "0 200", "at 200 300"), ("i", "0 200", "at 203 303")] {
+        let text = format!(
+            "schedule a\nschedule b\nblock i graph=two {{\n    at {}\n    arg x=a y=b\n}}\n\
+             block j graph=two {{\n    at 200 0\n    arg x=a\n}}\n\
+             note \"n\" {{\n    at {}\n}}\nnote \"k\" {{\n    at 203 303\n}}\n",
+            if item == "i" { start } else { "0 0" },
+            if item == "n" { start } else { "0 400" },
+        );
+        let mut test = Test::new(&text);
+        let (from, scale) = (test.center(item), test.scale());
+        let end = from + vec2(202.0, 102.0) * scale;
+        test.pointer(from);
+        test.press(from, true);
+        for part in [0.3, 0.6, 1.0] {
+            test.pointer(from + (end - from) * part);
+        }
+        test.press(end, false);
+        test.0.run();
+        assert!(test.text().contains(expected), "{item}: {}", test.text());
+    }
+}
+
 /// The end of the wires snaps, not the corner. Beside the grid before, it gets on it.
 #[test]
 fn a_dragged_flag_has_its_port_on_the_grid_in_every_direction() {

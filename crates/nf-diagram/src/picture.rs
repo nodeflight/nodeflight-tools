@@ -299,8 +299,12 @@ impl Block {
             .with_text_areas(self.text_areas());
         // The only port of a flag is in the middle of its side, beside the grid when the
         // corner is on it.
-        match (self.id.label(), self.ports.first()) {
-            (Some(_), Some(port)) => block.with_snap_port(port.id.clone()),
+        match (&self.id, self.ports.first()) {
+            (ItemId::Label(_) | ItemId::Tag { .. }, Some(port)) => {
+                block.with_snap_port(port.id.clone())
+            }
+            // The size follows the text and is no multiple of the grid.
+            (ItemId::Note(_), _) => block.with_corner_on_grid(),
             _ => block,
         }
     }

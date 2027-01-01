@@ -269,7 +269,8 @@ a port that shows a sign or nothing appears under the pointer.
 A port name that is longer than its block is smaller. One that is still too long ends with
 an ellipsis, and the whole name appears under the pointer on the port.
 
-Blocks move on a grid of 10 and align with their neighbours. A [label](#labels) or a tap
+Blocks move on a grid of 10 and align with their neighbours. A note aligns only
+where its corner stays on the grid. A [label](#labels) or a tap
 moves by the end of its wires instead of its corner: this end aligns with the ports of other
 items, and otherwise is on the grid. In a selection, the item under the pointer decides.
 `Alt` during the drag turns this off. Bends that a move
