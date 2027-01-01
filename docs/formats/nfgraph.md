@@ -421,6 +421,26 @@ any block that reads no output, over the blocks of all stages and schedules. It
 counts the wires of the netlist, so instances, inports, outports and labels add
 nothing. A block that no such block reaches is furthest.
 
+### Recorders
+
+A recorder writes samples of 8 bytes and 4 bytes for each value to a disk. The compiler reports
+what that takes, as a `[recorder info]` at each recorder, and one for all of them from two
+recorders on, when all record at once:
+
+| Number | Meaning |
+| - | - |
+| Values | Blocks that name the recorder |
+| Rate | Rate of its schedule divided by its `decimation`. For a sensor, the nominal rate |
+| Speed | Bytes of a sample × rate, in kB/s of 1000 bytes |
+| Pause | About the longest time for which the disk can be busy without a lost sample: buffer / speed. Of all recorders, the shortest |
+| Memory | Buffer, 12 bytes for each of its `channels` and about 20 KB for its task, in KB of 1024 bytes |
+
+- With a rate that is not known, the recorder has no speed, and the speed of all is a least one.
+- A recorder without a value never records. It has no speed and adds its memory only. A project
+  with one has an [error](#errors), and the editor shows the recorder all the same.
+- The compiler does not know the disk, so a speed that the disk cannot take is no error.
+- A catalog without [names of blocks](descriptions.md#names-of-blocks) gives no such info.
+
 ### Heartbeats
 
 When a schedule stops, its outputs keep their last values, and a block of another
@@ -508,6 +528,8 @@ The compiler does not judge whether the output of a monitor is used.
 | `[label info]: Unused label <label>` | I | No input and no outport reads the label; at its name. Once per graph file, as the module warning |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
 | `[heartbeat warning]: Invalid monitor <block> of <output>, <schedule> stops with <schedule>` | W | The schedule of the source triggers the one of the monitor; at the `input`. `both on <schedule>` for the same schedule |
+| `[recorder info]: Recorder <block> writes <n> values at <rate> Hz, <speed> kB/s, bridges pause of about <time> s, about <size> KB memory` | I | See [Recorders](#recorders); at the name of the block. `rate not known` in place of the rate, the speed and the pause |
+| `[recorder info]: <n> recorders write <speed> kB/s, bridge pause of about <time> s, about <size> KB memory` | I | As above, at the format node of the top graph. With an unknown rate `at least <speed> kB/s, <n> of unknown rate` |
 | `[heartbeat info]: <block>.<input> on <schedule> reads <output> on <schedule> without monitor, <n> inputs` | I | See [Heartbeats](#heartbeats). `<n>` is the number of inputs between the two schedules, left out for one. `, <schedule> stops with <schedule>` in place of `without monitor` when the other schedule triggers the reading one |
 | `[feedback info]: <block>.<input> reads <output> of the previous run` | I | The input takes the delay |
 

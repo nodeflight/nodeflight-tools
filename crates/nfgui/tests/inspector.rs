@@ -26,7 +26,7 @@ use egui_kittest::kittest::Queryable;
 use egui_phosphor::regular as icon;
 use nf_core::model::SourceFile;
 use support::common::projects::model_text;
-use support::common::{arming, filters, flat, lists};
+use support::common::{arming, filters, flat, lists, recorders};
 use support::{Editor, Files, Place, changes};
 
 const TOP: &str = "top.nfgraph";
@@ -1741,4 +1741,55 @@ fn a_vector_has_its_size_in_every_text() {
     editor.select("n");
     editor.push("Input coef");
     assert!(!editor.has("param speed"));
+}
+
+#[test]
+fn the_top_graph_has_a_table_of_the_recorders() {
+    let files = recorders::project(recorders::BLOCKS, "", &[]);
+    let place = Place::with(&files);
+    let editor = place.start(Some(&place.path(flat::NAME)));
+    for cell in [
+        "Recorders",
+        "Bridges",
+        "quick",
+        "250 Hz",
+        "3.0 kB/s",
+        "slow_rec",
+        "1.2 kB/s",
+        "41 s",
+        "All",
+        "4.2 kB/s",
+    ] {
+        assert!(
+            editor.harness.query_all_by_label(cell).next().is_some(),
+            "{cell}"
+        );
+    }
+    // Both the recorder and the sum.
+    assert_eq!(editor.harness.query_all_by_label("16 s").count(), 2);
+
+    // A value less, and a schedule without a rate.
+    let blocks = recorders::BLOCKS.replace("recorder=slow_rec", "recorder=none");
+    let more = "schedule ext priority=3
+block e_rec module=recorder { at 0 0; arg schedule=ext; }
+block c_t module=rec_f { at 0 0; arg recorder=e_rec; input value from=\"time.t\"; }
+";
+    let place = Place::with(&recorders::project(&format!("{blocks}{more}"), "", &[]));
+    let editor = place.start(Some(&place.path(flat::NAME)));
+    for cell in ["never records", "not known", "at least 3.0 kB/s"] {
+        assert!(
+            editor.harness.query_all_by_label(cell).next().is_some(),
+            "{cell}"
+        );
+    }
+
+    let place = Place::with(&recorders::project("", "", &[]));
+    let editor = place.start(Some(&place.path(flat::NAME)));
+    assert!(
+        editor
+            .harness
+            .query_all_by_label("Recorders")
+            .next()
+            .is_none()
+    );
 }

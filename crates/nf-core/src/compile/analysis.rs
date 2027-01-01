@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::flatten::Flat;
 use super::stages::Stages;
-use super::{Resolution, order, quantity, timing};
+use super::{Recorder, Resolution, order, quantity, recorders, timing};
 use crate::catalog::Quantity;
 use crate::model::{HierarchicalName, LoadedProject, Name, ParamKind, QuantityText};
 
@@ -51,6 +51,9 @@ pub struct Computed {
     pub instances: BTreeMap<String, Vec<Instance>>,
     /// Values of the params, as in the output.
     pub values: BTreeMap<HierarchicalName, String>,
+    /// Recorders, sorted by name. One with an error in its arguments is not there, and neither
+    /// is any of a catalog that does not tell which blocks give the values.
+    pub recorders: Vec<Recorder>,
 }
 
 /// Block and argument, or instance and inport.
@@ -108,6 +111,7 @@ pub fn computed(project: &LoadedProject) -> Computed {
     let values = draft.params.iter();
     let values = values.map(|param| (param.name.clone(), param.value.to_string()));
     let values = values.collect();
+    let recorders = recorders::read(draft, &project.catalog().modules);
     let Execution {
         places,
         transfers,
@@ -119,6 +123,7 @@ pub fn computed(project: &LoadedProject) -> Computed {
         outport_quantities: quantities.outports,
         instances,
         values,
+        recorders,
         places,
         transfers,
         lowered,

@@ -19,13 +19,14 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    Align, AtomExt as _, Button, Label, Layout, Response, RichText, Role, TextStyle, TextWrapMode,
-    Ui, WidgetInfo, WidgetText,
+    Align, AtomExt as _, Button, Grid, Label, Layout, Response, RichText, Role, ScrollArea,
+    TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText,
 };
 use egui_phosphor::regular as icon;
 use nf_app::GraphOwner;
 use nf_app::command::{Command, Constant, NewParam, Setting};
 use nf_core::catalog::{DisplayUnit, ValueType};
+use nf_core::compile::{Recorder, RecorderSum};
 use nf_core::model::{
     Graph, Name, Named, NumericParam, ParamKind, ParamValue, QuantityText, Real, ScheduleRole,
     WireReference,
@@ -124,6 +125,60 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui) {
     let name = "Add note";
     form.button(ui, name, name, true, |picture| Ok(picture.add_note(None)));
     form.refusal(ui, name);
+    if is_top {
+        let computed = form.computed.map(|computed| &computed.recorders[..]);
+        recorders(ui, computed.unwrap_or_default());
+    }
+}
+
+/// Shows what the recorders of the project write, and the sum of several.
+fn recorders(ui: &mut Ui, recorders: &[Recorder]) {
+    const NONE: &str = "-";
+    if recorders.is_empty() {
+        return;
+    }
+    section(ui, "Recorders");
+    let row = |ui: &mut Ui, cells: [&str; 5], buffers: u64, memory: u64| {
+        let cells = cells.map(|cell| ui.add(Label::new(cell).extend()));
+        ui.end_row();
+        let [buffers, memory] = [buffers, memory].map(|bytes| bytes.div_ceil(1024));
+        for cell in cells {
+            cell.on_hover_text(format!("Buffer {buffers} KB, about {memory} KB memory"));
+        }
+    };
+    // The table can be wider than the panel.
+    ScrollArea::horizontal()
+        .id_salt("recorders")
+        .show(ui, |ui| {
+            Grid::new("recorders").striped(true).show(ui, |ui| {
+                for title in ["Recorder", "Values", "Rate", "Speed"] {
+                    ui.weak(title);
+                }
+                let bridges = ui.weak("Bridges");
+                bridges.on_hover_text("Time without the card before samples are lost, about");
+                ui.end_row();
+                for own in recorders {
+                    let speed = own.speed().map(|speed| speed.to_string());
+                    let pause = own.pause().map(|pause| pause.to_string());
+                    let cells = [
+                        own.name.as_str(),
+                        &own.recording.values().to_string(),
+                        &own.recording.rate(),
+                        speed.as_deref().unwrap_or(NONE),
+                        pause.as_deref().unwrap_or(NONE),
+                    ];
+                    row(ui, cells, own.buffer.into(), own.memory());
+                }
+                if recorders.len() > 1 {
+                    let sum = RecorderSum::of(recorders);
+                    let least = if sum.unknown > 0 { "at least " } else { "" };
+                    let speed = format!("{least}{}", sum.speed);
+                    let pause = sum.pause.map(|pause| pause.to_string());
+                    let cells = ["All", "", "", &speed, pause.as_deref().unwrap_or(NONE)];
+                    row(ui, cells, sum.buffers, sum.memory);
+                }
+            });
+        });
 }
 
 /// Shows the dimmed button for a new port of the top graph, with the reason below it.

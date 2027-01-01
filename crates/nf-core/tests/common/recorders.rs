@@ -8,6 +8,8 @@ const MODULES: &str = r#"nodeflight-modules version=2
 module recorder {
     doc "Records samples."
     arg schedule kind=scheduler dir=in { doc "S."; }
+    arg channels kind=const type=int quantity="1" min=1 max=255 default=8 { doc "C."; }
+    arg buffer kind=const type=int quantity="1" min=384 default=49152 { doc "B."; }
     arg decimation kind=const type=int quantity="1" min=1 default=1 { doc "D."; }
     arg run kind=link type=bool optional=#true { doc "R."; }
 }

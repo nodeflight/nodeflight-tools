@@ -41,9 +41,9 @@ fn a_block_comes_after_the_one_that_it_names() {
         [
             "clock clock fast 1000",
             "time elapsed fast",
-            "quick recorder fast 4 -",
+            "quick recorder fast 8 49152 4 -",
             "divide divide fast slow 100",
-            "slow_rec recorder slow 1 -",
+            "slow_rec recorder slow 8 49152 1 -",
             "a_t rec_f quick time.t",
             "b_t rec_f slow_rec time.t",
         ]
@@ -123,7 +123,11 @@ fn both_blocks_are_in_one_stage() {
         let (_, found) = report(&project(BLOCKS, &stages, &[]));
         found
     };
-    assert_eq!(found("slow_rec b_t"), [""; 0]);
+    let together = found("slow_rec b_t");
+    assert!(
+        together.iter().all(|line| line.contains(" info: ")),
+        "{together:?}"
+    );
     assert_eq!(
         found("slow_rec"),
         [

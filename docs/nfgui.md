@@ -788,7 +788,7 @@ next one is done. While the files have errors, they are those of the last state 
 
 | Selection | Content |
 | - | - |
-| Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note. The top graph has no ports, so `Add inport` and `Add outport` are dimmed there with the reason below them. Ports that its file has all the same are listed, and can be removed |
+| Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note. The top graph has no ports, so `Add inport` and `Add outport` are dimmed there with the reason below them. Ports that its file has all the same are listed, and can be removed. The top graph ends with a table of the [recorders](#recorders) of the project, if it has any |
 | Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
 | Inport, note | Its fields |
 | Outport | Name, description, and the type and the quantity of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
@@ -837,6 +837,21 @@ value` adds the param for such a value.
 
 A change of the type of a param keeps its numbers where the new type has them. The type
 bool has no quantity and no range.
+
+### Recorders
+
+The table below the notes of the top graph has the numbers of the
+[compiler](formats/nfgraph.md#recorders), also for a project with errors:
+
+| Column | Content |
+| - | - |
+| Recorder | Full name of the block. `All` is the sum of two or more, recording at once |
+| Values | Number of values of a sample |
+| Rate | Samples per second, `not known`, or `never records` for a recorder without a value |
+| Speed | What the recorder writes. `at least` in the row `All` when a rate is not known |
+| Bridges | About the time without the card before samples are lost. In the row `All` the shortest one |
+
+The pointer on a row shows its buffer and memory. The table tells nothing about the card.
 
 ### Units
 

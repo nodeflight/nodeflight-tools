@@ -27,8 +27,9 @@
 //!    whose arguments refer to schedules, peripherals, blocks and params.
 //! 5. `variables`: values of the params.
 //! 6. `source`, `hardware`, `stages`, `vectors`, `quantity`: rules across the blocks.
-//! 7. `order`, `timing`, `heartbeat`: execution order, delays, rate transitions, and
-//!    which schedules prove to another one that they run.
+//! 7. `order`, `timing`, `heartbeat`, `recorders`: execution order, delays, rate
+//!    transitions, which schedules prove to another one that they run, and the data that
+//!    recorders write.
 //! 8. `write`, `manifest`: text and digests. The result is checked as the
 //!    loader of the device checks it.
 //!
@@ -48,6 +49,7 @@ mod loops;
 mod manifest;
 mod order;
 mod quantity;
+mod recorders;
 mod resolve;
 pub mod scenario;
 mod signals;
@@ -76,6 +78,7 @@ use device::{Definition, Internal, OutputPaths};
 use flatten::Flat;
 use graphs::Graphs;
 use hardware::Peripherals;
+pub use recorders::{Pause, Recorder, RecorderSum, Recording, Speed};
 use resolve::Unit;
 pub use signals::{Signal, Signals, signals};
 use stages::Stages;
@@ -175,6 +178,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let timing = timing::Timing::new(&design, &executions);
     timing.report(diagnostics);
     heartbeat::report(&design, diagnostics);
+    recorders::report(project, &design, diagnostics);
 
     let context = write::Context {
         project: project.project(),
