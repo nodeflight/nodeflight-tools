@@ -135,6 +135,9 @@ fn a_text_that_is_no_value_stays_and_keeps_the_draft_from_running() {
     editor.enter("u value", "fast");
     assert_eq!(editor.value("u value"), "fast");
     assert!(!is_ready(editor));
+    // Another look at the files keeps it.
+    editor.push("Search again");
+    assert_eq!(editor.value("u value"), "fast");
     editor.enter("u value", "3");
     assert_eq!(editor.value("u value"), "3");
     assert!(is_ready(editor));
@@ -382,4 +385,53 @@ fn the_menu_of_a_wire_records_its_signal() {
     assert!(editor.has("Recorded signals: 3") && editor.has("ctrl/p.out"));
     editor.push("Set others to 0");
     assert!(is_ready(editor));
+}
+
+#[test]
+fn a_saved_draft_is_a_scenario_of_the_project() {
+    const SAVE: &str = "Save scenario";
+    const SAVE_AS: &str = "Save as scenario...";
+    const SAVED: &str = "scenarios/new.nfscen";
+    let bench = Bench::new(SCENARIO);
+    let mut window = begin(&bench);
+    let editor = &mut window.editor;
+    assert!(!editor.is_enabled(SAVE_AS) && !editor.has(SAVE));
+    editor.enter("Duration of scenario", "0.02");
+    fill(editor);
+
+    // The list finds no scenario beside the project.
+    *editor.choice.borrow_mut() = Some(bench.path("new.nfscen"));
+    editor.push(SAVE_AS);
+    editor.wait_for("[path error]: Expected place below directory of project");
+    assert!(!bench.path("new.nfscen").exists() && editor.has(DRAFT));
+
+    let path = format!("project/{SAVED}");
+    *editor.choice.borrow_mut() = Some(bench.path(&path));
+    editor.push(SAVE_AS);
+    editor.wait_for(SAVED);
+    assert!(editor.has(&format!("Draft of top graph ({SAVED})")));
+    let text = bench.read(&path);
+    assert!(text.contains("project \"../sim.nfproj\"") && text.contains("catalog \"../catalog\""));
+
+    // A change goes to the same file, unless another program has changed it.
+    editor.enter("u value", "3");
+    assert!(editor.has(&format!("Draft of top graph ({SAVED}, changed)")));
+    editor.push(SAVE);
+    assert!(bench.read(&path).contains("constant 3"));
+    assert!(editor.has(&format!("Draft of top graph ({SAVED})")));
+    let other = format!("// Other\n{}", bench.read(&path));
+    bench.write(&path, &other);
+    editor.enter("u value", "4");
+    editor.push(SAVE);
+    assert!(editor.has_part("[conflict error]: Cannot save"));
+    assert_eq!(bench.read(&path), other);
+
+    // The saved scenario runs as a file.
+    editor.push("Discard");
+    editor.press("Discard draft");
+    bench.write("project/scenarios/s.nfscen", &other);
+    bench.prepare(|_, _| 1.0, |_| {});
+    editor.click(SAVED);
+    editor.press("Run");
+    editor.wait_for(&format!("{SAVED}: completed"));
 }

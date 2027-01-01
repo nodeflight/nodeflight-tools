@@ -256,7 +256,7 @@ pub enum DraftAnswer {
 /// which AI clients do not see.
 pub fn draft(ctx: &Context) -> (Option<DraftAnswer>, Rect) {
     let text = |ui: &mut Ui| {
-        ui.label("The draft in the panel Simulation is in no file. Its curves would be lost.");
+        ui.label("The draft in the panel Simulation has changes that are in no file. They would be lost.");
     };
     let answers = [
         ("Discard draft", "Lose the draft", DraftAnswer::Discard),

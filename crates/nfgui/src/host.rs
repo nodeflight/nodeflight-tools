@@ -89,6 +89,10 @@ pub trait Host {
 
     fn firmware_start(&self) -> FirmwareStart;
 
+    /// Shows a dialog for the file of a scenario that starts in `directory`. The dialog asks before
+    /// it returns a file that exists.
+    fn choose_scenario(&self, directory: &Path) -> FileChoice;
+
     /// Shows a dialog for the place of a copy of a file with this name. The dialog asks before
     /// it returns a file that exists.
     fn choose_copy(&self, name: &str) -> FileChoice;
@@ -182,6 +186,16 @@ impl Host for System {
             launcher: PathBuf::from("/proc/self/exe"),
             limit: SIMULATION_LIMIT,
         }
+    }
+
+    fn choose_scenario(&self, directory: &Path) -> FileChoice {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Save scenario")
+            .set_directory(directory)
+            .set_file_name("new.nfscen")
+            .add_filter("NodeFlight scenario", &["nfscen"]);
+        let choice = dialog.save_file();
+        Box::pin(async move { Some(choice.await?.path().to_owned()) })
     }
 
     fn choose_copy(&self, name: &str) -> FileChoice {

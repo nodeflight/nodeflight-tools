@@ -42,6 +42,8 @@ pub use curves::{Curves, Recorded, is_type};
 pub use draft::Beginning;
 pub use view::show;
 
+const NO_DRAFT: &str = "[scenario error]: Missing draft";
+
 /// Scenarios of the open project, and the last result of one.
 pub struct SimulationPanel {
     /// Native firmware that the user has chosen on this computer.
@@ -166,6 +168,36 @@ impl SimulationPanel {
         let path = path.ok_or("[path error]: Cannot name catalog in scenario")?;
         self.set_catalog(path);
         Ok(())
+    }
+
+    /// Writes the draft to the file that it has. Returns the path of the file.
+    pub fn save(&mut self, document: &Document) -> Result<String, String> {
+        let Drafting::Open(sketch) = &mut self.drafting else {
+            return Err(NO_DRAFT.to_owned());
+        };
+        let saved = sketch.save(document);
+        self.outdate();
+        saved
+    }
+
+    /// Writes the draft to the file `path`, in place of its content. Returns the path relative to
+    /// the directory of the project. The list finds no scenario elsewhere.
+    pub fn save_as(&mut self, document: &Document, path: &Path) -> Result<String, String> {
+        const SUFFIX: &str = "nfscen";
+        let Drafting::Open(sketch) = &mut self.drafting else {
+            return Err(NO_DRAFT.to_owned());
+        };
+        if path.extension().is_none_or(|suffix| suffix != SUFFIX) {
+            return Err("[path error]: Expected suffix .nfscen".to_owned());
+        }
+        let storage = Directory(document.directory().to_owned());
+        let path = path.to_str();
+        let path = path.and_then(|path| document.scenarios().path_to(&storage, path));
+        let path = path.filter(|path| !path.as_str().starts_with(".."));
+        let path = path.ok_or("[path error]: Expected place below directory of project")?;
+        let saved = sketch.save_to(document, path);
+        self.outdate();
+        saved
     }
 
     /// Gives an input of the draft the values of a record. Fails for a record that has no channel

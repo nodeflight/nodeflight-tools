@@ -18,12 +18,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::BufReader;
+use std::io::{self, BufReader};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
-use nf_app::{Draft, DraftNeeds, Extent, Missing, Version};
+use nf_app::{ChangeError, Draft, DraftNeeds, Extent, Missing, Storage, Version};
 use nf_core::catalog::{Bounds, Measure, Quantity};
 use nf_core::compile::scenario::{NeededInput, NeededType, SignalType};
 use nf_core::diagnostic::Diagnostic;
@@ -58,8 +58,9 @@ pub enum Drafting {
 /// Draft with what the window knows of it.
 pub struct Sketch {
     pub draft: Draft,
-    /// Draft as it began, which is no loss.
-    first: Draft,
+    /// Draft as it began or as its file has it, which is no loss.
+    kept: Draft,
+    place: Place,
     study: Study,
     /// Texts of fields that are no values, by the name of the field.
     pub refused: BTreeMap<String, Refusal>,
@@ -71,6 +72,19 @@ pub struct Sketch {
 /// Channels of a record that a scenario can name.
 pub type Channels = Vec<(ChannelName, Type)>;
 
+/// Where a draft is beside the window.
+enum Place {
+    Unsaved,
+    File {
+        path: ProjectPath,
+        /// Content as of the last save, to find a change by another program.
+        written: Vec<u8>,
+    },
+}
+
+/// State of a draft without a file.
+pub const UNSAVED: &str = "not saved";
+
 /// Text that a field did not take.
 pub struct Refusal {
     pub text: String,
@@ -81,6 +95,8 @@ pub struct Refusal {
 struct Study {
     last: Option<(Matter, Examined)>,
     running: Option<(Matter, Receiver<Examined>)>,
+    /// A file that only the draft names can have changed.
+    is_due: bool,
 }
 
 type Examined = Result<DraftNeeds, Vec<Diagnostic>>;
@@ -161,11 +177,13 @@ impl Sketch {
     pub fn new(beginning: Beginning, catalog: ProjectPath) -> Self {
         let draft = Draft::new(beginning.graph, beginning.extent, catalog);
         Self {
-            first: draft.clone(),
+            kept: draft.clone(),
+            place: Place::Unsaved,
             draft,
             study: Study {
                 last: None,
                 running: None,
+                is_due: false,
             },
             refused: BTreeMap::new(),
             measures: Measures::default(),
@@ -179,12 +197,13 @@ impl Sketch {
 
     /// Returns whether the user has put work into the draft.
     pub fn has_changes(&self) -> bool {
-        self.draft != self.first || !self.refused.is_empty()
+        self.draft != self.kept || !self.refused.is_empty()
     }
 
-    /// Looks at the project again, also when its open texts are the same.
+    /// Looks at the project again, also when its open texts are the same. The last result stays
+    /// until then, and the form with it.
     pub fn outdate(&mut self) {
-        self.study.last = None;
+        self.study.is_due = true;
     }
 
     fn matter(&self, document: &Document) -> Matter {
@@ -206,7 +225,8 @@ impl Sketch {
             }
         }
         let matter = self.matter(document);
-        if self.study.running.is_none() && !self.study.is_of(&matter) {
+        if self.study.running.is_none() && (self.study.is_due || !self.study.is_of(&matter)) {
+            self.study.is_due = false;
             let (sender, result) = channel();
             let (scenarios, draft) = (document.scenarios(), self.draft.clone());
             let storage = Directory(document.directory().to_owned());
@@ -324,6 +344,75 @@ impl Sketch {
         }
         let draft = self.complete(document);
         Some(document.scenarios().write(&draft, self.needs()?, None))
+    }
+
+    /// Returns the path of the file of the draft, relative to the directory of the project.
+    pub fn path(&self) -> Option<&ProjectPath> {
+        match &self.place {
+            Place::Unsaved => None,
+            Place::File { path, .. } => Some(path),
+        }
+    }
+
+    /// Returns where the draft is, for the user.
+    pub fn state(&self) -> String {
+        match &self.place {
+            Place::Unsaved => UNSAVED.to_owned(),
+            Place::File { path, .. } if self.has_changes() => format!("{path}, changed"),
+            Place::File { path, .. } => path.to_string(),
+        }
+    }
+
+    /// Writes the draft to the file that it has. Fails when another program has changed the file.
+    pub fn save(&mut self, document: &Document) -> Result<String, String> {
+        let Place::File { path, written } = &self.place else {
+            return Err("[io error]: Missing file of draft".to_owned());
+        };
+        let (path, written) = (path.clone(), written.clone());
+        self.write(document, path, Some(written))
+    }
+
+    /// Writes the draft to a file in place of what the file has.
+    pub fn save_to(&mut self, document: &Document, path: ProjectPath) -> Result<String, String> {
+        let present = match fs::read(document.directory().join(path.as_str())) {
+            Ok(present) => Some(present),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("[io error]: Cannot read {path}: {error}")),
+        };
+        self.write(document, path, present)
+    }
+
+    /// Writes the draft to a file with the content `old`; `None` for a new file.
+    fn write(
+        &mut self,
+        document: &Document,
+        path: ProjectPath,
+        old: Option<Vec<u8>>,
+    ) -> Result<String, String> {
+        if let Some(barrier) = self.barrier(document) {
+            return Err(format!("[scenario error]: Cannot save draft: {barrier}"));
+        }
+        let needs = self.needs().ok_or("[scenario error]: Cannot save draft")?;
+        let draft = self.complete(document);
+        let bytes = document.scenarios().write(&draft, needs, Some(&path)).bytes;
+        let mut storage = Directory(document.directory().to_owned());
+        let result = match old {
+            Some(old) => storage.replace(path.as_str(), &old, &bytes),
+            None => storage.create(path.as_str(), &bytes),
+        };
+        result.map_err(|error| match error {
+            ChangeError::Changed => {
+                format!("[conflict error]: Cannot save, {path} changed on disk")
+            }
+            ChangeError::Io(error) => format!("[io error]: Cannot write {path}: {error}"),
+        })?;
+        self.kept = self.draft.clone();
+        let name = path.to_string();
+        self.place = Place::File {
+            path,
+            written: bytes,
+        };
+        Ok(name)
     }
 
     /// Returns the errors of the values, such as a time after the end.

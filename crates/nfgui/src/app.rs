@@ -184,6 +184,8 @@ enum Purpose {
     NativeCatalog,
     /// Record for an input of the draft of a scenario.
     Curve(SignalReference),
+    /// File for the draft of a scenario.
+    Scenario,
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -857,6 +859,15 @@ impl App {
         }
     }
 
+    /// Tells about the file of a draft; `None` without a project.
+    fn tell_saved(&mut self, saved: Option<Result<String, String>>, now: f64) {
+        match saved {
+            None => {}
+            Some(Ok(path)) => self.toasts.result(format!("Saved scenario {path}"), now),
+            Some(Err(error)) => self.toasts.error(error),
+        }
+    }
+
     fn leave(&mut self, ctx: &Context, next: Next) {
         match next {
             Next::Open(opening) => self.open(opening),
@@ -997,7 +1008,8 @@ impl App {
                 | Purpose::Firmware
                 | Purpose::FirmwareBuilds
                 | Purpose::NativeCatalog
-                | Purpose::Curve(_),
+                | Purpose::Curve(_)
+                | Purpose::Scenario,
                 None,
             ) => {}
             (Purpose::NativeCatalog, Some(directory)) => {
@@ -1006,6 +1018,13 @@ impl App {
                 {
                     self.toasts.error(error);
                 }
+            }
+            (Purpose::Scenario, Some(path)) => {
+                let saved = self
+                    .document
+                    .as_ref()
+                    .map(|own| self.simulation.save_as(own, &path));
+                self.tell_saved(saved, now);
             }
             (Purpose::Curve(signal), Some(record)) => {
                 if let Some(document) = &self.document
@@ -1270,6 +1289,18 @@ impl App {
             Request::DiscardDraft => {
                 if self.dialog.is_none() {
                     self.end_draft(ctx, DraftEnd::Discard);
+                }
+            }
+            Request::SaveDraft => {
+                let saved = self.document.as_ref().map(|own| self.simulation.save(own));
+                self.tell_saved(saved, now);
+            }
+            Request::SaveDraftAs => {
+                if let (None, Some(document)) = (&self.choice, &self.document) {
+                    self.choice = Some(Choice {
+                        purpose: Purpose::Scenario,
+                        answer: self.host.choose_scenario(document.directory()),
+                    });
                 }
             }
             Request::ChooseNativeCatalog => {

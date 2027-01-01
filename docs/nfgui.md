@@ -1851,8 +1851,8 @@ catalog of the scenario.
 results. `Simulate` in the menu of selected blocks begins one in which only these blocks run:
 every wire from another block is an input. A block that the graph gets later is left out too.
 
-`Run` runs the draft over the project as it is on the screen. The draft is in no file and ends
-with the project. It is no step of the undo history.
+`Run` runs the draft over the project as it is on the screen. The draft is in no file until it is
+saved, and ends with the project. It is no step of the undo history.
 
 | Part | Content |
 | - | - |
@@ -1875,8 +1875,13 @@ with the project. It is no step of the undo history.
 - A question comes before a draft with changes is lost by `Discard`, by another draft or with the
   project.
 
-A draft has no checks. To add one, write a [`check`](formats/nfscen.md#limits) into the file of a
-scenario.
+`Save as scenario...` writes the draft to a file `.nfscen` below the directory of the project,
+which the list shows then. The draft stays open, and `Save scenario` writes it to the same file
+again, unless another program has changed the file. A saved scenario does not open as a draft: it
+changes in its file only.
+
+A draft has no checks. To add one, write a [`check`](formats/nfscen.md#limits) into the saved
+file. `Save scenario` is refused from then on, so the check stays.
 
 #### Curve from a record
 

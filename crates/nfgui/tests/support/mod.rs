@@ -137,6 +137,10 @@ impl Host for TestHost {
         self.choose_project(None)
     }
 
+    fn choose_scenario(&self, _directory: &Path) -> FileChoice {
+        self.choose_project(None)
+    }
+
     fn firmware_start(&self) -> FirmwareStart {
         // The tests in the library have no program, and run no simulation.
         let launcher = option_env!("CARGO_BIN_EXE_nfgui").unwrap_or_default();

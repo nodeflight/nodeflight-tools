@@ -116,7 +116,26 @@ pub fn show(
 ) {
     ui.horizontal(|ui| {
         ui.strong(sketch.title());
-        ui.weak("not saved");
+        ui.add(Label::new(RichText::new(sketch.state()).weak()).truncate());
+    });
+    ui.horizontal_wrapped(|ui| {
+        let barrier = sketch.barrier(document);
+        let save = Button::new("Save as scenario...");
+        let save = ui.add_enabled(barrier.is_none(), save);
+        let save =
+            save.on_hover_text("Write the draft to a file below the directory of the project");
+        let save = save.on_disabled_hover_text(barrier.as_deref().unwrap_or_default());
+        if save.clicked() {
+            requests.push(Request::SaveDraftAs);
+        }
+        if let Some(path) = sketch.path() {
+            let save = ui.add_enabled(barrier.is_none(), Button::new("Save scenario"));
+            let save = save.on_hover_text(format!("Write the draft to {path}"));
+            let save = save.on_disabled_hover_text(barrier.unwrap_or_default());
+            if save.clicked() {
+                requests.push(Request::SaveDraft);
+            }
+        }
         discard(ui, requests);
     });
     let present = sketch.draft.catalog.clone();

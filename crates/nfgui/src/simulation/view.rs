@@ -23,7 +23,7 @@ use nf_core::diagnostic::Diagnostic;
 use nf_core::model::SourceFile;
 use nf_sim::SimulationError;
 
-use super::draft::Drafting;
+use super::draft::{Drafting, UNSAVED};
 use super::form::{self, error_line};
 use super::run::{Check, Failure, Finished, Results};
 use super::{Activity, Beginning, Choice, Search, SimulationPanel};
@@ -154,14 +154,13 @@ fn buttons(
 fn list(ui: &mut Ui, panel: &mut SimulationPanel) {
     let title = match &panel.drafting {
         Drafting::None => None,
-        Drafting::Catalog(beginning) => Some(beginning.title()),
-        Drafting::Open(sketch) => Some(sketch.title()),
+        Drafting::Catalog(beginning) => Some(format!("{} ({UNSAVED})", beginning.title())),
+        Drafting::Open(sketch) => Some(format!("{} ({})", sketch.title(), sketch.state())),
     };
     if let Some(title) = title {
         let is_chosen = panel.chosen == Some(Choice::Draft);
         let entry = keyed(ui, "draft", |ui| {
-            let text = format!("{title} (not saved)");
-            ui.add(Button::selectable(is_chosen, text).truncate())
+            ui.add(Button::selectable(is_chosen, title).truncate())
         });
         if entry.clicked() {
             panel.chosen = Some(Choice::Draft);

@@ -200,6 +200,10 @@ pub enum Request {
     /// Begins the draft of a scenario, after a question about the present one.
     BeginDraft(simulation::Beginning),
     DiscardDraft,
+    /// Writes the draft to the file that it has.
+    SaveDraft,
+    /// Shows the dialog of the system for the file of the draft.
+    SaveDraftAs,
     /// Records the signal of a wire in the draft.
     Record {
         tab: TabId,
