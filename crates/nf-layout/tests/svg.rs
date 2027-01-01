@@ -151,6 +151,24 @@ fn an_instance_and_the_legend_show_every_schedule() {
 }
 
 #[test]
+fn a_spare_input_of_a_list_has_no_mark() {
+    let world = World::new();
+    let marks = |module: &str, inputs: &str| {
+        let graph = graph(&format!("block b module={module} {{ at 0 0; {inputs} }}"));
+        let svg = draw(&world, &graph);
+        let marks = svg.lines().filter(|line| {
+            line.starts_with("<path") && line.contains(r#"fill="none" stroke="black""#)
+        });
+        marks.count()
+    };
+    // The output only.
+    assert_eq!(marks("add_f", "input a param=p;"), 1);
+    assert_eq!(marks("add_f", ""), 1);
+    // The output, and the input that the module needs.
+    assert_eq!(marks("int_f", ""), 2);
+}
+
+#[test]
 fn text_of_files_is_escaped() {
     let world = World::new();
     let nodes =

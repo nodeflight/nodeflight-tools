@@ -411,6 +411,21 @@ impl Module {
         names.find(|name| !taken.contains(name))
     }
 
+    /// Returns the [free input](Self::free_input) unless the list still needs it: a list of
+    /// at least one link needs its first one.
+    pub fn spare_input<'a>(
+        &'a self,
+        inputs: impl Iterator<Item = &'a str> + Clone,
+    ) -> Option<&'static str> {
+        let least = self.list()?.kind.least()?;
+        let is_of_list = |name| {
+            let argument = self.input(name);
+            argument.is_some_and(|argument| argument.kind.least().is_some())
+        };
+        let is_needed = least == Least::One && !inputs.clone().any(is_of_list);
+        (!is_needed).then(|| self.free_input(inputs)).flatten()
+    }
+
     /// Returns the arguments whose values a block with these inputs can show, in the
     /// order of the description. A schedule has its own mark in the drawing.
     pub fn showable<'a>(

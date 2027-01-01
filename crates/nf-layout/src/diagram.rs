@@ -395,6 +395,16 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Returns whether a port is the free input of a list that needs no further input.
+    pub(crate) fn is_spare_input(&self, port: PortId<'_>) -> bool {
+        match (self.item, port) {
+            (Item::Block(block, interface), PortId::Input(input)) => {
+                interface.is_spare_input(block, input)
+            }
+            _ => false,
+        }
+    }
+
     /// Returns the sign of a port, empty for one without; `None` for a node without a
     /// symbol.
     fn sign(&self, port: PortId<'_>) -> Option<&'a str> {

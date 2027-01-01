@@ -31,8 +31,8 @@ use egui_flowgraph::geom::{
     Anchor, Diagram, Point, PortRefOf, Rect, TextAlign, TextDirection, Vec2,
 };
 use egui_flowgraph::{
-    Appearance, BlockPainter, LabelPainter, LabelPosition, OpenPortStyle, Transform, WirePainter,
-    WireStyle,
+    Appearance, BlockPainter, ItemState, LabelPainter, LabelPosition, OpenPortStyle, Transform,
+    WirePainter, WireStyle,
 };
 use nf_layout::{
     Area, ArmingWire, Background, DANGER, DANGER_INK, DangerSign, DotPart, Drawn, Figure, Flag,
@@ -153,15 +153,23 @@ impl Appearance<Picture> for Look<'_> {
         }
     }
 
-    fn open_port_style(&self, port: &PortRefOf<'_, Picture>, visuals: &Visuals) -> OpenPortStyle {
-        if self.picture.lacks_source(&port.endpoint()) {
-            OpenPortStyle {
+    /// The free input of a list has a mark under the pointer only, so that a finished block
+    /// does not look like one without a wire.
+    fn open_port_style(
+        &self,
+        port: &PortRefOf<'_, Picture>,
+        block: ItemState,
+        visuals: &Visuals,
+    ) -> Option<OpenPortStyle> {
+        let end = port.endpoint();
+        if self.picture.lacks_source(&end) {
+            return Some(OpenPortStyle {
                 color: visuals.error_fg_color,
                 stub: MISSING_WIRE,
-            }
-        } else {
-            OpenPortStyle::new(visuals)
+            });
         }
+        let is_shown = block.hovered || !self.picture.is_spare_input(&end);
+        is_shown.then(|| OpenPortStyle::new(visuals))
     }
 
     fn decorate_wire(&self, wire: &WirePainter<'_, Picture>) {

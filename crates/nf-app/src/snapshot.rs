@@ -325,6 +325,18 @@ impl Snapshot {
         }
     }
 
+    /// Returns whether an input of a block is the free one of a list that needs no further
+    /// input.
+    pub fn is_spare_input(&self, path: &str, block: &str, input: &str) -> bool {
+        let block = self.graph(path).and_then(|(_, own)| own.blocks.get(block));
+        block.is_some_and(|block| match self.content(path, block) {
+            Some(Content::Module(module, _)) => {
+                module.spare_input(block.input_names()) == Some(input)
+            }
+            Some(Content::Graph(..)) | None => false,
+        })
+    }
+
     /// Returns the diagram of the graph at `path`. A block whose module or graph
     /// is not known has the ports that the graph shows.
     pub fn diagram(&self, path: &str) -> Option<GraphDiagram<'_>> {

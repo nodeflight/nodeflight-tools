@@ -20,8 +20,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egui_flowgraph_geom::{
-    self as geom, Anchor, BlockBody, BlockOf, MazeRouter, Path, Point, Rect, Scene, SvgElements,
-    SvgStyle, TextAlign, Vec2, WireOf, WireStyle, escape_xml,
+    self as geom, Anchor, BlockBody, BlockOf, MazeRouter, Path, Point, PortRefOf, Rect, Scene,
+    SvgElements, SvgStyle, TextAlign, Vec2, WireOf, WireStyle, escape_xml,
 };
 
 use crate::annotations::{Annotations, MarkKind};
@@ -118,6 +118,11 @@ impl<'a> SvgStyle<GraphDiagram<'a>> for Style<'_, 'a> {
         } else {
             WireStyle::default()
         }
+    }
+
+    fn marks_open_port(&self, port: &PortRefOf<'_, GraphDiagram<'a>>) -> bool {
+        let node = self.nodes.get(&port.block.id);
+        !node.is_some_and(|node| node.is_spare_input(port.port.id))
     }
 
     fn font_size(&self) -> f32 {

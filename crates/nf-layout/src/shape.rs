@@ -123,6 +123,14 @@ impl<'a> Interface<'a> {
         }
     }
 
+    /// Returns whether an input is the free one of a list that needs no further input.
+    pub(crate) fn is_spare_input(self, block: &Block, input: &str) -> bool {
+        match self {
+            Self::Module(module, _) => module.spare_input(block.input_names()) == Some(input),
+            Self::Graph(_) | Self::Unknown(_) => false,
+        }
+    }
+
     /// Returns the outputs in the order of the description, with their sides
     /// while the block faces right.
     pub(crate) fn outputs(self, block: &'a Block) -> Vec<(&'a str, Side)> {

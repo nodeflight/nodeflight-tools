@@ -418,7 +418,8 @@ The route of a wire to an outport is always automatic.
 A port without a wire has a small arrow. The arrow is red and has a short dotted red line
 where the missing wire is an error: at an outport, at an input that the block needs or that
 the file has without a source, and at a label that something reads. It is there at once and
-does not wait for the check. The arrow of a port that can stay free is grey.
+does not wait for the check. The arrow of a port that can stay free is grey. The free input
+of a list has no arrow until the pointer is over its block.
 
 A reader of an item in the same graph never keeps the item from being deleted or cut. An
 input, an outport or a label that read it stays in its place without a source, also an input
@@ -843,8 +844,9 @@ input of a vector take no param.
 
 A block of a module with a [list of inputs](formats/descriptions.md#lists-of-inputs) has one
 more input after the present ones, in the diagram and in the panel Inspector. A source for
-it makes it an input of the list, and the next free one follows. It is marked only while
-the list needs an input and has none.
+it makes it an input of the list, and the next free one follows. Its arrow is red while the
+list needs an input and has none. Otherwise the free input has an arrow only while the
+pointer is over the block, and a ring while a wire is dragged that can end at it.
 
 A param shows its value in the project and the variables file that gives it, or that it
 is the default. A new value goes to the file that has one already, or else to the last

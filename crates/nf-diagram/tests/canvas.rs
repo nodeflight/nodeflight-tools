@@ -792,6 +792,60 @@ fn a_missing_wire_is_red_at_once() {
     }
 }
 
+/// The list `one` has an input and needs no other, while `need` has none and needs one.
+const SPARE: &str = "schedule a
+block time module=elapsed { at 0 0; arg s=a; }
+block one module=all { at 200 0; arg s=a; input a param=on; }
+block need module=all { at 200 120; arg s=a; }
+param on type=bool default=#true
+";
+
+/// A finished block looks like one without a free input until the pointer is over it.
+#[test]
+fn a_spare_input_has_its_mark_under_the_pointer_only() {
+    let mut test = Test::of(open_with_lists(SPARE), Mode::Edit);
+    // An arrow begins or ends at the port, and is 6 points long.
+    let has_mark = |test: &Test, port: Pos2| {
+        let mut shapes = test.0.output().shapes.iter();
+        shapes.any(|shape| match &shape.shape {
+            Shape::Path(path) => {
+                path.points.len() == 3 && !path.closed && path.points[1].distance(port) < 7.0
+            }
+            _ => false,
+        })
+    };
+    let has_ring = |test: &Test, port: Pos2| {
+        let mut shapes = test.0.output().shapes.iter();
+        shapes.any(|shape| match &shape.shape {
+            Shape::Circle(ring) => ring.center.distance(port) < ring.radius.max(1.0),
+            _ => false,
+        })
+    };
+    let (spare, needed) = (test.center("one: b"), test.center("need: a"));
+    let output = test.center("time: t");
+    let block = test.0.get_by_label("one").rect();
+    assert!(!has_mark(&test, spare));
+    assert!(has_mark(&test, needed) && has_mark(&test, output));
+
+    for place in [block.center(), spare] {
+        test.pointer(place);
+        test.0.run_steps(3);
+        assert!(has_mark(&test, spare), "{place:?}");
+        assert_eq!(test.0.get_by_label("one").rect(), block);
+        assert_eq!(test.center("one: b"), spare);
+    }
+    test.pointer(test.center("need"));
+    test.0.run_steps(3);
+    assert!(!has_mark(&test, spare) && has_mark(&test, needed));
+
+    // The wire can end at the port, so it has a ring wherever the pointer is.
+    let source = test.center("one: out");
+    test.pointer(output);
+    test.press(output, true);
+    test.pointer(source + vec2(40.0, 60.0));
+    assert!(has_ring(&test, spare));
+}
+
 /// A default has the weak colour of `nf-layout` for the background, and a value of the
 /// file the one of the name.
 #[test]

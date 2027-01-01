@@ -640,6 +640,16 @@ impl Picture {
         }
     }
 
+    /// Returns whether an end is the free input of a list that needs no further input.
+    pub(crate) fn is_spare_input(&self, end: &WireId) -> bool {
+        match (&end.block, &end.port) {
+            (ItemId::Block(block), PortId::Input(input)) => {
+                self.project.is_spare_input(&self.path, block, input)
+            }
+            _ => false,
+        }
+    }
+
     /// Returns whether the graph has an item.
     pub fn has(&self, id: &ItemId) -> bool {
         self.blocks_by_id.contains_key(id)

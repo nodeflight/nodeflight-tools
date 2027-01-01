@@ -166,21 +166,13 @@
 <path d="M860 1260L860 1254.34" stroke="#333333" stroke-width="1.5"/>
 <path d="M800 1260L800 1238L800.19 1235.02L800.73 1232.1L801.63 1229.24L802.88 1226.44L804.44 1223.71L806.33 1221.05L808.52 1218.48L811 1216L813.76 1213.61L816.8 1211.32L820.09 1209.14L823.62 1207.06L827.4 1205.11L831.39 1203.27L835.6 1201.57L840 1200L844.4 1201.57L848.61 1203.27L852.6 1205.11L856.38 1207.06L859.91 1209.14L863.2 1211.32L866.24 1213.61L869 1216L871.48 1218.48L873.67 1221.05L875.56 1223.71L877.12 1226.44L878.37 1229.24L879.27 1232.1L879.81 1235.02L880 1238L880 1260L875.1 1258.24L870.16 1256.72L865.19 1255.43L860.19 1254.38L855.16 1253.55L850.12 1252.97L845.06 1252.62L840 1252.5L834.94 1252.62L829.88 1252.97L824.84 1253.55L819.81 1254.38L814.81 1255.43L809.84 1256.72L804.9 1258.24Z" fill="#ffffff" stroke="#333333" stroke-width="1.5"><title>or_up: module or_b, schedule s2</title></path>
 <g><title>schedule s2</title><circle cx="863.53" cy="1204.93" r="2.9" fill="none" stroke="#2d3c00" stroke-width="1.2"/><circle cx="863.53" cy="1204.93" r="1.4" fill="#2d3c00"/></g>
-<path d="M55.8 794L60 800L64.2 794" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M44.2 860L40 866L35.8 860" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M66 464.2L60 460L66 455.8" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M0 435.8L-6 440L0 444.2" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M515.8 794L520 800L524.2 794" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M474.2 860L470 866L465.8 860" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M466 524.2L460 520L466 515.8" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M400 465.8L394 470L400 474.2" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M394 115.8L400 120L394 124.2" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M460 74.2L466 70L460 65.8" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M524.2 1266L520 1260L515.8 1266" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M465.8 1200L470 1194L474.2 1200" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M-6 55.8L0 60L-6 64.2" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M60 44.2L66 40L60 35.8" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M64.2 1266L60 1260L55.8 1266" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M35.8 1200L40 1194L44.2 1200" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M2024.2 860L2020 866L2015.8 860" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M2000 415.8L1994 420L2000 424.2" fill="none" stroke="black" stroke-width="1.5"/>
@@ -194,29 +186,17 @@
 <path d="M2460 24.2L2466 20L2460 15.8" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M2424.2 1266L2420 1260L2415.8 1266" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M2415.8 1200L2420 1194L2424.2 1200" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M855.8 794L860 800L864.2 794" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M844.2 860L840 866L835.8 860" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M866 464.2L860 460L866 455.8" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M800 435.8L794 440L800 444.2" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1315.8 794L1320 800L1324.2 794" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1274.2 860L1270 866L1265.8 860" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1266 524.2L1260 520L1266 515.8" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1200 465.8L1194 470L1200 474.2" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1194 115.8L1200 120L1194 124.2" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1260 74.2L1266 70L1260 65.8" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1324.2 1266L1320 1260L1315.8 1266" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1265.8 1200L1270 1194L1274.2 1200" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1915.8 794L1920 800L1924.2 794" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1774.2 860L1770 866L1765.8 860" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1666 724.2L1660 720L1666 715.8" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1600 565.8L1594 570L1600 574.2" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1594 315.8L1600 320L1594 324.2" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1660 174.2L1666 170L1660 165.8" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M1924.2 1266L1920 1260L1915.8 1266" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M1765.8 1200L1770 1194L1774.2 1200" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M794 55.8L800 60L794 64.2" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M860 44.2L866 40L860 35.8" fill="none" stroke="black" stroke-width="1.5"/>
-<path d="M864.2 1266L860 1260L855.8 1266" fill="none" stroke="black" stroke-width="1.5"/>
 <path d="M835.8 1200L840 1194L844.2 1200" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="20,784 20,796.1" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="20,784 40,784 40,796.1" fill="none" stroke="black" stroke-width="1.5"/>
@@ -327,12 +307,12 @@
 <polyline points="1720,1268 1720,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="1740,1276 1740,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="76,440 76,496 20,496 20,784 -16,784 -16,1276 1760,1276 1760,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
-<polyline points="1780,1268 1780,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
-<polyline points="1720,1276 1720,1300 1800,1300 1800,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
+<polyline points="1780,1300 1780,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
+<polyline points="1720,1276 1720,1268 1800,1268 1800,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="1820,1268 1820,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="1779,1268 1779,1276 1840,1276 1840,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
-<polyline points="1720,1276 1720,1268 1860,1268 1860,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
-<polyline points="1820,1268 1820,1300 1880,1300 1880,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
+<polyline points="1720,1276 1720,1300 1860,1300 1860,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
+<polyline points="1820,1300 1820,1268 1880,1268 1880,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="1948,756 1948,1276 1900,1276 1900,1263.9" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="384,20 384,-16 476,-16 476,20 796.1,20" fill="none" stroke="black" stroke-width="1.5"/>
 <polyline points="784,20 784,40 796.1,40" fill="none" stroke="black" stroke-width="1.5"/>
@@ -442,10 +422,11 @@
 <circle cx="1720" cy="1268" r="3" fill="black"/>
 <circle cx="1740" cy="1276" r="3" fill="black"/>
 <circle cx="76" cy="440" r="3" fill="black"/>
-<circle cx="1780" cy="1268" r="3" fill="black"/>
+<circle cx="1780" cy="1300" r="3" fill="black"/>
+<circle cx="1720" cy="1276" r="3" fill="black"/>
 <circle cx="1820" cy="1268" r="3" fill="black"/>
 <circle cx="1779" cy="1268" r="3" fill="black"/>
-<circle cx="1720" cy="1276" r="3" fill="black"/>
+<circle cx="1820" cy="1300" r="3" fill="black"/>
 <circle cx="1948" cy="756" r="3" fill="black"/>
 <circle cx="384" cy="20" r="3" fill="black"/>
 <circle cx="820" cy="1276" r="3" fill="black"/>

@@ -852,7 +852,7 @@ graph.
 | Inport, outport | Rounded shape with its name |
 | [Label](formats/nfgraph.md#labels), tag of a label | Flag with the name of the label, pointed in the direction of the signal. The title has the source of the label |
 | Note | Grey text; automatic wires go around it |
-| Port | Name inside the block. An open arrowhead marks a port without a wire, also where the [missing source](formats/nfgraph.md#wires) is an error |
+| Port | Name inside the block. An open arrowhead marks a port without a wire, also where the [missing source](formats/nfgraph.md#wires) is an error. The free input of a [list](formats/descriptions.md#lists-of-inputs) has none unless the list needs it |
 | Wire with `via` | Through its bends |
 | Wire without `via` | Routed around the blocks. It also goes around the texts and the sign beside a block, where a way of similar length and shape exists |
 | Wires of one output | Share their first part and split at a dot |

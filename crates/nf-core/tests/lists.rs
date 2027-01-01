@@ -136,6 +136,19 @@ fn the_free_input_has_the_first_free_name() {
 }
 
 #[test]
+fn a_free_input_that_the_list_needs_is_not_spare() {
+    let modules = modules(MODULES);
+    let spare = |module: &str, inputs: &[&str]| {
+        let module = modules.get(module).expect("module exists");
+        module.spare_input(inputs.iter().copied())
+    };
+    assert_eq!(spare("total", &[]), Some("a"));
+    assert_eq!(spare("total", &["a"]), Some("b"));
+    assert_eq!(spare("all", &[]), None);
+    assert_eq!(spare("all", &["a"]), Some("b"));
+}
+
+#[test]
 fn a_line_has_the_inputs_in_the_order_of_the_file() {
     let wire = |name: &str| format!("input {name} from=\"time.t\"; ");
     assert_eq!(line(&block("total", "")), "mod x total fast");
