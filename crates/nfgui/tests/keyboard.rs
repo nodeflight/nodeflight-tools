@@ -27,7 +27,6 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Shape, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::json;
-use support::common::arming;
 use support::{Editor, Place, TOP, changes};
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -712,7 +711,6 @@ fn the_keys_of_the_graph_wait_after_a_change_of_a_client() {
 fn the_question_of_a_client_gives_the_focus_back_without_an_answer_by_enter() {
     const TITLE: &str = "Apply edit of AI client?";
     let place = ai::items::place();
-    fs::write(place.path(arming::PATH), arming::MODULES).expect("file is writable");
     let mut editor = place.start(Some(&place.path(ai::items::PROJECT)));
     let client = ai::admit(&mut editor, "Edit");
     ai::notice(&mut editor);

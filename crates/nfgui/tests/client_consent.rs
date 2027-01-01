@@ -22,13 +22,10 @@ mod support;
 #[path = "support/ai.rs"]
 mod ai;
 
-use std::fs;
-
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
-use support::common::arming;
 use support::{Editor, PROJECT as OTHER, Place, TOP};
 
 use ai::client::Client;
@@ -44,7 +41,6 @@ const MOVE: &str =
 
 fn open() -> (Place, Editor, Client) {
     let place = place();
-    fs::write(place.path(arming::PATH), arming::MODULES).expect("file is writable");
     let mut editor = place.start(Some(&place.path(PROJECT)));
     editor.harness.set_size(vec2(1500.0, 1300.0));
     editor.settle();

@@ -23,7 +23,7 @@ use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
-use common::{Device, Output, Project, bench, scratch};
+use common::{Device, Output, Project, bench, bench_id, bench_manifest, scratch};
 use nfcp::simulator::{Fault, Trigger};
 
 fn device() -> Device {
@@ -53,18 +53,24 @@ fn assert_output(output: Output, code: u8, out: &str, err: &str) {
 #[test]
 fn info_shows_the_device_and_compares() {
     let device = device();
-    let head = "\
+    let manifest = bench_manifest();
+    let config = manifest.config_digest;
+    let parameters = manifest.param_digest;
+    let head = format!(
+        "\
 target: nodeflight-stm32f746xg
 version: 0.1
-build: 1b477265ed75637bcef5fc917911a7baf21b9d98
+build: {}
 commit: abababababababababababababababababababab
 load: complete
 stages: 1
-config: a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc
-parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
-uptime: ";
+config: {config}
+parameters: {parameters}
+uptime: ",
+        bench_id()
+    );
     let output = device.run(&["info"]).expect(0);
-    assert!(output.out.starts_with(head), "{}", output.out);
+    assert!(output.out.starts_with(&head), "{}", output.out);
     assert!(
         output.out.ends_with(
             " s
@@ -86,11 +92,9 @@ slow      0     -          -    -        -
     device.run(&["vars", "set", "gen_amp=2"]).expect(0);
     let output = device.run(&["info", &bench_build()]).expect(1);
     assert!(
-        output.out.ends_with(
-            "config of build: equal\n\
-             parameters of build: differs, \
-             a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5\n"
-        ),
+        output.out.ends_with(&format!(
+            "config of build: equal\nparameters of build: differs, {parameters}\n"
+        )),
         "{}",
         output.out
     );
@@ -181,12 +185,16 @@ fn ls_lists_volumes_and_directories() {
         "dir  rw  -  ext\ndir  ro  -  int\n",
         "",
     );
-    let files = "\
+    let manifest = bench().join("build/main.nfman");
+    let size = fs::metadata(manifest).unwrap().len();
+    let files = &format!(
+        "\
 file  rw  1443  bench.nfnet
-file  rw  5470  main.nfman
+file  rw  {size}  main.nfman
 file  rw  130   main.nfnet
 file  rw  509   vars.nfnet
-";
+"
+    );
     assert_output(device.run(&["ls", "/ext/nf"]), 0, files, "");
     assert_output(device.run(&["ls", "/ext/nf/"]), 0, files, "");
     let output = device.run(&["ls", "/ext/gone"]);

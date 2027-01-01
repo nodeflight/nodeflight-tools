@@ -145,9 +145,7 @@ pub fn complete(name: &str) -> Files {
 }
 
 /// Returns the project `servo-wave` of the examples with a catalog of the
-/// NUCLEO-F722ZE, assembled from the copies of the firmware sources. The
-/// arithmetic modules are those of the catalog of `bench`, whose input names the
-/// library `wave` uses.
+/// NUCLEO-F722ZE, assembled from the copies of the firmware sources.
 pub fn servo_wave() -> Files {
     let mut files = project("servo-wave");
     files.retain(|path, _| !path.starts_with("catalog/"));
@@ -168,18 +166,19 @@ pub fn servo_wave() -> Files {
     insert(
         &mut files,
         "catalog/",
-        &root.join("firmware/src/module/units.nfunits"),
+        &root.join("firmware/src/core/units.nfunits"),
     );
     for path in super::descriptions("nfmod") {
         insert(&mut files, "catalog/modules/", &path);
     }
-    for name in ["arithmetic.nfmod", "arithmetic.nfsym"] {
-        let path = root.join(format!("examples/bench/catalog/modules/{name}"));
+    for path in super::descriptions("nfsym") {
         insert(&mut files, "catalog/modules/", &path);
     }
-    let is_native = |path: &Path| path.components().any(|part| part.as_os_str() == "native");
-    let types = super::descriptions("nfperiph").into_iter();
-    for path in types.filter(|path| !is_native(path)) {
+    // Those of the STM32 and of USB, which every family has.
+    for path in ["target/stm32f", "management"]
+        .map(|directory| super::files(&format!("firmware/src/{directory}"), "nfperiph"))
+        .concat()
+    {
         insert(&mut files, "catalog/hw/", &path);
     }
     let chips = super::descriptions("nfchip").into_iter();
@@ -190,7 +189,7 @@ pub fn servo_wave() -> Files {
 deployment nucleo-f722ze
 target stm32f722xe
 format \"0.1\"
-firmware commit=\"7d36912a76de0320c91e3b1b6a3317ef6ca2c2ea\" build-id=\"0123456789abcdef0123456789abcdef01234567\"
+firmware commit=\"0123456789abcdef0123456789abcdef01234567\" build-id=\"0123456789abcdef0123456789abcdef01234567\"
 ";
     files.insert("catalog/catalog.nfcat".to_owned(), index.into());
     files
@@ -208,6 +207,22 @@ pub fn load(files: &Files, name: &str) -> Result<LoadedProject, Vec<String>> {
 /// Returns the lines of diagnostics.
 pub fn texts(diagnostics: &[Diagnostic]) -> Vec<String> {
     diagnostics.iter().map(ToString::to_string).collect()
+}
+
+/// Removes the marks of the arguments that take a schedule of an earlier stage, as in the
+/// catalog of an older firmware.
+pub fn unmark_stages(files: &mut Files) {
+    const MARK: &str = " any_stage=#true";
+    let mut count = 0;
+    for (_, bytes) in files
+        .iter_mut()
+        .filter(|(path, _)| path.ends_with(".nfmod"))
+    {
+        let text = String::from_utf8(bytes.clone()).expect("descriptions are UTF-8");
+        count += text.matches(MARK).count();
+        *bytes = text.replace(MARK, "").into_bytes();
+    }
+    assert!(count > 0);
 }
 
 /// Replaces the first `from` in the file `path`, which must be there.

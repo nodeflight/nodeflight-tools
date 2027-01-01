@@ -38,8 +38,8 @@ use nf_core::diagnostic::Severity;
 use nf_core::digest::Digest;
 use nf_core::model::{self, LoadedProject, Manifest};
 use nf_core::netlist::{
-    DeviceDirectory, Files, Instruction, Load, Netlist, PathMap, ReadError, SourceFile, VarValue,
-    inspect, load,
+    DeviceDirectory, Directory, Files, Instruction, Load, Netlist, PathMap, ReadError, SourceFile,
+    VarValue, inspect, load,
 };
 use nf_device::connect::PortInfo;
 use nf_dfu::UsbError;
@@ -66,6 +66,26 @@ pub const ID_FILE: &str = "/int/modules/build.id";
 
 pub fn bench() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/examples/bench")
+}
+
+/// Returns the index of the catalog of the bench.
+fn bench_index() -> nf_core::catalog::Index {
+    match Catalog::export(&Directory(bench().join("catalog"))) {
+        Ok(Catalog::Export(export)) => export.index,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Returns the build ID of the firmware of the bench.
+pub fn bench_id() -> String {
+    bench_index().build_id.to_string()
+}
+
+/// Returns the manifest of the build of the bench.
+pub fn bench_manifest() -> Manifest {
+    let name = "main.nfman".to_owned();
+    let bytes = fs::read(bench().join("build").join(&name)).unwrap();
+    Manifest::parse(&model::SourceFile { name, bytes }).unwrap()
 }
 
 /// Returns an empty directory for the test `name`.

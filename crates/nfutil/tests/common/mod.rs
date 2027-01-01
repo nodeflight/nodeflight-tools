@@ -69,8 +69,8 @@ pub fn export(name: &str) -> String {
     root.to_str().expect("path is UTF-8").to_owned()
 }
 
-/// Copies files of the fixtures into the catalog directory `root`, with every
-/// module of the firmware.
+/// Copies files of the fixtures into the catalog directory `root`, with the
+/// modules of the catalog of `bench`.
 pub fn export_to(root: &Path) {
     export_board(root, "nucleo-f746zg", "stm32f746xg");
 }
@@ -78,49 +78,32 @@ pub fn export_to(root: &Path) {
 /// Copies files of the fixtures into the catalog directory `root`, for a
 /// deployment and its target.
 pub fn export_board(root: &Path, deployment: &str, target: &str) {
-    let stm32 = "firmware/src/platform/stm32/peripheral";
+    let stm32 = "firmware/src/target/stm32f/peripheral";
     let board = format!("firmware/deployments/{deployment}");
     for (from, to) in [
         ("examples/bench/catalog/catalog.nfcat", ""),
         (&format!("{board}/board.nfboard"), ""),
         (&format!("{board}/boot.nfnet"), "int"),
         (&format!("{board}/defaults.nfnet"), "int"),
-        ("firmware/src/module/units.nfunits", ""),
+        ("firmware/src/core/units.nfunits", ""),
         (&format!("{stm32}/gpio.nfperiph"), "hw"),
         (&format!("{stm32}/spi.nfperiph"), "hw"),
         (&format!("{stm32}/timer.nfperiph"), "hw"),
         (&format!("{stm32}/uart.nfperiph"), "hw"),
-        ("firmware/src/usb/usb_vcp.nfperiph", "hw"),
-        ("firmware/src/platform/stm32f7xx/stm32f7xx.nfchip", "hw"),
+        ("firmware/src/management/usb/usb_vcp.nfperiph", "hw"),
+        ("firmware/src/target/stm32f/f7/stm32f7xx.nfchip", "hw"),
     ] {
         copy(&fixtures().join(from), &root.join(to));
     }
-    copy_modules(&fixtures().join("firmware/src"), &root.join("modules"));
+    let modules = fixtures().join("examples/bench/catalog/modules");
+    for entry in fs::read_dir(modules).expect("directory is readable") {
+        let path = entry.expect("entry is readable").path();
+        copy(&path, &root.join("modules"));
+    }
     let index = root.join("catalog.nfcat");
     let text = fs::read_to_string(&index).expect("index is readable");
     let text = text.replace("nucleo-f746zg", deployment);
     fs::write(index, text.replace("stm32f746xg", target)).expect("index is written");
-}
-
-/// Replaces the arithmetic modules of a catalog directory with those of the
-/// catalog of `bench`, whose input names the examples use.
-pub fn arithmetic_of_bench(catalog: &Path) {
-    for name in ["arithmetic.nfmod", "arithmetic.nfsym"] {
-        let from = format!("examples/bench/catalog/modules/{name}");
-        copy(&fixtures().join(from), &catalog.join("modules"));
-    }
-}
-
-/// Replaces a catalog directory with the catalog of `bench`, whose modules have
-/// their symbols.
-pub fn catalog_of_bench(catalog: &Path) {
-    fs::remove_dir_all(catalog).expect("directory is removed");
-    for (path, bytes) in tree(&fixtures().join("examples/bench/catalog")) {
-        let path = catalog.join(path);
-        let directory = path.parent().expect("file has a directory");
-        fs::create_dir_all(directory).expect("directory is writable");
-        fs::write(path, bytes).expect("file is written");
-    }
 }
 
 /// Files of a directory by their path below it.
@@ -155,17 +138,6 @@ pub fn text(path: &Path) -> &str {
     path.to_str().expect("path is UTF-8")
 }
 
-fn copy_modules(from: &Path, to: &Path) {
-    for entry in fs::read_dir(from).expect("directory is readable") {
-        let path = entry.expect("entry is readable").path();
-        if path.is_dir() {
-            copy_modules(&path, to);
-        } else if path.extension().is_some_and(|suffix| suffix == "nfmod") {
-            copy(&path, to);
-        }
-    }
-}
-
 /// Copies a file into a directory.
 fn copy(from: &Path, directory: &Path) {
     fs::create_dir_all(directory).expect("directory is writable");
@@ -193,7 +165,6 @@ pub fn project(test: &str, example: &str) -> PathBuf {
         _ => ("nucleo-f746zg", "stm32f746xg"),
     };
     export_board(&root.join("catalog"), deployment, target);
-    arithmetic_of_bench(&root.join("catalog"));
     root
 }
 

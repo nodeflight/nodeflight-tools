@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Example packets E1 to E48 and E56 to E59 of section 10 of
-//! `docs/nfcp-specification.md` in `nodeflight-fw`, copied from the document.
+//! Example packets E1 to E61 of section 10 of `docs/nfcp-specification.md` in
+//! `nodeflight-fw`, copied from the document.
 
 /// Packet, its CRC and its frame, in hexadecimal.
 pub struct Example {
@@ -26,11 +26,11 @@ pub struct Example {
 
 /// Returns the examples with their numbers, in the order of the document.
 pub fn numbered() -> impl Iterator<Item = (usize, &'static Example)> {
-    (1..).zip(&EXAMPLES).chain((56..).zip(&BOOT_LOADER))
+    (1..).zip(&EXAMPLES)
 }
 
 /// The examples from E1.
-const EXAMPLES: [Example; 48] = [
+const EXAMPLES: [Example; 61] = [
     // E1. MGMT SESSION_ID request, seq 1, session 0x1234abcd
     Example {
         packet: "02 00 01 12 34 ab cd",
@@ -137,7 +137,7 @@ const EXAMPLES: [Example; 48] = [
         crc: 0xa249,
         frame: "12 01 07 a2 49 7e",
     },
-    // E15. STATE GET_LOAD response: stopped at /ext/nf/main.nfnet:12 after one started stage
+    // E15. STATE GET_LOAD response: stopped at /ext/nf/main.nfnet line 12, after one started stage
     Example {
         packet: "13 01 07 00 02 00 01 00 00 00 0c 2f 65 78 74 2f \
                  6e 66 2f 6d 61 69 6e 2e 6e 66 6e 65 74 00 55 6e \
@@ -377,32 +377,83 @@ const EXAMPLES: [Example; 48] = [
         crc: 0x0634,
         frame: "0f 04 18 00 06 34 7e",
     },
-];
-
-/// The examples from E56.
-const BOOT_LOADER: [Example; 4] = [
+    // E49. SIM SET_INPUT request, seq 25, `setpoint` 1.0
+    Example {
+        packet: "1a 02 19 3f 80 00 00 73 65 74 70 6f 69 6e 74",
+        crc: 0x75ac,
+        frame: "1a 02 7d 39 3f 80 00 00 73 65 74 70 6f 69 6e 74 \
+                 75 ac 7e",
+    },
+    // E50. SIM SET_INPUT response
+    Example {
+        packet: "1b 02 19 00",
+        crc: 0x56f3,
+        frame: "1b 02 7d 39 00 56 f3 7e",
+    },
+    // E51. SIM RUN_UNTIL request, seq 26, to 2.5 s
+    Example {
+        packet: "1a 01 1a 00 00 00 00 00 26 25 a0",
+        crc: 0x28b3,
+        frame: "1a 01 1a 00 00 00 00 00 26 25 a0 28 b3 7e",
+    },
+    // E52. SIM RUN_UNTIL response: the simulation runs
+    Example {
+        packet: "1b 01 1a 00",
+        crc: 0x5af0,
+        frame: "1b 01 1a 00 5a f0 7e",
+    },
+    // E53. SIM REACHED information packet: 2.5 s
+    Example {
+        packet: "18 03 00 00 00 00 00 26 25 a0",
+        crc: 0x6a3f,
+        frame: "18 03 00 00 00 00 00 26 25 a0 6a 3f 7e",
+    },
+    // E54. SIM GET_STATE request, seq 27
+    Example {
+        packet: "1a 00 1b",
+        crc: 0xeb64,
+        frame: "1a 00 1b eb 64 7e",
+    },
+    // E55. SIM GET_STATE response: 2.5 s, not running
+    Example {
+        packet: "1b 00 1b 00 00 00 00 00 00 26 25 a0 00",
+        crc: 0x1591,
+        frame: "1b 00 1b 00 00 00 00 00 00 26 25 a0 00 15 91 7e",
+    },
     // E56. MGMT BOOTLOADER request, seq 28
     Example {
         packet: "02 05 1c",
         crc: 0x8eb4,
         frame: "02 05 1c 8e b4 7e",
     },
-    // E57. MGMT BOOTLOADER response, the device restarts
+    // E57. MGMT BOOTLOADER response: the boot loader starts
     Example {
         packet: "03 05 1c 00",
         crc: 0xb2f2,
         frame: "03 05 1c 00 b2 f2 7e",
     },
-    // E58. MGMT BOOTLOADER response, not supported
+    // E58. MGMT BOOTLOADER response: not supported
     Example {
         packet: "03 05 1c 03",
         crc: 0x8291,
         frame: "03 05 1c 03 82 91 7e",
     },
-    // E59. Rejection of E56 by a firmware without the operation
+    // E59. MGMT INVALID_OPERATION information packet, the reply of an older firmware to E56
     Example {
         packet: "00 03 02 05 1c",
         crc: 0xc8f8,
         frame: "00 03 02 05 1c c8 f8 7e",
+    },
+    // E60. SIM SET_INPUT_BOOL request, seq 29, `arm` true
+    Example {
+        packet: "1a 04 1d 00 00 00 01 61 72 6d",
+        crc: 0x1f8e,
+        frame: "1a 04 1d 00 00 00 01 61 72 6d 1f 8e 7e",
+    },
+    // E61. SIM SET_INPUT_BOOL response
+    Example {
+        packet: "1b 04 1d 00",
+        crc: 0x2897,
+        frame: "1b 04 1d 00 28 97 7e",
     },
 ];

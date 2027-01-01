@@ -31,7 +31,7 @@ fn digest_prints_hex() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(
         out,
-        "f5f66034c281dd8c4d492e68df351cf8be4db4c817b7ffb8a85c1a28e4598a66\n"
+        "df5e0a51b6b6503198d270bbb4919695f3e9ad43944573de76d87d058edbd09a\n"
     );
 }
 
@@ -150,10 +150,10 @@ fn check_uses_the_descriptions_of_a_source_tree() {
 
 #[test]
 fn check_uses_single_description_files() {
-    let module = "firmware/src/module/scheduler/sch_timer.nfmod";
+    let module = "firmware/src/common/timer_pin/sch_timer.nfmod";
     let input = "begin s 0.1\nsch s 1\nper t x\nmod - sch_timer t s 100\nmod - stdout p\nend s\n";
     // A file counts once, also when a directory contains it.
-    let scheduler = "firmware/src/module/scheduler";
+    let scheduler = "firmware/src/common/timer_pin";
     let arguments = ["check", "-", "--catalog", module, "--catalog", scheduler];
     let (code, _, err) = run(&arguments, input);
     assert_eq!(code, Some(1));
@@ -232,7 +232,7 @@ fn paths_of_options_must_exist() {
                 "check",
                 "-",
                 "--catalog",
-                "firmware/src/usb",
+                "firmware/src/management/usb",
                 "--target",
                 "x",
             ],
@@ -247,7 +247,8 @@ fn paths_of_options_must_exist() {
                 "--target",
                 "stm32",
             ],
-            "[usage error]: Unknown target stm32, expected one of native, stm32f405xg, \
+            "[usage error]: Unknown target stm32, expected one of native, nrf52840, rp2350a_4m, rp2354b, \
+             stm32f405xg, \
              stm32f411xe, stm32f446xe, stm32f722xe, stm32f745xg, stm32f746xg, stm32f765xi",
         ),
     ];

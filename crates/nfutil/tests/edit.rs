@@ -54,12 +54,12 @@ fn a_batch_changes_the_files_and_prints_them() {
         (code, out.as_str()),
         (Some(0), "system.nfgraph\nvariables.nfvars\n")
     );
-    // The usual form, with warnings and infos.
+    // The usual form, with infos.
     let lines: Vec<_> = err.lines().collect();
     assert_eq!(lines.len(), 4, "{err}");
     assert!(
         lines.contains(
-            &"system.nfgraph:36:5: warning: [rate warning]: filt.in reads low.out at 100 Hz from 1000 Hz without low-pass"
+            &"system.nfgraph:36:5: info: [rate info]: filt.in reads low.out at 100 Hz from 1000 Hz"
         ),
         "{err}"
     );
@@ -182,10 +182,16 @@ variables.nfvars
 #[test]
 fn stages_change_from_the_command_line() {
     let root = project("edit-stage", "bench");
-    let batch = r#"[{"op": "add_stage", "name": "log", "blocks": ["dt"]}]"#;
+    // `dt` needs a schedule that goes to the other stage with it.
+    let batch = r#"[{"op": "add_schedule", "in": "system.nfgraph", "name": "log", "priority": 1},
+        {"op": "add_block", "in": "system.nfgraph", "name": "log_src", "module": "sch_decim", "at": [360, 380],
+            "arg": {"schedule_in": "fast", "schedule_out": "log", "decimation_factor": 10}},
+        {"op": "set_arg", "in": "system.nfgraph", "block": "dt", "arg": "schedule", "value": "log"}]"#;
+    let (code, _, err) = apply(&root, &[], batch);
+    assert_eq!(code, Some(0), "{err}");
+    let batch = r#"[{"op": "add_stage", "name": "log", "blocks": ["dt", "log_src"]}]"#;
     let (code, out, _) = apply(&root, &["--dry-run"], batch);
-    let expected =
-        "bench.nfproj\n  stages: added bench, log\n  stage bench: added\n  stage log: added dt\n";
+    let expected = "bench.nfproj\n  stages: added bench, log\n  stage bench: added\n  stage log: added dt, log_src\n";
     assert_eq!((code, out.as_str()), (Some(0), expected));
     let (code, out, _) = apply(&root, &[], batch);
     assert_eq!((code, out.as_str()), (Some(0), "bench.nfproj\n"));

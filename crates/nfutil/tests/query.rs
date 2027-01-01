@@ -43,7 +43,7 @@ fn compact(json: &str) -> String {
 
 /// A golden file has the subjects, each after `$ `, and the answers with line
 /// breaks. It changes with the examples, the catalog and the form of the
-/// answers.
+/// answers. `<commit>` and `<build-id>` stand for those of the catalog.
 fn compare(name: &str, example: &str) {
     let root = project(name, example);
     let old = tree(&root);
@@ -51,6 +51,13 @@ fn compare(name: &str, example: &str) {
     let golden = format!("tests/golden/query-{example}.txt");
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join(golden);
     let golden = fs::read_to_string(golden).expect("golden file is readable");
+    let index = fs::read_to_string(root.join("catalog/catalog.nfcat")).expect("index is readable");
+    let value = |key: &str| {
+        let (_, rest) = index.split_once(&format!("{key}=\"")).expect("key exists");
+        rest.split('"').next().expect("value ends").to_owned()
+    };
+    let golden = golden.replace("<commit>", &value("commit"));
+    let golden = golden.replace("<build-id>", &value("build-id"));
     let sections = golden.strip_prefix("$ ").expect("first line is a subject");
     for section in sections.split("\n$ ") {
         let (subject, answer) = section.split_once('\n').expect("subject has an answer");

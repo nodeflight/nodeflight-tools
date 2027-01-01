@@ -30,13 +30,25 @@ const BLOCK: &str = "param speed type=float quantity=\"angle/time\" unit=\"Hz\" 
 block nc module=notch_coef_f { at 0 900; arg schedule=fast width=126 min=314.15927; input frequency param=speed; show width min frequency; }
 ";
 
-/// Adds the filters of the firmware, one of whose constants has a unit.
+/// Adds the filters of the firmware, with another `unit` of one constant.
 fn add_filters(catalog: &Path, unit: &str) {
-    let filters = fixtures().join("filters");
-    fs::copy(filters.join("units.nfunits"), catalog.join("units.nfunits")).expect("units");
-    fs::copy(filters.join("notch.nfmod"), catalog.join(NOTCH)).expect("fixture is copied");
-    let from = "arg min kind=const type=float quantity=\"angle/time\"";
-    edit(&catalog.join(NOTCH), from, &format!("{from}{unit}"));
+    let firmware = fixtures().join("firmware/src");
+    fs::copy(
+        firmware.join("core/units.nfunits"),
+        catalog.join("units.nfunits"),
+    )
+    .expect("units");
+    fs::copy(
+        firmware.join("fundamentals/filter/notch.nfmod"),
+        catalog.join(NOTCH),
+    )
+    .expect("fixture is copied");
+    let argument = "arg min kind=const type=float quantity=\"angle/time\"";
+    edit(
+        &catalog.join(NOTCH),
+        &format!("{argument} unit=\"Hz\""),
+        &format!("{argument}{unit}"),
+    );
 }
 
 /// Returns the project file of a bench with a filter.
@@ -61,7 +73,7 @@ fn a_drawing_has_the_chosen_units() {
     let project = bench("unit-render");
     let svg = succeed(&["render", text(&project)], "");
     for line in [
-        "width = 126 rad/s",
+        "width = 20.053523 Hz",
         "min = 3000 rpm",
         "frequency = speed = 100 Hz",
     ] {
@@ -97,7 +109,10 @@ fn an_edit_changes_the_unit_and_a_query_shows_it() {
     let argument = &query(&["module", "notch_coef_f"])["arg"];
     let units = argument.as_array().expect("arguments are a list").iter();
     let units = units.filter_map(|own| Some((own["name"].as_str()?, own["unit"].as_str()?)));
-    assert_eq!(units.collect::<Vec<_>>(), [("min", "rpm")]);
+    assert_eq!(
+        units.collect::<Vec<_>>(),
+        [("frequency", "Hz"), ("width", "Hz"), ("min", "rpm")]
+    );
 
     let batch =
         r#"[{"op": "change_param", "in": "system.nfgraph", "name": "speed", "unit": "rpm"}]"#;

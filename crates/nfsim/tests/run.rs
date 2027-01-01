@@ -54,7 +54,7 @@ const TEXT: &str = "s.nfscen: passed
 duration 0.02 s
 
 firmware and configuration
-  build ID 4438976d814bc11c6cbc9a6f8e09da46a6a5a5bf
+  build ID <build ID>
 
 schedules
   fast: 1000 Hz, priority 3
@@ -83,7 +83,7 @@ const JSON: &str = r#"{
   "scenario": "s.nfscen",
   "result": "passed",
   "duration": 0.02,
-  "build_id": "4438976d814bc11c6cbc9a6f8e09da46a6a5a5bf",
+  "build_id": "<build ID>",
   "schedules": [
     {
       "name": "fast",
@@ -207,12 +207,21 @@ fn a_run_writes_reports_and_records() {
         ["fast.nfrec", "report.json", "report.txt", "slow.nfrec"]
     );
     assert_eq!(bench.read("out/report.txt"), out);
+    let index = common::fixtures().join("sim/catalog/catalog.nfcat");
+    let index = fs::read_to_string(index).expect("index is readable");
+    let (_, build_id) = index
+        .split_once("build-id=\"")
+        .expect("index has a build ID");
+    let build_id = build_id.split('"').next().expect("value ends");
     let without_digests = |text: &str| {
         let lines = text.lines().filter(|line| !line.contains("digest"));
         lines.map(|line| format!("{line}\n")).collect::<String>()
     };
-    assert_eq!(without_digests(&out), TEXT);
-    assert_eq!(without_digests(&bench.read("out/report.json")), JSON);
+    assert_eq!(without_digests(&out), TEXT.replace("<build ID>", build_id));
+    assert_eq!(
+        without_digests(&bench.read("out/report.json")),
+        JSON.replace("<build ID>", build_id)
+    );
     for name in ["fast.nfrec", "slow.nfrec"] {
         let read = |directory| fs::read(bench.path(directory).join(name)).expect("record");
         assert!(read("out") == read("records"), "{name}");

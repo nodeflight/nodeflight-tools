@@ -21,7 +21,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{catalog_of_bench, edit, fixtures, project, run, scratch, text};
+use common::{edit, fixtures, project, run, scratch, text};
 
 /// Draws and expects success. Returns the document.
 fn draw(arguments: &[&str]) -> String {
@@ -64,7 +64,6 @@ fn a_project_draws_its_top_graph_with_computed_marks() {
 #[test]
 fn a_library_graph_has_the_marks_of_its_instances() {
     let root = project("render", "bench-lib");
-    catalog_of_bench(&root.join("catalog"));
     let (project, out) = (root.join("bench-lib.nfproj"), root.join("lowpass1.svg"));
     let arguments = [text(&project), "--graph", "wave/lowpass1"];
     let svg = draw(&arguments);

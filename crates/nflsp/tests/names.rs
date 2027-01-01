@@ -214,7 +214,11 @@ fn a_hover_in_a_netlist_tells_the_argument() {
     memory.insert("/w/build/bench.nfnet".to_owned(), netlist.into_bytes());
     let found = hovered(&memory, "/w/build/bench.nfnet", "sch sl|ow");
     assert!(found.contains("rate 250 Hz"), "{found}");
-    let units = hovered(&firmware(), "/fw/src/module/math/calculus.nfmod", "x*ti|me");
+    let units = hovered(
+        &firmware(),
+        "/fw/src/fundamentals/math/calculus.nfmod",
+        "x*ti|me",
+    );
     assert!(units.contains("unit s"), "{units}");
 }
 
@@ -290,7 +294,7 @@ fn a_name_leads_to_its_definition() {
         (
             graph,
             "module=print|_f",
-            "/w/catalog/modules/monitor.nfmod:24:8 print_f".to_owned(),
+            "/w/catalog/modules/print.nfmod:4:8 print_f".to_owned(),
         ),
         (
             values,
@@ -308,12 +312,12 @@ fn a_name_leads_to_its_definition() {
             "library wa|ve path",
             format!("{library}/wave.nflib:1:1"),
         ),
-        (BOOT, "@nfcp_|lock", format!("{BOOT}:18:5 nfcp_lock")),
-        (BOOT, "stdout uart|_st", format!("{BOOT}:11:5 uart_st")),
+        (BOOT, "@nfcp_|lock", format!("{BOOT}:22:5 nfcp_lock")),
+        (BOOT, "stdout uart|_st", format!("{BOOT}:15:5 uart_st")),
         (
             BOOT,
             "- std|out",
-            "/fw/src/module/mgmt/stdout.nfmod:4:8 stdout".to_owned(),
+            "/fw/src/common/stdout/stdout.nfmod:4:8 stdout".to_owned(),
         ),
         (
             card,
@@ -575,13 +579,16 @@ fn the_outline_lists_named_items() {
             .collect()
     };
     let boot = items(BOOT);
-    assert_eq!(names(&boot), ["begin boot", "inc /ext/nf/main.nfnet"]);
+    assert_eq!(
+        names(&boot),
+        ["begin boot", "begin board", "inc /ext/nf/main.nfnet"]
+    );
     let inner = names(&boot[0].items);
     assert!(
         inner.starts_with(&["per uart_st".to_owned(), "mod stdout".to_owned()]),
         "{inner:?}"
     );
-    let modules = items("/fw/src/module/math/calculus.nfmod");
+    let modules = items("/fw/src/fundamentals/math/calculus.nfmod");
     assert_eq!(names(&modules)[..2], ["module int_f", "module int_wrap_f"]);
     assert_eq!(
         names(&modules[0].items),

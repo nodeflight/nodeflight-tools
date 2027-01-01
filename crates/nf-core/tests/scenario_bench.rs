@@ -500,25 +500,41 @@ fn random_cuts_keep_order_and_delays() {
 
 #[test]
 fn a_block_that_the_scenario_replaces_keeps_its_stage() {
+    // Each stage has its own schedule, from a decimator.
     let stages = "stage base
-stage middle { include gone divide; }
-stage last { include reader lost; }
-stage none { include alone; }";
+stage middle { include gone divide to_middle; }
+stage last { include reader lost to_last; }
+stage none { include alone to_none; }";
     let top = format!(
-        "{TWO}block first module=sum {{ at 0 0; arg s=fast; }}
-block gone module=board_sum {{ at 0 0; arg s=fast; input a from=\"first.out\"; }}
-block lost module=board_sum {{ at 0 0; arg s=fast; }}
-block reader module=sum {{ at 0 0; arg s=fast; input a from=\"gone.out\"; }}
-block alone module=board_sum {{ at 0 0; arg s=slow; }}
+        "{TWO}schedule middle priority=5
+schedule last priority=4
+schedule none priority=3
+block to_middle module=sch_decim {{ at 0 0; arg schedule_in=fast schedule_out=middle decimation_factor=1; }}
+block to_last module=sch_decim {{ at 0 0; arg schedule_in=fast schedule_out=last decimation_factor=1; }}
+block to_none module=sch_decim {{ at 0 0; arg schedule_in=fast schedule_out=none decimation_factor=1; }}
+block first module=sum {{ at 0 0; arg s=fast; }}
+block gone module=board_sum {{ at 0 0; arg s=middle; input a from=\"first.out\"; }}
+block lost module=board_sum {{ at 0 0; arg s=last; }}
+block reader module=sum {{ at 0 0; arg s=last; input a from=\"gone.out\"; }}
+block alone module=board_sum {{ at 0 0; arg s=none; }}
 "
     );
     let scenario = "schedule fast frequency=1000
-cut clock gone lost alone
+schedule none frequency=1000
+cut clock gone lost alone to_none
 stimulus \"gone.out\" { constant 1.0; }
 record \"reader.out\"
 ";
     let files = files(&top, stages, scenario);
-    let blocks = BTreeSet::from(["first", "gone", "reader", "lost", "divide"]);
+    let blocks = BTreeSet::from([
+        "first",
+        "gone",
+        "reader",
+        "lost",
+        "divide",
+        "to_middle",
+        "to_last",
+    ]);
     check_order(&files, &BTreeSet::from(["gone", "lost"]), &blocks);
     with_bench(&files, "s.nfscen", |bench| {
         let files = compiled(bench).files.into_iter();
@@ -533,9 +549,9 @@ record \"reader.out\"
             .filter(|(_, blocks)| !blocks.is_empty())
             .collect();
         let expected = [
-            ("base.nfnet", "clock_fast first"),
-            ("last.nfnet", "reader out_reader_out"),
-            ("middle.nfnet", "gone divide"),
+            ("base.nfnet", "clock_fast clock_none first"),
+            ("last.nfnet", "to_last reader out_reader_out"),
+            ("middle.nfnet", "divide to_middle gone"),
         ];
         let mut stages: Vec<_> = stages
             .iter()

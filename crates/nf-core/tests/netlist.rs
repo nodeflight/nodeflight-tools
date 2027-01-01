@@ -527,20 +527,21 @@ fn param_digest_is_that_of_the_nfcp_specification() {
     assert_eq!(empty.param_digest(), Digest::of(""));
 }
 
+/// The digests are those of `tools/config_digest.py` of the firmware.
 #[test]
 fn digests_of_the_deployments_equal_those_of_the_firmware() {
     for (deployment, expected) in [
         (
             "native",
-            "bcb96cb9bf6a0bc16b7d35b9a4823848573bf533eb39e411743affcaffcfa014",
+            "d78221f47d92c6faf7bed64f1f589c93bebf86708533075ffad436ee69c64495",
         ),
         (
             "nucleo-f722ze",
-            "f5f66034c281dd8c4d492e68df351cf8be4db4c817b7ffb8a85c1a28e4598a66",
+            "df5e0a51b6b6503198d270bbb4919695f3e9ad43944573de76d87d058edbd09a",
         ),
         (
             "nucleo-f746zg",
-            "1ed78d1287ac61d6c33c4a446183b805299d8677b9cabdab6b823efb0aa4cc49",
+            "b031b2238a3b51726a0c6a71c1f6f4c79ca27c2226ee0e91a87dcbe15b8a68cc",
         ),
     ] {
         let int = common::root().join("firmware/deployments").join(deployment);

@@ -542,17 +542,8 @@ fn the_pins_of_a_block_are_under_the_pointer() {
     );
 }
 
-/// Adds a schedule of 1000 Hz on `tim4_ch1`, and lets the catalog tell that the servos have
-/// 50 Hz.
+/// Adds a schedule of 1000 Hz on `tim4_ch1`. The catalog tells that the servos have 50 Hz.
 fn share_timers(files: &mut Files) {
-    let servo = "catalog/modules/servo.nfmod";
-    let clock = "catalog/modules/sch_timer.nfmod";
-    projects::edit(files, servo, "version=1", "version=2");
-    projects::edit(files, clock, "version=1", "version=2");
-    projects::edit(files, servo, "type=pwm", "type=pwm rate=50");
-    projects::edit(files, clock, "type=pwm", "type=pwm rate=frequency");
-    let timer = "catalog/hw/timer.nfperiph";
-    projects::edit(files, timer, "first=1", "first=1 shared=#true");
     let more = "peripheral clk instance=tim4_ch1\nperipheral motion_cs";
     projects::edit(files, HARDWARE, "peripheral motion_cs", more);
     let more = "schedule tick priority=1

@@ -293,7 +293,7 @@ fn the_firmware_finds_every_file_of_an_image() {
     let includes = paths.map(|path| format!("inc \"/int/{path}\"\n")).concat();
     let simulation =
         "begin sim 0.1\nsch s 1\nmod - sch_sim s 1000\nmod - sim_out_f s x @x\nend sim\n";
-    let boot = "begin log 0.1\nper c host_stdio\nmod - stdout c\nvar x float 1.5\nend log\n";
+    let boot = "begin log 0.1\nvar x float 1.5\nend log\n";
     files.insert(
         "boot.nfnet".to_owned(),
         format!("{boot}{includes}inc /int/sim.nfnet\n"),

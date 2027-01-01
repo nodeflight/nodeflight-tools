@@ -74,8 +74,7 @@ fn a_label_keeps_check_format_and_netlist() {
     // A finding names the source of the label.
     let headlines = |root: &Path| -> Vec<String> {
         let (code, _, err) = run(&["check", text(&root.join("bench.nfproj"))], "");
-        // The project has a warning.
-        assert_eq!(code, Some(1), "{err}");
+        assert_eq!(code, Some(0), "{err}");
         let headline = |line: &str| {
             let (_, headline) = line.split_once(": ").expect("line has a place");
             headline.to_owned()

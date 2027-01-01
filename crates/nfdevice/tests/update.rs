@@ -209,8 +209,8 @@ fn the_boot_sector_of_int_is_erased_first_and_written_late() {
 /// Returns a project that is built for the firmware of a build.
 fn project_for(name: &str, build: &Build) -> Project {
     let project = Project::new(name);
-    let id = "1b477265ed75637bcef5fc917911a7baf21b9d98";
-    project.edit("catalog/catalog.nfcat", id, &build.id());
+    let id = common::bench_id();
+    project.edit("catalog/catalog.nfcat", &id, &build.id());
     project.build();
     project
 }

@@ -205,7 +205,7 @@ fn a_netlist_is_checked_in_its_load() {
 #[test]
 fn description_files_are_checked_as_a_whole() {
     let memory = firmware();
-    let path = "/fw/src/module/math/calculus.nfmod";
+    let path = "/fw/src/fundamentals/math/calculus.nfmod";
     let (state, _) = opened(&memory, path, "x*time", "x*tame");
     let found = findings(&state);
     assert_eq!(
@@ -246,10 +246,10 @@ fn every_file_finds_its_catalog() {
     let mut memory = example("bench");
     add(&mut memory, "/fw", tree("firmware"));
     // Copies that a build of the firmware writes.
-    for (path, bytes) in tree("firmware/src/module") {
+    for (path, bytes) in tree("firmware/src/fundamentals") {
         memory.insert(format!("/fw/out/nucleo/modules/{path}"), bytes);
     }
-    let copy = memory["/fw/src/module/math/calculus.nfmod"].clone();
+    let copy = memory["/fw/src/fundamentals/math/calculus.nfmod"].clone();
     memory.insert("/fw/docs/calculus.nfmod".to_owned(), copy);
     let state = snapshot(&memory);
     let count = |suffixes: &[&str]| {
@@ -265,7 +265,10 @@ fn every_file_finds_its_catalog() {
         ("/w/build/main.nfnet", "/w/catalog".to_owned()),
         ("/w/notes/test.nfnet", "/w/catalog".to_owned()),
         ("/w/catalog/int/boot.nfnet", "/w/catalog".to_owned()),
-        ("/fw/src/usb/usb_msc.nfmod", format!("{count} files, -")),
+        (
+            "/fw/src/management/usb/usb_msc.nfmod",
+            format!("{count} files, -"),
+        ),
         (
             "/fw/deployments/nucleo-f722ze/boot.nfnet",
             format!("{count} files, stm32f722xe"),
@@ -291,7 +294,7 @@ fn every_file_finds_its_catalog() {
 #[test]
 fn a_fault_in_a_description_leaves_the_rest_usable() {
     let memory = firmware();
-    let path = "/fw/src/module/math/calculus.nfmod";
+    let path = "/fw/src/fundamentals/math/calculus.nfmod";
     let (state, _) = opened(&memory, path, "module int_f {", "module int_f }");
     let set = state.catalog_of(path).expect("catalog is found");
     assert!(set.valid().is_none());

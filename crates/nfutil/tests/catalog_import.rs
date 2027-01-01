@@ -295,7 +295,6 @@ module force {
 /// Adds the symbol `sine` to a catalog, which `sin_f` names.
 fn add_symbol(catalog: &Path) {
     let modules = catalog.join("modules/trigonometry.nfmod");
-    edit(&modules, "version=1", "version=2");
     let content = fs::read_to_string(&modules).expect("file is readable");
     let start = content.find("module sin_f").expect("module exists");
     let line = content[start..]

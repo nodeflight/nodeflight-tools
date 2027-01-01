@@ -52,7 +52,7 @@ fn write_project(root: &Path, from: &str, to: &str) {
 /// Removes the mark of the input of `print_f`, so that `bench` has a rate
 /// warning.
 fn unmark(root: &Path) {
-    let path = root.join("catalog/modules/monitor.nfmod");
+    let path = root.join("catalog/modules/print.nfmod");
     let text = fs::read_to_string(&path).expect("file is readable");
     assert!(text.contains(" downsample=#true"));
     fs::write(path, text.replace(" downsample=#true", "")).expect("file is written");

@@ -67,8 +67,6 @@ const STATUS_BUSY: u8 = 6;
 /// Lines that every netlist needs for the control over NFCP. They belong inside
 /// a stage.
 pub const CONTROL: &str = "\
-per console host_stdio
-mod - stdout console
 per link host_socket
 var lock bool false
 mod - nfcp link @lock

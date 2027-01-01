@@ -23,17 +23,12 @@ use std::path::Path;
 use common::{edit, project, run, scratch, text};
 use serde_json::{Value, json};
 
-const MONITOR: &str = "catalog/modules/monitor.nfmod";
+const MONITOR: &str = "catalog/modules/print.nfmod";
 const TIMER: &str = "catalog/modules/sch_timer.nfmod";
 
-/// Marks the input of `print_f`.
-fn mark(root: &Path) {
-    let from = "arg in kind=link type=float quantity=\"x\"";
-    edit(
-        &root.join(MONITOR),
-        from,
-        &format!("{from} downsample=#true"),
-    );
+/// Removes the mark of the input of `print_f`, as in the catalog of an older firmware.
+fn unmark(root: &Path) {
+    edit(&root.join(MONITOR), " downsample=#true", "");
 }
 
 /// A project whose only transition to a lower rate is at a reader of samples has
@@ -41,10 +36,11 @@ fn mark(root: &Path) {
 #[test]
 fn a_reader_of_samples_gives_no_finding() {
     let root = project("marks-check", "bench");
-    let path = root.join("bench.nfproj");
-    let check = || run(&["check", text(&path)], "");
+    let old = project("marks-check-old", "bench");
+    unmark(&old);
+    let check = |root: &Path| run(&["check", text(&root.join("bench.nfproj"))], "");
     let reads = "filt.in reads lp.out at 100 Hz from 1000 Hz";
-    let (code, out, err) = check();
+    let (code, out, err) = check(&old);
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert!(
         err.contains(&format!(
@@ -52,8 +48,7 @@ fn a_reader_of_samples_gives_no_finding() {
         )),
         "{err}"
     );
-    mark(&root);
-    let (code, out, err) = check();
+    let (code, out, err) = check(&root);
     assert_eq!((code, out.as_str()), (Some(0), ""));
     assert!(
         err.contains(&format!("info: [rate info]: {reads}\n")),
@@ -72,14 +67,14 @@ fn an_answer_has_the_marks() {
         let answer: Value = serde_json::from_str(&out).expect("answer is JSON");
         answer["arg"][index].clone()
     };
+    assert_eq!(argument("print_f", 1)["downsample"], json!(true));
+    unmark(&root);
     let (input, output) = (argument("print_f", 1), argument("sch_timer", 1));
     assert_eq!(
         (&input["name"], &output["dir"]),
         (&json!("in"), &json!("out"))
     );
     assert_eq!((input.get("downsample"), output.get("rate")), (None, None));
-    mark(&root);
-    assert_eq!(argument("print_f", 1)["downsample"], json!(true));
     for rate in ["8000", "111.1"] {
         let source = root.join(TIMER);
         let old = fs::read_to_string(&source).expect("file is readable");
@@ -121,7 +116,7 @@ module m {
 fn a_catalog_with_the_marks_replaces_another_one() {
     let source = project("marks-new", "bench");
     let target = project("marks-old", "bench");
-    mark(&source);
+    unmark(&target);
     let (from, to) = (source.join("catalog"), target.join("catalog"));
     let found = run(&["catalog", "import", text(&from), text(&to)], "");
     assert_eq!(found, (Some(0), String::new(), String::new()));

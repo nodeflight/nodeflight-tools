@@ -425,7 +425,7 @@ fn a_netlist_suggests_the_words_of_its_load() {
 #[test]
 fn description_files_suggest_their_words() {
     let memory = firmware();
-    let path = "/fw/src/module/math/calculus.nfmod";
+    let path = "/fw/src/fundamentals/math/calculus.nfmod";
     let first = "module int_f {";
     let more = |text: &str| format!("module x {{ {text}\n}}\n{first}");
     for (text, expected) in [
@@ -486,12 +486,23 @@ fn description_files_suggest_their_words() {
         ),
         (
             "output o type=float quantity=\"|",
-            &["time", "temperature", "angle", "acceleration", "1"],
+            &[
+                "time",
+                "temperature",
+                "angle",
+                "acceleration",
+                "1",
+                "bandpass_coef",
+                "highpass_coef",
+                "lowpass2_coef",
+                "lowpass_coef",
+                "notch_coef",
+            ],
         ),
     ] {
         assert_labels(&memory, path, first, &more(text), expected);
     }
-    let path = "/fw/src/platform/stm32f7xx/stm32f7xx.nfchip";
+    let path = "/fw/src/target/stm32f/f7/stm32f7xx.nfchip";
     let family = "    gpio\n";
     let more = |text: &str| format!("{family}{text}");
     assert_has(
@@ -501,8 +512,14 @@ fn description_files_suggest_their_words() {
         &more("    |"),
         &["uart", "spi", "usb_vcp"],
     );
+    // Each family describes its own `uart`, and the completion takes the first.
+    let mut stm32 = memory.clone();
+    for family in ["nrf52", "rp2350", "native"] {
+        let directory = format!("/fw/src/target/{family}/");
+        stm32.retain(|path, _| !path.starts_with(&directory));
+    }
     let slots = ["pin_tx", "pin_rx", "dma_tx", "dma_rx"];
-    assert_labels(&memory, path, family, &more("uart u U 1 { |"), &slots);
+    assert_labels(&stm32, path, family, &more("uart u U 1 { |"), &slots);
     assert_has(
         &memory,
         path,
@@ -513,7 +530,7 @@ fn description_files_suggest_their_words() {
     assert_has(&memory, path, family, &more("pin |"), &["name"]);
     assert_has(&memory, path, family, &more("dma |"), &["name", "channels"]);
     let flash = r#"sectors="16K*4 64K 128K*3""#;
-    let chip = "/fw/src/platform/stm32f7xx/stm32f7xx.nfchip";
+    let chip = "/fw/src/target/stm32f/f7/stm32f7xx.nfchip";
     assert_has(&memory, chip, flash, &format!("{flash} |"), &["l1conf"]);
     let more = |text: &str| format!("{flash}\n    {text}");
     assert_labels(&memory, chip, flash, &more("with pin a |"), &["members"]);

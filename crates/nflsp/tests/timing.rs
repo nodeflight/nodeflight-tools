@@ -203,7 +203,7 @@ fn large_files() {
         "block b250 module=gain",
         "level type",
     );
-    let chip = "firmware/src/platform/stm32f7xx/stm32f7xx.nfchip";
+    let chip = "firmware/src/target/stm32f/f7/stm32f7xx.nfchip";
     measure(
         &directory,
         chip,

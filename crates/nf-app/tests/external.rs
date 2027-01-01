@@ -389,7 +389,7 @@ fn instances_lead_to_their_graphs() {
 /// A reload can replace any block, so the block has to be equal.
 #[test]
 fn a_wire_of_a_cut_comes_back_to_an_input_that_a_reload_keeps() {
-    let module = "catalog/modules/monitor.nfmod";
+    let module = "catalog/modules/print.nfmod";
     let input = "arg in kind=link type=float quantity=\"x\"";
     let other = "arg in kind=link type=float quantity=\"time\"";
     let project = "library wave path=\"lib/nf-wave\"";

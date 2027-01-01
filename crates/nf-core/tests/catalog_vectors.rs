@@ -215,8 +215,10 @@ fn only_a_float_takes_a_size() {
 
 #[test]
 fn the_filters_of_the_firmware_are_valid() {
-    let files = common::files("filters", "nfmod");
-    let files = files.into_iter().chain(common::files("filters", "nfunits"));
+    let files = common::files("firmware/src/fundamentals/filter", "nfmod");
+    let files = files
+        .into_iter()
+        .chain(common::files("firmware/src/core", "nfunits"));
     let files: Vec<_> = files
         .map(|path| {
             file(

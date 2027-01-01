@@ -230,11 +230,29 @@ fn a_client_works_with_labels() {
 
 #[test]
 fn a_client_edits_the_stages() {
-    let project = Project::new("stages", EDIT);
+    // `filt` has a schedule of its own, which goes to another stage with it.
+    let mut files = client::common::projects::project("bench-lib");
+    for (from, to) in [
+        (
+            "block filt module=print_f {\n    at 440 50\n    arg schedule=slow",
+            "block filt module=print_f {\n    at 440 50\n    arg schedule=view",
+        ),
+        (
+            "schedule slow priority=2\n",
+            "schedule slow priority=2\nschedule view priority=1\n",
+        ),
+        (
+            "block slow_src ",
+            "block view_src module=sch_decim {\n    at 360 200\n    arg schedule_in=fast schedule_out=view decimation_factor=10\n}\nblock slow_src ",
+        ),
+    ] {
+        client::common::projects::edit(&mut files, GRAPH, from, to);
+    }
+    let project = Project::with("stages", EDIT, files);
     let before = project.tree();
     let mut client = Client::new(&project, "edit");
     let revision = client.revisions();
-    let add = json!([{"op": "add_stage", "name": "view", "blocks": ["filt"]}]);
+    let add = json!([{"op": "add_stage", "name": "view", "blocks": ["filt", "view_src"]}]);
     // The names of the blocks depend on the top graph.
     let mut partial = revision.clone();
     let files = partial.as_object_mut().expect("revisions are a map");
@@ -254,7 +272,7 @@ fn a_client_edits_the_stages() {
         .filter_map(|stage| stage["name"].as_str())
         .collect();
     assert_eq!(names, ["bench_lib", "view"]);
-    assert_eq!(stages[1]["include"], json!(["filt"]));
+    assert_eq!(stages[1]["include"], json!(["filt", "view_src"]));
     let compiled = project.compile();
     assert!(compiled.files.iter().any(|file| file.name == "view.nfnet"));
 
@@ -279,7 +297,10 @@ fn a_client_edits_the_stages() {
     }
     let undo = |step: &Value| json!({"step": step["step"]});
     let deleted = client
-        .apply(&remove(json!({"delete": ["filt"]})), &added["revision"])
+        .apply(
+            &remove(json!({"delete": ["filt", "view_src"]})),
+            &added["revision"],
+        )
         .expect("list is complete");
     assert!(!project.read(GRAPH).contains("block filt "));
     client.ask("undo", &undo(&deleted));

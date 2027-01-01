@@ -41,15 +41,18 @@ pub const TIME: &str = "block time module=elapsed { at 0 0; arg s=fast; }\n";
 
 /// Adds the filters and the quantities of the firmware to a project.
 pub fn add(files: &mut Files) {
-    let read = |name: &str| {
-        let path = super::root().join("filters").join(name);
+    let read = |path: &str| {
+        let path = super::root().join("firmware/src").join(path);
         std::fs::read(path).expect("fixture is readable")
     };
     for name in MODULES {
-        files.insert(format!("catalog/modules/{name}"), read(name));
+        files.insert(
+            format!("catalog/modules/{name}"),
+            read(&format!("fundamentals/filter/{name}")),
+        );
     }
     let units = "units.nfunits";
-    files.insert(format!("catalog/{units}"), read(units));
+    files.insert(format!("catalog/{units}"), read(&format!("core/{units}")));
 }
 
 /// Returns the files of a project like [`nested::project`] with the filters.

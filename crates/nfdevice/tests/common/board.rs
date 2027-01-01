@@ -107,11 +107,7 @@ impl Build {
             SECTORS,
         );
         let id = build.id();
-        build.edit_catalog(
-            "catalog.nfcat",
-            "1b477265ed75637bcef5fc917911a7baf21b9d98",
-            &id,
-        );
+        build.edit_catalog("catalog.nfcat", &super::bench_id(), &id);
         build.pack();
         build
     }
@@ -154,10 +150,15 @@ impl Build {
 
     /// Leaves out the modules that `/int` does not use, for tests with many runs.
     pub fn shrink(&mut self) -> &mut Self {
-        let used = ["nfcp", "nfcp_monitor", "sdcard", "stdout", "usb_msc"];
-        let used = used.map(|name| format!("modules/{name}.nfmod"));
-        self.catalog
-            .retain(|path, _| !path.starts_with("modules/") || used.contains(path));
+        let boot = str::from_utf8(&self.catalog["int/boot.nfnet"]).unwrap();
+        // `mod <name> <module> ...`
+        let used = boot.lines().filter_map(|line| line.strip_prefix("mod "));
+        let used = used.filter_map(|line| line.split_whitespace().nth(1));
+        let used: Vec<_> = used.map(|name| format!("module {name} ")).collect();
+        self.catalog.retain(|path, bytes| {
+            let text = String::from_utf8_lossy(bytes);
+            !path.starts_with("modules/") || used.iter().any(|module| text.contains(module))
+        });
         self.pack()
     }
 

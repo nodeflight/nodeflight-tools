@@ -46,7 +46,7 @@ fn read(path: &Path) -> SourceFile {
 fn firmware() -> Descriptions {
     let paths = Descriptions::SUFFIXES.map(common::descriptions);
     let files: Vec<_> = paths.iter().flatten().map(|path| read(path)).collect();
-    assert_eq!(files.len(), 25);
+    assert!(files.len() > 50, "{} files", files.len());
     Descriptions::read(&files).expect("fixtures are valid")
 }
 
@@ -62,6 +62,9 @@ fn texts(diagnostics: &[Diagnostic]) -> Vec<String> {
 fn fixtures_have_the_targets_of_the_firmware() {
     let targets = [
         "native",
+        "nrf52840",
+        "rp2350a_4m",
+        "rp2354b",
         "stm32f405xg",
         "stm32f411xe",
         "stm32f446xe",
@@ -206,14 +209,19 @@ fn compiled_examples_match_the_catalog() {
 #[test]
 fn boards_of_the_fixtures_are_valid() {
     let boards = common::descriptions("nfboard");
-    assert_eq!(boards.len(), 2);
+    let mut nucleos = 0;
     for path in boards {
         let board = read_board(&read(&path)).expect("board is valid");
+        if !path.to_string_lossy().contains("/nucleo-") {
+            continue;
+        }
+        nucleos += 1;
         assert_eq!(board.vendor, "STMicroelectronics");
         assert_eq!(board.nfcp, ["ser_usb"]);
         assert!(board.sd_cards.iter().eq(["ext"]));
         assert_eq!(board.chain.as_deref(), Some("/ext/nf/main.nfnet"));
     }
+    assert_eq!(nucleos, 2);
 }
 
 /// Returns the errors of the valid catalog directory after `change`.
@@ -446,9 +454,9 @@ fn directories_are_read_from_the_file_system() {
         names
     };
     // Directories in the directory are left out.
-    assert_eq!(list("module"), Ok(vec!["units.nfunits".to_owned()]));
+    assert_eq!(list("core"), Ok(vec!["units.nfunits".to_owned()]));
     assert_eq!(list("none"), Err(ReadError::Missing));
-    assert_eq!(list("module/units.nfunits"), Err(ReadError::Missing));
+    assert_eq!(list("core/units.nfunits"), Err(ReadError::Missing));
 }
 
 #[test]

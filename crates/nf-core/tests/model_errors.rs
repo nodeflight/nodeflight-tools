@@ -366,17 +366,23 @@ fn manifests_and_indexes_have_checked_identities() {
     let root = common::root().join("examples/bench");
     let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("fixture");
     let manifest = read("build/main.nfman");
-    let commit = "82c84b5895c389c1e0c59c3bacf104f50ae45e21";
+    let value = |text: &str, key: &str| {
+        let (_, rest) = text.split_once(key).expect("key exists");
+        let end = rest.find(|c: char| !c.is_ascii_hexdigit());
+        rest[..end.expect("value ends")].to_owned()
+    };
+    let commit = value(&manifest, "firmware-commit=\"");
+    let digest = value(&manifest, "config-digest \"sha256:");
+    let index = read("catalog/catalog.nfcat");
+    let build_id = value(&index, "build-id=\"");
     check_cases(
         "m.nfman",
         &manifest,
         &[
             (
-                "sha256:a6",
-                "a6",
-                &[
-                    "8:15: [schema error]: Invalid digest a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc",
-                ],
+                &format!("config-digest \"sha256:{digest}"),
+                &format!("config-digest \"{digest}"),
+                &[&format!("8:15: [schema error]: Invalid digest {digest}")],
             ),
             (
                 "tool nfbuild",
@@ -384,11 +390,11 @@ fn manifests_and_indexes_have_checked_identities() {
                 &["4:6: [schema error]: Invalid word a b"],
             ),
             (
-                commit,
+                &commit,
                 "e059",
                 &["5:34: [schema error]: Invalid commit e059"],
             ),
-            (commit, "unknown", &[]),
+            (&commit, "unknown", &[]),
             ("\"bench.nfhw\"", "\"../shared/bench.nfhw\"", &[]),
             (
                 "file \"/ext/nf/main",
@@ -399,7 +405,7 @@ fn manifests_and_indexes_have_checked_identities() {
     );
     check_cases(
         "c.nfcat",
-        &read("catalog/catalog.nfcat"),
+        &index,
         &[
             (
                 "\"0.1\"",
@@ -407,9 +413,12 @@ fn manifests_and_indexes_have_checked_identities() {
                 &["5:8: [schema error]: Invalid version 0.1.0"],
             ),
             (
-                "1b47",
+                &build_id[..4],
                 "",
-                &["6:60: [schema error]: Invalid hex 7265ed75637bcef5fc917911a7baf21b9d98"],
+                &[&format!(
+                    "6:60: [schema error]: Invalid hex {}",
+                    &build_id[4..]
+                )],
             ),
         ],
     );

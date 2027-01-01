@@ -33,9 +33,17 @@ block n module=notch_apply_f { at 200 900; arg schedule=fast; input in from=\"ge
 
 /// Replaces the units and adds the filters of the firmware.
 fn add_filters(catalog: &Path) {
-    let filters = fixtures().join("filters");
-    fs::copy(filters.join("units.nfunits"), catalog.join("units.nfunits")).expect("units");
-    fs::copy(filters.join("notch.nfmod"), catalog.join(NOTCH)).expect("fixture is copied");
+    let firmware = fixtures().join("firmware/src");
+    fs::copy(
+        firmware.join("core/units.nfunits"),
+        catalog.join("units.nfunits"),
+    )
+    .expect("units");
+    fs::copy(
+        firmware.join("fundamentals/filter/notch.nfmod"),
+        catalog.join(NOTCH),
+    )
+    .expect("fixture is copied");
 }
 
 #[test]
@@ -82,7 +90,7 @@ fn a_check_names_both_schedules() {
 #[test]
 fn the_canonical_form_keeps_the_size() {
     let file = scratch("vectors-fmt").join("notch.nfmod");
-    let filter = fixtures().join("filters/notch.nfmod");
+    let filter = fixtures().join("firmware/src/fundamentals/filter/notch.nfmod");
     fs::copy(filter, &file).expect("fixture is copied");
     let (code, _, err) = run(&["fmt", text(&file)], "");
     assert_eq!((code, err.as_str()), (Some(0), ""));

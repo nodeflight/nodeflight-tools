@@ -45,7 +45,7 @@ fn ask(editor: &mut Editor) {
 fn a_new_graph_is_filled_and_saved() {
     // Without the mark of `print_f`, `system` has a rate warning.
     let mut files = common::projects::project("bench-lib");
-    let monitor = "catalog/modules/monitor.nfmod";
+    let monitor = "catalog/modules/print.nfmod";
     common::projects::edit(&mut files, monitor, " downsample=#true", "");
     let place = Place::with(&files);
     let before = place.read(PROJECT);

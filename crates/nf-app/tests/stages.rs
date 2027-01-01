@@ -30,6 +30,7 @@ use support::{
 };
 
 const SERVO: &str = "servo-wave.nfproj";
+const GRAPH: &str = "system.nfgraph";
 
 /// Stages in the order of loading, each with its blocks. Works without the code
 /// under test, from the rules of the file format.
@@ -64,6 +65,39 @@ fn shown(stages: &Stages) -> Vec<String> {
 
 fn servo() -> Memory {
     open(&projects::servo_wave(), SERVO)
+}
+
+/// Returns the project with more decimators, so that `accel_map` and `servo_2` each have a
+/// schedule that can move to another stage with them. No block uses that of `decim_spare`.
+fn divided() -> Memory {
+    let mut files = projects::servo_wave();
+    for (from, to) in [
+        (
+            "schedule pid priority=3\n",
+            "schedule pid priority=3\nschedule map priority=2\nschedule view priority=1\nschedule spare priority=1\n",
+        ),
+        ("arg schedule=gyro in_min", "arg schedule=map in_min"),
+        ("pwm_out=pwm2 schedule=gyro", "pwm_out=pwm2 schedule=view"),
+        (
+            "block decim module=sch_decim",
+            "block decim_map module=sch_decim {
+    at 40 400
+    arg schedule_in=gyro schedule_out=map decimation_factor=4
+}
+block decim_view module=sch_decim {
+    at 40 500
+    arg schedule_in=gyro schedule_out=view decimation_factor=8
+}
+block decim_spare module=sch_decim {
+    at 40 600
+    arg schedule_in=gyro schedule_out=spare decimation_factor=8
+}
+block decim module=sch_decim",
+        ),
+    ] {
+        projects::edit(&mut files, GRAPH, from, to);
+    }
+    open(&files, SERVO)
 }
 
 /// Returns the `output` node with its comments, the part of the file that the
@@ -623,6 +657,7 @@ fn a_batch_adds_a_block_to_a_stage_in_one_step() {
     let batch = commands(&format!(
         r#"[{{"op": "add_schedule", "in": "system.nfgraph", "name": "log", "priority": 1}},
             {add},
+            {{"op": "set_arg", "in": "system.nfgraph", "block": "servo_2", "arg": "schedule", "value": "log"}},
             {{"op": "add_stage", "name": "log", "blocks": ["slow"]}},
             {{"op": "rename_block", "in": "system.nfgraph", "name": "slow", "to": "divide"}},
             {{"op": "rename_stage", "name": "log", "to": "trace"}},
@@ -680,7 +715,7 @@ fn loaded_files(workspace: &Memory) -> Vec<String> {
 
 #[test]
 fn the_netlist_has_the_stages() {
-    let mut w = servo();
+    let mut w = divided();
     let assert_compiled = |w: &Memory| {
         let expected: BTreeMap<_, _> = stages(w).into_iter().collect();
         assert_eq!(compiled(w), expected);
@@ -692,11 +727,11 @@ fn the_netlist_has_the_stages() {
     };
     assert_compiled(&w);
     for json in [
-        r#"{"op": "add_stage", "name": "view", "blocks": ["servo_2"], "before": "wave"}"#,
+        r#"{"op": "add_stage", "name": "view", "blocks": ["servo_2", "decim_view"], "before": "wave"}"#,
         r#"{"op": "move_stage", "name": "wave", "before": "view"}"#,
         r#"{"op": "rename_stage", "name": "sensors", "to": "base"}"#,
         r#"{"op": "add_stage", "name": "source", "blocks": ["motion"], "before": "base"}"#,
-        r#"{"op": "set_block_stage", "blocks": ["decim"], "stage": "source"}"#,
+        r#"{"op": "set_block_stage", "blocks": ["decim_spare"], "stage": "source"}"#,
         r#"{"op": "remove_stage", "name": "source", "into": "base"}"#,
         r#"{"op": "remove_stage", "name": "wave", "into": "base"}"#,
     ] {
@@ -1032,11 +1067,11 @@ fn a_merge_into_a_neighbour_keeps_a_netlist() {
 
 #[test]
 fn a_merge_further_away_can_read_a_later_stage() {
-    let mut w = servo();
+    let mut w = divided();
     for json in [
         r#"{"op": "remove_stage", "name": "wave", "into": "sensors"}"#,
-        r#"{"op": "add_stage", "name": "out", "blocks": ["servo_2"]}"#,
-        r#"{"op": "add_stage", "name": "map", "blocks": ["accel_map"], "before": "out"}"#,
+        r#"{"op": "add_stage", "name": "out", "blocks": ["servo_2", "decim_view"]}"#,
+        r#"{"op": "add_stage", "name": "map", "blocks": ["accel_map", "decim_map"], "before": "out"}"#,
     ] {
         apply(&mut w, Origin::User, json).unwrap_or_else(|error| panic!("{error}\n{json}"));
         assert!(w.compile().is_ok(), "{json}");

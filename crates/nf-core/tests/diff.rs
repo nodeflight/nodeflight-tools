@@ -933,9 +933,10 @@ fn the_order_of_stages_counts() {
 fn manifests() {
     let root = common::root().join("examples/bench/build/main.nfman");
     let old = std::fs::read_to_string(root).expect("fixture is readable");
+    let digest = read_model(&old, Manifest::parse).config_digest.to_string();
     let new = old
         .replace("nucleo-f746zg", "other")
-        .replace("sha256:a6ef", "sha256:0000")
+        .replace(&digest, &"0".repeat(64))
         .replace("sha256=\"9d8b", "sha256=\"0000");
     let (old, new) = (
         read_model(&old, Manifest::parse),

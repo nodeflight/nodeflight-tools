@@ -20,10 +20,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{Device, ID_FILE, Output, Project, bench};
-
-const CONFIG: &str = "a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc";
-const PARAMETERS: &str = "a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5";
+use common::{Device, ID_FILE, Output, Project, bench, bench_id, bench_manifest};
 
 /// Reports whether an operation changes files or restarts the device.
 fn is_change((class, op): &(u8, u8)) -> bool {
@@ -61,6 +58,7 @@ fn deploys_to_an_empty_card() {
     let project = Project::new("deploy_empty");
     let device = Device::new(&project.root.join("catalog"));
     let output = device.run(&["deploy", &project.out()]).expect(0);
+    let manifest = bench_manifest();
     assert_eq!(
         output.out,
         format!(
@@ -70,9 +68,10 @@ fn deploys_to_an_empty_card() {
              /ext/nf/bench.nfnet: written\n\
              /ext/nf/main.nfnet: written\n\
              load: complete\n\
-             config: {CONFIG}\n\
-             parameters: {PARAMETERS}\n\
-             deployed: bench\n"
+             config: {}\n\
+             parameters: {}\n\
+             deployed: bench\n",
+            manifest.config_digest, manifest.param_digest
         )
     );
     assert_eq!(
@@ -188,7 +187,8 @@ fn accepts_another_firmware_with_the_same_modules() {
     assert!(output.out.starts_with(&first), "{}", output.out);
     // The firmware still differs from the one of the build.
     let output = device.run(&["info", &project.out()]).expect(1);
-    assert!(output.out.contains("firmware of build: differs, 1b477265"));
+    let differs = format!("firmware of build: differs, {}", &bench_id()[..8]);
+    assert!(output.out.contains(&differs), "{}", output.out);
     assert!(
         output
             .out
@@ -245,8 +245,11 @@ fn refuses_another_firmware_with_descriptions_of_no_known_program() {
     let project = Project::new("deploy_unknown_modules");
     let device = Device::new(&project.root.join("catalog"));
     device.set_program_id([0xab; 20]);
-    let other = "Other firmware 1b477265 in /int/modules/build.id of device";
-    refused_without_descriptions(&device, &project, other);
+    let other = format!(
+        "Other firmware {} in /int/modules/build.id of device",
+        &bench_id()[..8]
+    );
+    refused_without_descriptions(&device, &project, &other);
 
     let id = "ab".repeat(20);
     for content in [
@@ -391,11 +394,12 @@ fn refuses_another_boot_file_of_the_firmware() {
     let device = device_with(&project, boot, "test_kp float 0.5", "test_kp float 0.6");
     let output = refused(&device, &["deploy", &project.out()]);
     assert!(
-        output.err.contains(
+        output.err.contains(&format!(
             "[compatibility error]: Changed /int/boot.nfnet on device, other than \
              catalog/int/boot.nfnet of build\n\
-             [compatibility error]: Expected config digest a6ef65a7"
-        ),
+             [compatibility error]: Expected config digest {}",
+            bench_manifest().config_digest
+        )),
         "{}",
         output.err
     );

@@ -74,7 +74,7 @@ fn read(path: &std::path::Path) -> Vec<u8> {
 
 #[test]
 fn damaged_descriptions_do_not_panic() {
-    let chip = common::root().join("firmware/src/platform/stm32f4xx/stm32f4xx.nfchip");
+    let chip = common::root().join("firmware/src/target/stm32f/f4/stm32f4xx.nfchip");
     let chip = String::from_utf8(read(&chip)).expect("fixture is UTF-8");
     let sets = [FAMILY, FLASH, &chip].map(|chip| {
         [

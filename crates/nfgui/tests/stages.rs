@@ -21,7 +21,7 @@ mod support;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nfgui::{PanelKind, ViewCommand};
-use support::common::projects::servo_wave;
+use support::common::projects::{servo_wave, unmark_stages};
 use support::{Editor, Place, TOP, changes};
 
 const SERVO: &str = "servo-wave.nfproj";
@@ -39,7 +39,11 @@ fn servo() -> (Place, Editor) {
 /// Returns the project with `decim` in the first stage. The blocks of `wave` then use a schedule
 /// of an earlier stage, which the firmware of its catalog permits.
 fn crossing() -> (Place, Editor) {
-    let place = Place::with(&servo_wave());
+    // The tests count the uses across the border while blocks move one by one. With marks,
+    // the schedule from the other stage is an error in every arrangement.
+    let mut files = servo_wave();
+    unmark_stages(&mut files);
+    let place = Place::with(&files);
     place.edit(SERVO, "include decim gen servo_1", "include gen servo_1");
     let editor = open(&place, SERVO);
     (place, editor)
@@ -219,15 +223,18 @@ fn a_wrong_order_leads_to_the_problems() {
     assert!(!editor.has_part("Invalid order of stages"));
 }
 
-/// The catalog of a newer firmware marks the argument that can cross the border of a stage.
+/// The catalog marks the argument that can cross the border of a stage. That of an older
+/// firmware has no marks, and no check.
 #[test]
 fn a_schedule_of_an_earlier_stage_leads_to_the_problems() {
+    let mut old = servo_wave();
+    unmark_stages(&mut old);
+    let mut editor = open(&Place::with(&old), SERVO);
+    editor.select("servo_2");
+    editor.pick("Stage", "wave");
+    assert!(!editor.has_part("Invalid order of stages") && editor.has_part("No problems"));
+
     let place = Place::with(&servo_wave());
-    let argument = "arg schedule_in kind=scheduler dir=in";
-    let marked = format!("{argument} any_stage=#true");
-    let module = "catalog/modules/sch_decim.nfmod";
-    place.edit(module, "version=1", "version=2");
-    place.edit(module, argument, &marked);
     let mut editor = open(&place, SERVO);
     assert!(editor.has_part("No problems"));
     editor.select("servo_2");

@@ -58,9 +58,9 @@ module tell_nothing {
 }
 "#;
 
-/// Returns the project with nodes in the hardware file and in the top graph, and a
-/// catalog that tells nothing of shared hardware.
-fn old(hardware: &str, blocks: &str) -> Files {
+/// Returns the project with nodes in the hardware file and in the top graph. Its catalog
+/// has the descriptions of shared hardware.
+fn new(hardware: &str, blocks: &str) -> Files {
     let mut files = servo_wave();
     files.insert("catalog/modules/more.nfmod".to_owned(), MODULES.into());
     for (path, text) in [(HARDWARE, hardware), (TOP, blocks)] {
@@ -72,23 +72,19 @@ fn old(hardware: &str, blocks: &str) -> Files {
     files
 }
 
-/// Returns the project with the descriptions of shared hardware in the catalog.
-fn new(hardware: &str, blocks: &str) -> Files {
-    let mut files = old(hardware, blocks);
-    for path in [SERVO, CLOCK, MOTION] {
-        edit(&mut files, path, "version=1", "version=2");
+/// Returns the project with a catalog of an older firmware, which tells nothing of shared
+/// hardware.
+fn old(hardware: &str, blocks: &str) -> Files {
+    let mut files = new(hardware, blocks);
+    for (path, mark) in [
+        (SERVO, " rate=50"),
+        (CLOCK, " rate=frequency"),
+        (MOTION, " edge=#true"),
+        (TIMER, " shared=#true"),
+        (GPIO, "    edge shared=member\n"),
+    ] {
+        edit(&mut files, path, mark, "");
     }
-    edit(&mut files, SERVO, "type=pwm", "type=pwm rate=50");
-    edit(&mut files, CLOCK, "type=pwm", "type=pwm rate=frequency");
-    let pin = "arg int kind=peripheral type=gpio";
-    edit(&mut files, MOTION, pin, &format!("{pin} edge=#true"));
-    edit(&mut files, TIMER, "first=1", "first=1 shared=#true");
-    edit(
-        &mut files,
-        GPIO,
-        "    arg",
-        "    edge shared=member\n    arg",
-    );
     files
 }
 

@@ -413,7 +413,7 @@ fn a_deployment_for_any_device_sends_no_further_requests() {
     let running = "0.0x1 4.2x1 4.1x1 4.4x1 4.0x1 2.2x1 2.3x4 2.5x1 2.2x1 2.3x1 2.5x1 2.1x3 \
                    2.0x1 2.9x4 2.1x7 2.7x1 0.0x1";
     let changed = "0.0x1 4.2x1 4.1x1 4.4x1 4.0x1 2.2x1 2.3x4 2.5x1 2.2x1 2.3x1 2.5x1 2.1x3 \
-                   2.0x1 2.9x4 2.1x6 2.2x1 2.4x11 2.5x1 2.9x1 2.0x1 2.2x1 2.4x2 2.5x1 2.9x1 \
+                   2.0x1 2.9x4 2.1x6 2.2x1 2.4x14 2.5x1 2.9x1 2.0x1 2.2x1 2.4x2 2.5x1 2.9x1 \
                    2.0x1 2.6x2 4.2x1 5.0x1 4.4x1 4.2x1 0.4x1 0.0x1 4.2x1 4.1x5 0.0x1 4.1x2 \
                    4.0x1 0.0x1";
     assert_eq!(sent, [running, changed]);
