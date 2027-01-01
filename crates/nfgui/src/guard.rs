@@ -192,6 +192,7 @@ impl Guards {
             | Request::BeginDraft(_)
             | Request::DiscardDraft
             | Request::ChooseNativeCatalog
+            | Request::ChooseCurve(_)
             | Request::ChooseTheme(_)
             | Request::RestorePanels => return None,
         };

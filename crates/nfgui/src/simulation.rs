@@ -29,7 +29,7 @@ use std::thread;
 
 use nf_app::ScenarioList;
 use nf_core::Shown;
-use nf_core::model::{ProjectPath, SourceFile};
+use nf_core::model::{ProjectPath, SignalReference, SourceFile};
 use nf_core::netlist::Directory;
 use nf_sim::SimulationError;
 
@@ -147,6 +147,25 @@ impl SimulationPanel {
         let path = path.ok_or("[path error]: Cannot name catalog in scenario")?;
         self.set_catalog(path);
         Ok(())
+    }
+
+    /// Gives an input of the draft the values of a record. Fails for a record that has no channel
+    /// of its type.
+    pub fn choose_record(
+        &mut self,
+        document: &Document,
+        signal: &SignalReference,
+        record: &Path,
+    ) -> Result<(), String> {
+        let Drafting::Open(sketch) = &mut self.drafting else {
+            return Ok(());
+        };
+        let storage = Directory(document.directory().to_owned());
+        let path = record.to_str();
+        let path = path.and_then(|path| document.scenarios().path_to(&storage, path));
+        let path = path.ok_or("[path error]: Cannot name record in scenario")?;
+        let channels = draft::channels(record)?;
+        sketch.play(signal, path, channels)
     }
 
     fn set_catalog(&mut self, catalog: ProjectPath) {

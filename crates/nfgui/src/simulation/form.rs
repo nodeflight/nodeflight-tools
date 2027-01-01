@@ -22,7 +22,10 @@ use eframe::egui::{Button, Checkbox, CollapsingHeader, Key, Label, RichText, Tex
 use egui_phosphor::regular as icon;
 use nf_app::{DraftNeeds, Extent};
 use nf_core::compile::scenario::{NeededInput, NeededSchedule, NeededType, SignalType};
-use nf_core::model::{At, BoolWaveform, FloatWaveform, Name, ProjectPath, Real, Waveform};
+use nf_core::model::{
+    At, BoolWaveform, ChannelName, FloatWaveform, Name, ProjectPath, Real, RecordedChannel,
+    Waveform,
+};
 
 use super::draft::{Beginning, Form, Refusal, Scale, Sketch, whole};
 use crate::bars::{counted, keyed};
@@ -36,6 +39,8 @@ const NUMBER: f32 = 72.0;
 const NUMBERS: f32 = 140.0;
 /// Width of the list with the forms of a curve.
 const FORMS: f32 = 110.0;
+/// Entry for the values of a record in this list.
+const RECORD: &str = "record";
 /// Width of the names beside the fields.
 const CAPTION: f32 = 110.0;
 
@@ -139,7 +144,7 @@ pub fn show(
     if let Some(needs) = sketch.needs().cloned() {
         keyed(ui, "blocks", |ui| blocks(ui, &sketch.draft.extent, &needs));
         keyed(ui, "inputs", |ui| {
-            inputs(ui, &mut fields, sketch, &needs);
+            inputs(ui, &mut fields, sketch, &needs, requests);
         });
         keyed(ui, "schedules", |ui| {
             schedules(ui, &mut fields, sketch, document, &needs);
@@ -172,7 +177,13 @@ fn blocks(ui: &mut Ui, extent: &Extent, needs: &DraftNeeds) {
     }
 }
 
-fn inputs(ui: &mut Ui, fields: &mut Fields<'_>, sketch: &mut Sketch, needs: &DraftNeeds) {
+fn inputs(
+    ui: &mut Ui,
+    fields: &mut Fields<'_>,
+    sketch: &mut Sketch,
+    needs: &DraftNeeds,
+    requests: &mut Vec<Request>,
+) {
     ui.add_space(6.0);
     let list = &needs.needs.inputs;
     let is_open = |input: &&NeededInput| {
@@ -204,7 +215,7 @@ fn inputs(ui: &mut Ui, fields: &mut Fields<'_>, sketch: &mut Sketch, needs: &Dra
     }
     for input in list {
         keyed(ui, input.signal.as_str(), |ui| {
-            self::input(ui, fields, sketch, input)
+            self::input(ui, fields, sketch, input, requests);
         });
     }
     let unused = sketch.draft.unused(&needs.needs);
@@ -226,7 +237,13 @@ fn inputs(ui: &mut Ui, fields: &mut Fields<'_>, sketch: &mut Sketch, needs: &Dra
     }
 }
 
-fn input(ui: &mut Ui, fields: &mut Fields<'_>, sketch: &mut Sketch, input: &NeededInput) {
+fn input(
+    ui: &mut Ui,
+    fields: &mut Fields<'_>,
+    sketch: &mut Sketch,
+    input: &NeededInput,
+    requests: &mut Vec<Request>,
+) {
     let signal = input.signal.as_str();
     let forms: Vec<Form> = match input.signal_type {
         NeededType::Unsupported(link_type) => {
@@ -240,24 +257,63 @@ fn input(ui: &mut Ui, fields: &mut Fields<'_>, sketch: &mut Sketch, input: &Need
     let scale = sketch.scale(input);
     let mut curve = sketch.draft.curve(input).cloned();
     caption(ui, signal, |ui| {
-        let present = curve.as_ref().map_or("no curve", Waveform::node_name);
+        let present = match &curve {
+            None => "no curve",
+            Some(Waveform::Playback(_)) => RECORD,
+            Some(curve) => curve.node_name(),
+        };
         let text = |form: &Form| match (input.signal_type, form) {
             (NeededType::Open, Form::ConstantBool) => "constant bool",
             _ => form.text(),
         };
         let name = format!("Curve of {signal}");
-        if let Some(index) = list(ui, &name, present, FORMS, forms.iter().map(text)) {
-            curve = Some(forms[index].curve(&sketch.draft.duration));
+        let texts = forms.iter().map(text).chain([RECORD]);
+        if let Some(index) = list(ui, &name, present, FORMS, texts) {
+            match forms.get(index) {
+                Some(form) => curve = Some(form.curve(&sketch.draft.duration)),
+                // The curve changes with the answer of the dialog.
+                None => requests.push(Request::ChooseCurve(input.signal.clone())),
+            }
         }
     });
     ui.horizontal_wrapped(|ui| match &mut curve {
         Some(Waveform::Float(waveform)) => float(ui, fields, signal, waveform, &scale),
         Some(Waveform::Bool(waveform)) => bool(ui, fields, signal, waveform),
-        Some(Waveform::Playback(_)) | None => {}
+        Some(Waveform::Playback(recorded)) => {
+            let channels = sketch.channels(&recorded.path.value, input);
+            if playback(ui, fields, signal, recorded, &channels) {
+                requests.push(Request::ChooseCurve(input.signal.clone()));
+            }
+        }
+        None => {}
     });
     if let Some(curve) = curve {
         sketch.draft.curves.insert(input.signal.clone(), curve);
     }
+}
+
+/// Shows the values of a record. Returns whether the user wants another record.
+fn playback(
+    ui: &mut Ui,
+    fields: &mut Fields<'_>,
+    signal: &str,
+    recorded: &mut RecordedChannel,
+    channels: &[ChannelName],
+) -> bool {
+    let path = recorded.path.value.as_str();
+    let (_, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let button = ui.button(file);
+    named(ui, &button, &format!("Record of {signal}"));
+    let is_clicked = button
+        .on_hover_text(format!("{path}. Choose another record"))
+        .clicked();
+    let present = recorded.channel.value.as_str().to_owned();
+    let names = channels.iter().map(ChannelName::as_str);
+    if let Some(index) = list(ui, &format!("Channel of {signal}"), &present, FORMS, names) {
+        recorded.channel = channels[index].clone().into();
+    }
+    fields.part(ui, signal, "start", &mut recorded.start, &Scale::time());
+    is_clicked
 }
 
 fn float(

@@ -17,19 +17,23 @@
 //! Draft of a scenario that the user makes in the panel.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::BufReader;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use nf_app::{Draft, DraftNeeds, Extent, Missing, Version};
 use nf_core::catalog::{Bounds, Measure, Quantity};
-use nf_core::compile::scenario::NeededInput;
+use nf_core::compile::scenario::{NeededInput, NeededType, SignalType};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::Format;
 use nf_core::model::{
-    self, BoolWaveform, FloatWaveform, GraphReference, ProjectPath, Real, SignalReference,
-    SourceFile, Waveform,
+    self, BoolWaveform, ChannelName, FloatWaveform, GraphReference, ProjectPath, Real,
+    RecordedChannel, SignalReference, SourceFile, Waveform,
 };
 use nf_core::netlist::Directory;
+use nf_record::{ReadError, Reader, Type};
 
 use crate::device;
 use crate::document::Document;
@@ -60,7 +64,12 @@ pub struct Sketch {
     /// Texts of fields that are no values, by the name of the field.
     pub refused: BTreeMap<String, Refusal>,
     measures: Measures,
+    /// Channels of the chosen records.
+    records: BTreeMap<ProjectPath, Channels>,
 }
+
+/// Channels of a record that a scenario can name.
+pub type Channels = Vec<(ChannelName, Type)>;
 
 /// Text that a field did not take.
 pub struct Refusal {
@@ -160,6 +169,7 @@ impl Sketch {
             },
             refused: BTreeMap::new(),
             measures: Measures::default(),
+            records: BTreeMap::new(),
         }
     }
 
@@ -244,6 +254,45 @@ impl Sketch {
         scale.cloned().unwrap_or_else(|| Scale::plain(""))
     }
 
+    /// Gives an input the values of a record: the channel with the name of the signal, else the
+    /// first one of its type.
+    pub fn play(
+        &mut self,
+        signal: &SignalReference,
+        path: ProjectPath,
+        channels: Channels,
+    ) -> Result<(), String> {
+        let inputs = self.needs().map(|needs| needs.needs.inputs.iter());
+        let input = inputs.and_then(|mut inputs| inputs.find(|input| input.signal == *signal));
+        // The project can have changed during the dialog.
+        let Some(value_type) = input.and_then(channel_type) else {
+            return Ok(());
+        };
+        let mut fitting = channels.iter().filter(|(_, own)| *own == value_type);
+        let first = fitting.clone().next();
+        let named = fitting.find(|(name, _)| name.as_str() == signal.as_str());
+        let Some((channel, _)) = named.or(first) else {
+            return Err(format!(
+                "[type error]: Missing channel for {signal} in record"
+            ));
+        };
+        let curve = Waveform::Playback(RecordedChannel {
+            path: path.clone().into(),
+            channel: channel.clone().into(),
+            start: Real::from(0).into(),
+        });
+        self.draft.curves.insert(signal.clone(), curve);
+        self.records.insert(path, channels);
+        Ok(())
+    }
+
+    /// Returns the channels of a chosen record that an input can take.
+    pub fn channels(&self, path: &ProjectPath, input: &NeededInput) -> Vec<ChannelName> {
+        let channels = self.records.get(path).into_iter().flatten();
+        let fitting = channels.filter(|(_, own)| Some(*own) == channel_type(input));
+        fitting.map(|(name, _)| name.clone()).collect()
+    }
+
     /// Returns the draft with the rates of the project where the user has given none.
     fn complete(&self, document: &Document) -> Draft {
         let mut draft = self.draft.clone();
@@ -303,6 +352,26 @@ impl Sketch {
         let has_faults = !self.faults(document).is_empty();
         has_faults.then(|| "The draft has errors".to_owned())
     }
+}
+
+/// Returns the type of a channel for an input, as the scenario reads it.
+fn channel_type(input: &NeededInput) -> Option<Type> {
+    match input.signal_type {
+        NeededType::Unsupported(_) => None,
+        NeededType::Known(SignalType::Bool) => Some(Type::Bool),
+        NeededType::Known(SignalType::Float) | NeededType::Open => Some(Type::Float),
+    }
+}
+
+/// Reads the channels of a record. Its samples stay unread.
+pub fn channels(record: &Path) -> Result<Channels, String> {
+    let file = fs::File::open(record).map_err(ReadError::Io);
+    let reader = file.and_then(|file| Reader::new(BufReader::new(file)));
+    let reader = reader.map_err(|error| error.to_string())?;
+    let channels = reader.header().channels.iter();
+    let named = channels
+        .filter_map(|channel| Some((ChannelName::new(channel.name.as_str())?, channel.value_type)));
+    Ok(named.collect())
 }
 
 impl Study {

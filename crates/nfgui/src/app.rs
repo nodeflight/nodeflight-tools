@@ -37,6 +37,7 @@ use nf_app::{
 };
 use nf_core::Shown;
 use nf_core::diagnostic::Severity;
+use nf_core::model::SignalReference;
 use nf_core::output::BuildDirectory;
 use nf_device::connect::PortInfo;
 use nf_device::local;
@@ -181,6 +182,8 @@ enum Purpose {
     FirmwareBuilds,
     /// Catalog for the draft of a scenario.
     NativeCatalog,
+    /// Record for an input of the draft of a scenario.
+    Curve(SignalReference),
     /// Path for the window for updates.
     Update(device::UpdateChoice),
     /// Directory for the entries of a new project.
@@ -993,12 +996,20 @@ impl App {
                 | Purpose::OpenRecord
                 | Purpose::Firmware
                 | Purpose::FirmwareBuilds
-                | Purpose::NativeCatalog,
+                | Purpose::NativeCatalog
+                | Purpose::Curve(_),
                 None,
             ) => {}
             (Purpose::NativeCatalog, Some(directory)) => {
                 if let Some(document) = &self.document
                     && let Err(error) = self.simulation.choose_catalog(document, &directory)
+                {
+                    self.toasts.error(error);
+                }
+            }
+            (Purpose::Curve(signal), Some(record)) => {
+                if let Some(document) = &self.document
+                    && let Err(error) = self.simulation.choose_record(document, &signal, &record)
                 {
                     self.toasts.error(error);
                 }
@@ -1268,6 +1279,14 @@ impl App {
                     self.choice = Some(Choice {
                         purpose: Purpose::NativeCatalog,
                         answer: self.host.choose_directory(purpose, directory),
+                    });
+                }
+            }
+            Request::ChooseCurve(signal) => {
+                if self.choice.is_none() {
+                    self.choice = Some(Choice {
+                        purpose: Purpose::Curve(signal),
+                        answer: self.host.choose_record(),
                     });
                 }
             }

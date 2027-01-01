@@ -1853,7 +1853,7 @@ and ends with the project. It is no step of the undo history.
 | - | - |
 | `Catalog` | Catalog of the native firmware, which a scenario has to name. The list has those of the scenarios of the project, and the only one is chosen at first. `Choose catalog...` takes another directory |
 | `Duration` | Simulated time |
-| `Inputs` | Each signal that comes from outside of the running blocks, with its curve: `constant`, `step`, `ramp`, `sine` or `switch`. Values have the units of the project. `Set others to 0` gives the constant 0 or `false` to each input without a curve |
+| `Inputs` | Each signal that comes from outside of the running blocks, with its curve: `constant`, `step`, `ramp`, `sine`, `switch` or [`record`](#curve-from-a-record). Values have the units of the project. `Set others to 0` gives the constant 0 or `false` to each input without a curve |
 | `Schedules` | Rate, and for a schedule port the priority, of each schedule that no running block drives. The rate of the project stands there where it is known |
 | `Recorded signals` | Signals of the run. At first, they are the outports of the graph and the signals that go to blocks for a record or to blocks that are left out |
 
@@ -1872,6 +1872,17 @@ and ends with the project. It is no step of the undo history.
 
 A draft has no checks. To add one, write a [`check`](formats/nfscen.md#limits) into the file of a
 scenario.
+
+#### Curve from a record
+
+`record` in the list of curves shows a dialog for a [record](formats/README.md), such as one of a
+flight. The input then has the values of one channel: the one with the name of the input, or else
+the first one of its type. The line below has the file, which another click replaces, the channel,
+and `start`, the time of the first sample in the simulation. The values are in base units, as the
+record has them.
+
+The scenario names the record and does not copy it. A run in CI needs a record below the
+directory of the project.
 
 An [AI client](#ai-client) can neither run a scenario nor open the panel, and does not learn the
 path of the firmware or a draft. The panel is covered in a [picture](#picture-for-a-client).

@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use eframe::egui::{Key, KeyboardShortcut, Modifiers, ThemePreference};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphItem, Site, Snapshot, StepId, Version};
-use nf_core::model::WireReference;
+use nf_core::model::{SignalReference, WireReference};
 use nf_diagram::{
     Act, Alignment, Axis, Copied, Edit, ItemId, Labelling, Missing, Pasted, Point, Subsystem,
 };
@@ -202,6 +202,8 @@ pub enum Request {
     DiscardDraft,
     /// Shows the dialog of the system for the catalog of the draft.
     ChooseNativeCatalog,
+    /// Shows the dialog of the system for the record of an input of the draft.
+    ChooseCurve(SignalReference),
     /// Ends the run of the scenario.
     StopSimulation,
     /// Shows the signals of the last run in the panel Plot.

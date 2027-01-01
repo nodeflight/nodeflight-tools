@@ -22,10 +22,11 @@
 mod programs;
 mod support;
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
 
 use eframe::egui::{Key, Modifiers};
+use nf_record::{Channel, Channels, Header, Name, Sample, Value, Writer};
 use programs::Bench;
 use serde_json::json;
 use support::{Editor, Place};
@@ -268,4 +269,66 @@ fn a_graph_below_the_top_has_the_rate_of_the_project() {
     assert_eq!(editor.value("Rate of loop"), "500");
     editor.enter("Rate of loop", "");
     assert_eq!(editor.value("Rate of loop"), "1000");
+}
+
+/// Writes a record with one sample per millisecond, and these channels in it.
+fn write_record(path: &Path, channels: &[(&str, Value)]) {
+    let own = channels.iter().map(|(name, value)| Channel {
+        name: Name::new(*name).expect("channel has a name"),
+        value_type: value.value_type(),
+    });
+    let header = Header::new(Channels::new(own.collect()).expect("channels are valid"));
+    let file = File::create(path).expect("record is created");
+    let mut writer = Writer::new(file, &header).expect("record is written");
+    for number in 0..20 {
+        let sample = Sample {
+            number,
+            time_us: if number == 0 { 0 } else { 1000 },
+            values: channels.iter().map(|(_, value)| *value).collect(),
+        };
+        writer.write(&sample).expect("sample is written");
+    }
+    writer.finish().expect("record is written");
+}
+
+#[test]
+fn an_input_takes_the_values_of_a_record() {
+    let playback = "playback \"../flight.nfrec\" channel=\"v\" start=0.005";
+    let bench = Bench::new(&SCENARIO.replacen("constant 1", playback, 1));
+    let record = bench.path("project/flight.nfrec");
+    let float = Value::Float(0.5);
+    write_record(
+        &record,
+        &[("is_on", Value::Bool(true)), ("u", float), ("v", float)],
+    );
+    write_record(&bench.path("bools.nfrec"), &[("is_on", Value::Bool(true))]);
+    let mut window = begin(&bench);
+    let editor = &mut window.editor;
+    editor.enter("Duration of scenario", "0.02");
+    fill(editor);
+
+    // A record without a fitting channel changes nothing, nor does no record.
+    *editor.choice.borrow_mut() = Some(bench.path("bools.nfrec"));
+    editor.pick("Curve of u", "record");
+    editor.wait_for("[type error]: Missing channel for u in record");
+    assert_eq!(editor.value("u value"), "0");
+    editor.pick("Curve of u", "record");
+    assert_eq!(editor.value("u value"), "0");
+
+    *editor.choice.borrow_mut() = Some(record);
+    editor.pick("Curve of u", "record");
+    editor.wait_for("Record of u");
+    // The channel has the name of the input.
+    assert_eq!(editor.value("Channel of u"), "u");
+    assert!(is_ready(editor));
+    editor.click("Channel of u");
+    editor.steps(2);
+    assert!(!editor.has("is_on"));
+    editor.press("v");
+    editor.enter("u start", "0.005");
+    assert!(is_ready(editor));
+
+    bench.prepare(|_, _| 1.0, |_| {});
+    editor.press("Run");
+    editor.wait_for(COMPLETED);
 }
