@@ -21,7 +21,7 @@
 //! project, so they are refused when one of them has changed.
 
 use eframe::egui::{
-    Align, Button, Frame, Label, Layout, PointerButton, Rect, RichText, ScrollArea, Ui, accesskit,
+    Align, Button, Frame, Label, Layout, PointerButton, RichText, ScrollArea, Ui, accesskit,
 };
 use egui_phosphor::regular as icon;
 use nf_app::command::{BlocksOfStage, Command, RemovedStage};
@@ -35,6 +35,7 @@ use crate::command::Request;
 use crate::focus::revealing;
 use crate::jump::description;
 use crate::press::Press;
+use crate::steady;
 
 /// Most stages that a netlist can have.
 const MAX: usize = 13;
@@ -454,9 +455,6 @@ pub struct StagePanel {
     /// the panel is on the window.
     marked: Option<String>,
     press: Press,
-    /// Arrow that the pointer has clicked and not left. The arrow of another stage takes
-    /// its place with the move, so a repeated click would move that one.
-    clicked: Option<Rect>,
 }
 
 /// Button of a stage.
@@ -481,9 +479,6 @@ impl StagePanel {
 
     pub fn show(&mut self, ui: &mut Ui, view: &View<'_>, requests: &mut Vec<Request>) {
         let stages = view.project.stages();
-        let pointer = ui.input(|input| input.pointer.latest_pos());
-        let is_there = |place: &Rect| pointer.is_some_and(|pointer| place.contains(pointer));
-        self.clicked = self.clicked.filter(is_there);
         if let Some(barrier) = view.barrier {
             ui.add(Label::new(format!("{} {barrier}", icon::LOCK_SIMPLE)).wrap());
         }
@@ -608,18 +603,21 @@ impl StagePanel {
 
     fn tool(&mut self, ui: &mut Ui, view: &View<'_>, tool: Tool, requests: &mut Vec<Request>) {
         let name = tool.act.label();
-        let is_move = matches!(tool.act, StageAct::Move(..));
-        let is_resting = is_move && self.clicked.is_some();
-        let resting = is_resting.then(|| "Move the pointer away before the next click".to_owned());
-        let barrier = tool.barrier.or(resting);
+        let id = ui.scope_id().with(&name);
+        let held = steady::barrier(ui, id, &(), |_, _| true);
         let button = Button::new(tool.icon).small().frame_when_inactive(false);
-        let response = keyed(ui, &name, |ui| ui.add_enabled(barrier.is_none(), button));
-        crate::bars::name(&response, &name);
-        if let Some(project) = self.press.clicked(&name, &response, view.project) {
+        let (response, held) = keyed(ui, &name, |ui| {
             // A key acts on the focus, which moves with the stage.
-            if is_move && response.clicked_by(PointerButton::Primary) {
-                self.clicked = Some(response.rect);
-            }
+            let has_focus = ui.memory(|memory| memory.has_focus(ui.next_auto_id()));
+            let is_enabled = tool.barrier.is_none() && (held.is_none() || has_focus);
+            (ui.add_enabled(is_enabled, button), held)
+        });
+        crate::bars::name(&response, &name);
+        let is_late = held.is_some() && response.clicked_by(PointerButton::Primary);
+        let barrier = tool.barrier.or(held.map(str::to_owned));
+        if let Some(project) = self.press.clicked(&name, &response, view.project)
+            && !is_late
+        {
             let act = tool.act;
             requests.push(Request::Stage { project, act });
         }

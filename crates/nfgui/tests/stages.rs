@@ -18,7 +18,7 @@
 
 mod support;
 
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::{Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nfgui::{PanelKind, ViewCommand};
 use support::common::projects::{servo_wave, unmark_stages};
@@ -95,7 +95,9 @@ fn assert_step(editor: &mut Editor, before: &[(&str, &str)]) {
     assert!(!editor.is_enabled("Undo"));
 }
 
+/// Presses a button that has been at its place for long enough.
 fn press(editor: &mut Editor, button: &str) {
+    editor.wait(0.6);
     editor.press(button);
     editor.settle();
 }
@@ -174,6 +176,7 @@ fn a_stage_is_renamed_and_moved() {
     assert!(!editor.has_part("removed with its last block"));
     assert_step(&mut editor, &first);
 
+    editor.wait(0.6);
     for (enabled, button) in [
         (false, "Move stage sensors up"),
         (true, "Move stage sensors down"),
@@ -391,6 +394,8 @@ fn rows() -> (Place, Editor) {
     });
     editor.apply(&format!("[{}]", stages.collect::<Vec<_>>().join(",")));
     editor.settle();
+    // The buttons act after a time at their places.
+    editor.wait(0.6);
     (place, editor)
 }
 
@@ -413,28 +418,33 @@ fn a_repeated_click_on_an_arrow_moves_no_other_stage() {
     editor.click_at(place);
     assert_rows(&editor, "acbd");
     assert_eq!(editor.center("Move stage c down"), place);
-    for _ in 0..3 {
-        editor.click_at(place);
-        assert_rows(&editor, "acbd");
-    }
-    // The place counts, not the time or a small movement.
-    editor.wait(2.0);
-    editor.click_at(place + vec2(2.0, 1.0));
+    editor.click_at(place);
     assert_rows(&editor, "acbd");
-    for button in ["Move stage c down", "Move stage b down", "Move stage b up"] {
+    // Every button of the two stages is at the place of another one.
+    for button in ["Move stage c down", "Move stage b up", "Rename stage c"] {
         assert!(!editor.is_enabled(button), "{button}");
     }
-    assert!(editor.is_enabled("Rename stage c"));
-    // A tooltip comes with a movement after the click.
-    editor.pointer(place);
-    editor.wait(1.0);
-    assert!(editor.has_part("Move the pointer away before the next click"));
+    assert!(editor.is_enabled("Move stage d up"));
 
-    editor.pointer(place + vec2(0.0, 30.0));
-    editor.settle();
+    // The pointer can stay for the next click.
+    editor.wait(0.6);
     assert!(editor.is_enabled("Move stage c down"));
     editor.click_at(place);
     assert_rows(&editor, "abcd");
+}
+
+/// A command of an AI client moves the rows as well, without a click.
+#[test]
+fn a_click_on_a_row_that_has_just_moved_does_nothing() {
+    let (_place, mut editor) = rows();
+    let before = editor.center("Move stage c down");
+    editor.apply(r#"[{"op": "move_stage", "name": "a", "before": null}]"#);
+    assert_rows(&editor, "bcda");
+    let place = editor.center("Move stage c down");
+    assert_ne!(place, before);
+    assert!(!editor.is_enabled("Move stage c down"));
+    editor.click_at(place);
+    assert_rows(&editor, "bcda");
 }
 
 #[test]
@@ -637,6 +647,7 @@ fn a_change_between_press_and_release_stops_a_button() {
         "Rename stage wave",
         "Add stage",
     ] {
+        editor.wait(0.6);
         let place = editor.center(button);
         editor.pointer(place);
         editor.button(place, true, Modifiers::NONE);
@@ -732,6 +743,7 @@ fn a_first_stage_without_blocks_stays_first_and_goes_without_a_question() {
     editor.settle();
     let first = [("base", "No block"), ("sensors", SENSORS), ("wave", WAVE)];
     assert_stages(&editor, &first);
+    editor.wait(0.6);
     for button in ["Move stage base down", "Move stage sensors up"] {
         assert!(!editor.is_enabled(button), "{button}");
     }
@@ -821,6 +833,7 @@ fn blocks_of_another_graph_make_no_stage() {
     editor.click("Project");
     editor.click("Graph mine");
     editor.click("Stages");
+    editor.wait(0.6);
     editor.settle();
     assert!(!editor.is_enabled("Add stage"));
     assert!(editor.has("A stage takes blocks of the top graph, which is not open"));

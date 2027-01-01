@@ -53,8 +53,9 @@ where
 {
     let id = id.with("steady");
     let frame = ui.ctx().cumulative_frame_nr();
-    // The size of a button follows from its text, so its corner tells the whole place.
-    let place = ui.cursor().min;
+    // The size of a button follows from its text, so this point tells the whole place. It is
+    // at the right edge in a layout from the right.
+    let place = ui.next_widget_position();
     let last = ui.data(|data| data.get_temp::<Shown<T>>(id));
     let last = last.filter(|last| {
         last.frame + 1 >= frame && last.place == place && is_same(&last.content, content)

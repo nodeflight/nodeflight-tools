@@ -343,6 +343,7 @@ fn dialogs() {
             "name of a stage",
             &|editor| {
                 editor.click("Stages");
+                editor.wait(0.6);
                 editor.press("Rename stage wave");
                 editor.write("mine");
             },
@@ -352,6 +353,7 @@ fn dialogs() {
             "removal of a stage",
             &|editor| {
                 editor.click("Stages");
+                editor.wait(0.6);
                 editor.press("Remove stage wave");
             },
             &|editor| click_if_there(editor, "Merge into previous stage sensors"),

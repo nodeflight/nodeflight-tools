@@ -608,9 +608,9 @@ action. So is a block in a schedule of an earlier stage, with a firmware that
 Problems opens with the errors. The message stays until it is dismissed or the order is right
 again, and its number follows the errors that are left.
 
-After a click on an arrow, the arrows are dimmed until the pointer leaves the place of the
-click, since another stage is there now. A key moves the stage on: the focus stays on its
-arrow.
+The buttons of a stage that has moved are dimmed for 0.5 s, since those of another stage were at
+their place. [Values of the device](#values-of-the-device) has the rule. A key moves the stage on
+without a wait: the focus stays on its arrow.
 
 The panel is read-only while the files have errors. While another graph than the top graph is
 open, only `Add stage` is not available. Errors in the stages, such as a wrong name, leave
@@ -676,8 +676,8 @@ with the tag, the slot and the block:
 The filter keeps the lines that have every word of it, in the name of the pin, the tag, the
 block or the instance: `tim3` with `Free pins` lists the free pins of this timer.
 
-After a click on a button that removes a peripheral, these buttons are dimmed until the
-pointer leaves the place of the click, since another peripheral is there now.
+The button that removes a peripheral is dimmed for 0.5 s after its row has moved, since that of
+another peripheral was at its place. [Values of the device](#values-of-the-device) has the rule.
 
 The editor does not know every limit of the chip. It knows what the
 [descriptions](formats/nfhw.md#shared-hardware) of the catalog tell about shared timers and

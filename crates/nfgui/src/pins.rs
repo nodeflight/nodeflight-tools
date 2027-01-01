@@ -35,6 +35,7 @@ use crate::command::{Request, ViewCommand};
 use crate::focus::revealing;
 use crate::inspector::user;
 use crate::press::Press;
+use crate::steady;
 
 /// Accessible name of the field for a part of a name.
 pub const FILTER: &str = "Filter pins";
@@ -64,9 +65,6 @@ pub struct PinPanel {
     list: Option<List>,
     sought: Option<Sought>,
     press: Press,
-    /// Button that the pointer has clicked and not left. The one of another peripheral
-    /// takes its place, so a repeated click would remove that one.
-    clicked: Option<Rect>,
 }
 
 /// Peripheral that the window has led the user to. Its lines are marked for as long as the
@@ -390,10 +388,6 @@ impl PinPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View<'_>, requests: &mut Vec<Request>) {
-        let pointer = ui.input(|input| input.pointer.latest_pos());
-        let is_there = |place: &Rect| pointer.is_some_and(|pointer| place.contains(pointer));
-        self.clicked = self.clicked.filter(is_there);
-
         let field = TextEdit::singleline(&mut self.filter).hint_text("Filter");
         let field = ui.add(field.desired_width(f32::INFINITY));
         ui.ctx()
@@ -514,28 +508,26 @@ impl PinPanel {
         let texts = [unused.tag.as_str(), "", &unused.parts];
         let title = format!("Unused {}", unused.tag);
         let line = row(ui, &title, texts, BUTTON, style);
-        let resting = self.clicked.is_some();
-        let resting = resting.then_some("Move the pointer away before the next click");
-        let barrier = view.barrier.or(resting);
         let place = Rect::from_min_max(
             pos2(line.rect.right() - BUTTON, line.rect.top()),
             line.rect.max,
         );
         let label = format!("Remove peripheral {}", unused.tag);
         let button = Button::new(icon::TRASH).small().frame_when_inactive(false);
-        let response = ui
+        let id = ui.scope_id().with(&label);
+        let (response, barrier) = ui
             .scope_builder(eframe::egui::UiBuilder::new().max_rect(place), |ui| {
-                ui.centered_and_justified(|ui| ui.add_enabled(barrier.is_none(), button))
-                    .inner
+                let held = steady::barrier(ui, id, &(), |_, _| true);
+                let barrier = view.barrier.or(held);
+                let button =
+                    ui.centered_and_justified(|ui| ui.add_enabled(barrier.is_none(), button));
+                (button.inner, barrier)
             })
             .inner;
         crate::bars::name(&response, &label);
         if let Some(project) = self.press.clicked(&label, &response, view.project)
             && let Some(tag) = Name::new(&unused.tag)
         {
-            if response.clicked_by(eframe::egui::PointerButton::Primary) {
-                self.clicked = Some(response.rect);
-            }
             let change = project.remove_peripheral(&tag);
             let edit = Edit::new(label.clone(), change.commands, change.revisions);
             requests.push(Request::Hardware(edit));

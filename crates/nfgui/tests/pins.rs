@@ -469,13 +469,16 @@ peripheral motion_cs";
     let mut editor = open_with_panel(&place);
     editor.reveal("Remove peripheral aa");
     let position = editor.center("Remove peripheral aa");
+    editor.wait(0.6);
     editor.click_at(position);
     editor.click_at(position);
     assert!(!editor.has("Unused aa") && editor.has("Unused ab"));
     assert!(!editor.is_enabled("Remove peripheral ab"));
-    editor.pointer(position - eframe::egui::vec2(100.0, 0.0));
-    editor.settle();
-    editor.push("Remove peripheral ab");
+    // The pointer can stay for the next click.
+    editor.wait(0.6);
+    assert_eq!(editor.center("Remove peripheral ab"), position);
+    editor.click_at(position);
+    assert!(!editor.has("Unused ab"));
     editor.save();
     let text = place.read(HARDWARE);
     assert!(!text.contains("aa") && !text.contains("ab ") && text.contains("motion_cs"));
@@ -491,6 +494,7 @@ fn a_peripheral_that_gets_a_block_during_the_press_stays() {
     let mut editor = open_with_panel(&place);
     editor.reveal("Remove peripheral aa");
     let position = editor.center("Remove peripheral aa");
+    editor.wait(0.6);
     editor.pointer(position);
     editor.button(position, true, Modifiers::NONE);
     editor.apply(r#"[{"op": "change_peripheral", "name": "aa", "instance": "tim4_ch1"}]"#);

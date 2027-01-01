@@ -203,6 +203,7 @@ pub fn busy() -> Vec<Busy> {
             DIALOG,
             |e| {
                 e.click("Stages");
+                e.wait(0.6);
                 e.press("Rename stage wave");
             },
             |e| {
@@ -215,6 +216,7 @@ pub fn busy() -> Vec<Busy> {
             DIALOG,
             |e| {
                 e.click("Stages");
+                e.wait(0.6);
                 e.press("Remove stage wave");
             },
             |e| {
