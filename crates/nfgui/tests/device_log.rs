@@ -80,6 +80,28 @@ fn log(bench: &Bench, text: &str) {
     bench.device().simulator().log("main", text);
 }
 
+/// Lets time pass until `last` is the last line of the list, which can be out of view.
+#[track_caller]
+fn receive(bench: &Bench, editor: &mut Editor, last: &str) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        bench.pass(Duration::from_millis(200));
+        let copied = editor.clipboard(|harness| {
+            let button = harness.get_by_role_and_label(Role::Button, "Copy log");
+            // The pointer stays, so that the list has no other input.
+            button.click_accesskit();
+        });
+        let copied = copied.expect("lines are on the clipboard");
+        if copied.lines().last().map(|line| &line[TIME..]) == Some(last) {
+            break;
+        }
+        assert!(Instant::now() < end, "{last} is not in the list");
+        thread::sleep(Duration::from_millis(1));
+    }
+    // A change of the view can need a frame after the one with the lines.
+    editor.steps(3);
+}
+
 fn is_following(editor: &Editor) -> bool {
     let button = editor
         .harness
@@ -351,12 +373,9 @@ fn a_scroll_stops_and_starts_the_following() {
             log(&bench, &format!("line {count}"));
             count += 1;
         }
-        bench.pass(Duration::from_millis(500));
-        let end = Instant::now() + Duration::from_millis(200);
-        while Instant::now() < end {
-            editor.steps(1);
-        }
-        format!("main: line {}", count - 1)
+        let last = format!("main: line {}", count - 1);
+        receive(&bench, editor, &last);
+        last
     };
     let last = more(&mut editor, 100);
     assert!(is_following(&editor) && has_row(&editor, &last));
