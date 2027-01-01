@@ -963,7 +963,8 @@ The editor compares the files on disk with those that it has read: after a signa
 of the file system, when the window gets the focus, and before a save. When others
 have changed files:
 
-- Without unsaved changes, a message offers to reload them.
+- Without unsaved changes, a message over the top of the graph offers to reload them. The
+  graph stays in its place.
 - With unsaved changes, a dialog names the files and offers three choices. The
   project cannot be saved before one of the first two:
   - `Reload` loads the files. An undo brings the own changes back.

@@ -460,11 +460,24 @@ fn a_change_from_outside_is_offered() {
     let place = Place::new();
     let mut editor = place.open();
     let before = editor.center("gen") - editor.center("lp");
+    let on_window = editor.center("gen");
     place.edit(TOP, OLD_GEN, NEW_GEN);
     editor.signal();
     assert!(editor.has_part("Files changed on disk: system.nfgraph"));
     assert_eq!(editor.center("gen") - editor.center("lp"), before);
+    // The offer lies over the graph and does not move it.
+    assert_eq!(editor.center("gen"), on_window);
+    // A click on it does not reach the graph, where one on an empty place deselects.
+    editor.select("gen");
+    let offer = editor
+        .harness
+        .get_by_label_contains("Files changed on disk: system.nfgraph")
+        .rect()
+        .center();
+    editor.click_at(offer);
+    assert!(editor.has("Name"));
     editor.press("Later");
+    assert_eq!(editor.center("gen"), on_window);
     assert!(!editor.has_part("Files changed on disk: system.nfgraph"));
     // The state bar leads to the offer.
     editor

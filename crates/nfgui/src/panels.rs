@@ -16,7 +16,9 @@
 
 //! Contents of the panels and of the graph area.
 
-use eframe::egui::{Button, Frame, Id, Label, Margin, Rect, RichText, ScrollArea, Ui, UiBuilder};
+use eframe::egui::{
+    Button, Frame, Id, Label, Margin, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder,
+};
 use egui_phosphor::regular as icon;
 use nf_app::{GraphOwner, Snapshot, StorageChanges};
 use nf_diagram::{CanvasEvent, ItemId, Picture};
@@ -74,6 +76,17 @@ pub enum OfferAnswer {
     Later(StorageChanges),
 }
 
+/// Result of showing a graph. The default is that of a window without one.
+#[derive(Default)]
+struct Drawn {
+    /// Widget of the graph.
+    graph: Option<Id>,
+    /// The graph is the last one without errors.
+    is_outdated: bool,
+    /// Reason why the graph has no live values, or what takes them.
+    live: Option<String>,
+}
+
 impl Content for Panels<'_> {
     fn graphs(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
@@ -102,26 +115,51 @@ impl Panels<'_> {
             start(ui, self.recent, self.requests);
             return None;
         };
-        keyed(ui, "offer", |ui| offer(ui, document, self.answer));
-        let Some(project) = document.shown() else {
+        let offered = offered(document).cloned();
+        if let Some(project) = document.shown() {
+            keyed(ui, "tabs", |ui| {
+                tab_bar(ui, project, self.tabs, self.requests);
+            });
+        }
+        let area = ui.available_rect_before_wrap();
+        let Drawn {
+            graph,
+            is_outdated,
+            live,
+        } = self.canvas(ui).unwrap_or_default();
+        // The messages lie over the graph, which stays in its place when they come and go.
+        let mut free = area;
+        if let Some(changes) = &offered {
+            free = banner(ui, free, "offer", |ui| offer(ui, changes, self.answer));
+        }
+        if is_outdated {
+            let text = "The project has errors. The graph shows the last state without them.";
+            free = banner(ui, free, "outdated", |ui| {
+                ui.label(format!("{} {text}", icon::WARNING_CIRCLE));
+            });
+        }
+        if let Some(text) = &live {
+            let place = note(ui, free, text);
+            if self.device.device.is_private() {
+                self.private.push(place);
+            }
+        }
+        graph
+    }
+
+    /// Shows the graph of the active tab; `None` when the window has no graph to show.
+    fn canvas(&mut self, ui: &mut Ui) -> Option<Drawn> {
+        let document = self.document.as_deref_mut()?;
+        if document.shown().is_none() {
             ui.centered_and_justified(|ui| ui.weak("The project has errors"));
             return None;
-        };
-        keyed(ui, "tabs", |ui| {
-            tab_bar(ui, project, self.tabs, self.requests);
-        });
+        }
         let Some(tab) = self.tabs.active_mut() else {
             ui.centered_and_justified(|ui| ui.weak("Open a graph from the panel Project"));
             return None;
         };
         let graph = tab.graph().to_owned();
         let ShownGraph { picture, access } = document.graph_at(&graph, &tab.place())?;
-        if access == Access::Outdated {
-            let text = "The project has errors. The graph shows the last state without them.";
-            banner(ui, |ui| {
-                ui.label(format!("{} {text}", icon::WARNING_CIRCLE));
-            });
-        }
         tab.canvas().mark_stage(self.stages.take_marked());
         if self.focus.take(ui, Part::Graph) {
             tab.canvas().focus();
@@ -141,17 +179,17 @@ impl Panels<'_> {
         // A client can have taken the monitor of the values.
         let device = self.device.device;
         let capture = live.is_on().then(|| device.capture_text(ui.ctx()));
-        if let Some(text) = capture.flatten().as_deref().or(live.reason()) {
-            let place = note(ui, shown.response.rect, text);
-            if self.device.device.is_private() {
-                self.private.push(place);
-            }
-        }
+        let reason = || live.reason().map(str::to_owned);
+        let live = capture.flatten().or_else(reason);
         for event in shown.inner.events {
             let request = request(tab, &picture, access, event);
             self.requests.extend(request);
         }
-        tab.canvas().id()
+        Some(Drawn {
+            graph: tab.canvas().id(),
+            is_outdated: access == Access::Outdated,
+            live,
+        })
     }
 
     fn content(&mut self, ui: &mut Ui, kind: PanelKind) {
@@ -508,35 +546,46 @@ fn start(ui: &mut Ui, recent: &[std::path::PathBuf], requests: &mut Vec<Request>
     });
 }
 
-fn banner(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    let fill = ui.visuals().warn_fg_color.gamma_multiply(0.15);
+/// Shows a message over the top of `area`. Returns the part of the area below it.
+fn banner(ui: &mut Ui, area: Rect, key: &str, add: impl FnOnce(&mut Ui)) -> Rect {
+    let visuals = ui.visuals();
+    let tint = visuals.warn_fg_color.gamma_multiply(0.15);
     let frame = Frame::new()
-        .fill(fill)
+        .fill(visuals.panel_fill.blend(tint))
         .inner_margin(Margin::symmetric(8, 4));
-    frame.show(ui, |ui| {
-        ui.horizontal_wrapped(add);
-        ui.take_available_width();
+    // A click beside the buttons does not reach the graph below.
+    let place = UiBuilder::new()
+        .scope_id(ui.scope_id().with(key))
+        .max_rect(area)
+        .sense(Sense::click_and_drag());
+    let banner = ui.scope_builder(place, |ui| {
+        let frame = frame.show(ui, |ui| {
+            ui.horizontal_wrapped(add);
+            ui.take_available_width();
+        });
+        frame.response.rect
     });
+    area.with_min_y(banner.inner.bottom())
 }
 
-/// Offers to load changed files, when that loses nothing.
-fn offer(ui: &mut Ui, document: &Document, answer: &mut Option<OfferAnswer>) {
-    let Some(Question::Offer(changes)) = document.question() else {
-        return;
-    };
-    if document.is_put_off() {
-        return;
+/// Returns the changed files that the window offers to load, when that loses nothing.
+fn offered(document: &Document) -> Option<&StorageChanges> {
+    match document.question() {
+        Some(Question::Offer(changes)) if !document.is_put_off() => Some(changes),
+        _ => None,
     }
-    banner(ui, |ui| {
-        let paths = changes.paths().join(", ");
-        ui.label(format!("{} Files changed on disk: {paths}", icon::WARNING));
-        if ui.button("Reload").clicked() {
-            *answer = Some(OfferAnswer::Reload(changes.clone()));
-        }
-        if ui.button("Later").clicked() {
-            *answer = Some(OfferAnswer::Later(changes.clone()));
-        }
-    });
+}
+
+/// Offers to load changed files.
+fn offer(ui: &mut Ui, changes: &StorageChanges, answer: &mut Option<OfferAnswer>) {
+    let paths = changes.paths().join(", ");
+    ui.label(format!("{} Files changed on disk: {paths}", icon::WARNING));
+    if ui.button("Reload").clicked() {
+        *answer = Some(OfferAnswer::Reload(changes.clone()));
+    }
+    if ui.button("Later").clicked() {
+        *answer = Some(OfferAnswer::Later(changes.clone()));
+    }
 }
 
 /// Shows the open graphs, and the way to the shown one.
