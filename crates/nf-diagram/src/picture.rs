@@ -27,7 +27,7 @@ use egui_flowgraph::geom::{
 use nf_app::{Faults, GraphItem, Revisions, Scope, Snapshot};
 use nf_core::catalog::LinkType;
 use nf_core::catalog::symbol::Symbol;
-use nf_core::compile::WireTarget;
+use nf_core::compile::{Span, WireTarget};
 use nf_core::model::{self, Graph, WireReference};
 use nf_layout::{
     Annotations, Body, Connections, DangerSign, Figure, GraphDiagram, LegendEntry, Mark, NodeId,
@@ -188,6 +188,8 @@ struct Wire {
     /// Symbols at the input, while its block is in its place.
     placed: Vec<PlacedMark>,
     quantity: WireQuantity,
+    /// Range of the values in all instances, where it is known.
+    range: Option<Span>,
     /// The wire carries a permit.
     is_arming: bool,
     /// Errors of the input, the outport or the label that the wire feeds.
@@ -387,9 +389,14 @@ impl Picture {
             }
         });
         let blocks: Vec<Block> = blocks.collect();
-        // An output has one quantity, also at a label, which the compiler does not know.
+        // An output has one quantity and one range, also at a label, which the compiler does
+        // not know.
         let mut of_sources: HashMap<WireId, BTreeSet<String>> = HashMap::new();
+        let mut ranges: HashMap<WireId, Span> = HashMap::new();
         for wire in diagram.wires() {
+            if let Some(range) = annotations.range_of(&wire.id) {
+                ranges.insert(direct(diagram.graph(), wire.source), range);
+            }
             if let Some(texts) = annotations.quantities_of(&wire.id) {
                 let start = direct(diagram.graph(), wire.source);
                 let found = of_sources.entry(start).or_default();
@@ -410,6 +417,8 @@ impl Picture {
             let quantities = quantities.unwrap_or(const { &BTreeSet::new() });
             let link_type = || quantity::type_of(project, path, &start, &id);
             let quantity = WireQuantity::new(quantities, link_type);
+            let range = annotations.range_of(&wire.id);
+            let range = range.or_else(|| ranges.get(&start).copied());
             Wire {
                 id,
                 source: owned_end(wire.source),
@@ -420,6 +429,7 @@ impl Picture {
                 marks,
                 placed,
                 quantity,
+                range,
                 is_arming,
                 fault: None,
             }
@@ -530,6 +540,12 @@ impl Picture {
     /// Returns what the compiler has found about the quantity of a wire.
     pub fn quantity(&self, wire: &WireId) -> Option<&WireQuantity> {
         Some(&self.wires[*self.wires_by_id.get(wire)?].quantity)
+    }
+
+    /// Returns the range of the values of a wire over all instances of the graph, where the
+    /// compiler knows it.
+    pub fn range(&self, wire: &WireId) -> Option<Span> {
+        self.wires[*self.wires_by_id.get(wire)?].range
     }
 
     /// Returns the type of a wire; `None` when no known module gives it.

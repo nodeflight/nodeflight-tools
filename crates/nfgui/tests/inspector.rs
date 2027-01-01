@@ -25,7 +25,7 @@ use eframe::egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use egui_phosphor::regular as icon;
 use nf_core::model::SourceFile;
-use support::common::projects::model_text;
+use support::common::projects::{model_text, servo_wave};
 use support::common::{arming, filters, flat, lists, recorders};
 use support::{Editor, Files, Place, changes};
 
@@ -807,6 +807,22 @@ fn a_wire_shows_its_ends_and_what_the_compiler_finds() {
         editor.value("Rate transition"),
         "from fast at 1000 Hz to slow at 100 Hz"
     );
+}
+
+/// The servo takes -1 to 1, which the problem list says as well.
+#[test]
+fn a_wire_shows_the_range_of_its_values() {
+    let place = Place::with(&servo_wave());
+    let mut editor = place.start(Some(&place.path("servo-wave.nfproj")));
+    let (from, to) = (editor.center("gen: out"), editor.center("servo_1: value"));
+    editor.click_at(from + (to - from) * 0.5);
+    assert_eq!(editor.value("Source"), "gen.out");
+    assert_eq!(editor.value("Values"), "-200 to 200");
+    editor.select("servo_2");
+    assert_eq!(editor.value("Values of value"), "-1 to 1");
+    // The sensor has no range.
+    editor.select("accel_map");
+    assert!(!editor.has("Values of in"));
 }
 
 /// A reader of single samples hides no warning, and has the mark in its text.

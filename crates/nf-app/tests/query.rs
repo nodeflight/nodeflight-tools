@@ -383,6 +383,7 @@ fn every_instance_has_its_computed_values() {
         first["transition"],
         json!({"s.a": {"from": "slow", "to": "fast"}})
     );
+    assert_eq!(first.get("range"), None);
     // The delay is in the other block of the loop.
     assert_eq!(
         (first.get("delay"), &computed[0]["delay"]),

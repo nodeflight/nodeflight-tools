@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nf_core::compile::{Computed, InputName, Transfer};
+use nf_core::compile::{Computed, InputName, Span, Transfer};
 
 use crate::diagram::{NodeId, WireId};
 
@@ -34,6 +34,10 @@ pub struct Annotations {
     quantities: BTreeMap<(String, String), BTreeSet<String>>,
     /// Quantities by the outport that they reach.
     outports: BTreeMap<String, BTreeSet<String>>,
+    /// Ranges over all instances, by the block and the input that the values reach.
+    ranges: BTreeMap<(String, String), Span>,
+    /// Ranges over all instances, by the outport that the values reach.
+    outport_ranges: BTreeMap<String, Span>,
 }
 
 /// Mark of a wire.
@@ -66,6 +70,8 @@ impl Annotations {
             quantities: quantities(computed, |instance| instance.is_none()),
             // The top graph has no outports.
             outports: BTreeMap::new(),
+            ranges: ranges(computed, |instance| instance.is_none(), 1),
+            outport_ranges: BTreeMap::new(),
         }
     }
 
@@ -83,11 +89,17 @@ impl Annotations {
                 found.insert(quantity.to_string());
             }
         }
+        let outport_ranges = computed.outport_ranges.iter();
+        let outport_ranges = outport_ranges
+            .filter(|((instance, _), _)| names.contains(instance.as_str()))
+            .map(|((_, outport), range)| (outport.clone(), *range));
         Self {
             marks: marks(computed, is_drawn),
             rates: port_rates(computed, path),
             quantities: quantities(computed, is_drawn),
             outports,
+            ranges: ranges(computed, is_drawn, names.len()),
+            outport_ranges: united(outport_ranges, names.len()),
         }
     }
 
@@ -119,6 +131,19 @@ impl Annotations {
                 self.quantities.get(&key)
             }
             NodeId::Outport(name) => self.outports.get(name),
+            NodeId::Note(_) | NodeId::Inport(_) | NodeId::Label(_) | NodeId::Tag { .. } => None,
+        }
+    }
+
+    /// Returns the range of the values of a wire over all instances of the graph; `None`
+    /// when it is not known in one of them.
+    pub fn range_of(&self, wire: &WireId<'_>) -> Option<Span> {
+        match wire.block {
+            NodeId::Block(block) => {
+                let key = (block.to_owned(), wire.port.name().to_owned());
+                self.ranges.get(&key).copied()
+            }
+            NodeId::Outport(name) => self.outport_ranges.get(name).copied(),
             NodeId::Note(_) | NodeId::Inport(_) | NodeId::Label(_) | NodeId::Tag { .. } => None,
         }
     }
@@ -243,6 +268,36 @@ fn quantities(
         }
     }
     found
+}
+
+/// Collects the ranges of the inputs in the `count` instances that `is_drawn` accepts.
+fn ranges(
+    computed: &Computed,
+    is_drawn: impl Fn(Option<&str>) -> bool,
+    count: usize,
+) -> BTreeMap<(String, String), Span> {
+    let found = computed
+        .ranges
+        .iter()
+        .filter_map(|((block, input), range)| {
+            let (instance, block) = split(block);
+            is_drawn(instance).then(|| ((block.to_owned(), input.clone()), *range))
+        });
+    united(found, count)
+}
+
+/// Unites the ranges of each key. One that not all of the `count` instances have is left out.
+fn united<K: Ord>(found: impl Iterator<Item = (K, Span)>, count: usize) -> BTreeMap<K, Span> {
+    let mut all: BTreeMap<K, (Span, usize)> = BTreeMap::new();
+    for (key, range) in found {
+        let (united, instances) = all.entry(key).or_insert((range, 0));
+        *united = united.hull(range);
+        *instances += 1;
+    }
+    let all = all.into_iter();
+    all.filter(|(_, (_, instances))| *instances == count)
+        .map(|(key, (range, _))| (key, range))
+        .collect()
 }
 
 /// Splits the name of a block into its instance, `None` for the top graph, and

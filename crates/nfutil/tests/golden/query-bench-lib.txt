@@ -135,7 +135,8 @@ $ graph
       "rate": {"fast": 1000, "slow": 100},
       "place": {"fast": {"slow_src": 4}, "slow": {"filt": 5, "sine": 6}},
       "transition": {"filt.in": {"from": "fast", "to": "slow"}},
-      "quantity": {"filt.in": "1", "lp.in": "1", "sine.in": "1"}
+      "quantity": {"filt.in": "1", "lp.in": "1", "sine.in": "1"},
+      "range": {"lp.in": "-200 to 200", "sine.in": "-200 to 200"}
     }
   ],
   "revision": {
@@ -227,7 +228,8 @@ $ graph wave/lowpass1
         "int.in": "1/time",
         "rate.a": "1",
         "rate.b": "1/time"
-      }
+      },
+      "range": {"err.pos": "-200 to 200", "rate.b": "0 to 500"}
     }
   ],
   "revision": {
@@ -277,7 +279,7 @@ $ block system.nfgraph lp
   "reader": {"out": ["filt.in"]},
   "default_size": [120, 40],
   "computed": [
-    {"rate": {"fast": 1000, "slow": 100}, "place": {}, "quantity": {"lp.in": "1"}}
+    {"rate": {"fast": 1000, "slow": 100}, "place": {}, "quantity": {"lp.in": "1"}, "range": {"lp.in": "-200 to 200"}}
   ],
   "revision": {
     "lib/nf-wave/lowpass1.nfgraph": "92a6378b0834",

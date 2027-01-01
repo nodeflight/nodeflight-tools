@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 use common::{World, graph};
 use nf_core::catalog::Quantity;
-use nf_core::compile::{Computed, Instance, Transfer};
+use nf_core::compile::{Computed, Instance, Span, Transfer};
 use nf_core::model::{Graph, HierarchicalName, Name};
 use nf_layout::{Annotations, GraphDiagram, NodeId, PortId, WireId, render_svg};
 
@@ -441,6 +441,47 @@ fn a_schedule_port_has_the_rates_of_all_instances() {
     ] {
         assert_eq!(text_of(rates).as_deref(), expected, "{rates:?}");
     }
+}
+
+/// The range of a wire covers the values of all instances, and is not known when one of them
+/// has none.
+#[test]
+fn a_wire_has_the_range_over_all_instances() {
+    let name = |text: &str| HierarchicalName::new(text).expect("name is valid");
+    let of = |block: &str, port: &str, min: f64, max: f64| {
+        let range = Span::new(Some(min), Some(max));
+        ((name(block), port.to_owned()), range)
+    };
+    let instance = |text: &str| Instance {
+        name: name(text),
+        schedules: BTreeMap::new(),
+        params: BTreeMap::new(),
+    };
+    let computed = Computed {
+        ranges: BTreeMap::from([
+            of("b", "p", 5.0, 6.0),
+            of("x/b", "p", -1.0, 1.0),
+            of("y/b", "p", 0.0, 2.0),
+            of("x/b", "q", 0.0, 1.0),
+            of("other/b", "q", 0.0, 1.0),
+        ]),
+        outport_ranges: BTreeMap::from([of("x", "out", 0.0, 1.0), of("y", "out", 3.0, 4.0)]),
+        instances: BTreeMap::from([("a.nfgraph".to_owned(), vec![instance("x"), instance("y")])]),
+        ..Computed::default()
+    };
+    let top = Annotations::of_top(&computed);
+    let below = Annotations::of_instances(&computed, "a.nfgraph");
+    let text = |annotations: &Annotations, node, port| {
+        let range = annotations.range_of(&WireId::new(node, PortId::Input(port)));
+        range.map(|range| range.to_string())
+    };
+    let block = NodeId::Block("b");
+    assert_eq!(text(&top, block, "p").as_deref(), Some("5 to 6"));
+    assert_eq!(text(&top, block, "q"), None);
+    assert_eq!(text(&below, block, "p").as_deref(), Some("-1 to 2"));
+    assert_eq!(text(&below, block, "q"), None);
+    let outport = NodeId::Outport("out");
+    assert_eq!(text(&below, outport, "out").as_deref(), Some("0 to 4"));
 }
 
 /// Xorshift generator, so that every run draws the same graphs.

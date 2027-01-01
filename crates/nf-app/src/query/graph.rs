@@ -305,6 +305,10 @@ pub struct Instance {
     /// that the wires leave open is left out.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub quantity: BTreeMap<String, String>,
+    /// Ranges of the numbers that reach the inputs, by `<block>.<input>`, as `<min> to <max>`.
+    /// One without a known limit is left out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub range: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -529,7 +533,7 @@ impl Instance {
             delay: Vec::new(),
             transition: BTreeMap::new(),
         };
-        let mut quantity = BTreeMap::new();
+        let (mut quantity, mut range) = (BTreeMap::new(), BTreeMap::new());
         for &block in blocks {
             let name = match instance {
                 Some(instance) => HierarchicalName::new(&format!("{}/{block}", instance.name)),
@@ -557,6 +561,9 @@ impl Instance {
                     }
                     None => {}
                 }
+                if let Some(found) = computed.ranges.get(&key) {
+                    range.insert(shown.clone(), found.to_string());
+                }
                 if let Some(found) = computed.quantities.get(&key) {
                     quantity.insert(shown, found.to_string());
                 }
@@ -567,6 +574,7 @@ impl Instance {
             rate,
             execution: (!computed.places.is_empty()).then_some(execution),
             quantity,
+            range,
         }
     }
 }

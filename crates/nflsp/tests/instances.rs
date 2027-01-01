@@ -862,7 +862,10 @@ fn a_hover_lists_what_instances_have() {
         hovered(&memory, MIDDLE, "inport fe|ed"),
         "**inport** `feed`\n\nQuantity per instance:\n\n\
          - `left`: reads time [s]\n\
-         - `right`: reads 1"
+         - `right`: reads 1\n\n\
+         Range per instance:\n\n\
+         - `left`: not known\n\
+         - `right`: values -5 to 5"
     );
     let found = hovered(&memory, OFFSET, "block ad|der");
     let order = "**block** `adder`\n\nmodule `sum`\n\nExecution order per instance:\n\n\
@@ -873,12 +876,17 @@ fn a_hover_lists_what_instances_have() {
     assert!(found.starts_with(order), "{found}");
     for pattern in ["input |a from", "from=\"ra|w"] {
         let found = hovered(&memory, OFFSET, pattern);
-        let quantities = "\n\n---\n\n**input** `adder.a`\n\nQuantity per instance:\n\n\
+        let values = "\n\n---\n\n**input** `adder.a`\n\nQuantity per instance:\n\n\
                           - `left/first`: time [s]\n\
                           - `left/second`: time [s]\n\
                           - `right/first`: 1\n\
-                          - `right/second`: 1";
-        assert!(found.ends_with(quantities), "{found}");
+                          - `right/second`: 1\n\n\
+                          Range per instance:\n\n\
+                          - `left/first`: not known\n\
+                          - `left/second`: not known\n\
+                          - `right/first`: values -5 to 5\n\
+                          - `right/second`: not known";
+        assert!(found.ends_with(values), "{found}");
     }
     // Values that agree are facts.
     let memory = example("bench-lib");
@@ -888,9 +896,12 @@ fn a_hover_lists_what_instances_have() {
     assert!(found.contains("max 100.0, value 1\n\n"), "{found}");
     let found = hovered(&memory, SINE, "input i|n param=omega");
     assert!(
-        found.ends_with("**input** `ph.in`\n\nangle/time [rad/s]"),
+        found.ends_with("**input** `ph.in`\n\nangle/time [rad/s], values -1000 to 1000"),
         "{found}"
     );
+    // The reader of the sum has no limit, and the compiler still knows the values.
+    let found = hovered(&memory, "/w/lib/nf-wave/lowpass1.nfgraph", "inport i|n");
+    assert!(found.contains("values -200 to 200"), "{found}");
 }
 
 #[test]

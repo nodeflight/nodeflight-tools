@@ -87,6 +87,9 @@ pub(super) fn show(form: &mut Form<'_>, ui: &mut Ui, wire: &WireId) {
     if let Some(quantity) = picture.quantity(wire) {
         fact(ui, "Quantity", "Quantity", &described(picture, quantity));
     }
+    if let Some(range) = picture.range(wire) {
+        fact(ui, "Values", "Values", &range.to_string());
+    }
     if let Some(vector) = picture.vector(wire) {
         fact(ui, "Type", "Type", &vector.to_string());
     }

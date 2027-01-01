@@ -67,9 +67,9 @@ and in the project files:
 Definition, references, rename and completion follow these uses through any
 number of levels, also into the graphs of a library. In a hierarchical name, each part leads to its block or param.
 
-A graph with several instances has values per instance: the quantity of an
-input or a label, the place in the execution order, the value of a param, the rate of a
-schedule port. An inlay hint shows a value that all instances in all projects
+A graph with several instances has values per instance: the quantity and the
+[range](formats/nfgraph.md#ranges) of an input, the quantity of a label, the place in the
+execution order, the value of a param, the rate of a schedule port. An inlay hint shows a value that all instances in all projects
 have, and is left out otherwise. A hover lists the values per instance where
 they differ, up to 20 of them:
 
@@ -80,8 +80,8 @@ Execution order per instance:
 - `right`: runs as number 1 of `slow`
 ```
 
-The hover of an `input` shows its computed quantity. The hover of a module starts with its
-`warning`, and so does its description in a completion.
+The hover of an `input` shows its computed quantity and the range of its values. The hover of
+a module starts with its `warning`, and so does its description in a completion.
 
 An argument, an output or a param with a chosen
 [unit](formats/descriptions.md#units-of-angular-velocities) shows its range, its default and

@@ -111,6 +111,10 @@ graph differ in it. The tooltip of the wire and the inspector tell which one it 
 For a [vector](formats/descriptions.md#vectors), the tooltip adds the type, as in
 `quantity notch_coef, float size 4`, and the inspector has it as `Type`.
 
+Where the compiler knows the [range](formats/nfgraph.md#ranges) of the values, the tooltip ends
+with it, as in `values -1 to 1`, and the inspector has it as `Values`. In a graph with several
+instances, it covers all of them, and it is absent when it is not known in one of them.
+
 The tooltip and the inspector also name the [label](#labels) of the signal, for a wire from
 a tap and for a direct one.
 
@@ -818,12 +822,12 @@ of the directory.
 | Selection | Content |
 | - | - |
 | Nothing | Description of the graph. Schedules, params, inports and outports in their order, each with its fields, and buttons that move and remove it. Buttons that add a schedule, a param, an inport, an outport or a note. The top graph has no ports, so `Add inport` and `Add outport` are dimmed there with the reason below them. Ports that its file has all the same are listed, and can be removed. The top graph ends with a table of the [recorders](#recorders) of the project, if it has any |
-| Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param, outputs, params of an instance, and the place in the run of each schedule |
+| Block | Module or graph with its [warning](#blocks-with-a-warning) and its description, name, description and stage of the block, arguments, inputs with their wire or param and the range of its values, outputs, params of an instance, and the place in the run of each schedule |
 | Inport, note | Its fields |
-| Outport | Name, description, and the type and the quantity of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
+| Outport | Name, description, and the type, the quantity and the range of its source, which cannot be changed. A type that no known module gives is `unknown`. A wire that is drawn to the outport changes the source |
 | Label | Name, source, quantity, description, and the inputs that read it. The choice of the source has the outputs and inports that fit all readers and have no other label, and `none` |
 | Tap | Name and source of its label, and the inputs that read the tap |
-| Wire | Source, target, label of the signal, [errors](#wires) and quantity, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
+| Wire | Source, target, label of the signal, [errors](#wires), quantity, the [range](formats/nfgraph.md#ranges) of its values as `Values`, the delay of a feedback, and the change of the rate, also one with a [rate warning inside of an instance](nfutil.md#drawing) that the wire enters |
 | Several items | Their number, the arguments that have the same value in all blocks, the stage of the blocks, and the [values that they show](#shown-values) |
 
 The row of a schedule, a param or a port has its name first. A summary of the type or the

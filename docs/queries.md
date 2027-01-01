@@ -118,7 +118,8 @@ Without a readable project file, the answer has only `file` and `revision`.
     "place": {"fast": {"err": 1, "int": 3, "rate": 2}},
     "delay": ["err.neg"],
     "transition": {"err.pos": {"from": "slow", "to": "fast"}},
-    "quantity": {"err.neg": "1", "err.pos": "1", "int.in": "1/time", "rate.a": "1", "rate.b": "1/time"}}]}
+    "quantity": {"err.neg": "1", "err.pos": "1", "int.in": "1/time", "rate.a": "1", "rate.b": "1/time"},
+    "range": {"err.pos": "-200 to 200", "rate.b": "0 to 500"}}]}
 ```
 
 - `block` has the fields of [`add_block`](commands.md#blocks): `orient`, `size`,
@@ -155,9 +156,10 @@ long list; `block` gives the part of one block.
 | `delay` | Inputs that read the value of the previous run |
 | `transition` | Inputs that read an output of another schedule, with the schedules of the top graph |
 | `quantity` | Quantities of the inputs. One that is not known is left out |
+| `range` | [Ranges](formats/nfgraph.md#ranges) of the values that reach the inputs, `<min> to <max>`, with `inf` or `-inf` for one limit that is not known. One without a known limit is left out |
 
-Without `place`, a block of the project cannot be resolved: `delay` and
-`transition` are not known either. With `place`, an item without them has none.
+Without `place`, a block of the project cannot be resolved: `delay`,
+`transition` and `range` are not known either. With `place`, an item without them has none.
 
 ## block
 

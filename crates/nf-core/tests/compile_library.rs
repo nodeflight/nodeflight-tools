@@ -76,7 +76,8 @@ fn examples_give_their_golden_output() {
 
     let output = compiled(&servo_wave(), "servo-wave.nfproj");
     assert_golden(&output, "servo-wave", &SERVO);
-    assert_eq!(texts(&output.diagnostics), [""; 0]);
+    let found = texts(&output.diagnostics);
+    assert_eq!(found, listed("servo-wave/servo-wave.nfproj"));
 }
 
 #[test]

@@ -418,6 +418,10 @@ fn input(form: &mut Form<'_>, ui: &mut Ui, block: &Block, port: &Port<'_>) {
     if is_wire {
         let input = PortId::Input(port.name.into());
         let wire = WireId::new(ItemId::Block(block.name().into()), input);
+        if let Some(range) = form.picture.range(&wire) {
+            let label = format!("Values of {}", port.name);
+            fact(ui, "Values", &label, &range.to_string());
+        }
         wire::marks(ui, form.picture, &wire);
     }
 }

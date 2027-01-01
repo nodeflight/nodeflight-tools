@@ -228,8 +228,8 @@ block motor_1 module=motor {
 ### Computed values
 
 These values are never stored in a file: execution order, the wire that takes
-the delay of a feedback, rate transitions, rates of schedules, quantities of
-wires, and types of ports.
+the delay of a feedback, rate transitions, rates of schedules, quantities and
+[ranges](#ranges) of wires, and types of ports.
 
 ### Layout
 
@@ -460,6 +460,29 @@ integrator can judge it:
 
 The compiler does not judge whether the output of a monitor is used.
 
+### Ranges
+
+The compiler calculates which values each wire can have, and compares them with the `min`
+and `max` of the input that reads it:
+
+- It starts from the `min` and `max` of the params and of the outputs, and follows the
+  arithmetic of `add_f`, `sub_f`, `neg_f`, `mul_f`, `div_f`, `min_f`, `max_f`, `clamp_f`,
+  `map_f`, `select_f`, `hold_f`, `hold_i`, `int_limit_f` and `int_wrap_f`. An output of any
+  other module has the range of its description. So does one of a filter: its output can
+  exceed its input.
+- Inputs that depend on the same output of a run are related: `a - 0.5 * a` is never below 0
+  for an `a` from 0. Each read of a param counts with its whole range, since a param
+  can change between two reads. So does each read of an output of another schedule or of the
+  previous run, and such an output can also be 0, its value before the first run.
+- A value that can exceed a limit of its input gives a `[range warning]`. The range
+  can be wider than the values that occur, so a warning is no proof of an error.
+- A value without a known limit, where the input has one, gives a `[range info]`.
+- No message is no proof either: the ranges do not cover a NaN, and not the overflow of a
+  `float`.
+
+A narrower range of a param that the warning names removes the warning, and so does a
+`clamp_f` or a `map_f` before the input.
+
 ## Errors
 
 | Error | Severity | Condition |
@@ -521,12 +544,14 @@ The compiler does not judge whether the output of a monitor is used.
 | `[name error]: Duplicate label <label>, also block` | E | A block has the name of the label; at the name of the label |
 | `[name error]: Expected at most 64 bytes, found <n> in <name>` | E | A hierarchical name is too long; at the item that it names |
 | `[rate warning]: <block>.<input> reads <output> at <rate> from <rate> without low-pass` | W | Rate transition from a higher to a lower rate, at an input without [`downsample=#true`](descriptions.md#rates) that is no heartbeat |
+| `[range warning]: <block>.<input> takes <min> to <max>, <source> spans <min> to <max> by the ranges of <param> and <param>` | W | See [Ranges](#ranges); at the `input`. At most three params, then `and <n> more`; none when only ranges of descriptions count |
 | `[module warning]: <block> uses <module>: <warning>` | W | The module has a [`warning`](descriptions.md#class-and-warning); at the name of the block |
 | `[name error]: Duplicate show <name>` | E | `show` has a name twice; at the later one |
 | `[symbol info]: Unused size of <block>, fixed by symbol of <module>` | I | The block has a [symbol](nfsym.md#in-a-diagram); at the `size` node. Once per block of a graph file, as the module warning |
 | `[show info]: Unused <name> in show of <block>` | I | The module or graph has no such argument, param or inport, or it is a schedule; at the name. Once per block of a graph file, as the module warning. None for an unknown module or graph |
 | `[label info]: Unused label <label>` | I | No input and no outport reads the label; at its name. Once per graph file, as the module warning |
 | `[rate info]: <block>.<input> reads <output> at <rate> from <rate>` | I | Every other rate transition |
+| `[range info]: <block>.<input> takes <min> to <max>, range of <source> not known` | I | See [Ranges](#ranges). `inf` stands for a limit that the input does not have |
 | `[heartbeat warning]: Invalid monitor <block> of <output>, <schedule> stops with <schedule>` | W | The schedule of the source triggers the one of the monitor; at the `input`. `both on <schedule>` for the same schedule |
 | `[recorder info]: Recorder <block> writes <n> values at <rate> Hz, <speed> kB/s, bridges pause of about <time> s, about <size> KB memory` | I | See [Recorders](#recorders); at the name of the block. `rate not known` in place of the rate, the speed and the pause |
 | `[recorder info]: <n> recorders write <speed> kB/s, bridge pause of about <time> s, about <size> KB memory` | I | As above, at the format node of the top graph. With an unknown rate `at least <speed> kB/s, <n> of unknown rate` |
@@ -542,7 +567,7 @@ The compiler does not judge whether the output of a monitor is used.
   in the file, however many instances the graph has. A graph of the project
   without an instance has it as well, and so has a graph of a library that the project
   uses. A graph of a library that it does not use has none.
-- Rate and feedback diagnostics need the execution order: a project with an
+- Rate, range and feedback diagnostics need the execution order: a project with an
   error does not have them.
 - No module description identifies a low-pass filter, so a transition from its
   output to a lower rate gives the warning as well. Only the mark `downsample` of

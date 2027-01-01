@@ -23,6 +23,7 @@ use nf_core::catalog::{
     Argument, ArgumentKind, Direction, DisplayUnit, LinkType, Measure, Module, Quantity,
     RateSource, Units, ValueType,
 };
+use nf_core::compile;
 use nf_core::format::{FileKind, Format};
 use nf_core::model::{Orientation, Side};
 use nf_core::netlist::{Keyword, format_float};
@@ -128,11 +129,13 @@ fn input(snapshot: &Snapshot, path: &str, offset: usize) -> Option<(Span, String
         .and_then(|catalog| catalog.known()?.units());
     let uses = Uses::of(snapshot, path);
     let values = uses.values(|of| Some(describe::quantity(of.input(&block, &input)?, units)));
-    if values == Values::None {
+    let ranges = uses.values(|of| Some(values_text(of.range(&block, &input)?)));
+    if values == Values::None && ranges == Values::None {
         return None;
     }
     let (mut facts, mut lists) = (Vec::new(), String::new());
     add_values("Quantity", values, &mut facts, &mut lists);
+    add_values("Range", ranges, &mut facts, &mut lists);
     let name = format!("{block}.{input}");
     let text = section("input", &name, &facts.join(", "), "");
     Some((word, text + &lists))
@@ -458,6 +461,8 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
                 Some(format!("reads {quantity}"))
             });
             add_values("Quantity", values, &mut facts, &mut lists);
+            let ranges = uses.values(|of| Some(values_text(of.inport_range(&local.name)?)));
+            add_values("Range", ranges, &mut facts, &mut lists);
         }
         LocalKind::Outport => {
             facts.extend(text_of(node, "from").map(|from| format!("from `{from}`")));
@@ -501,6 +506,11 @@ fn project_name(snapshot: &Snapshot, path: &str, local: &Local) -> Option<String
         }
     }
     Some(text)
+}
+
+/// Describes the range that the compiler calculates.
+fn values_text(range: compile::Span) -> String {
+    format!("values {range}")
 }
 
 /// Returns the quantity that a node declares, with its unit.

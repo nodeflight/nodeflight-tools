@@ -25,6 +25,8 @@ use support::common::projects::{servo_wave, unmark_stages};
 use support::{Editor, Place, TOP, changes};
 
 const SERVO: &str = "servo-wave.nfproj";
+/// State of the project without an error. A value of `gen` can leave the range of `servo_1`.
+const ONE_WARNING: &str = "0 errors, 1 warning";
 const SENSORS: &str = "accel_map, motion, servo_2";
 const WAVE: &str = "decim, gen, servo_1";
 /// Commands that another part of the program applies in between.
@@ -235,11 +237,11 @@ fn a_schedule_of_an_earlier_stage_leads_to_the_problems() {
     let mut editor = open(&Place::with(&old), SERVO);
     editor.select("servo_2");
     editor.pick("Stage", "wave");
-    assert!(!editor.has_part("Invalid order of stages") && editor.has_part("No problems"));
+    assert!(!editor.has_part("Invalid order of stages") && editor.has_part(ONE_WARNING));
 
     let place = Place::with(&servo_wave());
     let mut editor = open(&place, SERVO);
-    assert!(editor.has_part("No problems"));
+    assert!(editor.has_part(ONE_WARNING));
     editor.select("servo_2");
     editor.pick("Stage", "wave");
     assert!(editor.has(ONE_READ));
@@ -801,7 +803,7 @@ fn wrong_stages_are_mended() {
     press(&mut editor, "Move stage sensors down");
     press(&mut editor, "Move stage sensors up");
     assert!(!editor.has_part("Invalid include in first stage"));
-    assert!(editor.has_part("No problems"));
+    assert!(editor.has_part(ONE_WARNING));
     assert_stages(&editor, &[("sensors", SENSORS), ("wave", WAVE)]);
 }
 

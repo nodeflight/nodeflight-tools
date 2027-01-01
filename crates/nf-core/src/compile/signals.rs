@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::Resolution;
+use super::design::Link;
 use super::flatten::{End, Flat, InstanceId};
 use super::resolve::{MemberKind, Unit};
 use crate::catalog::LinkType;
@@ -149,14 +150,14 @@ fn starts(resolution: &Resolution<'_>, unit: &Unit<'_>) -> Vec<WireReference> {
 }
 
 /// Flat netlist with what feeds the inports of its instances.
-struct Sources<'f, 'a, 'p> {
+pub(super) struct Sources<'f, 'a, 'p> {
     flat: &'f Flat<'a, 'p>,
     /// By instance and index of the inport. An open inport is not there.
     inports: BTreeMap<(InstanceId, usize), End<'p>>,
 }
 
 impl<'f, 'a, 'p> Sources<'f, 'a, 'p> {
-    fn new(flat: &'f Flat<'a, 'p>) -> Self {
+    pub(super) fn new(flat: &'f Flat<'a, 'p>) -> Self {
         let inports = flat.wires.iter().filter_map(|wire| match wire.reader {
             End::Inport {
                 instance, index, ..
@@ -170,23 +171,30 @@ impl<'f, 'a, 'p> Sources<'f, 'a, 'p> {
     }
 
     fn signal(&self, instance: InstanceId, start: &WireReference) -> Option<Signal> {
-        let mut end = self.flat.source_end(instance, start, |_, _| {})?;
+        let end = self.flat.source_end(instance, start, |_, _| {})?;
+        Some(match self.link(end)? {
+            Link::Output { block, output } => {
+                let block = self.flat.draft.block(block);
+                let output = &block.module.outputs[output];
+                Signal::Output {
+                    block: block.name.clone(),
+                    output: output.name.clone(),
+                    link_type: output.signal.link_type(),
+                }
+            }
+            Link::Param(id) => Signal::Param(self.flat.draft.param(id).name.clone()),
+        })
+    }
+
+    /// Returns the output or the param that feeds an end through any inports; `None` when
+    /// a wire on the way is missing.
+    pub(super) fn link(&self, mut end: End<'p>) -> Option<Link> {
         // Only a wire without a driver returns to an inport.
         let mut seen = BTreeSet::new();
         loop {
             match end {
-                End::Output { block, output } => {
-                    let block = self.flat.draft.block(block);
-                    let output = &block.module.outputs[output];
-                    return Some(Signal::Output {
-                        block: block.name.clone(),
-                        output: output.name.clone(),
-                        link_type: output.signal.link_type(),
-                    });
-                }
-                End::Param { id, .. } => {
-                    return Some(Signal::Param(self.flat.draft.param(id).name.clone()));
-                }
+                End::Output { block, output } => return Some(Link::Output { block, output }),
+                End::Param { id, .. } => return Some(Link::Param(id)),
                 End::Inport {
                     instance, index, ..
                 } => {

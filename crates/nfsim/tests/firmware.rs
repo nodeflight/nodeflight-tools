@@ -24,6 +24,9 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nf_core::compile::computed;
+use nf_core::model::LoadedProject;
+
 use common::{Bench, FIRMWARE, examples, fixtures, named, nfsim, values};
 
 /// Returns the program that [`FIRMWARE`] names. Without the variable, the test
@@ -217,4 +220,125 @@ fn the_scenarios_of_the_examples_pass() {
         "{}",
         output[200]
     );
+}
+
+/// Graph with the blocks whose ranges the compiler calculates. The sources `a`, `b`, `c`,
+/// `share` and `rate` stand at the ends of their ranges for most of the time, in every
+/// combination.
+const RANGES: &str = r#"nodeflight-graph version=1
+schedule fast priority=3
+block clock module=sch_sim { at 0 0; arg schedule=fast frequency=1000; }
+block u module=sim_in_f { at 0 0; arg schedule=fast name=u; }
+block v module=sim_in_f { at 0 0; arg schedule=fast name=v; }
+block w module=sim_in_f { at 0 0; arg schedule=fast name=w; }
+block x module=sim_in_f { at 0 0; arg schedule=fast name=x; }
+block y module=sim_in_f { at 0 0; arg schedule=fast name=y; }
+block a module=map_f { at 0 0; arg schedule=fast in_min=-1.0 in_max=1.0 out_min=-2.0 out_max=3.0; input in from="u.out"; }
+block b module=map_f { at 0 0; arg schedule=fast in_min=-1.0 in_max=1.0 out_min=0.5 out_max=-1.5; input in from="v.out"; }
+block c module=map_f { at 0 0; arg schedule=fast in_min=-1.0 in_max=1.0 out_min=0.5 out_max=4.0; input in from="w.out"; }
+block share module=map_f { at 0 0; arg schedule=fast in_min=-1.0 in_max=1.0 out_min=0.1 out_max=0.4; input in from="x.out"; }
+block rate module=map_f { at 0 0; arg schedule=fast in_min=-1.0 in_max=1.0 out_min=-500.0 out_max=500.0; input in from="y.out"; }
+block is_on module=threshold_f { at 0 0; arg schedule=fast level=0.0 hysteresis=0.0; input in from="x.out"; }
+block add module=add_f { at 0 0; arg schedule=fast; input a from="a.out"; input b from="b.out"; input c from="c.out"; }
+block clamp module=clamp_f { at 0 0; arg schedule=fast; input in from="a.out"; input min from="b.out"; input max from="c.out"; }
+block clamp_crossed module=clamp_f { at 0 0; arg schedule=fast; input in from="a.out"; input min from="c.out"; input max from="b.out"; }
+block correction module=clamp_f { at 0 0; arg schedule=fast; input in from="a.out"; input min from="limit_min.out"; input max from="limit.out"; }
+block div module=div_f { at 0 0; arg schedule=fast; input num from="a.out"; input den from="c.out"; }
+block hold module=hold_f { at 0 0; arg schedule=fast; input in from="c.out"; input follow from="is_on.out"; }
+block integral module=int_limit_f { at 0 0; arg schedule=fast; input in from="rate.out"; input reset from="is_on.out"; input min from="b.out"; input max from="c.out"; }
+block limit module=mul_f { at 0 0; arg schedule=fast; input a from="c.out"; input b from="share.out"; }
+block limit_min module=neg_f { at 0 0; arg schedule=fast; input in from="limit.out"; }
+block max module=max_f { at 0 0; arg schedule=fast; input a from="b.out"; input b from="c.out"; }
+block min module=min_f { at 0 0; arg schedule=fast; input a from="a.out"; input b from="c.out"; }
+block mixed module=add_f { at 0 0; arg schedule=fast; input a from="correction.out"; input b from="c.out"; }
+block mul module=mul_f { at 0 0; arg schedule=fast; input a from="a.out"; input b from="b.out"; }
+block none module=sub_f { at 0 0; arg schedule=fast; input pos from="a.out"; input neg from="a.out"; }
+block phase module=int_wrap_f { at 0 0; arg schedule=fast min=-0.25 max=0.75; input in from="a.out"; }
+block select module=select_f { at 0 0; arg schedule=fast; input sel from="is_on.out"; input on from="a.out"; input off from="c.out"; }
+block sin module=sin_f { at 0 0; arg schedule=fast; input in from="y.out"; }
+block sub module=sub_f { at 0 0; arg schedule=fast; input pos from="a.out"; input neg from="b.out"; }
+"#;
+
+/// The rules of the compiler and the calculations of the firmware are two copies. A rule is
+/// wrong when a value leaves the range, and useless when the values stay far from its ends.
+#[test]
+fn calculated_ranges_are_those_of_the_firmware() {
+    let Some(program) = firmware("calculated_ranges_are_those_of_the_firmware") else {
+        return;
+    };
+    let blocks = [
+        "a",
+        "add",
+        "b",
+        "c",
+        "clamp",
+        "clamp_crossed",
+        "correction",
+        "div",
+        "hold",
+        "integral",
+        "limit",
+        "limit_min",
+        "max",
+        "min",
+        "mixed",
+        "mul",
+        "none",
+        "phase",
+        "select",
+        "sin",
+        "sub",
+    ];
+    let signals: Vec<_> = blocks
+        .iter()
+        .map(|name| format!("\"{name}.out\""))
+        .collect();
+    // The maps clip the sines to the ends of their ranges.
+    let inputs = [("u", 47), ("v", 29), ("w", 17), ("x", 7), ("y", 3)];
+    let inputs = inputs
+        .map(|(name, rate)| format!("stimulus {name} {{ sine frequency={rate} amplitude=20; }}\n"));
+    let bench = Bench::new(&format!(
+        "duration 4\n{}record {}\n",
+        inputs.concat(),
+        signals.join(" ")
+    ));
+    // The compiler tells a range where an input reads it.
+    let readers = blocks.map(|name| {
+        format!("block of_{name} module=neg_f {{ at 0 0; arg schedule=fast; input in from=\"{name}.out\"; }}\n")
+    });
+    bench.write(
+        "project/top.nfgraph",
+        &(RANGES.to_owned() + &readers.concat()),
+    );
+    bench.write("project/sim.nfvars", "nodeflight-vars version=1\n");
+    adapt_catalog(&bench.path("project/catalog"), &program);
+    let project = LoadedProject::open(&bench.path("project/sim.nfproj")).expect("project loads");
+    let ranges = computed(&project).ranges;
+    let ended = bench.run_with(&program, "out", &[]);
+    assert_eq!((ended.0, ended.2.as_str()), (Some(0), ""), "{}", ended.1);
+    for name in blocks {
+        let reader = format!("of_{name}");
+        let mut ranges = ranges.iter();
+        let (_, range) = ranges
+            .find(|((block, _), _)| block.as_str() == reader)
+            .expect("range is known");
+        let (min, max) = (range.min().expect("limit"), range.max().expect("limit"));
+        let values = values(&bench.path("out/fast.nfrec"), &format!("{name}.out"));
+        let ends = values
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), value| {
+                (a.min(f64::from(*value)), b.max(f64::from(*value)))
+            });
+        // Rounding of `float`, whose values here are below 10.
+        let rounding = 1e-5;
+        assert!(
+            ends.0 >= min - rounding && ends.1 <= max + rounding,
+            "{name}: {ends:?} leaves {range}"
+        );
+        let near = 0.01 * (max - min) + rounding;
+        assert!(
+            ends.0 <= min + near && ends.1 >= max - near,
+            "{name}: {ends:?} does not reach {range}"
+        );
+    }
 }

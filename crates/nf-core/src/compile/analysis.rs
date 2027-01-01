@@ -19,9 +19,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::flatten::Flat;
+use super::design::Link;
+use super::flatten::{Flat, WireNode};
+use super::ranges::Ranges;
+use super::signals::Sources;
 use super::stages::Stages;
-use super::{Recorder, Resolution, order, quantity, recorders, timing};
+use super::{Recorder, Resolution, Span, order, quantity, recorders, timing};
 use crate::catalog::Quantity;
 use crate::model::{HierarchicalName, LoadedProject, Name, ParamKind, QuantityText};
 
@@ -40,6 +43,12 @@ pub struct Computed {
     /// Place of each block of a module among those of its schedule, over all
     /// stages. Empty when a block cannot be resolved.
     pub places: BTreeMap<HierarchicalName, Placement>,
+    /// Ranges of the numbers that wires and params give to inputs, by block and argument, or by
+    /// instance and inport. One without a known limit is not there. Empty when a block cannot
+    /// be resolved.
+    pub ranges: BTreeMap<InputName, Span>,
+    /// Ranges of the outports, by instance and outport, under the same conditions.
+    pub outport_ranges: BTreeMap<InputName, Span>,
     /// Inputs that read a value of another run or of another schedule, by block
     /// and argument. Empty when a block cannot be resolved.
     pub transfers: BTreeMap<InputName, Transfer>,
@@ -114,6 +123,8 @@ pub fn computed(project: &LoadedProject) -> Computed {
     let recorders = recorders::read(draft, &project.catalog().modules);
     let Execution {
         places,
+        ranges,
+        outport_ranges,
         transfers,
         lowered,
     } = execution(project, flat).unwrap_or_default();
@@ -125,6 +136,8 @@ pub fn computed(project: &LoadedProject) -> Computed {
         values,
         recorders,
         places,
+        ranges,
+        outport_ranges,
         transfers,
         lowered,
     }
@@ -134,6 +147,8 @@ pub fn computed(project: &LoadedProject) -> Computed {
 #[derive(Default)]
 struct Execution {
     places: BTreeMap<HierarchicalName, Placement>,
+    ranges: BTreeMap<InputName, Span>,
+    outport_ranges: BTreeMap<InputName, Span>,
     transfers: BTreeMap<InputName, Transfer>,
     lowered: BTreeMap<InputName, BTreeSet<InputName>>,
 }
@@ -141,6 +156,20 @@ struct Execution {
 /// Returns what follows from the execution order; `None` when a block cannot be
 /// resolved.
 fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<Execution> {
+    let sources = Sources::new(&flat);
+    let inputs = flat.wires.iter().filter_map(|wire| {
+        let WireNode::Input(input) = wire.node else {
+            return None;
+        };
+        let name = (flat.reader(wire)?.clone(), input.name.value.to_string());
+        Some((name, sources.link(wire.source)?))
+    });
+    let inputs: Vec<_> = inputs.collect();
+    let outports = flat.outports().filter_map(|(instance, port, end)| {
+        Some(((instance.clone(), port.to_string()), sources.link(end)?))
+    });
+    let outports: Vec<_> = outports.collect();
+    // The blocks and the params keep their places.
     let (design, tree) = flat.complete()?;
     // A schedule runs the blocks of its stages in the order of loading.
     let mut counts: BTreeMap<_, usize> = BTreeMap::new();
@@ -183,8 +212,17 @@ fn execution(project: &LoadedProject, flat: Flat<'_, '_>) -> Option<Execution> {
             transfers.insert(input(), transfer);
         }
     }
+    let ranges = Ranges::new(&design, &executions, &timing);
+    let spans = |links: Vec<(InputName, Link)>| {
+        let spans = links.into_iter();
+        spans
+            .filter_map(|(name, link)| Some((name, ranges.of(link)?)))
+            .collect()
+    };
     Some(Execution {
         places,
+        ranges: spans(inputs),
+        outport_ranges: spans(outports),
         transfers,
         lowered,
     })

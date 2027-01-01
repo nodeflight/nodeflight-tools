@@ -66,7 +66,11 @@ system.nfgraph:15:5: info: [heartbeat info]: filt.in on slow reads lp/int.out on
 system.nfgraph:15:5: info: [rate info]: filt.in reads lp/int.out at 100 Hz from 1000 Hz
 ```
 
-`nfutil check servo-wave/servo-wave.nfproj` prints nothing.
+`nfutil check servo-wave/servo-wave.nfproj`:
+
+```
+system.nfgraph:28:5: warning: [range warning]: servo_1.value takes -1 to 1, gen/add.out spans -200 to 200 by the ranges of gen/amp and gen/offset
+```
 
 `nfutil check loop-sim/loop-sim.nfproj`:
 

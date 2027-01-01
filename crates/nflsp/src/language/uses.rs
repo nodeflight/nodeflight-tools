@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use nf_core::catalog::Quantity;
-use nf_core::compile::{Computed, Instance, Placement};
+use nf_core::compile::{Computed, Instance, Placement, Span};
 use nf_core::format::{FileKind, Format};
 use nf_core::model::HierarchicalName;
 
@@ -147,6 +147,18 @@ impl<'u> Use<'u> {
     pub fn input(self, block: &str, input: &str) -> Option<&'u Quantity> {
         let key = (self.block(block)?, input.to_owned());
         self.computed.quantities.get(&key)
+    }
+
+    /// Returns the range of the values of an input of a block.
+    pub fn range(self, block: &str, input: &str) -> Option<Span> {
+        let key = (self.block(block)?, input.to_owned());
+        self.computed.ranges.get(&key).copied()
+    }
+
+    /// Returns the range of the values that an inport gets.
+    pub fn inport_range(self, name: &str) -> Option<Span> {
+        let key = (self.instance?.name.clone(), name.to_owned());
+        self.computed.ranges.get(&key).copied()
     }
 
     /// Returns the quantity that an inport gets.

@@ -1247,9 +1247,12 @@ fn describe(
         let label = picture.wire_label(wire);
         let label = label.map(|label| format!("label {label}\n"));
         let label = label.unwrap_or_default();
+        let range = picture.range(wire);
+        let range = range.map(|range| format!("\nvalues {range}"));
+        let range = range.unwrap_or_default();
         let present = value.map(|value| format!("\nvalue {value}"));
         let present = present.unwrap_or_default();
-        let text = format!("{fault}{label}quantity {quantity}{vector}{present}");
+        let text = format!("{fault}{label}quantity {quantity}{vector}{range}{present}");
         response.on_hover_text_at_pointer(text);
         return value.is_some();
     }

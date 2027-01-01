@@ -49,6 +49,7 @@ mod loops;
 mod manifest;
 mod order;
 mod quantity;
+mod ranges;
 mod recorders;
 mod resolve;
 pub mod scenario;
@@ -78,6 +79,7 @@ use device::{Definition, Internal, OutputPaths};
 use flatten::Flat;
 use graphs::Graphs;
 use hardware::Peripherals;
+pub use ranges::Span;
 pub use recorders::{Pause, Recorder, RecorderSum, Recording, Speed};
 use resolve::Unit;
 pub use signals::{Signal, Signals, signals};
@@ -177,6 +179,7 @@ fn output(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) -> Option<
     let executions = order::order(&design, &stages, &project.order);
     let timing = timing::Timing::new(&design, &executions);
     timing.report(diagnostics);
+    ranges::Ranges::new(&design, &executions, &timing).report(diagnostics);
     heartbeat::report(&design, diagnostics);
     recorders::report(project, &design, diagnostics);
 

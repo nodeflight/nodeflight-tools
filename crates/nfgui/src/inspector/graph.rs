@@ -369,6 +369,9 @@ fn fields(form: &mut Form<'_>, ui: &mut Ui, kind: Section, name: &str) {
             let quantity = picture.quantity(&end).unwrap_or(&WireQuantity::Unknown);
             let quantity = wire::described(&picture, quantity);
             fact(ui, "Quantity", &label("Quantity"), &quantity);
+            if let Some(range) = picture.range(&end) {
+                fact(ui, "Values", &label("Values"), &range.to_string());
+            }
         }
     }
     let hints = captioned("Description");
