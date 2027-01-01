@@ -36,7 +36,7 @@ use nfcp::mgmt::{BootLoaderRefusal, LogMessage, ResetRefusal};
 use nfcp::operation::{Operation, ReplyError};
 use nfcp::param::{Value, ValueType};
 use nfcp::simulator::{Port, Setup, Simulator, Volume};
-use nfcp::state::{GetHealth, LoadStatus, ResetCause, Schedule, Spans, Timing};
+use nfcp::state::{GetHealth, Load, LoadStatus, ResetCause, Schedule, Spans, Timing};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -258,11 +258,15 @@ fn load_states() {
     ];
     let simulator = Simulator::new(setup());
     let mut client = client(&simulator);
-    for state in states {
-        simulator.configure(|setup| setup.load = state.clone());
+    for (stages, state) in (0..).zip(states) {
+        simulator.configure(|setup| {
+            setup.load = state.clone();
+            setup.stages = stages;
+        });
         let mut session = client.open().unwrap();
         assert_eq!(session.restart(10 * SECOND).unwrap(), state);
-        assert_eq!(session.load_status().unwrap(), state);
+        let status = state;
+        assert_eq!(session.load().unwrap(), Load { status, stages });
     }
 }
 
@@ -598,7 +602,7 @@ fn messages_of_an_earlier_session_are_dropped() {
 #[test]
 fn other_version_is_refused() {
     let simulator = Simulator::new(Setup {
-        version: 2,
+        protocol_version: 2,
         ..setup()
     });
     let error = client(&simulator).open().unwrap_err();

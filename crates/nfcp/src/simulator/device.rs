@@ -26,6 +26,7 @@ use super::faults::Fault;
 use super::files::{Context, Files};
 use super::monitor::{self, Monitors};
 use crate::cap::{ArgumentMode, ArgumentType, LinkType, PeripheralType};
+use crate::identity::{BuildId, FirmwareVersion};
 use crate::param::{Parameter, Setting, ValueType};
 use crate::state::{LoadStatus, Spans, Timing};
 
@@ -361,7 +362,7 @@ impl Device {
             return ended;
         }
         self.session = Some(Session { id, expires });
-        reply.push(self.setup.version);
+        reply.push(self.setup.protocol_version);
         reply.extend(self.setup.max_packet.to_be_bytes());
         reply.extend(self.identity());
         true
@@ -417,9 +418,10 @@ impl Device {
             }
         }
         let build_id = self.setup.build_id.as_bytes();
-        let mut block = vec![state, flags, build_id.len() as u8];
+        let FirmwareVersion { major, minor } = self.setup.version;
+        let mut block = vec![state, flags, build_id.len() as u8, major, minor];
         block.extend(build_id);
-        block.resize(3 + 20, 0);
+        block.resize(5 + BuildId::MAX, 0);
         block.extend(commit.map_or([0; 20], |commit| commit.hash));
         block.extend(config_digest);
         block.extend(param_digest);
@@ -542,12 +544,13 @@ impl Device {
 
     fn load(&self) -> Vec<u8> {
         let mut payload = vec![self.load_state()];
-        let status = match &self.phase {
-            Phase::Loaded { end, .. } => end,
+        let (status, stages) = match &self.phase {
+            Phase::Loaded { end, .. } => (end, self.setup.stages),
             Phase::BootLoader { .. } | Phase::Off { .. } | Phase::Loading { .. } => {
-                &LoadStatus::Loading
+                (&LoadStatus::Loading, 0)
             }
         };
+        payload.extend(stages.to_be_bytes());
         let (line, path, reason) = match status {
             LoadStatus::Loading | LoadStatus::Complete => {
                 payload.extend([0; 4]);
@@ -560,8 +563,8 @@ impl Device {
             }
         };
         payload.extend(line.to_be_bytes());
-        // Header, status, state, line and the separator.
-        let room = usize::from(self.setup.max_packet) - 3 - 1 - 1 - 4 - 1 - reason.len();
+        // Header, status, state, stages, line and the separator.
+        let room = usize::from(self.setup.max_packet) - 3 - 1 - 1 - 2 - 4 - 1 - reason.len();
         payload.extend(&path.as_bytes()[..path.len().min(room)]);
         payload.push(0);
         payload.extend(reason.as_bytes());

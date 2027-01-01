@@ -19,7 +19,7 @@
 use nf_core::digest::Digest;
 use nf_core::model::{BuildId, Manifest};
 use nfcp::identity::{self, Configuration, Identity, LoadEnd};
-use nfcp::state::{Health, LoadStatus, Schedule};
+use nfcp::state::{Health, Load, LoadStatus, Schedule};
 use nfcp::{Clock, Error, Session, Transport};
 
 /// What a device reports of itself at one time.
@@ -29,6 +29,8 @@ pub struct State {
     pub target: String,
     /// Load of the configuration.
     pub load: LoadStatus,
+    /// Stages of the configuration that started.
+    pub stages: u16,
     /// Firmware and configuration.
     pub identity: Identity,
     /// Uptime, heap and cause of the last reset.
@@ -40,9 +42,12 @@ pub struct State {
 impl State {
     /// Reads the state.
     pub fn read<T: Transport, C: Clock>(session: &mut Session<'_, T, C>) -> Result<Self, Error> {
+        let target = session.capabilities()?.target;
+        let Load { status, stages } = session.load()?;
         Ok(Self {
-            target: session.capabilities()?.target,
-            load: session.load_status()?,
+            target,
+            load: status,
+            stages,
             identity: session.identity()?,
             health: session.health()?,
             schedules: session.schedules()?,

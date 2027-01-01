@@ -51,6 +51,15 @@ impl Operation for GetIdentity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GetLoad;
 
+/// Load of the configuration, with the number of its stages that started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Load {
+    pub status: LoadStatus,
+    /// Stages whose schedules have started, without the one that failed. A stopped load with a
+    /// started stage is a degraded run: the started stages go on.
+    pub stages: u16,
+}
+
 /// Load status of the configuration. The device cuts a path that does not fit
 /// the packet at its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,16 +88,17 @@ pub enum LoadStatus {
 }
 
 impl Operation for GetLoad {
-    type Reply = LoadStatus;
+    type Reply = Load;
     const CLASS: Class = Class::STATE;
     const OP: u8 = 1;
     const NAME: &'static str = "STATE GET_LOAD";
 
     fn encode_payload(&self, _payload: &mut Vec<u8>) {}
 
-    fn decode_reply(&self, payload: &[u8]) -> Result<LoadStatus, ReplyError> {
+    fn decode_reply(&self, payload: &[u8]) -> Result<Load, ReplyError> {
         let mut fields = after_status(payload)?;
         let state = fields.u8()?;
+        let stages = fields.u16()?;
         let line = fields.u32()?;
         let split = |fields: Fields<'_>| {
             let text = fields.data();
@@ -96,7 +106,7 @@ impl Operation for GetLoad {
             let end = end.ok_or(DecodeError::TooShort)?;
             Ok::<_, DecodeError>((lossy(&text[..end]), lossy(&text[end + 1..])))
         };
-        Ok(match state {
+        let status = match state {
             0 => {
                 fields.end()?;
                 LoadStatus::Loading
@@ -124,7 +134,8 @@ impl Operation for GetLoad {
                     value: state.into(),
                 }));
             }
-        })
+        };
+        Ok(Load { status, stages })
     }
 }
 

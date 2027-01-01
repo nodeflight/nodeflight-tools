@@ -324,7 +324,10 @@ fn unknown_numbers_are_kept() {
         field: "load state",
         value: 5,
     });
-    assert_eq!(state::GetLoad.decode_reply(&[0, 5, 0, 0, 0, 0]), Err(error));
+    assert_eq!(
+        state::GetLoad.decode_reply(&[0, 5, 0, 0, 0, 0, 0, 0]),
+        Err(error)
+    );
 }
 
 #[test]

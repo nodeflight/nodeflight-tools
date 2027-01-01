@@ -29,7 +29,8 @@ use crate::identity::Identity;
 use crate::operation::Operation;
 use crate::param::{self, Parameter, ParameterName, Summary, Value};
 use crate::state::{
-    ChipId, GetChipId, GetHealth, GetIdentity, GetLoad, GetSchedule, Health, LoadStatus, Schedule,
+    ChipId, GetChipId, GetHealth, GetIdentity, GetLoad, GetSchedule, Health, Load, LoadStatus,
+    Schedule,
 };
 use crate::transport::Transport;
 
@@ -50,9 +51,14 @@ impl<T: Transport, C: Clock> Session<'_, T, C> {
         self.call(&GetIdentity)
     }
 
+    /// Requests the load of the configuration.
+    pub fn load(&mut self) -> Result<Load, Error> {
+        self.call(&GetLoad)
+    }
+
     /// Requests the load status of the configuration.
     pub fn load_status(&mut self) -> Result<LoadStatus, Error> {
-        self.call(&GetLoad)
+        Ok(self.load()?.status)
     }
 
     /// Waits until the load of the configuration has ended, and returns how.

@@ -77,6 +77,20 @@ impl fmt::Display for Commit {
     }
 }
 
+/// Version of the firmware, which the `begin` line of a configuration stage has to match. The
+/// protocol has another one. `Display` writes it as in that line, such as `0.1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FirmwareVersion {
+    pub major: u8,
+    pub minor: u8,
+}
+
+impl fmt::Display for FirmwareVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
 /// End of the load of a configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LoadEnd {
@@ -100,6 +114,7 @@ pub enum Configuration {
 /// Firmware and configuration of a device.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Identity {
+    pub version: FirmwareVersion,
     pub build_id: BuildId,
     /// Absent when the firmware was built without a repository.
     pub commit: Option<Commit>,
@@ -112,6 +127,10 @@ impl Identity {
         let load_state = fields.u8()?;
         let flags = fields.u8()?;
         let build_id_len = fields.u8()?;
+        let version = FirmwareVersion {
+            major: fields.u8()?,
+            minor: fields.u8()?,
+        };
         let build_id = fields.array::<{ BuildId::MAX }>()?;
         let hash = fields.array()?;
         let config_digest = Digest(fields.array()?);
@@ -123,6 +142,7 @@ impl Identity {
             param_digest: (flags & PARAM_DIGEST_PRESENT != 0).then_some(param_digest),
         };
         Ok(Self {
+            version,
             build_id: build_id
                 .get(..usize::from(build_id_len))
                 .map(|bytes| BuildId(bytes.to_vec()))

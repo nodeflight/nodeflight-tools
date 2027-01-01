@@ -1086,8 +1086,10 @@ The editor reads the state once per second. The panel has the values of
 | `Target` | Target of the firmware |
 | `Chip ID` | Unique ID of the chip, in the form of the USB serial number; `none` for a target without one |
 | `Port` | Path, and the names of the USB device. Its serial number is left out when it is the chip ID |
+| `Version` | Version of the firmware, which the `begin` line of a netlist has to match |
 | `Build` | Build ID of the firmware |
 | `Load` | `complete`, `loading`, or `stopped at` with the place and the reason |
+| `Stages` | Number of configuration stages that started, without one that failed. After a stop, the started stages go on |
 | `Uptime`, `Reset`, `Heap` | Time since the start, cause of the last reset, use of the heap |
 | `Restarts` | Number of restarts since the connection, when there was one |
 | Table | Schedules with the number of runs, the last and the longest period and execution time in microseconds |

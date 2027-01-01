@@ -324,7 +324,7 @@ mod tests {
 
     use nf_device::signals::DEFAULT_RATE;
     use nfcp::client::Channel;
-    use nfcp::identity::BuildId;
+    use nfcp::identity::{BuildId, FirmwareVersion};
 
     use super::*;
 
@@ -378,6 +378,7 @@ mod tests {
     /// Returns the kinds of what arrives of some events.
     fn arrived(plotting: &mut Plotting, ticket: Ticket, events: Vec<Event>) -> String {
         let identity = Identity {
+            version: FirmwareVersion { major: 0, minor: 1 },
             build_id: BuildId::new(&[1]).unwrap(),
             commit: None,
             configuration: Configuration::Loading,

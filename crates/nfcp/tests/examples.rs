@@ -32,7 +32,7 @@ use nfcp::file::{
     Checksum, Covered, Existing, Export, Mode, Open, Read, Rename, VolumeName, Write,
 };
 use nfcp::frame::{self, Decoder, Received};
-use nfcp::identity::{BuildId, Commit, Configuration, Digest, Identity, LoadEnd};
+use nfcp::identity::{BuildId, Commit, Configuration, Digest, FirmwareVersion, Identity, LoadEnd};
 use nfcp::mgmt::{
     BootLoader, BootLoaderRefusal, Information, LogMessage, Rejection, RejectionKind, Reset,
     ResetRefusal, SessionId, SessionInformation, SessionReply,
@@ -45,7 +45,7 @@ use nfcp::operation::{Operation, ReplyError};
 use nfcp::packet::{Call, Class, Packet};
 use nfcp::param::{Set, Setting, Value, ValueType};
 use nfcp::simulator::{MonitorSetup, Setup, Signal, SignalOutput, Simulator};
-use nfcp::state::{GetLoad, GetSchedule, LoadStatus, Schedule, ScheduleReply, Spans, Timing};
+use nfcp::state::{GetLoad, GetSchedule, Load, LoadStatus, Schedule, ScheduleReply, Spans, Timing};
 
 const BOOT: &[u8] =
     b"per ser_usb usb_vcp\nvar nfcp_lock bool false\nmod - nfcp ser_usb @nfcp_lock\n";
@@ -81,6 +81,7 @@ fn identity() -> Identity {
     let bytes = |text: &str| unhex(text);
     let build_id: Vec<u8> = (0x10..=0x23).collect();
     Identity {
+        version: FirmwareVersion { major: 0, minor: 1 },
         build_id: BuildId::new(&build_id).unwrap(),
         commit: Some(Commit {
             hash: bytes("e9 b8 b8 85 3e 57 8b bf 59 37 cb 75 c4 83 d0 57 89 c3 15 a1")
@@ -98,7 +99,14 @@ fn identity() -> Identity {
                 .try_into()
                 .unwrap(),
             ),
-            param_digest: None,
+            param_digest: Some(Digest(
+                bytes(
+                    "e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 6f b9 24 \
+                     27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 52 b8 55",
+                )
+                .try_into()
+                .unwrap(),
+            )),
         },
     }
 }
@@ -118,11 +126,14 @@ fn schedule() -> Schedule {
     }
 }
 
-fn stopped() -> LoadStatus {
-    LoadStatus::StoppedAtLine {
-        path: "/ext/nf/main.nfnet".to_owned(),
-        line: NonZeroU32::new(12).unwrap(),
-        reason: "Unknown type foo".to_owned(),
+fn stopped() -> Load {
+    Load {
+        status: LoadStatus::StoppedAtLine {
+            path: "/ext/nf/main.nfnet".to_owned(),
+            line: NonZeroU32::new(12).unwrap(),
+            reason: "Unknown type foo".to_owned(),
+        },
+        stages: 1,
     }
 }
 
@@ -370,8 +381,8 @@ fn example_setup() -> Setup {
     let mut setup = Setup {
         build_id: identity.build_id,
         commit: identity.commit,
+        version: identity.version,
         config_digest,
-        reports_param_digest: false,
         schedules: vec![schedule()],
         modules: vec![
             module("a", Vec::new()),
@@ -396,10 +407,16 @@ fn check_answer(simulator: &Simulator, request: usize, response: usize) {
 
 #[test]
 fn simulator_answers() {
+    // The digest of E2 is that of a device without parameters.
+    let simulator = Simulator::new(Setup {
+        parameters: Vec::new(),
+        ..example_setup()
+    });
+    check_answer(&simulator, 1, 2);
     let simulator = Simulator::new(example_setup());
     simulator.put("/ext/nf/main.tmp", b"");
     check_answer(&simulator, 31, 33);
-    check_answer(&simulator, 1, 2);
+    exchange(&simulator, &mut simulator.transport(), &packet(1));
     for (request, response) in [
         (3, 4),
         (8, 9),
@@ -423,7 +440,11 @@ fn simulator_answers() {
     let expected = unhex("07 00 05 00 00 00 00 00 03 00 d8");
     assert_eq!(answer[0][..11], expected);
 
-    simulator.configure(|setup| setup.load = stopped());
+    let Load { status, stages } = stopped();
+    simulator.configure(|setup| {
+        setup.load = status;
+        setup.stages = stages;
+    });
     simulator.restart();
     simulator.advance(Duration::from_secs(1));
     check_answer(&simulator, 14, 15);

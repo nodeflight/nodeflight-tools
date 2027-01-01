@@ -41,6 +41,7 @@ pub fn run<C: Connector>(
         let State {
             target,
             load,
+            stages,
             identity,
             health,
             schedules,
@@ -52,9 +53,11 @@ pub fn run<C: Connector>(
         let or_none = |text: Option<String>| text.unwrap_or_else(|| "-".to_owned());
         for (name, value) in [
             ("target", target),
+            ("version", identity.version.to_string()),
             ("build", build),
             ("commit", or_none(commit)),
             ("load", show::load(&load)),
+            ("stages", stages.to_string()),
             ("config", or_none(digests.map(|d| d.config.to_string()))),
             ("parameters", or_none(parameters.map(|d| d.to_string()))),
             ("uptime", show::seconds(health.uptime)),

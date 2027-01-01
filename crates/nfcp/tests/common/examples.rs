@@ -39,23 +39,23 @@ const EXAMPLES: [Example; 48] = [
     },
     // E2. MGMT SESSION_ID response, first reply of the session
     Example {
-        packet: "03 00 01 01 00 80 01 01 14 10 11 12 13 14 15 16 \
-                 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 e9 b8 b8 \
-                 85 3e 57 8b bf 59 37 cb 75 c4 83 d0 57 89 c3 15 \
-                 a1 6b b4 0b ca 02 25 c9 a3 8b a6 ab c1 9e 3a be \
-                 1b f9 94 36 1b f2 de a0 45 f8 af 24 c9 cd 62 1a \
-                 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 \
-                 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 \
-                 00",
-        crc: 0x41e2,
-        frame: "03 00 01 01 00 80 01 01 14 10 11 12 13 14 15 16 \
-                 7d 37 18 7d 39 1a 1b 1c 1d 1e 1f 20 21 22 23 e9 \
+        packet: "03 00 01 01 00 80 01 05 14 00 01 10 11 12 13 14 \
+                 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 e9 \
                  b8 b8 85 3e 57 8b bf 59 37 cb 75 c4 83 d0 57 89 \
                  c3 15 a1 6b b4 0b ca 02 25 c9 a3 8b a6 ab c1 9e \
                  3a be 1b f9 94 36 1b f2 de a0 45 f8 af 24 c9 cd \
-                 62 1a 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 \
-                 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 \
-                 00 00 00 41 e2 7e",
+                 62 1a 0f e3 b0 c4 42 98 fc 1c 14 9a fb f4 c8 99 \
+                 6f b9 24 27 ae 41 e4 64 9b 93 4c a4 95 99 1b 78 \
+                 52 b8 55",
+        crc: 0x38f3,
+        frame: "03 00 01 01 00 80 01 05 14 00 01 10 11 12 13 14 \
+                 15 16 7d 37 18 7d 39 1a 1b 1c 1d 1e 1f 20 21 22 \
+                 23 e9 b8 b8 85 3e 57 8b bf 59 37 cb 75 c4 83 d0 \
+                 57 89 c3 15 a1 6b b4 0b ca 02 25 c9 a3 8b a6 ab \
+                 c1 9e 3a be 1b f9 94 36 1b f2 de a0 45 f8 af 24 \
+                 c9 cd 62 1a 0f e3 b0 c4 42 98 fc 1c 14 9a fb f4 \
+                 c8 99 6f b9 24 27 ae 41 e4 64 9b 93 4c a4 95 99 \
+                 1b 78 52 b8 55 38 f3 7e",
     },
     // E3. MGMT SESSION_ID request, seq 2, same session
     Example {
@@ -137,15 +137,16 @@ const EXAMPLES: [Example; 48] = [
         crc: 0xa249,
         frame: "12 01 07 a2 49 7e",
     },
-    // E15. STATE GET_LOAD response: stopped at /ext/nf/main.nfnet line 12
+    // E15. STATE GET_LOAD response: stopped at /ext/nf/main.nfnet:12 after one started stage
     Example {
-        packet: "13 01 07 00 02 00 00 00 0c 2f 65 78 74 2f 6e 66 \
-                 2f 6d 61 69 6e 2e 6e 66 6e 65 74 00 55 6e 6b 6e \
-                 6f 77 6e 20 74 79 70 65 20 66 6f 6f",
-        crc: 0x7e76,
-        frame: "13 01 07 00 02 00 00 00 0c 2f 65 78 74 2f 6e 66 \
-                 2f 6d 61 69 6e 2e 6e 66 6e 65 74 00 55 6e 6b 6e \
-                 6f 77 6e 20 74 79 70 65 20 66 6f 6f 7d 5e 76 7e",
+        packet: "13 01 07 00 02 00 01 00 00 00 0c 2f 65 78 74 2f \
+                 6e 66 2f 6d 61 69 6e 2e 6e 66 6e 65 74 00 55 6e \
+                 6b 6e 6f 77 6e 20 74 79 70 65 20 66 6f 6f",
+        crc: 0x6a0c,
+        frame: "13 01 07 00 02 00 01 00 00 00 0c 2f 65 78 74 2f \
+                 6e 66 2f 6d 61 69 6e 2e 6e 66 6e 65 74 00 55 6e \
+                 6b 6e 6f 77 6e 20 74 79 70 65 20 66 6f 6f 6a 0c \
+                 7e",
     },
     // E16. STATE GET_SCHEDULE request, seq 8, index 0
     Example {

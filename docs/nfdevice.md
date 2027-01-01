@@ -65,9 +65,11 @@ Prints what the device runs.
 ```console
 $ nfdevice --port <port> info build
 target: nodeflight-stm32f746xg
+version: 0.1
 build: 1b477265ed75637bcef5fc917911a7baf21b9d98
 commit: 82c84b5895c389c1e0c59c3bacf104f50ae45e21
 load: complete
+stages: 1
 config: a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
 uptime: 12.541 s
@@ -83,8 +85,10 @@ parameters of build: equal
 
 | Line | Value |
 | - | - |
+| `version` | Version of the firmware, which the `begin` line of a netlist has to match |
 | `build`, `commit` | Build ID and commit of the firmware; `-dirty` after a commit marks a build with local changes |
 | `load` | `complete`, `loading`, or `stopped at` with path, line and reason |
+| `stages` | Number of configuration stages that started, without one that failed. After a stop, the started stages go on |
 | `config` | Digest of the executed lines |
 | `parameters` | Digest of the present values of all parameters |
 | `reset` | Cause of the last start of the device: `power-on`, `brown-out`, `pin`, `software`, `watchdog` or `unknown`. The documentation of the firmware tells which ones a chip can report. After `deploy`, `reset` and `update` it is `software` |

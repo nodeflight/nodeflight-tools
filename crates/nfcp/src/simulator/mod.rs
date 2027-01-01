@@ -39,7 +39,7 @@ pub use monitor::{MonitorSetup, Run, Signal, SignalOutput};
 
 use crate::cap::{Module, Peripheral, Resource};
 use crate::clock::Clock;
-use crate::identity::{BuildId, Commit, Digest};
+use crate::identity::{BuildId, Commit, Digest, FirmwareVersion};
 use crate::param::{Parameter, Setting, Value};
 use crate::state::{LoadStatus, Schedule};
 use crate::transport::Transport;
@@ -62,7 +62,7 @@ pub struct Setup {
     /// Maximum packet size, 128 or more.
     pub max_packet: u16,
     /// Protocol version in the session information.
-    pub version: u8,
+    pub protocol_version: u8,
     /// Time from a request to its reply.
     pub latency: Duration,
     /// Repeats the last reply to a repeated request (section 5.7 of the
@@ -76,6 +76,9 @@ pub struct Setup {
     pub load_time: Duration,
     /// End of the load; not [`LoadStatus::Loading`].
     pub load: LoadStatus,
+    /// Stages that started before the end of the load. None has started during it.
+    pub stages: u16,
+    pub version: FirmwareVersion,
     pub build_id: BuildId,
     pub commit: Option<Commit>,
     pub config_digest: Digest,
@@ -116,13 +119,15 @@ impl Default for Setup {
         Self {
             port: Port::Uart,
             max_packet: 128,
-            version: 1,
+            protocol_version: 1,
             latency: Duration::from_millis(1),
             stored_reply: true,
             has_boot_loader: true,
             boot_time: Duration::from_millis(300),
             load_time: Duration::from_millis(500),
             load: LoadStatus::Complete,
+            stages: 1,
+            version: FirmwareVersion { major: 0, minor: 1 },
             build_id: BuildId::default(),
             commit: None,
             config_digest: Digest([0xcd; 32]),

@@ -469,8 +469,13 @@ fn a_stop_without_a_line_has_its_reason() {
         // The load ends some time after the restart.
         bench.device().restart();
         let simulator = bench.device().simulator();
-        simulator.configure(|setup| setup.load = load);
+        simulator.configure(|setup| {
+            setup.load = load;
+            setup.stages = 2;
+        });
         bench.pass_until(&mut editor, |editor| editor.has(text));
+        // The run is degraded: these stages go on.
+        assert!(editor.has("2 started"));
         assert!(!editor.has_part("Line comes") && !editor.has_part("Comparing"));
     }
 }

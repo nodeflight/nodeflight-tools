@@ -55,9 +55,11 @@ fn info_shows_the_device_and_compares() {
     let device = device();
     let head = "\
 target: nodeflight-stm32f746xg
+version: 0.1
 build: 1b477265ed75637bcef5fc917911a7baf21b9d98
 commit: abababababababababababababababababababab
 load: complete
+stages: 1
 config: a6ef65a741dd29be6fc0a376fba8664a1d35d93f5fc3aef5f4a6e50f9e4f5dcc
 parameters: a5ec0888ae9ce657b52e37e93d0fdd5286519338a1215389ebd4df0af5dc0fa5
 uptime: ";
