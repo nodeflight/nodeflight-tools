@@ -386,4 +386,5 @@ A call that fails is a result with `isError` and the text
 | `[io error]: <reason>, edit dropped, read the files again` | A file cannot be written. Files that were written before it stay |
 | `[internal error]: Fault in tool, read the files again` | A fault of the program. The reason is on stderr. The server goes on with the next call |
 
-An unknown tool and a malformed request are errors of the protocol.
+An unknown tool and a malformed request are errors of the protocol. Of a key that an object
+of the arguments has twice, the last one counts.

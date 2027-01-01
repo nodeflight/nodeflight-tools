@@ -804,6 +804,26 @@ fn wrong_requests_have_errors() {
     client.ask("get_steps", &json!({}));
 }
 
+/// `rmcp` reads the message before the server sees it, so the server cannot refuse the key.
+#[test]
+fn the_last_one_of_a_repeated_key_counts() {
+    let project = Project::new("repeated-key", EDIT);
+    let mut client = Client::new(&project, "edit");
+    let revision = client.revisions();
+    let call = format!(
+        r#"{{"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {{"name": "apply_commands", "arguments": {{
+            "label": "Move", "revision": {revision}, "commands": [
+            {{"op": "move_block", "in": "{GRAPH}", "name": "gen", "name": "lp", "at": [1, 1], "at": [7, 9]}}]}}}}}}"#
+    );
+    client.send(&call.replace('\n', " "));
+    let answer = client.receive();
+    assert_ne!(answer["result"]["isError"], true, "{answer}");
+    let graph = client.ask("get_graph", &json!({}));
+    let blocks = graph["block"].as_array().expect("graph has blocks");
+    let block = blocks.iter().find(|block| block["name"] == "lp");
+    assert_eq!(block.expect("block is there")["at"], json!([7, 9]));
+}
+
 #[test]
 fn a_server_that_cannot_start_says_why() {
     let project = Project::new("start", EDIT);
