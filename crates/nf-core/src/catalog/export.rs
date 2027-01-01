@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::iter;
-use std::slice;
 
 use super::board::{self, Board};
 use super::hardware::Hardware;
@@ -272,7 +271,7 @@ impl ParsedSources<'_> {
             );
             errors.push(diagnostic(place, CATALOG, headline));
         }
-        let read = read_chips(slice::from_ref(&self.chip), &types, &mut errors);
+        let read = read_chips([(&self.chip, &types)], &mut errors);
         let hardware = read.iter().find_map(|file| file.hardware(target));
         if hardware.is_none() && !read.is_empty() {
             let headline = format!("Unknown chip {target}");

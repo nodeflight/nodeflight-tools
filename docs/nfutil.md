@@ -148,6 +148,11 @@ The option is repeated for further files and directories; a file counts once.
 nfutil check --catalog nodeflight-fw/src --target stm32f722xe boot.nfnet
 ```
 
+A source tree can have the chips of several families, each with peripheral types of its own.
+A chip file uses the types of the deepest directory that contains it and them. Types that are
+nearer to another chip file belong to the family of that one, and are unknown to the first.
+Two types with one name at the same depth are an error.
+
 Give the directory `src` of `nodeflight-fw`, not the repository: the build
 directory holds copies of the files, whose modules would be duplicates.
 

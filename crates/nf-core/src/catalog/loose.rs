@@ -18,12 +18,13 @@
 
 use super::chip::ChipFile;
 use super::module::Modules;
+use super::nearest::TypesOfFamilies;
 use super::units::{self, Units};
-use super::{Catalog, Loose, finish, parse_all, read_chips, read_modules, read_peripheral_types};
+use super::{Catalog, Loose, finish, parse_all, read_chips, read_modules};
 use crate::diagnostic::{Diagnostic, at_start};
 use crate::format::Format;
 use crate::netlist::SourceFile;
-use crate::reader::{CATALOG, FORMAT, diagnostic};
+use crate::reader::{CATALOG, FORMAT, ParsedFile, diagnostic};
 
 /// Content of description files, for every target.
 #[derive(Debug)]
@@ -46,7 +47,10 @@ impl Descriptions {
     /// the firmware or in `/int/modules` of a device. The suffix of a name
     /// gives the format.
     ///
-    /// Without a units file, the names of quantities are not checked.
+    /// Without a units file, the names of quantities are not checked. The files of several
+    /// families can describe peripheral types of one name: a chip file uses those of the
+    /// deepest directory that contains it and them, and none that are nearer to another
+    /// chip file.
     pub fn read(files: &[SourceFile]) -> Result<Self, Vec<Diagnostic>> {
         let mut files: Vec<&SourceFile> = files.iter().collect();
         files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -78,11 +82,16 @@ impl Descriptions {
         // The names of a file with an error are not known.
         let units = units.flatten();
         let modules = read_modules(&modules, units.as_ref(), &mut errors);
-        let types = read_peripheral_types(&types, &mut errors);
+        let paths = chips.iter().map(ParsedFile::path).collect();
+        let mut types = TypesOfFamilies::read(&types, paths, &mut errors);
+        let types: Vec<_> = chips
+            .iter()
+            .map(|chip| types.of_chip(chip.path(), &mut errors))
+            .collect();
         if !errors.is_empty() {
             return finish(None, errors);
         }
-        let chips = read_chips(&chips, &types, &mut errors);
+        let chips = read_chips(chips.iter().zip(&types), &mut errors);
         let result = Self {
             units,
             modules: (!modules.is_empty()).then_some(modules),

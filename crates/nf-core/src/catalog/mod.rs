@@ -54,6 +54,7 @@ mod loose;
 mod measure;
 mod memory;
 mod module;
+mod nearest;
 mod peripheral;
 mod quantity;
 mod range;
@@ -232,14 +233,14 @@ fn read_peripheral_types(files: &[ParsedFile<'_>], errors: &mut Vec<Diagnostic>)
     result
 }
 
-fn read_chips(
-    files: &[ParsedFile<'_>],
-    types: &Declarations,
+/// Reads chip files, each with its peripheral types.
+fn read_chips<'f>(
+    files: impl IntoIterator<Item = (&'f ParsedFile<'f>, &'f Declarations)>,
     errors: &mut Vec<Diagnostic>,
 ) -> Vec<ChipFile> {
     let mut result = Vec::new();
     let mut chips: BTreeMap<String, Location> = BTreeMap::new();
-    for file in files {
+    for (file, types) in files {
         let Some(file) = chip::read(file, types, errors) else {
             continue;
         };

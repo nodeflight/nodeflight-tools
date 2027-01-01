@@ -14,8 +14,10 @@ or `sectors`.
 ## Checks
 
 - Every chip of an `.nfchip` file is checked, not only the target. The file is
-  checked against the peripheral types of all `.nfperiph` files, once these
-  have no errors.
+  checked against the peripheral types of the `.nfperiph` files, once these
+  have no errors. In an export, those are all of them. In a source tree, they
+  are the types of its family, see
+  [Catalog of a netlist](../nfutil.md#catalog-of-a-netlist).
 - The names of quantities are checked when a `.nfunits` file is given.
 - A variable in the quantity of an output is in an argument, or is the whole
   quantity of an output of the module; see [Free quantities](#free-quantities).

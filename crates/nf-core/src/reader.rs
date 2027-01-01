@@ -107,6 +107,11 @@ impl<'s> ParsedFile<'s> {
         &self.document
     }
 
+    /// Returns the path of the file.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Returns the place of the format node.
     pub(crate) fn location(&self) -> Location {
         let span = self
