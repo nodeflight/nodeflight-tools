@@ -895,6 +895,10 @@ impl<'a, 'p> Builder<'a, 'p, '_> {
                     Value::Peripheral(tag) => Argument::Peripheral(tag),
                     Value::Constant(constant) => Argument::Constant(constant),
                     Value::Text(text) => Argument::Text(text),
+                    Value::Block(member) => match tree.instances[instance.0].children[member] {
+                        Child::Module(block) => Argument::Block(block),
+                        Child::Instance(_) | Child::Missing => return None,
+                    },
                     Value::Input(input) => Argument::Link(tree.trace(*instance, input).link?),
                     Value::Schedule(given) => {
                         let given = tree.schedule(*instance, given)?;

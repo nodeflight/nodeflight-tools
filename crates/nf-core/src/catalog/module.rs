@@ -984,6 +984,17 @@ impl Modules {
         arguments.any(|argument| argument.kind.takes_any_stage())
     }
 
+    /// Returns the module types that name a block of the module type `name` in an argument,
+    /// sorted by name.
+    pub fn naming(&self, name: &str) -> impl Iterator<Item = &Module> {
+        self.iter().filter(move |module| {
+            let mut arguments = module.arguments.iter();
+            arguments.any(|argument| {
+                matches!(&argument.kind, ArgumentKind::Instance { module } if module == name)
+            })
+        })
+    }
+
     /// Adds a module type. Returns the one that has its name already.
     pub(crate) fn insert(&mut self, module: Module) -> Result<(), &Module> {
         use std::collections::btree_map::Entry;

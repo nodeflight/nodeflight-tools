@@ -232,6 +232,7 @@ fn block(item: &super::read::Block<'_>, name: &Name, names: &ItemNames) -> Block
             Value::Board(tag) => text(tag),
             Value::Peripheral(index) => text(&names.peripherals[*index]),
             Value::Constant(value) => Ok(value.clone()),
+            Value::Block(index) => text(&names.blocks[*index]),
             Value::Param(index) => Err(Source::Param(names.params[*index].clone().into())),
             Value::Output { block, output } => {
                 let from = WireReference::Output {

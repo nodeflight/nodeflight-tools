@@ -130,7 +130,7 @@ them. All of them are added, or none is.
 
 | Item | Rule |
 | - | - |
-| Name of a block | Stays when it is free in the graph. Else the block gets the next free number: `lp`, `lp_2`, `lp_3`. The wires between the new blocks follow |
+| Name of a block | Stays when it is free in the graph. Else the block gets the next free number: `lp`, `lp_2`, `lp_3`. The wires between the new blocks and the arguments that [name one of them](formats/nfgraph.md#arguments) follow |
 | Name of a label | As for a block. Blocks and labels share their names. The wires that read its tags follow, and the tags keep their names |
 | Label whose source has a label in the graph | Not added: the source keeps its label. The tags of the copied one become tags of that label. A tag keeps its name when that is free there, and else gets the next free name `t1`, `t2` and so on. The new blocks and, after a cut, the present ones that read them follow. A copied label without tags becomes one tag at its place. The paste names both labels |
 | Tag without its label | In the graph of the copy, one more tag of the label. It keeps its name when that is free, and else gets the next free name `t1`, `t2` and so on. The new blocks that read it follow. In every other graph, also in one with a label of the same name, the tag is left out and its inputs stay without a source |

@@ -1842,3 +1842,34 @@ fn a_refused_place_names_its_command_and_changes_nothing() {
     assert_eq!(error.to_string(), expected);
     assert_eq!(texts(&w), before);
 }
+
+#[test]
+fn the_name_of_a_recorder_follows_a_rename() {
+    let files = support::common::recorders::project(support::common::recorders::BLOCKS, "", &[]);
+    let mut w = open(&files, flat::NAME);
+    let rename = |name: &str, to: &str| {
+        format!(r#"{{"op": "rename_block", "in": "top.nfgraph", "name": "{name}", "to": "{to}"}}"#)
+    };
+    apply(&mut w, Origin::User, &rename("quick", "gyro")).expect("name is free");
+    let top = text(&w, "top.nfgraph");
+    assert!(
+        top.contains("block gyro ") && top.contains("recorder=gyro"),
+        "{top}"
+    );
+    assert!(
+        top.contains("recorder=slow_rec") && !top.contains("quick"),
+        "{top}"
+    );
+
+    // A recorder goes into a subsystem with its values, not alone.
+    let subsystem = |blocks: &str| {
+        format!(
+            r#"{{"op": "create_subsystem", "in": "top.nfgraph", "blocks": [{blocks}], "name": "log", "graph": "log"}}"#
+        )
+    };
+    let alone = apply(&mut w, Origin::User, &subsystem(r#""gyro""#));
+    alone.expect_err("its value names it");
+    apply(&mut w, Origin::User, &subsystem(r#""gyro", "a_t""#)).expect("names stay in the graph");
+    let inner = text(&w, "log.nfgraph");
+    assert!(inner.contains("recorder=gyro"), "{inner}");
+}

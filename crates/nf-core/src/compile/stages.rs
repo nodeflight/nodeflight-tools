@@ -160,6 +160,23 @@ impl<'p> Stages<'p> {
                     error(input.node.span, headline);
                 }
             }
+            // The blocks are in one graph, so those of two stages are in the top graph.
+            for (argument, named) in block.named() {
+                let named = draft.block(named);
+                let stage = self.of(&named.name);
+                let place = match stage.cmp(&own) {
+                    Ordering::Greater => "later",
+                    Ordering::Less => "earlier",
+                    Ordering::Equal => continue,
+                };
+                let headline = format!(
+                    "Invalid use of block {} in stage {}, defined in {place} stage {}",
+                    named.name,
+                    self.name(own),
+                    self.name(stage)
+                );
+                error(block.argument_span(argument), headline);
+            }
             for (argument, schedule) in block.schedules(Direction::In) {
                 let Some(stage) = schedules[schedule.0] else {
                     continue;

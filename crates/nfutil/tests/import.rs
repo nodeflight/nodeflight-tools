@@ -860,3 +860,28 @@ module force {
     assert_eq!(code, Some(1), "{messages}");
     assert!(!setup.out().exists());
 }
+
+#[test]
+fn a_named_recorder_gets_the_name_of_its_block() {
+    let setup = Setup::new("import-recorder");
+    let modules = fixtures().join("examples/bench/catalog/modules");
+    let text = fs::read_to_string(modules.join("recorder.nfmod")).expect("fixture is readable");
+    let marked = text.replace(
+        "arg recorder kind=string {",
+        "arg recorder kind=string instance=recorder {",
+    );
+    let marked = marked.replace(
+        "nodeflight-modules version=1",
+        "nodeflight-modules version=2",
+    );
+    setup.write("catalog/modules/recorder.nfmod", &marked);
+    let lines = format!(
+        "{FAST}mod log/rec recorder fast ext 1 4096 1 -\nmod p time_diff_f fast\nmod - rec_f log/rec p.out\n"
+    );
+    let (code, err) = setup.import_stage(&lines);
+    assert_eq!(code, Some(0), "{err}");
+    let output = stream(&build(&setup.out().join("a.nfproj")));
+    let recorder = output.find("mod log_rec recorder fast ext 1 4096 1 -\n");
+    let value = output.find(" rec_f log_rec p.out\n");
+    assert!(recorder.is_some() && recorder < value, "{output}");
+}

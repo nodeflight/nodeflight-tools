@@ -30,8 +30,8 @@ use super::hardware::{Peripherals, TagError};
 use super::value::{self, Constant, INTEGERS, Rejection, type_error};
 use super::variables;
 use crate::catalog::{
-    self, ArgumentKind, Bounds, Constant as ConstantKind, Export, Least, LinkType, Module, Number,
-    Omission, Operand,
+    self, ArgumentKind, Bounds, Constant as ConstantKind, Export, Least, LinkType, Module, Modules,
+    Number, Omission, Operand,
 };
 use crate::diagnostic::{Detail, Diagnostic, Severity};
 use crate::model::{
@@ -89,6 +89,8 @@ pub(super) enum Value<'p> {
     Peripheral(&'p str),
     Constant(Constant),
     Text(&'p str),
+    /// Index in the members of the unit of the block that the argument names.
+    Block(usize),
     Input(&'p Input),
 }
 
@@ -229,6 +231,7 @@ pub(super) fn resolve<'p>(
             .map(|(item, target)| resolver.member(item, target, &mut types, diagnostics))
             .collect();
         resolver.labels(diagnostics);
+        resolver.unnamed(&catalog.modules, diagnostics);
         let outports = resolver.outports(diagnostics);
         resolver.loops(diagnostics);
         let indices = resolver.indices;
@@ -348,6 +351,49 @@ impl<'p> Resolver<'_, 'p> {
             diagnostics.push(self.error(item.name.span, GRAPH, headline));
         }
         is_misplaced
+    }
+
+    /// Reports the blocks that do nothing until another block of the graph names them, as a
+    /// recorder without values.
+    fn unnamed(&self, modules: &Modules, diagnostics: &mut Vec<Diagnostic>) {
+        let blocks = || self.source.content().blocks.iter().zip(&self.targets);
+        // A name of the wrong module has an error of its own, and one with an unknown module
+        // can be the one that is missing.
+        if blocks().any(|(_, target)| matches!(target, Target::Unknown)) {
+            return;
+        }
+        let mut named = BTreeSet::new();
+        for (item, target) in blocks() {
+            let Target::Module(module) = target else {
+                continue;
+            };
+            for argument in &module.arguments {
+                if let ArgumentKind::Instance { .. } = argument.kind
+                    && let Some(given) = item.arguments.get(&argument.name)
+                    && let ArgumentValue::Text(name) = &given.value.value
+                {
+                    named.insert(name.as_str());
+                }
+            }
+        }
+        for (item, target) in blocks() {
+            let name = &item.name.value;
+            let Target::Module(module) = target else {
+                continue;
+            };
+            let users: Vec<_> = modules
+                .naming(&module.name)
+                .map(|user| &*user.name)
+                .collect();
+            if !users.is_empty() && !named.contains(name.as_str()) {
+                let headline = format!(
+                    "Missing block for {} {name}, expected {}",
+                    module.name,
+                    users.join(", ")
+                );
+                diagnostics.push(self.error(item.name.span, GRAPH, headline));
+            }
+        }
     }
 
     fn block(
@@ -914,7 +960,24 @@ impl<'p> Resolver<'_, 'p> {
                 };
                 Value::Constant(checked.map_err(|error| self.rejected(span, error))?)
             }
-            ArgumentKind::Text { .. } | ArgumentKind::Instance { .. } => {
+            ArgumentKind::Instance { module } => {
+                let text = text("name")?;
+                let Some(index) = self.indices.get(text).copied() else {
+                    return unknown("block");
+                };
+                let found = match &self.targets[index] {
+                    Target::Module(found) if found.name == *module => {
+                        return Ok(Some(Value::Block(index)));
+                    }
+                    Target::Module(found) => found.name.as_str(),
+                    Target::Graph { .. } => "graph",
+                    // The block has the error.
+                    Target::Unknown => return Err(None),
+                };
+                let headline = format!("Expected {module} for {name}, found {found} of {text}");
+                return Err(Some(self.error(span, TYPE, headline)));
+            }
+            ArgumentKind::Text { .. } => {
                 let text = text("string")?;
                 // `-` stands for a left-out argument. The other characters
                 // have no spelling in a netlist.

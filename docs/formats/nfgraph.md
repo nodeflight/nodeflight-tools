@@ -116,6 +116,7 @@ the hardware patch may hold primitives and params.
 | `kind=peripheral` | Tag of a [peripheral](nfhw.md) |
 | `kind=const` | Value of the type and within the range of the argument. A `float` takes integers |
 | `kind=string` | String of printable ASCII without `"`, other than `-`: the others have no spelling in a netlist |
+| `kind=string` with [`instance`](descriptions.md#names-of-blocks) | Name of a block of this graph with the module of the mark, such as a recorder |
 | `kind=link` | None: an `input` node |
 
 - On an instance of a graph, `arg` has one property per schedule port, with
@@ -407,6 +408,14 @@ block that drives it is one of them and not placed:
 An input that is driven by a block placed after its own, or by its own block,
 takes the delay of one run; the others read the value of the same run.
 
+A block that no schedule runs has no place in this order. If it
+[names another block](#arguments), its line comes after all groups of the stage, else before
+them, so the named block always comes first.
+
+The lines that name a block have the order of their block names. The channels in the file of a
+recorder have this order as well, so a rename can change it: a reader takes a channel by its
+name.
+
 The distance of a block from the sources is the least number of wires from
 any block that reads no output, over the blocks of all stages and schedules. It
 counts the wires of the netlist, so instances, inports, outports and labels add
@@ -455,6 +464,7 @@ The compiler does not judge whether the output of a monitor is used.
 | `[graph error]: Missing source of schedule <schedule>` | E | No block of the top graph is its source |
 | `[graph error]: Duplicate source of schedule <schedule>, also <block>` | E | At the `arg` of the later block |
 | `[graph error]: Schedule <schedule> follows itself` | E | Its `sch_decim` counts its own runs, directly or through others, so it would never run. Once per circle, at its first schedule |
+| `[graph error]: Missing block for <module> <block>, expected <module>, <module>` | E | No block of the graph names the block, which then does nothing, such as a recorder without values; at the name of the block. The list has the modules that can name it. Not reported for a graph with an unknown module or graph, which may be the missing one |
 | `[graph error]: Missing source of outport <outport>` | E | The `outport` has no `from`; at its name. Once per graph file |
 | `[graph error]: Missing source of input <input> of <block>` | E | The `input` node has neither `from` nor `param`; as above |
 | `[graph error]: Missing source of label <label>` | E | The label has no `from`, and an input or an outport reads it; at the name of the label |
@@ -465,6 +475,7 @@ The compiler does not judge whether the output of a monitor is used.
 | `[reference error]: Unknown source <reference>` | E | No block with that output, no label with that tag, or no inport of that name. For the source of a label, at its `from` only |
 | `[reference error]: Unknown parameter <param>` | E | `param` or `from` names no param of this graph, or a binding no param of the instance |
 | `[reference error]: Unknown schedule <schedule>` | E | The graph has no such schedule |
+| `[reference error]: Unknown block <block>` | E | An argument that names a block: the graph has no such block. A block of another graph does not count |
 | `[reference error]: Unknown peripheral <tag>` | E | Neither in the hardware file nor in the defaults of the board |
 | `[reference error]: Unknown quantity <quantity>` | E | The `quantity` of a param or an inport names none of `units.nfunits` |
 | `[reference error]: Unknown argument <argument> of <block>` | E | Property of `arg`; also for an argument of `kind=link`. |
@@ -479,6 +490,7 @@ The compiler does not judge whether the output of a monitor is used.
 | `[type error]: Expected arming for <input>, found bool of <source>, expected arming_gate between` | E | As above. The module `arming_gate` makes a permit from bools |
 | `[type error]: Expected bool for <input>, found arming of <source>, expected arming_to_bool between` | E | As above. The module `arming_to_bool` gives the state of a permit |
 | `[type error]: Expected heartbeat for <input>, found bool of <source>, expected heartbeat_source_gated between` | E | As above. From a `heartbeat` to a `bool`, it is `heartbeat_monitor` |
+| `[type error]: Expected <module> for <argument>, found <module> of <block>` | E | The argument names a block of another module, or an instance, for which `<module>` is `graph` |
 | `[type error]: Expected peripheral type <type> for <argument>, found <type> of <tag>` | E | The peripheral has another interface type |
 | `[quantity error]: Expected <quantity> for <input>, found <quantity> of <source>` | E | The quantities differ; at `from` or `param`. For an end whose declaration has quantity variables, and for an inport without `quantity`, `<quantity>` is the one that the wires before give. When these leave a variable open, or the quantity has more than 64 factors, the declaration is written with its variables |
 | `[quantity error]: Expected <quantity> for <input>, given by <block>.<input>, found <quantity> of <source>, given by <block>.<input>` | E | As above. After an end whose declaration has one quantity variable, `<block>.<input>` is the input that completes its quantity, in the order of the wires. Each clause is left out when the end has no variable or several ones, when the variable is open, and when a `param` of an instance completes the quantity |

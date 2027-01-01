@@ -28,10 +28,10 @@ use std::fmt;
 use std::ops::Range;
 
 use nf_core::Shown;
-use nf_core::catalog::Module;
+use nf_core::catalog::{ArgumentKind, Module};
 use nf_core::model::{
-    Block, BlockKind, Graph, GraphReference, HierarchicalName, Items, Label, Name, Named, Param,
-    ParamKind, Point, Source, SourceFile, WireReference,
+    Argument, ArgumentValue, Block, BlockKind, Graph, GraphReference, HierarchicalName, Items,
+    Label, Name, Named, Param, ParamKind, Point, Source, SourceFile, WireReference,
 };
 use nf_kdl::Node;
 
@@ -831,7 +831,8 @@ impl<'a> Pasting<'a> {
         };
         let arguments = block.arguments.iter().filter_map(|argument| {
             let name = Name::new(argument.name())?;
-            Some((name, argument.value.value.clone()))
+            let value = self.argument(block, argument);
+            Some((name, value))
         });
         let outputs = block.moved_outputs.iter().map(|output| {
             let side = output.side();
@@ -863,6 +864,24 @@ impl<'a> Pasting<'a> {
             name,
         };
         (block, later)
+    }
+
+    /// Returns the value of an argument. The name of a copied block follows its new name.
+    fn argument(&self, block: &Block, argument: &Argument) -> ArgumentValue {
+        let value = &argument.value.value;
+        let BlockKind::Module(module) = &block.kind else {
+            return value.clone();
+        };
+        let module = self.project.module(&module.value);
+        let mut declared = module.iter().flat_map(|module| &module.arguments);
+        let declared = declared.find(|own| own.name == argument.name());
+        match (declared.map(|own| &own.kind), value) {
+            (Some(ArgumentKind::Instance { .. }), ArgumentValue::Text(name)) => {
+                let name = self.blocks.get(name.as_str()).map(ToString::to_string);
+                name.map_or_else(|| value.clone(), ArgumentValue::Text)
+            }
+            _ => value.clone(),
+        }
     }
 
     /// Returns whether the project has an input of a block. It can have another version

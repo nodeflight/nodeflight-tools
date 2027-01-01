@@ -216,6 +216,11 @@ impl<'p> Stage<'_, 'p> {
             output.comment(&format!("Schedule {name}, {rate}in execution order"));
             self.blocks(&mut output, &group.blocks);
         }
+        if !self.execution.followers.is_empty() {
+            output.writer.blank();
+            output.comment("Blocks without schedule, after those that they name");
+            self.blocks(&mut output, &self.execution.followers);
+        }
         output.writer.blank();
         output.stage(context, Keyword::End, &[name], self.name);
         output.finish()
@@ -364,6 +369,7 @@ impl<'p> Stage<'_, 'p> {
             Argument::Peripheral(tag) => tag.to_owned(),
             Argument::Constant(value) => value.to_string(),
             Argument::Text(text) => text.to_owned(),
+            Argument::Block(block) => self.design.block(block).name.to_string(),
             Argument::Link(link) => self.design.link_word(link),
         }
     }

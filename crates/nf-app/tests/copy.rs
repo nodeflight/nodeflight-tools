@@ -21,7 +21,7 @@ mod support;
 use nf_app::command::{Command, NewInput};
 use nf_app::{Basis, GraphCopy, GraphOwner, Origin, Paste, Snapshot};
 use nf_core::model::{Graph, Named, Point};
-use support::common::{Random, mutate};
+use support::common::{Random, mutate, recorders};
 use support::{Files, Memory, all, flat, levels, open, projects, selection, text, texts};
 
 const OFFSET: Point = Point { x: 40, y: 500 };
@@ -820,4 +820,24 @@ fn a_paste_can_be_sent_in_the_json_form() {
     let number = |text: &str| text.replace("3.0", "3").replace("0.0", "0");
     let after = text(&workspace, "top.nfgraph");
     assert_eq!(number(&present["top.nfgraph"]), number(&after));
+}
+
+#[test]
+fn a_pasted_block_names_the_pasted_recorder() {
+    let recorder = |text: &str, block: &str| {
+        let (_, rest) = text.split_once(&format!("block {block} ")).expect("block");
+        let (_, rest) = rest.split_once("recorder=").expect("argument");
+        rest.split([' ', ';', '\n']).next().map(str::to_owned)
+    };
+    let files = recorders::project(recorders::BLOCKS, "", &[("part", "")]);
+    let path = "top.nfgraph";
+    let mut workspace = open(&files, flat::NAME);
+    let both = copy(&snapshot(&workspace), path, &["quick", "a_t"], &[]);
+    let lone = copy(&snapshot(&workspace), path, &["a_t"], &[]);
+    paste(&mut workspace, path, &both);
+    paste(&mut workspace, path, &lone);
+    let top = text(&workspace, path);
+    assert_eq!(recorder(&top, "a_t").as_deref(), Some("quick"), "{top}");
+    assert_eq!(recorder(&top, "a_t_2").as_deref(), Some("quick_2"), "{top}");
+    assert_eq!(recorder(&top, "a_t_3").as_deref(), Some("quick"), "{top}");
 }

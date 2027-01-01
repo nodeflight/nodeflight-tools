@@ -143,11 +143,14 @@ where `<project file>` is the file name without directory. The lines after it:
   1. `begin <stage> <format>`
   2. the `sch` lines, in the order of the top graph
   3. the `per` lines, sorted by tag
-  4. the `mod` lines of blocks that no schedule runs, sorted by name
+  4. the `mod` lines of blocks that no schedule runs, sorted by name, without those of 6
   5. per schedule, `# Schedule <name>, <rate> Hz, in execution order` or,
      with an unknown rate, `# Schedule <name>, in execution order`; a blank
      line; the `mod` lines of its blocks in execution order
-  6. `end <stage>`
+  6. `# Blocks without schedule, after those that they name`; a blank line; the `mod` lines
+     of blocks that no schedule runs and that [name another block](nfgraph.md#arguments),
+     sorted by name
+  7. `end <stage>`
 
 `<format>` is the `format` of the catalog. A `sch` line is in the stage of the
 source of the schedule, a `per` line in the stage of the block that uses it.
@@ -177,6 +180,7 @@ double quotes.
 | `[stage error]: Unknown block <name>` | E | `include` names no block of the top graph |
 | `[stage error]: Duplicate block <name>` | E | Two `include` nodes, or one twice, name the block |
 | `[stage error]: Invalid read of <reference> in stage <stage>, defined in later stage <stage>` | E | An input reads an output of a later stage; at the `input` of the top graph that the wire passes first, with its `from` as `<reference>` |
+| `[stage error]: Invalid use of block <name> in stage <stage>, defined in later stage <stage>` | E | An argument [names a block](nfgraph.md#arguments) of another stage, or of an `earlier stage`; at the property of `arg` |
 | `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in later stage <stage>` | E | A block, or one in the instance, is run by it or uses it; at the property of `arg` in the top graph |
 | `[stage error]: Invalid use of schedule <name> in stage <stage>, defined in earlier stage <stage>` | E | The same for an argument without the mark `any_stage`, when the catalog [has marks](#schedules-of-earlier-stages) |
 | `[output error]: Missing file <path>, included by <path>` | E | An `inc` line of an `/int` file of the load names a file that is neither in the catalog nor in the output; at the path in that line. Both are device paths |

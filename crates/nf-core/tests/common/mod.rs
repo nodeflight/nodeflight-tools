@@ -30,6 +30,7 @@ pub mod large;
 pub mod lists;
 pub mod nested;
 pub mod projects;
+pub mod recorders;
 pub mod scenarios;
 pub mod symbols;
 

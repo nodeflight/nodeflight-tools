@@ -102,6 +102,8 @@ pub(super) enum Argument<'p> {
     Peripheral(&'p str),
     Constant(Constant),
     Text(&'p str),
+    /// Block that the argument names.
+    Block(BlockId),
     Link(Link),
 }
 
@@ -243,6 +245,15 @@ impl<'p, A: Slot<'p>> Block<'p, A> {
             Argument::Link(link) => Some((operand, link)),
             _ => None,
         })
+    }
+
+    /// Returns the blocks that the arguments name, each with its argument.
+    pub(super) fn named(&self) -> impl Iterator<Item = (&'p catalog::Argument, BlockId)> {
+        self.given()
+            .filter_map(|(Operand { argument, .. }, value)| match value {
+                Argument::Block(block) => Some((argument, block)),
+                _ => None,
+            })
     }
 
     /// Returns the schedules of the arguments with a direction, each with its

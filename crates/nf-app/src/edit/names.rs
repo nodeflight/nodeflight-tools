@@ -398,7 +398,7 @@ impl<'w> Draft<'w> {
         let Item { symbol, name, .. } = walk.item;
         let by = format!("block {}", block.name.value);
         let is_user = match symbol {
-            Symbol::Schedule => is_own,
+            Symbol::Schedule | Symbol::Block => is_own,
             Symbol::Peripheral => true,
             _ => return Ok(()),
         };
@@ -424,6 +424,7 @@ impl<'w> Draft<'w> {
                     argument.is_some_and(|argument| match argument.kind {
                         ArgumentKind::Schedule { .. } => symbol == Symbol::Schedule,
                         ArgumentKind::Peripheral { .. } => symbol == Symbol::Peripheral,
+                        ArgumentKind::Instance { .. } => symbol == Symbol::Block,
                         _ => false,
                     })
                 }

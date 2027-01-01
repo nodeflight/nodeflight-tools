@@ -101,6 +101,8 @@ pub enum Value {
     Peripheral(usize),
     /// Constant or string.
     Constant(ArgumentValue),
+    /// Name of a block.
+    Block(usize),
     Output {
         block: usize,
         output: String,
@@ -231,8 +233,9 @@ struct Names {
     schedules: BTreeMap<String, usize>,
     params: BTreeMap<String, usize>,
     tags: BTreeMap<String, Tag>,
-    /// Blocks with outputs: only their names count in the firmware.
-    sources: BTreeMap<String, usize>,
+    /// Blocks that other lines name: those with outputs, and those of a module that a string
+    /// argument names.
+    blocks: BTreeMap<String, usize>,
 }
 
 struct Reader<'c> {
@@ -277,7 +280,7 @@ impl<'c> Reader<'c> {
             .push(diagnostic(place, Severity::Error, code, headline));
     }
 
-    /// Notes the blocks that links can name: a link may come before its block.
+    /// Notes the blocks that other lines can name: a link may come before its block.
     fn instances(&mut self, files: &[LoadedFile]) {
         let files = files.iter().filter(|file| !is_internal(file));
         let statements = files.flat_map(|file| file.netlist.statements());
@@ -288,9 +291,12 @@ impl<'c> Reader<'c> {
         for (index, (name, module)) in blocks.enumerate() {
             let module = self.catalog.modules.get(&module.value);
             if let Some(name) = name
-                && module.is_some_and(|module| !module.outputs.is_empty())
+                && module.is_some_and(|module| {
+                    let mut naming = self.catalog.modules.naming(&module.name);
+                    !module.outputs.is_empty() || naming.next().is_some()
+                })
             {
-                self.names.sources.insert(name.value.clone(), index);
+                self.names.blocks.insert(name.value.clone(), index);
             }
         }
     }
@@ -446,9 +452,12 @@ impl<'c> Reader<'c> {
                 Tag::Board => Value::Board(word.to_owned()),
                 Tag::Own(index) => Value::Peripheral(*index),
             },
-            ArgumentKind::Text { .. } | ArgumentKind::Instance { .. } => {
-                Value::Constant(ArgumentValue::Text(word.to_owned()))
-            }
+            ArgumentKind::Text { .. } => Value::Constant(ArgumentValue::Text(word.to_owned())),
+            ArgumentKind::Instance { .. } => match self.names.blocks.get(word) {
+                Some(index) => Value::Block(*index),
+                // The compiler reports the name.
+                None => Value::Constant(ArgumentValue::Text(word.to_owned())),
+            },
             ArgumentKind::Const(constant) => Value::Constant(match constant {
                 Constant::Float { .. } => {
                     ArgumentValue::Number(Real::new(word.parse().ok()?)?.literal().clone())
@@ -464,7 +473,7 @@ impl<'c> Reader<'c> {
                 None => {
                     let (name, output) = word.split_once('.')?;
                     Value::Output {
-                        block: *self.names.sources.get(name)?,
+                        block: *self.names.blocks.get(name)?,
                         output: output.to_owned(),
                     }
                 }

@@ -30,10 +30,13 @@ use crate::model::{BlockOrder, HierarchicalName};
 /// Blocks of a stage in the order of their lines.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Execution {
-    /// Blocks that no schedule runs, sorted by name.
+    /// Blocks that no schedule runs and that name no other block, sorted by name.
     pub(super) unscheduled: Vec<BlockId>,
     /// Schedules that run blocks, in the order of the lines.
     pub(super) groups: Vec<Group>,
+    /// Blocks that name another block, sorted by name. The catalog has no such module
+    /// that runs on a schedule, or whose blocks others name.
+    pub(super) followers: Vec<BlockId>,
 }
 
 /// Blocks that one schedule runs, in execution order.
@@ -47,7 +50,8 @@ impl Execution {
     /// Returns the blocks in the order of their lines.
     pub(super) fn blocks(&self) -> impl Iterator<Item = BlockId> {
         let groups = self.groups.iter().flat_map(|group| &group.blocks);
-        self.unscheduled.iter().chain(groups).copied()
+        let blocks = self.unscheduled.iter().chain(groups);
+        blocks.chain(&self.followers).copied()
     }
 }
 
@@ -94,13 +98,14 @@ fn stage_order<'p, A: Slot<'p>>(
     distances: &[usize],
     ranks: Option<&[usize]>,
 ) -> Execution {
-    let mut unscheduled = Vec::new();
+    let (mut unscheduled, mut followers) = (Vec::new(), Vec::new());
     // The blocks of each group are sorted by name as well.
     let mut members: BTreeMap<ScheduleId, Vec<BlockId>> = BTreeMap::new();
     for id in blocks.iter().copied() {
         let block = design.block(id);
         match block.run_by() {
             Some(schedule) => members.entry(schedule).or_default().push(id),
+            None if block.named().next().is_some() => followers.push(id),
             None => unscheduled.push(id),
         }
     }
@@ -126,6 +131,7 @@ fn stage_order<'p, A: Slot<'p>>(
     Execution {
         unscheduled,
         groups,
+        followers,
     }
 }
 
