@@ -25,7 +25,10 @@ use super::path;
 use super::storage::{Entry, EntryKind, Storage};
 
 /// Directories that hold output or packages, never sources.
-const SKIPPED: [&str; 4] = ["build", "node_modules", "out", "target"];
+const SKIPPED: [&str; 3] = ["build", "node_modules", "out"];
+
+/// File in a directory that a program can fill again, such as the output of cargo.
+const CACHE_TAG: &str = "CACHEDIR.TAG";
 
 /// Limit of a search, for a workspace folder such as a home directory.
 const MAX_DIRECTORIES: usize = 20_000;
@@ -42,6 +45,7 @@ impl Scan {
     /// Searches `root` and the directories below it. Leaves out:
     ///
     /// - hidden directories, those of [`SKIPPED`], and symbolic links
+    /// - directories with the file [`CACHE_TAG`]
     /// - directories that a `.gitignore` above them names, without patterns
     /// - other repositories
     /// - exported catalogs, which hold copies of the descriptions
@@ -57,7 +61,7 @@ impl Scan {
             };
             entries.sort_by(|a, b| a.name.cmp(&b.name));
             let has = |name: &str| entries.iter().any(|entry| entry.name == name);
-            if has(INDEX_FILE) || (directory != root && has(".git")) {
+            if has(INDEX_FILE) || has(CACHE_TAG) || (directory != root && has(".git")) {
                 continue;
             }
             if has(".gitignore")
@@ -157,6 +161,9 @@ mod tests {
             "/w/src/gen/a.nfmod",
             "/w/export/catalog.nfcat",
             "/w/export/modules/a.nfmod",
+            "/w/target/CACHEDIR.TAG",
+            "/w/target/debug/a.nfmod",
+            "/w/src/target/d.nfmod",
             "/w/vendor/.git",
             "/w/vendor/a.nfmod",
         ];
@@ -164,7 +171,12 @@ mod tests {
         let ignore = b"# output\n/assets\ngen/\n*.o\n".to_vec();
         storage.insert("/w/.gitignore".to_owned(), ignore);
         let scan = Scan::read(&storage, "/w");
-        let expected = ["/w/a.nfmod", "/w/src/assets/c.nfmod", "/w/src/b.nfmod"];
+        let expected = [
+            "/w/a.nfmod",
+            "/w/src/assets/c.nfmod",
+            "/w/src/b.nfmod",
+            "/w/src/target/d.nfmod",
+        ];
         assert_eq!(scan.files(), expected);
         assert!(scan.covers("/w/src/new.nfmod"));
         assert!(!scan.covers("/w/out/new.nfmod"));

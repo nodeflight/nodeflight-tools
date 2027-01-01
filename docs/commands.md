@@ -638,10 +638,11 @@ outport, the answer names the scenarios of the project that have the old name:
   redo and a reload name no scenario.
 - The search covers the directory of the project file and those below it. Scenarios
   elsewhere are not found.
-- The search leaves out hidden directories, `build`, `node_modules`, `out` and `target`,
-  symbolic links to directories, other repositories, exported catalogs, and directories
-  that a `.gitignore` of the repository names without a pattern. It ends after 20000
-  directories, and skips a directory that cannot be read.
+- The search leaves out hidden directories, `build`, `node_modules` and `out`, directories
+  with the file `CACHEDIR.TAG`, such as the output of cargo, symbolic links to directories,
+  other repositories, exported catalogs, and directories that a `.gitignore` of the
+  repository names without a pattern. It ends after 20000 directories, and skips a directory
+  that cannot be read.
 - The comparison compiles the scenario with the graphs that only it lists. The scenario is
   named also when only such a graph has the old name, as for an input or an argument of an
   instance.

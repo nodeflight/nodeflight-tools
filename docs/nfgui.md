@@ -1748,10 +1748,10 @@ project does not name the program.
 - The list has the scenarios in the directory of the project file and below it that name the
   project. The group `Not in Git` below them has those in directories that a `.gitignore` names,
   such as scenarios that a program has written. It is closed at first, unless it is the only one.
-- The list leaves out hidden directories, `build`, `node_modules`, `target`, an `out` that no
-  `.gitignore` names, symbolic links to directories, other repositories and exported catalogs. It
-  ends after 20000 directories, and the group after 2000, where deeper ones come later. A
-  `.gitignore` counts as for the
+- The list leaves out hidden directories, `build`, `node_modules`, an `out` that no `.gitignore`
+  names, directories with the file `CACHEDIR.TAG`, such as the output of cargo, symbolic links to
+  directories, other repositories and exported catalogs. It ends after 20000 directories, and the
+  group after 2000, where deeper ones come later. A `.gitignore` counts as for the
   [search after a rename](commands.md#scenarios-after-a-rename), which leaves out the group.
 - A scenario with an error in its text can be in the list of a project that it does not belong to.
 - The project runs as it is on the screen, also when it is not saved. The scenario and the files

@@ -24,7 +24,10 @@ use nf_core::format::{FileKind, Format};
 use crate::storage::Storage;
 
 /// Directories that hold the output of a build or packages, never scenarios.
-const SKIPPED: [&str; 3] = ["build", "node_modules", "target"];
+const SKIPPED: [&str; 2] = ["build", "node_modules"];
+
+/// File in a directory that a program can fill again, such as the output of cargo.
+const CACHE_TAG: &str = "CACHEDIR.TAG";
 
 /// Directory with output, which can be scenarios that a program has written.
 const OUTPUT: &str = "out";
@@ -51,6 +54,7 @@ struct Pending {
 /// Search in the directory of the project file and those below it. Leaves out:
 ///
 /// - hidden directories, those of [`SKIPPED`], and symbolic links to directories
+/// - directories with the file [`CACHE_TAG`]
 /// - other repositories
 /// - exported catalogs
 /// - what is beyond the limit
@@ -154,7 +158,7 @@ impl<'a, S: Storage> Search<'a, S> {
         let files = self.storage.list(directory).ok()?;
         let mut directories = self.storage.directories(directory).ok()?;
         let has = |name: &str| files.iter().chain(&directories).any(|other| other == name);
-        if has(INDEX_FILE) || (!directory.is_empty() && has(REPOSITORY)) {
+        if has(INDEX_FILE) || has(CACHE_TAG) || (!directory.is_empty() && has(REPOSITORY)) {
             return None;
         }
         let scenarios = files
@@ -271,7 +275,9 @@ mod tests {
             "tests/build/no.nfscen",
             "node_modules/no.nfscen",
             "out/no.nfscen",
-            "target/no.nfscen",
+            "target/CACHEDIR.TAG",
+            "target/debug/no.nfscen",
+            "tests/target/d.nfscen",
             ".cache/no.nfscen",
             "export/catalog.nfcat",
             "export/no.nfscen",
@@ -291,12 +297,18 @@ mod tests {
             "../.gitignore".to_owned(),
             b"/project/tests/above\n".to_vec(),
         );
-        let expected = ["a.nfscen", "tests/assets/c.nfscen", "tests/deep/b.nfscen"];
+        let expected = [
+            "a.nfscen",
+            "tests/assets/c.nfscen",
+            "tests/deep/b.nfscen",
+            "tests/target/d.nfscen",
+        ];
         let with_above = [
             expected[0],
             "tests/above/no.nfscen",
             expected[1],
             expected[2],
+            expected[3],
         ];
         assert_eq!(scenarios(&files), with_above);
         files.insert("../.git/HEAD".to_owned(), Vec::new());
@@ -336,12 +348,14 @@ mod tests {
             "sim/out/b.nfscen",
             "sim/out/deep/out/c.nfscen",
             "sim/out/build/no.nfscen",
+            "sim/out/target/CACHEDIR.TAG",
             "sim/out/target/no.nfscen",
             "sim/out/.cache/no.nfscen",
             "sim/out/export/catalog.nfcat",
             "sim/out/export/no.nfscen",
             "sim/out/clone/.git/HEAD",
             "sim/out/clone/no.nfscen",
+            "target/CACHEDIR.TAG",
             "target/no.nfscen",
             "tests/out/no.nfscen",
         ];

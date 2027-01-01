@@ -229,7 +229,8 @@ the files that the `.nflib` lists, and the findings of the file alone.
 
 The search for description files and projects leaves out:
 
-- directories with the names `build`, `node_modules`, `out` and `target`
+- directories with the names `build`, `node_modules` and `out`
+- directories with the file `CACHEDIR.TAG`, such as the output of cargo
 - hidden directories
 - directories that a `.gitignore` names; patterns with wildcards do not count
 - symbolic links to directories
