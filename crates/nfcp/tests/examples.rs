@@ -158,9 +158,9 @@ fn headers_of_all_examples() {
 
 #[test]
 fn worked_crc() {
-    assert_eq!(frame::crc16(b"123456789"), 0x31c3);
+    assert_eq!(frame::crc16(b"123456789"), 0x29b1);
     let bytes = [0x04, 0x7d, 0x7e, 0x03, 0x17, 0x19, 0x08];
-    let after = [0x4084, 0x63fe, 0x3d9c, 0x4b9d, 0x0679, 0x9ade, 0x7dfb];
+    let after = [0xa174, 0x7ef1, 0xf100, 0xcf5d, 0x1775, 0x94ce, 0x8c35];
     for (end, crc) in after.into_iter().enumerate() {
         assert_eq!(frame::crc16(&bytes[..=end]), crc);
     }
@@ -168,7 +168,7 @@ fn worked_crc() {
 
 #[test]
 fn worked_stuffing() {
-    let expected = unhex("04 7d 5d 7d 5e 03 7d 37 7d 39 08 7d 5d fb 7e");
+    let expected = unhex("04 7d 5d 7d 5e 03 7d 37 7d 39 08 8c 35 7e");
     let bytes = [0x04, 0x7d, 0x7e, 0x03, 0x17, 0x19, 0x08];
     assert_eq!(frame::encode(&bytes), expected);
 }

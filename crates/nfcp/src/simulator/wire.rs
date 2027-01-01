@@ -19,7 +19,7 @@
 
 /// Computes the CRC bit by bit.
 fn crc(bytes: &[u8]) -> u16 {
-    let mut crc: u16 = 0;
+    let mut crc: u16 = 0xffff;
     for &byte in bytes {
         crc ^= u16::from(byte) << 8;
         for _ in 0..8 {

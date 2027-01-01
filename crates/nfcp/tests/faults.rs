@@ -221,7 +221,7 @@ fn rejection_of_another_request_is_ignored() {
     let mut client = client(&simulator);
     let mut session = client.open().unwrap();
     // INVALID_CLASS for class 63, as E9.
-    simulator.send_raw(&[0x00, 0x02, 0xfe, 0x00, 0x04, 0x55, 0xbf, 0x7e]);
+    simulator.send_raw(&[0x00, 0x02, 0xfe, 0x00, 0x04, 0x44, 0xb3, 0x7e]);
     session.identity().unwrap();
 }
 

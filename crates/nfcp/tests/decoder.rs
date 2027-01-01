@@ -216,7 +216,7 @@ fn drops_with_reason() {
     let dropped = Received::Dropped;
     let good = frame::encode(&[2, 0, 1]);
     let packet = Received::Packet(vec![2, 0, 1]);
-    let cases: [(Vec<u8>, Vec<Received>); 6] = [
+    let cases: [(Vec<u8>, Vec<Received>); 8] = [
         // The bytes before the first boundary, even of a whole frame.
         (good.clone(), vec![dropped(Dropped::Unsynchronized)]),
         (
@@ -233,7 +233,25 @@ fn drops_with_reason() {
         ),
         (
             [&[0x7e, 0x7e, 0x7e][..], &good].concat(),
-            vec![dropped(Dropped::Unsynchronized), packet],
+            vec![dropped(Dropped::Unsynchronized), packet.clone()],
+        ),
+        // A frame without its boundary, then another one.
+        (
+            [&[0x7e][..], &good[..good.len() - 1], &good, &good].concat(),
+            vec![
+                dropped(Dropped::Unsynchronized),
+                dropped(Dropped::Checksum),
+                packet.clone(),
+            ],
+        ),
+        // A break of the line before a frame.
+        (
+            [&[0x7e, 0x00, 0x00][..], &good, &good].concat(),
+            vec![
+                dropped(Dropped::Unsynchronized),
+                dropped(Dropped::Checksum),
+                packet.clone(),
+            ],
         ),
         (
             vec![0x7e, 0x01, 0x7e],

@@ -53,9 +53,12 @@ const CRC_TABLE: [u16; 256] = {
     table
 };
 
-/// Computes the CRC-16/XMODEM of `data`.
+/// Computes the CRC-16/IBM-3740 of `data`.
+///
+/// Its start value is not 0. The CRC of a packet and its CRC is 0, so a lost
+/// boundary or 0x00 before a frame would pass the check otherwise.
 pub fn crc16(data: &[u8]) -> u16 {
-    data.iter().fold(0, |crc: u16, byte| {
+    data.iter().fold(0xffff, |crc: u16, byte| {
         let [high, _] = crc.to_be_bytes();
         (crc << 8) ^ CRC_TABLE[usize::from(high ^ byte)]
     })
