@@ -842,9 +842,9 @@ impl ClientDialog {
         let switch = ui.add_enabled(document.client().link().is_some(), switch);
         let is_changed = switch.changed();
         switch.on_disabled_hover_text("Choose Read or Edit first");
-        let effect = "State, schedules, params and log of any device that you connect. No chip ID \
-                      and no port, but the log goes to the client as it is. Off again when the \
-                      access ends";
+        let effect = "State, schedules, params, log and live values of any device that you connect. \
+                      Live values load its processor while they are read. No chip ID and no port, \
+                      but the log goes to the client as it is. Off again when the access ends";
         ui.indent("device", |ui| ui.add(Label::new(effect).wrap()));
         is_changed.then_some(ClientAnswer::ShareDevice(is_shared))
     }
