@@ -91,6 +91,7 @@ pub(super) fn argument(kind: &ArgumentKind) -> String {
             list([Some(format!("schedule, {}", port.direction())), more])
         }
         ArgumentKind::Text { .. } => "text".to_owned(),
+        ArgumentKind::Instance { module } => format!("name of a {module} block"),
         ArgumentKind::Link {
             signal: own,
             downsample,

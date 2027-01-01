@@ -391,7 +391,9 @@ impl<'c> Semantics<'c> {
                     let fault = check_constant(&argument.name, constant, word)?;
                     effects.out_of_range = effects.out_of_range.or(fault);
                 }
-                ArgumentKind::Link { .. } | ArgumentKind::Text { .. } => {}
+                ArgumentKind::Link { .. }
+                | ArgumentKind::Text { .. }
+                | ArgumentKind::Instance { .. } => {}
             }
         }
         let followed = module.divider().and_then(|own| words.get(own.source));

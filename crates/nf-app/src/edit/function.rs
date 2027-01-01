@@ -116,7 +116,9 @@ impl Draft<'_> {
                         ArgumentKind::Schedule { .. } => Some(Part::Schedule),
                         ArgumentKind::Peripheral { .. } => Some(Part::Peripheral),
                         ArgumentKind::Link { .. } if word.starts_with('@') => Some(Part::Param),
-                        ArgumentKind::Link { .. } => Some(Part::Block),
+                        ArgumentKind::Link { .. } | ArgumentKind::Instance { .. } => {
+                            Some(Part::Block)
+                        }
                         ArgumentKind::Const(_) | ArgumentKind::Text { .. } => None,
                     };
                 }

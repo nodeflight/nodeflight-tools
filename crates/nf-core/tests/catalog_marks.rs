@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Marks of module descriptions: `downsample` of a link, `rate` and `any_stage` of a schedule.
+//! Marks of module descriptions: `downsample` of a link, `rate` and `any_stage` of a schedule,
+//! `instance` of a string.
 
 mod common;
 
@@ -301,5 +302,82 @@ fn a_schedule_of_any_stage_has_a_mark() {
     assert_eq!(
         errors(NAME, &first),
         ["6:34: [schema error]: Unexpected any_stage in version 1, expected version 2"]
+    );
+}
+
+#[test]
+fn a_string_that_names_a_block_has_the_module() {
+    let plain = "arg by kind=scheduler dir=in {";
+    let with = |kind: &str| replace(FULL, plain, &format!("arg by {kind} {{"));
+    let kind = |catalog: &Catalog| {
+        let module = modules(catalog).get("m").expect("module exists");
+        module.arguments[2].kind.clone()
+    };
+    let marked = read(&with("kind=string instance=plain"));
+    let module = "plain".to_owned();
+    assert_eq!(kind(&marked), ArgumentKind::Instance { module });
+    let bare = read(&with("kind=string"));
+    assert_eq!(kind(&bare), ArgumentKind::Text { optional: false });
+    for (own, other) in [(&marked, &bare), (&bare, &marked)] {
+        assert_eq!(modules(own).check_compatible(modules(other), ["m"]), []);
+    }
+
+    let other = |shown: &str| {
+        format!("[reference error]: Invalid instance {shown}, expected another module of the file")
+    };
+    for (kind, column, expected) in [
+        ("kind=string instance=none", 24, other("none")),
+        ("kind=string instance=m", 24, other("m")),
+        (
+            "kind=string instance=1",
+            24,
+            "[schema error]: Invalid name 1".to_owned(),
+        ),
+        (
+            "kind=string instance=plain optional=#true",
+            24,
+            "[schema error]: Unexpected optional beside instance of arg by".to_owned(),
+        ),
+        (
+            "kind=link type=bool instance=plain",
+            32,
+            "[schema error]: Unknown property instance".to_owned(),
+        ),
+    ] {
+        let expected = format!("6:{column}: {expected}");
+        assert_eq!(errors(NAME, &with(kind)), [expected], "{kind}");
+    }
+    let first = replace(
+        &with("kind=string instance=plain"),
+        "version=2",
+        "version=1",
+    );
+    assert_eq!(
+        errors(NAME, &first),
+        ["6:24: [schema error]: Unexpected instance in version 1, expected version 2"]
+    );
+}
+
+/// The line of a naming block comes after all groups of the stage.
+#[test]
+fn a_module_that_names_a_block_has_no_schedule_and_no_name() {
+    let name = "kind=string instance=plain {";
+    let plain = "arg by kind=scheduler dir=in {";
+    let with = replace(FULL, plain, &format!("arg by {name}"));
+    let run = replace(
+        &with,
+        "arg slow kind=scheduler dir=out rate=111.1 optional=#true",
+        "arg slow kind=scheduler dir=in optional=#true",
+    );
+    assert_eq!(
+        errors(NAME, &run),
+        ["6:24: [reference error]: Unexpected instance in m, runs on schedule"]
+    );
+    let chain = format!(
+        "{with}module other {{\n    doc \"O.\"\n    arg m kind=string instance=m {{ doc \"M.\"; }}\n}}\n"
+    );
+    assert_eq!(
+        errors(NAME, &chain),
+        ["21:23: [reference error]: Invalid instance m, has argument with instance"]
     );
 }

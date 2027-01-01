@@ -477,6 +477,8 @@ fn description_files_suggest_their_words() {
         ("arg a kind=scheduler dir=out |", &["rate", "optional"]),
         ("arg a kind=scheduler dir=in |", &["any_stage", "optional"]),
         ("arg a kind=scheduler dir=|", &["in", "out"]),
+        ("arg a kind=string |", &["instance", "optional"]),
+        ("arg a kind=string instance=m |", &[]),
         ("arg a kind=const type=bool |", &["default", "optional"]),
         (
             "output o type=|",

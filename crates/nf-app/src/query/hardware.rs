@@ -226,6 +226,12 @@ pub enum ArgumentKind {
         #[serde(skip_serializing_if = "is_false")]
         optional: bool,
     },
+    #[serde(rename = "string")]
+    Instance {
+        /// Module of the blocks that the string names.
+        #[serde(rename = "instance")]
+        module: String,
+    },
 }
 
 /// Writes the property `optional`, `list` with the least number of links, or none.
@@ -655,6 +661,9 @@ impl ArgumentKind {
             }
             catalog::ArgumentKind::Text { optional } => Self::String {
                 optional: *optional,
+            },
+            catalog::ArgumentKind::Instance { module } => Self::Instance {
+                module: module.clone(),
             },
         }
     }

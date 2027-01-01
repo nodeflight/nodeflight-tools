@@ -228,6 +228,7 @@ fn argument(
         ArgumentKind::Peripheral { .. }
         | ArgumentKind::Const(_)
         | ArgumentKind::Text { .. }
+        | ArgumentKind::Instance { .. }
         | ArgumentKind::Link { .. } => None,
     };
     // Whether there is a list does not need the list.

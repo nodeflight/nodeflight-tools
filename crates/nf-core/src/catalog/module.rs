@@ -31,7 +31,8 @@ use super::units::Units;
 use crate::diagnostic::Diagnostic;
 use crate::format::Format;
 use crate::reader::{
-    Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, integer, property, show,
+    Location, ParsedFile, QUANTITY, RANGE, REFERENCE, Reader, SCHEMA, identifier, integer,
+    property, show,
 };
 use crate::schema::field::Keyword;
 use crate::schema::types::ArgumentValue;
@@ -123,6 +124,8 @@ pub enum ArgumentKind {
     Const(Constant),
     /// Any word.
     Text { optional: bool },
+    /// Name of a block of another module, whose line stands before in the same stage.
+    Instance { module: String },
 }
 
 /// Peripheral that an argument takes, with what the module asks of the hardware that the
@@ -326,6 +329,18 @@ pub enum Omission<T> {
 }
 
 impl Module {
+    /// Returns whether an argument names a block of another module.
+    fn names_blocks(&self) -> bool {
+        let mut arguments = self.arguments.iter();
+        arguments.any(|argument| matches!(argument.kind, ArgumentKind::Instance { .. }))
+    }
+
+    /// Returns whether a schedule runs the blocks of the module.
+    fn runs_on_schedule(&self) -> bool {
+        let mut arguments = self.arguments.iter();
+        arguments.any(|argument| argument.kind.direction() == Some(Direction::In))
+    }
+
     /// Returns the arguments that are inputs of a block. A list stands for all its inputs.
     pub fn links(&self) -> impl Iterator<Item = &Argument> {
         let arguments = self.arguments.iter();
@@ -494,7 +509,11 @@ impl ArgumentKind {
                 port: SchedulePort::Out { .. },
                 ..
             } => Some(TopRole::ScheduleSource),
-            Self::Schedule { .. } | Self::Link { .. } | Self::Const(_) | Self::Text { .. } => None,
+            Self::Schedule { .. }
+            | Self::Link { .. }
+            | Self::Const(_)
+            | Self::Text { .. }
+            | Self::Instance { .. } => None,
         }
     }
 
@@ -503,7 +522,10 @@ impl ArgumentKind {
         match self {
             Self::Link { signal, .. } => signal.quantity(),
             Self::Const(constant) => constant.quantity(),
-            Self::Peripheral { .. } | Self::Schedule { .. } | Self::Text { .. } => None,
+            Self::Peripheral { .. }
+            | Self::Schedule { .. }
+            | Self::Text { .. }
+            | Self::Instance { .. } => None,
         }
     }
 
@@ -513,7 +535,10 @@ impl ArgumentKind {
         match self {
             Self::Link { signal, .. } => signal.measure(),
             Self::Const(constant) => constant.measure(),
-            Self::Peripheral { .. } | Self::Schedule { .. } | Self::Text { .. } => None,
+            Self::Peripheral { .. }
+            | Self::Schedule { .. }
+            | Self::Text { .. }
+            | Self::Instance { .. } => None,
         }
     }
 
@@ -530,9 +555,11 @@ impl ArgumentKind {
     pub fn direction(&self) -> Option<Direction> {
         match self {
             Self::Schedule { port, .. } => Some(port.direction()),
-            Self::Peripheral { .. } | Self::Link { .. } | Self::Const(_) | Self::Text { .. } => {
-                None
-            }
+            Self::Peripheral { .. }
+            | Self::Link { .. }
+            | Self::Const(_)
+            | Self::Text { .. }
+            | Self::Instance { .. } => None,
         }
     }
 
@@ -556,6 +583,7 @@ impl ArgumentKind {
     pub fn presence(&self) -> Presence {
         let is_optional = match self {
             Self::Link { presence, .. } => return *presence,
+            Self::Instance { .. } => return Presence::Required,
             Self::Peripheral { optional, .. }
             | Self::Schedule { optional, .. }
             | Self::Text { optional } => *optional,
@@ -974,8 +1002,8 @@ impl Modules {
 enum Version {
     One,
     /// Adds the types `arming` and `heartbeat`, the properties `size`, `list` and `unit`, those of a
-    /// peripheral for shared hardware, `any_stage` of a schedule, `privileged` of a module, and
-    /// the nodes `class`, `warning` and `symbol`.
+    /// peripheral for shared hardware, `any_stage` of a schedule, `instance` of a string,
+    /// `privileged` of a module, and the nodes `class`, `warning` and `symbol`.
     Two,
 }
 
@@ -1008,6 +1036,7 @@ pub(super) fn read(
 ) -> Option<Vec<Module>> {
     file.read(Format::Modules, errors, |reader, header, nodes| {
         let version = Version::of(header);
+        let errors = reader.error_count();
         let mut modules = Vec::new();
         let mut names = BTreeSet::new();
         for node in nodes {
@@ -1022,6 +1051,10 @@ pub(super) fn read(
         }
         if nodes.is_empty() {
             reader.missing_node(header, "module");
+        }
+        // A module with an error may be the one that an argument names.
+        if reader.error_count() == errors {
+            check_instances(reader, nodes, &modules);
         }
         Some(modules)
     })
@@ -1122,6 +1155,37 @@ fn check_privileged(reader: &mut Reader<'_>, module: &Node, version: Version) {
         && version.has(reader, value.span, "privileged")
     {
         reader.bool(&value);
+    }
+}
+
+/// Checks that each `instance` is the name of another module of the file. `modules` are those of
+/// `nodes`, in their order.
+///
+/// The compiler writes the lines of the naming blocks after all others of the stage. That is
+/// valid only for blocks without a place in the execution order that no block names.
+fn check_instances(reader: &mut Reader<'_>, nodes: &[Node], modules: &[Module]) {
+    for (node, module) in nodes.iter().zip(modules) {
+        for argument in node.children() {
+            let Some(instance) = property(argument, "instance") else {
+                continue;
+            };
+            let shown = crate::reader::show(&instance.value);
+            let name = identifier(&instance.value);
+            let named = modules.iter().find(|own| Some(&own.name) == name.as_ref());
+            let headline = match named {
+                Some(named) if named.name != module.name => {
+                    if named.names_blocks() {
+                        format!("Invalid instance {shown}, has argument with instance")
+                    } else if module.runs_on_schedule() {
+                        format!("Unexpected instance in {}, runs on schedule", module.name)
+                    } else {
+                        continue;
+                    }
+                }
+                _ => format!("Invalid instance {shown}, expected another module of the file"),
+            };
+            reader.error(instance.span, REFERENCE, headline);
+        }
     }
 }
 
@@ -1398,9 +1462,12 @@ impl<'n> Item<'n> {
                 }
             }
             Kind::String => {
-                reader.properties(node, &["kind", "optional"]);
-                ArgumentKind::Text {
-                    optional: optional?,
+                reader.properties(node, &["kind", "instance", "optional"]);
+                match property(node, "instance") {
+                    Some(module) => self.instance(reader, &module, optional?)?,
+                    None => ArgumentKind::Text {
+                        optional: optional?,
+                    },
                 }
             }
             Kind::Link => {
@@ -1443,6 +1510,25 @@ impl<'n> Item<'n> {
                 ArgumentKind::Const(self.constant(reader, optional)?)
             }
         })
+    }
+
+    /// Reads the module whose blocks a string names. [`check_instances`] looks for the module.
+    fn instance(
+        &self,
+        reader: &mut Reader<'_>,
+        module: &Spanned<Value>,
+        is_optional: bool,
+    ) -> Option<ArgumentKind> {
+        if !self.version.has(reader, module.span, "instance") {
+            return None;
+        }
+        let name = reader.identifier(module)?;
+        if is_optional {
+            let headline = format!("Unexpected optional beside instance of {}", self.shown());
+            reader.error(module.span, SCHEMA, headline);
+            return None;
+        }
+        Some(ArgumentKind::Instance { module: name })
     }
 
     /// Reads the type of a peripheral and what the module asks of it.

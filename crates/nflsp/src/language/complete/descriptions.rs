@@ -141,7 +141,13 @@ pub fn properties(format: Format, parents: &[&str], node: &OpenNode) -> Vec<Prop
                 all.push(("optional", BOOL));
                 all
             }
-            Some("string") => vec![("kind", KINDS), ("optional", BOOL)],
+            Some("string") => {
+                let mut all: Vec<Property> = vec![("kind", KINDS), ("instance", &[])];
+                if node.property("instance").is_none() {
+                    all.push(("optional", BOOL));
+                }
+                all
+            }
             kind => {
                 let is_const = kind == Some("const");
                 let types: &[&str] = if is_const {

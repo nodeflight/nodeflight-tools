@@ -189,7 +189,7 @@ fn arguments_of(module: &Module) -> Vec<Signature<'_>> {
                 ArgumentKind::Schedule { port, .. } => Shape::Schedule(port.direction()),
                 ArgumentKind::Link { signal, .. } => Shape::Link(signal.link_type()),
                 ArgumentKind::Const(constant) => Shape::Const(constant.value_type()),
-                ArgumentKind::Text { .. } => Shape::Text,
+                ArgumentKind::Text { .. } | ArgumentKind::Instance { .. } => Shape::Text,
             },
             presence: argument.kind.presence(),
         });

@@ -914,7 +914,7 @@ impl<'p> Resolver<'_, 'p> {
                 };
                 Value::Constant(checked.map_err(|error| self.rejected(span, error))?)
             }
-            ArgumentKind::Text { .. } => {
+            ArgumentKind::Text { .. } | ArgumentKind::Instance { .. } => {
                 let text = text("string")?;
                 // `-` stands for a left-out argument. The other characters
                 // have no spelling in a netlist.

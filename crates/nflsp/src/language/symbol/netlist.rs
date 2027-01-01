@@ -138,6 +138,9 @@ impl Names<'_> {
                     self.local(word, LocalKind::Schedule, Role::Reference);
                 }
                 ArgumentKind::Link { .. } => self.link(word),
+                ArgumentKind::Instance { .. } => {
+                    self.local(word, LocalKind::Block, Role::Reference);
+                }
                 ArgumentKind::Const(_) | ArgumentKind::Text { .. } => {}
             }
         }

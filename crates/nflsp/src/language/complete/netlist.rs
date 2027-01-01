@@ -226,6 +226,11 @@ fn argument(
                 found.add(Form::Plain, CompletionKind::Word, &default, &detail);
             }
         }
+        ArgumentKind::Instance { module } => {
+            for (name, _) in names(Keyword::Mod).iter().filter(|(_, own)| own == module) {
+                found.add(Form::Plain, CompletionKind::Name, name, module);
+            }
+        }
         ArgumentKind::Text { .. } => {}
     }
     if argument.kind.is_optional() {

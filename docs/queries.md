@@ -269,7 +269,7 @@ it as well; a change of another file of the catalog does not.
 | `scheduler` | `dir`: `in` for a schedule that runs the block, `out` for one that it is the source of, then with the `rate` in Hz if the module fixes it. `"any_stage": true` for a schedule that can be one of an [earlier stage](formats/descriptions.md#schedules-of-any-stage) |
 | `link` | `type`: `float`, `int`, `bool`, `arming` or `heartbeat`. For a number `quantity`, `min` and `max`. `size` for a [vector](formats/descriptions.md#vectors) of floats: the number of its values, without `min` and `max`. `unit`, see below. `"downsample": true` for an input that is meant to read single samples of a faster source |
 | `const` | `type`: `float`, `int` or `bool`. For a number `quantity`, `min` and `max`. `unit`, see below. `default` |
-| `string` | |
+| `string` | `instance` for the [name of a block](formats/descriptions.md#names-of-blocks): the module of the block |
 
 An `output` has the `type` with the same fields, without `downsample`.
 

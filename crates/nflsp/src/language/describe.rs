@@ -193,6 +193,7 @@ pub fn argument_kind(kind: &ArgumentKind, units: Option<&Units>) -> String {
             ("const", parts, last)
         }
         ArgumentKind::Text { .. } => ("string", Vec::new(), None),
+        ArgumentKind::Instance { module } => ("string", vec![format!("name of {module}")], None),
     };
     match last {
         Some(last) => parts.push(last),

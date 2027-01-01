@@ -446,7 +446,9 @@ impl<'c> Reader<'c> {
                 Tag::Board => Value::Board(word.to_owned()),
                 Tag::Own(index) => Value::Peripheral(*index),
             },
-            ArgumentKind::Text { .. } => Value::Constant(ArgumentValue::Text(word.to_owned())),
+            ArgumentKind::Text { .. } | ArgumentKind::Instance { .. } => {
+                Value::Constant(ArgumentValue::Text(word.to_owned()))
+            }
             ArgumentKind::Const(constant) => Value::Constant(match constant {
                 Constant::Float { .. } => {
                     ArgumentValue::Number(Real::new(word.parse().ok()?)?.literal().clone())

@@ -30,7 +30,8 @@ A module file has `nodeflight-modules version=1` or `version=2`. Every other
 format has version 1 only. Version 2 adds the types `arming` and `heartbeat`, the property
 [`size`](#vectors), the property [`list`](#lists-of-inputs), the property
 [`unit`](#units-of-angular-velocities), the property
-[`any_stage`](#schedules-of-any-stage), `privileged` of a `module` and the nodes
+[`any_stage`](#schedules-of-any-stage), the property
+[`instance`](#names-of-blocks), `privileged` of a `module` and the nodes
 `class`, `warning` and `symbol`; they are errors in a file of version 1. A catalog can
 have files of both versions.
 
@@ -139,6 +140,31 @@ arg schedule_in kind=scheduler dir=in any_stage=#true { doc "Schedule whose runs
   `#false`.
 - A catalog in which no argument has the mark is one of an older firmware. The tools then accept a
   schedule of an earlier stage for each argument.
+
+## Names of blocks
+
+`instance=<module>` marks a string that is the name of a block of this module. A recorder and the
+lines that name its values have this relation:
+
+```kdl
+module recorder {
+    doc "Records samples on a disk."
+    // Arguments
+}
+
+module rec_f {
+    doc "Adds a float to the samples of a recorder."
+    arg recorder kind=string instance=recorder { doc "Name of the recorder."; }
+    arg value kind=link type=float quantity="x" { doc "Value."; }
+}
+```
+
+- The value is the name of another module of the same file.
+- The property is valid with `kind=string` in version 2, without `optional=#true`.
+- No schedule runs a module with the property: it has no `kind=scheduler dir=in`. No other module
+  names one of its blocks. The compiler can thus write its lines after all others of the stage.
+- The device needs the `mod` line of the named block before the line with the argument, in the
+  same stage.
 
 ## Shared hardware
 
