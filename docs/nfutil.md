@@ -908,8 +908,11 @@ title of a mark, which browsers show under the pointer, has the details.
 - Below the top graph, a wire has the marks of all instances of the graph. The
   title begins with the name of the instance.
 - The legend below the diagram lists the schedules of the blocks with their
-  stripes and dots, for the top graph also with their rates, and the marks in use, those of
-  dangerous blocks and wires of the type `arming` included.
+  stripes, dots and rates, and the marks in use, those of dangerous blocks and wires of
+  the type `arming` included.
+- Below the top graph, a schedule has the rates of all instances, each once:
+  `loop, 500 Hz, 1000 Hz`. After three rates follows `…`. `unknown rate` stands for the
+  instances without a known rate, beside known ones.
 - Without a resolution of every block of the project, or for a graph without
   instances, no wire has a mark.
 

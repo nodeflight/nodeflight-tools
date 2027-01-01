@@ -389,6 +389,42 @@ fn a_wire_has_the_quantities_of_all_instances() {
     assert_eq!(texts(&below, "q"), ["length", "time"]);
 }
 
+#[test]
+fn a_schedule_port_has_the_rates_of_all_instances() {
+    let name = |text: &str| Name::new(text).expect("name is valid");
+    let text_of = |rates: &[&str]| {
+        let schedule = |index: usize| name(&format!("s{index}"));
+        let instances = (0..rates.len()).map(|index| Instance {
+            name: HierarchicalName::new(&format!("i{index}")).expect("name is valid"),
+            schedules: BTreeMap::from([(name("loop"), schedule(index))]),
+            params: BTreeMap::new(),
+        });
+        let known = rates.iter().enumerate().filter(|(_, rate)| **rate != "-");
+        let computed = Computed {
+            rates: known
+                .map(|(index, rate)| (schedule(index), (*rate).to_owned()))
+                .collect(),
+            instances: BTreeMap::from([("a.nfgraph".to_owned(), instances.collect())]),
+            ..Computed::default()
+        };
+        let annotations = Annotations::of_instances(&computed, "a.nfgraph");
+        annotations.rate("loop").map(str::to_owned)
+    };
+    for (rates, expected) in [
+        (&["111.1", "111.1"][..], Some("111.1 Hz")),
+        (&["8000", "500", "1000"], Some("500 Hz, 1000 Hz, 8000 Hz")),
+        (
+            &["8000", "500", "1000", "50"],
+            Some("50 Hz, 500 Hz, 1000 Hz, …"),
+        ),
+        (&["-", "1000"], Some("1000 Hz, unknown rate")),
+        (&["-", "-"], None),
+        (&[], None),
+    ] {
+        assert_eq!(text_of(rates).as_deref(), expected, "{rates:?}");
+    }
+}
+
 /// Xorshift generator, so that every run draws the same graphs.
 struct Random(u64);
 

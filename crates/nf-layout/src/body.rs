@@ -333,7 +333,7 @@ impl<'a> GraphDiagram<'a> {
                 _ => ScheduleLook::Stripe,
             };
             let text = match annotations.rate(name) {
-                Some(rate) => format!("{name}, {rate} Hz"),
+                Some(rate) => format!("{name}, {rate}"),
                 None => name.to_owned(),
             };
             let style = ScheduleStyle::of(self.graph(), name)?;

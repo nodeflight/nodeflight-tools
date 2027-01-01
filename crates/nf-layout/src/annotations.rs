@@ -28,7 +28,7 @@ use crate::diagram::{NodeId, WireId};
 pub struct Annotations {
     /// Marks of the wires, by the block and the input that they feed.
     marks: BTreeMap<(String, String), BTreeSet<Mark>>,
-    /// Rates in Hz by schedule of the graph.
+    /// Texts of the rates by schedule of the graph.
     rates: BTreeMap<String, String>,
     /// Quantities by the block and the input that they reach.
     quantities: BTreeMap<(String, String), BTreeSet<String>>,
@@ -59,7 +59,7 @@ impl Annotations {
     /// Returns the values of the top graph.
     pub fn of_top(computed: &Computed) -> Self {
         let rates = computed.rates.iter();
-        let rates = rates.map(|(name, rate)| (name.to_string(), rate.clone()));
+        let rates = rates.map(|(name, rate)| (name.to_string(), format!("{rate} Hz")));
         Self {
             marks: marks(computed, |instance| instance.is_none()),
             rates: rates.collect(),
@@ -70,8 +70,8 @@ impl Annotations {
     }
 
     /// Returns the values of the graph with the project path `path` below the
-    /// top graph. A wire has the marks and the quantities of all instances. A schedule
-    /// port has no rate, since the instances can differ.
+    /// top graph. A wire has the marks and the quantities of all instances, and a
+    /// schedule port has their rates.
     pub fn of_instances(computed: &Computed, path: &str) -> Self {
         let instances = computed.instances.get(path).into_iter().flatten();
         let names: BTreeSet<&str> = instances.map(|instance| instance.name.as_str()).collect();
@@ -85,7 +85,7 @@ impl Annotations {
         }
         Self {
             marks: marks(computed, is_drawn),
-            rates: BTreeMap::new(),
+            rates: port_rates(computed, path),
             quantities: quantities(computed, is_drawn),
             outports,
         }
@@ -123,10 +123,45 @@ impl Annotations {
         }
     }
 
-    /// Returns the rate of a schedule in Hz, when it is known.
+    /// Returns the rate of a schedule with its unit, when it is known: for a schedule
+    /// port, the different rates of the instances.
     pub fn rate(&self, schedule: &str) -> Option<&str> {
         self.rates.get(schedule).map(String::as_str)
     }
+}
+
+/// Returns the rates of the schedule ports of the graph `path`, as text. Each different
+/// rate is there once, and instances of unknown rate count as one more. A port whose
+/// rate no instance knows is not there.
+fn port_rates(computed: &Computed, path: &str) -> BTreeMap<String, String> {
+    /// Limit of the rates in a text, which keeps the legend narrow.
+    const SHOWN: usize = 3;
+    let mut ports: BTreeMap<&str, BTreeSet<Option<&str>>> = BTreeMap::new();
+    for instance in computed.instances.get(path).into_iter().flatten() {
+        for (port, schedule) in &instance.schedules {
+            let rate = computed.rates.get(schedule).map(String::as_str);
+            ports.entry(port.as_str()).or_default().insert(rate);
+        }
+    }
+    let texts = ports.into_iter().filter_map(|(port, rates)| {
+        let has_unknown = rates.contains(&None);
+        let mut known: Vec<&str> = rates.into_iter().flatten().collect();
+        if known.is_empty() {
+            return None;
+        }
+        let number = |rate: &str| rate.parse::<f64>().unwrap_or(f64::INFINITY);
+        known.sort_by(|a, b| number(a).total_cmp(&number(b)));
+        let shown = known.iter().take(SHOWN);
+        let mut parts: Vec<String> = shown.map(|rate| format!("{rate} Hz")).collect();
+        if known.len() > SHOWN {
+            parts.push("…".to_owned());
+        }
+        if has_unknown {
+            parts.push("unknown rate".to_owned());
+        }
+        Some((port.to_owned(), parts.join(", ")))
+    });
+    texts.collect()
 }
 
 /// Collects the marks of the blocks in the instances that `is_drawn` accepts.
