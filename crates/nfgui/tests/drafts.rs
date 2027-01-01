@@ -332,3 +332,54 @@ fn an_input_takes_the_values_of_a_record() {
     editor.press("Run");
     editor.wait_for(COMPLETED);
 }
+
+/// Opens the example with a subsystem.
+fn open_loop() -> (TempDir, Window) {
+    let examples = programs::examples(&programs::fixtures().join("sim/catalog"));
+    let project = examples.path().join("examples/loop-sim/loop-sim.nfproj");
+    let mut window = open(&project, Some(Path::new("/bin/true")));
+    window.editor.wait_for("step.nfscen");
+    (examples, window)
+}
+
+#[test]
+fn selected_blocks_run_without_the_others() {
+    let (_examples, mut window) = open_loop();
+    let editor = &mut window.editor;
+    editor.select("ctrl");
+    editor.select_more(&["plant"]);
+    editor.choose(editor.center("plant"), "Simulate");
+    editor.wait_for("Curve of err.out");
+    editor.settle();
+    assert!(editor.has("Runs 2 blocks: ctrl, plant"));
+    assert!(!editor.has("Curve of setpoint"));
+    editor.push("Set others to 0");
+    assert_eq!(editor.value("Rate of loop"), "1000");
+    assert!(is_ready(editor));
+}
+
+#[test]
+fn the_menu_of_a_wire_records_its_signal() {
+    const RECORD: &str = "Record in simulation";
+    let (_examples, mut window) = open_loop();
+    let editor = &mut window.editor;
+    editor.choose(editor.center("err: out"), RECORD);
+    assert!(editor.has_part("No draft in panel Simulation"));
+    editor.press(NEW);
+    editor.wait_for("Curve of setpoint");
+    editor.settle();
+    assert!(editor.has("Recorded signals: 1"));
+    editor.choose(editor.center("err: out"), RECORD);
+    assert!(editor.has("Recorded signals: 2"));
+    // A second time changes nothing.
+    editor.choose(editor.center("err: out"), RECORD);
+    assert!(editor.has("Recorded signals: 2"));
+
+    // In the subsystem, the signal has the name of its block there.
+    editor.double_click("ctrl");
+    editor.settle();
+    editor.choose(editor.center("p: out"), RECORD);
+    assert!(editor.has("Recorded signals: 3") && editor.has("ctrl/p.out"));
+    editor.push("Set others to 0");
+    assert!(is_ready(editor));
+}

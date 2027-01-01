@@ -452,6 +452,7 @@ fn a_menu_offers_what_its_target_can_do() {
         "Cut",
         "Duplicate",
         "Create subsystem",
+        "Simulate",
         "Delete e",
     ];
     let sides = ["left", "right", "top", "bottom"].map(|side| format!("Port on side {side}"));
@@ -480,6 +481,7 @@ fn a_menu_offers_what_its_target_can_do() {
                 "Route automatically".to_owned(),
                 "Replace by label".to_owned(),
                 "Plot signal".to_owned(),
+                "Record in simulation".to_owned(),
                 "Disconnect w.t".to_owned(),
             ],
         ),

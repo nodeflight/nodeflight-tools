@@ -29,7 +29,7 @@ use std::thread;
 
 use nf_app::ScenarioList;
 use nf_core::Shown;
-use nf_core::model::{ProjectPath, SignalReference, SourceFile};
+use nf_core::model::{GraphReference, ProjectPath, SignalReference, SourceFile};
 use nf_core::netlist::Directory;
 use nf_sim::SimulationError;
 
@@ -136,6 +136,25 @@ impl SimulationPanel {
     pub fn drop_draft(&mut self) {
         self.drafting = Drafting::None;
         self.chosen = self.chosen.take().filter(|chosen| *chosen != Choice::Draft);
+    }
+
+    /// Returns the graph of the draft, `None` in it for the top graph.
+    pub fn draft_graph(&self) -> Option<Option<GraphReference>> {
+        match &self.drafting {
+            Drafting::None => None,
+            Drafting::Catalog(beginning) => Some(beginning.graph.clone()),
+            Drafting::Open(sketch) => Some(sketch.draft.graph.clone()),
+        }
+    }
+
+    /// Lets the draft record a signal, and selects the draft.
+    pub fn record(&mut self, signal: &SignalReference) -> Result<(), &'static str> {
+        let Drafting::Open(sketch) = &mut self.drafting else {
+            return Err("The draft has no catalog");
+        };
+        sketch.record(signal)?;
+        self.chosen = Some(Choice::Draft);
+        Ok(())
     }
 
     /// Takes the directory of a catalog for the draft. Fails for one without a path from the

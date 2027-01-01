@@ -32,6 +32,8 @@ pub struct Simulated {
     panel: PlotPanel,
     /// Signals of the scenario in the records, the checked ones first.
     recorded: Vec<Recorded>,
+    /// Channels that repeat one of `recorded`. The list has them, and nothing shows them at first.
+    copies: Vec<Name>,
 }
 
 impl Simulated {
@@ -43,11 +45,13 @@ impl Simulated {
             scenario,
             files,
             signals: recorded,
+            copies,
         } = curves;
         let mut own = Self {
             scenario,
             panel: PlotPanel::of_files(Files::new(files)?),
             recorded,
+            copies,
         };
         match last.filter(|last| last.scenario == own.scenario) {
             Some(last) => own.follow(last, plotted),
@@ -136,7 +140,9 @@ impl Simulated {
         let first = self.recorded.iter().filter(is_plotted);
         let recorded = first.chain(&self.recorded);
         let recorded = recorded.map(|own| own.signal.name.clone());
-        let names: Vec<_> = recorded.chain(self.names()).collect();
+        let others = self.names().into_iter();
+        let others = others.filter(|name| !self.copies.contains(name));
+        let names: Vec<_> = recorded.chain(others).collect();
         for name in names {
             if self.panel.signals().iter().count() == MAX_SIGNALS {
                 break;

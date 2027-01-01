@@ -680,6 +680,8 @@ fn the_native_firmware_runs_a_scenario() {
     editor.press("Run");
     editor.wait_for("step.nfscen: passed");
     editor.settle();
+    // The block for a record in the graph has the signal of the scenario again.
+    assert!(editor.has("Remove plant.out") && !editor.has("Remove plant"));
     tick(&mut editor, "ctrl.u");
     assert!(!editor.has(CONTROL));
     plot(&mut editor, "ctrl: u");

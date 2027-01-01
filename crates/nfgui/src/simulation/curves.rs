@@ -50,6 +50,8 @@ pub struct Curves {
     pub files: Vec<File>,
     /// Signals of the scenario in the records, the checked ones first.
     pub signals: Vec<Recorded>,
+    /// Channels of blocks of the graph that have the values of one of `signals`.
+    pub copies: Vec<nf_record::Name>,
 }
 
 /// Signal that a scenario records.
@@ -209,14 +211,46 @@ pub fn read(
         files.iter().any(|file| file.name() == schedule)
     });
     let signals = outputs.filter_map(|output| known.recorded(output, tested));
+    let copies = known.copies();
     Ok(Curves {
         scenario,
+        copies,
         signals: signals.collect(),
         files,
     })
 }
 
 impl Known<'_> {
+    /// Returns the channels of blocks of the graph that read the same signal as a recorder of the
+    /// scenario.
+    fn copies(&self) -> Vec<nf_record::Name> {
+        let blocks = self.bench.project.top().content().blocks.iter();
+        let channels = blocks.filter_map(|block| {
+            let BlockKind::Module(module) = &block.kind else {
+                return None;
+            };
+            let (Source::Wire { from, .. }, true) = (
+                &block.inputs.get(VALUE)?.source,
+                SignalType::is_output_module(&module.value),
+            ) else {
+                return None;
+            };
+            let ArgumentValue::Text(channel) = &block.arguments.get(CHANNEL)?.value.value else {
+                return None;
+            };
+            let source = self.signals.get(None, &from.value)?.to_string();
+            let is_recorder = self.bench.outputs.iter().any(|own| own.channel == *channel);
+            Some((channel, source, is_recorder))
+        });
+        let (recorders, own): (Vec<_>, Vec<_>) = channels.partition(|(.., own)| *own);
+        let own = own.into_iter().filter(|(_, source, _)| {
+            let mut recorders = recorders.iter();
+            recorders.any(|(_, recorded, _)| recorded == source)
+        });
+        own.filter_map(|(channel, ..)| nf_record::Name::new(channel.as_str()))
+            .collect()
+    }
+
     /// Returns a recorded signal with its unit. The block that records it knows the quantity
     /// and the source, which an output of an instance has behind it.
     fn recorded(&self, output: &BenchOutput<'_>, tested: Tested<'_>) -> Option<Recorded> {

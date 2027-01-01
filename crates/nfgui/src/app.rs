@@ -1226,6 +1226,7 @@ impl App {
                 }
             }
             Request::Plot { tab, graph, start } => self.plot(tab, &graph, &start),
+            Request::Record { tab, graph, start } => self.record(tab, &graph, &start),
             Request::Inspect => {
                 self.dock.open(PanelKind::Inspector);
                 self.focus.go(Part::Panel(PanelKind::Inspector));

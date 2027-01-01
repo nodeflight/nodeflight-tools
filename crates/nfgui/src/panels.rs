@@ -22,6 +22,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use nf_app::{Extent, GraphOwner, Snapshot, StorageChanges};
+use nf_core::model::Name;
 use nf_diagram::{CanvasEvent, ItemId, Picture};
 
 use crate::bars::keyed;
@@ -297,15 +298,9 @@ impl Panels<'_> {
             self.private.push(ui.max_rect().expand(FRAME));
             let has_signals = self.plotter.has_simulation();
             let panel = &mut *self.simulation;
-            let graph = self.tabs.active().and_then(|tab| {
-                let (file, _) = document.shown()?.graph(tab.graph())?;
-                let graph = match &file.owner {
-                    GraphOwner::Top => None,
-                    owner => Some(owner.reference()?),
-                };
-                let extent = Extent::Whole;
-                Some(Beginning { graph, extent })
-            });
+            let graph = self.tabs.active();
+            let graph =
+                graph.and_then(|tab| beginning(document.shown()?, tab.graph(), Extent::Whole));
             return simulation::show(ui, document, panel, has_signals, graph, self.requests);
         }
         if kind == PanelKind::Catalog {
@@ -363,6 +358,16 @@ fn note(ui: &mut Ui, graph: Rect, reason: &str) -> Rect {
     note.inner
 }
 
+/// Returns the begin of a draft of a graph, which has the path `graph`.
+fn beginning(project: &Snapshot, graph: &str, extent: Extent) -> Option<Beginning> {
+    let (file, _) = project.graph(graph)?;
+    let graph = match &file.owner {
+        GraphOwner::Top => None,
+        owner => Some(owner.reference()?),
+    };
+    Some(Beginning { graph, extent })
+}
+
 /// Returns what an action on the canvas of a tab asks for. A refusal appears at the
 /// place of the action.
 pub fn request(
@@ -407,6 +412,16 @@ pub fn request(
             graph,
             start,
         }),
+        CanvasEvent::Record(start) => Some(Request::Record {
+            tab: tab.id(),
+            graph,
+            start,
+        }),
+        CanvasEvent::Simulate(blocks) => {
+            let blocks = blocks.iter().filter_map(|name| Name::new(name));
+            let extent = Extent::Blocks(blocks.collect());
+            beginning(picture.project(), &graph, extent).map(Request::BeginDraft)
+        }
         CanvasEvent::Refused { at } => {
             tab.canvas().report(refusal(access, &graph), at);
             None

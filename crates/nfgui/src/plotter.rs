@@ -484,6 +484,7 @@ mod tests {
                 signal: Signal { name, values },
                 sources: Vec::new(),
             }],
+            copies: Vec::new(),
         }
     }
 

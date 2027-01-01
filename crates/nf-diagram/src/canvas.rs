@@ -169,6 +169,10 @@ pub enum CanvasEvent {
     Label(Labelling),
     /// The user asked for the signal of the wires from this start over time.
     Plot(WireReference),
+    /// The user asked for the signal of the wires from this start in the record of a simulation.
+    Record(WireReference),
+    /// The user asked for a simulation of these blocks.
+    Simulate(Vec<Arc<str>>),
     /// The user tried to change a graph in [`Mode::ReadOnly`].
     Refused { at: Point },
     /// The user opened a block by its name.
@@ -932,6 +936,8 @@ impl Canvas {
             Choice::Open(block) => return events.push(CanvasEvent::Open(block)),
             Choice::Fit => return self.fit(),
             Choice::Plot(start) => return events.push(CanvasEvent::Plot(start)),
+            Choice::Record(start) => return events.push(CanvasEvent::Record(start)),
+            Choice::Simulate(blocks) => return events.push(CanvasEvent::Simulate(blocks)),
             Choice::Show(item) => {
                 self.select(item);
                 return ctx.request_repaint();

@@ -191,6 +191,7 @@ impl Guards {
             // A draft is no part of the project.
             | Request::BeginDraft(_)
             | Request::DiscardDraft
+            | Request::Record { .. }
             | Request::ChooseNativeCatalog
             | Request::ChooseCurve(_)
             | Request::ChooseTheme(_)

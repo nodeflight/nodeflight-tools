@@ -200,6 +200,12 @@ pub enum Request {
     /// Begins the draft of a scenario, after a question about the present one.
     BeginDraft(simulation::Beginning),
     DiscardDraft,
+    /// Records the signal of a wire in the draft.
+    Record {
+        tab: TabId,
+        graph: String,
+        start: WireReference,
+    },
     /// Shows the dialog of the system for the catalog of the draft.
     ChooseNativeCatalog,
     /// Shows the dialog of the system for the record of an input of the draft.

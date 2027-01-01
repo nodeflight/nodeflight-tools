@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use egui_flowgraph::geom::{Hit, Point};
 use egui_flowgraph::{Action as Verb, Selection};
-use nf_core::catalog::LinkType;
+use nf_core::catalog::{LinkType, ValueType};
 use nf_core::model::{Named, Side, WireReference};
 
 use crate::act::{ARRANGE, Act, Labelled};
@@ -96,6 +96,10 @@ pub(crate) enum Choice {
     Wires(Arc<str>),
     /// Shows the signal of a wire over time.
     Plot(WireReference),
+    /// Records the signal of a wire in a simulation.
+    Record(WireReference),
+    /// Simulates these blocks.
+    Simulate(Vec<Arc<str>>),
     /// Selects an item and brings it into view.
     Show(ItemId),
     /// Shows the list of modules and graphs.
@@ -222,6 +226,14 @@ fn of_item(picture: &Picture, id: &ItemId, selection: &Selection<ItemId, WireId>
             entries: arrange.collect(),
         });
     }
+    let blocks = items.iter().filter_map(|item| match item {
+        ItemId::Block(name) => Some(name.clone()),
+        _ => None,
+    });
+    let blocks: Vec<_> = blocks.collect();
+    if !blocks.is_empty() {
+        lines.push(line("Simulate", None, Choice::Simulate(blocks)));
+    }
     let count = selection.blocks().len() + selection.wires().len();
     let label = match count {
         0 | 1 => format!("Delete {}", shown(std::slice::from_ref(id))),
@@ -272,15 +284,25 @@ fn of_source(picture: &Picture, source: &WireId) -> Vec<Line> {
     lines
 }
 
-/// Returns the line that plots the signal at the start of a wire. The type is `None` when it is
-/// not known.
-fn plot(start: &WireId, link_type: Option<LinkType>) -> Option<Line> {
-    const LABEL: &str = "Plot signal";
-    let start = reference(start)?;
-    Some(match link_type {
-        Some(LinkType::Value(_)) | None => line(LABEL, None, Choice::Plot(start)),
-        Some(_) => dimmed(LABEL, "Signal without single value"),
-    })
+/// Returns the lines that show the signal at the start of a wire over time. The type is `None`
+/// when it is not known.
+fn plot(start: &WireId, link_type: Option<LinkType>) -> Vec<Line> {
+    const PLOT: &str = "Plot signal";
+    const RECORD: &str = "Record in simulation";
+    let Some(start) = reference(start) else {
+        return Vec::new();
+    };
+    let record = match link_type {
+        Some(LinkType::Value(ValueType::Float | ValueType::Bool)) | None => {
+            line(RECORD, None, Choice::Record(start.clone()))
+        }
+        Some(_) => dimmed(RECORD, "No float or bool"),
+    };
+    let plot = match link_type {
+        Some(LinkType::Value(_)) | None => line(PLOT, None, Choice::Plot(start)),
+        Some(_) => dimmed(PLOT, "Signal without single value"),
+    };
+    vec![plot, record]
 }
 
 /// Returns the line of an empty place with a new tag for each label.

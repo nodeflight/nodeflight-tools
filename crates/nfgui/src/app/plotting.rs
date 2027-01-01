@@ -16,7 +16,8 @@
 
 //! Plot of signals that the user chooses at the wires.
 
-use nf_core::model::WireReference;
+use nf_app::GraphOwner;
+use nf_core::model::{SignalReference, WireReference};
 
 use super::{App, Choice, Purpose};
 use crate::device;
@@ -31,15 +32,25 @@ use crate::tabs::TabId;
 const RECORD: &str = "plot.nfrec";
 
 impl App {
-    /// Adds the signal of a wire to the plot and shows it.
-    pub(super) fn plot(&mut self, tab: TabId, graph: &str, start: &WireReference) {
+    /// Returns the signal of a wire by its source in the project.
+    fn source_of(
+        &mut self,
+        tab: TabId,
+        graph: &str,
+        start: &WireReference,
+    ) -> Result<plot::Signal, &'static str> {
         let tab = self.tabs.showing(tab, graph);
         let scene = tab.zip(self.document.as_mut()).and_then(|(tab, document)| {
             let place = tab.place();
             let ShownGraph { picture, .. } = document.graph_at(graph, &place)?;
             Some(device::Scene { picture, place })
         });
-        let signal = match device::plotted(self.document.as_ref(), scene, start) {
+        device::plotted(self.document.as_ref(), scene, start)
+    }
+
+    /// Adds the signal of a wire to the plot and shows it.
+    pub(super) fn plot(&mut self, tab: TabId, graph: &str, start: &WireReference) {
+        let signal = match self.source_of(tab, graph, start) {
             Ok(signal) => signal,
             Err(reason) => {
                 let error = format!("[plot error]: Cannot plot {start}\n{reason}");
@@ -51,6 +62,50 @@ impl App {
         }
         self.keep_plot();
         self.dock.open(PanelKind::Plot);
+    }
+
+    /// Adds the signal of a wire to those that the draft of a scenario records, and shows it.
+    pub(super) fn record(&mut self, tab: TabId, graph: &str, start: &WireReference) {
+        let signal = self.signal_of_draft(tab, graph, start);
+        let recorded = signal.and_then(|signal| self.simulation.record(&signal));
+        match recorded {
+            Ok(()) => self.dock.open(PanelKind::Simulation),
+            Err(reason) => {
+                let error = format!("[simulation error]: Cannot record {start}\n{reason}");
+                self.toasts.error(error);
+            }
+        }
+    }
+
+    /// Returns how the draft names the signal of a wire. A draft of the top graph also has the
+    /// signals in its instances.
+    fn signal_of_draft(
+        &mut self,
+        tab: TabId,
+        graph: &str,
+        start: &WireReference,
+    ) -> Result<SignalReference, &'static str> {
+        const MISSING: &str = "No signal of the draft";
+        let tested = self
+            .simulation
+            .draft_graph()
+            .ok_or("No draft in panel Simulation")?;
+        let project = self.document.as_ref().and_then(Document::shown);
+        let (file, content) = project
+            .and_then(|project| project.graph(graph))
+            .ok_or(MISSING)?;
+        let is_same = match file.owner {
+            GraphOwner::Top => tested.is_none(),
+            owner => tested.is_some() && owner.reference() == tested,
+        };
+        let name = if is_same {
+            content.direct(start).to_string()
+        } else if tested.is_none() {
+            self.source_of(tab, graph, start)?.name.to_string()
+        } else {
+            return Err("The draft is of another graph");
+        };
+        SignalReference::new(&name).ok_or(MISSING)
     }
 
     /// Gives the plot the signals of a run that has ended. The panel stays closed or covered. A

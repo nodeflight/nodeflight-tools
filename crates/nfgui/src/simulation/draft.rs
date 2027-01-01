@@ -286,6 +286,20 @@ impl Sketch {
         Ok(())
     }
 
+    /// Adds a signal to the recorded ones. One that they have stays.
+    pub fn record(&mut self, signal: &SignalReference) -> Result<(), &'static str> {
+        let needs = self
+            .study
+            .last
+            .as_ref()
+            .and_then(|(_, own)| own.as_ref().ok());
+        let needs = &needs.ok_or("The draft is being checked")?.needs;
+        if !self.draft.recorded(needs).contains(signal) {
+            self.draft.toggle_record(needs, signal);
+        }
+        Ok(())
+    }
+
     /// Returns the channels of a chosen record that an input can take.
     pub fn channels(&self, path: &ProjectPath, input: &NeededInput) -> Vec<ChannelName> {
         let channels = self.records.get(path).into_iter().flatten();

@@ -211,6 +211,7 @@ change of a setting counts.
 | Show the [present values](#live-values) of the device at the wires | `Live values` in the submenu `Device` or in the panel Device |
 | Read the [log](#log-of-the-device) of the device | The panel Log |
 | Choose a signal for the [plot](#plot) | `Plot signal` in the context menu of a wire, an output or an inport |
+| [Simulate](#draft-of-a-scenario) blocks without a scenario file | `Simulate` in the context menu of a block, or `New scenario` in the panel Simulation |
 | Show a [file of the device](#files-of-the-device), save a copy | `Files` in the panel Device |
 | [Update the firmware](#firmware-update) of a board, restore a backup | `Update firmware...` in the panel Device |
 | Let an [AI client](#ai-client) read or edit the project | `AI client` in the menu of the window |
@@ -1535,7 +1536,8 @@ brings it to the front, and it leaves samples of the device and an open record i
 
 - The signals have the names of the scenario and the units of the project.
 - The plot begins with the signals of the project that the scenario records, then has the checked
-  ones and the other recorded ones, as many as fit.
+  ones and the other recorded ones, as many as fit. A channel of a block of the graph, such as
+  `sim_out_f`, that repeats one of them is in the list `Signals` only.
 - `Plot signal` at a wire adds the signal. In a scenario with a graph of its own, such as a copy of
   the top graph with probes, a wire has a signal when the block of this name in the top graph is the
   same in both graphs: of the same module or graph file, with the same inputs. Arguments and values
@@ -1846,8 +1848,11 @@ catalog of the scenario.
 ### Draft of a scenario
 
 `New scenario` begins a draft for the graph of the active tab, whose form stands below the
-results. `Run` runs the draft over the project as it is on the screen. The draft is in no file
-and ends with the project. It is no step of the undo history.
+results. `Simulate` in the menu of selected blocks begins one in which only these blocks run:
+every wire from another block is an input. A block that the graph gets later is left out too.
+
+`Run` runs the draft over the project as it is on the screen. The draft is in no file and ends
+with the project. It is no step of the undo history.
 
 | Part | Content |
 | - | - |
@@ -1855,7 +1860,7 @@ and ends with the project. It is no step of the undo history.
 | `Duration` | Simulated time |
 | `Inputs` | Each signal that comes from outside of the running blocks, with its curve: `constant`, `step`, `ramp`, `sine`, `switch` or [`record`](#curve-from-a-record). Values have the units of the project. `Set others to 0` gives the constant 0 or `false` to each input without a curve |
 | `Schedules` | Rate, and for a schedule port the priority, of each schedule that no running block drives. The rate of the project stands there where it is known |
-| `Recorded signals` | Signals of the run. At first, they are the outports of the graph and the signals that go to blocks for a record or to blocks that are left out |
+| `Recorded signals` | Signals of the run. `Record in simulation` in the menu of a wire adds its signal, also one inside of an instance when the draft is of the top graph. At first, they are the outports of the graph and the signals that go to blocks for a record or to blocks that are left out |
 
 - Blocks whose module the native firmware lacks, such as the driver of a sensor, are left out. The
   panel names them, and their outputs are inputs of the draft.
