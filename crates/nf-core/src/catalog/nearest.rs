@@ -49,19 +49,16 @@ impl<'a> TypesOfFamilies<'a> {
 
     /// Returns the types for the chip file at the path `chip`.
     ///
-    /// The distance to a type is the deepest directory that contains both files. A type
-    /// that is nearer to another chip file belongs to the family of that one, and is left
-    /// out. Of several types with one name, the nearest counts, and two at the same depth
-    /// are an error.
+    /// Of several types with one name, the one with the greatest [`family_depth`] counts,
+    /// and two at the same depth are an error.
     pub(super) fn of_chip(&mut self, chip: &str, errors: &mut Vec<Diagnostic>) -> Declarations {
         let mut result = Declarations::new();
         for (index, declaration) in self.types.iter().enumerate() {
             let location = &declaration.peripheral.location;
-            let depth = common_depth(chip, &location.path);
-            let depths = self.chips.iter().map(|c| common_depth(c, &location.path));
-            if depths.max().is_some_and(|nearest| nearest > depth) {
+            let chips = self.chips.iter().copied();
+            let Some(depth) = family_depth(chip, chips, &location.path) else {
                 continue;
-            }
+            };
             let name = &declaration.peripheral.name;
             let other = result
                 .get(name)
@@ -80,6 +77,22 @@ impl<'a> TypesOfFamilies<'a> {
         }
         result
     }
+}
+
+/// Returns how near the peripheral types of the file `types` are to the file `path`, as the
+/// number of directories that contain both.
+///
+/// Types that are nearer to one of the chip files `chips` than to `path` belong to the
+/// family of that one and give `None`. Of several types with one name, the one with the
+/// greatest depth is the type of the family.
+pub fn family_depth<'a>(
+    path: &str,
+    chips: impl IntoIterator<Item = &'a str>,
+    types: &str,
+) -> Option<usize> {
+    let depth = common_depth(path, types);
+    let mut depths = chips.into_iter().map(|chip| common_depth(chip, types));
+    depths.all(|other| other <= depth).then_some(depth)
 }
 
 /// Returns the number of directories from the start of two paths that contain both files.

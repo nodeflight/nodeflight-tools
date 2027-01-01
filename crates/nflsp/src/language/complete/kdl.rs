@@ -125,15 +125,11 @@ impl Context<'_> {
         )
     }
 
-    /// Returns the names of the top-level nodes `kind` of description files.
-    fn described(&self, format: Format, kind: &str) -> Vec<String> {
-        let documents = self
-            .catalog
-            .iter()
-            .flat_map(|catalog| catalog.of_format(format));
-        let nodes = documents.flat_map(|document| document.nodes());
-        let nodes = nodes.filter(|node| node.name().value.as_str() == kind);
-        nodes.filter_map(first_text).collect()
+    /// Returns the names of the peripheral types of the family of a chip file.
+    fn peripheral_types(&self) -> Vec<String> {
+        let path = self.document.path();
+        let types = self.catalog.iter().flat_map(|c| c.peripheral_types(path));
+        types.map(|(name, _)| name).collect()
     }
 
     fn nodes(&self, found: &mut Suggestions) {
@@ -153,7 +149,7 @@ impl Context<'_> {
             );
             return;
         }
-        let types = || self.described(Format::Peripherals, "peripheral");
+        let types = || self.peripheral_types();
         let entries: Vec<(String, bool)> = if self.is_description() {
             descriptions::nodes(self.format, &parents, &types())
         } else {
@@ -184,12 +180,9 @@ impl Context<'_> {
     }
 
     fn slots(&self, peripheral: &str) -> Vec<String> {
-        let documents = self
-            .catalog
-            .iter()
-            .flat_map(|c| c.of_format(Format::Peripherals));
-        let mut nodes = documents.flat_map(|document| document.nodes());
-        let node = nodes.find(|node| first_text(node).as_deref() == Some(peripheral));
+        let path = self.document.path();
+        let catalog = self.catalog.as_ref();
+        let node = catalog.and_then(|c| c.peripheral_types(path).remove(peripheral));
         let slots = node.into_iter().flat_map(Node::children);
         let slots = slots.filter(|slot| slot.name().value.as_str() == "arg");
         slots.filter_map(first_text).collect()
@@ -448,7 +441,7 @@ impl Context<'_> {
     /// Returns the words of the file with a prefix that are no slots, sorted.
     /// The nodes do not matter, since a brace without its pair hides them.
     fn resources(&self, prefix: &str) -> BTreeSet<String> {
-        let types = self.described(Format::Peripherals, "peripheral");
+        let types = self.peripheral_types();
         let slots: BTreeSet<String> = types.iter().flat_map(|name| self.slots(name)).collect();
         let tokens = self.document.tokens().iter();
         let words = tokens.filter(|t| t.kind == TokenKind::Identifier && t.span != self.place.word);
@@ -482,7 +475,7 @@ impl Context<'_> {
             for name in ["pin", "dma"] {
                 found.add(Form::Bare, CompletionKind::Word, name, "resource");
             }
-            for name in self.described(Format::Peripherals, "peripheral") {
+            for name in self.peripheral_types() {
                 found.add(
                     Form::Bare,
                     CompletionKind::Hardware,

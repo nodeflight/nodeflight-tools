@@ -206,6 +206,19 @@ fn a_hover_in_a_netlist_tells_the_argument() {
             assert!(found.contains(part), "{pattern}: {part} in {found}");
         }
     }
+    // Each family describes its own `uart`.
+    for (chip, family) in [
+        ("nrf52/nrf52", "nRF52"),
+        ("rp2350/rp2350", "RP2350"),
+        ("stm32f/f7/stm32f7xx", "STM32"),
+    ] {
+        let found = hovered(
+            &memory,
+            &format!("/fw/src/target/{chip}.nfchip"),
+            " ua|rt uart",
+        );
+        assert!(found.contains(&format!("of the {family}")), "{found}");
+    }
     let mut memory = example("bench");
     add(&mut memory, "/w/build", tree("examples/bench/build"));
     let found = hovered(&memory, "/w/build/bench.nfnet", "sch sl|ow");

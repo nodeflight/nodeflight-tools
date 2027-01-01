@@ -512,14 +512,9 @@ fn description_files_suggest_their_words() {
         &more("    |"),
         &["uart", "spi", "usb_vcp"],
     );
-    // Each family describes its own `uart`, and the completion takes the first.
-    let mut stm32 = memory.clone();
-    for family in ["nrf52", "rp2350", "native"] {
-        let directory = format!("/fw/src/target/{family}/");
-        stm32.retain(|path, _| !path.starts_with(&directory));
-    }
+    // Each family describes its own `uart`.
     let slots = ["pin_tx", "pin_rx", "dma_tx", "dma_rx"];
-    assert_labels(&stm32, path, family, &more("uart u U 1 { |"), &slots);
+    assert_labels(&memory, path, family, &more("uart u U 1 { |"), &slots);
     assert_has(
         &memory,
         path,

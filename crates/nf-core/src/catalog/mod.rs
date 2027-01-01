@@ -81,6 +81,7 @@ pub use module::{
     PeripheralRequest, Presence, PulseMode, PulseRate, PulseRequest, Rate, RateSource,
     SchedulePort, Signal, TopRole, ValueType, VectorSize,
 };
+pub use nearest::family_depth;
 pub use peripheral::{InterfaceType, PeripheralType, ResourceKind, Slot};
 pub use quantity::{Factor, Quantity};
 pub use range::{Bounds, Number};

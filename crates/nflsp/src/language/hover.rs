@@ -246,13 +246,13 @@ pub fn describe(snapshot: &Snapshot, path: &str, symbol: &Symbol) -> Option<Stri
             Some(describe::output(module, output, known))
         }
         Symbol::PeripheralType(name) => {
-            let node = snapshot.description(path, Format::Peripherals, "peripheral", name)?;
+            let node = snapshot.peripheral_type(path, name)?;
             let interface = text_of(&node, "type").unwrap_or_default();
             let facts = format!("interface {interface}");
             Some(section("peripheral type", name, &facts, &doc(&node)))
         }
         Symbol::Slot { peripheral, name } => {
-            let node = snapshot.description(path, Format::Peripherals, "peripheral", peripheral)?;
+            let node = snapshot.peripheral_type(path, peripheral)?;
             let slot = node.children().iter().find(|child| {
                 child.name().value.as_str() == "arg" && first_text(child).as_ref() == Some(name)
             })?;
@@ -589,17 +589,10 @@ enum NetlistRate {
 }
 
 impl Snapshot {
-    /// Returns the top-level node of a name in the description files of the
-    /// catalog of `path`.
-    fn description(&self, path: &str, format: Format, kind: &str, name: &str) -> Option<Node> {
+    /// Returns the node of a peripheral type as the file at `path` uses it.
+    fn peripheral_type(&self, path: &str, name: &str) -> Option<Node> {
         let catalog = self.catalog_of(path)?;
-        let nodes = catalog
-            .of_format(format)
-            .flat_map(|document| document.nodes());
-        let mut nodes = nodes.filter(|node| node.name().value.as_str() == kind);
-        nodes
-            .find(|node| first_text(node).as_deref() == Some(name))
-            .cloned()
+        catalog.peripheral_type(path, name).cloned()
     }
 
     /// Returns the rate in Hz of a schedule of a netlist, from the instance that
