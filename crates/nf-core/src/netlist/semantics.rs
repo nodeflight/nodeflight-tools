@@ -67,8 +67,9 @@ pub(super) struct Semantics<'c> {
     sources: BTreeMap<String, Source<'c>>,
     /// What the modules use.
     claims: Claims<'c>,
-    /// Schedules that a module drives.
-    driven: BTreeSet<String>,
+    /// Schedules that a module drives, each with the schedule that it follows; `None` with
+    /// another source. They never form a circle, as the line that closes one is rejected.
+    driven: BTreeMap<String, Option<String>>,
     /// Words of rejected lines, any of which may be a schedule that the line
     /// was to drive.
     maybe_driven: BTreeSet<String>,
@@ -135,7 +136,7 @@ struct Claims<'c> {
 #[derive(Default)]
 struct Effects<'c> {
     claims: Claims<'c>,
-    driven: Vec<String>,
+    driven: BTreeMap<String, Option<String>>,
     links: Vec<Link>,
     /// Constant outside the range of its description. The firmware does not
     /// know the range and accepts the line.
@@ -150,7 +151,7 @@ impl<'c> Semantics<'c> {
             peripherals: BTreeMap::new(),
             sources: BTreeMap::new(),
             claims: Claims::default(),
-            driven: BTreeSet::new(),
+            driven: BTreeMap::new(),
             maybe_driven: BTreeSet::new(),
             maybe_defined: BTreeSet::new(),
             is_incomplete: false,
@@ -274,7 +275,7 @@ impl<'c> Semantics<'c> {
         }
         faults.extend(links.iter().filter_map(|link| self.resolve(link).err()));
         for (name, span) in schedules {
-            if !self.driven.contains(&name) && !self.maybe_driven.contains(&name) {
+            if !self.driven.contains_key(&name) && !self.maybe_driven.contains(&name) {
                 faults.push(Fault {
                     kind: FaultKind::NoPeriod(name),
                     span,
@@ -393,12 +394,18 @@ impl<'c> Semantics<'c> {
                 ArgumentKind::Link { .. } | ArgumentKind::Text { .. } => {}
             }
         }
+        let followed = module.divider().and_then(|own| words.get(own.source));
         for (argument, word) in given() {
             if argument.kind.direction() == Some(Direction::Out) {
-                if self.driven.contains(&word.value) || effects.driven.contains(&word.value) {
+                if followed.is_some_and(|followed| self.follows(&followed.value, &word.value)) {
+                    return Err(word.fault(FaultKind::ScheduleFollowsItself));
+                }
+                let driven = [&self.driven, &effects.driven];
+                if driven.iter().any(|own| own.contains_key(&word.value)) {
                     return Err(word.fault(FaultKind::ScheduleHasSource));
                 }
-                effects.driven.push(word.value.clone());
+                let followed = followed.map(|word| word.value.clone());
+                effects.driven.insert(word.value.clone(), followed);
             }
         }
         if let Some(name) = name
@@ -424,6 +431,12 @@ impl<'c> Semantics<'c> {
             }
         }
         Ok(effects)
+    }
+
+    /// Returns whether `schedule` is `other`, or follows it directly or through others.
+    fn follows(&self, schedule: &str, other: &str) -> bool {
+        let next = |name: &&str| self.driven.get(*name)?.as_deref();
+        std::iter::successors(Some(schedule), next).any(|name| name == other)
     }
 
     /// Checks what the instance `name` asks of the hardware that the peripheral `tag`

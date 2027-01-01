@@ -153,7 +153,7 @@ directory holds copies of the files, whose modules would be duplicates.
 
 | Check | Needs |
 | - | - |
-| `mod`: module type, number of arguments with those of a [list](formats/descriptions.md#lists-of-inputs), constants with type and range, `-` for optional arguments only, schedules, sources of schedules, peripheral tags, names of instances, links to parameters | Module descriptions |
+| `mod`: module type, number of arguments with those of a [list](formats/descriptions.md#lists-of-inputs), constants with type and range, `-` for optional arguments only, schedules, sources of schedules, schedules that follow each other in a circle, peripheral tags, names of instances, links to parameters | Module descriptions |
 | `end`: links between instances, and schedules of the stage that no module drives | Module descriptions |
 | `per`: peripheral, number of resources, resource per slot | Peripherals of a target |
 | `mod`: type of the peripheral, instance and resources that another argument uses | Module descriptions, peripherals of a target |

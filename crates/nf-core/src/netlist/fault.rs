@@ -94,6 +94,8 @@ pub enum FaultKind {
     SharedHardware(String),
     UnknownSchedule(String),
     ScheduleHasSource(String),
+    /// The line closes a circle of schedules that follow each other: none of them would run.
+    ScheduleFollowsItself(String),
     /// The module runs only in schedules of its own stage.
     ScheduleOfOtherStage(String),
     /// No module drives the schedule when its stage ends.
@@ -189,6 +191,7 @@ impl fmt::Display for FaultKind {
             Self::ResourceBusy(name) => write!(f, "Resource busy {}", Shown(name)),
             Self::UnknownSchedule(name) => write!(f, "Unknown sch {}", Shown(name)),
             Self::ScheduleHasSource(name) => write!(f, "Sch {} has source", Shown(name)),
+            Self::ScheduleFollowsItself(name) => write!(f, "Sch {} follows itself", Shown(name)),
             Self::ScheduleOfOtherStage(name) => {
                 write!(f, "Sch {} of other stage", Shown(name))
             }

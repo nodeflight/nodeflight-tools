@@ -67,6 +67,12 @@ module decim {
     arg to kind=scheduler dir=out { doc "Target." }
     arg second kind=scheduler dir=out optional=#true { doc "Second target." }
 }
+module sch_decim {
+    doc "Divides a schedule."
+    arg schedule_in kind=scheduler dir=in { doc "Source." }
+    arg schedule_out kind=scheduler dir=out { doc "Target." }
+    arg decimation_factor kind=const type=int quantity="1" min=1 { doc "Factor." }
+}
 "#;
 
 fn descriptions(files: &[(&str, &str)], target: Option<&str>) -> Catalog {
@@ -401,6 +407,35 @@ fn a_mistake_gives_one_error() {
     for (text, expected) in cases {
         assert_eq!(stage(text), [expected], "{text}");
     }
+}
+
+/// The loader stops at the line that closes the circle, with the same words.
+#[test]
+fn a_line_that_closes_a_circle_of_schedules_is_an_error() {
+    let schedules = "sch a 1\nsch b 1\nsch c 1\n";
+    let divide = |from: &str, to: &str| format!("mod - sch_decim {from} {to} 2\n");
+    let stage = |lines: &[String]| stage(format!("{schedules}{}", lines.concat()).trim_end());
+    let timer = |schedule: &str| format!("mod - timer {schedule} 1\n");
+
+    let one = [divide("a", "a"), timer("b"), timer("c")];
+    let error = "5:19: [config error]: Sch a follows itself";
+    assert_eq!(stage(&one), [error]);
+    // `c` only hangs on the circle.
+    let two = [divide("a", "b"), divide("b", "c"), divide("b", "a")];
+    let error = "7:19: [config error]: Sch a follows itself";
+    assert_eq!(stage(&two), [error]);
+    let three = [divide("b", "c"), divide("c", "a"), divide("a", "b")];
+    let error = "7:19: [config error]: Sch b follows itself";
+    assert_eq!(stage(&three), [error]);
+    // The loader looks for the circle before the second source.
+    let driven = [timer("a"), divide("a", "b"), divide("b", "a"), timer("c")];
+    let error = "7:19: [config error]: Sch a follows itself";
+    assert_eq!(stage(&driven), [error]);
+
+    let chain = [divide("b", "c"), divide("a", "b"), timer("a")];
+    assert_eq!(stage(&chain), NONE);
+    let branches = [timer("a"), divide("a", "b"), divide("a", "c")];
+    assert_eq!(stage(&branches), NONE);
 }
 
 /// The firmware accepts such a constant.
