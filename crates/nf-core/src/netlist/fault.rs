@@ -35,9 +35,9 @@ pub struct Fault {
 /// Condition of a [`Fault`]. `Display` writes the headline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FaultKind {
-    /// The loader converts such a byte by a code page, so it is not part of
-    /// the format.
+    /// The loader takes such a byte as it is, but the format has only ASCII.
     NonAscii(u8),
+    NulByte,
     LineTooLong,
     TooManyWords,
     UnknownInstruction(String),
@@ -152,6 +152,7 @@ impl fmt::Display for FaultKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NonAscii(byte) => write!(f, "Invalid byte 0x{byte:02x}, expected ASCII"),
+            Self::NulByte => f.write_str("NUL byte"),
             Self::LineTooLong => write!(f, "Line >{MAX_LINE_BYTES}B"),
             Self::TooManyWords => write!(f, "Words >{MAX_WORDS}"),
             Self::UnknownInstruction(word) => write!(f, "Unknown instr {}", Shown(word)),

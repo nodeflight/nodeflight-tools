@@ -184,13 +184,12 @@ impl Line {
 ///
 /// Only a space separates words. A `"` anywhere opens or closes a quoted part
 /// and is dropped; without a closing quote, the quoted part includes the
-/// newline. The line reader of the loader drops NUL bytes.
+/// newline. A NUL byte is part of its word here, and [`fault`] reports it.
 fn split(text: &[u8], start: usize) -> Vec<Word> {
     let mut bytes = text
         .iter()
         .enumerate()
         .map(|(at, byte)| (start + at, *byte))
-        .filter(|(_, byte)| *byte != 0)
         .peekable();
     let mut words = Vec::new();
     loop {
@@ -227,19 +226,20 @@ fn fault(text: &[u8], start: usize, words: &[Word]) -> Option<Fault> {
             end: start + offset + 1,
         },
     };
-    if let Some(offset) = text.iter().position(|byte| !byte.is_ascii()) {
-        return Some(at(FaultKind::NonAscii(text[offset]), offset));
-    }
-    // The loader reads until its buffer is full, dropping NUL bytes, and then
-    // accepts only a newline or the end of the file: a NUL there is an error.
-    let kept = text.iter().enumerate().filter(|(_, byte)| **byte != 0);
-    if let Some((last, byte)) = kept.take(MAX_LINE_BYTES).last()
-        && *byte != b'\n'
-        && let Some(next) = text.get(last + 1)
-        && *next != b'\n'
-        && text[..=last].iter().filter(|byte| **byte != 0).count() == MAX_LINE_BYTES
-    {
-        return Some(at(FaultKind::LineTooLong, last + 1));
+    // The first byte at fault counts, as in the loader. After a full buffer it
+    // accepts only a newline, so a NUL there is a line that is too long.
+    let byte_fault = text.iter().enumerate().find_map(|(offset, byte)| {
+        let kind = match *byte {
+            b'\n' => return None,
+            _ if offset == MAX_LINE_BYTES => FaultKind::LineTooLong,
+            0 => FaultKind::NulByte,
+            byte if !byte.is_ascii() => FaultKind::NonAscii(byte),
+            _ => return None,
+        };
+        Some(at(kind, offset))
+    });
+    if byte_fault.is_some() {
+        return byte_fault;
     }
     words.get(MAX_WORDS).map(|word| Fault {
         kind: FaultKind::TooManyWords,

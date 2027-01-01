@@ -234,7 +234,7 @@ fn errors_of_the_firmware_have_its_message() {
 
     let other = Image::new([("other.nfnet", &b""[..])]).expect("image is valid");
     let report = run(&program, &other, &[u], duration, &output);
-    let expected = "[load error]: Stop at /int/boot.nfnet:0: Cannot open, FR 4";
+    let expected = "[load error]: Stop at /int/boot.nfnet:0: Cannot open, error 1";
     assert_eq!(report.end.to_string(), expected);
 }
 

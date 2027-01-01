@@ -65,9 +65,9 @@ fn check_words(text: &[u8], start: usize, words: &[&Word]) {
     let mut at = start;
     for word in words {
         let gap = &text[at..word.span.start];
-        assert!(gap.iter().all(|byte| matches!(byte, b' ' | 0)), "{gap:?}");
+        assert!(gap.iter().all(|byte| *byte == b' '), "{gap:?}");
         let raw = &text[word.span.start..word.span.end];
-        let kept = raw.iter().copied().filter(|byte| !matches!(byte, b'"' | 0));
+        let kept = raw.iter().copied().filter(|byte| *byte != b'"');
         let kept = kept.collect::<Vec<u8>>();
         assert_eq!(word.value, String::from_utf8_lossy(&kept));
         at = word.span.end;
@@ -89,10 +89,7 @@ fn check_text(bytes: &[u8]) {
         check_words(bytes, line.span.start, &words);
         let rest = words.last().map_or(line.span.start, |word| word.span.end);
         let rest = &bytes[rest..line.span.end];
-        assert!(
-            rest.iter().all(|b| matches!(b, b' ' | b'\n' | 0)),
-            "{rest:?}"
-        );
+        assert!(rest.iter().all(|b| matches!(b, b' ' | b'\n')), "{rest:?}");
     }
     assert_eq!(end, bytes.len());
 }

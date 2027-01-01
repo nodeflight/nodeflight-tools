@@ -76,7 +76,7 @@ fn loaded(load: Load) -> Loaded {
 
 #[test]
 fn words_split_as_in_the_firmware() {
-    let cases: [(&[u8], &[&str]); 18] = [
+    let cases: [(&[u8], &[&str]); 15] = [
         (b"per  a   b ", &["per", "a", "b"]),
         (b"   \n", &[]),
         (b"var \"a b\"", &["var", "a b"]),
@@ -97,9 +97,6 @@ fn words_split_as_in_the_firmware() {
         (b"inc \"/ext/a b.nfnet\"\n", &["inc", "/ext/a b.nfnet"]),
         (b"# comment\n", &[]),
         (b"a\tb c\r\n", &["a\tb", "c\r"]),
-        (b"mod\0 a\0\n", &["mod", "a"]),
-        (b"\0\0\n", &[]),
-        (b"a\0b \0 c", &["ab", "c"]),
         (b"\"", &[""]),
     ];
     for (line, expected) in cases {
@@ -319,14 +316,29 @@ fn line_limits_are_those_of_the_reader() {
     assert!(findings(comment(509) + "\n").is_empty());
     assert_eq!(findings(comment(510)), too_long);
     assert_eq!(findings(comment(510) + "\n"), too_long);
-    // A dropped NUL does not count, except where the buffer is full.
-    assert!(findings(format!("#\0\0{}\n", "x".repeat(508))).is_empty());
+    // The loader looks for a NUL only in the bytes that fit into its buffer.
     assert_eq!(findings(comment(509) + "\0\n"), too_long);
-    assert!(findings(comment(508) + "\0").is_empty());
+    assert_eq!(
+        findings(comment(508) + "\0\n"),
+        ["1:509: [config error]: NUL byte"]
+    );
 
     let words = |count: usize| format!("#{}", " x".repeat(count - 1));
     assert!(findings(words(32)).is_empty());
     assert_eq!(findings(words(33)), ["1:65: [config error]: Words >32"]);
+}
+
+#[test]
+fn nul_bytes_are_errors() {
+    let cases = [
+        ("\0\n", "1:1: [config error]: NUL byte"),
+        ("# a\0b\0\n", "1:4: [config error]: NUL byte"),
+        ("# a\nvar x\0 float 1\n", "2:6: [config error]: NUL byte"),
+        ("# \0\u{e5}\n", "1:3: [config error]: NUL byte"),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(findings(text), [expected], "{}", text.escape_debug());
+    }
 }
 
 #[test]
