@@ -405,6 +405,52 @@ fn links_lead_across_the_files_of_a_load() {
 }
 
 #[test]
+fn each_family_has_its_own_peripheral_types() {
+    let memory = firmware();
+    let target = |rest: &str| format!("/fw/src/target/{rest}");
+    let families = [
+        ("nrf52", "nrf52/nrf52.nfchip"),
+        ("rp2350", "rp2350/rp2350.nfchip"),
+        ("stm32f", "stm32f/f7/stm32f7xx.nfchip"),
+    ];
+    for (family, chip) in families {
+        let types = target(&format!("{family}/peripheral/uart.nfperiph"));
+        let is_type = |place: &String| place.starts_with(&types);
+        for pattern in [" ua|rt uart", "pin_|tx pin_", "with ua|rt"] {
+            let found = defined(&memory, &target(chip), pattern);
+            assert!(found.len() == 1 && is_type(&found[0]), "{chip}: {found:?}");
+        }
+
+        // From both ends, the references are in the directory of the family only.
+        for (path, pattern) in [
+            (target(chip), " ua|rt uart"),
+            (types.clone(), "peripheral ua|rt"),
+            (types.clone(), "arg pin_|tx"),
+        ] {
+            let found = used(&memory, &path, pattern);
+            let of_chip = target(chip);
+            assert_eq!(found.iter().filter(|p| is_type(p)).count(), 1, "{found:?}");
+            assert!(found.iter().any(|p| p.starts_with(&of_chip)), "{found:?}");
+            let own = target(&format!("{family}/"));
+            let foreign = found
+                .iter()
+                .find(|p| p.starts_with("/fw/src/target/") && !p.starts_with(&own));
+            assert_eq!(foreign, None, "{path}: {pattern}");
+        }
+    }
+
+    // A netlist uses the types of its target.
+    let found = used(
+        &memory,
+        &target("stm32f/peripheral/uart.nfperiph"),
+        "arg pin_|tx",
+    );
+    assert!(found.iter().any(|p| p.starts_with(BOOT)), "{found:?}");
+    let other = "/fw/deployments/nrf52840-dk/";
+    assert!(!found.iter().any(|p| p.starts_with(other)), "{found:?}");
+}
+
+#[test]
 fn references_include_other_files() {
     let memory = flat();
     let expected = ["/w/flat.nfhw:2:12 ser", "/w/top.nfgraph:8:43 ser"];

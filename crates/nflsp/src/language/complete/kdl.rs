@@ -183,7 +183,9 @@ impl Context<'_> {
         let path = self.document.path();
         let catalog = self.catalog.as_ref();
         let node = catalog.and_then(|c| c.peripheral_types(path).remove(peripheral));
-        let slots = node.into_iter().flat_map(Node::children);
+        let slots = node
+            .into_iter()
+            .flat_map(|described| described.node.children());
         let slots = slots.filter(|slot| slot.name().value.as_str() == "arg");
         slots.filter_map(first_text).collect()
     }

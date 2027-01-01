@@ -245,19 +245,26 @@ pub fn describe(snapshot: &Snapshot, path: &str, symbol: &Symbol) -> Option<Stri
             let output = module.outputs.iter().find(|o| o.name == *name)?;
             Some(describe::output(module, output, known))
         }
-        Symbol::PeripheralType(name) => {
-            let node = snapshot.peripheral_type(path, name)?;
-            let interface = text_of(&node, "type").unwrap_or_default();
+        Symbol::PeripheralType(described) => {
+            let catalog = snapshot.catalog_of(path)?;
+            let node = catalog.described_type(described)?;
+            let interface = text_of(node, "type").unwrap_or_default();
             let facts = format!("interface {interface}");
-            Some(section("peripheral type", name, &facts, &doc(&node)))
+            Some(section(
+                "peripheral type",
+                &described.name,
+                &facts,
+                &doc(node),
+            ))
         }
         Symbol::Slot { peripheral, name } => {
-            let node = snapshot.peripheral_type(path, peripheral)?;
+            let catalog = snapshot.catalog_of(path)?;
+            let node = catalog.described_type(peripheral)?;
             let slot = node.children().iter().find(|child| {
                 child.name().value.as_str() == "arg" && first_text(child).as_ref() == Some(name)
             })?;
             let kind = text_of(slot, "kind").unwrap_or_default();
-            let name = format!("{peripheral}.{name}");
+            let name = format!("{}.{name}", peripheral.name);
             Some(section("slot", &name, &kind, &doc(slot)))
         }
         Symbol::Instance(name) => {
@@ -589,12 +596,6 @@ enum NetlistRate {
 }
 
 impl Snapshot {
-    /// Returns the node of a peripheral type as the file at `path` uses it.
-    fn peripheral_type(&self, path: &str, name: &str) -> Option<Node> {
-        let catalog = self.catalog_of(path)?;
-        catalog.peripheral_type(path, name).cloned()
-    }
-
     /// Returns the rate in Hz of a schedule of a netlist, from the instance that
     /// drives it, or from the source of the schedule that it follows.
     fn netlist_rate(&self, path: &str, schedule: &str) -> Option<String> {

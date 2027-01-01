@@ -22,8 +22,10 @@ mod netlist;
 pub use kdl::{BlockType, Followed, Instances, block_types};
 
 use nf_core::Span;
+use nf_core::catalog::PeripheralType;
 use nf_core::format::FileKind;
 
+use super::catalog::CatalogSet;
 use super::document::Document;
 use super::snapshot::Snapshot;
 
@@ -42,10 +44,10 @@ pub enum Symbol {
         module: String,
         name: String,
     },
-    PeripheralType(String),
+    PeripheralType(FamilyType),
     /// Slot of a peripheral type.
     Slot {
-        peripheral: String,
+        peripheral: FamilyType,
         name: String,
     },
     /// Peripheral of the target, such as `uart3`.
@@ -58,6 +60,14 @@ pub enum Symbol {
     File(String),
     Local(Local),
     Tag(Tag),
+}
+
+/// Peripheral type of a family. Several families can describe a type with one name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FamilyType {
+    /// Path of the file that describes it; `None` when no file of the catalog does.
+    pub file: Option<String>,
+    pub name: String,
 }
 
 /// Name of a configuration.
@@ -171,6 +181,16 @@ impl Collector {
 
     fn add(&mut self, span: Span, symbol: Symbol, role: Role) {
         self.occurrences.push(Occurrence { span, symbol, role });
+    }
+}
+
+impl FamilyType {
+    /// Returns the type of a peripheral of the target of a catalog.
+    fn of_target(catalog: &CatalogSet, peripheral: &PeripheralType) -> Self {
+        Self {
+            file: catalog.file_of_type(peripheral).map(str::to_owned),
+            name: peripheral.name.clone(),
+        }
     }
 }
 

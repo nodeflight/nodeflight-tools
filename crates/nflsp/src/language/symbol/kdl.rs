@@ -25,7 +25,9 @@ use nf_core::compile::scenario::SignalType;
 use nf_core::format::Format;
 use nf_kdl::{Node, Spanned, Value, Word};
 
-use super::{Collector, LocalKind, Occurrence, Role, Symbol, local, quantity_names, tag};
+use super::{
+    Collector, FamilyType, LocalKind, Occurrence, Role, Symbol, local, quantity_names, tag,
+};
 use crate::language::catalog::CatalogSet;
 use crate::language::document::{Document, span};
 use crate::language::label::Labels;
@@ -368,17 +370,18 @@ impl Names<'_> {
         }
         let catalog = self.catalog.clone();
         let peripheral = text_of(node, "instance").and_then(|instance| {
-            let hardware = catalog.as_ref()?.known()?.hardware()?;
-            Some(hardware.instance(&instance)?.peripheral_type())
+            let catalog = catalog.as_ref()?;
+            let instance = catalog.known()?.hardware()?.instance(&instance)?;
+            Some(FamilyType::of_target(catalog, instance.peripheral_type()))
         });
         for (key, value) in node.props() {
             if key.value.as_str() == "instance" {
                 continue;
             }
             self.text(value, Role::Reference, Symbol::Resource);
-            if let Some(peripheral) = peripheral {
+            if let Some(peripheral) = &peripheral {
                 let symbol = Symbol::Slot {
-                    peripheral: peripheral.name.clone(),
+                    peripheral: peripheral.clone(),
                     name: key.value.as_str().to_owned(),
                 };
                 self.word(key, Role::Reference, symbol);
@@ -798,10 +801,16 @@ impl Names<'_> {
     }
 
     fn peripherals(&mut self, node: &Node) {
-        self.catalog_name(node, "peripheral", Symbol::PeripheralType);
-        let Some(peripheral) = first_text(node) else {
+        let Some(name) = first_text(node) else {
             return;
         };
+        let file = Some(self.document.path().to_owned());
+        let peripheral = FamilyType { file, name };
+        if node.name().value.as_str() == "peripheral" {
+            self.first(node, Role::Definition, |_| {
+                Symbol::PeripheralType(peripheral.clone())
+            });
+        }
         for slot in node.children() {
             if slot.name().value.as_str() == "arg" {
                 self.first(slot, Role::Definition, |name| Symbol::Slot {
@@ -815,6 +824,16 @@ impl Names<'_> {
     fn chip(&mut self, node: &Node) {
         self.catalog_name(node, "chip", Symbol::Target);
         let is_family = node.name().value.as_str() == "family";
+        let catalog = self.catalog.clone();
+        let types = catalog
+            .as_ref()
+            .map(|c| c.peripheral_types(self.document.path()));
+        let of_family = |name: &str| FamilyType {
+            file: types
+                .as_ref()
+                .and_then(|t| Some(t.get(name)?.file.to_owned())),
+            name: name.to_owned(),
+        };
         for child in node.children() {
             let name = child.name().value.as_str();
             if is_family {
@@ -822,22 +841,22 @@ impl Names<'_> {
                     .iter()
                     .any(|k| k.as_str() == name)
                 {
-                    self.family_instance(child, name);
+                    self.family_instance(child, &of_family(name));
                 }
             } else if name == "with" {
-                self.selection(child);
+                self.selection(child, of_family);
             }
         }
     }
 
     /// Adds the names of a peripheral of a family with its options.
-    fn family_instance(&mut self, node: &Node, peripheral: &str) {
-        let symbol = Symbol::PeripheralType(peripheral.to_owned());
+    fn family_instance(&mut self, node: &Node, peripheral: &FamilyType) {
+        let symbol = Symbol::PeripheralType(peripheral.clone());
         self.word(node.name(), Role::Reference, symbol);
         self.first(node, Role::Definition, Symbol::Instance);
         for option in node.children() {
             let symbol = Symbol::Slot {
-                peripheral: peripheral.to_owned(),
+                peripheral: peripheral.clone(),
                 name: option.name().value.as_str().to_owned(),
             };
             self.word(option.name(), Role::Reference, symbol);
@@ -845,8 +864,9 @@ impl Names<'_> {
         }
     }
 
-    /// Adds the names of a `with` node, `with <type> <instance>...`.
-    fn selection(&mut self, node: &Node) {
+    /// Adds the names of a `with` node, `with <type> <instance>...`. `of_family` gives the
+    /// type of a name.
+    fn selection(&mut self, node: &Node, of_family: impl Fn(&str) -> FamilyType) {
         let mut arguments = node.args();
         let Some(kind) = arguments.next() else { return };
         let word = kind.value.as_text().unwrap_or_default();
@@ -856,7 +876,9 @@ impl Names<'_> {
         {
             return;
         }
-        self.text(kind, Role::Reference, Symbol::PeripheralType);
+        self.text(kind, Role::Reference, |name| {
+            Symbol::PeripheralType(of_family(&name))
+        });
         for instance in arguments {
             self.text(instance, Role::Reference, Symbol::Instance);
         }

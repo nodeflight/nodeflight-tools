@@ -22,7 +22,7 @@ use nf_core::Span;
 use nf_core::catalog::{ArgumentKind, Module};
 use nf_core::netlist::{Keyword, Statement, Word};
 
-use super::{Collector, LocalKind, Occurrence, Role, Symbol, local};
+use super::{Collector, FamilyType, LocalKind, Occurrence, Role, Symbol, local};
 use crate::language::document::{Document, span};
 use crate::language::snapshot::Snapshot;
 
@@ -57,16 +57,19 @@ pub fn collect(snapshot: &Snapshot, document: &Document) -> Vec<Occurrence> {
                     Symbol::Instance(instance.value.clone()),
                     Role::Reference,
                 );
-                let hardware = catalog.as_ref().and_then(|c| c.known()?.hardware());
-                let known = hardware.and_then(|hardware| hardware.instance(&instance.value));
+                let known = catalog.as_ref().and_then(|catalog| {
+                    let instance = catalog.known()?.hardware()?.instance(&instance.value)?;
+                    let peripheral = FamilyType::of_target(catalog, instance.peripheral_type());
+                    Some((instance, peripheral))
+                });
                 for (index, resource) in resources.iter().enumerate() {
                     let symbol = Symbol::Resource(resource.value.clone());
                     names.add(resource, symbol, Role::Reference);
-                    let slot =
-                        known.and_then(|i| Some((i.peripheral_type(), i.slots().nth(index)?)));
-                    if let Some((peripheral, (slot, _))) = slot {
+                    if let Some((instance, peripheral)) = &known
+                        && let Some((slot, _)) = instance.slots().nth(index)
+                    {
                         let symbol = Symbol::Slot {
-                            peripheral: peripheral.name.clone(),
+                            peripheral: peripheral.clone(),
                             name: slot.name.clone(),
                         };
                         names.add(resource, symbol, Role::Value);

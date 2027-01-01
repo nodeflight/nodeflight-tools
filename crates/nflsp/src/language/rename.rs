@@ -170,7 +170,9 @@ fn target(snapshot: &Snapshot, path: &str, offset: usize) -> Result<(Span, Item)
         Symbol::Module(name) => return of_catalog("module", &name),
         Symbol::Argument { name, .. } => return of_catalog("argument", &name),
         Symbol::Output { name, .. } => return of_catalog("output", &name),
-        Symbol::PeripheralType(name) => return of_catalog("peripheral type", &name),
+        Symbol::PeripheralType(described) => {
+            return of_catalog("peripheral type", &described.name);
+        }
         Symbol::Slot { name, .. } => return of_catalog("slot", &name),
         Symbol::Instance(name) => return of_catalog("peripheral", &name),
         Symbol::Resource(name) => return of_catalog("resource", &name),

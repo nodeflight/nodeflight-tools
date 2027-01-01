@@ -19,7 +19,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use nf_core::catalog::{Catalog, Descriptions, INDEX_FILE, Module, family_depth, read_board};
+use nf_core::catalog::{
+    Catalog, Descriptions, INDEX_FILE, Module, PeripheralType, family_depth, read_board,
+};
 use nf_core::diagnostic::Diagnostic;
 use nf_core::format::{FileKind, Format};
 use nf_core::netlist::SourceFile;
@@ -29,6 +31,7 @@ use super::document::Document;
 use super::path;
 use super::project::first_text;
 use super::snapshot::Snapshot;
+use super::symbol::FamilyType;
 
 /// Name of the metadata of a board, in a deployment and in a catalog.
 const BOARD_FILE: &str = "board.nfboard";
@@ -290,46 +293,60 @@ impl CatalogSet {
         documents.filter(move |document| document.format() == Some(format))
     }
 
-    /// Returns the nodes of the peripheral types by name, for a chip file or a file of
-    /// peripheral types at `path`. Several families can describe a type with one name, and
-    /// the result has that of the family of the file.
-    pub fn peripheral_types(&self, path: &str) -> BTreeMap<String, &Node> {
+    /// Returns the peripheral types by name, for a chip file or a file of peripheral
+    /// types at `path`. Several families can describe a type with one name, and the result
+    /// has that of the family of the file.
+    pub fn peripheral_types(&self, path: &str) -> BTreeMap<String, DescribedType<'_>> {
         let chips: Vec<&str> = self.of_format(Format::Chip).map(|d| d.path()).collect();
-        let mut nearest: BTreeMap<String, (usize, &Node)> = BTreeMap::new();
+        let mut nearest: BTreeMap<String, (usize, DescribedType<'_>)> = BTreeMap::new();
         for document in self.of_format(Format::Peripherals) {
             let chips = chips.iter().copied();
             let Some(depth) = family_depth(path, chips, document.path()) else {
                 continue;
             };
-            for node in document.nodes() {
-                if node.name().value.as_str() == "peripheral"
-                    && let Some(name) = first_text(node)
-                    && nearest.get(&name).is_none_or(|(other, _)| *other < depth)
-                {
-                    nearest.insert(name, (depth, node));
+            for (name, node) in types_in(document) {
+                if nearest.get(&name).is_none_or(|(other, _)| *other < depth) {
+                    let file = document.path();
+                    nearest.insert(name, (depth, DescribedType { file, node }));
                 }
             }
         }
         let types = nearest.into_iter();
-        types.map(|(name, (_, node))| (name, node)).collect()
+        types
+            .map(|(name, (_, described))| (name, described))
+            .collect()
     }
 
-    /// Returns the node of a peripheral type as the file at `path` uses it. A file that
-    /// describes no hardware uses the types of the target.
-    pub fn peripheral_type(&self, path: &str, name: &str) -> Option<&Node> {
-        let hardware = [Format::Chip, Format::Peripherals];
-        let mut files = hardware.into_iter().flat_map(|f| self.of_format(f));
-        if files.any(|document| document.path() == path) {
-            return self.peripheral_types(path).remove(name);
-        }
-        let instances = self.known()?.hardware()?.instances();
-        let mut types = instances.map(|(_, i)| i.peripheral_type());
-        let location = &types.find(|t| t.name == name)?.location;
+    /// Returns the path of the file that describes the type of a peripheral of the target.
+    pub fn file_of_type(&self, peripheral: &PeripheralType) -> Option<&str> {
         // The paths in an exported catalog start at its directory.
-        let mut files = self.of_format(Format::Peripherals);
-        let file = files.find(|document| document.path().ends_with(&*location.path))?;
-        self.peripheral_types(file.path()).remove(name)
+        let location = &*peripheral.location.path;
+        let mut paths = self.of_format(Format::Peripherals).map(|d| d.path());
+        paths.find(|path| path.ends_with(location))
     }
+
+    /// Returns the node of a peripheral type in the file that describes it.
+    pub fn described_type(&self, described: &FamilyType) -> Option<&Node> {
+        let file = described.file.as_deref()?;
+        let mut files = self.of_format(Format::Peripherals);
+        let document = files.find(|document| document.path() == file)?;
+        let (_, node) = types_in(document).find(|(name, _)| *name == described.name)?;
+        Some(node)
+    }
+}
+
+/// Node that describes a peripheral type.
+pub struct DescribedType<'a> {
+    /// Path of its file.
+    pub file: &'a str,
+    pub node: &'a Node,
+}
+
+/// Returns the peripheral types that a file describes, by name.
+fn types_in(document: &Document) -> impl Iterator<Item = (String, &Node)> {
+    let nodes = document.nodes().iter();
+    let nodes = nodes.filter(|node| node.name().value.as_str() == "peripheral");
+    nodes.filter_map(|node| Some((first_text(node)?, node)))
 }
 
 /// Selects a target. An unknown one gives the catalog without peripherals.
