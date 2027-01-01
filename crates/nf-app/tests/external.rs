@@ -24,8 +24,8 @@ use std::io;
 use std::rc::Rc;
 
 use nf_app::{
-    Dependency, GraphItem, GraphOwner, Origin, Recovery, Relock, Site, Storage, StorageChanges,
-    Unplaced, Workspace,
+    ChangeError, Dependency, GraphItem, GraphOwner, Origin, Recovery, Relock, Site, Storage,
+    StorageChanges, Unplaced, Workspace,
 };
 use nf_core::catalog::Listing;
 use nf_core::catalog::symbol::ParamLinks;
@@ -40,11 +40,20 @@ const LOWPASS: &str = "lib/nf-wave/lowpass1.nfgraph";
 
 /// Files that the test changes behind the workspace.
 #[derive(Clone)]
-struct Shared(Rc<RefCell<Files>>);
+struct Shared(Rc<RefCell<Files>>, Rc<RefCell<Option<Late>>>);
+
+/// Change of a file by another program, right after the next write of the workspace.
+struct Late {
+    path: &'static str,
+    text: &'static str,
+}
 
 impl Shared {
     fn new() -> Self {
-        Self(Rc::new(RefCell::new(projects::project("bench-lib"))))
+        Self(
+            Rc::new(RefCell::new(projects::project("bench-lib"))),
+            Rc::default(),
+        )
     }
 
     fn open(&self) -> Workspace<Box<dyn Storage>> {
@@ -87,16 +96,20 @@ impl Storage for Shared {
         self.0.borrow().directories(directory)
     }
 
-    fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn create(&mut self, path: &str, bytes: &[u8]) -> Result<(), ChangeError> {
         self.0.borrow_mut().create(path, bytes)
     }
 
-    fn replace(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        self.0.borrow_mut().replace(path, bytes)
+    fn replace(&mut self, path: &str, old: &[u8], new: &[u8]) -> Result<(), ChangeError> {
+        self.0.borrow_mut().replace(path, old, new)?;
+        if let Some(Late { path, text }) = self.1.take() {
+            self.0.borrow_mut().insert(path.to_owned(), text.into());
+        }
+        Ok(())
     }
 
-    fn remove(&mut self, path: &str) -> io::Result<()> {
-        Storage::remove(&mut *self.0.borrow_mut(), path)
+    fn remove(&mut self, path: &str, old: &[u8]) -> Result<(), ChangeError> {
+        Storage::remove(&mut *self.0.borrow_mut(), path, old)
     }
 }
 
@@ -589,6 +602,30 @@ fn a_changed_symbol_file_is_a_change() {
 }
 
 /// The lock was made from a project file that is no longer the one of the storage.
+/// The check of all files before the first write does not see such a change.
+#[test]
+fn a_change_during_the_save_is_not_overwritten() {
+    const VARIABLES: &str = "variables.nfvars";
+    let files = Shared::new();
+    let mut w = files.open();
+    let rename = r#"[{"op": "rename_block", "in": "system.nfgraph", "name": "lp", "to": "low"}]"#;
+    w.apply(Origin::User, "Rename", &commands(rename))
+        .expect("name is free");
+    *files.1.borrow_mut() = Some(Late {
+        path: VARIABLES,
+        text: "other",
+    });
+    let error = w.save(Origin::User).map_err(|error| error.to_string());
+    let expected = "[save error]: Cannot save variables.nfvars, changed in storage";
+    assert_eq!(error, Err(expected.to_owned()));
+    assert_eq!(files.text(VARIABLES), "other");
+    // The file before it is saved, and the own text of the other one is still there.
+    let unsaved: Vec<_> = w.unsaved().map(ToString::to_string).collect();
+    assert_eq!(unsaved, [VARIABLES]);
+    assert_eq!(files.text(TOP), present(&w, TOP));
+    assert!(present(&w, VARIABLES).contains("low/"));
+}
+
 #[test]
 fn a_lock_does_not_overwrite_a_changed_project_file() {
     let files = Shared::new();

@@ -16,10 +16,11 @@
 
 //! Files of the host.
 
-use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
+
+use nf_core::replace;
 
 /// Writes a new file. An existing one is an error and stays as it is.
 pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -32,30 +33,9 @@ pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-/// Replaces the content of an existing file. Other programs see the old or the
-/// new content, never a part. A symbolic link stays one.
+/// Replaces the content of an existing file, as [`replace::replace`] describes.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let path = fs::canonicalize(path)?;
-    let permissions = fs::metadata(&path)?.permissions();
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = path.with_file_name(name);
-    let mut options = OpenOptions::new();
-    let mut file = options.write(true).create_new(true).open(&temporary)?;
-    let write = || {
-        // First the permissions: the content of a private file stays private.
-        file.set_permissions(permissions)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, &path)
-    };
-    let result = write();
-    if result.is_err() {
-        // The first error is the one to report.
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    replace::replace(path, bytes, |_| Ok(()))
 }
 
 /// Writes a new file, or replaces the content of an existing one. For a path that the user has

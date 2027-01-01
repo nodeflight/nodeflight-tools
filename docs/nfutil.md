@@ -649,7 +649,13 @@ system.nfgraph:36:5: info: [rate info]: filt.in reads low.out at 100 Hz from 100
   are written, and the exit code is 1, so that a CI job sees the errors.
 - When a file to write has changed since the command read it, nothing is written:
   `[save error]: Cannot save <path>, changed in storage`, with the exit code 2.
-  Each file is replaced as a whole; several files are replaced one after another.
+- Each file is replaced as a whole, and several files one after another. After a failure, such
+  as a full disk, a file has its old or its new content. A program that is killed can
+  leave a file `.<name>.<process>-<n>.tmp` beside it, which can be removed.
+- Each file is compared again just before it is replaced. Only a change within that
+  moment is overwritten.
+- A file with several hard links is a new file after the edit: the other names keep the old
+  content. A symbolic link stays one, and the file that it leads to is replaced.
 
 ## lock
 

@@ -354,3 +354,46 @@ fn a_file_that_changed_meanwhile_stays() {
     // Neither the other file of the batch.
     assert_eq!(tree(&root), old);
 }
+
+/// Runs `nfutil` with a limit of 512 bytes for each file that it writes, as on a full
+/// disk. The signal of the limit ends the program in the middle of the write, or the
+/// write is an error when the shell `setup` ignores the signal.
+fn apply_limited(root: &Path, setup: &str, batch: &str) -> std::process::Output {
+    let commands = root.with_extension("json");
+    fs::write(&commands, batch).expect("file is written");
+    Command::new("sh")
+        .args(["-c", &format!("{setup} ulimit -f 1; exec \"$0\" \"$@\"")])
+        .arg(env!("CARGO_BIN_EXE_nfutil"))
+        .args(["edit", text(&root.join("bench.nfproj")), text(&commands)])
+        .output()
+        .expect("sh runs")
+}
+
+#[test]
+fn a_write_that_fails_leaves_the_files() {
+    let root = project("edit-full-disk", "bench");
+    let old = tree(&root);
+    let output = apply_limited(&root, "trap '' XFSZ;", &format!("[{RENAME}]"));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    let expected = "[io error]: Cannot write system.nfgraph, file too large\n";
+    assert_eq!(error, expected);
+    assert_eq!(tree(&root), old);
+}
+
+#[test]
+fn a_program_that_ends_during_the_write_leaves_the_files() {
+    let root = project("edit-killed", "bench");
+    let old = tree(&root);
+    let output = apply_limited(&root, "", &format!("[{RENAME}]"));
+    assert_eq!(output.status.code(), None);
+    let new = tree(&root);
+    // The part of the new content is in a file of its own, which the next edit ignores.
+    let [left] = &changed(&old, &new)[..] else {
+        panic!("one file is left");
+    };
+    assert!(left.starts_with(".system.nfgraph."), "{left}");
+    assert!(new[left].len() <= 512);
+    let (code, _, error) = apply(&root, &[], &format!("[{RENAME}]"));
+    assert_eq!(code, Some(0), "{error}");
+}

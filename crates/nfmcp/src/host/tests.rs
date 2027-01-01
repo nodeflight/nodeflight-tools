@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use common::projects::{self, Files};
 use nf_app::command::from_json;
-use nf_app::{Access, BatchError, Origin, Storage, Workspace};
+use nf_app::{Access, BatchError, ChangeError, Origin, Storage, Workspace};
 use nf_core::catalog::Listing;
 use nf_core::netlist::{Files as Read, ReadError};
 use nf_mcp::{EditError, Host, Unavailable};
@@ -90,19 +90,19 @@ impl Storage for Disk {
         self.files().directories(directory)
     }
 
-    fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn create(&mut self, path: &str, bytes: &[u8]) -> Result<(), ChangeError> {
         self.count()?;
         self.files().create(path, bytes)
     }
 
-    fn replace(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn replace(&mut self, path: &str, old: &[u8], new: &[u8]) -> Result<(), ChangeError> {
         self.count()?;
-        self.files().replace(path, bytes)
+        self.files().replace(path, old, new)
     }
 
-    fn remove(&mut self, path: &str) -> io::Result<()> {
+    fn remove(&mut self, path: &str, old: &[u8]) -> Result<(), ChangeError> {
         self.count()?;
-        Storage::remove(&mut *self.files(), path)
+        Storage::remove(&mut *self.files(), path, old)
     }
 }
 

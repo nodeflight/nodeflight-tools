@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use eframe::egui::ThemePreference;
-use nf_app::{Recovery, Storage as _};
+use nf_app::Recovery;
 use nf_core::digest::Digest;
-use nf_core::netlist::Directory;
+use nf_device::local;
 use nf_device::port::PortIdentity;
 use nf_mcp::http::Token;
 use serde::de::DeserializeOwned;
@@ -478,14 +478,8 @@ impl Kept {
             return Ok(());
         };
         let path = directory.join(name);
-        let mut storage = Directory(directory.clone());
-        let written = create_private(path.parent().unwrap_or(directory)).and_then(|()| {
-            if path.exists() {
-                storage.replace(name, bytes)
-            } else {
-                storage.create(name, bytes)
-            }
-        });
+        let written = create_private(path.parent().unwrap_or(directory));
+        let written = written.and_then(|()| local::write(&path, bytes));
         written.map_err(|error| KeepError {
             path,
             kind: error.kind(),

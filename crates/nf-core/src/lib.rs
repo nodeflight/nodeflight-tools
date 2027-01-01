@@ -26,6 +26,7 @@ pub mod model;
 pub mod netlist;
 pub mod output;
 mod reader;
+pub mod replace;
 mod schema;
 
 pub use schema::vocabulary;

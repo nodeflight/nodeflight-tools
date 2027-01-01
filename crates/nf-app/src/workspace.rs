@@ -38,7 +38,7 @@ use crate::recovery::{self, Recovery, UnsavedFile, UnsavedText};
 use crate::revision::{Basis, Revision, Revisions, StepId};
 use crate::scenario::{ScenarioSearch, ScenarioUse};
 use crate::snapshot::{Snapshot, Version};
-use crate::storage::Storage;
+use crate::storage::{ChangeError, Storage};
 use crate::unsaved::{FileVersions, UnsavedFiles};
 use crate::view::View;
 
@@ -645,8 +645,8 @@ impl<S: Storage> Workspace<S> {
     /// has removed. Returns their paths.
     ///
     /// Nothing is written when the content of one of them in the storage is
-    /// not the one that the workspace knows. After an error of the storage,
-    /// the files before it are written.
+    /// not the one that the workspace knows. After an error of the storage, or a change
+    /// by another program during the save, the files before it are written.
     pub fn save(&mut self, origin: Origin) -> Result<Vec<ProjectPath>, Error> {
         let policy = self.policy(origin)?;
         policy.check_known()?;
@@ -664,8 +664,7 @@ impl<S: Storage> Workspace<S> {
         for path in &paths {
             let stored = self.stored(path)?;
             if self.files.get(path).map(|file| &file.saved) != Some(&stored) {
-                let headline = format!("Cannot save {path}, changed in storage");
-                return Err(Error::new(SAVE, headline));
+                return Err(changed_in_storage(path));
             }
         }
         // First new files, then those that can refer to them, then removals:
@@ -681,13 +680,18 @@ impl<S: Storage> Workspace<S> {
             let Some(file) = self.files.get_mut(path) else {
                 continue;
             };
+            // Another program can have changed a file since the check of all of them.
             let result = match (&file.saved, &file.present) {
                 (None, Some(text)) => self.storage.create(path, text),
-                (Some(_), Some(text)) => self.storage.replace(path, text),
-                (_, None) => self.storage.remove(path),
+                (Some(old), Some(text)) => self.storage.replace(path, old, text),
+                (Some(old), None) => self.storage.remove(path, old),
+                (None, None) => Ok(()),
             };
-            result.map_err(|error| {
-                Error::new(IO, format!("Cannot write {path}, {}", error.kind()))
+            result.map_err(|error| match error {
+                ChangeError::Changed => changed_in_storage(path),
+                ChangeError::Io(error) => {
+                    Error::new(IO, format!("Cannot write {path}, {}", error.kind()))
+                }
             })?;
             file.saved.clone_from(&file.present);
         }
@@ -1000,6 +1004,10 @@ impl<S: Storage> Workspace<S> {
         self.refresh(true);
         Ok(Applied::of(files))
     }
+}
+
+fn changed_in_storage(path: &ProjectPath) -> Error {
+    Error::new(SAVE, format!("Cannot save {path}, changed in storage"))
 }
 
 /// Builds the error of a choice that was made for other contents.

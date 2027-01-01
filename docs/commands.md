@@ -771,7 +771,7 @@ An undo, a redo, a save or a read has no command index:
 | `[history error]: Cannot undo step of user`, `Cannot redo step of user` | An AI client |
 | `[history error]: Unknown step <step> to undo`, `Unknown step <step> to redo` | The step is not in this part of the history, or an AI client names a step of the user |
 | `[history error]: Cannot undo step <step>, other step first`, `Cannot redo step <step>, other step first` | Another step is the next one |
-| `[save error]: Cannot save <path>, changed in storage` | The file on disk differs from the one that was read. Nothing is written |
-| `[io error]: Cannot write <path>, <reason>` | The files before it are written |
+| `[save error]: Cannot save <path>, changed in storage` | The file on disk differs from the one that was read. Nothing is written, or only the files before it when the change comes during the save |
+| `[io error]: Cannot write <path>, <reason>` | The file keeps its old content, and the files before it are written. A read-only file is not written |
 | `[io error]: Missing file <path>`, `Cannot read <path>` | The project file on open or reload, or a file before a save |
 | `[access error]: Unknown file <path>` | No input file of the project; also for a revision of a batch |

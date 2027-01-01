@@ -24,7 +24,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use nf_app::{Applied, Origin, ScenarioState, Storage, Workspace};
+use nf_app::{Applied, ChangeError, Origin, ScenarioState, Storage, Workspace};
 use nf_core::catalog::Listing;
 use nf_core::model::{LoadedScenario, SourceFile};
 use nf_core::netlist::{Directory, Files as Read, ReadError};
@@ -354,16 +354,16 @@ impl Storage for Counted {
         self.files.directories(directory)
     }
 
-    fn create(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn create(&mut self, path: &str, bytes: &[u8]) -> Result<(), ChangeError> {
         self.files.create(path, bytes)
     }
 
-    fn replace(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        self.files.replace(path, bytes)
+    fn replace(&mut self, path: &str, old: &[u8], new: &[u8]) -> Result<(), ChangeError> {
+        self.files.replace(path, old, new)
     }
 
-    fn remove(&mut self, path: &str) -> io::Result<()> {
-        Storage::remove(&mut self.files, path)
+    fn remove(&mut self, path: &str, old: &[u8]) -> Result<(), ChangeError> {
+        Storage::remove(&mut self.files, path, old)
     }
 }
 

@@ -204,7 +204,7 @@ pub use scenario::{ProjectScenarios, ScenarioList, ScenarioSearch, ScenarioState
 pub use shown::Scope;
 pub use snapshot::{Analysis, GraphFile, GraphOwner, Part, Snapshot, Version};
 pub use stages::Stage;
-pub use storage::Storage;
+pub use storage::{ChangeError, Storage};
 pub use unbind::Unbinding;
 pub use unsaved::{
     ChangeSite, ChangedItem, ContentChanges, FileChanges, FileRole, ItemChange, UnsavedFiles,
