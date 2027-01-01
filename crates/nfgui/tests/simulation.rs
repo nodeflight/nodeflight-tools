@@ -411,6 +411,37 @@ fn the_plot_shows_a_run_with_units() {
     assert!(editor.has(SCALED));
 }
 
+/// A wire of the project has the signal of a copy of the top graph with probes, and none of a
+/// block that has the name only.
+#[test]
+fn a_scenario_with_probes_has_the_signals_of_the_project() {
+    let bench = Bench::new(&format!(
+        "graph probed \"probed.nfgraph\"\ntest \"probed\"\n{SCENARIO}record \"other.out\" \"probe.out\"\n"
+    ));
+    let graph = bench.read("project/top.nfgraph");
+    let block = |name: &str, source: &str| {
+        format!(
+            "block {name} module=mul_f {{\n    at 600 0\n    arg schedule=fast\n    \
+             input a from=\"{source}\"\n    input b param=gain\n}}\n"
+        )
+    };
+    let top = graph.clone() + &block("other", "u.out");
+    bench.write("project/top.nfgraph", &top);
+    let probed = graph + &block("other", "scaled.out") + &block("probe", "u.out");
+    bench.write("project/scenarios/probed.nfgraph", &probed);
+    bench.prepare(value, |_| {});
+    let Window { mut editor, .. } = with_stand_in(&bench);
+    run_in_plot(&mut editor);
+    editor.wait_for("scaled.out: 1.500");
+    editor.settle();
+    tick(&mut editor, "scaled.out");
+    assert!(!editor.has("scaled.out: 1.500"));
+    plot(&mut editor, "scaled: out");
+    assert!(editor.has("scaled.out: 1.500"));
+    plot(&mut editor, "other: out");
+    assert!(editor.has_part("[plot error]: Missing signal other.out in records of simulation"));
+}
+
 /// The schedule `slow` takes every fourth run of 1000 Hz, so its first one is due at 3 ms.
 #[test]
 fn a_divided_schedule_begins_at_its_first_run() {
@@ -634,9 +665,13 @@ fn the_native_firmware_runs_a_scenario() {
     editor.press(SHOW);
     editor.steps(2);
     assert!(editor.has_part("ctrl.u: ") && editor.has_part("y: "));
-    // The blocks of the top graph are not those of the scenario.
-    plot(&mut editor, "ctrl: u");
+    // The controller is the one of the project, and the block before it has other inputs.
+    plot(&mut editor, "err: out");
     assert!(editor.has_part(NOT_OF_PROJECT));
+    tick(&mut editor, "ctrl.u");
+    assert!(!editor.has_part("ctrl.u: "));
+    plot(&mut editor, "ctrl: u");
+    assert!(editor.has_part("ctrl.u: "));
 
     // The signal of an output of a subsystem has the name of the block inside.
     editor.click("step.nfscen");

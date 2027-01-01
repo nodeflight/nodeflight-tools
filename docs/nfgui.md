@@ -1478,8 +1478,13 @@ brings it to the front, and it leaves samples of the device and an open record i
 - The signals have the names of the scenario and the units of the project.
 - The plot begins with the signals of the project that the scenario records, then has the checked
   ones and the other recorded ones, as many as fit.
-- `Plot signal` at a wire adds the signal. A scenario with a graph of its own runs other blocks
-  than the project, so no wire of the project has a signal in it.
+- `Plot signal` at a wire adds the signal. In a scenario with a graph of its own, such as a copy of
+  the top graph with probes, a wire has a signal when the block of this name in the top graph is the
+  same in both graphs: of the same module or graph file, with the same inputs. Arguments and values
+  do not count. Any other block of the scenario is in the list `Signals` only. The signal comes from
+  the graph of the scenario, where other blocks can feed the block. Example: `loop.nfscen` of the
+  example `loop-sim` runs the controller `ctrl` of the project with a plant of its own. The wire of
+  `ctrl` has the signal. The wire of `err` has none, since `err` reads other signals there.
 - The next run of the same scenario keeps the signals and the visible times.
 - The list has the value of the run before below each signal, at the same time. A signal that the
   run before does not have, or has in another unit, has no faint line. `Fit` shows the times of

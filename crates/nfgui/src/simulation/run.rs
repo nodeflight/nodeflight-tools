@@ -26,7 +26,7 @@ use nf_core::model::SourceFile;
 use nf_core::netlist::Directory;
 use nf_sim::{Firmware, SimulatedTime, Simulation, SimulationError, Stop};
 
-use super::curves::{self, Curves};
+use super::curves::{self, Curves, Tested};
 use crate::host::{FirmwareStart, Wake};
 use crate::plotter::MAX_SAMPLES;
 
@@ -163,10 +163,10 @@ fn simulate(
     // A path of a file has a directory.
     let directory = scenario.parent().unwrap_or(Path::new(""));
     let simulated = simulation.run(firmware, directory, stop)?;
-    let is_top = loaded.scenario().content().test.is_none();
+    let tested = Tested::of(&loaded);
     let paths = simulated.records.paths();
     let (bench, duration) = (simulation.bench(), simulated.duration);
-    let curves = curves::read(name, bench, paths, is_top, duration, MAX_SAMPLES)?;
+    let curves = curves::read(name, bench, paths, tested, duration, MAX_SAMPLES)?;
     let checks = simulated.checks.iter().map(|check| Check {
         signal: check.signal.to_string(),
         limit: check.result.limit().to_string(),
