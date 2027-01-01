@@ -692,6 +692,31 @@ fn a_cancel_leaves_the_old_files() {
     assert_eq!(window.count(RESET), 0);
 }
 
+/// A small project is uploaded within the time that other buttons wait after they appear.
+#[test]
+fn a_cancel_acts_in_the_first_frames_of_the_work() {
+    let mut window = Window::new("cancel_early");
+    window.ask(DEPLOY, START);
+    let (class, operation) = WRITE;
+    window.bench.hold(class, operation);
+    let question = [START, "Look again", "Cancel"].map(|name| rect(&window.editor, name));
+    let place = question[0].center();
+    window.editor.click_at(place);
+    window.until(|editor| editor.has("Deploying bench"));
+    let cancel = rect(&window.editor, "Cancel");
+    for button in question {
+        assert!(button.right() < cancel.left(), "{button} beside {cancel}");
+    }
+    // The second click of a double click.
+    window.editor.click_at(place);
+    assert!(window.editor.is_enabled("Cancel"));
+    window.editor.click_at(cancel.center());
+    assert!(window.is_dimmed("Cancel"));
+    window.bench.release();
+    window.until(|editor| editor.has("Deployment cancelled"));
+    assert!(window.bench.device().holds(&window.old));
+}
+
 #[test]
 fn no_cancel_and_no_end_within_the_renames() {
     let mut window = Window::new("renames");

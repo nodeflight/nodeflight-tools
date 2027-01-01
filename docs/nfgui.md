@@ -1594,7 +1594,7 @@ file has no progress of its own.
 
 | Action | Before the replacement | During the replacement | After it |
 | - | - | - | - |
-| `Cancel` | Stops after the present file. The device keeps its files | Not available | Not available |
+| `Cancel` | Stops after the present file, from the first moment on. The device keeps its files | Not available | Not available |
 | End of the program | Refused until the deployment is cancelled | Refused | Refused until the device is back |
 
 An AI client can edit the project meanwhile. The deployment keeps the state that the user has

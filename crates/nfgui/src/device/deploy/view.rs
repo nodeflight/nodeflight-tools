@@ -23,7 +23,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Button, Context, Id, Key, Label, Modal, Modifiers, ProgressBar, Rect, RichText, ScrollArea, Ui,
+    Align, Button, Context, Id, Key, Label, Layout, Modal, Modifiers, ProgressBar, Rect, RichText,
+    ScrollArea, Ui,
 };
 use nf_app::Snapshot;
 use nf_device::difference::SinceStart;
@@ -145,13 +146,30 @@ fn button_for(
 ) -> bool {
     let id = ui.scope_id().with(label);
     let held = steady::barrier(ui, id, content, |last, content| last == content);
-    let barrier = barrier.or(held);
+    button_at_once(ui, label, hint, barrier.or(held))
+}
+
+/// Shows a button that takes a click from its first frame on.
+fn button_at_once(ui: &mut Ui, label: &str, hint: &str, barrier: Option<&str>) -> bool {
+    let id = ui.scope_id().with(label);
     let button = keyed(ui, id, |ui| {
         ui.add_enabled(barrier.is_none(), Button::new(label))
     });
     let button = button.on_hover_text(hint);
     let button = button.on_disabled_hover_text(barrier.unwrap_or_default());
     button.clicked()
+}
+
+/// Shows the button that ends the work. It needs no time at its place: the question before has no
+/// button at the right edge, so a second click on its start button does not reach this one. A
+/// small project is uploaded within that time.
+fn cancel(ui: &mut Ui, hint: &str, barrier: Option<&str>) -> bool {
+    let row = ui.horizontal(|ui| {
+        let layout = Layout::right_to_left(Align::Center);
+        ui.with_layout(layout, |ui| button_at_once(ui, "Cancel", hint, barrier))
+            .inner
+    });
+    row.inner
 }
 
 /// Shows the part that scrolls, in a fixed height: its content comes and goes with the device.
@@ -482,7 +500,7 @@ fn working(ui: &mut Ui, working: &Working, device: &Device, height: f32) -> Show
         (Some(reason), format!("{reason}. {KEEP_CONNECTED}"))
     };
     let hint = "Stop, and leave the files of the device as they are";
-    let is_cancelled = button(ui, "Cancel", hint, barrier);
+    let is_cancelled = cancel(ui, hint, barrier);
     status(ui, &note);
     (is_cancelled.then_some(Act::Cancel), Closing::Never)
 }
@@ -521,7 +539,7 @@ fn restarting(ui: &mut Ui) -> Shown {
         ui.label("The device restarts and loads its configuration.");
     });
     ui.add_space(12.0);
-    button(ui, "Cancel", "", Some("The restart is requested"));
+    cancel(ui, "", Some("The restart is requested"));
     (None, Closing::Never)
 }
 
