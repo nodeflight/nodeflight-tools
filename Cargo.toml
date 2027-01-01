@@ -92,3 +92,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The editor encodes its pictures as PNG. Unoptimized, the encoding takes almost half of the
+# processor time of the picture tests, and on a busy computer an answer comes too late for
+# the test client. An optimized `image` gains nothing more and takes 17 s longer to build.
+[profile.dev.package]
+png.opt-level = 3
+fdeflate.opt-level = 3
+miniz_oxide.opt-level = 3
