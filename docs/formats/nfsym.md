@@ -33,6 +33,7 @@ counts as one without a symbol.
 | `symbol` | `stretch` | bool | default `#false` | The height [follows from the ports](#stretched-symbols). Not with a `circle` as the outline |
 | `circle`, `bubble` | `radius` | number | yes | Radius, above 0 |
 | `rectangle` | `radius` | number | default 0 | Radius of the corners, at most half of the shorter side |
+| `circle`, `rectangle`, `polygon`, `line`, `curve` in the drawing | `turn` | bool | default `#false` | The shape [turns with the block](#rules) |
 | `port` | `text` | text | one of the two | Sign at the port in place of its name, 1 to 16 characters |
 | `port` | `side` | keyword | one of the two | `left`, `right`, `top` or `bottom`: side of the port of a new block that faces right |
 
@@ -67,8 +68,10 @@ The order of the nodes in a `symbol` is the one of the table: outline, `bubble`,
 - A `curve` of a `path` counts as 16 straight segments, between its points at t = i/16,
   in the checks and in the drawings. A curve touches a side at its start or its end.
 - A bubble leaves no gap to the rest of the outline in `x`.
-- The outline, the bubble and the origin turn with the block, and the drawing stays
-  upright:
+- `turn` is for a drawing that leads from the inputs to the output, as the contacts of a
+  switch.
+- The outline, the bubble, the origin and the shapes with `turn=#true` turn with the
+  block, and the rest of the drawing stays upright:
 
   | Direction | Point `x y` | Box |
   | - | - | - |
@@ -77,8 +80,9 @@ The order of the nodes in a `symbol` is the one of the table: outline, `bubble`,
   | down | `y x` | `height` x `width` |
   | up | `y -x` | `height` x `width` |
 
-- The drawing is inside the box in all four directions. The control points of a
-  `curve` count, and of a `text` and a `param-name` the centre.
+- The drawing is inside the box in all four directions. For a shape with `turn=#true`,
+  one direction is enough. The control points of a `curve` count, and of a `text` and a
+  `param-name` the centre.
 - The rules apply to the `height` of the file, also for a stretched symbol.
 - A file has a `.nfmod` file of the same name beside it. A catalog leaves out
   one without.

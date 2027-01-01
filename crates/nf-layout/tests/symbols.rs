@@ -23,12 +23,12 @@ use std::path::Path;
 
 use common::{World, graph};
 use egui_flowgraph_geom::{
-    Anchor, Diagram as _, Direction, Point, Rect, Side as PortSide, svg_port_names,
+    Anchor, Diagram as _, Direction, Point, Rect, Side as PortSide, Vec2, svg_port_names,
 };
 use nf_core::model::{Graph, Side};
 use nf_layout::{
-    Annotations, Area, Body, Caution, DotPart, Figure, GraphDiagram, NodeId, Outline, ScheduleMark,
-    ScheduleStyle, Shape, render_svg,
+    Annotations, Area, Body, Caution, DotPart, Drawn, Figure, GraphDiagram, NodeId, Outline,
+    ScheduleMark, ScheduleStyle, Shape, render_svg,
 };
 
 /// Font size of block names, for the port names of the export.
@@ -813,6 +813,47 @@ fn a_stretched_rectangle_keeps_its_radii() {
             assert_eq!(parts.len(), 1, "{nodes}");
             assert!(own.contains_rect(&parts[0].rect), "{nodes}");
         }
+    }
+}
+
+/// The contacts of a switch stay beside the inputs, and the sign beside them stays upright.
+#[test]
+fn a_shape_with_turn_turns_around_the_origin() {
+    let world = boxed(
+        "rectangle -30 -20 30 20\n    origin 6 0\n    circle -10 -8 radius=2 turn=#true\n    circle -10 -8 radius=2\n    line 0 0 4 2 turn=#true",
+    );
+    let expected = [
+        ("right", (-4.0, -8.0), (-4.0, -8.0), (10.0, 2.0)),
+        ("left", (4.0, -8.0), (-16.0, -8.0), (-10.0, 2.0)),
+        ("down", (-8.0, -4.0), (-10.0, -2.0), (2.0, 10.0)),
+        ("up", (-8.0, 4.0), (-10.0, -14.0), (2.0, -10.0)),
+    ];
+    for (orientation, turned, upright, end) in expected {
+        let at = format!("0 0 orient={orientation}");
+        let (figure, _, rect) = figure(&world, &block("b", "and_b", "a", &at, ""));
+        let place = |(x, y): (f32, f32)| rect.center() + Vec2::new(x, y);
+        let circle = |center: (f32, f32)| {
+            Drawn::Area(Area::Circle {
+                center: place(center),
+                radius: 2.0,
+            })
+        };
+        let line = Drawn::Line(vec![place(origin_facing(orientation)), place(end)]);
+        assert_eq!(
+            figure.drawing,
+            [circle(turned), circle(upright), line],
+            "{orientation}"
+        );
+    }
+}
+
+/// Returns the place of the origin `6 0` relative to the centre of the block.
+fn origin_facing(orientation: &str) -> (f32, f32) {
+    match orientation {
+        "right" => (6.0, 0.0),
+        "left" => (-6.0, 0.0),
+        "down" => (0.0, 6.0),
+        _ => (0.0, -6.0),
     }
 }
 

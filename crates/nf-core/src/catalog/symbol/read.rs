@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use nf_kdl::{Node, Spanned, Value};
 
 use super::{
-    Border, Bubble, CrossedPolygon, Height, Label, Look, Outline, Point, Points, Port, Shape, Size,
-    Straight, Symbol, segments,
+    Border, Bubble, CrossedPolygon, Figure, Height, Label, Look, Outline, Point, Points, Port,
+    Shape, Size, Stance, Straight, Symbol, segments,
 };
 use crate::catalog::finish;
 use crate::diagnostic::Diagnostic;
@@ -255,16 +255,14 @@ fn border(reader: &mut Reader<'_>, node: &Node, height: Height) -> Option<Border
     let corners = if node.name().value.as_str() == "path" {
         path(reader, node)?
     } else {
-        match shape(reader, node)? {
-            Shape::Circle { centre, radius } => return Some(Border::Circle { centre, radius }),
-            Shape::Rectangle { from, to, radius } => {
+        match figure(reader, node, &[])? {
+            Figure::Circle { centre, radius } => return Some(Border::Circle { centre, radius }),
+            Figure::Rectangle { from, to, radius } => {
                 let rectangle = Straight::Rectangle { from, to, radius };
                 return Some(Border::Straight(rectangle, height));
             }
-            Shape::Polygon(corners) => corners.0,
-            Shape::Line(_) | Shape::Curve(_) | Shape::Text { .. } | Shape::ParamName { .. } => {
-                return None;
-            }
+            Figure::Polygon(corners) => corners.0,
+            Figure::Line(_) | Figure::Curve(_) => return None,
         }
     };
     let Some(polygon) = CrossedPolygon::new(corners) else {
@@ -408,7 +406,8 @@ impl<'n> Body<'n> {
         }
     }
 
-    /// Checks that a shape lies within the box, whichever way the block faces.
+    /// Checks that a shape lies within the box, whichever way the block faces. One that turns
+    /// with the block is inside for all directions or for none.
     fn shape(&mut self, reader: &mut Reader<'_>, node: &Node, shape: Shape) {
         let is_name = |shape: &Shape| matches!(shape, Shape::ParamName { .. });
         if is_name(&shape) && self.drawing.iter().any(is_name) {
@@ -416,10 +415,11 @@ impl<'n> Body<'n> {
         }
         if let (Some(size), Some(origin)) = (self.size, self.origin) {
             let turns = Orientation::TABLE.iter().map(|(_, turn)| *turn);
-            let points = shape.extent();
+            let (points, stance) = (shape.extent(), shape.stance());
             let outside = turns.into_iter().find_map(|turn| {
                 let (size, origin) = (size.turned(turn), origin.turned(turn));
                 let is_outside = |point: &&Point| {
+                    let point = stance.place(**point, turn);
                     !size.contains(Point {
                         x: origin.x + point.x,
                         y: origin.y + point.y,
@@ -472,18 +472,44 @@ fn misplaced(reader: &mut Reader<'_>, node: &Node, last: &str) {
 
 /// Reads a node of [`DRAWING`].
 fn shape(reader: &mut Reader<'_>, node: &Node) -> Option<Shape> {
+    let name = node.name().value.as_str();
+    if !matches!(name, "text" | "param-name") {
+        let figure = figure(reader, node, &["turn"]);
+        let stance = match property(node, "turn") {
+            Some(value) if reader.bool(&value)? => Stance::Turning,
+            _ => Stance::Upright,
+        };
+        return Some(Shape::Figure(figure?, stance));
+    }
+    reader.children(node, &[]);
+    reader.properties(node, &[]);
+    Some(if name == "text" {
+        let [x, y, text] = reader.arguments(node)?;
+        let centre = point(reader, x, y);
+        let text = label(reader, text);
+        Shape::Text {
+            centre: centre?,
+            text: text?,
+        }
+    } else {
+        let [centre] = fixed(reader, node)?;
+        Shape::ParamName { centre }
+    })
+}
+
+/// Reads a figure, which can have the properties `more` beside its own.
+fn figure(reader: &mut Reader<'_>, node: &Node, more: &[&str]) -> Option<Figure> {
     reader.children(node, &[]);
     let name = node.name().value.as_str();
-    match name {
-        "circle" | "rectangle" => reader.properties(node, &["radius"]),
-        _ => reader.properties(node, &[]),
-    }
+    let radius_of = matches!(name, "circle" | "rectangle").then_some("radius");
+    let properties: Vec<&str> = radius_of.into_iter().chain(more.iter().copied()).collect();
+    reader.properties(node, &properties);
     Some(match name {
         "circle" => {
             let centre = fixed(reader, node);
             let radius = radius(reader, node)?;
             let [centre] = centre?;
-            Shape::Circle { centre, radius }
+            Figure::Circle { centre, radius }
         }
         "rectangle" => {
             let [from, to] = fixed(reader, node)?;
@@ -504,24 +530,11 @@ fn shape(reader: &mut Reader<'_>, node: &Node) -> Option<Shape> {
                 }
                 None => 0.0,
             };
-            Shape::Rectangle { from, to, radius }
+            Figure::Rectangle { from, to, radius }
         }
-        "polygon" => Shape::Polygon(points(reader, node)?),
-        "line" => Shape::Line(points(reader, node)?),
-        "curve" => Shape::Curve(fixed(reader, node)?),
-        "text" => {
-            let [x, y, text] = reader.arguments(node)?;
-            let centre = point(reader, x, y);
-            let text = label(reader, text);
-            Shape::Text {
-                centre: centre?,
-                text: text?,
-            }
-        }
-        "param-name" => {
-            let [centre] = fixed(reader, node)?;
-            Shape::ParamName { centre }
-        }
+        "polygon" => Figure::Polygon(points(reader, node)?),
+        "line" => Figure::Line(points(reader, node)?),
+        "curve" => Figure::Curve(fixed(reader, node)?),
         _ => return None,
     })
 }

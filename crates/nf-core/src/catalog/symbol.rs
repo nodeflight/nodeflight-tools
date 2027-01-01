@@ -424,10 +424,44 @@ impl Label {
     }
 }
 
-/// Part of the drawing. Its points are relative to the origin, and it stays
-/// upright when the block turns.
+/// Part of the drawing. Its points are relative to the origin. A text stays upright
+/// when the block turns.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
+    Figure(Figure, Stance),
+    /// Text centred on a point.
+    Text {
+        centre: Point,
+        text: Label,
+    },
+    /// Name of the param that the block reads, centred on a point.
+    ParamName {
+        centre: Point,
+    },
+}
+
+/// What a figure of the drawing does when the block turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stance {
+    Upright,
+    /// It turns around the origin, as the outline does around the centre.
+    Turning,
+}
+
+impl Stance {
+    /// Returns the place of a point that is relative to the origin.
+    #[must_use]
+    pub fn place(self, point: Point, orientation: Orientation) -> Point {
+        match self {
+            Self::Upright => point,
+            Self::Turning => point.turned(orientation),
+        }
+    }
+}
+
+/// Shape without a text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Figure {
     Circle {
         centre: Point,
         radius: f64,
@@ -445,20 +479,27 @@ pub enum Shape {
     Line(Points<2>),
     /// Cubic Bézier curve: start, two control points, end.
     Curve([Point; 4]),
-    /// Text centred on a point.
-    Text {
-        centre: Point,
-        text: Label,
-    },
-    /// Name of the param that the block reads, centred on a point.
-    ParamName {
-        centre: Point,
-    },
 }
 
 impl Shape {
-    /// Returns the points that have to lie within the box: those of the shape, of
-    /// a circle the corners of its box.
+    fn stance(&self) -> Stance {
+        match self {
+            Self::Figure(_, stance) => *stance,
+            Self::Text { .. } | Self::ParamName { .. } => Stance::Upright,
+        }
+    }
+
+    /// Returns the points that have to lie within the box.
+    fn extent(&self) -> Vec<Point> {
+        match self {
+            Self::Figure(figure, _) => figure.extent(),
+            Self::Text { centre, .. } | Self::ParamName { centre } => vec![*centre],
+        }
+    }
+}
+
+impl Figure {
+    /// Returns the points of the figure, of a circle the corners of its box.
     fn extent(&self) -> Vec<Point> {
         match self {
             Self::Circle { centre, radius } => {
@@ -469,7 +510,6 @@ impl Shape {
             Self::Polygon(points) => points.as_slice().to_vec(),
             Self::Line(points) => points.as_slice().to_vec(),
             Self::Curve(points) => points.to_vec(),
-            Self::Text { centre, .. } | Self::ParamName { centre } => vec![*centre],
         }
     }
 }

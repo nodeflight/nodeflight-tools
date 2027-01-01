@@ -24,7 +24,7 @@ use common::flat;
 use common::projects::{Files, edit, load, texts};
 use common::symbols::{MODULES, PATH, SYMBOLS, files};
 use nf_core::catalog::symbol::{
-    self, Border, Bubble, Height, ParamLinks, Point, Shape, Size, Straight,
+    self, Border, Bubble, Figure, Height, ParamLinks, Point, Shape, Size, Stance, Straight,
 };
 use nf_core::catalog::{Catalog, Descriptions};
 use nf_core::format::Format;
@@ -87,7 +87,10 @@ fn a_symbol_has_outline_drawing_and_ports() {
     assert_eq!(symbol.outline().bubble(), None);
     assert_eq!(symbol.origin(), Point { x: 5.0, y: 0.0 });
     assert_eq!(symbol.drawing().len(), 7);
-    assert!(matches!(&symbol.drawing()[3], Shape::Line(line) if line.as_slice().len() == 2));
+    assert!(matches!(
+        &symbol.drawing()[3],
+        Shape::Figure(Figure::Line(line), Stance::Upright) if line.as_slice().len() == 2
+    ));
     let port = symbol.port("a").expect("port exists");
     assert_eq!((port.sign(), port.side()), (Some("+"), Some(Side::Bottom)));
     assert_eq!(symbol.ports().count(), 1);
@@ -741,6 +744,64 @@ fn a_drawing_fits_in_all_directions() {
         let expected = point(8, &format!("0 {y}"), "line", "40 x 60", turn);
         assert_eq!(errors(&text), [expected]);
     }
+}
+
+/// A shape that turns with the block needs room in one direction only.
+#[test]
+fn a_shape_can_turn_with_the_block() {
+    let shapes = [
+        ("line", "line 0 0 24 0", "24 0"),
+        ("circle", "circle 20 0 radius=4", "24 4"),
+        ("rectangle", "rectangle 16 -5 24 5 radius=1", "24 5"),
+        ("polygon", "polygon 16 0 24 0 20 5", "24 0"),
+        ("curve", "curve 0 0 24 0 24 1 24 2", "24 0"),
+    ];
+    for (name, shape, point) in shapes {
+        let with = |turn: &str| replace(FULL, "line -5 -5 5 5", &format!("{shape}{turn}"));
+        assert_eq!(errors(&with(" turn=#true")), [""; 0], "{name}");
+        let symbols = symbol::read(&file(NAME, &with(" turn=#true"))).expect("symbols are valid");
+        let drawing = symbols["s"].drawing();
+        assert!(
+            matches!(drawing[3], Shape::Figure(_, Stance::Turning)),
+            "{name}"
+        );
+        for turn in ["", " turn=#false"] {
+            let expected = format!(
+                "8:5: [range error]: Invalid point {point} of {name}, outside 40 x 60 facing up"
+            );
+            assert_eq!(errors(&with(turn)), [expected], "{name}{turn}");
+        }
+    }
+    check(
+        FULL,
+        &[
+            (
+                "line -5 -5 5 5",
+                "line 0 0 26 0 turn=#true",
+                "8:5: [range error]: Invalid point 26 0 of line, outside 60 x 40 facing right",
+            ),
+            (
+                "line -5 -5 5 5",
+                "line -5 -5 5 5 turn=1",
+                "8:20: [schema error]: Invalid bool 1",
+            ),
+            (
+                "text 0 0 \"+\"",
+                "text 0 0 \"+\" turn=#true",
+                "10:18: [schema error]: Unknown property turn",
+            ),
+            (
+                "param-name 0 0",
+                "param-name 0 0 turn=#true",
+                "11:20: [schema error]: Unknown property turn",
+            ),
+            (
+                "30 20 radius=4",
+                "30 20 radius=4 turn=#true",
+                "3:38: [schema error]: Unknown property turn",
+            ),
+        ],
+    );
 }
 
 #[test]

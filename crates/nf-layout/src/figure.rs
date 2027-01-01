@@ -104,7 +104,9 @@ impl Figure {
         Self {
             border,
             bubble,
-            drawing: drawing.filter_map(|shape| drawn(shape, origin)).collect(),
+            drawing: drawing
+                .filter_map(|shape| drawn(shape, origin, orientation))
+                .collect(),
         }
     }
 
@@ -166,23 +168,26 @@ fn offset(point: symbol::Point) -> Vec2 {
 }
 
 /// Returns a shape of the drawing; `None` for a text.
-fn drawn(shape: &symbol::Shape, origin: Point) -> Option<Drawn> {
-    use symbol::Shape;
-    let place = |point: &symbol::Point| origin + offset(*point);
+fn drawn(shape: &symbol::Shape, origin: Point, orientation: Orientation) -> Option<Drawn> {
+    use symbol::{Figure, Shape};
+    let (figure, stance) = match shape {
+        Shape::Figure(figure, stance) => (figure, *stance),
+        Shape::Text { .. } | Shape::ParamName { .. } => return None,
+    };
+    let place = |point: &symbol::Point| origin + offset(stance.place(*point, orientation));
     let places = |points: &[symbol::Point]| points.iter().map(place).collect();
-    Some(match shape {
-        Shape::Circle { centre, radius } => Drawn::Area(Area::Circle {
+    Some(match figure {
+        Figure::Circle { centre, radius } => Drawn::Area(Area::Circle {
             center: place(centre),
             radius: *radius as f32,
         }),
-        Shape::Rectangle { from, to, radius } => Drawn::Area(Area::Rectangle {
+        Figure::Rectangle { from, to, radius } => Drawn::Area(Area::Rectangle {
             rect: Rect::from_corners(place(from), place(to)),
             radius: *radius as f32,
         }),
-        Shape::Polygon(corners) => Drawn::Area(Area::Polygon(places(corners.as_slice()))),
-        Shape::Line(points) => Drawn::Line(places(points.as_slice())),
-        Shape::Curve(points) => Drawn::Curve(points.each_ref().map(place)),
-        Shape::Text { .. } | Shape::ParamName { .. } => return None,
+        Figure::Polygon(corners) => Drawn::Area(Area::Polygon(places(corners.as_slice()))),
+        Figure::Line(points) => Drawn::Line(places(points.as_slice())),
+        Figure::Curve(points) => Drawn::Curve(points.each_ref().map(place)),
     })
 }
 
