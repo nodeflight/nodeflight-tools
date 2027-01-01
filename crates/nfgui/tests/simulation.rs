@@ -642,6 +642,8 @@ fn a_scenario_that_is_gone_removes_the_curves() {
 /// its catalog. The test is skipped without them.
 #[test]
 fn the_native_firmware_runs_a_scenario() {
+    // Button of the signal in the plot. The result of a check has the name of its signal too.
+    const CONTROL: &str = "Remove ctrl.u";
     let test = "the_native_firmware_runs_a_scenario";
     let Some(firmware) = programs::named(programs::FIRMWARE, test) else {
         return;
@@ -664,14 +666,14 @@ fn the_native_firmware_runs_a_scenario() {
     editor.settle();
     editor.press(SHOW);
     editor.steps(2);
-    assert!(editor.has_part("ctrl.u: ") && editor.has_part("y: "));
+    assert!(editor.has(CONTROL) && editor.has("Remove y"));
     // The controller is the one of the project, and the block before it has other inputs.
     plot(&mut editor, "err: out");
     assert!(editor.has_part(NOT_OF_PROJECT));
     tick(&mut editor, "ctrl.u");
-    assert!(!editor.has_part("ctrl.u: "));
+    assert!(!editor.has(CONTROL));
     plot(&mut editor, "ctrl: u");
-    assert!(editor.has_part("ctrl.u: "));
+    assert!(editor.has(CONTROL));
 
     // The signal of an output of a subsystem has the name of the block inside.
     editor.click("step.nfscen");
@@ -679,7 +681,7 @@ fn the_native_firmware_runs_a_scenario() {
     editor.wait_for("step.nfscen: passed");
     editor.settle();
     tick(&mut editor, "ctrl.u");
-    assert!(!editor.has_part("ctrl.u: "));
+    assert!(!editor.has(CONTROL));
     plot(&mut editor, "ctrl: u");
-    assert!(editor.has_part("ctrl.u: "));
+    assert!(editor.has(CONTROL));
 }
